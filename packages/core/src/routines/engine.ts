@@ -39,6 +39,8 @@ export function payloadSize(payload: Record<string, unknown>): Record<string, un
 export class RoutineEngine {
   private providers = new Map<string, TriggerProvider>();
   private retryTimers = new Set<ClockTimer>();
+  /** Each active routine, as its trigger and its fires read it. */
+  private readonly active = new Map<string, Routine>();
   private changeListeners = new Set<(routineId: string) => void>();
   // rootExecutionIds we've asked the action engine to kill. dispatch's catch
   // consults this so a guardian-requested stop is recorded as "cancelled"
@@ -129,7 +131,8 @@ export class RoutineEngine {
     }
   }
 
-  async activate(routine: Routine): Promise<void> {
+  async activate(given: Routine): Promise<void> {
+    const routine = { ...given };
     const provider = this.providers.get(routine.trigger.type);
     if (!provider) {
       log.warn("no provider for trigger type", {
@@ -138,6 +141,7 @@ export class RoutineEngine {
       });
       return;
     }
+    this.active.set(routine.id, routine);
     await provider.activate(
       routine,
       async (payload) => {
@@ -153,6 +157,15 @@ export class RoutineEngine {
       () => this.changed(routine.id),
     );
     this.changed(routine.id);
+  }
+
+  /** Has each active one of `named` use the accounts it now names, from its next fire on.
+   * Its trigger is not set up again, so a fire that is due comes once. */
+  takeAccounts(named: readonly Routine[]): void {
+    for (const { id, account, trigger, args } of named) {
+      const routine = this.active.get(id);
+      if (routine) Object.assign(routine, { account, trigger, args });
+    }
   }
 
   /** Re-activate every enabled floating schedule so it picks up a new guardian
@@ -182,6 +195,7 @@ export class RoutineEngine {
   // provider teardown below is synchronous, so this resolves immediately in the
   // main process.
   async deactivate(routineId: string): Promise<void> {
+    this.active.delete(routineId);
     for (const provider of this.providers.values()) {
       provider.deactivate(routineId);
     }

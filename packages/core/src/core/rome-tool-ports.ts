@@ -90,7 +90,7 @@ export interface RomeToolPortsDeps {
   guardianLanguage?: () => Promise<string | null>;
   /** Whether a connection of `kind` gives Rome access, working or broken. */
   connected?: (kind: string) => boolean;
-  /** How the connections of `kind` stand: `working` when one works, else `broken` when one is, else null. */
+  /** How the connections of `kind` stand: `broken` when one is, else `working` when one works, else null. */
   kindState?: (kind: string) => "working" | "broken" | null;
   /** `commit_credit`, for a session whose turns may commit for a team member.
    *  When absent, no session carries it. */
@@ -291,11 +291,8 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
       const { inputSchema, refused } = onAccount(action, account);
       return refused ?? validateActionArgs(action.config.name, args, inputSchema);
     },
-    accountToName: (actionName) => {
-      const action = actionRegistry.get(actionName);
-      const meant = action && onAccount(action);
-      return (meant?.unnamed && meant.refused) || null;
-    },
+    accountToName: (actionName, args, account) =>
+      actionRegistry.accountToName?.(actionName, args, account) ?? null,
     eventAccountError: (eventName, account) =>
       deps.eventAccountFor?.(eventName, account).error ?? null,
     // The live turn's id is the one the webchat drain sees on its handle.

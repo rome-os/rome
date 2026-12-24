@@ -50,7 +50,7 @@ Each word has a heading, its meaning in one or two sentences, and the rules that
 The language is the model. The code holds most of it and owes the rest. A reader of `main` can rely on:
 
 - An account that takes an agent keeps its agent across a disconnect, and connecting the same account again finds it. A different account is a different connected account and inherits nothing.
-- Rome listens to an account that takes an agent only while one is linked. An account that takes no agent is always listened to.
+- Rome listens to every account, except in a [space](../design/connections.md) where listening is turned off.
 - A newly connected account starts with no agent, and the guardian links one afterwards. Only a kind that declares it, today Rome's Slack app, starts a new own account with the Concierge.
 - An agent can be linked to any number of accounts, several on one platform included, and an account has one agent in storage.
 - Feishu and Lark are two platforms.
@@ -70,7 +70,7 @@ The language is the model. The code holds most of it and owes the rest. A reader
 - Rome's own routines, which run someone's daily briefs, are routines no one pauses, renames or deletes as a routine. Core decides which routines they are. The Routines page shows a person their own daily briefs read-only. A follow and the daily briefs show in Tasks. A followed mailbox's mail is collected by core, not by a routine.
 - The grant names the account it reaches, by platform and the platform's own id.
 - At most one connection reaches an account across every kind of connection on its platform.
-- A fix that reaches another account is refused, for every kind of connection, email, WhatsApp and the sign-ins such as GitHub included. The guardian disconnects the connection first, then connects the other account.
+- A fix that reaches another account never changes the connection it started from. Where a kind of connection holds several accounts, the other account is fixed if Rome has it and added if not. Where a kind holds one, as email and the sign-ins such as GitHub do, the fix is refused: the guardian disconnects the connection first, then connects the other account.
 - Connecting through a setup flow is one step: the connection exists only once setup succeeds.
 - What a connection lets Rome do is fixed by its kind.
 - Connections answers working, needs setup or broken for each connection, and the dashboard shows it as given.

@@ -9,7 +9,7 @@ import type { Credential } from "../../types.js";
 import { createLinkedInDescriptor } from "./descriptor.js";
 import type { OpencliResult, RunOpencli } from "./linkedin-cli.js";
 import type { LinkedInMessageInput, LinkedInSyncSink } from "./linkedin-sync.js";
-import { fakeOpencli, settled } from "./test-fakes.js";
+import { fakeOpencli, settled, sharedBrowser } from "./test-fakes.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
@@ -41,11 +41,11 @@ describe("connecting LinkedIn", () => {
     const show = rs.fn();
     const setup = accessOf(
       createLinkedInDescriptor({
-        syncSink: {} as LinkedInSyncSink,
+        syncSinkOf: () => ({}) as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
-        run: fakeOpencli(probes),
-        openLoginTab,
+        grants: async () => [],
+        browsers: sharedBrowser(fakeOpencli(probes), openLoginTab),
         clock: time,
       }),
     ).requestAccess;
@@ -95,15 +95,16 @@ describe("connecting LinkedIn", () => {
     let probes = 0;
     const setup = accessOf(
       createLinkedInDescriptor({
-        syncSink: {} as LinkedInSyncSink,
+        syncSinkOf: () => ({}) as LinkedInSyncSink,
         minIntervalMs: minute,
         maxIntervalMs: minute,
         // The check before the wait answers at once, each later probe in 90 s.
-        run: () =>
+        grants: async () => [],
+        browsers: sharedBrowser(() =>
           Effect.suspend(() =>
             Effect.delay(Effect.succeed(signedOut), probes++ === 0 ? 0 : 90_000),
           ),
-        openLoginTab: async () => true,
+        ),
         clock: time,
       }),
     ).requestAccess;
@@ -134,10 +135,11 @@ describe("renewing the LinkedIn session", () => {
     Effect.runPromise(
       accessOf(
         createLinkedInDescriptor({
-          syncSink: {} as LinkedInSyncSink,
+          syncSinkOf: () => ({}) as LinkedInSyncSink,
           minIntervalMs: 60_000,
           maxIntervalMs: 60_000,
-          run: fakeOpencli(async () => answer),
+          grants: async () => [],
+          browsers: sharedBrowser(fakeOpencli(async () => answer)),
         }),
       ).renewAccess(cred, {}),
     );
@@ -160,10 +162,11 @@ describe("the LinkedIn talker", () => {
     const faults: ReceiveFault[] = [];
     const talker = driven(
       createLinkedInDescriptor({
-        syncSink: sink as LinkedInSyncSink,
+        syncSinkOf: () => sink as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
-        run,
+        grants: async () => [],
+        browsers: sharedBrowser(run),
         clock: time,
       }).capabilities.messaging!.createClient(cred, {} as never),
     );
@@ -176,6 +179,21 @@ describe("the LinkedIn talker", () => {
     };
     return { time, faults, talker, start };
   }
+
+  it.each([
+    { reaches: "42", mirror: "42" },
+    { reaches: null, mirror: "" },
+  ])("syncs into the mirror of the account its grant reaches: $reaches", ({ reaches, mirror }) => {
+    const syncSinkOf = rs.fn((_accountId: string) => ({}) as LinkedInSyncSink);
+    createLinkedInDescriptor({
+      syncSinkOf,
+      grants: async () => [],
+      minIntervalMs: 60_000,
+      maxIntervalMs: 60_000,
+    }).capabilities.messaging!.createClient(cred, { accountId: reaches } as never);
+
+    expect(syncSinkOf.mock.calls).toEqual([[mirror]]);
+  });
 
   it("reports a signed-out session as a refused credential", async () => {
     const { time, faults, start } = talkerOn(
@@ -321,23 +339,26 @@ describeMessagingAdapter("linkedin", () => {
   } as unknown as LinkedInSyncSink;
   return {
     descriptor: createLinkedInDescriptor({
-      syncSink,
+      syncSinkOf: () => syncSink,
       minIntervalMs: 60_000,
       maxIntervalMs: 60_000,
-      run: fakeOpencli(async (args) => {
-        if (args[1] === "inbox") return ok([]);
-        const text = args.find((arg) => arg === "hello");
-        if (text) sent.push({ to: "t1", text });
-        return ok([
-          {
-            status: "sent",
-            thread_id: "t1",
-            message_id: "m1",
-            sender_is_self: true,
-            sent_at: "2026-09-09T12:00:00Z",
-          },
-        ]);
-      }),
+      grants: async () => [],
+      browsers: sharedBrowser(
+        fakeOpencli(async (args) => {
+          if (args[1] === "inbox") return ok([]);
+          const text = args.find((arg) => arg === "hello");
+          if (text) sent.push({ to: "t1", text });
+          return ok([
+            {
+              status: "sent",
+              thread_id: "t1",
+              message_id: "m1",
+              sender_is_self: true,
+              sent_at: "2026-09-09T12:00:00Z",
+            },
+          ]);
+        }),
+      ),
     }),
     credential: cred,
     profile: { plainId: "12345", publicId: "ada" },

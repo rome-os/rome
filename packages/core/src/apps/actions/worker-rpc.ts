@@ -137,7 +137,10 @@ export interface WorkerRpcServices {
     account?: string,
   ) => string | null;
   /** The account a call of the action means, or why it reaches none. */
-  actionAccount: (name: string, account?: string) => { account?: string; error?: string };
+  actionAccount: (
+    name: string,
+    account?: string,
+  ) => { account?: string; error?: string; accounts?: readonly string[] };
   /** Puts an approval's card in the conversation it came from, recorded in
    *  that chat (`approvals.sendCard`). */
   sendApprovalCard: (approval: ApprovalCard) => Promise<void>;

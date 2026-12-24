@@ -247,8 +247,9 @@ export function ConnectCard({
                   ? undefined
                   : t("concierge.connect.action")
             }
-            onConnected={() => {
-              setPhase({ kind: "connected" });
+            onConnected={({ insteadOf }) => {
+              // Another account was reached, so the one the card is for is as it was.
+              setPhase({ kind: insteadOf ? "idle" : "connected" });
               void refreshConciergeConnectors(queryClient);
             }}
             onRefresh={() => void watchHandOff()}

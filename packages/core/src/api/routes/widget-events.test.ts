@@ -738,6 +738,25 @@ describe("an event on the connect card core owns", () => {
     });
   });
 
+  it("connects again the account that needs it, though another of the kind works", async () => {
+    const [broken] = github("broken", link)!;
+    const [working] = github("working", link)!;
+    const { fire, setups, forwarded } = setup(
+      { m: { chatId: "c1", content: [connectCard] } },
+      "guardian",
+      undefined,
+      [working!, { ...broken!, id: "second" }],
+    );
+    const check = await fire("m", { name: "check", context: { kind: "github" } });
+    expect(await check.json()).toEqual({
+      error:
+        "One github account still needs reconnecting. Sign in to that account, then try again.",
+    });
+    expect(forwarded).toEqual([]);
+    await fire("m", { name: "connect", context: { kind: "github" } });
+    expect(setups).toMatchObject([{ idOrKind: "second", force: true }]);
+  });
+
   it("answers that the guardian declined on Dismiss", async () => {
     const { fire, forwarded } = setup({ m: { chatId: "c1", content: [connectCard] } });
     await fire("m", { name: "dismiss", context: { kind: "github" } });

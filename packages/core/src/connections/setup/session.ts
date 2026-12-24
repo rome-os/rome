@@ -61,6 +61,8 @@ export interface SetupSessionDeps {
   workingView?: SetupView;
   /** The setup renews a connection that already names its account. */
   renewing?: boolean;
+  /** As in {@link SetupContext}. */
+  connectionId?: string;
   /** The Rome Cloud account of the person who started the setup. */
   startedBy?: string;
   /** The new address the setup connects an added service to. */
@@ -241,6 +243,7 @@ export class SetupSession {
     const ctx: SetupContext = {
       step: (_label, wait) => this.#step(wait),
       renewing: this.#deps.renewing === true,
+      ...(this.#deps.connectionId ? { connectionId: this.#deps.connectionId } : {}),
       ...(this.#deps.startedBy ? { startedBy: this.#deps.startedBy } : {}),
       ...(this.#deps.address ? { address: this.#deps.address } : {}),
     };
@@ -252,13 +255,10 @@ export class SetupSession {
         // The one durable write; `done` is set only after it resolves.
         Effect.map(
           promised((signal) => this.#deps.commit(grant, signal)),
-          (committed): SetupState => {
-            const connectionId = committed?.connectionId;
-            return {
-              status: "done",
-              grant: { summary: grant.summary, ...(connectionId ? { connectionId } : {}) },
-            };
-          },
+          (committed): SetupState => ({
+            status: "done",
+            grant: { summary: grant.summary, ...committed },
+          }),
         ),
       ),
       Effect.matchCause({

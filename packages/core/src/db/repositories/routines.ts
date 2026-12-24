@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNotNull, like, sql } from "drizzle-orm";
 import { v4 as uuid } from "uuid";
 import { routineRuns, routines } from "../schema.js";
-import type { DrizzleDb } from "../index.js";
+import type { DrizzleDb, DrizzleTx } from "../index.js";
 import { actorOfOwner } from "../../access/owner-actor.js";
 import {
   currentSessionActor,
@@ -187,6 +187,47 @@ export class RoutinesRepository {
       .set({ account: to })
       .where(and(like(routines.actionName, "device:%"), inArray(routines.account, [...from])))
       .returning();
+  }
+
+  /** Writes `only`, the one account a service has, in each routine that means it and
+   *  names none: as its action's account, and as its trigger's. A paused routine and an
+   *  agent's wait too. `inArgs` answers the arguments with the only account in them, for
+   *  an action that takes it there. Answers the routines it changed. */
+  nameOnlyAccount(
+    tx: DrizzleTx,
+    only: { service: string; account: string } | undefined,
+    inArgs: (
+      actionName: string,
+      args: Record<string, unknown>,
+    ) => Record<string, unknown> | undefined,
+  ): Routine[] {
+    return tx
+      .select()
+      .from(routines)
+      .all()
+      .flatMap((row) => {
+        const trigger = row.trigger as Trigger;
+        const ofAction =
+          only && row.account === null && row.actionName.startsWith(`${only.service}:`);
+        const ofEvent =
+          only &&
+          trigger.type === "event-bus" &&
+          trigger.account === undefined &&
+          trigger.eventName.trim().startsWith(`provider:event:${only.service}.`);
+        const args = inArgs(row.actionName, (row.args ?? {}) as Record<string, unknown>);
+        if (!ofAction && !ofEvent && !args) return [];
+        const named = {
+          ...row,
+          ...(ofAction ? { account: only.account } : {}),
+          ...(ofEvent ? { trigger: { ...trigger, account: only.account } } : {}),
+          ...(args ? { args } : {}),
+        };
+        tx.update(routines)
+          .set({ account: named.account, trigger: named.trigger, args: named.args })
+          .where(eq(routines.id, row.id))
+          .run();
+        return [toRoutine(named)];
+      });
   }
 
   async findAll() {

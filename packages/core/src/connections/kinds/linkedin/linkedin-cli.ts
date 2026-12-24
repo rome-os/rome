@@ -39,31 +39,34 @@ const DEFAULT_TIMEOUT_MS = 120_000;
 const WHOAMI_TIMEOUT_MS = 90_000;
 const MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 
-function cdpEndpoint(): string {
+/** Where Rome's own browser takes commands. */
+export function sharedCdpEndpoint(): string {
   const host = process.env.ROME_CHROME_CDP_HOST ?? "127.0.0.1";
   const port = Number(process.env.ROME_CHROME_CDP_PORT ?? 9222);
   return `http://${host}:${port}`;
 }
 
 /**
- * The production runner: `opencli --cdp-endpoint <server-chrome> <args> -f json`.
- * Uses Rome's configured Chrome host and port.
+ * The production runner: `opencli --cdp-endpoint <endpoint> <args> -f json`.
  * A non-zero exit is NOT a failure here — the parsers below classify it, and
  * they need the captured output either way.
  */
-export const runOpencli: RunOpencli = (args, opts = {}) =>
-  Effect.tryPromise({
-    try: (signal) => spawnOpencli(args, opts, signal),
-    catch: (error) => new OpencliCommandError(commandName(args), describeCause(error)),
-  });
+export const opencliOn =
+  (endpoint: string): RunOpencli =>
+  (args, opts = {}) =>
+    Effect.tryPromise({
+      try: (signal) => spawnOpencli(endpoint, args, opts, signal),
+      catch: (error) => new OpencliCommandError(commandName(args), describeCause(error)),
+    });
 
 function spawnOpencli(
+  endpoint: string,
   args: string[],
   opts: RunOpencliOptions,
   signal: AbortSignal,
 ): Promise<OpencliResult> {
   const bin = process.env.ROME_OPENCLI_BIN ?? "opencli";
-  const fullArgs = ["--cdp-endpoint", cdpEndpoint(), ...args, "-f", "json"];
+  const fullArgs = ["--cdp-endpoint", endpoint, ...args, "-f", "json"];
   return new Promise((resolve, reject) => {
     execFile(
       bin,
@@ -112,7 +115,7 @@ export const askOpencli = <A>(
   );
 
 /** `linkedin inbox` of `["linkedin", "inbox", "--limit", "40"]`. */
-function commandName(args: string[]): string {
+export function commandName(args: string[]): string {
   return args.slice(0, 2).join(" ");
 }
 
@@ -122,13 +125,13 @@ export function describeCause(cause: unknown): string {
 }
 
 /**
- * Open a page in the server-side Chrome the LinkedIn session lives in (the
+ * Open a page in the browser at `endpoint` (the
  * same PUT-then-GET dance as api/routes/desktop.ts `openServerBrowserTab`,
  * kept local so the connection layer does not reach into an HTTP route
  * module). Best-effort: the setup shows manual instructions either way.
  */
-export async function openLinkedInBrowserTab(url: string): Promise<boolean> {
-  const target = `${cdpEndpoint()}/json/new?${encodeURIComponent(url)}`;
+export async function openLinkedInBrowserTab(endpoint: string, url: string): Promise<boolean> {
+  const target = `${endpoint}/json/new?${encodeURIComponent(url)}`;
   for (const method of ["PUT", "GET"] as const) {
     try {
       const res = await fetch(target, { method, signal: AbortSignal.timeout(5000) });

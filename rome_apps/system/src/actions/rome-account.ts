@@ -26,7 +26,12 @@ export async function romeAccountNamed(
   if (channel) return summaries.find((summary) => summary.name === channel);
   const held = summaries.filter((summary) => summary.sendable && summary.platform === platform);
   if (held.length > 1) {
-    const names = held.map((summary) => `"${summary.name}"`).join(", ");
+    const names = held
+      .map(({ name, account, shownAs }) => {
+        const who = shownAs?.account ?? account?.id;
+        return `"${name}"${who ? ` (${who})` : ""}`;
+      })
+      .join(", ");
     throw new Error(
       `Rome has several accounts on "${platform}": ${names}. Name the one to use as \`channel\`.`,
     );

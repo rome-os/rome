@@ -370,7 +370,7 @@ export class RomeConnections implements Connections {
           reason: "which_account",
           message:
             account === undefined
-              ? `${label} has more than one account, so say which one in account, beside the arguments: ${accounts.join(", ")}. Nothing was run.`
+              ? `${label} has more than one account, so say which one in account: ${accounts.join(", ")}. Nothing was run.`
               : `More than one ${label} connection is named ${account}, so Rome cannot tell which is meant. Disconnect one in Settings → Connections. Nothing was run.`,
           accounts,
         }),

@@ -5,6 +5,7 @@ import type {
   Account,
   Channel,
   ChannelActivitySession,
+  ChannelMessage,
   ChatSettingsControl,
   ChatStopHandler,
   InboundEvent,
@@ -46,6 +47,9 @@ export interface ConnectionMessagesDeps {
   /** Whether the agent's own app runs its turns, so Rome answers nothing. */
   runsOwnTurns?: (agent: string) => boolean;
   wakeGateFor?: WakeGateFor;
+  /** Whether `message` reached a person's own account from another one Rome speaks on
+   *  too. Absent, none did. */
+  fromOwnOtherAccount?: (message: ChannelMessage) => boolean;
   slowTurnMs?: number;
   log?: Pick<typeof log, "warn">;
 }
@@ -250,6 +254,7 @@ export class ConnectionMessages {
         place: message.thread?.kind === "dm" ? "direct" : "group",
         threadName: message.thread?.name,
         ...addressedBy(message),
+        ...(this.options.fromOwnOtherAccount?.(message) ? { fromOwnOtherAccount: true } : {}),
       });
       // Logged at info, since no action span is open here to carry the
       // policy decision as an event.

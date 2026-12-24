@@ -1,5 +1,6 @@
 import type { Action } from "@rome-os/app-runtime";
 import type { ArtifactMetadata } from "../types.js";
+import { accountFieldOf } from "./account-argument.js";
 
 // Canonical action and envelope types live in @rome-os/app-runtime so apps and
 // core agree on the shape without two copies drifting.
@@ -38,6 +39,8 @@ export interface AccountAction extends Action {
   readonly refused?: string;
   /** Set when it is refused because the call must name an account and does not. */
   readonly unnamed?: true;
+  /** With `unnamed`: the accounts a call can name, where the service has several. */
+  readonly accounts?: readonly string[];
 }
 
 const MISSING_TOOL = Symbol("missing-tool");
@@ -65,7 +68,10 @@ export function onAccount(action: Action, account?: string): AccountAction {
   const on = (action as { [ON_ACCOUNT]?: (account?: string) => AccountAction })[ON_ACCOUNT];
   if (on) return on(account);
   if (account === undefined) return action;
-  const refused = `${action.config.name} is not a tool of a connected service or a device, so it takes no account. Call it again without one.`;
+  const field = accountFieldOf(action.inputSchema);
+  const refused = field
+    ? `${action.config.name} takes the account among its arguments, as ${field}. Call it again with it there.`
+    : `${action.config.name} is not a tool of a connected service or a device, so it takes no account. Call it again without one.`;
   return {
     config: { ...action.config, requiresApproval: false },
     account,
@@ -79,6 +85,8 @@ export function onAccount(action: Action, account?: string): AccountAction {
 export interface ActionSource {
   list(): readonly Action[];
   get(name: string): Action | undefined;
+  /** The connected accounts of `service`, for a source whose actions are services' tools. */
+  accountsOf?(service: string): readonly string[];
 }
 
 export interface ActionRegistry {
@@ -88,6 +96,10 @@ export interface ActionRegistry {
   getCanonicalName?(name: string): string | undefined;
   /** Who registered action `name`, under any of its names. */
   getMetadata?(name: string): ArtifactMetadata | undefined;
+  /** Why a saved call of action `name` must name an account and does not, beside its
+   *  arguments or among them, or names it beside when it belongs among. Null when the
+   *  call may stay as it is. */
+  accountToName?(name: string, args: Record<string, unknown>, account?: string): string | null;
   list(): string[];
   /** Return named agent-callable actions plus public actions when "*" is present. */
   getForAgent(names: string[]): Action[];

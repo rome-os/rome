@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import { reviveDiscordProfile } from "./kinds/discord/descriptor.js";
 import { reviveFeishuProfile } from "./kinds/feishu/descriptor.js";
-import { ownAccountNames } from "./own-account-name.js";
+import { ownAccountNames, ownAccountsShown } from "./own-account-name.js";
 import type { ProfileDisplay, ProfileRecord } from "./types.js";
 
 function registry(
@@ -17,7 +17,7 @@ function registry(
   return {
     all: () => [{ id: "conn-1", connectionKind: "discord" }],
     grantOf: async () => (profile ? { profile } : null),
-    getDescriptor: () => ({ reviveProfile: revive, mentionedBy }),
+    getDescriptor: () => ({ label: "Discord", reviveProfile: revive, mentionedBy }),
   } as unknown as Parameters<typeof ownAccountNames>[0];
 }
 
@@ -51,5 +51,28 @@ describe("ownAccountNames", () => {
     expect(await ownAccountNames(registry({ handle: "Rome" }))("conn-2")).toBeNull();
     expect(await ownAccountNames(registry(null))("conn-1")).toBeNull();
     expect(await ownAccountNames(registry({}))("conn-1")).toBeNull();
+  });
+});
+
+describe("ownAccountsShown", () => {
+  const shown = (profile: Record<string, unknown> | null) =>
+    ownAccountsShown(registry(profile))("conn-1");
+
+  it("calls the service and the account what the Connections page does", async () => {
+    const both = { service: "Discord", account: "Scout (@scout)" };
+    expect(await shown({ displayName: "Scout", handle: "@scout" })).toEqual(both);
+    expect(await shown({ handle: "+15550001" })).toEqual({ ...both, account: "+15550001" });
+    expect(await shown(null)).toEqual({ ...both, account: null });
+  });
+
+  it("answers nothing for a connection it does not know or cannot read", async () => {
+    expect(await ownAccountsShown(registry({}))("conn-2")).toBeUndefined();
+    const down = {
+      ...registry({}),
+      grantOf: async () => {
+        throw new Error("down");
+      },
+    };
+    expect(await ownAccountsShown(down)("conn-1")).toBeUndefined();
   });
 });

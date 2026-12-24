@@ -747,12 +747,12 @@ describe("LinkedInInboxPoller and the person graph", () => {
         return ok([snapshotRow("t1", "m1")]);
       });
 
-      await poll(makePoller(store, run));
+      await poll(makePoller(store.mirrorOf("me"), run));
 
       // The mirror did its job...
-      expect((await store.getThreadParticipants("t1")).map((p) => p.participantId)).toEqual([
-        "ACoAAAda0001",
-      ]);
+      expect(
+        (await store.mirrorOf("me").getThreadParticipants("t1")).map((p) => p.participantId),
+      ).toEqual(["ACoAAAda0001"]);
       // ...and left the person graph alone.
       expect(await store.listParticipants()).toEqual([
         expect.objectContaining({ participantId: "ACoAAAda0001" }),

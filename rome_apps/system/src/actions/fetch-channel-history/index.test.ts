@@ -256,7 +256,12 @@ describe("fetch_channel_history", () => {
       const deps = {
         channelsService: {
           list: async () =>
-            names.map((name) => ({ name, account, platform: "whatsapp", sendable: true })),
+            names.map((name, i) => ({
+              name,
+              account: { ...account, id: String(Number(account.id) + i) },
+              platform: "whatsapp",
+              sendable: true,
+            })),
           send: async (_account: unknown, chatId: ChatId) => ({ chatId }),
           query,
         } as ChannelsService,
@@ -271,6 +276,17 @@ describe("fetch_channel_history", () => {
 
       expect(result.status).toBe("ok");
       expect(query).toHaveBeenCalledWith(account, expect.anything());
+    });
+
+    it("shows the person's own lines as theirs on a second account too", async () => {
+      const { query, action } = platformDeps("6f1d2c3b-0000-4000-8000-000000000001");
+      query.mockResolvedValue([
+        makeMessage({ text: "on my way", direction: "outbound", senderId: "whatsapp:self" }),
+      ]);
+
+      const result = await action.execute({ platform: "whatsapp" });
+
+      expect((result.data as { content: string }).content).toContain("**You**: on my way");
     });
 
     it("counts only the accounts Rome holds, and reads a disconnected one by its name", async () => {
@@ -293,14 +309,16 @@ describe("fetch_channel_history", () => {
       expect(query.mock.calls.map(([account]) => account)).toEqual([held, "released"]);
     });
 
-    it("refuses a platform where Rome has several accounts", async () => {
+    it("refuses a platform where Rome has several accounts, naming them", async () => {
       const { query, action } = platformDeps("first", "second");
 
       const result = await action.execute({ platform: "whatsapp" });
 
       expect(result).toEqual({
         status: "error",
-        error: expect.stringContaining('Rome has several accounts on "whatsapp"'),
+        error: expect.stringContaining(
+          'Rome has several accounts on "whatsapp": "first" (15551234567), "second" (15551234568).',
+        ),
       });
       expect(query).not.toHaveBeenCalled();
     });

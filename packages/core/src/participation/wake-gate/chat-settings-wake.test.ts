@@ -22,6 +22,7 @@ function decide(row: {
   replyRule?: "mention" | "all";
   addressing?: WakeMessage["addressing"];
   fromBot?: boolean;
+  fromOwnOtherAccount?: boolean;
   mentionsOthers?: boolean;
   botMessages?: ChatWakeSettings["botMessages"];
   whenOthersMentioned?: ChatWakeSettings["whenOthersMentioned"];
@@ -37,6 +38,7 @@ function decide(row: {
   const facts = {
     ...(row.addressing ? { addressing: row.addressing } : {}),
     ...(row.fromBot ? { fromBot: true } : {}),
+    ...(row.fromOwnOtherAccount ? { fromOwnOtherAccount: true } : {}),
     ...(row.mentionsOthers ? { mentionsOthers: true } : {}),
   };
   return chatSettingsWake(settings)({ ...message, ...facts });
@@ -54,6 +56,10 @@ describe("chatSettingsWake", () => {
     // A chat switched off wakes nobody.
     { enabled: false, wake: "quiet" },
     { policy: "allow", enabled: false, wake: "quiet" },
+
+    // The person's other account never wakes it, however it addresses this one.
+    { fromOwnOtherAccount: true, addressing: "direct", replyRule: "all", wake: "quiet" },
+    { fromOwnOtherAccount: true, addressing: "mention", wake: "quiet" },
 
     // A chat that wakes only on a mention stays quiet on a message addressed
     // to nobody, whoever says it. Every other addressing wakes as before.

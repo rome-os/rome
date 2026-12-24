@@ -11,7 +11,7 @@ import {
 } from "@/components/connections/account-actions";
 import { ChatRulesSection } from "@/components/connections/chat-rules-section";
 import { AccountBlocks } from "@/components/connections/account-blocks";
-import { AddedService } from "@/components/connections/added-service";
+import { AddedService, byAddress } from "@/components/connections/added-service";
 import { DetailPane } from "@/components/connections/detail-pane";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { type InstallStep, useInstallStep } from "@/components/connections/use-install-step";
@@ -25,6 +25,7 @@ import {
 } from "@/components/ui/list-row";
 import { accountParts, hasParts } from "@/lib/account-parts";
 import { accountHasPage, connectionOf, type ConnectionView } from "@/lib/connection-routes";
+import type { SetupDoneView } from "@/lib/setup-api";
 import { accountTitle, AttentionStatus } from "@/lib/connection-status";
 import { SearchField } from "@/components/connections/search-field";
 import {
@@ -81,8 +82,8 @@ const ofKind = (kind: Kind, connections: readonly ApiConnection[]) =>
  * Every service has the same page: what Rome does with it, then its accounts.
  * One account shows all it has right there. Several show a row each, those that
  * need the guardian first, and a row opens the account's own page with the same
- * content. A service added by its address has one account that Rome knows
- * nothing of, so its page lists what the service says it can do (`AddedService`).
+ * content. The page of a service added by its address also lists what the
+ * service says it can do (`AddedService`).
  */
 export function ServicePane({
   view,
@@ -132,7 +133,17 @@ export function ServicePane({
   const added = kind.host === undefined ? undefined : kind.accounts[0];
   if (added) {
     return (
-      <AddedService {...props} account={added} mark={<KindBadge kind={kind} />} onClose={onClose} />
+      <AddedService
+        {...props}
+        account={added}
+        mark={<KindBadge kind={kind} />}
+        accounts={
+          kind.accounts.length > 1 || addStart(kind) ? (
+            <Accounts {...props} onOpen={onOpen} onOpenAccount={onOpenAccount} />
+          ) : null
+        }
+        onClose={onClose}
+      />
     );
   }
   const ruled = kind.accounts.find(({ id }) => id === rulesOf);
@@ -192,11 +203,9 @@ function KindPane({
   onOpen: (accountId: string) => void;
   onOpenAccount: (connectionId: string) => void | Promise<void>;
 }) {
-  const { t } = useTranslation("settings");
-  const { kind, connections, onRefresh, onFlash } = props;
-  const headingId = useId();
+  const { kind, connections } = props;
   const installStep = useInstallStep(kind, connections);
-  const [first, ...others] = kind.accounts;
+  const connected = kind.accounts.length > 0;
   return (
     <DetailPane
       label={kind.name}
@@ -207,37 +216,66 @@ function KindPane({
           <p className="text-ui text-muted-foreground">{kind.about.summary}</p>
         ) : null
       }
-      action={first ? null : <ConnectKind {...props} prominent installStep={installStep} />}
+      action={connected ? null : <ConnectKind {...props} prominent installStep={installStep} />}
     >
       {notice}
-      {first ? (
-        <section aria-labelledby={headingId} className="space-y-3">
-          <div className="flex min-h-[var(--control-h-sm)] items-center justify-between gap-3">
-            <h3 id={headingId} className="text-ui font-medium text-foreground">
-              {t("connections.accounts.heading")}
-            </h3>
-            {kind.connect && "start" in kind.connect ? (
-              <AddAccount
-                kind={kind}
-                start={kind.connect.start}
-                onRefresh={onRefresh}
-                onFlash={onFlash}
-                onOpenAccount={onOpenAccount}
-              />
-            ) : null}
-          </div>
-          {others.length > 0 ? (
-            <AccountRows {...props} onOpen={onOpen} />
-          ) : (
-            <OnlyAccount {...props} account={first} installStep={installStep} />
-          )}
-        </section>
+      {connected ? (
+        <Accounts
+          {...props}
+          installStep={installStep}
+          onOpen={onOpen}
+          onOpenAccount={onOpenAccount}
+        />
       ) : null}
       <OwnShopifyApp {...props} />
       {(kind.otherWays ?? []).map((way) => (
         <OtherWay key={way.kind} {...props} way={way} />
       ))}
     </DetailPane>
+  );
+}
+
+/** Where another account of the kind is added; null where none can be. */
+const addStart = ({ connect }: Kind) => (connect && "start" in connect ? connect.start : null);
+
+/** A kind's accounts, and "Add account" where it takes another. */
+function Accounts({
+  installStep,
+  onOpen,
+  onOpenAccount,
+  ...props
+}: PageProps & {
+  installStep?: InstallStep;
+  onOpen: (accountId: string) => void;
+  onOpenAccount: (connectionId: string) => void | Promise<void>;
+}) {
+  const { t } = useTranslation("settings");
+  const { kind, onRefresh, onFlash } = props;
+  const headingId = useId();
+  const start = addStart(kind);
+  const [first, ...others] = kind.accounts;
+  return (
+    <section aria-labelledby={headingId} className="space-y-3">
+      <div className="flex min-h-[var(--control-h-sm)] items-center justify-between gap-3">
+        <h3 id={headingId} className="text-ui font-medium text-foreground">
+          {t("connections.accounts.heading")}
+        </h3>
+        {start ? (
+          <AddAccount
+            kind={kind}
+            start={start}
+            onRefresh={onRefresh}
+            onFlash={onFlash}
+            onOpenAccount={onOpenAccount}
+          />
+        ) : null}
+      </div>
+      {others.length > 0 ? (
+        <AccountRows {...props} onOpen={onOpen} />
+      ) : first ? (
+        <OnlyAccount {...props} account={first} installStep={installStep} />
+      ) : null}
+    </section>
   );
 }
 
@@ -300,7 +338,7 @@ function AddAccount({
   onOpenAccount: (connectionId: string) => void | Promise<void>;
 }) {
   const { t } = useTranslation("settings");
-  const opened = async (connectionId: string | null) => {
+  const opened = async ({ connectionId }: SetupDoneView) => {
     try {
       if (!connectionId) throw new Error("Core did not name the new account.");
       await onOpenAccount(connectionId);
@@ -318,7 +356,8 @@ function AddAccount({
       start={start}
       label={t("connections.accounts.add")}
       cancelOnLeave
-      onConnected={(connectionId) => void opened(connectionId)}
+      {...byAddress(kind)}
+      onConnected={(done) => void opened(done)}
       onRefresh={onRefresh}
       onFlash={onFlash}
     />
@@ -345,6 +384,7 @@ function Reconnect({
         again
         prominent
         size="sm"
+        {...byAddress(kind, account)}
         resume={
           kind.kind === "shopify" ? undefined : runningSetup([connectionOf(account, connections)])
         }
@@ -356,6 +396,25 @@ function Reconnect({
         onFlash={onFlash}
       />
     </span>
+  );
+}
+
+/** Moves an account to the service's new address, where the service has one. A
+ *  broken account does so where it takes its access again. */
+function ChangeAddress({ kind, account, onRefresh, onFlash }: PageProps & { account: Account }) {
+  const at = kind.host === undefined ? undefined : (account.reconnect ?? account.changeAddress);
+  if (!at || "unavailable" in at) return null;
+  return (
+    <TileConnect
+      service={kind.kind}
+      name={kind.name}
+      start={at.start}
+      again
+      moves
+      {...byAddress(kind, account)}
+      onRefresh={onRefresh}
+      onFlash={onFlash}
+    />
   );
 }
 
@@ -388,8 +447,18 @@ function Actions({
       name={name}
       disconnect={disconnect}
       disconnecting={disconnecting}
-      cost={disconnectCost(kind.kind, connectionOf(account, connections)?.link)}
-      reconnect={<Reconnect {...props} account={account} installStep={installStep} />}
+      cost={
+        // Rome keeps the address while another account uses it.
+        kind.host !== undefined && kind.accounts.length === 1
+          ? "address"
+          : disconnectCost(kind.kind, connectionOf(account, connections)?.link)
+      }
+      reconnect={
+        <>
+          <Reconnect {...props} account={account} installStep={installStep} />
+          <ChangeAddress {...props} account={account} />
+        </>
+      }
     />
   );
 }
@@ -399,7 +468,7 @@ function OnlyAccount({
   account,
   installStep,
   ...props
-}: PageProps & { account: Account; installStep: InstallStep }) {
+}: PageProps & { account: Account; installStep?: InstallStep }) {
   const { kind, connections, onOpenSpace, onRefresh, onFlash } = props;
   return (
     <List className="overflow-hidden rounded-12 border border-border">
@@ -633,25 +702,27 @@ function OtherWay({ way, ...props }: PageProps & { way: Kind }) {
 
 /**
  * Shopify connects through its own install page. A guardian who made a Shopify
- * app of their own starts the setup that asks for its store here instead, while
- * the store is not connected or its access was refused.
+ * app of their own starts the setup that asks for its store here instead, for a
+ * store whose access was refused or, where Shopify takes another, a new one.
  */
 function OwnShopifyApp({ kind, connections, onRefresh, onFlash }: PageProps) {
   const { t } = useTranslation("settings");
-  const connection = connections.find((entry) => entry.connectionKind === kind.kind);
-  if (kind.kind !== "shopify" || !connection?.connect?.url) return null;
-  if (connection.state === "working") return null;
-  const grant = Object.keys(connection.grants)[0] ?? "";
+  const own = ofKind(kind, connections);
+  const [any] = own;
+  if (kind.kind !== "shopify" || !any?.connect?.url) return null;
+  const open = own.find(({ state }) => state === "broken") ?? own.find(({ state }) => !state);
+  if (!open && !addStart(kind)) return null;
+  const grant = Object.keys(any.grants)[0] ?? "";
   return (
     <section className="space-y-2">
       <p className="text-ui text-muted-foreground">{t("connections.oauth.shopify.installNote")}</p>
       <TileConnect
         service={kind.kind}
         name={kind.name}
-        start={`/api/connections/${encodeURIComponent(connection.id ?? kind.kind)}/grants/${encodeURIComponent(grant)}/setup`}
-        again={connection.state === "broken"}
+        start={`/api/connections/${encodeURIComponent(open?.id ?? kind.kind)}/grants/${encodeURIComponent(grant)}/setup`}
+        again={open?.state === "broken"}
         label={t("connections.oauth.shopify.ownApp")}
-        resume={runningSetup([connection])}
+        resume={runningSetup([open])}
         onRefresh={onRefresh}
         onFlash={onFlash}
       />

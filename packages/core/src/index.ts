@@ -160,7 +160,7 @@ async function flushTelemetryThenExit(exitCode: number): Promise<never> {
     process.exit(exitCode);
   }
 }
-import { getDb, type DrizzleDb } from "./db/index.js";
+import { getDb, type DrizzleDb, type DrizzleTx } from "./db/index.js";
 import { runMigrations } from "./db/migrate.js";
 import { LinkedInStoreRepository } from "./db/repositories/linkedin-store.js";
 import { WhatsAppStoreRepository } from "./db/repositories/whatsapp-store.js";
@@ -215,6 +215,7 @@ import {
   memberContext,
 } from "./access/application/members.js";
 import { accountLinkOf, connectionKindOf } from "./chats/connected-accounts/account-links.js";
+import { saidByOwnOtherAccount } from "./chats/connected-accounts/own-accounts-talking.js";
 import { recordedCardChannels, sendApprovalCard } from "./apps/actions/approval-card.js";
 import { keepApprovalCardsCurrent } from "./webchat/approval-cards.js";
 import { createChannelsService, emailConnection } from "./app-host/accounts-service.js";
@@ -426,6 +427,7 @@ import { chatWorkerCalls } from "./app-host/chat-calls.js";
 import { DeviceActions } from "./app-host/device-actions.js";
 import { registerOlderDeviceActions } from "./app-host/device-agent-tools.js";
 import { moveSavedDeviceCalls } from "./app-host/moved-device-calls.js";
+import { nameOnlyAccount } from "./app-host/only-account-calls.js";
 import { carrySavedDeviceCalls, deviceChoiceNotice } from "./app-host/saved-device-calls.js";
 import { connectionToolWorkerCalls, type MainTools } from "./app-host/connection-tool-calls.js";
 import { githubWatchWorkerCalls } from "./app-host/github-watch-calls.js";
@@ -470,7 +472,7 @@ import { unknownSenders } from "./participation/unknown-senders.js";
 import { answerUnknownSenders } from "./chats/connected-accounts/unknown-sender-answer.js";
 import { wakeGateLoader } from "./participation/wake-gate/index.js";
 import { directMessageNames } from "./chats/accounts/direct-message-names.js";
-import { ownAccountNames } from "./connections/own-account-name.js";
+import { ownAccountNames, ownAccountsShown } from "./connections/own-account-name.js";
 import { ensureProfileMemoryInitialized, resolveProfileMemoryPath } from "./profile-memory.js";
 import { ensureProfileExampleAppsSeeded } from "./profile-example-apps.js";
 import type { EmailAdapter, EmailSettings } from "./connections/kinds/email/email.js";
@@ -876,6 +878,10 @@ async function main() {
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
   let mailCollectionChanged = () => {};
+  let keepOnlyAccount: (
+    tx: DrizzleTx,
+    added: { id: string; connectionKind: string; platform?: string },
+  ) => void = () => {};
   const accounts = romeAccounts(connectionsRepository);
   const connectionRegistry: ConnectionRegistry = new ConnectionRegistry({
     repository: connectionsRepository,
@@ -888,11 +894,17 @@ async function main() {
       switch (event.kind) {
         case "connected": {
           const record = event.connection;
+          const claimed = { ...record, domain: domainOf(event.profile), account: event.account };
+          const platform =
+            event.account?.platform ?? platformOf(record.connectionKind, claimed.domain);
+          keepOnlyAccount(tx, {
+            ...record,
+            ...(talks(record.connectionKind) ? { platform } : {}),
+          });
           if (event.granted) {
             announceConnected(record.connectionKind, record.id, event);
           }
           if (!talks(record.connectionKind)) return;
-          const claimed = { ...record, domain: domainOf(event.profile), account: event.account };
           channelRecords.claim(tx, claimed, record.createdAt);
           connectedAccounts.add(tx, record.id, accountAgents.agentOfKind(record.connectionKind));
           rememberOwnAccountProfile(
@@ -1031,6 +1043,7 @@ async function main() {
     channelOf,
     platformOf: (name: string) => channelRecords.platformOf(name),
     accounts,
+    shownAs: ownAccountsShown(connectionRegistry),
   });
   const approvalCardChannels = recordedCardChannels(channelsService, () => recordedChannels);
   keepApprovalCardsCurrent({ approvals: approvalsRepo, messages: webchatRepo });
@@ -1462,6 +1475,18 @@ async function main() {
     legacyActorOf,
   );
   deactivateRoutine = (id) => routineEngine.deactivate(id);
+  keepOnlyAccount = (tx, added) =>
+    nameOnlyAccount(
+      {
+        held,
+        channels: channelRecords,
+        routines: routinesRepo,
+        engine: routineEngine,
+        actions: actionRegistry,
+      },
+      tx,
+      added,
+    );
   const scheduleTriggerProvider = new ScheduleTriggerProvider(routinesRepo, () =>
     resolveGuardianTimezone(settingsRepo),
   );
@@ -1934,8 +1959,8 @@ async function main() {
           connectionRegistry.find(kind).some((connection) => connection.state() !== null),
         kindState: (kind) => {
           const states = connectionRegistry.find(kind).map((connection) => connection.state());
-          if (states.includes("working")) return "working";
-          return states.includes("broken") ? "broken" : null;
+          if (states.includes("broken")) return "broken";
+          return states.includes("working") ? "working" : null;
         },
       }),
       // A session an approval waits to resume mid-turn stays until it ends.
@@ -1956,8 +1981,10 @@ async function main() {
             isCoreMainAgentId(agentName))
             ? await readConnectionsHeader({
                 connections: () =>
-                  registryServices(connectionRegistry, (id) =>
-                    held.all().find(({ connectionId }) => connectionId === id),
+                  registryServices(
+                    connectionRegistry,
+                    (id) => held.all().find(({ connectionId }) => connectionId === id),
+                    (id) => channelRecords.byConnection(id),
                   ),
                 connectorServices: () => {
                   const services = concierge.hasFollowing
@@ -3059,15 +3086,17 @@ async function main() {
       apiUrl: config.lineApiUrl,
     }),
     linkedin({
-      syncSink: refreshingAfter(
-        linkedInStoreRepo,
-        [
-          "replaceThreadParticipantMembership",
-          "upsertParticipantProfile",
-          "backfillParticipantsFromMessages",
-        ],
-        refreshLinkedInProfiles,
-      ),
+      grants: () => connectionRegistry.grantsOf("linkedin"),
+      syncSinkOf: (accountId) =>
+        refreshingAfter(
+          linkedInStoreRepo.mirrorOf(accountId),
+          [
+            "replaceThreadParticipantMembership",
+            "upsertParticipantProfile",
+            "backfillParticipantsFromMessages",
+          ],
+          refreshLinkedInProfiles,
+        ),
       minIntervalMs: config.linkedinPollMinMinutes * 60_000,
       maxIntervalMs: config.linkedinPollMaxMinutes * 60_000,
     }),
@@ -3209,6 +3238,8 @@ async function main() {
     accountAgentOf: hookAgentOf,
     runsOwnTurns: (agent) => deprecatedRunsOwnTurns(agentLoader.find(agent)),
     wakeGateFor,
+    fromOwnOtherAccount: (message) =>
+      saidByOwnOtherAccount(channelRecords, speaksAsRomesOwnAccount, message),
   });
   await connectionMessages.register();
   // Every app that declares a channel-message hook hears through its own,
@@ -3263,7 +3294,7 @@ async function main() {
   // list when its Connection first unlocks Talk, before its stream starts, and
   // a hook that takes added channels subscribes to it.
   connectionRegistry.onUnlocked("chat", (connection) => {
-    const channel = joinLaterChannel({ ...portsDeps, readBack, channels }, connection);
+    const channel = joinLaterChannel({ ...portsDeps, db, readBack, channels }, connection);
     if (!channel) return;
     recordedChannels.push(...chatsWired.recordedSends([channel]));
     const added = legacyChatIdChannels(

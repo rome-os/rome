@@ -1,4 +1,5 @@
 import { type Action, type ActionRegistry, type ActionSource, onAccount } from "./types.js";
+import { accountArgumentMissing, accountFieldOf } from "./account-argument.js";
 import type { ArtifactMetadata } from "../types.js";
 import { validateActionArgs } from "./validate-action-args.js";
 import {
@@ -86,22 +87,44 @@ export class ActionRegistryImpl implements ActionRegistry {
     return this.get(name)?.config.visibility === "explicit";
   }
 
-  /** Checks args against the named action's input schema. Returns an error
-   * message, or null when the args fit, the action declares no schema, or the
-   * action is unknown (`has()` answers that). */
+  /** Checks the args of a call to save: against the named action's input schema, and
+   * whether they must name an account. Returns an error message, or null when the
+   * args fit or the action is unknown (`has()` answers that). */
   validateArgs(name: string, args: Record<string, unknown>, account?: string): string | null {
     const action = this.get(name);
     if (!action) return null;
-    return validateActionArgs(action.config.name, args, onAccount(action, account).inputSchema);
+    return (
+      validateActionArgs(action.config.name, args, onAccount(action, account).inputSchema) ??
+      this.#accountMissingIn(action, args)
+    );
+  }
+
+  accountToName(name: string, args: Record<string, unknown>, account?: string): string | null {
+    const action = this.get(name);
+    if (!action) return null;
+    const { unnamed, refused } = onAccount(action, account);
+    if (account !== undefined) return (accountFieldOf(action.inputSchema) && refused) || null;
+    return (unnamed && refused) || this.#accountMissingIn(action, args);
+  }
+
+  #accountMissingIn(action: Action, args: Record<string, unknown>): string | null {
+    return accountArgumentMissing(action.inputSchema, args, (service) =>
+      this.sources.flatMap((source) => source.accountsOf?.(service) ?? []),
+    );
   }
 
   /** The account a call of the named action means, or why it reaches none.
-   *  Neither for an action that takes no account. */
-  accountFor(name: string, account?: string): { account?: string; error?: string } {
+   *  Neither for an action that takes no account. `accounts` lists those to choose from
+   *  when the call must name one and does not. */
+  accountFor(
+    name: string,
+    account?: string,
+  ): { account?: string; error?: string; accounts?: readonly string[] } {
     const action = this.get(name);
     if (!action) return {};
-    const { account: meant, refused } = onAccount(action, account);
-    return refused === undefined ? { account: meant } : { error: refused };
+    const { account: meant, refused, accounts } = onAccount(action, account);
+    if (refused === undefined) return { account: meant };
+    return { error: refused, ...(accounts ? { accounts } : {}) };
   }
 
   getCanonicalName(name: string): string | undefined {

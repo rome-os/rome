@@ -57,18 +57,18 @@ function routineOwnerKey(row: { args?: unknown; createdBy?: unknown }): string |
   return row.createdBy ? sessionOwnerKey(row.createdBy as SessionActor) : "guardian";
 }
 
-/** The account in the draft of a chat's card, by the card's key. */
-function draftAccount(
+/** A chat's draft card, by its key. */
+function draftCard(
   messages: readonly { content: string }[],
   routineKey: string,
-): string | undefined {
+): { draft?: { account?: string }; eventAccount?: string } | undefined {
   for (const { content } of messages) {
     if (!content.startsWith("[{") || !content.includes(routineKey)) continue;
     const card = JSON.parse(content).find(
       (part: { type?: string; routineKey?: string }) =>
         part.type === "routine_draft_card" && part.routineKey === routineKey,
     );
-    if (card) return card.draft?.account;
+    if (card) return card;
   }
   return undefined;
 }
@@ -153,11 +153,20 @@ export function routinesRoutes(deps: ApiDeps): Hono {
     // the account its draft has. Any other action takes none, and is refused one.
     const takesAccount =
       body.actionName && (serviceOf(body.actionName) || body.actionName.startsWith("device:"));
-    const account =
-      body.account ??
-      (madeIn && body.key && takesAccount
-        ? draftAccount(await deps.webchatRepo.getMessages(madeIn), body.key)
-        : undefined);
+    // The accounts to choose from, when the trigger must name one and does not.
+    let { trigger } = body;
+    const several =
+      trigger?.type === "event-bus" && typeof trigger.eventName === "string" && !trigger.account
+        ? deps.eventAccountFor?.(trigger.eventName)
+        : undefined;
+    const card =
+      madeIn && body.key && ((!body.account && takesAccount) || several?.error)
+        ? draftCard(await deps.webchatRepo.getMessages(madeIn), body.key)
+        : undefined;
+    const account = body.account ?? (takesAccount ? card?.draft?.account : undefined);
+    // The card was made while its service had one account, and means that one.
+    if (several?.error && card?.eventAccount && trigger?.type === "event-bus")
+      trigger = { ...trigger, account: card.eventAccount };
 
     let result: Awaited<ReturnType<typeof createRoutine>>;
     try {
@@ -168,7 +177,7 @@ export function routinesRoutes(deps: ApiDeps): Hono {
         {
           name: body.name,
           ...(body.key !== undefined ? { key: body.key } : {}),
-          trigger: body.trigger,
+          trigger,
           actionName: body.actionName,
           ...(account !== undefined ? { account } : {}),
           ...(body.args !== undefined ? { args: body.args } : {}),
@@ -195,8 +204,15 @@ export function routinesRoutes(deps: ApiDeps): Hono {
     }
     if (result.status === "error") {
       if (result.existingId) return keyTaken(result.existingId);
-      const { error, eventAccounts } = result;
-      return c.json({ error, ...(eventAccounts ? { eventAccounts } : {}) }, 400);
+      const { error, eventAccounts, actionAccounts } = result;
+      return c.json(
+        {
+          error,
+          ...(eventAccounts ? { eventAccounts } : {}),
+          ...(actionAccounts ? { actionAccounts } : {}),
+        },
+        400,
+      );
     }
     const id = result.data.routineId;
     const [inserted] = await deps.db.select().from(routines).where(eq(routines.id, id));

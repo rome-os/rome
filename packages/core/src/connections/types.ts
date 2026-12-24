@@ -436,7 +436,7 @@ interface KindDeclaration {
    *  and the list says why. */
   needsRomeCloud?: boolean;
   /** True when the guardian can add another account of this connection kind, each
-   *  with its own Connection and channel. A connection kind that keeps its stores or
+   *  with its own Connection and channel. The sign-in then says which one it is for. A connection kind that keeps its stores or
    *  adapter state under one channel, or is a single presence by nature
    *  (webchat, email), leaves it unset. Vocabulary:
    *  docs/domains/chats.md#account. */
@@ -451,6 +451,10 @@ interface KindDeclaration {
    *  (docs/design/connections.md). A connection kind that leaves it
    *  unset, or a profile it answers null for, is never refused. */
   accountIdOf?(profile: ProfileRecord): string | null;
+  /** Whether `recorded`, a connected account's profile whose id is not that of
+   *  `signedIn`, is the same account all the same. For a kind that came to read
+   *  the id from something else, so an account connected before is known again. */
+  knowsAgain?(recorded: ProfileRecord, signedIn: ProfileRecord): boolean;
   /** The kind of link an agent has to this kind's accounts: `own_account` for
    *  an account made for the agent, `delegate` for the guardian's own signed-in
    *  account. A kind that leaves it unset takes no agent. It is the one place

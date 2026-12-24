@@ -1,15 +1,21 @@
 import { describe, it, expect, beforeEach, afterEach } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import { createTestDb, type TestDb, identityConnectionKindOf } from "../../test/db.js";
-import { LinkedInStoreRepository, linkedInMemberIdFromProfileUrl } from "./linkedin-store.js";
+import {
+  type LinkedInMirror,
+  LinkedInStoreRepository,
+  linkedInMemberIdFromProfileUrl,
+} from "./linkedin-store.js";
 
 describe("LinkedInStoreRepository", () => {
   let testDb: TestDb;
   let repo: LinkedInStoreRepository;
+  let mirror: LinkedInMirror;
 
   beforeEach(() => {
     testDb = createTestDb();
     repo = new LinkedInStoreRepository(testDb.db);
+    mirror = repo.mirrorOf("me");
   });
 
   afterEach(() => {
@@ -29,9 +35,9 @@ describe("LinkedInStoreRepository", () => {
 
   it("upserts threads and reads back watermarks", async () => {
     const at = new Date("2026-08-19T20:00:00Z");
-    await repo.upsertThreads([thread("t1", at)]);
+    await mirror.upsertThreads([thread("t1", at)]);
 
-    const cursors = await repo.getThreadCursors(["t1", "missing"]);
+    const cursors = await mirror.getThreadCursors(["t1", "missing"]);
     expect(cursors.size).toBe(1);
     const cursor = cursors.get("t1");
     expect(cursor?.lastMessageAt?.getTime()).toBe(at.getTime());
@@ -44,49 +50,49 @@ describe("LinkedInStoreRepository", () => {
     const recipient = { participantId: "ACoAAAda", type: "member", isSelf: false };
     const owner = { participantId: "ACoAASelf", type: "member", isSelf: true };
     const seed = async (id = "reply-thread") => {
-      await repo.upsertThreads([thread(id, new Date())]);
-      await repo.upsertThreadParticipants(id, [recipient, owner]);
-      await repo.markThreadSynced(id, { isGroup: false });
+      await mirror.upsertThreads([thread(id, new Date())]);
+      await mirror.upsertThreadParticipants(id, [recipient, owner]);
+      await mirror.markThreadSynced(id, { isGroup: false });
     };
 
     it("resolves a member to an existing direct thread and rechecks the same target by thread", async () => {
       await seed();
-      const target = await repo.findReplyTarget({ participantId: recipient.participantId });
+      const target = await mirror.findReplyTarget({ participantId: recipient.participantId });
       expect(target).toEqual({
         threadId: "reply-thread",
         threadUrl: thread("reply-thread", new Date()).threadUrl,
         participantId: recipient.participantId,
         selfParticipantId: owner.participantId,
       });
-      expect(await repo.findReplyTarget({ threadId: "reply-thread" })).toEqual(target);
-      expect(await repo.findReplyTarget({ participantId: owner.participantId })).toBeNull();
+      expect(await mirror.findReplyTarget({ threadId: "reply-thread" })).toEqual(target);
+      expect(await mirror.findReplyTarget({ participantId: owner.participantId })).toBeNull();
     });
 
     it("does not choose between multiple direct conversations", async () => {
       await seed("one");
       await seed("two");
-      expect(await repo.findReplyTarget({ participantId: recipient.participantId })).toBeNull();
+      expect(await mirror.findReplyTarget({ participantId: recipient.participantId })).toBeNull();
     });
 
     it("refuses groups, incomplete membership, and missing threads", async () => {
-      expect(await repo.findReplyTarget({ threadId: "missing" })).toBeNull();
+      expect(await mirror.findReplyTarget({ threadId: "missing" })).toBeNull();
       await seed();
-      await repo.markThreadSynced("reply-thread", { isGroup: true });
-      expect(await repo.findReplyTarget({ threadId: "reply-thread" })).toBeNull();
-      await repo.markThreadSynced("reply-thread", { isGroup: false });
-      await repo.upsertThreadParticipants("reply-thread", [
+      await mirror.markThreadSynced("reply-thread", { isGroup: true });
+      expect(await mirror.findReplyTarget({ threadId: "reply-thread" })).toBeNull();
+      await mirror.markThreadSynced("reply-thread", { isGroup: false });
+      await mirror.upsertThreadParticipants("reply-thread", [
         recipient,
         owner,
         { ...recipient, participantId: "ACoAAThird" },
       ]);
-      expect(await repo.findReplyTarget({ threadId: "reply-thread" })).toBeNull();
-      await repo.upsertThreadParticipants("reply-thread", [recipient]);
-      expect(await repo.findReplyTarget({ threadId: "reply-thread" })).toBeNull();
+      expect(await mirror.findReplyTarget({ threadId: "reply-thread" })).toBeNull();
+      await mirror.upsertThreadParticipants("reply-thread", [recipient]);
+      expect(await mirror.findReplyTarget({ threadId: "reply-thread" })).toBeNull();
     });
 
     it("refuses membership inferred only from message senders", async () => {
-      await repo.upsertThreads([thread("seeded", new Date())]);
-      await repo.upsertMessages(
+      await mirror.upsertThreads([thread("seeded", new Date())]);
+      await mirror.upsertMessages(
         [recipient, owner].map((p) => ({
           threadId: "seeded",
           messageId: p.participantId,
@@ -96,16 +102,16 @@ describe("LinkedInStoreRepository", () => {
           text: "hello",
         })),
       );
-      await repo.backfillParticipantsFromMessages();
-      await repo.markThreadSynced("seeded", { isGroup: false });
-      expect(await repo.findReplyTarget({ participantId: recipient.participantId })).toBeNull();
+      await mirror.backfillParticipantsFromMessages();
+      await mirror.markThreadSynced("seeded", { isGroup: false });
+      expect(await mirror.findReplyTarget({ participantId: recipient.participantId })).toBeNull();
     });
   });
 
   it("a re-listed thread keeps learned fields when the listing drops them", async () => {
     const at = new Date("2026-08-19T20:00:00Z");
-    await repo.upsertThreads([thread("t1", at)]);
-    await repo.upsertThreads([
+    await mirror.upsertThreads([thread("t1", at)]);
+    await mirror.upsertThreads([
       {
         threadId: "t1",
         threadUrl: "https://www.linkedin.com/messaging/thread/t1/",
@@ -116,7 +122,7 @@ describe("LinkedInStoreRepository", () => {
       },
     ]);
 
-    const cursor = (await repo.getThreadCursors(["t1"])).get("t1");
+    const cursor = (await mirror.getThreadCursors(["t1"])).get("t1");
     expect(cursor?.lastMessagePreview).toBe("See you Sunday?");
     expect(cursor?.lastMessageAt?.getTime()).toBe(at.getTime());
   });
@@ -130,12 +136,12 @@ describe("LinkedInStoreRepository", () => {
 
   /** One mirrored 1:1 thread with a single message on it. */
   const seedDirectThread = async (threadId: string) => {
-    await repo.upsertThreads([thread(threadId, new Date("2026-08-19T20:00:00Z"))]);
-    await repo.upsertThreadParticipants(threadId, [
+    await mirror.upsertThreads([thread(threadId, new Date("2026-08-19T20:00:00Z"))]);
+    await mirror.upsertThreadParticipants(threadId, [
       { participantId: "ACoAAAda0001", name: "Ada Lovelace", isSelf: false },
       { participantId: "ACoAASelf001", name: "Guardian", isSelf: true },
     ]);
-    await repo.upsertMessages([
+    await mirror.upsertMessages([
       {
         messageId: `${threadId}-m1`,
         threadId,
@@ -156,21 +162,21 @@ describe("LinkedInStoreRepository", () => {
     await seedDirectThread("t1");
     expect((await memberOf("ACoAAAda0001"))?.messageCount).toBe(1);
 
-    await repo.markThreadSynced("t1", {
+    await mirror.markThreadSynced("t1", {
       conversationTitle: "Weekend plans",
       isGroup: true,
     });
 
-    expect((await repo.getThreadCursors(["t1"])).get("t1")?.lastSyncedAt).not.toBeNull();
+    expect((await mirror.getThreadCursors(["t1"])).get("t1")?.lastSyncedAt).not.toBeNull();
     // The snapshot said "group", so the thread stops being Ada's history.
     expect((await memberOf("ACoAAAda0001"))?.messageCount).toBe(0);
   });
 
   it("null snapshot metadata never clears what an earlier snapshot learned", async () => {
     await seedDirectThread("t1");
-    await repo.markThreadSynced("t1", { conversationTitle: "Weekend plans", isGroup: true });
+    await mirror.markThreadSynced("t1", { conversationTitle: "Weekend plans", isGroup: true });
     // A later snapshot from an older plugin reports nothing.
-    await repo.markThreadSynced("t1", { conversationTitle: null, isGroup: null });
+    await mirror.markThreadSynced("t1", { conversationTitle: null, isGroup: null });
 
     // Still a group. A null that overwrote would silently hand nine other
     // people's words back to Ada.
@@ -181,12 +187,12 @@ describe("LinkedInStoreRepository", () => {
     await seedDirectThread("t1");
     // No snapshot has run, so the flag is null — and null is not a group, or a
     // thread would be withheld from its own counterparty until one did.
-    expect((await repo.getThreadCursors(["t1"])).get("t1")?.lastSyncedAt).toBeNull();
+    expect((await mirror.getThreadCursors(["t1"])).get("t1")?.lastSyncedAt).toBeNull();
     expect((await memberOf("ACoAAAda0001"))?.messageCount).toBe(1);
   });
 
   it("message upsert is idempotent and refreshes mutable fields", async () => {
-    await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+    await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
     const base = {
       messageId: "m1",
       threadId: "t1",
@@ -200,17 +206,17 @@ describe("LinkedInStoreRepository", () => {
       subject: null,
       reactionCount: null,
     };
-    await repo.upsertMessages([base]);
+    await mirror.upsertMessages([base]);
     // The same message re-snapshotted later: an edit and a new reaction.
-    await repo.upsertMessages([{ ...base, text: "See you Sunday at 7?", reactionCount: 2 }]);
+    await mirror.upsertMessages([{ ...base, text: "See you Sunday at 7?", reactionCount: 2 }]);
 
-    const history = await repo.fetchHistory("t1", new Date(0));
+    const history = await mirror.fetchHistory("t1", new Date(0));
     expect(history).toHaveLength(1);
     expect(history[0].text).toBe("See you Sunday at 7?");
   });
 
   it("fetchHistory scopes by thread, filters by since, and orders chronologically", async () => {
-    await repo.upsertThreads([
+    await mirror.upsertThreads([
       thread("t1", new Date("2026-08-19T20:00:00Z")),
       thread("t2", new Date("2026-08-19T20:00:00Z")),
     ]);
@@ -227,16 +233,16 @@ describe("LinkedInStoreRepository", () => {
       subject: null,
       reactionCount: null,
     });
-    await repo.upsertMessages([
+    await mirror.upsertMessages([
       msg("t1", "m-old", "2026-08-10T10:00:00Z", "old"),
       msg("t1", "m-new", "2026-08-19T10:00:00Z", "new"),
       msg("t2", "m-other", "2026-08-19T11:00:00Z", "other thread"),
     ]);
 
-    const all = await repo.fetchHistory(null, new Date("2026-08-01T00:00:00Z"));
+    const all = await mirror.fetchHistory(null, new Date("2026-08-01T00:00:00Z"));
     expect(all.map((m) => m.messageId)).toEqual(["m-old", "m-new", "m-other"]);
 
-    const recentT1 = await repo.fetchHistory("t1", new Date("2026-08-15T00:00:00Z"));
+    const recentT1 = await mirror.fetchHistory("t1", new Date("2026-08-15T00:00:00Z"));
     expect(recentT1.map((m) => m.messageId)).toEqual(["m-new"]);
     expect(recentT1[0].threadName).toBe("Ada Lovelace");
   });
@@ -304,11 +310,11 @@ describe("LinkedInStoreRepository", () => {
     });
 
     it("upserting the same participant set twice leaves one row per participant", async () => {
-      await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
-      await repo.upsertThreadParticipants("t1", [ada, grace, self]);
-      await repo.upsertThreadParticipants("t1", [ada, grace, self]);
+      await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+      await mirror.upsertThreadParticipants("t1", [ada, grace, self]);
+      await mirror.upsertThreadParticipants("t1", [ada, grace, self]);
 
-      const participants = await repo.getThreadParticipants("t1");
+      const participants = await mirror.getThreadParticipants("t1");
       expect(participants.map((p) => p.participantId)).toEqual([
         ada.participantId,
         grace.participantId,
@@ -323,11 +329,11 @@ describe("LinkedInStoreRepository", () => {
     });
 
     it("upserting a smaller set for a thread drops the members that are gone", async () => {
-      await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
-      await repo.upsertThreadParticipants("t1", [ada, grace, self]);
-      await repo.upsertThreadParticipants("t1", [ada, self]);
+      await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+      await mirror.upsertThreadParticipants("t1", [ada, grace, self]);
+      await mirror.upsertThreadParticipants("t1", [ada, self]);
 
-      const participants = await repo.getThreadParticipants("t1");
+      const participants = await mirror.getThreadParticipants("t1");
       expect(participants.map((p) => p.participantId)).toEqual([
         ada.participantId,
         self.participantId,
@@ -340,15 +346,15 @@ describe("LinkedInStoreRepository", () => {
     });
 
     it("returns each participant's person-level facts, refreshed by a later snapshot", async () => {
-      await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
-      await repo.upsertThreadParticipants("t1", [ada, self]);
+      await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+      await mirror.upsertThreadParticipants("t1", [ada, self]);
       // A later snapshot: Ada changed her headline, and reports no type.
-      await repo.upsertThreadParticipants("t1", [
+      await mirror.upsertThreadParticipants("t1", [
         { ...ada, headline: "Countess of Lovelace", type: null },
         self,
       ]);
 
-      const participants = await repo.getThreadParticipants("t1");
+      const participants = await mirror.getThreadParticipants("t1");
       const row = participants.find((p) => p.participantId === ada.participantId);
       expect(row?.name).toBe("Ada Lovelace");
       expect(row?.headline).toBe("Countess of Lovelace");
@@ -359,33 +365,33 @@ describe("LinkedInStoreRepository", () => {
     });
 
     it("the reverse lookup returns every thread a participant belongs to", async () => {
-      await repo.upsertThreads([
+      await mirror.upsertThreads([
         thread("t1", new Date("2026-08-19T20:00:00Z")),
         thread("t2", new Date("2026-08-18T20:00:00Z")),
         thread("t3", new Date("2026-08-17T20:00:00Z")),
       ]);
-      await repo.upsertThreadParticipants("t1", [ada, self]);
-      await repo.upsertThreadParticipants("t2", [ada, grace, self]);
-      await repo.upsertThreadParticipants("t3", [grace, self]);
+      await mirror.upsertThreadParticipants("t1", [ada, self]);
+      await mirror.upsertThreadParticipants("t2", [ada, grace, self]);
+      await mirror.upsertThreadParticipants("t3", [grace, self]);
 
-      expect(await repo.getParticipantThreadIds(ada.participantId)).toEqual(["t1", "t2"]);
-      expect(await repo.getParticipantThreadIds(grace.participantId)).toEqual(["t2", "t3"]);
-      expect(await repo.getParticipantThreadIds(self.participantId)).toEqual(["t1", "t2", "t3"]);
-      expect(await repo.getParticipantThreadIds("ACoAANobody")).toEqual([]);
+      expect(await mirror.getParticipantThreadIds(ada.participantId)).toEqual(["t1", "t2"]);
+      expect(await mirror.getParticipantThreadIds(grace.participantId)).toEqual(["t2", "t3"]);
+      expect(await mirror.getParticipantThreadIds(self.participantId)).toEqual(["t1", "t2", "t3"]);
+      expect(await mirror.getParticipantThreadIds("ACoAANobody")).toEqual([]);
     });
 
     it("an empty set clears a thread's membership and reads back empty", async () => {
-      await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
-      await repo.upsertThreadParticipants("t1", [ada, self]);
-      await repo.upsertThreadParticipants("t1", []);
+      await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+      await mirror.upsertThreadParticipants("t1", [ada, self]);
+      await mirror.upsertThreadParticipants("t1", []);
 
-      expect(await repo.getThreadParticipants("t1")).toEqual([]);
-      expect(await repo.getParticipantThreadIds(ada.participantId)).toEqual([]);
+      expect(await mirror.getThreadParticipants("t1")).toEqual([]);
+      expect(await mirror.getParticipantThreadIds(ada.participantId)).toEqual([]);
     });
 
     it("a failure part-way through a replace leaves the previous set intact", async () => {
-      await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
-      await repo.upsertThreadParticipants("t1", [grace]);
+      await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+      await mirror.upsertThreadParticipants("t1", [grace]);
 
       // More than one chunk, with the failure in the last one: without a
       // transaction the earlier chunks land and the thread ends up
@@ -406,9 +412,9 @@ describe("LinkedInStoreRepository", () => {
         isSelf: false,
       };
 
-      await expect(repo.upsertThreadParticipants("t1", [...many, unbindable])).rejects.toThrow();
+      await expect(mirror.upsertThreadParticipants("t1", [...many, unbindable])).rejects.toThrow();
 
-      expect((await repo.getThreadParticipants("t1")).map((p) => p.participantId)).toEqual([
+      expect((await mirror.getThreadParticipants("t1")).map((p) => p.participantId)).toEqual([
         grace.participantId,
       ]);
       const accounts = testDb.db.all(sql`
@@ -418,31 +424,31 @@ describe("LinkedInStoreRepository", () => {
     });
 
     it("is_self survives a re-snapshot and follows the viewer's answer", async () => {
-      await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
-      await repo.upsertThreadParticipants("t1", [ada, self]);
+      await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+      await mirror.upsertThreadParticipants("t1", [ada, self]);
       // A later snapshot reporting the same set must not flip the owner's row.
-      await repo.upsertThreadParticipants("t1", [ada, self]);
+      await mirror.upsertThreadParticipants("t1", [ada, self]);
 
-      const after = await repo.getThreadParticipants("t1");
+      const after = await mirror.getThreadParticipants("t1");
       expect(after.find((p) => p.participantId === self.participantId)?.isSelf).toBe(true);
       expect(after.find((p) => p.participantId === ada.participantId)?.isSelf).toBe(false);
     });
 
     it("membership is per thread — one thread's set never disturbs another's", async () => {
-      await repo.upsertThreads([
+      await mirror.upsertThreads([
         thread("t1", new Date("2026-08-19T20:00:00Z")),
         thread("t2", new Date("2026-08-18T20:00:00Z")),
       ]);
-      await repo.upsertThreadParticipants("t1", [ada, grace]);
-      await repo.upsertThreadParticipants("t2", [ada]);
+      await mirror.upsertThreadParticipants("t1", [ada, grace]);
+      await mirror.upsertThreadParticipants("t2", [ada]);
       // Rewriting t2 down to nothing leaves t1 untouched.
-      await repo.upsertThreadParticipants("t2", []);
+      await mirror.upsertThreadParticipants("t2", []);
 
-      expect((await repo.getThreadParticipants("t1")).map((p) => p.participantId)).toEqual([
+      expect((await mirror.getThreadParticipants("t1")).map((p) => p.participantId)).toEqual([
         ada.participantId,
         grace.participantId,
       ]);
-      expect(await repo.getParticipantThreadIds(ada.participantId)).toEqual(["t1"]);
+      expect(await mirror.getParticipantThreadIds(ada.participantId)).toEqual(["t1"]);
     });
 
     // These tables are a cache of a pull-only mirror, so a read of them has to
@@ -450,20 +456,20 @@ describe("LinkedInStoreRepository", () => {
     // with that timestamp; a null one means "never authoritatively read".
     describe("membership freshness", () => {
       it("a thread that has never been read reports a null last-read time", async () => {
-        await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+        await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
 
-        const set = await repo.getThreadParticipantSet("t1");
+        const set = await mirror.getThreadParticipantSet("t1");
         expect(set.participants).toEqual([]);
         expect(set.lastReadAt).toBeNull();
       });
 
       it("replacing a thread's participants records when the membership was read", async () => {
-        await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+        await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
         const before = Date.now();
-        await repo.upsertThreadParticipants("t1", [ada, self]);
+        await mirror.upsertThreadParticipants("t1", [ada, self]);
         const after = Date.now();
 
-        const set = await repo.getThreadParticipantSet("t1");
+        const set = await mirror.getThreadParticipantSet("t1");
         expect(set.participants.map((p) => p.participantId)).toEqual([
           ada.participantId,
           self.participantId,
@@ -474,35 +480,35 @@ describe("LinkedInStoreRepository", () => {
         expect(readAt).toBeGreaterThanOrEqual(Math.floor(before / 1000) * 1000);
         expect(readAt).toBeLessThanOrEqual(after);
         expect(
-          (await repo.getThreadCursors(["t1"])).get("t1")?.participantsLastReadAt?.getTime(),
+          (await mirror.getThreadCursors(["t1"])).get("t1")?.participantsLastReadAt?.getTime(),
         ).toBe(readAt);
       });
 
       it("a later read advances the last-read time", async () => {
-        await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
-        await repo.upsertThreadParticipants("t1", [ada]);
+        await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+        await mirror.upsertThreadParticipants("t1", [ada]);
         // Backdate the first read so the second is unambiguously newer than it.
         testDb.db.run(
           sql`UPDATE linkedin_threads SET participants_last_read_at = 1000 WHERE thread_id = 't1'`,
         );
 
-        await repo.upsertThreadParticipants("t1", [ada, grace]);
+        await mirror.upsertThreadParticipants("t1", [ada, grace]);
 
-        const set = await repo.getThreadParticipantSet("t1");
+        const set = await mirror.getThreadParticipantSet("t1");
         expect(set.lastReadAt?.getTime()).toBeGreaterThan(1000 * 1000);
       });
 
       it("a re-read whose membership changed leaves the stored set matching it", async () => {
-        await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
-        await repo.upsertThreadParticipants("t1", [ada, grace, self]);
+        await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+        await mirror.upsertThreadParticipants("t1", [ada, grace, self]);
         // Grace left, a new member joined.
-        await repo.upsertThreadParticipants("t1", [
+        await mirror.upsertThreadParticipants("t1", [
           ada,
           self,
           { ...grace, participantId: "ACoAANew00004", name: "New Person" },
         ]);
 
-        const set = await repo.getThreadParticipantSet("t1");
+        const set = await mirror.getThreadParticipantSet("t1");
         expect(set.participants.map((p) => p.participantId).sort()).toEqual([
           ada.participantId,
           "ACoAANew00004",
@@ -514,15 +520,15 @@ describe("LinkedInStoreRepository", () => {
 
     describe("participant profile freshness", () => {
       it("replaces membership without claiming that profile metadata was refreshed", async () => {
-        await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+        await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
 
-        await repo.replaceThreadParticipantMembership("t1", [
+        await mirror.replaceThreadParticipantMembership("t1", [
           { participantId: ada.participantId, isSelf: false },
           { participantId: self.participantId, isSelf: true },
         ]);
 
-        expect((await repo.getThreadParticipantSet("t1")).lastReadAt).not.toBeNull();
-        const states = await repo.getParticipantProfileSyncStates([
+        expect((await mirror.getThreadParticipantSet("t1")).lastReadAt).not.toBeNull();
+        const states = await mirror.getParticipantProfileSyncStates([
           ada.participantId,
           self.participantId,
         ]);
@@ -536,18 +542,18 @@ describe("LinkedInStoreRepository", () => {
 
       it("a successful profile sync stores metadata and clears prior backoff", async () => {
         const retryAt = new Date("2026-09-12T06:00:00Z");
-        await repo.recordParticipantProfileSyncFailure(
+        await mirror.recordParticipantProfileSyncFailure(
           { participantId: ada.participantId, isSelf: false },
           3,
           retryAt,
         );
 
-        await repo.upsertParticipantProfile({
+        await mirror.upsertParticipantProfile({
           ...ada,
           profileUrl: "https://www.linkedin.com/in/ACoAAAda0001/",
         });
 
-        const state = (await repo.getParticipantProfileSyncStates([ada.participantId])).get(
+        const state = (await mirror.getParticipantProfileSyncStates([ada.participantId])).get(
           ada.participantId,
         );
         expect(state?.lastSuccessfulSyncAt).not.toBeNull();
@@ -562,19 +568,19 @@ describe("LinkedInStoreRepository", () => {
       });
 
       it("a failure preserves the last success and retry state across repository instances", async () => {
-        await repo.upsertParticipantProfile(ada);
-        const successfulAt = (await repo.getParticipantProfileSyncStates([ada.participantId])).get(
-          ada.participantId,
-        )?.lastSuccessfulSyncAt;
+        await mirror.upsertParticipantProfile(ada);
+        const successfulAt = (
+          await mirror.getParticipantProfileSyncStates([ada.participantId])
+        ).get(ada.participantId)?.lastSuccessfulSyncAt;
         const retryAt = new Date("2026-09-12T06:00:00Z");
 
-        await repo.recordParticipantProfileSyncFailure(
+        await mirror.recordParticipantProfileSyncFailure(
           { participantId: ada.participantId, isSelf: false },
           2,
           retryAt,
         );
 
-        const recreated = new LinkedInStoreRepository(testDb.db);
+        const recreated = new LinkedInStoreRepository(testDb.db).mirrorOf("me");
         expect(
           (await recreated.getParticipantProfileSyncStates([ada.participantId])).get(
             ada.participantId,
@@ -604,8 +610,8 @@ describe("LinkedInStoreRepository", () => {
 
     describe("participant read", () => {
       beforeEach(async () => {
-        await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
-        await repo.upsertThreadParticipants("t1", [ada, self]);
+        await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+        await mirror.upsertThreadParticipants("t1", [ada, self]);
       });
 
       it("lists every mirrored account with its thread count", async () => {
@@ -648,8 +654,8 @@ describe("LinkedInStoreRepository", () => {
       });
 
       it("seeds participants and membership from stored messages", async () => {
-        await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
-        await repo.upsertMessages([
+        await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+        await mirror.upsertMessages([
           message("t1", "m1"),
           message("t1", "m2", {
             senderName: "Me Myself",
@@ -659,11 +665,11 @@ describe("LinkedInStoreRepository", () => {
           }),
         ]);
 
-        const result = await repo.backfillParticipantsFromMessages();
+        const result = await mirror.backfillParticipantsFromMessages();
         expect(result.threads).toBe(1);
         expect(result.participants).toBe(2);
 
-        const set = await repo.getThreadParticipantSet("t1");
+        const set = await mirror.getThreadParticipantSet("t1");
         expect(set.participants.map((p) => p.participantId)).toEqual([
           "ACoAAAda0001",
           "ACoAASelf0003",
@@ -678,67 +684,67 @@ describe("LinkedInStoreRepository", () => {
       });
 
       it("a seeded thread is not marked as read — the seed is not an authoritative read", async () => {
-        await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
-        await repo.upsertMessages([message("t1", "m1")]);
+        await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+        await mirror.upsertMessages([message("t1", "m1")]);
 
-        await repo.backfillParticipantsFromMessages();
+        await mirror.backfillParticipantsFromMessages();
 
         // Senders alone cannot prove membership: a lurker is invisible here, so
         // the set must not claim the authority of a real participant read.
-        expect((await repo.getThreadParticipantSet("t1")).lastReadAt).toBeNull();
+        expect((await mirror.getThreadParticipantSet("t1")).lastReadAt).toBeNull();
       });
 
       it("skips a thread whose membership has already been read", async () => {
-        await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+        await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
         // The authoritative read says Grace is the only member; Ada has since
         // left, even though her messages are still mirrored.
-        await repo.upsertThreadParticipants("t1", [grace]);
-        await repo.upsertMessages([message("t1", "m1")]);
+        await mirror.upsertThreadParticipants("t1", [grace]);
+        await mirror.upsertMessages([message("t1", "m1")]);
 
-        const result = await repo.backfillParticipantsFromMessages();
+        const result = await mirror.backfillParticipantsFromMessages();
         expect(result.threads).toBe(0);
 
-        expect((await repo.getThreadParticipants("t1")).map((p) => p.participantId)).toEqual([
+        expect((await mirror.getThreadParticipants("t1")).map((p) => p.participantId)).toEqual([
           grace.participantId,
         ]);
       });
 
       it("is idempotent and never duplicates an account across threads", async () => {
-        await repo.upsertThreads([
+        await mirror.upsertThreads([
           thread("t1", new Date("2026-08-19T20:00:00Z")),
           thread("t2", new Date("2026-08-18T20:00:00Z")),
         ]);
-        await repo.upsertMessages([message("t1", "m1"), message("t2", "m2")]);
+        await mirror.upsertMessages([message("t1", "m1"), message("t2", "m2")]);
 
-        await repo.backfillParticipantsFromMessages();
-        await repo.backfillParticipantsFromMessages();
+        await mirror.backfillParticipantsFromMessages();
+        await mirror.backfillParticipantsFromMessages();
 
         const accounts = testDb.db.all(
           sql`SELECT participant_id FROM linkedin_participants`,
         ) as Array<{ participant_id: string }>;
         expect(accounts.map((r) => r.participant_id)).toEqual(["ACoAAAda0001"]);
-        expect(await repo.getParticipantThreadIds("ACoAAAda0001")).toEqual(["t1", "t2"]);
+        expect(await mirror.getParticipantThreadIds("ACoAAAda0001")).toEqual(["t1", "t2"]);
       });
 
       it("keeps facts an authoritative read already learned", async () => {
-        await repo.upsertThreads([
+        await mirror.upsertThreads([
           thread("t1", new Date("2026-08-19T20:00:00Z")),
           thread("t2", new Date("2026-08-18T20:00:00Z")),
         ]);
         // t1 was read properly and learned Ada's headline; t2 only has her
         // messages, which report a stale headline.
-        await repo.upsertThreadParticipants("t1", [{ ...ada, headline: "Countess of Lovelace" }]);
-        await repo.upsertMessages([message("t2", "m1", { senderHeadline: "Engineer" })]);
+        await mirror.upsertThreadParticipants("t1", [{ ...ada, headline: "Countess of Lovelace" }]);
+        await mirror.upsertMessages([message("t2", "m1", { senderHeadline: "Engineer" })]);
 
-        await repo.backfillParticipantsFromMessages();
+        await mirror.backfillParticipantsFromMessages();
 
-        const t2 = await repo.getThreadParticipants("t2");
+        const t2 = await mirror.getThreadParticipants("t2");
         expect(t2[0]?.headline).toBe("Countess of Lovelace");
       });
 
       it("ignores senders whose profile URL carries no member id", async () => {
-        await repo.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
-        await repo.upsertMessages([
+        await mirror.upsertThreads([thread("t1", new Date("2026-08-19T20:00:00Z"))]);
+        await mirror.upsertMessages([
           // A vanity URL is a public handle, not the member id the participant
           // tables key on, so it must not become a participant_id.
           message("t1", "m1", { senderProfileUrl: "https://www.linkedin.com/in/ada-lovelace/" }),
@@ -746,9 +752,9 @@ describe("LinkedInStoreRepository", () => {
           message("t1", "m3"),
         ]);
 
-        const result = await repo.backfillParticipantsFromMessages();
+        const result = await mirror.backfillParticipantsFromMessages();
         expect(result.participants).toBe(1);
-        expect((await repo.getThreadParticipants("t1")).map((p) => p.participantId)).toEqual([
+        expect((await mirror.getThreadParticipants("t1")).map((p) => p.participantId)).toEqual([
           "ACoAAAda0001",
         ]);
       });
@@ -812,13 +818,13 @@ describe("LinkedInStoreRepository", () => {
     };
 
     beforeEach(async () => {
-      await repo.upsertThreads([
+      await mirror.upsertThreads([
         thread("t-direct", new Date("2026-08-19T20:00:00Z")),
         thread("t-group", new Date("2026-08-20T20:00:00Z")),
       ]);
-      await repo.upsertThreadParticipants("t-direct", [ada, self]);
-      await repo.upsertThreadParticipants("t-group", [ada, grace, self]);
-      await repo.upsertMessages([
+      await mirror.upsertThreadParticipants("t-direct", [ada, self]);
+      await mirror.upsertThreadParticipants("t-group", [ada, grace, self]);
+      await mirror.upsertMessages([
         message("t-direct", "m-1", "2026-08-19T10:00:00Z", "hello from the 1:1"),
         message("t-direct", "m-2", "2026-08-19T11:00:00Z", "on my way", { senderIsSelf: true }),
         message("t-group", "m-3", "2026-08-20T10:00:00Z", "hello everyone"),
@@ -848,10 +854,10 @@ describe("LinkedInStoreRepository", () => {
       // The flag gets a veto over the membership: a two-row participant set on
       // a thread the snapshot flagged as a group is a set that was read before
       // the rest of the members were.
-      await repo.upsertThreads([thread("t-flagged", new Date("2026-08-21T20:00:00Z"))]);
-      await repo.markThreadSynced("t-flagged", { isGroup: true });
-      await repo.upsertThreadParticipants("t-flagged", [grace, self]);
-      await repo.upsertMessages([
+      await mirror.upsertThreads([thread("t-flagged", new Date("2026-08-21T20:00:00Z"))]);
+      await mirror.markThreadSynced("t-flagged", { isGroup: true });
+      await mirror.upsertThreadParticipants("t-flagged", [grace, self]);
+      await mirror.upsertMessages([
         message("t-flagged", "m-4", "2026-08-21T10:00:00Z", "in a group"),
       ]);
 
@@ -870,12 +876,102 @@ describe("LinkedInStoreRepository", () => {
     });
 
     it("falls back to the InMail subject when a message carries no text", async () => {
-      await repo.upsertMessages([
+      await mirror.upsertMessages([
         message("t-direct", "m-5", "2026-08-19T12:00:00Z", null, { subject: "Role at Analytical" }),
       ]);
       expect((await participantRow(ada.participantId)).lastMessagePreview).toBe(
         "Role at Analytical",
       );
+    });
+  });
+
+  describe("with two of Rome's accounts", () => {
+    const thread = (threadId: string) => ({
+      threadId,
+      threadUrl: `https://www.linkedin.com/messaging/thread/${threadId}/`,
+      unread: false,
+    });
+    const person = (participantId: string, isSelf = false, name = participantId) => ({
+      participantId,
+      name,
+      type: "member",
+      isSelf,
+    });
+    const said = (threadId: string, messageId: string) => ({
+      threadId,
+      messageId,
+      senderIsSelf: false,
+      sentAt: new Date(1_000_000),
+      text: messageId,
+    });
+
+    it("keeps each account's chat with the same person apart", async () => {
+      const work = repo.mirrorOf("work");
+      await mirror.upsertThreads([thread("t-home")]);
+      await mirror.upsertThreadParticipants("t-home", [person("me", true), person("ada")]);
+      await mirror.markThreadSynced("t-home", { isGroup: false });
+      await mirror.upsertMessages([said("t-home", "m1")]);
+      await work.upsertThreads([thread("t-work")]);
+      await work.upsertThreadParticipants("t-work", [person("boss", true), person("ada")]);
+      await work.markThreadSynced("t-work", { isGroup: false });
+      await work.upsertMessages([said("t-work", "m2")]);
+
+      const texts = async (each: LinkedInMirror) =>
+        (await each.fetchHistory(null, new Date(0))).map((message) => message.text);
+      expect(await texts(mirror)).toEqual(["m1"]);
+      expect(await texts(work)).toEqual(["m2"]);
+      expect(await mirror.findReplyTarget({ participantId: "ada" })).toMatchObject({
+        threadId: "t-home",
+        selfParticipantId: "me",
+      });
+      expect(await work.findReplyTarget({ participantId: "ada" })).toMatchObject({
+        threadId: "t-work",
+        selfParticipantId: "boss",
+      });
+      expect(await work.findReplyTarget({ threadId: "t-home" })).toBeNull();
+      expect(await work.getThreadCursors(["t-home"])).toEqual(new Map());
+      expect(await work.getParticipantThreadIds("ada")).toEqual(["t-work"]);
+    });
+
+    it("lets one account's read of a thread leave the other's as it was", async () => {
+      const work = repo.mirrorOf("work");
+      for (const each of [mirror, work]) {
+        await each.upsertThreads([thread("t")]);
+        await each.upsertThreadParticipants("t", [person("ada"), person("grace")]);
+      }
+      await work.upsertThreadParticipants("t", [person("ada", true)]);
+
+      expect(await mirror.getThreadParticipants("t")).toEqual([
+        expect.objectContaining({ participantId: "ada", isSelf: false }),
+        expect.objectContaining({ participantId: "grace" }),
+      ]);
+    });
+
+    it("lists a person once, over both accounts, by their latest name", async () => {
+      const work = repo.mirrorOf("work");
+      await mirror.upsertThreads([thread("t-home")]);
+      await mirror.upsertThreadParticipants("t-home", [
+        person("me", true),
+        person("ada", false, "Zoe Old"),
+      ]);
+      await mirror.upsertMessages([said("t-home", "m1")]);
+      await testDb.db.run(sql`UPDATE linkedin_participants SET updated_at = 1000`);
+      await work.upsertThreads([thread("t-work")]);
+      await work.upsertThreadParticipants("t-work", [
+        person("boss", true),
+        person("ada", false, "Ada New"),
+      ]);
+      await work.upsertMessages([said("t-work", "m2")]);
+
+      const people = (await repo.listParticipants()).filter((row) => !row.isSelf);
+      expect(people).toEqual([
+        expect.objectContaining({
+          participantId: "ada",
+          name: "Ada New",
+          threadCount: 2,
+          messageCount: 2,
+        }),
+      ]);
     });
   });
 });

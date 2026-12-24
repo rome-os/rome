@@ -5,6 +5,7 @@ import {
   linkedInHistoryJson,
   linkedInHistoryRow,
 } from "../../db/repositories/linkedin-store.js";
+import { accountOfChannel } from "../../db/repositories/channel-records.js";
 import { linkedInHistoryMessage } from "./linkedin-history.js";
 import { channelMessageDetail, queryPage, readQueryWindow, type Messages } from "./messages.js";
 import { inList, keysIn, sqlMessages } from "./messages-sql.js";
@@ -29,20 +30,27 @@ import { inList, keysIn, sqlMessages } from "./messages-sql.js";
  * holds however many members of however many people the scope names at once,
  * which a read grouping a whole directory into one pass depends on.
  *
+ * `query` reads what the account of `channel` synced, or, while its record
+ * knows none, the rows Rome knows no account of. The account reads are of a
+ * contact, whichever of Rome's accounts talked with them. A message that two
+ * accounts' mirrors hold is one message there, as the later mirror has it.
+ *
  * Both reads describe a message through the same row mapper, so a line reads
  * the same sender and thread through either. The sender's id is the member id
  * in the profile URL the mirror keeps.
  */
-export function linkedInMessages(db: DrizzleDb): Messages {
-  const mirror = new LinkedInStoreRepository(db);
+export function linkedInMessages(db: DrizzleDb, channel = "linkedin"): Messages {
+  const store = new LinkedInStoreRepository(db);
   return {
     async query({ chatId, since, after, limit }) {
+      const mirror = store.mirrorOf(accountOfChannel(db, channel)?.id ?? "");
       const chat = chatId ?? null;
       const rows = await readQueryWindow(
         (from, count, until) => mirror.fetchHistory(chat, from, count, until),
         { since, after, limit },
       );
-      return queryPage(rows.map(linkedInHistoryMessage), { after, limit });
+      const messages = rows.map((row) => ({ ...linkedInHistoryMessage(row), channel }));
+      return queryPage(messages, { after, limit });
     },
     byAccount: sqlMessages({
       channel: "linkedin",
@@ -60,19 +68,32 @@ export function linkedInMessages(db: DrizzleDb): Messages {
             m.text AS body,
             m.rowid AS detail_key
           FROM linkedin_messages m
-          JOIN linkedin_threads t ON t.thread_id = m.thread_id
+          JOIN linkedin_threads t ON t.account = m.account AND t.thread_id = m.thread_id
           JOIN linkedin_thread_participants tp
-            ON tp.thread_id = m.thread_id AND ${members}
+            ON tp.account = m.account AND tp.thread_id = m.thread_id AND ${members}
           WHERE coalesce(t.is_group, 0) = 0
             AND (
-              SELECT count(*) FROM linkedin_thread_participants x WHERE x.thread_id = m.thread_id
-            ) <= 2`;
+              SELECT count(*) FROM linkedin_thread_participants x
+              WHERE x.account = m.account AND x.thread_id = m.thread_id
+            ) <= 2
+            AND NOT EXISTS (
+              SELECT 1 FROM linkedin_participants p
+              WHERE p.participant_id = tp.participant_id AND p.account = tp.account AND p.is_self
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM linkedin_messages o
+              JOIN linkedin_thread_participants op
+                ON op.thread_id = o.thread_id AND op.participant_id = tp.participant_id
+                  AND op.account = o.account
+              WHERE o.thread_id = m.thread_id AND o.message_id = m.message_id
+                AND o.sender_is_self = m.sender_is_self AND o.rowid > m.rowid
+            )`;
       },
       detail: {
         of: (key) => sql`(
           SELECT ${linkedInHistoryJson()}
           FROM linkedin_messages m
-          LEFT JOIN linkedin_threads t ON t.thread_id = m.thread_id
+          LEFT JOIN linkedin_threads t ON t.account = m.account AND t.thread_id = m.thread_id
           WHERE m.rowid = ${key}
         )`,
         map: (raw) => channelMessageDetail(linkedInHistoryMessage(linkedInHistoryRow(raw))),

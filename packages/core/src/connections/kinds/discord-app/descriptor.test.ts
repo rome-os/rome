@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it, rs } from "@rstest/core";
-import { Deferred, Effect, Scope } from "effect";
+import { Deferred, Effect, Exit, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
 import { accessOf } from "../../access.js";
@@ -14,6 +14,7 @@ import {
   SERVERS_RECHECK_MS,
   SERVERS_REREAD_MS,
 } from "./descriptor.js";
+import { SPACES_WAIT_MS } from "../../messaging/spaces.js";
 import { refusal } from "./errors.js";
 import type { DiscordAppCloud } from "./worker.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
@@ -387,6 +388,31 @@ describe("Rome's Discord bot connection", () => {
       { id: "direct", name: "Direct messages" },
     ]);
     await talker.stop();
+  });
+
+  it("says its spaces by the stored names within the wait for one app, while Discord names none", async () => {
+    const descriptor = createDiscordAppDescriptor({
+      cloud: cloud({ bindings: () => Effect.succeed(WALL_STREET), servers: () => Effect.never }),
+      depositUrl: async () => null,
+      ...people,
+    });
+    const client = descriptor.capabilities.messaging!.createClient(
+      { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
+      fakeKit({}).kit,
+    );
+    const listed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const asking = yield* Effect.forkChild(client.spaces!.list());
+        yield* TestClock.adjust(SPACES_WAIT_MS - 1);
+        return asking.pollUnsafe();
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(listed).toEqual(
+      Exit.succeed([
+        { id: "5", name: "Wall Street" },
+        { id: "direct", name: "Direct messages" },
+      ]),
+    );
   });
 
   it("cannot say its spaces while the Worker does not answer, and says a refused token is refused", async () => {

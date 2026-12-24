@@ -7380,6 +7380,18 @@ describe("Webchat API", () => {
         expect(unnamed.draft).toMatchObject({ account: "the only one" });
       });
 
+      it("keeps the only account a draft's event can mean, beside the draft", async () => {
+        const event = { ...routineInput, kind: "event", eventName: "provider:event:gmail.new" };
+        deps.eventAccountFor = () => ({ accounts: ["yu@acme.com"] });
+        const [one] = await runTurn(proposeEvents(event, "delivered"));
+        expect(one).toMatchObject({ eventAccount: "yu@acme.com" });
+        expect(one.draft).toMatchObject({ trigger: { eventName: "provider:event:gmail.new" } });
+        expect(JSON.stringify(one.draft)).not.toContain("yu@acme.com");
+        deps.eventAccountFor = () => ({ accounts: [] });
+        const [none] = await runTurn(proposeEvents(event, "delivered"));
+        expect(none.eventAccount).toBeUndefined();
+      });
+
       it("writes an activated card keyed by its tool call", async () => {
         const cards = await runTurn(
           proposeEvents({ ...routineInput, activate: true }, "Routine is on (id r-7)."),
