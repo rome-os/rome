@@ -8,7 +8,7 @@ import { createLogger } from "../../logger.js";
 import type { CredentialRejected } from "../errors.js";
 import { GATEWAY_HEADER, type GithubGateway } from "../github-app/gateway.js";
 import type { NotSent } from "../http-call.js";
-import { headerOf } from "../mailbox.js";
+import { headerOf, type MailboxDelivery } from "../mailbox.js";
 import type { CloudEndpoint, PostingService, ReadWebhookRequest } from "../posted-events.js";
 import { type EventSource, NoAnswer, type Progress } from "../service-adapter.js";
 import {
@@ -40,6 +40,9 @@ const TOGETHER_MS = 60_000;
 const AGAIN_MS = 60_000;
 const AT_ONCE = 4;
 
+/** The header a webhook names itself in. */
+const HOOK_ID_HEADER = "x-github-hook-id";
+
 const log = createLogger("github-events");
 
 /** What GitHub was told of one repository or organization. */
@@ -54,8 +57,6 @@ interface Followed {
   /** GitHub's id of a repository followed through the GitHub App. Absent in what an older Rome
    *  kept, until the gateway is asked again. */
   repositoryId?: number;
-  /** When the gateway first refused to follow it again. */
-  refusedAt?: number;
 }
 
 export interface GithubKept {
@@ -77,17 +78,6 @@ interface Settled {
   unanswered?: boolean;
 }
 
-/** The gateway goes on with a repository for this long after it last agreed to. */
-const FOLLOW_LASTS_MS = 24 * 60 * 60_000;
-
-/** Whether the gateway may still post the target's events under a name that is not known here:
- *  its repository was renamed before Rome learned its id. */
-const mayBeRenamed = ([key, { hook, repositoryId, refusedAt }]: [string, Followed]) =>
-  key.startsWith("repo:") &&
-  !hook &&
-  repositoryId === undefined &&
-  (refusedAt === undefined || Date.now() - refusedAt < FOLLOW_LASTS_MS);
-
 const covers = (events: readonly string[], event: string) =>
   events.includes(event) || events.includes(EVERY_EVENT);
 
@@ -98,28 +88,57 @@ const why = (error: GithubRefused | NoAnswer | NotSent) =>
       ? error.message
       : "no answer came";
 
+/** The keys of the targets a delivery is of. A repository that was renamed can be two of them, by
+ *  its older name and by its new one. */
+function keysOf(
+  targets: GithubKept["targets"],
+  { headers }: MailboxDelivery,
+  { repository, organization }: Record<string, unknown>,
+  isOwn: boolean,
+): string[] {
+  const { id, full_name } = (repository ?? {}) as { id?: unknown; full_name?: unknown };
+  const named = keyOf({ repo: String(full_name) });
+  const which = (fits: (followed: Followed, key: string) => boolean) =>
+    Object.keys(targets).filter((key) => fits(targets[key], key));
+
+  if (headerOf(headers, GATEWAY_HEADER) === undefined) {
+    // Whichever webhook brings it, also one that was ended or replaced since: an event has one
+    // id at all of them, so it is told once.
+    const { login } = (organization ?? {}) as { login?: unknown };
+    const hookId = Number(headerOf(headers, HOOK_ID_HEADER));
+    return [named, keyOf({ org: String(login) }), ...which(({ hook }) => hook?.id === hookId)];
+  }
+  // A target with a webhook has the same event from that.
+  const byId = which(
+    ({ hook, repositoryId }) => !hook && repositoryId !== undefined && repositoryId === id,
+  );
+  if (byId.length > 0) return byId;
+  // Its id is not recorded yet, or another repository took the name that was subscribed to.
+  const byName = which(({ hook }, key) => !hook && key === named);
+  if (byName.length > 0 || !isOwn) return byName;
+  // Renamed, and signed for this connection before any id was recorded.
+  return which(({ hook, repositoryId }) => !hook && repositoryId === undefined);
+}
+
 /** Reads a delivery, whichever way it comes. */
 export const readGithubRequest: ReadWebhookRequest<GithubKept> = (
   request,
   { data, syncBy },
-  cloudSecret,
+  { wanted, cloudSecret },
 ) => {
   const own = readDelivery(request, data.secret);
   const event = own ?? readDelivery(request, cloudSecret);
   if (!event) return null;
   if (event === "ping") return { data, syncBy, events: [] };
-  if (!own || headerOf(request.headers, GATEWAY_HEADER) !== undefined) {
-    const { repository } = event.data as { repository?: { id?: unknown; full_name?: unknown } };
-    const followed =
-      Object.values(data.targets).find(
-        ({ repositoryId }) => repositoryId !== undefined && repositoryId === repository?.id,
-      ) ?? data.targets[keyOf({ repo: String(repository?.full_name) })];
-    // Signed with the connection's own secret, one that is not found was renamed.
-    if (!followed && !own && !Object.entries(data.targets).some(mayBeRenamed)) return null;
-    // The app sends every event of a repository.
-    if (followed && !covers(followed.events, event.name)) return { data, syncBy, events: [] };
-  }
-  return { data, syncBy, events: [event] };
+  const keys = keysOf(data.targets, request, event.data, own !== null);
+  // Signed with Rome's one secret, it is some other account's.
+  if (!own && !keys.some((key) => key in data.targets)) return null;
+  const isWanted = keys.some((key) => {
+    const events = wanted.flatMap((each) => (keyOf(targetOf(each)) === key ? each.event : []));
+    const earlier = data.targets[key]?.hook?.earlier ?? [];
+    return events.length > 0 && covers([...events, ...earlier], event.name);
+  });
+  return { data, syncBy, events: isWanted ? [event] : [] };
 };
 
 export function followGithub(
@@ -271,16 +290,7 @@ export function followGithub(
               }));
             return Effect.succeed({
               // Not sure, so that who subscribes again has GitHub asked again.
-              ...(before
-                ? {
-                    followed: {
-                      ...before,
-                      sure: false,
-                      checkedAt: now,
-                      ...(app ? { refusedAt: before.refusedAt ?? now } : {}),
-                    },
-                  }
-                : {}),
+              ...(before ? { followed: { ...before, sure: false, checkedAt: now } } : {}),
               refused: sources.map((source) => ({ source, message })),
             });
           },

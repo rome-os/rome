@@ -258,11 +258,14 @@ async function validateAttachmentSources(input: SendMessageInput): Promise<SendM
   return { ...input, attachments };
 }
 
-/** The guardian's address on the platform of the account it sends from: the
- *  newest of their accounts there. An account of their own that Rome is
- *  connected to, such as a WhatsApp number, writes to none of the others Rome
- *  is connected to. Any other, such as a bot, counts only the first of those,
- *  so connecting a second one does not move its messages there. */
+/**
+ * The guardian's address on the platform of the account it sends from: the newest
+ * of their accounts there that is the sending one, or theirs by more than being
+ * connected to Rome. So connecting an account moves no messages.
+ *
+ * A guardian with neither, as when a bot writes to someone who only connected
+ * accounts, gets it at the first one connected now, or else the newest.
+ */
 async function resolveGuardianThreadId(
   channels: ChannelsService,
   { name: channel, account: from }: ChannelSummary,
@@ -274,18 +277,16 @@ async function resolveGuardianThreadId(
   }
   const accounts = await deps.access.guardianAccounts();
   const there = accounts.filter((candidate) => candidate.platform === platform);
-  let account = there.at(0);
-  if (there.length > 1) {
+  let account = there.find(({ id, byConnecting }) => id === from?.id || !byConnecting);
+  if (!account && there.length > 1) {
     const connected = new Set(
       (await channels.list()).flatMap((summary) =>
         summary.platform === platform && summary.account ? summary.account.id : [],
       ),
     );
-    const fromOwn = there.some(({ id }) => id === from?.id);
-    const first = there.filter(({ id }) => connected.has(id)).at(-1);
-    const kept = fromOwn ? from : first;
-    account = there.find(({ id }) => id === kept?.id || !connected.has(id));
+    account = there.filter(({ id }) => connected.has(id)).at(-1);
   }
+  account ??= there.at(0);
   if (!account) throw new Error(`The guardian has no account on channel "${channel}"`);
   return account.id;
 }

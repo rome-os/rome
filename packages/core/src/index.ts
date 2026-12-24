@@ -2957,6 +2957,7 @@ async function main() {
     claimMailbox: () => mailboxClaims.claim(),
     connectionsTo: (service) =>
       held.all().flatMap((each) => (each.service === service ? each.connectionId : [])),
+    hasSyncState: (connectionId) => eventSubscriptions.syncStateOf(connectionId) !== null,
     cloudSecret: () => cloudSecretOf(db),
   });
   for (const { service } of MAILBOXES)

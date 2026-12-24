@@ -493,23 +493,27 @@ describe("send_message to an account with an opaque id", () => {
     expectSent(chats, FIRST, "2002");
   });
 
+  // `mine` is the guardian's accounts, newest first. One marked * became theirs by
+  // connecting it.
   it.each([
-    // Connecting a number gives it to the guardian last, so "wa-2" is newer.
-    { connected: ["wa-1", "wa-2"], from: "wa-1", mine: ["wa-2", "wa-1"], to: "wa-1" },
-    { connected: ["wa-1", "wa-2"], from: "wa-2", mine: ["wa-2", "wa-1"], to: "wa-2" },
-    // A number Rome is not connected to is where the guardian reads.
-    { connected: ["wa-1"], from: "wa-1", mine: ["own", "wa-1"], to: "own" },
-    { connected: ["wa-1", "wa-2"], from: "wa-1", mine: ["own", "wa-2", "wa-1"], to: "own" },
-    // A bot writes to the guardian's account, connected or not.
-    { connected: ["bot", "signed-in"], from: "bot", mine: ["signed-in"], to: "signed-in" },
-    { connected: ["bot", "own-1"], from: "bot", mine: ["own-1", "old"], to: "own-1" },
-    // Another one connected does not move the bot's messages.
-    {
-      connected: ["bot", "own-1", "own-2"],
-      from: "bot",
-      mine: ["own-2", "own-1", "old"],
-      to: "own-1",
-    },
+    { connected: ["wa-1"], from: "wa-1", mine: ["wa-1*"], to: "wa-1" },
+    { connected: ["wa-1", "wa-2"], from: "wa-1", mine: ["wa-2*", "wa-1*"], to: "wa-1" },
+    { connected: ["wa-1", "wa-2"], from: "wa-2", mine: ["wa-2*", "wa-1*"], to: "wa-2" },
+    // Disconnected again, "wa-2" still does not take them.
+    { connected: ["wa-1"], from: "wa-1", mine: ["wa-2*", "wa-1*"], to: "wa-1" },
+    // The number the guardian writes from keeps them once it is connected too.
+    { connected: ["wa-1"], from: "wa-1", mine: ["own", "wa-1*"], to: "own" },
+    { connected: ["wa-1", "own"], from: "wa-1", mine: ["own", "wa-1*"], to: "own" },
+    { connected: ["wa-1", "wa-2"], from: "wa-1", mine: ["wa-2*", "own", "wa-1*"], to: "own" },
+    // Accounts from before Rome noted this are unmarked.
+    { connected: ["wa-1"], from: "wa-1", mine: ["wa-1", "old"], to: "wa-1" },
+    { connected: ["wa-1", "wa-2"], from: "wa-1", mine: ["wa-2*", "wa-1", "old"], to: "wa-1" },
+    // A bot.
+    { connected: ["bot", "own-1"], from: "bot", mine: ["own-1*"], to: "own-1" },
+    { connected: ["bot", "own-1"], from: "bot", mine: ["own-1*", "coded"], to: "coded" },
+    { connected: ["bot", "own-1"], from: "bot", mine: ["own-2*", "own-1*"], to: "own-1" },
+    { connected: ["bot", "own-1", "own-2"], from: "bot", mine: ["own-2*", "own-1*"], to: "own-1" },
+    { connected: ["bot"], from: "bot", mine: ["own-2*", "own-1*"], to: "own-2" },
   ])("sends to: guardian from $from of $connected to $to", async ({
     connected,
     from,
@@ -517,6 +521,10 @@ describe("send_message to an account with an opaque id", () => {
     to,
   }) => {
     const accountOf = (id: string) => ({ platform: "whatsapp", id });
+    const guardianAccountOf = (name: string) =>
+      name.endsWith("*")
+        ? { ...accountOf(name.slice(0, -1)), byConnecting: true as const }
+        : accountOf(name);
     const adapter = {
       ...accounts(),
       list: async () =>
@@ -532,7 +540,7 @@ describe("send_message to an account with an opaque id", () => {
     await executeSendMessage(
       adapter,
       { channel: from, to: "guardian", text: "hi" },
-      { access: guardianWith(mine.map(accountOf)), chats },
+      { access: guardianWith(mine.map(guardianAccountOf)), chats },
     );
 
     expectSent(chats, from, to);

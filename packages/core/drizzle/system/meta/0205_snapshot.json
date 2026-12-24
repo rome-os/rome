@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "0780f296-9aeb-4e3d-a663-b8757528f7b5",
+  "id": "068378b9-1d72-4b9d-a66c-56d224f21e09",
   "prevId": "ffa84f08-df24-4d81-8d75-57dee4e0a892",
   "tables": {
     "account_codes": {
@@ -269,13 +269,20 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "added_service_accounts": {
-      "name": "added_service_accounts",
+    "added_services": {
+      "name": "added_services",
       "columns": {
-        "connection_id": {
-          "name": "connection_id",
+        "id": {
+          "name": "id",
           "type": "text",
           "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
@@ -296,44 +303,6 @@
         "tools_read_at": {
           "name": "tools_read_at",
           "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "added_service_accounts_connection_id_connections_id_fk": {
-          "name": "added_service_accounts_connection_id_connections_id_fk",
-          "tableFrom": "added_service_accounts",
-          "tableTo": "connections",
-          "columnsFrom": [
-            "connection_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "added_services": {
-      "name": "added_services",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "name": {
-          "name": "name",
-          "type": "text",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
@@ -2401,6 +2370,14 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "by_connecting": {
+          "name": "by_connecting",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": false
         }
       },
       "indexes": {

@@ -132,7 +132,7 @@ export const mailReader =
     signatureHeader: string,
     mailboxField: MailService<Place>["mailboxField"],
   ): ReadWebhookRequest<MailKept<Place>> =>
-  ({ headers, body }, known, cloudSecret) => {
+  ({ headers, body }, known, { cloudSecret }) => {
     const { secret, watch } = known.data;
     const bytes = body ?? new Uint8Array(0);
     const signature = headerOf(headers, signatureHeader);

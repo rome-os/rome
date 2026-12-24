@@ -18,7 +18,6 @@ export interface Post {
 
 export const GATEWAY = "https://github.gateway.test";
 
-/** GitHub's id of each is its place here, from 1. */
 const REPOSITORIES = ["Acme/Web", "Acme/Api"];
 
 export function fakeGithub() {
@@ -29,6 +28,12 @@ export function fakeGithub() {
     installed: [...REPOSITORIES],
     follows: new Set<string>(),
     deposit: { url: "", secret: "" },
+    /** GitHub's id of each repository. */
+    ids: new Map(REPOSITORIES.map((repo, index) => [repo, index + 1])),
+    renamed(from: string, to: string) {
+      app.installed.splice(app.installed.indexOf(from), 1, to);
+      app.ids.set(to, app.ids.get(from)!);
+    },
   };
   const calls: string[] = [];
   const tokens: (string | null)[] = [];
@@ -50,7 +55,7 @@ export function fakeGithub() {
       );
     app.follows.add(repo.toLowerCase());
     app.deposit = { url: body.depositUrl, secret: body.depositSecret };
-    return Response.json({ repo, repositoryId: REPOSITORIES.indexOf(repo) + 1 });
+    return Response.json({ repo, repositoryId: app.ids.get(repo) });
   };
 
   const api = (method: string, url: URL, body: Omit<FakeHook, "id">) => {
@@ -133,7 +138,9 @@ export function fakeGithub() {
           ({ active, events }) =>
             active !== false && (events.includes(event) || events.includes("*")),
         )
-        .map(({ config }) => post(config.url, config.secret))
+        .map(({ id: hook, config }) =>
+          post(config.url, config.secret, { "X-GitHub-Hook-ID": String(hook) }),
+        )
         .concat(viaApp);
     },
   };
