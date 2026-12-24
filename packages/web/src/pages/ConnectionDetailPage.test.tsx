@@ -546,10 +546,24 @@ describe("ConnectionDetailPage — chat rules", () => {
       chatRules,
     });
 
-  it("lists the connection's chat rules on its page", async () => {
-    mockApi([chatting(["enabled", "activation.mode", "session.reset"])]);
+  it("opens the connection's chat rules from a row that says what its chats run on", async () => {
+    const chatRuleDefaults = {
+      enabled: true,
+      activation: { mode: "mention", botMessages: "never", whenOthersMentioned: "ignore" },
+      replies: { placement: "thread" },
+      session: { reset: { mode: "idle", idleDays: 7 } },
+      routing: { agentName: null },
+    } as unknown as ApiConnection["chatRuleDefaults"];
+    mockApi([
+      { ...chatting(["enabled", "activation.mode", "replies.placement"]), chatRuleDefaults },
+    ]);
     renderDetail("discord");
-    expect(await screen.findByRole("heading", { name: "Chat rules" })).toBeTruthy();
+    const row = await screen.findByRole("button", { name: /^Chat rules/ });
+    expect(row.textContent).toBe(
+      "Chat rulesGroup chats by default: Only when addressed · Replies in a thread",
+    );
+    fireEvent.click(row);
+    expect(screen.getByRole("heading", { name: "Chat rules" })).toBeTruthy();
     await waitFor(() =>
       expect(
         (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.some(
@@ -565,6 +579,6 @@ describe("ConnectionDetailPage — chat rules", () => {
     mockApi([chatting([])]);
     renderDetail("discord");
     expect(await screen.findByRole("button", { name: /^Disconnect/ })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Chat rules" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Chat rules/ })).toBeNull();
   });
 });
