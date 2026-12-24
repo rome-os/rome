@@ -4,7 +4,7 @@
 
 import { Effect } from "effect";
 import type { ConnectionMessaging } from "../../connections/held-messaging.js";
-import type { Message } from "../../connections/message.js";
+import type { Message } from "../../connections/messaging/message.js";
 import { promised } from "../../connections/promised.js";
 import type { Connection } from "../../connections/types.js";
 import { createLogger } from "../../logger.js";

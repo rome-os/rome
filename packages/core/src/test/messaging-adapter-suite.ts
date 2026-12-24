@@ -9,7 +9,7 @@ import type { Account, ChatId } from "@rome-os/app-runtime";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { AccountNotConnected, type ConnectionMessaging, settled } from "../connections/index.js";
-import type { Message } from "../connections/message.js";
+import type { Message } from "../connections/messaging/message.js";
 import type { MessagingFeature } from "../connections/messaging/adapter.js";
 import { METHODS } from "../connections/messaging/messaging.js";
 import { ConnectionRegistry } from "../connections/registry.js";

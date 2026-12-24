@@ -5,7 +5,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
 import { Cause, Effect } from "effect";
 import { createLogger } from "../../../logger.js";
-import type { Message } from "../../message.js";
+import type { Message } from "../../messaging/message.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
 import type { HistoryRange } from "../../messaging/adapter.js";
 import type { MailboxRead } from "../../types.js";

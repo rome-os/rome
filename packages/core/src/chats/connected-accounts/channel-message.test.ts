@@ -8,7 +8,7 @@
 
 import type { ChatId, MessageAddressing } from "@rome-os/app-runtime";
 import { describe, expect, it } from "@rstest/core";
-import type { Message } from "../../connections/message.js";
+import type { Message } from "../../connections/messaging/message.js";
 import type {
   ChatWakeSettings,
   WakeDecision,

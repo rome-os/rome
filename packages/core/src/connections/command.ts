@@ -6,7 +6,7 @@
 // back. It never decides who may run a command, what a command means, or
 // what the answer says.
 
-import type { MessageSender, MessageWhere } from "./message.js";
+import type { MessageSender, MessageWhere } from "./messaging/message.js";
 
 /** One command someone ran, as the platform reported it. */
 export interface Command {

@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { describe, expect, it, rs } from "@rstest/core";
 import type { ChatId } from "@rome-os/app-runtime";
 import { Effect } from "effect";
-import type { Message } from "../../message.js";
+import type { Message } from "../../messaging/message.js";
 import type { MailboxRead } from "../../types.js";
 import { DiscordAppAdapter, type DiscordAppDeposit, isSignedBy, messageOf } from "./adapter.js";
 import { type DiscordAppRefusal, DiscordAppUnreachable, refusal } from "./errors.js";
