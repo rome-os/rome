@@ -37,6 +37,7 @@ import {
   githubAppSettings,
   withGithubAppInstall,
 } from "../../connections/github-app/install.js";
+import { addressOf } from "../../connections/access.js";
 import type { NotionPages } from "../../connections/notion/pages.js";
 import {
   connectionStatus,
@@ -143,8 +144,11 @@ export interface ConnectionView
   /** The kind's display name ("GitHub"), where `label` is the kind id until
    *  someone renames the connection. */
   kindLabel: string;
-  /** The host of a service the guardian added by its address. */
+  /** The host of a service the guardian added by its address, where the next
+   *  account signs in. */
   host?: string;
+  /** The host this account of it is at. */
+  accountHost?: string;
   /** What that service lets the agent do. */
   about?: KindAbout;
   /** Working or broken. Null for a placeholder, and for a connection a
@@ -298,8 +302,12 @@ function buildConnectionView(
     connectionKind: conn.connectionKind,
     label: conn.label,
     kindLabel: registry.getDescriptor(conn.connectionKind)?.label ?? conn.connectionKind,
-    ...(descriptor?.added
-      ? { host: descriptor.added.host, about: { lines: [...descriptor.added.lets] } }
+    ...(descriptor?.added && descriptor.adapter
+      ? {
+          host: descriptor.added.host,
+          accountHost: new URL(addressOf(descriptor, conn.profile)).host,
+          about: { lines: [...descriptor.added.lets] },
+        }
       : {}),
     state: conn.state(),
     grants,

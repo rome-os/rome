@@ -25,8 +25,11 @@ export interface KindSource {
   id: string | null;
   connectionKind: string;
   kindLabel: string;
-  /** The host of a service the guardian added by its address. */
+  /** The host of a service the guardian added by its address, where the next
+   *  account signs in. */
   host?: string;
+  /** The host this account of it is at. */
+  accountHost?: string;
   /** What that service lets the agent do. Rome's own words for a kind come later
    *  (`withAbout`). */
   about?: KindAbout;
@@ -182,6 +185,7 @@ function accountOf(view: KindSource & { id: string; status: ConnectionStatus }):
     name: display?.displayName ?? null,
     handle: display?.handle ?? display?.email ?? null,
     status: view.status,
+    ...(view.accountHost ? { host: view.accountHost } : {}),
     ...(view.status.state === "broken"
       ? { reconnect: startOf(view, view.id) }
       : view.host

@@ -608,13 +608,14 @@ it("asks for a name until it is one that no account of the service has", async (
 });
 
 it("changes one account at a reconnect, also when that moves it to a new address", async () => {
+  const MOVED = "https://wiki.example.org/mcp?key=s3cret";
   const w = world(undefined, true);
   let rome = await w.start();
   await rome.connect(DOCS, "Docs");
   const [{ id }] = w.rows();
   await rome.addAccount(id, "k2", "Home");
   const [, home] = rome.registry.all().map((each) => each.id);
-  const { cid } = (await rome.send("POST", `/connections/${home}/start`, { address: WIKI })).body;
+  const { cid } = (await rome.send("POST", `/connections/${home}/start`, { address: MOVED })).body;
   await rome.input(cid, { key: "k3" });
   expect(await rome.ended(cid)).toMatchObject({ status: "done" });
   for (const again of [false, true]) {
@@ -622,9 +623,16 @@ it("changes one account at a reconnect, also when that moves it to a new address
     w.called.length = 0;
     await call(rome, id, "Docs");
     await call(rome, id, "Home");
-    expect(w.called).toEqual([`search ${DOCS} k1`, `search ${WIKI} k3`]);
+    expect(w.called).toEqual([`search ${DOCS} k1`, `search ${MOVED} k3`]);
   }
-  for (const address of [DOCS, WIKI]) expect((await rome.add(address, "More")).status).toBe(409);
+  for (const address of [DOCS, MOVED]) expect((await rome.add(address, "More")).status).toBe(409);
+  const [listed] = (await rome.send("GET", "/connections")).body.kinds;
+  expect(listed.host).toBe("mcp.example.com");
+  const hosts = listed.accounts.map((each: { name: string; host: string }) => [
+    each.name,
+    each.host,
+  ]);
+  expect(Object.fromEntries(hosts)).toEqual({ Docs: "mcp.example.com", Home: "wiki.example.org" });
 
   // What Rome kept of the moved account goes with it.
   await rome.send(
