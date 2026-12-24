@@ -25,6 +25,8 @@ Personal data that a device has synced to Rome stays the guardian's alone.
 
 A member can ask an agent for what a phone gives live, such as the guardian's calendar, though the same data once synced is refused. The guardian accepted this.
 
+Work with no actor is let in without proof that the team started it. An agent that an app's hook runs has none, whoever's message the hook heard, and neither has a routine made in a session that names no one.
+
 Future diffs must respect:
 
 - A new action on a device asks the `forTeam` gate core's wiring hands it (`worksForTeam`). An agent tool sets `teamOnly`.

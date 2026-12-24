@@ -25,10 +25,12 @@ export function isOnTeam(
 
 /**
  * Whether work that acts for `actor` may use what the team shares and nobody
- * else has, such as this Rome's devices. Work that acts for no one may: it is
- * Rome's own, or a turn of several team members' messages. A turn that a
- * community account or something from outside started is held to its tier's
- * list of actions before this is asked (tier-actions.ts).
+ * else has, such as this Rome's devices. Work that acts for no one may, which
+ * does not prove that the team started it: besides Rome's own work and a turn
+ * of several team members' messages, it is an agent that an app's hook runs,
+ * whoever's message the hook heard, and a routine made in a session that names
+ * no one. A turn that a community account or something from outside started is
+ * held to its tier's list of actions before this is asked (tier-actions.ts).
  */
 export function worksForTeam(
   actor: SessionActor | undefined,
