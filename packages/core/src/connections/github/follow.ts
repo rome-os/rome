@@ -105,17 +105,19 @@ function keysOf(
     const hookId = Number(headerOf(headers, HOOK_ID_HEADER));
     const recorded = which(({ hook }) => hook?.id === hookId);
     if (recorded.length > 0) return recorded;
-    // The answer that told of the webhook was lost, or it was ended since.
+    // It was ended since, or the answer that told of it was lost. A target whose webhook is
+    // known for sure has another one.
     const { login } = (organization ?? {}) as { login?: unknown };
-    return [named, keyOf({ org: String(login) })];
+    return [named, keyOf({ org: String(login) })].filter(
+      (key) => !(targets[key]?.hook && targets[key].sure),
+    );
   }
   // A target with a webhook has the same event from that.
   const byId = which(
-    ({ hook, repositoryId }, key) =>
-      !hook && (repositoryId === undefined ? key === named : repositoryId === id),
+    ({ hook, repositoryId }) => !hook && repositoryId !== undefined && repositoryId === id,
   );
   if (byId.length > 0) return byId;
-  // Another repository may have taken the name that was subscribed to.
+  // Its id is not recorded yet, or another repository took the name that was subscribed to.
   const byName = which(({ hook }, key) => !hook && key === named);
   if (byName.length > 0 || !isOwn) return byName;
   // Renamed, and signed for this connection before any id was recorded.

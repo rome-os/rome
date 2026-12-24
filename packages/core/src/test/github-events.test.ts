@@ -481,6 +481,20 @@ describe("webhooks", () => {
     expect(ids()).toEqual(["github:octocat:g3"]);
   });
 
+  it("of a repository tell of nothing once ended, also while its organization is followed", async () => {
+    const { subscribe, unsubscribe, github, deliver, ids } = await rome();
+    await subscribe(WEB, "push");
+    await subscribe({ org: "Acme" }, "push");
+    const organization = { organization: { login: "Acme" } };
+    const [ofRepo] = github.happens("Acme/Web", "push", "g1", organization);
+    await unsubscribe(WEB);
+    await settle();
+    expect(await deliver([ofRepo])).toEqual([200]);
+    expect(ids()).toEqual([]);
+    expect(await deliver(github.happens("Acme/Web", "push", "g1", organization))).toEqual([200]);
+    expect(ids()).toEqual(["github:octocat:g1"]);
+  });
+
   it("are found past the first page", async () => {
     const { subscribe, github, url } = await rome({ older: true });
     for (let i = 0; i < 100; i++) github.addHook(HOOKS, `https://ci.example/${i}`, ["push"]);
@@ -762,6 +776,24 @@ describe("Rome's GitHub App, by its one URL", () => {
     const isNew = { repository: { id: 3, full_name: "Acme/Web" } };
     expect(await deliver(github.happens("Acme/Web", "push", "g3", isNew))).toEqual([200]);
     expect(ids()).toEqual(["github:octocat:g2", "github:octocat:g3"]);
+  });
+
+  it("goes by a known id although the name is one whose id is not known", async () => {
+    const { subscribe, github, reboot, deliver, ids, store, connection } = await rome(APP);
+    await subscribe(WEB, "push");
+    await subscribe({ repo: "Acme/Api" }, "issues");
+    await reboot(() => {
+      const state = store.syncStateOf(connection.id) as {
+        data: { targets: Record<string, { repositoryId?: number }> };
+      };
+      delete state.data.targets["repo:acme/web"].repositoryId;
+      store.putSyncState(connection.id, state);
+    });
+    const taken = { repository: { id: 2, full_name: "Acme/Web" } };
+    expect(await deliver(github.happens("Acme/Api", "push", "g1", taken))).toEqual([200]);
+    expect(ids()).toEqual([]);
+    expect(await deliver(github.happens("Acme/Web", "push", "g2"))).toEqual([200]);
+    expect(ids()).toEqual(["github:octocat:g2"]);
   });
 
   it("gives no account another's repository while it does not know the id of its own", async () => {
