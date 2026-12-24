@@ -25,6 +25,7 @@ import {
 import { ChangedFilesDialog } from "./ChangedFilesDialog";
 import { SourceConnect } from "./SourceConnect";
 import { SourceIcon } from "./source-icon";
+import { useRememberedHeight } from "@/hooks/use-remembered-height";
 
 interface SyncStatusPanelProps {
   /** The project's relative path (e.g. "myproject"). */
@@ -59,6 +60,7 @@ export function SyncStatusPanel({ path, className }: SyncStatusPanelProps) {
   const [busy, setBusy] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
+  const { measure, placeholder } = useRememberedHeight("sync", path);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -115,7 +117,7 @@ export function SyncStatusPanel({ path, className }: SyncStatusPanelProps) {
 
   if (loading && !status) {
     return (
-      <Card className={className}>
+      <Card className={className} style={placeholder}>
         <CardContent>
           <div role="status" aria-label="Loading sync status" className="flex items-center gap-3">
             <div className="min-w-0 flex-1">
@@ -136,7 +138,7 @@ export function SyncStatusPanel({ path, className }: SyncStatusPanelProps) {
 
   if (state === "unlinked") {
     return (
-      <Card className={className}>
+      <Card ref={measure} className={className}>
         <CardContent>
           <div className="flex items-center justify-between gap-3">
             <div>
@@ -165,7 +167,7 @@ export function SyncStatusPanel({ path, className }: SyncStatusPanelProps) {
   const lastSynced = relativeTime(status?.lastSyncedAt);
 
   return (
-    <Card className={className}>
+    <Card ref={measure} className={className}>
       <CardContent>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">

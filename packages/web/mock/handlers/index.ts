@@ -143,10 +143,12 @@ import {
 
 const bootstrap: BootstrapState = { phase: "ready" };
 
-/** `?as=member` on the mock dashboard's URL signs in a member who has linked no GitHub account. */
-const asMember =
-  typeof window !== "undefined" &&
-  new URLSearchParams(window.location.search).get("as") === "member";
+const mockParam = (name: string) =>
+  typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get(name);
+/** `?as=member` on the mock dashboard's URL signs in a member who has linked no GitHub account.
+ *  `?sync=linked` links Memory to a repository, and `?discord=away` connects the signed-in
+ *  person's Discord account where Rome cannot message it. */
+const asMember = mockParam("as") === "member";
 
 const identity: DashboardIdentity = {
   kind: "guardian",
@@ -2038,7 +2040,12 @@ const mockAvatar = (color: string) =>
 /** The mock's signed-in person's Discord account, for Settings → Team. */
 const mockTeamDiscord: {
   you: { userId: string; name: string; avatarUrl: string } | null;
-} = { you: null };
+} = {
+  you:
+    mockParam("discord") === "away"
+      ? { userId: "300000000000000002", name: "Mei", avatarUrl: mockAvatar("#eb459e") }
+      : null,
+};
 
 /** The mock's signed-in person's Slack account, for Settings → Team. */
 const mockTeamSlack: {
@@ -2538,7 +2545,21 @@ export const handlers = [
   // The Memory page's folder panel leads with this read, so an unhandled
   // status leaves the landing view without a usable fixture. Unlinked, which
   // is the state a fresh instance is in and the one that offers Connect.
-  http.get("/api/sync/status", () => HttpResponse.json({ state: "unlinked" } satisfies SyncStatus)),
+  http.get("/api/sync/status", () =>
+    HttpResponse.json(
+      (mockParam("sync") === "linked"
+        ? {
+            state: "linked",
+            ref: "main",
+            defaultRef: "main",
+            remoteLabel: "rome-demo/memory",
+            remoteUrl: "https://github.com/rome-demo/memory",
+            private: true,
+            lastSyncedAt: new Date(Date.now() - 5 * 60_000).toISOString(),
+          }
+        : { state: "unlinked" }) satisfies SyncStatus,
+    ),
+  ),
   http.get("/api/sync/sources", () => HttpResponse.json({ sources: syncSources })),
   http.get("/api/sync/groups", () => HttpResponse.json({ groups: syncGroups })),
   // The write half of the connect flow: picking an existing repo POSTs

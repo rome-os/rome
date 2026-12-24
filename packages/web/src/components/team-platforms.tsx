@@ -1,12 +1,11 @@
 import { Plus } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import type { CSSProperties, ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { FeishuIcon, TelegramIcon, WhatsAppIcon } from "@/components/brand-icons/connection-badges";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
-import { Switch } from "@/components/ui/switch";
-import { TextSkeleton } from "@/components/inline-skeleton";
+import { useRememberedHeight } from "@/hooks/use-remembered-height";
 
 // The panels under each person's line on Settings → Team, one for each
 // account they connected on a platform.
@@ -16,8 +15,26 @@ import { TextSkeleton } from "@/components/inline-skeleton";
  *  a phone. The signed-in person's own panels end with "Connect more
  *  platforms". */
 export function PlatformPanels({ mine, children }: { mine: boolean; children: ReactNode }) {
+  const { measure } = useRememberedHeight("team.panels", "own");
   return (
-    <div className="@container">
+    <PanelGrid mine={mine} ref={mine ? measure : undefined}>
+      {children}
+    </PanelGrid>
+  );
+}
+
+function PanelGrid({
+  mine,
+  children,
+  ...props
+}: {
+  mine: boolean;
+  children: ReactNode;
+  ref?: Ref<HTMLDivElement>;
+  style?: CSSProperties;
+}) {
+  return (
+    <div className="@container" {...props}>
       <div className="grid grid-cols-1 gap-2 @xl:grid-cols-2 @4xl:grid-cols-3">
         {children}
         {mine && <MorePlatforms />}
@@ -27,42 +44,22 @@ export function PlatformPanels({ mine, children }: { mine: boolean; children: Re
 }
 
 /**
- * `count` account panels while the platforms load, or nothing for none. With
- * `githubChoice` the first is GitHub's, over the switch of a member who linked none.
+ * `count` account panels while the platforms load, or nothing for none. A person's own
+ * keep the height they last had, since a choice or a warning can stand under one.
  */
-export function PlatformPanelsSkeleton({
-  mine,
-  count,
-  githubChoice = false,
-}: {
-  mine: boolean;
-  count: number;
-  githubChoice?: boolean;
-}) {
-  const { t } = useTranslation("settings");
+export function PlatformPanelsSkeleton({ mine, count }: { mine: boolean; count: number }) {
+  const { placeholder } = useRememberedHeight("team.panels", "own");
   if (count === 0) return null;
-  // A person's own panel holds a button inside its padding and border.
-  const panel = (
-    <Skeleton className={mine ? "h-[calc(var(--control-h-sm)+1.125rem)] w-full" : "h-11 w-full"} />
-  );
   return (
-    <PlatformPanels mine={mine}>
-      {Array.from({ length: count }, (_, index) =>
-        githubChoice && index === 0 ? (
-          <div key={index} aria-hidden className="flex min-w-0 flex-col gap-1">
-            {panel}
-            <div className="flex items-center justify-between gap-3 px-3">
-              <span className="text-aux">
-                <TextSkeleton>{t("team.github.never")}</TextSkeleton>
-              </span>
-              <Switch size="sm" disabled checked={false} />
-            </div>
-          </div>
-        ) : (
-          <Fragment key={index}>{panel}</Fragment>
-        ),
-      )}
-    </PlatformPanels>
+    <PanelGrid mine={mine} style={mine ? placeholder : undefined}>
+      {Array.from({ length: count }, (_, index) => (
+        <Skeleton
+          key={index}
+          // A person's own panel holds a button inside its padding and border.
+          className={mine ? "h-[calc(var(--control-h-sm)+1.125rem)] w-full" : "h-11 w-full"}
+        />
+      ))}
+    </PanelGrid>
   );
 }
 

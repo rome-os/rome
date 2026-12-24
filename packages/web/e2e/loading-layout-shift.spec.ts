@@ -124,6 +124,29 @@ async function settle(page: Page): Promise<void> {
     .toBeGreaterThan(1_000);
 }
 
+/** Opens the tab `name` where the page shows it, and scores shifts from then on. */
+async function openTab(page: Page, name: string): Promise<void> {
+  const option = page.getByRole("radio", { name });
+  // The page is up once it shows the tab, or what the tab would open.
+  await expect(option.or(page.getByRole("status", { name: /loading/i })).first()).toBeAttached();
+  await page.waitForTimeout(300);
+  if (await option.isVisible()) {
+    await option.click();
+    // Opening the tab swaps the view, which is not a shift while loading.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => {
+              (window as unknown as { __shift: number }).__shift = 0;
+              resolve();
+            }),
+          ),
+        ),
+    );
+  }
+}
+
 /** Opens a page over slow answers and waits for it to settle. Gives its shift score. */
 async function openSlowly(
   page: Page,
@@ -131,27 +154,7 @@ async function openSlowly(
 ): Promise<number> {
   await slowAnswers(page);
   await page.goto(route);
-  if (tab) {
-    const option = page.getByRole("radio", { name: tab });
-    // The page is up once it shows the tab, or what the tab would open.
-    await expect(option.or(page.getByRole("status", { name: /loading/i })).first()).toBeAttached();
-    await page.waitForTimeout(300);
-    if (await option.isVisible()) {
-      await option.click();
-      // Opening the tab swaps the view, which is not a shift while loading.
-      await page.evaluate(
-        () =>
-          new Promise<void>((resolve) =>
-            requestAnimationFrame(() =>
-              requestAnimationFrame(() => {
-                (window as unknown as { __shift: number }).__shift = 0;
-                resolve();
-              }),
-            ),
-          ),
-      );
-    }
-  }
+  if (tab) await openTab(page, tab);
   await expect(content(page, loaded)).toBeVisible({ timeout: 45_000 });
   await settle(page);
   return page.evaluate(() => (window as unknown as { __shift: number }).__shift);
@@ -161,7 +164,7 @@ async function openSlowly(
  * Pages that swap a whole placeholder for their content, which the browser barely
  * scores as a shift, each with headings that must stay where they first show.
  */
-const HEADINGS: { route: string; loaded: string; headings: string[] }[] = [
+const HEADINGS: { route: string; loaded: string; headings: string[]; tab?: string }[] = [
   { route: "/app-details/fitness-tracker", loaded: "v0.", headings: ["Manage"] },
   {
     route: "/routines/routine-brief",
@@ -175,6 +178,18 @@ const HEADINGS: { route: string; loaded: string; headings: string[] }[] = [
     loaded: "partner@example.com",
     headings: ["Pending invites"],
   },
+  // Nobody else yet, whose line wraps on a phone.
+  {
+    route: "/settings/team?team=alone",
+    loaded: "friend@example.com",
+    headings: ["Pending invites"],
+  },
+  // A Discord account Rome cannot message, which adds a warning.
+  {
+    route: "/settings/team?discord=away",
+    loaded: "partner@example.com",
+    headings: ["Pending invites"],
+  },
   {
     route: "/settings/advanced?voice=signed-out&recaps=on",
     loaded: "Length threshold",
@@ -184,6 +199,19 @@ const HEADINGS: { route: string; loaded: string; headings: string[] }[] = [
     route: "/settings/favors?packs=none",
     loaded: "No recharge packs configured.",
     headings: ["Awaiting your payment decision"],
+  },
+  // The hint under the sync card, which is a line of text rather than a heading.
+  {
+    route: "/memory",
+    loaded: "Not connected to any source",
+    headings: ["Keep a private, versioned copy on GitHub."],
+    tab: "Overview",
+  },
+  {
+    route: "/memory?sync=linked",
+    loaded: "rome-demo/memory",
+    headings: ["Keep a private, versioned copy on GitHub."],
+    tab: "Overview",
   },
 ];
 
@@ -216,27 +244,31 @@ for (const { name, only, ...use } of [
         expect(await openSlowly(await context.newPage(), entry)).toBeLessThan(NOTICEABLE);
       });
     }
-    for (const { route, loaded, headings } of only ? [] : HEADINGS) {
+    for (const { route, loaded, headings, tab } of only ? [] : HEADINGS) {
       test(`${route} keeps its headings in place`, async ({ context }) => {
         test.setTimeout(120_000);
         const first = await context.newPage();
-        await openSlowly(first, { route, loaded });
+        await openSlowly(first, { route, loaded, tab });
         await first.close();
 
         const page = await context.newPage();
+        const landmark = (words: string) =>
+          page
+            .getByRole("heading", { name: words, includeHidden: true })
+            .or(page.locator("main p").filter({ hasText: words }))
+            .first();
         const tops = () =>
           Promise.all(
             headings.map(async (heading) => {
-              const box = await page
-                .getByRole("heading", { name: heading, includeHidden: true })
-                .boundingBox();
+              const box = await landmark(heading).boundingBox();
               return Math.round(box?.y ?? Number.NaN);
             }),
           );
         await slowAnswers(page, { held: true });
         await page.goto(route);
+        if (tab) await openTab(page, tab);
         for (const heading of headings) {
-          await page.getByRole("heading", { name: heading, includeHidden: true }).waitFor();
+          await landmark(heading).waitFor();
         }
         const before = await tops();
         await page.evaluate(() => (window as unknown as { __release: () => void }).__release());

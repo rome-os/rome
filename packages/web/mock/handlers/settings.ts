@@ -341,7 +341,9 @@ const cloudPicture = (from: string, to: string) =>
 
 /** Who may reach the dashboard itself over Rome Cloud, independent of any app. */
 const dashboardAccess: DashboardAccessView = {
-  cloudEmailAccess: ["partner@example.com", "sitter@example.com"],
+  // `?team=alone` leaves the guardian with no members, and one invite waiting.
+  cloudEmailAccess:
+    mockQuery.get("team") === "alone" ? [] : ["partner@example.com", "sitter@example.com"],
   joined: ["partner@example.com"],
   guardian: {
     name: "Ray",
