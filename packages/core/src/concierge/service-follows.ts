@@ -697,8 +697,9 @@ export function startServiceFollows(
         withChanges(stored, [
           // The one the account before left ended, when this goes back to that account.
           { owner, key: `${source.source}:${target}`, setting: null },
+          ...(own ? [{ owner, key: own.key, setting: null }] : []),
           // What the account before is still owed goes where its follow said.
-          ...(existing && existing.target !== target
+          ...(existing && !own
             ? [
                 {
                   owner,
@@ -710,10 +711,14 @@ export function startServiceFollows(
           {
             owner,
             key:
-              own?.key ??
-              (alone || !mine.some((f) => f.key === source.source)
-                ? source.source
-                : `${source.source}:${target}`),
+              // Its events find it only by the address as the mailbox writes it.
+              (
+                own
+                  ? own.key !== source.source
+                  : !alone && mine.some((f) => f.key === source.source)
+              )
+                ? `${source.source}:${target}`
+                : source.source,
             setting: next,
           },
         ]),
@@ -1076,8 +1081,6 @@ function registerFollowingActions(
         const owner = await callingOwner();
         const data: Record<string, unknown> = {};
         const rulesChange = validateRulesChange(args);
-        if (Object.keys(rulesChange).length > 0)
-          data.rules = await following.setRules(rulesChange, owner);
         const change = changeOf(args);
         if (change.source) {
           const updated = await following.configure(change, owner);
@@ -1091,6 +1094,9 @@ function registerFollowingActions(
           }
           data.follow = updated;
         }
+        // Last, so a change that is refused leaves the rules as they were.
+        if (Object.keys(rulesChange).length > 0)
+          data.rules = await following.setRules(rulesChange, owner);
         if (Object.keys(data).length === 0) {
           return {
             status: "error",

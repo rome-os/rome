@@ -1478,6 +1478,26 @@ describe("two mailboxes of one service", () => {
     s.stop();
   });
 
+  it("tells the mail of one whose address was stored in another case, once followed again", async () => {
+    const s = setup({ second: { current: ready(HOME) } });
+    await s.following().follow({ source: "google", target: ME });
+    await s.following().follow({ source: "google", target: HOME, preference: "My landlord." });
+    const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
+    const { [`google:${HOME}`]: home, ...others } = guardian!;
+    const written = HOME.toUpperCase();
+    s.settings.set(FOLLOW_SETTINGS_KEY, {
+      guardian: { ...others, [`google:${written}`]: { ...home, target: written } },
+    });
+    await s.following().follow({ source: "google", target: HOME });
+    expect(await s.core.followed("google", HOME)).toBe(true);
+    expect(live(s)).toEqual([
+      [ME, null],
+      [HOME, "My landlord."],
+    ]);
+    expect(guardianFollows(s)).toHaveLength(2);
+    s.stop();
+  });
+
   it("gives a mailbox that comes back beside another its own words again", async () => {
     const mailbox: { current: MailStatus } = { current: ready() };
     const second: { current?: MailStatus } = {};
@@ -1527,6 +1547,18 @@ describe("two mailboxes of one service", () => {
     await expect(
       s.following().configure({ source: "google", preference: "Work." }),
     ).rejects.toThrow("more than one mailbox");
+    // Refused as a whole, it leaves the quiet hours too.
+    expect(
+      await s.action("core:concierge_following_configure").execute(
+        {
+          source: "google",
+          preference: "Work.",
+          quietHours: { start: "22:00", end: "08:00" },
+        },
+        {} as never,
+      ),
+    ).toMatchObject({ status: "error" });
+    expect((await s.following().list()).rules.quietHours).toBeNull();
     await expect(s.following().unfollow("google", "")).rejects.toThrow("more than one mailbox");
     expect(live(s)).toEqual([[ME, null]]);
     // An address is one however it is written.
