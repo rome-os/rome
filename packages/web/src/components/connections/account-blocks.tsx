@@ -273,8 +273,7 @@ function ChatLinkRow({ link }: { link: ChatLink }) {
   );
 }
 
-/** Opens the account's chat rules, and says what its chats run on while Rome
- *  listens to the account. */
+/** Opens the account's chat rules, and says what its chats run on. */
 function ChatRulesRow({
   connection,
   onOpen,
@@ -283,15 +282,12 @@ function ChatRulesRow({
   onOpen: () => void;
 }) {
   const { t } = useTranslation("settings");
-  const listens = !(connection?.link && connection.agent === null);
   return (
     <OpeningRow onOpen={onOpen}>
       <span className="block">{t("channels.conversationSettings.chatRules.title")}</span>
-      {listens && (
-        <span className="block text-aux text-muted-foreground wrap-anywhere">
-          <DefaultRules connection={connection} />
-        </span>
-      )}
+      <span className="block text-aux text-muted-foreground wrap-anywhere">
+        <DefaultRules connection={connection} />
+      </span>
     </OpeningRow>
   );
 }

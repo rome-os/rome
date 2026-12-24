@@ -186,16 +186,6 @@ describe("an account's chat rules", () => {
     show([bot("t2", "@a_bot")]);
     expect(screen.queryByRole("heading", { name: "Chat rules" })).toBeNull();
   });
-
-  it("does not say when Rome replies on an account it does not listen to", () => {
-    const chatRuleDefaults = {
-      session: { reset: { mode: "idle", idleDays: 7 } },
-    } as unknown as ApiConnection["chatRuleDefaults"];
-    const { show } = renderService("telegram", [bot("t1", "@b_bot", { chatRuleDefaults })]);
-    expect(rulesRow().textContent).toMatch(/^Chat rulesAll chats by default: /);
-    show([bot("t1", "@b_bot", { chatRuleDefaults, agent: null })]);
-    expect(rulesRow().textContent).toBe("Chat rules");
-  });
 });
 
 describe("Add account", () => {
