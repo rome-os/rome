@@ -226,11 +226,12 @@ export class ActionRegistryProxy {
     return result.error;
   }
 
-  /** The account a call of the action means, or why it reaches none. */
+  /** The account a call of the action means, or why it reaches none, with those to
+   *  choose from when the call must name one. */
   async accountFor(
     actionName: string,
     account?: string,
-  ): Promise<{ account?: string; error?: string }> {
+  ): Promise<{ account?: string; error?: string; accounts?: readonly string[] }> {
     return callMain("actions.accountFor", { actionName, account });
   }
 }
