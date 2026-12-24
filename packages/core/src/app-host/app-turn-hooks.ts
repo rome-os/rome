@@ -12,6 +12,7 @@ import type { AppCatalog } from "../apps/catalog.js";
 import type { RomeAppRuntimeServices } from "../apps/context.js";
 import type { ArtifactRef } from "../apps/state.js";
 import { loadAppHook } from "../apps/hook-loader.js";
+import { asWorkAfter } from "./hook-sender.js";
 import {
   createHookDispatchResult,
   evaluateHookInvocation,
@@ -25,7 +26,7 @@ import {
 } from "../core/hook-recursion.js";
 import { createLogger, type Logger } from "../logger.js";
 import { wrapHookSpan } from "../telemetry.js";
-import type { TurnLifecycle, TurnLifecycleListener } from "../agent/index.js";
+import type { TurnLifecycle, TurnLifecycleListener, TurnOrigin } from "../agent/index.js";
 
 const log = createLogger("agent-lifecycle");
 
@@ -94,12 +95,22 @@ export class AppTurnHooks implements TurnLifecycleListener {
     return failures;
   }
 
-  started(event: AgentTurnStartedEvent): HookDispatchResult {
-    return dispatchToAppHooks(this.startedHooks, event, getCurrentOrCreateHookInvocationContext());
+  started(event: AgentTurnStartedEvent, origin: TurnOrigin): HookDispatchResult {
+    return dispatchToAppHooks(
+      this.startedHooks,
+      event,
+      origin,
+      getCurrentOrCreateHookInvocationContext(),
+    );
   }
 
-  ended(event: AgentTurnFinishedEvent): HookDispatchResult {
-    return dispatchToAppHooks(this.finishedHooks, event, getCurrentOrCreateHookInvocationContext());
+  ended(event: AgentTurnFinishedEvent, origin: TurnOrigin): HookDispatchResult {
+    return dispatchToAppHooks(
+      this.finishedHooks,
+      event,
+      origin,
+      getCurrentOrCreateHookInvocationContext(),
+    );
   }
 }
 
@@ -137,6 +148,7 @@ function assertFinishedHook(hook: LoadedLifecycleHook["hook"], artifact: Artifac
 function dispatchToAppHooks(
   hooks: LoadedLifecycleHook[],
   event: AgentTurnStartedEvent | AgentTurnFinishedEvent,
+  origin: TurnOrigin,
   parentContext: HookInvocationContext,
 ): HookDispatchResult {
   const result = createHookDispatchResult();
@@ -163,9 +175,11 @@ function dispatchToAppHooks(
               | AgentTurnStartedEvent
               | AgentTurnFinishedEvent;
             if (hookEvent.type === "agent-turn-started") {
-              await (loaded.hook as AgentTurnStartedHook).onAgentTurnStarted(hookEvent);
+              const hook = loaded.hook as AgentTurnStartedHook;
+              await asWorkAfter(origin, () => hook.onAgentTurnStarted(hookEvent));
             } else {
-              await (loaded.hook as AgentTurnFinishedHook).onAgentTurnFinished(hookEvent);
+              const hook = loaded.hook as AgentTurnFinishedHook;
+              await asWorkAfter(origin, () => hook.onAgentTurnFinished(hookEvent));
             }
           }),
         );
@@ -199,13 +213,13 @@ function logHookFailure(
  */
 export function inOneHookChain(lifecycle: TurnLifecycle): TurnLifecycle {
   return {
-    started: (event) =>
+    started: (event, origin) =>
       runWithHookInvocationContext(getCurrentOrCreateHookInvocationContext(), () =>
-        lifecycle.started(event),
+        lifecycle.started(event, origin),
       ),
-    ended: (event) =>
+    ended: (event, origin) =>
       runWithHookInvocationContext(getCurrentOrCreateHookInvocationContext(), () =>
-        lifecycle.ended(event),
+        lifecycle.ended(event, origin),
       ),
     couldNotStart: (event) => lifecycle.couldNotStart(event),
   };

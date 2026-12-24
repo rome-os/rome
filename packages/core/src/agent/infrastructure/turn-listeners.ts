@@ -7,6 +7,7 @@ import type {
   AgentTurnFailedBeforeStart,
   TurnLifecycle,
   TurnLifecycleListener,
+  TurnOrigin,
 } from "../domain/turn-lifecycle.js";
 
 const log = createLogger("agent-lifecycle");
@@ -31,11 +32,11 @@ export class TurnListeners implements TurnLifecycle {
     };
   }
 
-  started(event: AgentTurnStartedEvent): void {
+  started(event: AgentTurnStartedEvent, origin: TurnOrigin): void {
     for (const listener of this.listeners) {
       if (!listener.started) continue;
       try {
-        listener.started(event);
+        listener.started(event, origin);
       } catch (err) {
         log.warn("agent lifecycle started listener threw", {
           error: err instanceof Error ? err.message : String(err),
@@ -44,14 +45,14 @@ export class TurnListeners implements TurnLifecycle {
         });
       }
     }
-    this.appHooks.started(event);
+    this.appHooks.started(event, origin);
   }
 
-  ended(event: AgentTurnFinishedEvent): void {
+  ended(event: AgentTurnFinishedEvent, origin: TurnOrigin): void {
     for (const listener of this.listeners) {
       if (!listener.ended) continue;
       try {
-        listener.ended(event);
+        listener.ended(event, origin);
       } catch (err) {
         log.warn("agent lifecycle finished listener threw", {
           error: err instanceof Error ? err.message : String(err),
@@ -60,7 +61,7 @@ export class TurnListeners implements TurnLifecycle {
         });
       }
     }
-    this.appHooks.ended(event);
+    this.appHooks.ended(event, origin);
   }
 
   couldNotStart(event: AgentTurnFailedBeforeStart): void {

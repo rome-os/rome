@@ -179,6 +179,7 @@ function makeCtx(
     sessionId: "session-1",
     agentName,
     continuityKey: `webchat:${agentName}`,
+    origin: { tier: "team" },
     input: { prompt: "hello" },
     emit: (event) => emitInto.push(event),
   };

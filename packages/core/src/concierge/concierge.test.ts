@@ -588,7 +588,8 @@ function setup(
       service,
       {
         listen: (listener: TurnLifecycleListener) => {
-          if (listener.ended) listeners.push(listener.ended);
+          const { ended } = listener;
+          if (ended) listeners.push((event) => ended(event, { tier: "rome" }));
           if (listener.couldNotStart) failedBeforeStartListeners.push(listener.couldNotStart);
           return () => {};
         },

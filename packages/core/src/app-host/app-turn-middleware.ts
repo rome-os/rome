@@ -6,7 +6,13 @@ import type { TurnMiddlewareContext, TurnMiddlewareHook } from "@rome-os/app-run
 import type { AppCatalog } from "../apps/catalog.js";
 import type { RomeAppRuntimeServices } from "../apps/context.js";
 import type { ArtifactRef } from "../apps/state.js";
+import {
+  currentSessionActor,
+  runWithSessionActor,
+  withoutSessionActor,
+} from "../access/session-actor.js";
 import { loadAppHook } from "../apps/hook-loader.js";
+import { asWorkAfter } from "./hook-sender.js";
 import { createLogger } from "../logger.js";
 import { wrapHookSpan } from "../telemetry.js";
 import type { TurnMiddleware } from "../agent/index.js";
@@ -79,9 +85,14 @@ export class AppTurnMiddleware implements TurnMiddleware {
       meta: {},
     };
 
+    // The turn's own work acts as it would without a middleware around it.
+    const ambient = await currentSessionActor();
+    const ownReply = () =>
+      ambient ? runWithSessionActor(ambient, modelReply) : withoutSessionActor(modelReply);
+
     const dispatch = async (i: number): Promise<void> => {
       if (i === chain.length) {
-        await modelReply();
+        await ownReply();
         return;
       }
       const mw = chain[i];
@@ -97,7 +108,7 @@ export class AppTurnMiddleware implements TurnMiddleware {
         await wrapHookSpan(
           HOOK_NAME,
           { "hook.app_id": mw.appId, "hook.order": mw.hook.order },
-          () => mw.hook.handle(ctx, next),
+          () => asWorkAfter(turn.origin, () => mw.hook.handle(ctx, next)),
         );
       } catch (err) {
         const mode = mw.hook.onError ?? "fail-open";
