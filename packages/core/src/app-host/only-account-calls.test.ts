@@ -9,6 +9,7 @@ import { heldConnections } from "../connections/held-connections.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import type { ConnectionDescriptor } from "../connections/types.js";
+import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
 import { Events } from "../events/events.js";
@@ -64,11 +65,23 @@ const request = defineAction({
   execute: async () => ({ status: "ok" }),
 });
 
+/** Sends on the channel its arguments name, or on the one its platform has. */
+const say = defineAction({
+  config: { ...request.config, name: "relay:say" },
+  schema: z.object({
+    channel: z.string().optional().meta({ "x-channel-of": "platform" }),
+    platform: z.string().optional(),
+  }),
+  execute: async () => ({ status: "ok" }),
+});
+const actions = new Map([request, say].map((action) => [action.config.name, action]));
+
 let testDb: TestDb;
 let routines: RoutinesRepository;
 let engine: RoutineEngine;
 let events: Events;
 let registry: ConnectionRegistry;
+let channels: ChannelRecordsRepository;
 /** Each call a routine made: the action, the account beside it, and the one in its arguments. */
 let calls: string[];
 /** Runs after the routines are named, still in the connection's transaction. */
@@ -77,6 +90,7 @@ let afterNaming: () => void;
 beforeEach(async () => {
   testDb = createTestDb();
   routines = new RoutinesRepository(testDb.db);
+  channels = new ChannelRecordsRepository(testDb.db, () => "own_account");
   events = new Events(testDb.db);
   calls = [];
   afterNaming = () => {};
@@ -102,11 +116,13 @@ beforeEach(async () => {
           held: heldConnections(registry),
           routines,
           engine,
-          actions: { get: (name) => (name === "relay:request" ? request : undefined) },
+          channels,
+          actions: { get: (name) => actions.get(name) },
         },
         tx,
-        event.connection,
+        { ...event.connection, platform: event.account?.platform },
       );
+      channels.claim(tx, { ...event.connection, account: event.account }, new Date());
       afterNaming();
     },
   });
@@ -240,4 +256,30 @@ it("keeps a call that names the service in its arguments on the only account", a
   events.publish("clock.tick", { id: crypto.randomUUID(), publisher: "clock", data: {} });
   for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
   expect(calls).toEqual(["relay:request yu"]);
+});
+
+it("keeps a call that names a platform on the channel of the only account there", async () => {
+  await connect("yu");
+  const [yu] = registry.all();
+  const channel = channels.idOf(yu.id);
+  const ways = { actionName: "relay:say" };
+  await save("platform", { ...ways, args: { platform: "forge", text: "hi" }, enabled: false });
+  await save("channel", { ...ways, args: { channel: "ops" } });
+  await save("another platform", { ...ways, args: { platform: "mill" } });
+
+  await connect("li");
+  const kept = {
+    platform: { channel, text: "hi" },
+    channel: { channel: "ops" },
+    "another platform": { platform: "mill" },
+  };
+  const args = async () =>
+    Object.fromEntries((await routines.listRoutines()).map((r) => [r.name, r.args]));
+  expect(channel).toEqual(expect.any(String));
+  expect(await args()).toEqual(kept);
+
+  // With two there is no only one, so a third names nothing.
+  await save("later", { ...ways, args: { platform: "forge" } });
+  await connect("mo");
+  expect(await args()).toEqual({ ...kept, later: { platform: "forge" } });
 });

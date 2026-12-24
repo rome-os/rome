@@ -189,14 +189,13 @@ export class RoutinesRepository {
       .returning();
   }
 
-  /** Writes `account`, the only one `service` has, in each routine that means it and
+  /** Writes `only`, the one account a service has, in each routine that means it and
    *  names none: as its action's account, and as its trigger's. A paused routine and an
-   *  agent's wait too. `inArgs` answers the arguments with the account in them, for an
-   *  action that takes it there. Answers those routines. */
+   *  agent's wait too. `inArgs` answers the arguments with the only account in them, for
+   *  an action that takes it there. Answers the routines it changed. */
   nameOnlyAccount(
     tx: DrizzleTx,
-    service: string,
-    account: string,
+    only: { service: string; account: string } | undefined,
     inArgs: (
       actionName: string,
       args: Record<string, unknown>,
@@ -208,17 +207,19 @@ export class RoutinesRepository {
       .all()
       .flatMap((row) => {
         const trigger = row.trigger as Trigger;
-        const ofAction = row.account === null && row.actionName.startsWith(`${service}:`);
+        const ofAction =
+          only && row.account === null && row.actionName.startsWith(`${only.service}:`);
         const ofEvent =
+          only &&
           trigger.type === "event-bus" &&
           trigger.account === undefined &&
-          trigger.eventName.trim().startsWith(`provider:event:${service}.`);
+          trigger.eventName.trim().startsWith(`provider:event:${only.service}.`);
         const args = inArgs(row.actionName, (row.args ?? {}) as Record<string, unknown>);
         if (!ofAction && !ofEvent && !args) return [];
         const named = {
           ...row,
-          ...(ofAction ? { account } : {}),
-          ...(ofEvent ? { trigger: { ...trigger, account } } : {}),
+          ...(ofAction ? { account: only.account } : {}),
+          ...(ofEvent ? { trigger: { ...trigger, account: only.account } } : {}),
           ...(args ? { args } : {}),
         };
         tx.update(routines)
