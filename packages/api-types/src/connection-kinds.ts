@@ -79,6 +79,9 @@ export interface AddServiceRequest {
  *  reader's language: the request's `Accept-Language`, else the guardian's
  *  language, else English. */
 export interface KindAbout {
+  /** What Rome does with it, in one or two sentences, for a page that says it
+   *  under the kind's name. Absent for a service added by its address. */
+  summary?: string;
   /** One thing it lets the agent do per line, in order. */
   lines: string[];
   /** How the guardian gives the access and takes it back, and what Rome

@@ -1,4 +1,4 @@
-import { openDiscordPage } from "@/components/connections/discord-app-view";
+import { openDiscordPage } from "@/components/connections/discord-servers";
 import { reservePlatformPage, type PlatformPage } from "@/lib/external-page";
 
 /**

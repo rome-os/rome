@@ -1,25 +1,30 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { LinkMark } from "@/components/brand-icons/connector-icon";
 import { AccountActions, useDisconnect } from "@/components/connections/account-actions";
+import { DetailPane } from "@/components/connections/detail-pane";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { Button } from "@/components/ui/button";
+import { AttentionStatus } from "@/lib/connection-status";
 import type { Account, Kind } from "@/lib/connections-api";
 
 /** How many of the things a service does its page lists before Show all. */
 const LISTED = 10;
 
-/** The page of a service the guardian added by its address, below its name and
- *  status: how to fix it when it is broken, what it lets the agent do, and its
- *  one account's actions. */
+/** The page of a service the guardian added by its address: what it lets the
+ *  agent do, as the service says it, and its one account's actions. */
 export function AddedService({
   kind,
   account,
+  mark,
+  onClose,
   onRefresh,
   onFlash,
 }: {
   kind: Kind;
   account: Account;
+  mark: ReactNode;
+  onClose: () => void;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
@@ -48,23 +53,21 @@ export function AddedService({
       onFlash,
     };
   return (
-    <div className="space-y-5 text-ui text-foreground">
-      {broken ? (
-        <div className="space-y-3 rounded-12 border border-border-subtle p-4">
-          <p>{t("connections.addByUrl.broken", { name: kind.name })}</p>
-          {again ? (
-            <div>
-              <TileConnect {...again} inDialog prominent />
-            </div>
-          ) : null}
-          {start && "unavailable" in start ? (
-            <p className="text-muted-foreground">{start.unavailable}</p>
-          ) : null}
+    <DetailPane
+      label={kind.name}
+      onClose={onClose}
+      mark={mark}
+      detail={
+        <div className="flex flex-wrap items-center gap-x-3">
+          <p className="text-ui text-muted-foreground wrap-anywhere">{kind.host}</p>
+          <AttentionStatus account={account} />
         </div>
-      ) : null}
+      }
+      action={broken && again ? <TileConnect {...again} inDialog prominent /> : null}
+    >
       {lines.length > 0 ? (
-        <div className="space-y-2">
-          <p>{t("connections.headings.connected")}</p>
+        <section className="space-y-2 text-ui text-foreground">
+          <h3 className="font-medium">{t("connections.addByUrl.can")}</h3>
           <ul className="list-disc space-y-2 pl-5">
             {(all ? lines : lines.slice(0, LISTED)).map((line, index) => (
               <li key={index} className="wrap-anywhere">
@@ -86,9 +89,9 @@ export function AddedService({
           {broken ? null : (
             <p className="text-muted-foreground">{t("connections.addByUrl.askInChat")}</p>
           )}
-        </div>
+        </section>
       ) : (
-        <p className="text-muted-foreground">{t("connections.addByUrl.nothing")}</p>
+        <p className="text-ui text-muted-foreground">{t("connections.addByUrl.nothing")}</p>
       )}
       <div className="flex">
         <AccountActions
@@ -99,6 +102,6 @@ export function AddedService({
           reconnect={again ? <TileConnect {...again} moves /> : null}
         />
       </div>
-    </div>
+    </DetailPane>
   );
 }

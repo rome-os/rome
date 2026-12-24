@@ -4,8 +4,7 @@ import type { ChatSettingField, ChatSettings } from "@rome/api-types/chat-settin
  * (`GET /api/connections`). The types mirror the backend's
  * ConnectionView projection verbatim — registry vocabulary (ConnectionState /
  * CapabilityStatus), identity only through the generic display projection.
- * Presentation (labels, icons, ordering, slot grouping) lives in
- * `connection-cards.ts`, not here.
+ * Which parts of an account the page shows from it: `account-parts.ts`.
  */
 
 import type { ConnectionAccountFields } from "@rome/api-types/connected-accounts";

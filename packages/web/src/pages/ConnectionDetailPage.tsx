@@ -6,8 +6,8 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSettingsBack } from "@/hooks/use-settings-back";
-import { KindDetailPane } from "@/components/connections/kind-detail";
-import { resolveRoute, viewRoute } from "@/lib/connection-cards";
+import { ServicePane } from "@/components/connections/service-page";
+import { resolveRoute, viewRoute } from "@/lib/connection-routes";
 import { connectionsRefreshInterval, fetchConnectionsView } from "@/lib/connections-api";
 import { useActiveLocale } from "@/hooks/use-active-locale";
 import { Measure, Page, Section } from "@rome-os/ui/page";
@@ -20,7 +20,7 @@ import { Measure, Page, Section } from "@rome-os/ui/page";
  * resolves `:serviceId` as a kind, or an account by its id
  * (`resolveRoute`). An older route (a channel id, or GitHub's whole-account
  * way) redirects to the kind that holds it, and an unmatched one back to the
- * list. The detail is the shared `KindDetailPane`, as in the list.
+ * list. The detail is the shared `ServicePane`, as in the list.
  */
 
 const BACK_TO_LIST = "/settings/connections";
@@ -51,10 +51,20 @@ export default function ConnectionDetailPage() {
   const connectionsQuery = useConnections(language);
 
   const loading = connectionsQuery.isLoading;
-  const backToList = () => navigate(BACK_TO_LIST);
+  const kinds = connectionsQuery.data?.kinds ?? [];
+  const connections = connectionsQuery.data?.connections ?? [];
+  // The guardian's own Telegram account had this route when it showed on the
+  // Telegram bot's card.
+  const requested = serviceId === "telegram-user" ? "telegram_user" : serviceId;
+  const view = requested ? resolveRoute(kinds, connections, requested) : null;
+
+  // An account's page steps back to its service's.
+  const parent = view?.account ? view.kind : null;
+  const back = () =>
+    navigate(parent ? `${BACK_TO_LIST}/${encodeURIComponent(parent.kind)}` : BACK_TO_LIST);
   // Registered here as well as by the pane, which is absent while loading or
   // after a failed load, so Escape steps back in those states too.
-  useSettingsBack(backToList);
+  useSettingsBack(back, parent?.name);
 
   const refresh = () => {
     void connectionsQuery.refetch();
@@ -104,13 +114,6 @@ export default function ConnectionDetailPage() {
     );
   }
 
-  const kinds = connectionsQuery.data?.kinds ?? [];
-  const connections = connectionsQuery.data?.connections ?? [];
-  // The guardian's own Telegram account had this route when it showed on the
-  // Telegram bot's card.
-  const requested = serviceId === "telegram-user" ? "telegram_user" : serviceId;
-  const view = requested ? resolveRoute(kinds, connections, requested) : null;
-
   // Unknown / unmatched route — back to the list.
   if (!view) {
     return <Navigate to={BACK_TO_LIST} replace />;
@@ -136,7 +139,7 @@ export default function ConnectionDetailPage() {
 
   return (
     <Page>
-      <KindDetailPane
+      <ServicePane
         key={route}
         view={view}
         connections={connections}
@@ -155,7 +158,7 @@ export default function ConnectionDetailPage() {
             </Alert>
           ) : null
         }
-        onClose={backToList}
+        onClose={back}
         onOpen={(accountId) => navigate(`${BACK_TO_LIST}/${encodeURIComponent(accountId)}`)}
         onRefresh={refresh}
         onFlash={flash}

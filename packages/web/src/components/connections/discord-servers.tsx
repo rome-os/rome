@@ -1,11 +1,14 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus } from "lucide-react";
-import type { ConnectedViewProps } from "@/components/channels/channel-connect-card";
-import { CommunityCard } from "@/components/connections/community-card";
 import { CommunityTrustSwitch } from "@/components/connections/community-trust";
 import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import { Button } from "@/components/ui/button";
+import {
+  ListRow,
+  ListRowContent,
+  ListRowDescription,
+  ListRowTitle,
+} from "@/components/ui/list-row";
 import { Skeleton } from "@/components/ui/skeleton";
 import { openReservedPage, reservePlatformPage, type PlatformPage } from "@/lib/external-page";
 
@@ -65,24 +68,19 @@ export async function openDiscordPage(
 }
 
 /**
- * The page of Rome's working Discord bot: one card per server it was added
- * to, two to a row where the page is wide, each with Remove and whether
- * everyone there can use Rome, then Add server, or Add another server once
- * Rome is in one; then what the connection lets the agent do; last a quiet
- * Disconnect Discord, which ends the whole connection once confirmed.
- * Removing the last server keeps the connection, so direct messages still
- * reach Rome. Adding happens on Discord's own page, in a new tab; the list
- * reads again when the guardian comes back to this one.
+ * The servers Rome's working Discord bot was added to, as rows of its account's
+ * card: each with Remove and whether everyone there can use Rome, under a row
+ * that adds it to another. Removing the last server keeps the connection, so
+ * direct messages still reach Rome. Adding happens on Discord's own page, in a
+ * new tab; the list reads again when the guardian comes back to this one.
  */
-export function DiscordAppView({ intro, disconnect, disconnecting }: ConnectedViewProps) {
+export function DiscordServers() {
   const { t } = useTranslation("settings");
   const [servers, setServers] = useState<DiscordServer[] | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
-  // Whether Disconnect Discord waits for the guardian to confirm it.
-  const [confirmingDisconnect, setConfirmingDisconnect] = useState(false);
   // The server whose Remove waits for the guardian to confirm it.
   const [confirming, setConfirming] = useState<DiscordServer | null>(null);
   const [reads, setReads] = useState(0);
@@ -149,54 +147,64 @@ export function DiscordAppView({ intro, disconnect, disconnecting }: ConnectedVi
     }
   }
 
-  const listed = servers ?? [];
-  const loadFailed = loadError && (
-    <div className="flex items-center gap-2">
-      <p className="text-aux text-destructive-fg">{t("channels.discordApp.loadFailed")}</p>
-      <Button variant="outline" size="sm" onClick={() => void load()}>
-        {t("channels.discordApp.retry")}
-      </Button>
-    </div>
-  );
-
-  let cards: ReactNode;
-  if (servers === null) {
-    cards = loadError ? null : <Skeleton className="h-28 w-full max-w-md rounded-12" />;
-  } else if (listed.length === 0) {
-    cards = loadError ? null : (
-      <div className="w-full max-w-md rounded-12 border border-dashed border-border-strong px-4 py-6 text-center text-ui text-muted-foreground">
-        {t("channels.discordApp.empty")}
-      </div>
-    );
-  } else {
-    // Two cards to a row where the page is wide enough, one where it is not.
-    cards = (
-      <div className="grid w-full max-w-4xl gap-4 @xl:grid-cols-2">
-        {listed.map((server) => {
-          const name = server.serverName || server.serverId;
-          return (
-            <CommunityCard
-              key={server.serverId}
-              name={name}
-              icon={server.serverIcon}
-              action={
-                removing === server.serverId ? (
+  const failure = loadError ? t("channels.discordApp.loadFailed") : actionError;
+  return (
+    <>
+      <ListRow className="flex-wrap">
+        <ListRowContent>
+          <ListRowTitle>{t("channels.discordApp.servers")}</ListRowTitle>
+          {servers?.length === 0 && !loadError ? (
+            <ListRowDescription>{t("channels.discordApp.empty")}</ListRowDescription>
+          ) : null}
+        </ListRowContent>
+        <Button
+          variant={servers?.length === 0 ? "default" : "outline"}
+          size="sm"
+          onClick={() => void addToServer()}
+          disabled={adding}
+        >
+          {t("channels.discordApp.add")}
+        </Button>
+      </ListRow>
+      {failure ? (
+        <ListRow>
+          <ListRowContent className="text-aux text-destructive-fg">{failure}</ListRowContent>
+          {loadError ? (
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              {t("channels.discordApp.retry")}
+            </Button>
+          ) : null}
+        </ListRow>
+      ) : null}
+      {servers === null && !loadError ? (
+        <ListRow>
+          <Skeleton className="h-5 w-40" />
+        </ListRow>
+      ) : null}
+      {(servers ?? []).map((server) => {
+        const name = server.serverName || server.serverId;
+        return (
+          <ListRow key={server.serverId} role="group" aria-label={name}>
+            <ListRowContent className="space-y-1">
+              <div className="flex items-center gap-3">
+                <p className="min-w-0 flex-1 wrap-anywhere">{name}</p>
+                {removing === server.serverId ? (
                   <span className="text-aux text-muted-foreground">
                     {t("channels.discordApp.removing")}
                   </span>
                 ) : (
                   <Button
-                    variant="destructive"
+                    variant="ghost"
                     size="sm"
+                    className="-mr-2"
                     disabled={removing !== null}
                     onClick={() => setConfirming(server)}
                     aria-label={t("channels.discordApp.removeNamed", { name })}
                   >
                     {t("channels.discordApp.remove")}
                   </Button>
-                )
-              }
-            >
+                )}
+              </div>
               {server.installationId && (
                 <CommunityTrustSwitch
                   community="server"
@@ -207,50 +215,10 @@ export function DiscordAppView({ intro, disconnect, disconnecting }: ConnectedVi
                   onChanged={load}
                 />
               )}
-            </CommunityCard>
-          );
-        })}
-      </div>
-    );
-  }
-
-  return (
-    <div className="@container flex flex-col gap-4">
-      {cards}
-      {loadFailed}
-      {actionError && <p className="text-aux text-destructive-fg">{actionError}</p>}
-      <Button className="self-start" onClick={() => void addToServer()} disabled={adding}>
-        <Plus data-icon="inline-start" aria-hidden />
-        {listed.length > 0 ? t("channels.discordApp.addAnother") : t("channels.discordApp.add")}
-      </Button>
-      {intro}
-      {/* Ends the whole connection, so it stays quiet at the very end. */}
-      <Button
-        variant="ghost"
-        size="sm"
-        className="-ml-2 self-start text-muted-foreground"
-        onClick={() => setConfirmingDisconnect(true)}
-        disabled={disconnecting}
-        aria-label={
-          disconnecting
-            ? undefined
-            : t("connections.accounts.disconnectConfirm", { name: "Discord" })
-        }
-      >
-        {disconnecting ? t("common.disconnecting") : t("common.disconnect")}
-      </Button>
-      <RomeConfirmDialog
-        open={confirmingDisconnect}
-        destructive
-        title={t("channels.discordApp.disconnectConfirmTitle")}
-        description={t("channels.discordApp.disconnectConfirmBody")}
-        confirmLabel={t("common.disconnect")}
-        onCancel={() => setConfirmingDisconnect(false)}
-        onConfirm={() => {
-          setConfirmingDisconnect(false);
-          disconnect();
-        }}
-      />
+            </ListRowContent>
+          </ListRow>
+        );
+      })}
       <RomeConfirmDialog
         open={confirming !== null}
         destructive
@@ -266,6 +234,6 @@ export function DiscordAppView({ intro, disconnect, disconnecting }: ConnectedVi
           if (server) void remove(server);
         }}
       />
-    </div>
+    </>
   );
 }

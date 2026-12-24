@@ -10,18 +10,21 @@ import { disconnectAccount } from "@/lib/connections-api";
 
 /** What a guardian loses when an account is disconnected, which the confirm
  *  states before it disconnects. */
-export type DisconnectCost = "chats" | "mail" | "access" | "address";
+export type DisconnectCost = "chats" | "mail" | "access" | "address" | "servers" | "workspace";
 
 /** Kinds whose account is a mailbox. */
 const MAIL_KINDS = new Set(["google", "microsoft"]);
 
 /**
- * The cost of disconnecting an account of `kind`. Rome stops answering in
+ * The cost of disconnecting an account of `kind`. Rome leaves the servers its
+ * Discord bot is in, and stops answering in its Slack workspace. It stops answering in
  * the chats of an account an agent is linked to (they keep their history); a
  * mailbox keeps its mail, and Rome only stops reaching it; any other account
  * only stops working for Rome.
  */
 export function disconnectCost(kind: string, link: AccountLink | null | undefined): DisconnectCost {
+  if (kind === "discord_app") return "servers";
+  if (kind === "slack_app") return "workspace";
   if (link) return "chats";
   if (MAIL_KINDS.has(kind)) return "mail";
   return "access";
@@ -32,6 +35,8 @@ const COST_KEYS: Record<DisconnectCost, string> = {
   mail: "channels.disconnectConfirmBodyMail",
   access: "channels.disconnectConfirmBodyAccess",
   address: "connections.addByUrl.disconnectBody",
+  servers: "channels.discordApp.disconnectConfirmBody",
+  workspace: "channels.slackApp.disconnectConfirmBody",
 };
 
 /**
@@ -109,7 +114,11 @@ export function AccountActions({
       <Button
         type="button"
         size="sm"
-        variant="outline"
+        variant="ghost"
+        className="-mr-2"
+        aria-label={
+          name && !disconnecting ? t("connections.accounts.disconnectConfirm", { name }) : undefined
+        }
         disabled={!disconnect || disconnecting}
         onClick={() => disconnect && setConfirming({ run: disconnect, name, cost })}
       >

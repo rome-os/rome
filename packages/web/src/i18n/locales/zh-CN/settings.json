@@ -176,15 +176,15 @@
       "signInBlocked": "请先登录 {{host}}。浏览器没有自动打开登录页。",
       "openPage": "打开登录页",
       "openPageAgain": "重新打开登录页",
-      "broken": "{{name}} 不再接受 Rome 的访问。重新连接后才能继续使用。",
       "askInChat": "在聊天里直接让 Rome 做这些事。",
       "showAll": "显示全部 {{count}} 项",
       "nothing": "这个服务没有告诉 Rome 它能做什么。",
-      "disconnectBody": "Rome 将无法再使用它，也会忘记它的网址。重新连接时需要再次填写网址。"
+      "disconnectBody": "Rome 将无法再使用它，也会忘记它的网址。重新连接时需要再次填写网址。",
+      "can": "Rome 可以"
     },
     "loadFailedFallback": "加载连接失败。",
     "accounts": {
-      "add": "添加另一个账号",
+      "add": "添加账号",
       "addedNotShown": "账号已连接，可在连接列表中找到。",
       "noAgent": "无。Rome 不监听此账号。",
       "agentSpeaksAs": "以此账号的身份发言",
@@ -192,35 +192,25 @@
       "noAgentTitle": "无智能体",
       "agentNone": "Rome 不监听此账号",
       "open": "打开 {{name}}",
-      "finishSetup": "完成设置",
-      "finishSetupOf": "完成设置 {{name}}",
-      "openShort": "打开",
       "disconnectConfirm": "断开 {{name}}",
       "disconnected": "已断开 {{name}}。",
-      "disconnectedUnnamed": "已断开这个账号。"
+      "disconnectedUnnamed": "已断开这个账号。",
+      "heading": "账号",
+      "signInExpired": "登录已过期",
+      "accountUnknown": "Rome 无法确认这是哪个账号",
+      "needsSetup": "需要设置"
     },
     "tile": {
       "connected": "已连接",
       "attention": "需要处理",
       "fix": "处理",
-      "fixOf": "处理 {{name}}"
+      "fixOf": "处理 {{name}}",
+      "accounts": "{{n}} 个账号"
     },
     "advanced": {
       "github_app": "高级"
     },
-    "headings": {
-      "connected": "这个连接让你的 agent 能",
-      "primary": "连接后，你的 agent 将能",
-      "secondary": "添加后，你的 agent 还能",
-      "availableToAdd": "可添加"
-    },
     "oauth": {
-      "unavailable": "此主机上无法使用该集成。",
-      "accessActive": "访问有效",
-      "accessExpired": "访问已过期 — 重新连接以继续使用",
-      "reconnect": "重新连接",
-      "reconnecting": "正在重新连接账户…",
-      "resumePending": "你已开始连接 {{label}} 但尚未完成。请在 {{label}} 上继续，或取消。",
       "advanced": {
         "github": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。"
       },
@@ -229,121 +219,11 @@
           "install": "在仓库上安装 Rome 的 GitHub App",
           "personal": "批准 {{login}} 的新权限",
           "organization": "{{login}} 的组织所有者批准新权限后才能用"
-        },
-        "install": "去 GitHub 安装 / 选仓库",
-        "newPermissions": {
-          "review": "去 GitHub 批准 {{login}} 的权限"
-        },
-        "repositories": {
-          "all": "{{login}}：全部",
-          "picked": "{{login}}：{{names}}",
-          "pickedMore": "{{login}}：{{names}}，还有 {{more}} 个",
-          "unlisted": "{{login}}：部分仓库",
-          "separator": "、"
-        }
-      },
-      "notion": {
-        "pages": {
-          "listed": "页面：{{names}}",
-          "listedMore": "页面：{{names}}，还有 {{more}} 个",
-          "listedUncounted": "页面：{{names}} 等",
-          "none": "Rome 没找到分享的页面",
-          "untitled": "未命名",
-          "separator": "、"
         }
       },
       "shopify": {
-        "connect": "在 Shopify 中连接",
         "ownApp": "使用你自己的 Shopify 应用",
         "installNote": "Shopify 会在新标签页中打开，你在那里选择店铺并授权 Rome OS。"
-      }
-    },
-    "cards": {
-      "telegram": {
-        "bot": {
-          "titleFallback": "智能体的 Telegram 账号",
-          "subtitle": "通过 @BotFather 创建账号。"
-        }
-      },
-      "telegram_user": {
-        "bot": {
-          "title": "你的账号"
-        }
-      },
-      "line": {
-        "bot": {
-          "titleFallback": "智能体的 LINE 账号"
-        }
-      },
-      "whatsapp": {
-        "bot": {
-          "title": "你的 WhatsApp"
-        }
-      },
-      "linkedin": {
-        "bot": {
-          "title": "你的领英"
-        }
-      },
-      "discord": {
-        "bot": {
-          "titleFallback": "智能体的 Discord 账号"
-        }
-      },
-      "slack_app": {
-        "bot": {
-          "title": "Slack 里的 Rome"
-        }
-      },
-      "discord_app": {
-        "bot": {
-          "title": "Discord 里的 Rome"
-        }
-      },
-      "feishu": {
-        "bot": {
-          "title": "智能体的飞书账号"
-        }
-      },
-      "email": {
-        "bot": {
-          "title": "你 agent 的邮箱地址"
-        }
-      },
-      "agents": {
-        "bot": {
-          "title": "与你的其他 agent 互发消息"
-        }
-      },
-      "github": {
-        "user": {
-          "title": "你的 GitHub 账号"
-        }
-      },
-      "github_app": {
-        "user": {
-          "title": "你的 GitHub 账号（按仓库授权）"
-        }
-      },
-      "google": {
-        "user": {
-          "title": "你的 Gmail 账号"
-        }
-      },
-      "microsoft": {
-        "user": {
-          "title": "你的 Outlook 账号"
-        }
-      },
-      "notion": {
-        "user": {
-          "title": "你的 Notion 工作区"
-        }
-      },
-      "shopify": {
-        "user": {
-          "title": "你的 Shopify 店铺"
-        }
       }
     },
     "connectService": "连接 {{name}}",
@@ -458,6 +338,26 @@
       "chatLinkScan": "扫码打开和这个账号的对话，试一试",
       "rechecking": "Rome 会自己再检查",
       "chatLinkOpen": "打开和这个账号的对话"
+    },
+    "reach": {
+      "repositories": {
+        "title": "仓库",
+        "change": "更改仓库",
+        "all": "所有仓库",
+        "unlisted": "选定的仓库",
+        "none": "没有仓库"
+      },
+      "pages": {
+        "title": "页面",
+        "change": "更改页面",
+        "all": "所有页面",
+        "unlisted": "选定的页面",
+        "none": "没有共享给 Rome 的页面"
+      },
+      "untitled": "无标题",
+      "separator": "、",
+      "more": "{{names}}，另有 {{more}} 个",
+      "moreUncounted": "{{names}} 等"
     }
   },
   "appKeys": {
@@ -697,11 +597,7 @@
       "disconnectConfirmBody": "Rome 不再在这个工作区里回复，私信也一样。把 Rome 再次添加到同一个工作区时，之前的聊天记录都还在。"
     },
     "discordApp": {
-      "link": "链接 Discord",
-      "blurb": "在 Discord 里找 Rome",
-      "blurbDetail": "添加到服务器后，即可 @Rome。",
-      "add": "添加服务器",
-      "addAnother": "再添加一个服务器",
+      "add": "添加到服务器",
       "remove": "移除",
       "removing": "正在移除…",
       "retry": "重试",
@@ -712,8 +608,8 @@
       "removeNamed": "移除 {{name}}",
       "removeTitle": "从 {{name}} 移除 Rome？",
       "removeBody": "Rome 将不再在这个服务器里回复，那里的人也无法再 @它。要恢复，需要重新把它添加到服务器。",
-      "disconnectConfirmTitle": "要断开 Discord 吗？",
-      "disconnectConfirmBody": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接同一个机器人时，之前的聊天记录都还在。"
+      "disconnectConfirmBody": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接同一个机器人时，之前的聊天记录都还在。",
+      "servers": "服务器"
     },
     "community": {
       "trust": {
@@ -724,10 +620,6 @@
         "workspace": "无法更改这个工作区里谁可以使用 Rome",
         "server": "无法更改这个服务器里谁可以使用 Rome"
       }
-    },
-    "telegramUser": {
-      "fallbackName": "Telegram 用户",
-      "disconnectFailedFallback": "断开 Telegram 用户账号失败。"
     },
     "discord": {
       "title": "Discord",
