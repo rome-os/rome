@@ -1554,9 +1554,9 @@ describe("two mailboxes of one service", () => {
     const s = setup({ mailbox, second });
     await s.following().follow({ source: "google", target: ME });
     await s.following().follow({ source: "google", target: HOME });
-    // One is disconnected, and Rome cannot tell which the broken one is.
+    // One is disconnected, and the broken one's sign-in goes by that one's address.
     second.current = undefined;
-    mailbox.current = NOT_CONNECTED;
+    Object.assign(mailbox, { current: NOT_CONNECTED, address: HOME });
     await expect(s.following().unfollow("google", "")).rejects.toThrow(
       "More than one mailbox is followed",
     );

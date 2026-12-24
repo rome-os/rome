@@ -751,8 +751,9 @@ export function startServiceFollows(
       const connected = target
         ? []
         : (await watchSources.read(true)).filter((s) => s.source === sourceName);
-      const address = connected.length > 0 ? mailboxNamed(connected, undefined).address : undefined;
-      const own = mine.find((f) => sameAddress(target || address, f.target));
+      // Its own address only: what its sign-in says could be another's.
+      const account = connected.length > 0 ? mailboxNamed(connected, undefined).account : undefined;
+      const own = mine.find((f) => sameAddress(target || account, f.target));
       if (!target && !own && mailboxes.length > 1)
         throw new Error(
           `More than one mailbox is followed, so set target to the one it is about: ${mailboxes.map((f) => f.target).join(", ")}.`,
