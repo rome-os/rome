@@ -213,7 +213,8 @@ export interface Messages {
 
   /**
    * The reads an account's timeline makes, where the channel keeps a copy
-   * that can answer them at a directory's scale. Null where it does not.
+   * that can answer them at a directory's scale. Null where it does not, or
+   * where the kind's first channel answers them for every account.
    */
   readonly byAccount: AccountMessages | null;
 }

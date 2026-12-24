@@ -9,6 +9,10 @@ import { SetupRenderer } from "@/components/setup/setup-renderer";
 import { useSetup } from "@/components/setup/use-setup";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  dropOtherAccountNotice,
+  warnOtherAccount,
+} from "@/components/connections/other-account-notice";
 import { PAGE_AFTER_CONNECT } from "@/components/connections/page-after-connect";
 import { openPlatformPage, type PlatformPage } from "@/lib/external-page";
 import { hostOfAddress } from "@/lib/service-address";
@@ -17,6 +21,7 @@ import {
   getSetupState,
   isTerminalSetup,
   readSetupState,
+  type SetupDoneView,
   type SetupState,
 } from "@/lib/setup-api";
 
@@ -33,7 +38,7 @@ import {
  * it first asks for a service's name and URL, or with `moves` where the service is
  * now, and a setup that fails goes back to that question. When the
  * setup connects, a toast says so and the refreshed list moves the tile to
- * Connected.
+ * Connected. A Reconnect that reached another account says that instead.
  */
 export function TileConnect({
   service,
@@ -91,8 +96,8 @@ export function TileConnect({
   /** A setup still running from before, such as one started before a reload,
    *  to show again in place of Connect. */
   resume?: string;
-  /** Called with the account the setup connected, in place of refreshing. */
-  onConnected?: (connectionId: string | null) => void;
+  /** Called with what the setup connected, in place of refreshing. */
+  onConnected?: (done: SetupDoneView) => void;
   /** Cancel the setup when the tile goes away, or its dialog closes before the
    *  setup answers, so nothing changes after the guardian left. */
   cancelOnLeave?: boolean;
@@ -140,11 +145,11 @@ export function TileConnect({
     activeCid: live,
     cancelOnLeave,
     chatId,
-    onDone: (connectionId) => finished(connectionId),
+    onDone: (done) => finished(done),
   });
 
   // The setup connected: tell the guardian and the page.
-  const finished = (connectionId: string | null) => {
+  const finished = (done: SetupDoneView) => {
     // A setup found running later was not started by this click, and a next
     // Connect must not reach this one.
     clicked.current = false;
@@ -152,8 +157,8 @@ export function TileConnect({
     setStarted(false);
     setDialog(false);
     setBlockedPage(null);
-    announce();
-    if (onConnected) onConnected(connectionId);
+    announce(done);
+    if (onConnected) onConnected(done);
     else onRefresh();
   };
 
@@ -165,7 +170,12 @@ export function TileConnect({
 
   // Says the account connected, and opens the page that follows connecting.
   // Runs once the tile is gone too, so it reads nothing of the tile's state.
-  const announce = () => {
+  const announce = ({ connectionId, insteadOf }: SetupDoneView) => {
+    if (connectionId && insteadOf) {
+      void warnOtherAccount(insteadOf, connectionId);
+      return;
+    }
+    if (connectionId) dropOtherAccountNotice(connectionId);
     // One toast per service, though a re-attached tile and a follower both
     // hear the same setup finish.
     toast.success(t("connections.connectedTo", { name: latestName.current }), {
@@ -311,7 +321,7 @@ export function TileConnect({
     // The setup can connect before the cancel reaches it, as when a QR was
     // scanned since the last poll. The runner was reset, so this hears it.
     if (ended?.status !== "done") return;
-    finished(ended.grant?.connectionId ?? null);
+    finished(ended.grant ?? {});
   };
   const stop = () => void cancel();
 
@@ -520,12 +530,16 @@ const FOLLOW_LIMIT = 300;
 
 /** Polls a setup no tile shows until it ends, then runs `done` if it
  *  connected, or `ended` otherwise. */
-async function followToEnd(cid: string, done: () => void, ended: () => void): Promise<void> {
+async function followToEnd(
+  cid: string,
+  done: (what: SetupDoneView) => void,
+  ended: () => void,
+): Promise<void> {
   for (let i = 0; i < FOLLOW_LIMIT; i += 1) {
     await new Promise((resolve) => setTimeout(resolve, FOLLOW_POLL_MS));
     const state = await getSetupState(cid).catch(() => null);
     if (state && !isTerminalSetup(state)) continue;
-    if (state?.status === "done") done();
+    if (state?.status === "done") done(state.grant ?? {});
     else ended();
     return;
   }

@@ -230,6 +230,8 @@
     },
     "connectService": "连接 {{name}}",
     "connectedTo": "已连接 {{name}}。",
+    "connectedOther": "连接的是另一个账号 {{other}}，{{account}} 没有重新连接。",
+    "connectedOtherUnnamed": "连接的是另一个账号，你选的账号没有重新连接。",
     "reconnectService": "重新连接 {{name}}",
     "openPlatform": "前往 {{name}} 继续",
     "cancelFailed": "没能取消，它可能仍会连上。",

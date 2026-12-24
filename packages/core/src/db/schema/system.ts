@@ -356,44 +356,50 @@ export const waMessages = sqliteTable(
 // `last_message_at`/`last_message_preview` double as the poller's sync
 // watermark — a thread is re-snapshotted when its inbox listing moves past
 // them; `last_synced_at` records the last completed snapshot.
-export const linkedinThreads = sqliteTable("linkedin_threads", {
-  // Opaque LinkedIn thread id (the id inside the messaging thread URL).
-  threadId: text("thread_id").primaryKey(),
-  threadUrl: text("thread_url").notNull(),
-  // Counterparty display name as the inbox listing reports it.
-  personName: text("person_name"),
-  // The raw conversation title from the thread snapshot — groups only; null
-  // for 1:1 threads. (Not the snapshot's `conversation_name` display ladder,
-  // which folds counterparty names in and is useless as a group signal.)
-  conversationName: text("conversation_name"),
-  // LinkedIn's own group flag from the thread snapshot; null until the first
-  // snapshot reports it (inbox listings carry no group information).
-  isGroup: integer("is_group", { mode: "boolean" }),
-  // Deliberately no participant_count column. How many people are on a thread
-  // is counted from `linkedin_thread_participants` when it is read, so the
-  // membership and its size are one fact and cannot drift apart. The snapshot
-  // still reports a count; the mirror no longer keeps a second copy of it.
-  lastMessagePreview: text("last_message_preview"),
-  lastMessageAt: integer("last_message_at", { mode: "timestamp" }),
-  unread: integer("unread", { mode: "boolean" }).notNull().default(false),
-  // 'member' | 'organization' | … as the inbox listing reports it.
-  counterpartyType: text("counterparty_type"),
-  // LinkedIn inbox categories, e.g. 'INBOX,PRIMARY_INBOX'.
-  category: text("category"),
-  lastSyncedAt: integer("last_synced_at", { mode: "timestamp" }),
-  // When this thread's membership was last read from LinkedIn. The participant
-  // tables are a cache of a pull-only mirror, so a reader has to be able to
-  // tell how old the set is. Null means the membership has never been read
-  // authoritatively — including a thread seeded from stored messages, where
-  // senders alone cannot prove membership and a lurker is invisible.
-  participantsLastReadAt: integer("participants_last_read_at", { mode: "timestamp" }),
-  firstSyncedAt: integer("first_synced_at", { mode: "timestamp" }).notNull(),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
-});
+export const linkedinThreads = sqliteTable(
+  "linkedin_threads",
+  {
+    account: text("account").notNull().default(""),
+    // Opaque LinkedIn thread id (the id inside the messaging thread URL).
+    threadId: text("thread_id").notNull(),
+    threadUrl: text("thread_url").notNull(),
+    // Counterparty display name as the inbox listing reports it.
+    personName: text("person_name"),
+    // The raw conversation title from the thread snapshot — groups only; null
+    // for 1:1 threads. (Not the snapshot's `conversation_name` display ladder,
+    // which folds counterparty names in and is useless as a group signal.)
+    conversationName: text("conversation_name"),
+    // LinkedIn's own group flag from the thread snapshot; null until the first
+    // snapshot reports it (inbox listings carry no group information).
+    isGroup: integer("is_group", { mode: "boolean" }),
+    // Deliberately no participant_count column. How many people are on a thread
+    // is counted from `linkedin_thread_participants` when it is read, so the
+    // membership and its size are one fact and cannot drift apart. The snapshot
+    // still reports a count; the mirror no longer keeps a second copy of it.
+    lastMessagePreview: text("last_message_preview"),
+    lastMessageAt: integer("last_message_at", { mode: "timestamp" }),
+    unread: integer("unread", { mode: "boolean" }).notNull().default(false),
+    // 'member' | 'organization' | … as the inbox listing reports it.
+    counterpartyType: text("counterparty_type"),
+    // LinkedIn inbox categories, e.g. 'INBOX,PRIMARY_INBOX'.
+    category: text("category"),
+    lastSyncedAt: integer("last_synced_at", { mode: "timestamp" }),
+    // When this thread's membership was last read from LinkedIn. The participant
+    // tables are a cache of a pull-only mirror, so a reader has to be able to
+    // tell how old the set is. Null means the membership has never been read
+    // authoritatively — including a thread seeded from stored messages, where
+    // senders alone cannot prove membership and a lurker is invisible.
+    participantsLastReadAt: integer("participants_last_read_at", { mode: "timestamp" }),
+    firstSyncedAt: integer("first_synced_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.threadId, table.account] })],
+);
 
 export const linkedinMessages = sqliteTable(
   "linkedin_messages",
   {
+    account: text("account").notNull().default(""),
     // LinkedIn message id. Unique only within a thread, hence the composite
     // primary key with threadId.
     messageId: text("message_id").notNull(),
@@ -413,7 +419,7 @@ export const linkedinMessages = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.threadId, table.messageId] }),
+    primaryKey({ columns: [table.threadId, table.messageId, table.account] }),
     index("idx_linkedin_messages_thread_sent").on(table.threadId, table.sentAt),
   ],
 );
@@ -421,39 +427,45 @@ export const linkedinMessages = sqliteTable(
 // One row per LinkedIn account seen in a thread's participant list. Person-level
 // facts live here rather than on the membership row so a name or headline is
 // stored once, not once per thread the person appears in.
-export const linkedinParticipants = sqliteTable("linkedin_participants", {
-  // LinkedIn member id, bare (`ACoAA…`) — no urn: prefix and no profile URL —
-  // so it matches `links.account_id` for `platform = "linkedin"`
-  // and a mirrored participant can be promoted into `persons` with no
-  // translation step.
-  participantId: text("participant_id").primaryKey(),
-  name: text("name"),
-  headline: text("headline"),
-  profileUrl: text("profile_url"),
-  // 'member' | 'organization' | 'agent' | 'custom', as the snapshot reports it.
-  type: text("type"),
-  // True for the account owner's own row in a thread's participant list.
-  isSelf: integer("is_self", { mode: "boolean" }).notNull().default(false),
-  // Profile freshness is account-scoped rather than thread-scoped: the same
-  // LinkedIn account can appear in many conversations.
-  lastSuccessfulSyncAt: integer("last_successful_sync_at", { mode: "timestamp" }),
-  profileSyncFailureCount: integer("profile_sync_failure_count").notNull().default(0),
-  profileSyncRetryAt: integer("profile_sync_retry_at", { mode: "timestamp" }),
-  firstSyncedAt: integer("first_synced_at", { mode: "timestamp" }).notNull(),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
-});
+export const linkedinParticipants = sqliteTable(
+  "linkedin_participants",
+  {
+    account: text("account").notNull().default(""),
+    // LinkedIn member id, bare (`ACoAA…`) — no urn: prefix and no profile URL —
+    // so it matches `links.account_id` for `platform = "linkedin"`
+    // and a mirrored participant can be promoted into `persons` with no
+    // translation step.
+    participantId: text("participant_id").notNull(),
+    name: text("name"),
+    headline: text("headline"),
+    profileUrl: text("profile_url"),
+    // 'member' | 'organization' | 'agent' | 'custom', as the snapshot reports it.
+    type: text("type"),
+    // True for the row of `account` itself.
+    isSelf: integer("is_self", { mode: "boolean" }).notNull().default(false),
+    // Profile freshness is account-scoped rather than thread-scoped: the same
+    // LinkedIn account can appear in many conversations.
+    lastSuccessfulSyncAt: integer("last_successful_sync_at", { mode: "timestamp" }),
+    profileSyncFailureCount: integer("profile_sync_failure_count").notNull().default(0),
+    profileSyncRetryAt: integer("profile_sync_retry_at", { mode: "timestamp" }),
+    firstSyncedAt: integer("first_synced_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.participantId, table.account] })],
+);
 
 // Thread membership: which accounts belong to which thread. Rows carry no
 // person-level facts — those live once on `linkedin_participants`.
 export const linkedinThreadParticipants = sqliteTable(
   "linkedin_thread_participants",
   {
+    account: text("account").notNull().default(""),
     threadId: text("thread_id").notNull(),
     participantId: text("participant_id").notNull(),
     firstSyncedAt: integer("first_synced_at", { mode: "timestamp" }).notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.threadId, table.participantId] }),
+    primaryKey({ columns: [table.threadId, table.participantId, table.account] }),
     // The primary key already serves thread → participants; this index serves
     // the reverse lookup, participant → the threads they are in.
     index("idx_linkedin_thread_participants_participant").on(table.participantId),

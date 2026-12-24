@@ -18,7 +18,7 @@ import { stateOfGrants, statusOfState } from "@/test/connection-state";
 import { accountOf, kindOf, kindsOf } from "@/test/kinds";
 
 rs.mock("sonner", () => ({
-  toast: Object.assign(rs.fn(), { success: rs.fn(), error: rs.fn() }),
+  toast: Object.assign(rs.fn(), { success: rs.fn(), error: rs.fn(), dismiss: rs.fn() }),
 }));
 
 beforeAll(async () => {

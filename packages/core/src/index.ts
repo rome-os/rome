@@ -3065,15 +3065,16 @@ async function main() {
       apiUrl: config.lineApiUrl,
     }),
     linkedin({
-      syncSink: refreshingAfter(
-        linkedInStoreRepo,
-        [
-          "replaceThreadParticipantMembership",
-          "upsertParticipantProfile",
-          "backfillParticipantsFromMessages",
-        ],
-        refreshLinkedInProfiles,
-      ),
+      syncSinkOf: (accountId) =>
+        refreshingAfter(
+          linkedInStoreRepo.mirrorOf(accountId),
+          [
+            "replaceThreadParticipantMembership",
+            "upsertParticipantProfile",
+            "backfillParticipantsFromMessages",
+          ],
+          refreshLinkedInProfiles,
+        ),
       minIntervalMs: config.linkedinPollMinMinutes * 60_000,
       maxIntervalMs: config.linkedinPollMaxMinutes * 60_000,
     }),
@@ -3269,7 +3270,7 @@ async function main() {
   // list when its Connection first unlocks Talk, before its stream starts, and
   // a hook that takes added channels subscribes to it.
   connectionRegistry.onUnlocked("chat", (connection) => {
-    const channel = joinLaterChannel({ ...portsDeps, readBack, channels }, connection);
+    const channel = joinLaterChannel({ ...portsDeps, db, readBack, channels }, connection);
     if (!channel) return;
     recordedChannels.push(...chatsWired.recordedSends([channel]));
     const added = legacyChatIdChannels(

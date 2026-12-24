@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "458e3a63-8c47-418b-97e2-f87d9bcc95e9",
+  "id": "ffa84f08-df24-4d81-8d75-57dee4e0a892",
   "prevId": "9196c203-9a83-4841-9db6-bf141f18d4d1",
   "tables": {
     "account_codes": {
@@ -269,58 +269,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "added_service_accounts": {
-      "name": "added_service_accounts",
-      "columns": {
-        "connection_id": {
-          "name": "connection_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "address": {
-          "name": "address",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "tools": {
-          "name": "tools",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "tools_read_at": {
-          "name": "tools_read_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "added_service_accounts_connection_id_connections_id_fk": {
-          "name": "added_service_accounts_connection_id_connections_id_fk",
-          "tableFrom": "added_service_accounts",
-          "tableTo": "connections",
-          "columnsFrom": [
-            "connection_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "added_services": {
       "name": "added_services",
       "columns": {
@@ -341,6 +289,20 @@
         "address": {
           "name": "address",
           "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tools": {
+          "name": "tools",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "tools_read_at": {
+          "name": "tools_read_at",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
@@ -2449,6 +2411,14 @@
     "linkedin_messages": {
       "name": "linkedin_messages",
       "columns": {
+        "account": {
+          "name": "account",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
         "message_id": {
           "name": "message_id",
           "type": "text",
@@ -2547,12 +2517,13 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "linkedin_messages_thread_id_message_id_pk": {
+        "linkedin_messages_thread_id_message_id_account_pk": {
           "columns": [
             "thread_id",
-            "message_id"
+            "message_id",
+            "account"
           ],
-          "name": "linkedin_messages_thread_id_message_id_pk"
+          "name": "linkedin_messages_thread_id_message_id_account_pk"
         }
       },
       "uniqueConstraints": {},
@@ -2561,10 +2532,18 @@
     "linkedin_participants": {
       "name": "linkedin_participants",
       "columns": {
+        "account": {
+          "name": "account",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
         "participant_id": {
           "name": "participant_id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
@@ -2643,13 +2622,29 @@
       },
       "indexes": {},
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "linkedin_participants_participant_id_account_pk": {
+          "columns": [
+            "participant_id",
+            "account"
+          ],
+          "name": "linkedin_participants_participant_id_account_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
     "linkedin_thread_participants": {
       "name": "linkedin_thread_participants",
       "columns": {
+        "account": {
+          "name": "account",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
         "thread_id": {
           "name": "thread_id",
           "type": "text",
@@ -2683,12 +2678,13 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "linkedin_thread_participants_thread_id_participant_id_pk": {
+        "linkedin_thread_participants_thread_id_participant_id_account_pk": {
           "columns": [
             "thread_id",
-            "participant_id"
+            "participant_id",
+            "account"
           ],
-          "name": "linkedin_thread_participants_thread_id_participant_id_pk"
+          "name": "linkedin_thread_participants_thread_id_participant_id_account_pk"
         }
       },
       "uniqueConstraints": {},
@@ -2697,10 +2693,18 @@
     "linkedin_threads": {
       "name": "linkedin_threads",
       "columns": {
+        "account": {
+          "name": "account",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "''"
+        },
         "thread_id": {
           "name": "thread_id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
@@ -2799,7 +2803,15 @@
       },
       "indexes": {},
       "foreignKeys": {},
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "linkedin_threads_thread_id_account_pk": {
+          "columns": [
+            "thread_id",
+            "account"
+          ],
+          "name": "linkedin_threads_thread_id_account_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {}
     },

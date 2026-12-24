@@ -8,7 +8,7 @@ const migration = readFileSync(
   resolve(
     dirname(fileURLToPath(import.meta.url)),
     "../../drizzle/system",
-    "0204_added_service_accounts.sql",
+    "0205_added_service_accounts.sql",
   ),
   "utf8",
 );

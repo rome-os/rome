@@ -74,6 +74,9 @@ export interface SetupDoneView {
   /** The connection the setup connected, so a setup for a new account can
    *  open the account it made. Absent from a core that predates it. */
   connectionId?: string;
+  /** The connection the setup was to fix, when the guardian signed in to another
+   *  account. `connectionId` is that account's, and this one is as it was. */
+  insteadOf?: string;
 }
 
 export type SetupState =

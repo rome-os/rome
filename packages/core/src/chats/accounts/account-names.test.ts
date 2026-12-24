@@ -55,7 +55,7 @@ describe("AccountNames", () => {
       { jid: LID, phoneNumber: "15550007777" },
       { jid: NAMELESS, phoneNumber: "15550001111", name: "", notify: "", verifiedName: "" },
     ]);
-    await linkedInStore.upsertThreads([
+    await linkedInStore.mirrorOf("me").upsertThreads([
       {
         threadId: "t1",
         threadUrl: "https://www.linkedin.com/messaging/thread/t1/",
@@ -63,7 +63,7 @@ describe("AccountNames", () => {
         unread: false,
       },
     ]);
-    await linkedInStore.upsertThreadParticipants("t1", [
+    await linkedInStore.mirrorOf("me").upsertThreadParticipants("t1", [
       {
         participantId: MEMBER,
         name: "Grace Hopper",
