@@ -1,8 +1,9 @@
-import { AudioLines, MicOff, X } from "lucide-react";
+import { MicOff, Phone } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { loadedConciergeChatId } from "@/hooks/use-concierge";
+import { HangUpIcon } from "@/components/concierge/HangUpIcon";
 import { chatPath } from "@/lib/chat-session";
 import { cn } from "@/lib/utils";
 import { endCall, useVoiceCallSelect } from "@/lib/voice-conversation/call";
@@ -12,10 +13,10 @@ import { endCall, useVoiceCallSelect } from "@/lib/voice-conversation/call";
  * on another chat, Apps or Memory, or in its own chat while share mode or a
  * pane hides the field: a capsule that says so, floating under the page's
  * header, or, `inline`, as a row of the phone's header. A tap on it goes back
- * to its chat; its × ends it, the only End out of that chat's field (another
- * chat's field stays a plain one). Where there is nothing to go back to, as
- * in its own chat with the field hidden, or while a new topic chat's
- * conversation is still making its chat, it offers only the ×.
+ * to its chat; its hang up ends it, the only End away from that chat's header
+ * (another chat's field stays a plain one). Where there is nothing to go back
+ * to, as in its own chat with the field hidden, or while a new topic chat's
+ * conversation is still making its chat, it offers only the hang up.
  */
 export function VoiceConversationReturnBar({
   className,
@@ -52,7 +53,7 @@ export function VoiceConversationReturnBar({
           {muted ? (
             <MicOff aria-hidden className="size-4 shrink-0 text-subtle-foreground" />
           ) : (
-            <AudioLines aria-hidden className="size-4 shrink-0 text-primary-text" />
+            <Phone aria-hidden className="size-4 shrink-0 text-primary-text" />
           )}
           <span className="truncate">{t("voiceConversation.inProgress")}</span>
           {chatId ? (
@@ -66,9 +67,9 @@ export function VoiceConversationReturnBar({
           aria-label={t("voiceConversation.end")}
           title={t("voiceConversation.end")}
           onClick={endCall}
-          className="touch-target flex size-8 shrink-0 items-center justify-center rounded-full text-subtle-foreground hover:bg-muted hover:text-foreground"
+          className="touch-target flex size-8 shrink-0 items-center justify-center rounded-full text-destructive hover:bg-destructive/10"
         >
-          <X aria-hidden className="size-4" />
+          <HangUpIcon className="size-4" />
         </button>
       </div>
     </div>

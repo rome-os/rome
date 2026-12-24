@@ -137,6 +137,65 @@
   animation: rome-mascot-poke-blink 420ms ease-out;
 }
 
+/* The agent on a voice conversation (VoiceCallHeader) blinks, whatever the
+   call does. */
+@media (prefers-reduced-motion: no-preference) {
+  .voice-call-figure .rome-mascot-eyes {
+    animation: rome-mascot-blink 3.4s ease-in-out infinite;
+  }
+}
+
+/* The call's card grows out of the header's badge, and the badge shrinks back
+   out of the card. `--from-x` and `--from-y` lead to the badge's place. Only
+   `translate`, `scale` and `opacity` move, which the compositor runs by itself:
+   opening the microphone holds the page's main thread for over 100 ms on a Mac,
+   just as the card grows. */
+.voice-call-card {
+  translate: -50% 0;
+  transform-origin: 50% 0;
+  border-radius: 28px;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .voice-call-card {
+    animation: voice-call-card-grow 420ms cubic-bezier(0.3, 1.12, 0.5, 1);
+  }
+  .voice-call-card > .voice-call-figure {
+    animation: voice-call-figure-grow 420ms cubic-bezier(0.3, 1.12, 0.5, 1);
+  }
+  .voice-call-card-rest {
+    animation: voice-call-rest-in 240ms 200ms ease-out backwards;
+  }
+  .voice-call-badge {
+    animation: voice-call-badge-back 260ms ease-out;
+  }
+}
+/* The badge is 44px wide and the card 264px: a sixth. */
+@keyframes voice-call-card-grow {
+  from {
+    translate: calc(-50% + var(--from-x, 0px)) var(--from-y, 0px);
+    scale: 0.1667;
+  }
+}
+/* At the badge's own size and place, 26px high in its middle, inside the scaled card. */
+@keyframes voice-call-figure-grow {
+  from {
+    translate: 0 70px;
+    scale: 2.05;
+  }
+}
+@keyframes voice-call-rest-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes voice-call-badge-back {
+  from {
+    transform: translateY(2.5rem) scale(3);
+    opacity: 0.4;
+  }
+}
+
 /* A spoken character arriving in the message field (VoiceInputSpokenText). */
 @keyframes voice-input-char-in {
   from {

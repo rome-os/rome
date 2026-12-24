@@ -6,6 +6,7 @@ import type { Server } from "node:http";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Context, Hono } from "hono";
+import { v7 as uuidv7 } from "uuid";
 import { serve, type ServerType } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createLogger } from "../logger.js";
@@ -21,6 +22,7 @@ import { attachDesktopProxy } from "../desktops/desktop-proxy-server.js";
 import { attachAppWebSocket } from "./routes/app-websocket-server.js";
 import { attachVoiceInputServer, NO_VOICE_INPUT } from "../voice-input/index.js";
 import { attachVoiceConversationServer } from "../voice-conversation/conversation-server.js";
+import { beginMeeting, type MeetingLine } from "../voice-conversation/meeting.js";
 import { voiceInputRoutes } from "./routes/voice-input.js";
 import { voiceConversationRoutes } from "./routes/voice-conversation.js";
 import { readSpeakingPick } from "../voice-output/speaking-settings.js";
@@ -28,7 +30,11 @@ import { errorHandler } from "./middleware/error-handler.js";
 import { computerUseRoutes } from "./routes/computer-use.js";
 import { defaultApiCacheControl } from "./middleware/cache-control.js";
 import { requireEntry } from "../access/require-entry.js";
-import { currentChatOwner, sessionActorMiddleware } from "../access/session-actor.js";
+import {
+  currentChatOwner,
+  type SessionActor,
+  sessionActorMiddleware,
+} from "../access/session-actor.js";
 import { needsNoEntry } from "./ways-in.js";
 import { admitVisitorAt } from "./routes/visitor-chat.js";
 import { healthRoutes } from "./routes/health.js";
@@ -455,6 +461,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
         deps.transcriptionUsage ?? null,
         deps.dashboardAccessState,
       );
+      const concierge = deps.concierge;
       const voiceConversation = deps.speaker
         ? attachVoiceConversationServer(server as Server, deps.db, {
             dashboardAccess: deps.dashboardAccessState,
@@ -463,29 +470,37 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
             speaking: () => readSpeakingPick(deps.settingsRepo),
             ...(deps.speakingChanges ? { speakingChanges: deps.speakingChanges } : {}),
             canTalkIn: (chatId) => webchatRuntime.canSendSpoken(chatId),
-            send: (chatId, text, inputId, signal, note) =>
-              webchatRuntime.sendSpoken(chatId, text, signal, inputId, note),
+            send: (chatId, text, inputId, signal, opening) =>
+              webchatRuntime.sendSpoken(chatId, text, signal, inputId, opening),
+            ...(concierge
+              ? {
+                  meet: (chatId: string, actor: SessionActor | undefined, line: MeetingLine) =>
+                    beginMeeting(
+                      {
+                        chats: concierge.meetings,
+                        runSystemTurn: (id, prompt, options) =>
+                          concierge.runSystemTurn(id, prompt, options),
+                        // A line of the chat's own: no turn said it, and the agent does not get it.
+                        keep: (id, ms) =>
+                          deps.webchatRepo.addBackendMessage(id, uuidv7(), [
+                            { type: "voice_call", seconds: Math.round(ms / 1000) },
+                          ]),
+                      },
+                      chatId,
+                      actor,
+                      line,
+                    ),
+                }
+              : {}),
             ...(deps.phoneWatching
               ? { follow: deps.phoneWatching.watch.bind(deps.phoneWatching) }
               : {}),
-            watch: (listener) => deps.webchatRepo.onMessageInserted(listener),
-            // A late result is filed under the task started at the message it quotes.
-            tasksOf: async (chatId, messageId) =>
-              ((await deps.concierge?.deps.tasks.repo.listStartedAt(chatId, messageId)) ?? []).map(
-                (task) => ({
-                  chatId: task.chat.id,
-                  name: task.chat.name,
-                  spokenName: task.row.spokenName,
-                }),
-              ),
-            // A task's card names its task chat.
-            taskOf: async (taskChatId) => {
-              const task = await deps.concierge?.deps.tasks.repo.findBySession(taskChatId);
-              return task
-                ? { chatId: task.id, name: task.title, spokenName: task.spokenName }
-                : null;
-            },
-            isRunning: (chatId) => webchatRuntime.isRunning(chatId),
+            // Only what the agent says: a notice Rome puts in the chat is not read.
+            watch: (listener) =>
+              deps.webchatRepo.onMessageInserted((message) => {
+                const running = webchatRuntime.runningTurn(message.sessionId)?.turnIds ?? [];
+                if (message.turnId && running.includes(message.turnId)) listener(message);
+              }),
             usage: deps.transcriptionUsage ?? null,
             ...(deps.overSpeechJudges ? { judges: deps.overSpeechJudges } : {}),
           })

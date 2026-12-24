@@ -13,6 +13,13 @@ import { FAREWELL_LIMIT_MS, type ReplyTurn } from "./conversation.js";
 import { IDLE_FAREWELL, MUTED_HANG_UP_MS, TIME_LEFT, TIME_LEFT_WARNING_MS } from "./idle.js";
 import type { AddedMessage } from "./delivered-reply.js";
 import {
+  beginMeeting,
+  MEETING_END_PROMPT,
+  MEETING_START_PROMPT,
+  MeetingChats,
+  type MeetingLine,
+} from "./meeting.js";
+import {
   attachVoiceConversationServer,
   serve,
   type VoiceConversationDeps,
@@ -279,7 +286,7 @@ describe("voice conversation socket", () => {
     expect(mouth.said).toEqual([TIME_LEFT.en]);
     // The caption reaches the client over the socket after the line is said.
     await until(() => messages.some((m) => m.type === "caption"), "caption");
-    expect(messages).toContainEqual({ type: "caption", text: TIME_LEFT.en });
+    expect(messages).toContainEqual({ type: "caption", text: TIME_LEFT.en, own: true });
     client.send(JSON.stringify({ type: "stop" }));
     await closed;
   });
@@ -518,11 +525,11 @@ describe("voice conversation socket", () => {
     expect(released).toBe(1);
   });
 
-  it("watches its own chat's messages from start until it ends", async () => {
+  it("reads its own chat's other messages aloud from start until it ends", async () => {
     const ear = standInTranscriber();
+    const mouth = standInSpeaker();
     const watching: { listener: ((message: AddedMessage) => void) | null } = { listener: null };
     let unwatched = 0;
-    const named: string[] = [];
     const { client, messages, closed } = await connect({
       listening: {
         open: async () => ({
@@ -530,7 +537,7 @@ describe("voice conversation socket", () => {
           source: { transcriber: ear.transcriber, romeCloudSessionId: "session-1" },
         }),
       },
-      speaker: standInSpeaker().source,
+      speaker: mouth.source,
       canTalkIn: async () => true,
       send: async () => replyOf(""),
       watch: (l) => {
@@ -539,45 +546,153 @@ describe("voice conversation socket", () => {
           unwatched++;
         };
       },
-      tasksOf: async (chatId, messageId) => {
-        named.push(`${chatId} ${messageId}`);
-        return [{ chatId: "task-1", name: "Fix CI" }];
-      },
-      taskOf: async (taskChatId) => {
-        named.push(`card ${taskChatId}`);
-        return null;
-      },
     });
     expect(watching.listener).toBeNull();
     client.send(JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000 }));
     await until(() => messages.some((m) => m.type === "ready"), "ready");
-    const report = (sessionId: string, replyTo: string) => ({
+    const added = (sessionId: string, text: string) => ({
       sessionId,
-      turnId: "system-1",
+      turnId: "typed-1",
       role: "assistant",
-      content: JSON.stringify([
-        { type: "reply_to", messageId: replyTo, author: "guardian", text: "q" },
-        { type: "text", content: "Done." },
-      ]),
+      content: JSON.stringify([{ type: "text", content: text }]),
     });
-    watching.listener?.(report("other-chat", "start-2"));
-    watching.listener?.(report("chat-1", "start-1"));
-    await until(() => named.length > 0, "named");
-    // Only this chat's message is taken, and its task is named in this chat.
-    expect(named).toEqual(["chat-1 start-1"]);
-    // A card names its task chat, which is looked up by that.
-    watching.listener?.({
-      sessionId: "chat-1",
-      turnId: "system-2",
-      role: "assistant",
-      content: JSON.stringify([{ type: "task_chat", chatId: "task-2", title: "Hotels" }]),
-    });
-    await until(() => named.length > 1, "card named");
-    expect(named).toEqual(["chat-1 start-1", "card task-2"]);
+    watching.listener?.(added("other-chat", "Elsewhere."));
+    watching.listener?.(added("chat-1", "Done."));
+    await until(() => mouth.said.length > 0, "read");
+    expect(mouth.said).toEqual(["Done."]);
 
     client.send(JSON.stringify({ type: "stop" }));
     await closed;
     expect(unwatched).toBe(1);
+  });
+
+  // A call to `chat-1` whose meeting the test watches.
+  async function met(started: { elapsedMs?: number } = {}) {
+    const lines: MeetingLine[] = [];
+    const ear = standInTranscriber();
+    const events: string[] = [];
+    let opening: string | undefined = "meeting began";
+    const openings: (string | undefined)[] = [];
+    const call = await connect(
+      {
+        listening: {
+          open: async () => ({
+            ok: true,
+            source: { transcriber: ear.transcriber, romeCloudSessionId: "session-1" },
+          }),
+        },
+        speaker: standInSpeaker().source,
+        canTalkIn: async () => true,
+        send: async (_chatId, _text, _inputId, _signal, said) => {
+          openings.push(said);
+          return replyOf("");
+        },
+        meet: (chatId, actor, line) => {
+          events.push(`${actor?.kind} in ${chatId}`);
+          lines.push(line);
+          return {
+            opening: () => {
+              const said = opening;
+              opening = undefined;
+              return said;
+            },
+            leave: (how) => events.push(how),
+          };
+        },
+      },
+      { kind: "guardian", userId: "seat", via: "cookie" },
+    );
+    call.client.send(
+      JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000, ...started }),
+    );
+    await until(() => call.messages.some((m) => m.type === "ready"), "ready");
+    return { ...call, ear, events, openings, lines };
+  }
+
+  it("holds a meeting in its chat, whose opening goes with the first turn only", async () => {
+    const { client, closed, ear, events, openings } = await met();
+    expect(events).toEqual(["guardian in chat-1"]);
+    for (const words of ["明天几点开会", "那后天呢"]) {
+      const before = openings.length;
+      ear.listener().onText(words, "");
+      ear.listener().onEndpoint?.();
+      await until(() => openings.length > before, "sent");
+    }
+    expect(openings).toEqual(["meeting began", undefined]);
+    client.send(JSON.stringify({ type: "stop" }));
+    await closed;
+    expect(events.at(-1)).toBe("ended");
+  });
+
+  it("does not take a lost connection for the meeting's end", async () => {
+    const { client, events } = await met();
+    client.terminate();
+    await until(() => events.length > 1, "left");
+    expect(events.slice(1)).toEqual(["lost"]);
+  });
+
+  it("goes on with the meeting of a call that lost its connection, and closes the one it replaces", async () => {
+    const { closed, events, lines, messages } = await met({ elapsedMs: 65_000 });
+    expect(lines[0]?.elapsedMs).toBe(65_000);
+    lines[0]?.replaced?.();
+    await closed;
+    expect(messages.at(-1)).toEqual({ type: "ended" });
+    // Its meeting goes on elsewhere, so this side has none to end.
+    expect(events.at(-1)).toBe("failed");
+  });
+
+  it("is one meeting across a lost connection: told once, ended once, kept once", async () => {
+    const chats = new MeetingChats();
+    const told: string[] = [];
+    const kept: number[] = [];
+    const deps: VoiceConversationDeps = {
+      listening: {
+        open: async () => ({
+          ok: true,
+          source: {
+            transcriber: standInTranscriber().transcriber,
+            romeCloudSessionId: "session-1",
+          },
+        }),
+      },
+      speaker: standInSpeaker().source,
+      canTalkIn: async () => true,
+      send: async () => replyOf(""),
+      meet: (chatId, actor, line) =>
+        beginMeeting(
+          {
+            chats,
+            runSystemTurn: async (_chatId, prompt, options) => {
+              options.onStart?.();
+              told.push(prompt);
+              return true;
+            },
+            keep: async (_chatId, ms) => kept.push(ms),
+          },
+          chatId,
+          actor,
+          line,
+        ),
+    };
+    const start = { type: "start", chatId: "chat-1", sampleRate: 16_000 };
+    const ready = (call: Awaited<ReturnType<typeof connect>>) =>
+      until(() => call.messages.some((m) => m.type === "ready"), "ready");
+    const first = await connect(deps);
+    first.client.send(JSON.stringify(start));
+    await ready(first);
+    first.client.terminate();
+    await first.closed;
+
+    const second = await connect(deps);
+    second.client.send(JSON.stringify({ ...start, elapsedMs: 65_000 }));
+    await ready(second);
+    expect(chats.has("chat-1")).toBe(true);
+    second.client.send(JSON.stringify({ type: "stop" }));
+    await second.closed;
+    await until(() => !chats.has("chat-1"), "released");
+    expect(told).toEqual([MEETING_START_PROMPT, MEETING_END_PROMPT]);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toBeGreaterThanOrEqual(65_000);
   });
 
   it("refuses audio before start", async () => {

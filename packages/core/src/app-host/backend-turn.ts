@@ -328,7 +328,10 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
             ...(options?.continues ? { continues: true as const } : {}),
           };
           for await (const msg of runTurn(params, workingDir, trace, deviceFolder)) {
-            if (msg.type === "turn_start") turnId = msg.turnId;
+            if (msg.type === "turn_start") {
+              turnId = msg.turnId;
+              options?.onStart?.();
+            }
             if (msg.type === "result") reply = msg.content;
             if (msg.type === "turn_end") outcome = endOutcome(msg.status);
             await emit({ ...msg, agent: params.agentName }, { recorded: true });

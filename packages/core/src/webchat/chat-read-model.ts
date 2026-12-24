@@ -576,8 +576,8 @@ const UNREAD_BATCH = 500;
  * The parts that make a line from Rome a reply the guardian has not read:
  * words, a task card, an approval or question, a widget, a routine draft, a
  * connect card, each only when clients can draw it (`wellFormedParts`).
- * Errors, provider and model notices, reply marks, comments, turn recaps and
- * the record of an answered question are not replies. A card counts by its
+ * Errors, provider and model notices, a call's line, reply marks, comments,
+ * turn recaps and the record of an answered question are not replies. A card counts by its
  * arrival, whether or not it was settled since, so settling one elsewhere
  * changes no count. Every client shows this one count, so the sidebar and the
  * chat agree.

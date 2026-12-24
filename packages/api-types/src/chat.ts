@@ -435,6 +435,12 @@ export interface ProviderOutagePart {
   resolved?: ProviderFailureResolution;
 }
 
+/** Host-written line: a voice conversation took place in the chat, this long. */
+export interface VoiceCallPart {
+  type: "voice_call";
+  seconds: number;
+}
+
 /** One part of a stored WebChat message's content. */
 export type TranscriptPart =
   | Exclude<MessagePart, { type: "text" | "widget" }>
@@ -447,7 +453,8 @@ export type TranscriptPart =
   | CommentPart
   | QuotaSwitchPart
   | ProviderFailurePart
-  | ProviderOutagePart;
+  | ProviderOutagePart
+  | VoiceCallPart;
 
 /** The person or automation that sent a WebChat user message, resolved at load
  * time. Absent when no sender was recorded. Automation names the actual source;

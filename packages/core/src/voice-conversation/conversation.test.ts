@@ -7,9 +7,7 @@ import {
   FAREWELL,
   FAREWELL_LIMIT_MS,
   FAREWELL_TAIL_MS,
-  OFFER_AFTER_QUIET_MS,
   OVER_SPEECH_WAIT_MS,
-  SPOKEN_TURN_NOTE,
   THINKING_TONE_AFTER_MS,
   THINKING_TONE_EVERY_MS,
   THINKING_TONE_ON_WORK_MS,
@@ -26,7 +24,6 @@ import {
   STILL_THERE,
   TIME_LEFT,
 } from "./idle.js";
-import type { LateTask } from "./late-results.js";
 import type { OverSpeech } from "./over-speech.js";
 import { THINKING_TONE_MS } from "./thinking-tone.js";
 
@@ -86,16 +83,9 @@ function standInJudge() {
   };
 }
 
-/** Task `task-1`, 「夏威夷酒店」, started at message `start-1`. */
-const oneTask = async (messageId: string) =>
-  messageId === "start-1" ? [{ chatId: "task-1", name: "夏威夷酒店" }] : [];
-
 function setup(
   options: {
     judge?: (heard: string, saying: readonly string[], finished: boolean) => Promise<OverSpeech>;
-    tasksOf?: (messageId: string) => Promise<LateTask[]>;
-    taskOf?: (taskChatId: string) => Promise<LateTask | null>;
-    chatBusy?: () => boolean;
     notReady?: boolean;
   } = {},
 ) {
@@ -126,7 +116,6 @@ function setup(
   const played: number[] = [];
   const sent: string[] = [];
   const inputIds: string[] = [];
-  const notes: (string | undefined)[] = [];
   const signals: AbortSignal[] = [];
   const turns: ReturnType<typeof scriptedTurn>[] = [];
   const said: { id: string; text: string }[] = [];
@@ -144,18 +133,14 @@ function setup(
     close: () => {},
   };
   const conversation = createConversation({
-    send: async (text, inputId, signal, note) => {
+    send: async (text, inputId, signal) => {
       sent.push(text);
       inputIds.push(inputId);
-      notes.push(note);
       signals.push(signal);
       const turn = scriptedTurn();
       turns.push(turn);
       return { ...turn.turn, id: `spoken-${turns.length}` };
     },
-    ...(options.tasksOf ? { tasksOf: options.tasksOf } : {}),
-    ...(options.taskOf ? { taskOf: options.taskOf } : {}),
-    ...(options.chatBusy ? { chatBusy: options.chatBusy } : {}),
     message: (m) => messages.push(m),
     audio: (pcm) => played.push(pcm.byteLength),
     fail: (reason) => {
@@ -191,7 +176,6 @@ function setup(
     played,
     sent,
     inputIds,
-    notes,
     signals,
     turns,
     said,
@@ -1239,13 +1223,6 @@ describe("a call no one speaks on", () => {
     expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
   });
 
-  it("does not wait for work still running elsewhere, such as the chat's own turn", async () => {
-    const t = setup({ chatBusy: () => true });
-    await answered(t, "帮我开个任务", "好，任务开好了。");
-    listening(t, ASK_AFTER_MS);
-    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
-  });
-
   it("does not ask while muted, and hangs up after 10 minutes", async () => {
     const t = setup();
     await answered(t, "明天几点开会？", "明天上午十点。");
@@ -1282,69 +1259,6 @@ describe("a call no one speaks on", () => {
     expect(t.stops()).toBe(stops + 1);
     t.conversation.endpoint();
     expect(t.sent).toEqual(["What's on tomorrow?"]);
-  });
-
-  it("still hangs up when a late result is offered while it waits for an answer", async () => {
-    const t = setup();
-    await answered(t, "明天几点开会？", "明天上午十点。");
-    listening(t, ASK_AFTER_MS);
-    t.speak(t.said.length - 1, 1000);
-    listening(t, 1000);
-    t.conversation.arrived({
-      sessionId: "concierge",
-      turnId: "system-1",
-      role: "assistant",
-      content: JSON.stringify([{ type: "text", content: "会议室订好了。" }]),
-    });
-    await settled();
-    listening(t, OFFER_AFTER_QUIET_MS);
-    expect(t.said.at(-1)?.text).not.toBe(STILL_THERE.zh);
-    t.speak(t.said.length - 1, 1000);
-    listening(t, 1000 + ANSWER_WITHIN_MS);
-    expect(t.said.at(-1)?.text).toBe(IDLE_FAREWELL.zh);
-  });
-
-  it("takes a short answer to a late result offered since as that offer's answer", async () => {
-    const t = setup();
-    await answered(t, "明天几点开会？", "明天上午十点。");
-    listening(t, ASK_AFTER_MS);
-    t.speak(t.said.length - 1, 1000);
-    listening(t, 1000);
-    t.conversation.arrived({
-      sessionId: "concierge",
-      turnId: "system-1",
-      role: "assistant",
-      content: JSON.stringify([{ type: "text", content: "会议室订好了。" }]),
-    });
-    await settled();
-    listening(t, OFFER_AFTER_QUIET_MS);
-    t.speak(t.said.length - 1, 1000);
-    listening(t, 1000);
-    t.conversation.heard("好的", "");
-    t.conversation.endpoint();
-    expect(t.sent).toEqual(["明天几点开会？", "好的"]);
-    expect(t.notes[1]).toContain("会议室订好了。");
-  });
-
-  it("forgets a late result left unanswered once it asks whether the guardian is there", async () => {
-    const t = setup();
-    await answered(t, "明天几点开会？", "明天上午十点。");
-    t.conversation.arrived({
-      sessionId: "concierge",
-      turnId: "system-1",
-      role: "assistant",
-      content: JSON.stringify([{ type: "text", content: "会议室订好了。" }]),
-    });
-    await settled();
-    listening(t, OFFER_AFTER_QUIET_MS);
-    t.speak(t.said.length - 1, 1000);
-    listening(t, 1000 + ASK_AFTER_MS);
-    expect(t.said.at(-1)?.text).toBe(STILL_THERE.zh);
-    t.speak(t.said.length - 1, 1000);
-    listening(t, 1000);
-    t.conversation.heard("在", "");
-    t.conversation.endpoint();
-    expect(t.sent).toEqual(["明天几点开会？"]);
   });
 
   it("watches the quiet after a reply that ends silently while its tone plays", async () => {
@@ -1919,353 +1833,78 @@ describe("words said over the reply, with a judge", () => {
   });
 });
 
-describe("the spoken turn's note", () => {
-  it("asks for a secretary's answer on the phone, and no decision by voice on what needs its text", () => {
-    for (const rule of [
-      "Lead with the conclusion, in one or two",
-      "Do not repeat back what they said",
-      "do not ask follow-up questions",
-      "no headings, lists or other formatting",
-      "at most two options",
-      "If something went wrong",
-      "the details are in the chat",
-      "only mentioned on the call",
-      "may be made by voice",
-      "core:set_call_voice",
-    ]) {
-      expect(SPOKEN_TURN_NOTE).toContain(rule);
-    }
-    expect(SPOKEN_TURN_NOTE.startsWith("<voice_context>")).toBe(true);
-    expect(SPOKEN_TURN_NOTE.endsWith("</voice_context>")).toBe(true);
-  });
-});
-
-describe("late messages in a voice conversation", () => {
-  /** A message the Concierge adds outside the guardian's spoken turns. */
-  const late = (turnId: string, text: string, replyTo?: string, id?: string) => ({
-    ...(id ? { id } : {}),
+describe("messages sent outside the spoken turns", () => {
+  /** What the agent adds in another turn, such as its answer to a typed message. */
+  const other = (turnId: string, text: string) => ({
     sessionId: "concierge",
     turnId,
     role: "assistant",
-    content: JSON.stringify([
-      ...(replyTo ? [{ type: "reply_to", messageId: replyTo, author: "guardian", text: "…" }] : []),
-      { type: "text", content: text },
-    ]),
+    content: JSON.stringify([{ type: "text", content: text }]),
   });
   const texts = (c: ReturnType<typeof setup>) => c.said.map((s) => s.text);
-  /** Rome speaks its question, and the guardian answers. */
-  const answer = (c: ReturnType<typeof setup>, words: string) => {
-    c.speak(c.said.length - 1);
-    c.clock.advance(1000);
-    c.conversation.heard(words, "");
-    c.conversation.endpoint();
-  };
 
-  it("asks once both are quiet for 3 s, and sends the answer to the chat with what was asked", async () => {
-    const c = setup({ tasksOf: oneTask });
-    c.conversation.arrived(late("system-1", "酒店查好了。一共三家。", "start-1", "msg-1"));
-    await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS - 1);
-    expect(c.said).toEqual([]);
-    c.clock.advance(1);
-    expect(texts(c)).toEqual(["「夏威夷酒店」有结果了，要听吗？"]);
-
-    answer(c, "念一下，然后再查下明天天气");
-    // Whatever the answer, it is the guardian's turn. The agent reads it.
-    expect(c.sent).toEqual(["念一下，然后再查下明天天气"]);
-    expect(c.notes[0]).toContain('"「夏威夷酒店」有结果了，要听吗？"');
-    expect(c.notes[0]).toContain("message msg-1");
-    expect(c.notes[0]).toContain("酒店查好了。一共三家。");
-    await settled();
-    c.turns[0]?.push({ type: "said", text: "三家酒店都在海边。明天晴。" });
-    c.turns[0]?.end();
-    await settled();
-    expect(texts(c).slice(1)).toEqual(["三家酒店都在海边。", "明天晴。"]);
-  });
-
-  it("adds the note to the next turn only", async () => {
+  it("reads the answer to a typed message aloud", async () => {
     const c = setup();
-    c.conversation.arrived(late("system-1", "PR 合并了。"));
+    c.conversation.arrived(other("typed-1", "文件看过了。没问题。"));
     await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS);
-    answer(c, "先不用");
-    c.turns[0]?.end();
-    await settled();
-    c.conversation.heard("明天几点开会", "");
-    c.conversation.endpoint();
-    expect(c.sent).toEqual(["先不用", "明天几点开会"]);
-    expect(c.notes[0]).toContain("PR 合并了。");
-    expect(c.notes[1]).toBeUndefined();
+    expect(texts(c)).toEqual(["文件看过了。", "没问题。"]);
+    expect(c.sent).toEqual([]);
   });
 
-  it("waits while the guardian speaks and while Rome answers", async () => {
+  it("waits while the guardian speaks and Rome answers, then reads each in turn", async () => {
     const c = setup();
     c.conversation.heard("帮我看看", "");
-    c.conversation.arrived(late("system-1", "PR 合并了。"));
-    c.clock.advance(5_000);
-    expect(c.said).toEqual([]);
     c.conversation.endpoint();
-    expect(c.notes).toEqual([undefined]);
     await settled();
+    c.conversation.arrived(other("typed-1", "文件看过了。"));
+    c.conversation.arrived(other("typed-1", "没问题。"));
     c.turns[0]?.push({ type: "said", text: "好的，我去看。" });
     c.turns[0]?.end();
     await settled();
     expect(texts(c)).toEqual(["好的，我去看。"]);
     c.speak(0, 2_000);
-    // Rome speaks for 2 s, then both are quiet for 3 s.
-    c.clock.advance(2_000 + OFFER_AFTER_QUIET_MS - 1);
-    expect(c.said).toHaveLength(1);
-    c.clock.advance(1);
-    expect(texts(c)[1]).toBe("有新消息了，要听吗？");
+    c.clock.advance(2_000);
+    expect(texts(c)).toEqual(["好的，我去看。", "文件看过了。"]);
+    c.speak(1, 1_000);
+    c.clock.advance(1_000);
+    expect(texts(c)[2]).toBe("没问题。");
   });
 
-  it("asks about each new report on a task, but about one report once", async () => {
-    const c = setup({ tasksOf: oneTask });
-    c.conversation.arrived(late("system-1", "要订哪天的？", "start-1", "msg-1"));
+  it("leaves what is not read yet to the chat once the guardian's next turn goes", async () => {
+    const c = setup();
+    c.conversation.heard("帮我看看", "");
+    c.conversation.arrived(other("typed-1", "文件看过了。"));
+    c.conversation.endpoint();
     await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS);
-    expect(texts(c)).toEqual(["「夏威夷酒店」有结果了，要听吗？"]);
-    answer(c, "念吧");
     c.turns[0]?.end();
     await settled();
-    // The same report's card, stored after Rome asked: it is not asked about again.
-    c.conversation.arrived({
-      id: "msg-2",
-      sessionId: "concierge",
-      turnId: "system-1",
-      role: "assistant",
-      content: JSON.stringify([
-        { type: "widget", forwardedFrom: { chatId: "task-1", title: "夏威夷酒店" } },
-      ]),
-    });
-    await settled();
     c.clock.advance(60_000);
-    expect(c.said).toHaveLength(1);
-
-    // The task reports again, such as its final result: Rome asks about it too.
-    c.conversation.arrived(late("system-2", "订好了，十二月二十号。", "start-1", "msg-3"));
-    await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS);
-    expect(texts(c)).toHaveLength(2);
-    answer(c, "念吧");
-    expect(c.notes[1]).toContain("订好了，十二月二十号。");
-    expect(c.notes[1]).toContain("message msg-3");
+    expect(c.said).toEqual([]);
   });
 
-  it("does not offer the messages of the guardian's own spoken turn", async () => {
+  it("does not read a spoken turn's own messages a second time", async () => {
     const c = setup();
     c.conversation.heard("查一下天气", "");
     c.conversation.endpoint();
     // The turn's message comes before its id is known.
-    c.conversation.arrived(late("spoken-1", "明天晴。"));
+    c.conversation.arrived(other("spoken-1", "明天晴。"));
     await settled();
-    c.conversation.arrived(late("spoken-1", "温度二十度。"));
+    c.conversation.arrived(other("spoken-1", "温度二十度。"));
     c.turns[0]?.end();
     await settled();
     c.clock.advance(60_000);
     expect(c.said).toEqual([]);
   });
 
-  it("tells only the newest report on a task, the one before being out of date", async () => {
-    const c = setup({ tasksOf: oneTask });
-    c.conversation.heard("说说别的", "");
-    c.conversation.arrived(late("system-1", "还在跑，过了一半。", "start-1"));
-    c.conversation.arrived(late("system-2", "跑完了，全部通过。", "start-1"));
-    c.conversation.endpoint();
-    await settled();
-    c.turns[0]?.end();
-    await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS);
-    expect(texts(c)).toEqual(["「夏威夷酒店」有结果了，要听吗？"]);
-    answer(c, "好，念吧");
-    expect(c.notes[1]).toContain("跑完了，全部通过。");
-    expect(c.notes[1]).not.toContain("过了一半");
-  });
-
-  it("asks one question at a time, the next only after the guardian answers", async () => {
-    const c = setup();
-    c.conversation.arrived(late("system-1", "A 跑完了。"));
-    c.conversation.arrived(late("system-2", "B 跑完了。"));
-    await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS);
-    expect(texts(c)).toEqual(["有新消息了，要听吗？"]);
-    c.speak(0);
-    // No answer for a minute: the first question still waits.
-    c.clock.advance(60_000);
-    expect(c.said).toHaveLength(1);
-    c.conversation.heard("要", "");
-    c.conversation.endpoint();
-    expect(c.notes[0]).toContain("A 跑完了。");
-    expect(c.notes[0]).not.toContain("B 跑完了。");
-    c.turns[0]?.end();
-    await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS);
-    expect(texts(c)[1]).toBe("有新消息了，要听吗？");
-    answer(c, "好");
-    expect(c.notes[1]).toContain("B 跑完了。");
-  });
-
-  it("files a task's text result and its card under the task, as one offer", async () => {
-    const c = setup({ tasksOf: oneTask });
-    c.conversation.arrived(late("system-1", "订好了。", "start-1", "msg-1"));
-    // The card quotes nothing: it names its task chat.
-    c.conversation.arrived({
-      id: "msg-2",
-      sessionId: "concierge",
-      turnId: "system-1",
-      role: "assistant",
-      content: JSON.stringify([
-        { type: "widget", forwardedFrom: { chatId: "task-1", title: "夏威夷酒店" } },
-      ]),
-    });
-    await settled();
-    c.clock.advance(60_000);
-    expect(texts(c)).toEqual(["「夏威夷酒店」有结果了，要听吗？"]);
-    answer(c, "念吧");
-    // In the order they came, whichever task was found first.
-    expect(c.notes[0]).toContain("message msg-1, msg-2");
-  });
-
-  it("names a task as the Concierge said it aloud, from its start message or its card, asking each a new way", async () => {
-    const c = setup({
-      tasksOf: async (messageId) =>
-        messageId === "start-1"
-          ? [{ chatId: "task-1", name: "Voice bug", spokenName: "查语音第二句不念的事" }]
-          : [],
-      taskOf: async (taskChatId) =>
-        taskChatId === "task-2"
-          ? { chatId: "task-2", name: "Hotels", spokenName: "订夏威夷的酒店" }
-          : null,
-    });
-    c.conversation.arrived(late("system-1", "找到原因了。", "start-1", "msg-1"));
-    c.conversation.arrived({
-      id: "msg-2",
-      sessionId: "concierge",
-      turnId: "system-2",
-      role: "assistant",
-      // A forwarded result card names its task chat.
-      content: JSON.stringify([
-        { type: "widget", text: "订好了。", forwardedFrom: { chatId: "task-2", title: "Hotels" } },
-      ]),
-    });
-    await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS);
-    expect(texts(c)).toEqual(["你让我查语音第二句不念的事，有结果了，要听吗？"]);
-    answer(c, "先不听");
-    expect(c.notes[0]).toContain('"你让我查语音第二句不念的事，有结果了，要听吗？"');
-    c.turns[0]?.end();
-    await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS);
-    expect(texts(c)[1]).toBe("你交代的订夏威夷的酒店，有消息了，要听听吗？");
-  });
-
-  it("asks once a tone the reply ended during has played and both were quiet", async () => {
-    const c = setup();
-    c.conversation.heard("帮我查一下", "");
-    c.conversation.endpoint();
-    await settled();
-    // The agent works with nothing said: the tone plays.
-    c.clock.advance(THINKING_TONE_AFTER_MS);
-    c.conversation.arrived(late("system-1", "PR 合并了。"));
-    await settled();
-    // The reply ends with nothing said while the tone still plays.
-    c.turns[0]?.end();
-    await settled();
-    c.clock.advance(THINKING_TONE_MS + OFFER_AFTER_QUIET_MS - 1);
-    expect(c.said).toEqual([]);
-    c.clock.advance(1);
-    expect(texts(c)).toEqual(["有新消息了，要听吗？"]);
-  });
-
-  it("asks about a task's question card as waiting, in the language of its name before anyone spoke", async () => {
-    const c = setup();
-    c.conversation.arrived({
-      id: "msg-1",
-      sessionId: "concierge",
-      turnId: "system-1",
-      role: "assistant",
-      content: JSON.stringify([
-        { type: "task_chat", chatId: "task-1", title: "夏威夷酒店", show: "ask" },
-      ]),
-    });
-    await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS);
-    expect(texts(c)).toEqual(["「夏威夷酒店」在等你回复，要听吗？"]);
-    answer(c, "念吧");
-    expect(c.notes[0]).toContain("not a result");
-  });
-
-  it("asks once about a turn's plain messages, which name no task", async () => {
-    const c = setup({ tasksOf: oneTask });
-    c.conversation.arrived(late("system-1", "PR 合并了。", undefined, "msg-1"));
-    c.conversation.arrived(late("system-1", "检查全过了。", undefined, "msg-2"));
-    // A reply to a message that started no task is a plain message too.
-    c.conversation.arrived(late("system-1", "顺便说一句。", "typed-1", "msg-3"));
-    await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS);
-    expect(texts(c)).toEqual(["有新消息了，要听吗？"]);
-    answer(c, "念吧");
-    expect(c.notes[0]).toContain("PR 合并了。\n检查全过了。\n顺便说一句。");
-    c.turns[0]?.end();
-    await settled();
-    c.clock.advance(60_000);
-    expect(c.said).toHaveLength(1);
-  });
-
-  it("asks about each report apart when several tasks share the start message", async () => {
-    const c = setup({
-      tasksOf: async () => [
-        { chatId: "task-1", name: "A" },
-        { chatId: "task-2", name: "B" },
-      ],
-    });
-    c.conversation.arrived(late("system-1", "第一个好了。", "start-1", "msg-1"));
-    c.conversation.arrived(late("system-1", "第二个好了。", "start-1", "msg-2"));
-    await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS);
-    answer(c, "要");
-    expect(c.notes[0]).toContain("第一个好了。");
-    expect(c.notes[0]).not.toContain("第二个好了。");
-    c.turns[0]?.end();
-    await settled();
-    c.clock.advance(OFFER_AFTER_QUIET_MS);
-    answer(c, "要");
-    expect(c.notes[1]).toContain("第二个好了。");
-  });
-
-  it("offers nothing before the client can play, and waits 3 s of quiet from then", async () => {
+  it("reads nothing before the client can play, or once the conversation has ended", async () => {
     const c = setup({ notReady: true });
-    c.conversation.arrived(late("system-1", "PR 合并了。"));
+    c.conversation.arrived(other("start", "在的。"));
     await settled();
-    c.clock.advance(60_000);
     expect(c.said).toEqual([]);
     c.conversation.ready();
-    c.clock.advance(OFFER_AFTER_QUIET_MS - 1);
-    expect(c.said).toEqual([]);
-    c.clock.advance(1);
-    expect(texts(c)).toEqual(["有新消息了，要听吗？"]);
-  });
-
-  it("waits while the chat still runs a turn, such as one still saying the report", async () => {
-    let busy = true;
-    const c = setup({ chatBusy: () => busy });
-    c.conversation.arrived(late("system-1", "PR 合并了。"));
-    await settled();
-    c.clock.advance(30_000);
-    expect(c.said).toEqual([]);
-    busy = false;
-    c.clock.advance(1_000);
-    expect(texts(c)).toEqual(["有新消息了，要听吗？"]);
-  });
-
-  it("offers nothing once the conversation has ended", async () => {
-    const c = setup();
-    c.conversation.arrived(late("system-1", "PR 合并了。"));
-    await settled();
+    expect(texts(c)).toEqual(["在的。"]);
     c.conversation.close();
-    c.clock.advance(60_000);
-    c.conversation.arrived(late("system-2", "另一个结果。"));
-    c.clock.advance(60_000);
-    expect(c.said).toEqual([]);
+    c.conversation.arrived(other("typed-1", "文件看过了。"));
+    expect(c.said).toHaveLength(1);
   });
 });

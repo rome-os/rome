@@ -45,6 +45,22 @@ function renderActions({
 const items = () => screen.queryAllByRole("menuitem").map((item) => item.textContent);
 
 describe("ChatHeaderActions", () => {
+  it("starts a voice call from the capsule, alone in a draft that has no menu yet", () => {
+    let calls = 0;
+    const { container } = render(<ChatHeaderActions call={{ start: () => (calls += 1) }} />);
+    expect(container.querySelectorAll("button")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Voice conversation" }));
+    expect(calls).toBe(1);
+  });
+
+  it("hangs up in the phone's place while the call is folded", () => {
+    let ended = 0;
+    render(<ChatHeaderActions call={{ end: () => (ended += 1) }} />);
+    expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
+    expect(ended).toBe(1);
+  });
+
   it("holds Tasks and ⋯ in one capsule, and Tasks opens the task list", () => {
     const { ran, container } = renderActions();
     const capsule = container.querySelector<HTMLElement>("[data-chat-header-actions]")!;

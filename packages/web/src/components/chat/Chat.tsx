@@ -155,6 +155,10 @@ import {
 } from "@/components/chat/ChatComposer";
 import { ConciergeComposer } from "@/components/chat/composer/ConciergeComposer";
 import { VoiceHeardBubble } from "@/components/chat/VoiceHeardBubble";
+import { VoiceSpokenBubble } from "@/components/chat/VoiceSpokenBubble";
+import { useSpokenReply } from "@/components/chat/use-spoken-reply";
+import { endCall, useVoiceCallSelect } from "@/lib/voice-conversation/call";
+import { useVoiceConversationOffered } from "@/components/chat/composer/use-voice-conversation";
 import type { ConversationStopReason } from "@/lib/voice-conversation/conversation";
 import {
   type LiveMessageStatuses,
@@ -1518,6 +1522,17 @@ export function Chat({
 
   // A task chat open in the side pane's Chat tab, beside its Concierge chat.
   const inPane = useTaskChatInPane();
+  const voiceOffered = useVoiceConversationOffered();
+  // A voice conversation talks here with its field in sight. In a new topic's
+  // draft its chat is still being made. Out of sight, the shell's line shows it.
+  const callHere = useVoiceCallSelect((call) =>
+    call.active && call.attached && call.chatId === (mainSessionId ?? null)
+      ? call.folded
+        ? ("folded" as const)
+        : ("open" as const)
+      : undefined,
+  );
+  const spokenReply = useSpokenReply(mainSessionId, displayMessages);
 
   // Delete the current chat from the navbar's "⋯" menu, then refresh the
   // sidebar list and drop back to a fresh chat. `stopWork` ends a topic
@@ -2773,11 +2788,17 @@ export function Chat({
   // and once more when a backend turn names its agent turn.
   const rows = useMemo(
     () =>
-      buildRows(displayMessages, identityBySession, mainIdentity, {
+      buildRows(spokenReply.messages, identityBySession, mainIdentity, {
         runningTurnId,
         isStreaming: isActiveSessionStreaming,
       }),
-    [displayMessages, identityBySession, mainIdentity, runningTurnId, isActiveSessionStreaming],
+    [
+      spokenReply.messages,
+      identityBySession,
+      mainIdentity,
+      runningTurnId,
+      isActiveSessionStreaming,
+    ],
   );
 
   // Concierge before its first message. It waits for the history fetch, so a
@@ -3232,6 +3253,7 @@ export function Chat({
       // gave it, which says where it is.
       name={connection ? (sessionName ?? null) : appChatId ? appChatName : conciergeDisplayName}
       activity={conciergeActivity}
+      call={callHere}
       avatar={
         connection ? (
           <ServiceMark
@@ -3317,10 +3339,27 @@ export function Chat({
       />
     ) : null;
 
+  // A voice conversation talks in a Concierge chat whose field is in sight. A
+  // new topic's draft makes its chat as it starts.
+  const callOffered =
+    voiceOffered &&
+    concierge &&
+    !isArchived &&
+    !connection &&
+    !shareMode &&
+    !paneCoversChat &&
+    Boolean(mainSessionId || startSession);
   const navbarActions = (
     <>
-      {mainSessionId && (
+      {(mainSessionId || callOffered || callHere === "folded") && (
         <ChatHeaderActions
+          call={
+            callHere === "folded"
+              ? { end: endCall }
+              : callOffered
+                ? { start: () => composerRef.current?.startVoiceConversation?.() }
+                : undefined
+          }
           // A Concierge chat's tasks; an ordinary chat, or any Concierge chat
           // before its first message, has none.
           tasks={
@@ -3328,7 +3367,7 @@ export function Chat({
               ? { needsYou: tasksNeedYou, open: () => taskList.open() }
               : undefined
           }
-          menu={headerMenu}
+          menu={mainSessionId ? headerMenu : undefined}
         />
       )}
       {!toolTrace.paneOpen && (
@@ -3501,6 +3540,9 @@ export function Chat({
               className={cn(
                 "@container/transcript relative flex min-h-0 flex-1 flex-col",
                 blankPage && "concierge-header-clear overflow-y-auto",
+                // On a phone the call's card takes the top of the chat, whose messages clear it.
+                callHere === "open" &&
+                  "max-md:[--rome-concierge-header-offset:calc(var(--rome-safe-area-top)+23rem)]",
               )}
             >
               <div
@@ -3563,7 +3605,11 @@ export function Chat({
                                   isStreaming: displayedStreaming,
                                   runningTurnId,
                                   quiet: activeSessionStream?.quiet,
-                                  writing: liveWriting.get(activeSessionId) ?? null,
+                                  // On a call the mascot shows that the agent works, and a
+                                  // message shows as it is heard: no typing bubble.
+                                  writing: callHere
+                                    ? null
+                                    : (liveWriting.get(activeSessionId) ?? null),
                                   snapshot: currentSnapshot,
                                   textStore: liveTextStore,
                                   blockIx: activeSessionStream?.assistantBlockIx,
@@ -3590,8 +3636,12 @@ export function Chat({
                                 fork={forkable}
                                 variant={variant}
                                 unreadFrom={unread?.firstId ?? null}
+                                voiced={spokenReply.voiced}
                                 tail={
                                   <>
+                                    {spokenReply.spoken ? (
+                                      <VoiceSpokenBubble text={spokenReply.spoken} />
+                                    ) : null}
                                     {voiceHeard ? <VoiceHeardBubble text={voiceHeard} /> : null}
                                     {pinnedHint}
                                   </>

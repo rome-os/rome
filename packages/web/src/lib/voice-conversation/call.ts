@@ -25,12 +25,22 @@ export interface VoiceCallState {
   owner: object | null;
   state: VoiceConversationState;
   muted: boolean;
+  /** When Rome picked up, or null while the call is still being made. */
+  startedAt: number | null;
   /** True while the browser asks the guardian for the microphone. */
   asking: boolean;
   /** What Rome has heard of the guardian's turn, not sent yet. */
   heard: string;
-  /** The reply's sentence playing now. */
-  caption: string;
+  /** The sentences of the reply heard so far, without Rome's own lines, which the chat never has. */
+  said: string[];
+  /** Rome answers the guardian's turn, or its answer still plays. */
+  replying: boolean;
+  /** Counts the times what Rome said so far had played, so the chat can show what it was. */
+  round: number;
+  /** The connection is lost, and the page calls again. */
+  reconnecting: boolean;
+  /** The guardian folded the call into the header's badge. */
+  folded: boolean;
   /** Why the last conversation ended on its own, or null. */
   stopped: ConversationStopReason | null;
   /** The chat it ended in, or its field while it had no chat yet: only that field says why. */
@@ -63,9 +73,14 @@ const IDLE: VoiceCallState = {
   owner: null,
   state: "listening",
   muted: false,
+  startedAt: null,
   asking: false,
   heard: "",
-  caption: "",
+  said: [],
+  replying: false,
+  round: 0,
+  reconnecting: false,
+  folded: false,
   stopped: null,
   stoppedIn: null,
   attached: false,
@@ -130,10 +145,26 @@ export function startCall(
       return made;
     });
   conversation = startVoiceConversation(target, {
-    onState: (state) => set({ state }),
+    onState: (state) =>
+      set({
+        state,
+        startedAt: snapshot.startedAt ?? Date.now(),
+        // Its audio may still play here once Rome listens (`onPlayed`).
+        replying: snapshot.replying || state !== "listening",
+      }),
     onAsking: (asking) => set({ asking }),
     onHeard: (heard) => set({ heard }),
-    onCaption: (caption) => set({ caption }),
+    onCaption: (text, own) => {
+      if (!own) set({ said: [...snapshot.said, text] });
+    },
+    onPlayed: (ended) => {
+      const round = snapshot.round + 1;
+      if (ended) set({ round, said: [], replying: snapshot.state !== "listening" });
+      // Before it says anything there is nothing to show.
+      else if (snapshot.said.length > 0) set({ round });
+    },
+    onReconnecting: (reconnecting) =>
+      set(reconnecting ? { reconnecting, state: "listening", replying: false } : { reconnecting }),
     onTurn: (text, inputId) => attachedField()?.onTurn?.(text, inputId),
     onEnded: (reason, unsent) => {
       conversation = null;
@@ -177,10 +208,9 @@ export function setCallMuted(muted: boolean) {
   set({ muted });
 }
 
-/** The loudness of whoever is talking: Rome while it speaks, the guardian otherwise. */
-export function callLevel(): number {
-  if (!conversation) return 0;
-  return snapshot.state === "speaking" ? conversation.replyLevel() : conversation.micLevel();
+/** Folds the call into the header's badge, or opens its card again. */
+export function setCallFolded(folded: boolean) {
+  if (snapshot.active && snapshot.folded !== folded) set({ folded });
 }
 
 /** The guardian has read why the last conversation ended. */

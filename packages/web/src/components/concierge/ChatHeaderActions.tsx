@@ -8,13 +8,14 @@ import {
   useRef,
   useState,
 } from "react";
-import { ListChecks, MoreHorizontal } from "lucide-react";
+import { ListChecks, MoreHorizontal, Phone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { dropdownMenuItemVariants } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { FLOATING_SURFACE } from "./ConciergeHeaderStatus";
+import { HangUpIcon } from "./HangUpIcon";
 
 /** One entry of the header's ⋯ menu. */
 export interface HeaderMenuItem {
@@ -37,7 +38,10 @@ export interface HeaderMenu {
 }
 
 /**
- * The right of a chat's header: one capsule holding Tasks and ⋯. Tasks opens
+ * The right of a chat's header: one capsule holding the voice conversation,
+ * Tasks and ⋯. The phone starts a voice conversation in the chat, where one can
+ * be held, a new topic's draft included, which has no menu yet; while one
+ * runs folded into the badge, it hangs up. Tasks opens
  * the chat's task list in the side pane, with a dot while a task needs the
  * guardian; a chat with no task list has ⋯ alone, a round button. The capsule
  * takes the header's translucent surface, floating or in the Mac app's title
@@ -45,12 +49,15 @@ export interface HeaderMenu {
  * leaves the buttons bare too.
  */
 export function ChatHeaderActions({
+  call,
   tasks,
   menu,
   plain = false,
 }: {
+  /** Absent also while the call's card is open, which has its own End. */
+  call?: { start: () => void } | { end: () => void };
   tasks?: { needsYou: boolean; open: () => void };
-  menu: HeaderMenu;
+  menu?: HeaderMenu;
   plain?: boolean;
 }) {
   const { t } = useTranslation("chat");
@@ -63,6 +70,30 @@ export function ChatHeaderActions({
       data-chat-header-actions
       className={cn("flex items-center", !plain && cn("rounded-full", FLOATING_SURFACE))}
     >
+      {call ? (
+        <>
+          {"end" in call ? (
+            <IconButton
+              size={size}
+              label={t("voiceConversation.end")}
+              data-chat-header-hang-up
+              className={cn(button, "text-destructive hover:text-destructive")}
+              onClick={call.end}
+              icon={<HangUpIcon />}
+            />
+          ) : (
+            <IconButton
+              size={size}
+              label={t("voiceConversation.start")}
+              data-chat-header-call
+              className={button}
+              onClick={call.start}
+              icon={<Phone />}
+            />
+          )}
+          {tasks || menu ? <Divider /> : null}
+        </>
+      ) : null}
       {tasks ? (
         <>
           <IconButton
@@ -89,22 +120,28 @@ export function ChatHeaderActions({
               </span>
             }
           />
-          <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
+          {menu ? <Divider /> : null}
         </>
       ) : null}
-      <MoreMenu menu={menu}>
-        {(props) => (
-          <IconButton
-            size={size}
-            label={t("navbar.more")}
-            icon={<MoreHorizontal />}
-            className={button}
-            {...props}
-          />
-        )}
-      </MoreMenu>
+      {menu ? (
+        <MoreMenu menu={menu}>
+          {(props) => (
+            <IconButton
+              size={size}
+              label={t("navbar.more")}
+              icon={<MoreHorizontal />}
+              className={button}
+              {...props}
+            />
+          )}
+        </MoreMenu>
+      ) : null}
     </div>
   );
+}
+
+function Divider() {
+  return <span aria-hidden className="h-4 w-px shrink-0 bg-border" />;
 }
 
 // How long the pointer may be off both the button and the menu before it

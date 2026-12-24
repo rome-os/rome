@@ -35,7 +35,7 @@ import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import { createConversation, type ReplyTurn } from "./conversation.js";
 import type { AddedMessage } from "./delivered-reply.js";
 import { TIME_LEFT_WARNING_MS } from "./idle.js";
-import type { LateTask } from "./late-results.js";
+import type { Meeting, MeetingLine } from "./meeting.js";
 import type { OverSpeechJudge } from "./over-speech.js";
 
 const log = createLogger("voice-conversation");
@@ -58,22 +58,18 @@ export interface VoiceConversationDeps {
   speakingChanges?: Pick<SpeakingChanges, "subscribe">;
   /** Whether `chatId` can take spoken turns from the ambient session actor, asked before any session opens. */
   canTalkIn(chatId: string): Promise<boolean>;
-  /** Sends the speaker's turn into `chatId` as the message `inputId`, and resolves with the turn that answers it. `signal` aborts once the conversation stops waiting. `note` opens the turn's prompt after the spoken note, for that turn only. */
+  /** Sends the speaker's turn into `chatId` as the message `inputId`, and resolves with the turn that answers it. `signal` aborts once the conversation stops waiting. `opening` opens the turn's prompt, for that turn only. */
   send(
     chatId: string,
     text: string,
     inputId: string,
     signal: AbortSignal,
-    note?: string,
+    opening?: string,
   ): Promise<ReplyTurn>;
-  /** Calls `listener` with each message added to any chat, and returns the unsubscribe. */
+  /** Begins the meeting a call in `chatId` is, as it starts, or goes on with it. */
+  meet?: (chatId: string, actor: SessionActor | undefined, line: MeetingLine) => Meeting;
+  /** Calls `listener` with each message an agent's turn adds to any chat, and returns the unsubscribe. */
   watch?: (listener: (message: AddedMessage) => void) => () => void;
-  /** The tasks started at message `messageId` of `chatId`: each one's chat, name and spoken name. */
-  tasksOf?: (chatId: string, messageId: string) => Promise<LateTask[]>;
-  /** The task whose chat is `taskChatId`, or null when there is none. */
-  taskOf?: (taskChatId: string) => Promise<LateTask | null>;
-  /** Whether `chatId` runs a turn now. */
-  isRunning?: (chatId: string) => boolean;
   usage?: TranscriptionUsageSink | null;
   /**
    * Opens a judge for one conversation, of what words said while Rome answers
@@ -172,6 +168,8 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       speaking = picked;
     }) ?? (() => {});
   let stopWatching: (() => void) | null = null;
+  // The meeting this call is, from the moment it is ready.
+  let meeting: Meeting | null = null;
 
   const reply = (message: VoiceConversationServerMessage) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
@@ -194,15 +192,16 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
   };
 
   const conversation = createConversation({
-    send: (text, inputId, signal, note) => {
+    send: (text, inputId, signal) => {
       const to = chatId;
       if (!to) return Promise.reject(new Error("no chat"));
       // They hear this turn's reply: the Concierge does not also push it.
       const release = follow(to);
       signal.addEventListener("abort", release, { once: true });
+      const opening = meeting?.opening();
       const sent = actor
-        ? runWithSessionActor(actor, () => deps.send(to, text, inputId, signal, note))
-        : deps.send(to, text, inputId, signal, note);
+        ? runWithSessionActor(actor, () => deps.send(to, text, inputId, signal, opening))
+        : deps.send(to, text, inputId, signal, opening);
       return sent.then(
         (turn) => heardThrough(turn, release),
         (err: unknown) => {
@@ -228,10 +227,6 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
               : Promise.reject(new Error("No judge yet")),
         }
       : {}),
-    tasksOf: (messageId) =>
-      chatId && deps.tasksOf ? deps.tasksOf(chatId, messageId) : Promise.resolve([]),
-    taskOf: (taskChatId) => deps.taskOf?.(taskChatId) ?? Promise.resolve(null),
-    chatBusy: () => Boolean(chatId && deps.isRunning?.(chatId)),
   });
 
   // Every listening session is a Rome Cloud session, so each one reports.
@@ -250,6 +245,15 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
   };
 
   const settle = (outcome: string) => {
+    // Hung up, a goodbye, no one speaking and the time limit end the meeting.
+    // A lost connection keeps it open a moment, and a failure does not.
+    meeting?.leave(
+      outcome === "ended" || outcome === "time-limit"
+        ? "ended"
+        : outcome === "client-closed"
+          ? "lost"
+          : "failed",
+    );
     unfollowSpeaking();
     for (const release of [...following]) release();
     stopWatching?.();
@@ -264,12 +268,15 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
     reportUsage(outcome);
   };
 
-  function close(last: VoiceConversationServerMessage) {
+  function close(
+    last: VoiceConversationServerMessage,
+    outcome: string = last.type === "error" ? last.reason : last.type,
+  ) {
     if (closed) return;
     closed = true;
     reply(last);
     ws.close(1000);
-    settle(last.type === "error" ? last.reason : last.type);
+    settle(outcome);
   }
   const fail = (reason: VoiceConversationStopReason) => close({ type: "error", reason });
 
@@ -286,7 +293,7 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
     return true;
   };
 
-  async function begin(sampleRate: number) {
+  async function begin(sampleRate: number, elapsedMs?: number) {
     starting = true;
     // A chat that cannot take spoken turns is refused before any paid session opens.
     const to = chatId;
@@ -353,6 +360,12 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       sampleRate,
       termCount: terms.length,
     });
+    meeting =
+      deps.meet?.(to, actor, {
+        ...(elapsedMs === undefined ? {} : { elapsedMs }),
+        // The person called again, as after a drop this side has not noticed.
+        replaced: () => close({ type: "ended" }, "replaced"),
+      }) ?? null;
     reply({ type: "ready", sampleRate: spoken.session.format.sampleRate });
     conversation.ready();
     reply({ type: "state", state: "listening" });
@@ -382,7 +395,7 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
     chatId = message.data.chatId;
     pace = { since: Date.now(), sampleRate: message.data.sampleRate };
     alive = setInterval(() => reply({ type: "alive" }), VOICE_CONVERSATION_ALIVE_INTERVAL_MS);
-    void begin(message.data.sampleRate).catch((err: unknown) => {
+    void begin(message.data.sampleRate, message.data.elapsedMs).catch((err: unknown) => {
       log.error("voice conversation could not start", {
         error: err instanceof Error ? err.message : String(err),
       });

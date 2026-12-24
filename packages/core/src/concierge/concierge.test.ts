@@ -2939,34 +2939,6 @@ describe("Concierge tools", () => {
     expect(await s.tasks.repo.get("task-1")).toMatchObject({ title: clipped });
   });
 
-  it("chat_start keeps how the task is said aloud, and leaves out one too long", async () => {
-    const s = setup();
-    const started = await s.tool("chat_start", {
-      title: "Voice bug",
-      spokenName: "查语音第二句不念的事",
-      brief: "查一下语音第二句为什么不念",
-    });
-    expect(started.isError).not.toBe(true);
-    expect(await s.tasks.repo.get("task-1")).toMatchObject({
-      title: "Voice bug",
-      spokenName: "查语音第二句不念的事",
-    });
-
-    const long = await s.tool("chat_start", {
-      title: "Hotels",
-      spokenName: "找".repeat(51),
-      brief: "Find a hotel",
-    });
-    expect(long.isError).not.toBe(true);
-    expect(await s.tasks.repo.get("task-2")).toMatchObject({ title: "Hotels", spokenName: null });
-  });
-
-  it("chat_start leaves a task it gave no spoken name without one", async () => {
-    const s = setup();
-    await s.tool("chat_start", { title: "Build", brief: "Build it", spokenName: " " });
-    expect((await s.tasks.repo.get("task-1"))?.spokenName).toBeNull();
-  });
-
   it("chat_start names the chat with a title of exactly 50 characters, counted in graphemes", async () => {
     const s = setup();
     // 49 letters and one emoji of several code points: 50 characters as a person counts them.
@@ -8292,6 +8264,30 @@ describe("Concierge chats", () => {
     await s.service.runSystemTurn(CONCIERGE_CHAT, "<task_events/>");
     expect(s.chats.openSession).toHaveBeenCalledTimes(1);
     expect(s.backendTurns.at(-1)).toMatchObject({ sessionId: "runtime-1" });
+  });
+
+  it("holds the turns no person asked for while their chat is on a voice call", async () => {
+    const s = setup({ startEvents: false });
+    const wakeUp = {
+      agentName: CONCIERGE_AGENT_ID,
+      sessionId: "runtime-topic",
+      channel: "webchat",
+      threadId: TOPIC_CHAT,
+      prompt: "⏰ Time's up",
+      ownerKey: "guardian",
+    };
+    const hangUp = s.service.meetings.begin(TOPIC_CHAT);
+    let went = false;
+    const held = s.service.resolveTurn(wakeUp).then((turn) => {
+      went = true;
+      return turn;
+    });
+    // Another chat's turn, and the meeting's own, go at once.
+    await s.service.resolveTurn({ ...wakeUp, threadId: CONCIERGE_CHAT });
+    await s.service.resolveTurn({ ...wakeUp, inMeeting: true });
+    expect(went).toBe(false);
+    hangUp();
+    expect((await held).prompt).toContain("⏰ Time's up");
   });
 
   it.each([

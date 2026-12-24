@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from "react";
+import { useCallback, useMemo, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import { ConciergeGroup } from "@/components/chat/ConciergeGroup";
@@ -10,10 +10,11 @@ import { parseMessageEntries } from "@/components/chat/entries/parse-entries";
 import type { ChatEntry } from "@/lib/chat-types";
 import { ModelSwitchNotice } from "@/components/chat/ModelSwitchNotice";
 import { ProviderOutageNotice } from "@/components/chat/ProviderOutageNotice";
+import { VoiceCallNotice } from "@/components/chat/VoiceCallNotice";
 import type { ChatRow } from "@/components/chat/chat-view";
 import { buildConciergeItems, showsTyping } from "@/components/chat/concierge-groups";
 import { useGroupDrawings } from "@/components/chat/reply/reply-drawing";
-import { useBubbleArrivals } from "@/components/chat/use-bubble-arrivals";
+import { type ArrivalProps, useBubbleArrivals } from "@/components/chat/use-bubble-arrivals";
 import { useSimulatedTyping } from "@/components/chat/use-simulated-typing";
 
 function TypingBubble() {
@@ -51,6 +52,7 @@ export function ConciergeTranscript({
   contentRef,
   feedback = false,
   unreadFrom,
+  voiced,
   tail,
 }: {
   rows: ChatRow[];
@@ -63,6 +65,8 @@ export function ConciergeTranscript({
   feedback?: boolean;
   /** The id of the first message that was unread when the chat opened; a divider goes above it. */
   unreadFrom?: string | null;
+  /** Messages a voice conversation spoke: their words are on the page already, so they do not enter. */
+  voiced?: ReadonlySet<string>;
   /** The transcript's last row, after the newest message, such as the pinned-chat hint. */
   tail?: ReactNode;
 }) {
@@ -93,7 +97,11 @@ export function ConciergeTranscript({
     }
     return latestTaskChats;
   }, [items]);
-  const arrival = useBubbleArrivals(messageIds);
+  const arrives = useBubbleArrivals(messageIds);
+  const arrival = useCallback<ArrivalProps>(
+    (id) => (voiced?.has(id) ? {} : arrives(id)),
+    [voiced, arrives],
+  );
   return (
     // Padding outside, width cap inside: the composer floor's geometry, so the
     // messages and the composer share both edges at every width.
@@ -112,6 +120,10 @@ export function ConciergeTranscript({
             if (item.kind === "separator")
               return <ConciergeTimeSeparator key={item.key} at={item.at} />;
             if (item.kind === "unread") return <ConciergeUnreadDivider key={item.key} />;
+            if (item.kind === "notice" && item.call)
+              return (
+                <VoiceCallNotice key={item.key} seconds={item.call.seconds} className="mb-0" />
+              );
             if (item.kind === "notice" && item.outage)
               return <ProviderOutageNotice key={item.key} part={item.outage} className="mb-0" />;
             if (item.kind === "notice")

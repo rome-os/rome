@@ -10,6 +10,9 @@
  */
 export const COARSE_POINTER_QUERY = "(hover: none) and (pointer: coarse)";
 
+/** The phone layout: under Tailwind's `md`. */
+export const PHONE_WIDE = "(width < 48rem)";
+
 /** False where `matchMedia` is unavailable (node tests, SSR). */
 export function matchesMediaQuery(query: string): boolean {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
