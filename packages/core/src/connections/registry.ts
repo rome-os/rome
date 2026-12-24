@@ -597,8 +597,8 @@ export class ConnectionRegistry {
   /** The connection that keeps `connectionKind` from taking a new one: any
    *  it holds, one being disconnected included, when the kind holds one
    *  account. A kind that holds one keeps its stores under one channel, and
-   *  some (Slack's and Discord's apps) give the whole of Rome back to the
-   *  platform when one is disconnected. */
+   *  some (Discord's app) give the whole of Rome back to the platform when
+   *  one is disconnected. */
   private holding(connectionKind: string): ConnectionImpl | undefined {
     if (this.descriptors.get(connectionKind)?.descriptor.severalAccounts) return undefined;
     return (this.find(connectionKind) as ConnectionImpl[]).find(

@@ -28,6 +28,7 @@ import { makeOAuthProviderDescriptor } from "../connections/oauth/descriptor.js"
 import type { PostedEvents } from "../connections/posted-events.js";
 import {
   makeSlackAppDescriptor,
+  SLACK_APP_KIND,
   type SlackAppDescriptorDeps,
 } from "../connections/kinds/slack-app/descriptor.js";
 import { createWhatsAppDescriptor } from "../connections/kinds/whatsapp/descriptor.js";
@@ -57,7 +58,7 @@ export interface BuiltinConnectionDeps {
   db: DrizzleDb;
   /** Rome's own Slack app: its Web API client, Rome Cloud, and how to drain a
    *  workspace's relay mailbox. Absent, the kind is not offered. */
-  slackApp?: SlackAppDescriptorDeps;
+  slackApp?: Omit<SlackAppDescriptorDeps, "othersConnected">;
   /** The relay side of the services that post their events to Rome. */
   postedEvents: PostedEvents;
   /** Rome Cloud's gateways, which pass on what the providers announce. */
@@ -81,7 +82,15 @@ export function registerBuiltinConnections(
     }),
   );
   registry.register(makeTelegramUserDescriptor());
-  if (deps.slackApp) registry.register(makeSlackAppDescriptor(deps.slackApp));
+  if (deps.slackApp) {
+    registry.register(
+      makeSlackAppDescriptor({
+        ...deps.slackApp,
+        othersConnected: () =>
+          registry.find(SLACK_APP_KIND).some((connection) => connection.state() !== null),
+      }),
+    );
+  }
   registry.register(
     makeEmailDescriptor({
       provider: deps.mailProvider,

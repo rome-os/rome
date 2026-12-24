@@ -40,6 +40,9 @@ export interface SlackAppCloud {
   /** Lets go of every workspace of this instance, revoking each token at
    *  Slack, so any Rome may connect them again. Idempotent. */
   disconnect(): Effect.Effect<void, SlackCloudError>;
+  /** Lets go of the one workspace, revoking its token at Slack; the others
+   *  stay as they are. Idempotent. */
+  release(teamId: string): Effect.Effect<void, SlackCloudError>;
   workspaces(): Effect.Effect<SlackAppWorkspace[], SlackCloudError>;
   /** Slack's page where a person approves the app for a workspace. `byAccountId`
    *  is the Rome Cloud account of the person who pressed Connect: only that
@@ -161,6 +164,8 @@ export function romeCloudSlackApp(
       return { depositKey: data.depositKey, workspaces: workspacesOf(data.workspaces) };
     }),
     disconnect: () => worker("/v1/connect", "DELETE").pipe(Effect.asVoid),
+    release: (teamId) =>
+      worker(`/v1/workspaces/${encodeURIComponent(teamId)}`, "DELETE").pipe(Effect.asVoid),
     workspaces: () =>
       worker("/v1/workspaces", "GET").pipe(
         Effect.map((data) => workspacesOf((data as { workspaces?: unknown } | null)?.workspaces)),

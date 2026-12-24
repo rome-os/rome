@@ -41,6 +41,7 @@ function cloud(
   return {
     connect: rs.fn(() => Effect.succeed({ depositKey: "key-1", workspaces: held[0] ?? [] })),
     disconnect: rs.fn(() => Effect.void),
+    release: rs.fn(() => Effect.void),
     workspaces: rs.fn(() => Effect.succeed(held[Math.min(listed++, held.length - 1)] ?? [])),
     installUrl: rs.fn(() => Effect.succeed(INSTALL_URL)),
     accountLinkUrl: rs.fn(() => Effect.succeed("https://slack.com/openid/connect/authorize")),
@@ -99,6 +100,7 @@ function descriptor(overrides: Partial<SlackAppDescriptorDeps> = {}) {
     cloud: cloud({}, [[WORKSPACE]]),
     depositUrl: async () => DEPOSIT_URL,
     approval: fast,
+    othersConnected: () => false,
     ...overrides,
   });
 }
@@ -697,6 +699,18 @@ describe("disconnecting the Slack app in Rome (R8)", () => {
     const c = cloud();
     await disconnect({ cloud: c }, MATERIAL);
     expect(c.disconnect).toHaveBeenCalledTimes(1);
+    expect(c.release).not.toHaveBeenCalled();
+  });
+
+  it("asks the Worker to let go of no other workspace while another is connected", async () => {
+    const c = cloud();
+    const others = { cloud: c, othersConnected: () => true };
+    await disconnect(others, MATERIAL);
+    // A grant from before the Worker that never learned its workspace.
+    await disconnect({ ...others, revokeLegacyToken: async () => null }, { botToken: "xoxb-old" });
+    expect(c.release).toHaveBeenCalledTimes(1);
+    expect(c.release).toHaveBeenCalledWith("T_A");
+    expect(c.disconnect).not.toHaveBeenCalled();
   });
 
   it("revokes at Slack a token a grant from before the Worker holds, and still disconnects when Slack refuses", async () => {

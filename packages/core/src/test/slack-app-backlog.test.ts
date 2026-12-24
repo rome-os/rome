@@ -123,6 +123,7 @@ describe("a Slack app backlog, end to end", () => {
         },
         cloud: {} as never,
         depositUrl: async () => null,
+        othersConnected: () => false,
       }),
     );
     let recording: InboundRecording | undefined;
