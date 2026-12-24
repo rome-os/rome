@@ -69,11 +69,15 @@ function glyphCoverage(rgba: Uint8Array): Uint8Array | null {
   let furthest = 0;
   const distance = new Float32Array(alpha.length);
   for (let i = 0; i < alpha.length; i++) {
-    const r = rgba[i * 4] ?? 0;
-    const g = rgba[i * 4 + 1] ?? 0;
-    const b = rgba[i * 4 + 2] ?? 0;
-    const near = Math.min(...tile.map(([tr, tg, tb]) => Math.hypot(r - tr, g - tg, b - tb)));
-    distance[i] = (near * (alpha[i] ?? 0)) / 255;
+    // Plain arithmetic on purpose: this runs for every pixel, on the event loop.
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const color of tile) {
+      const r = (rgba[i * 4] ?? 0) - color[0];
+      const g = (rgba[i * 4 + 1] ?? 0) - color[1];
+      const b = (rgba[i * 4 + 2] ?? 0) - color[2];
+      nearest = Math.min(nearest, r * r + g * g + b * b);
+    }
+    distance[i] = (Math.sqrt(nearest) * (alpha[i] ?? 0)) / 255;
     furthest = Math.max(furthest, distance[i] ?? 0);
   }
   // A tile with nothing on it.

@@ -16,8 +16,9 @@ enum WidgetApps {
     static func resolve(_ appId: String, in workspace: Workspace) async -> Resolution {
         let fetched: [InstalledApp]?
         do {
-            let all = AppLinks.mine(try await workspace.backend.apps())
-            await workspace.shelve(all)
+            let read = try await workspace.backend.apps()
+            let all = AppLinks.mine(read)
+            await workspace.keepApps(read)
             fetched = all
         } catch {
             fetched = nil
