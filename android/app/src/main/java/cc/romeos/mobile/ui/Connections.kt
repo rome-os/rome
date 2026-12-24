@@ -60,7 +60,9 @@ import cc.romeos.mobile.net.ConnectionAccount
 import cc.romeos.mobile.net.ConnectionAbout
 import cc.romeos.mobile.net.ConnectionKind
 import cc.romeos.mobile.net.ConnectionStatus
+import cc.romeos.mobile.node.DeviceConnections
 import cc.romeos.mobile.node.NodeHost
+import cc.romeos.mobile.personaldata.CalendarSync
 import cc.romeos.mobile.settings.ConnectPhase
 import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
@@ -72,14 +74,14 @@ import kotlinx.coroutines.launch
 
 /** Settings › Connections: one row per kind; Composio's services wait behind More services. */
 @Composable
-internal fun ConnectionsPage(workspace: Workspace, node: NodeHost) {
+internal fun ConnectionsPage(workspace: Workspace, node: NodeHost, connections: DeviceConnections, sync: CalendarSync) {
     val store = workspace.connections
     val state by store.state.collectAsStateWithLifecycle()
     var showsMore by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { store.keepFresh() }
     SettingsPageScaffold(title = stringResource(R.string.settings_connections), onBack = workspace::settingsBack) {
-        PhoneConnections(node) { workspace.openSettingsPage(SettingsPage.PhoneConnection(it)) }
+        PhoneConnections(node, connections, sync) { workspace.openSettingsPage(SettingsPage.PhoneConnection(it)) }
         FormSection(header = stringResource(R.string.accounts_and_services)) {
             Column(Modifier.animateContentSize()) {
                 when {
@@ -140,10 +142,10 @@ private fun KindRow(workspace: Workspace, kind: ConnectionKind, onOpen: () -> Un
     ) { ConnectorMark(workspace, kind, size = 30.dp) }
 }
 
-/** One row of Connections, a kind's or an account's: its 30 dp mark, its name, its state's dot, and a chevron. */
+/** One row of Connections, a kind's or an account's: its 30 dp mark, its name, its state's dot, and a chevron. `off`: it is set up, with everything it does turned off. */
 @Composable
-internal fun ConnectionRow(name: String, status: ConnectionStatus?, faded: Boolean = false, onClick: () -> Unit, mark: @Composable () -> Unit) {
-    val words = statusWords(status)
+internal fun ConnectionRow(name: String, status: ConnectionStatus?, faded: Boolean = false, off: Boolean = false, onClick: () -> Unit, mark: @Composable () -> Unit) {
+    val words = if (off && status != null) stringResource(R.string.off) else statusWords(status)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -163,7 +165,7 @@ internal fun ConnectionRow(name: String, status: ConnectionStatus?, faded: Boole
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        status?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor(it))) }
+        status?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(if (off) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else dotColor(it))) }
         if (!faded) Icon(RomeIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 }

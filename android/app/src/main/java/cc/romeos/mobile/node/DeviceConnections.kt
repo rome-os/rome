@@ -3,6 +3,7 @@ package cc.romeos.mobile.node
 import android.content.Context
 import android.os.SystemClock
 import androidx.annotation.MainThread
+import cc.romeos.mobile.auth.SecretStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -38,6 +39,7 @@ class DeviceConnections(
     private val context: Context,
     private val scope: CoroutineScope,
     private val node: NodeHost,
+    private val store: SecretStore,
     private val deviceName: String,
     /** This install's id, the same across sign-ins while the device's is not. */
     private val installId: String,
@@ -45,6 +47,8 @@ class DeviceConnections(
     private val deviceId: () -> String?,
     /** Sends a report to the open Rome; false when it did not land. */
     private val send: suspend (JsonObject) -> Boolean,
+    /** The guardian just connected a capability. */
+    private val onConnected: (NodeCapability) -> Unit,
     private val now: () -> Long = SystemClock::elapsedRealtime,
 ) {
     private val _request = MutableStateFlow<DeviceConnectRequest?>(null)
@@ -60,13 +64,38 @@ class DeviceConnections(
     /** The newest report that landed, and when. */
     private var landed: Pair<JsonObject, Long>? = null
 
+    private val _connected = MutableStateFlow(emptySet<String>())
+
+    /**
+     * The connections the guardian set up, by id. One without an Android permission is connected while
+     * its Live access is on; one with a permission stays so with its switches off, until Android takes
+     * the permission back.
+     */
+    val connected: StateFlow<Set<String>> = _connected.asStateFlow()
+
     init {
+        refresh()
         node.onLiveChanged = { report() }
     }
 
-    /** Live access on, and reported, which it waits for: a card checks the Rome right after. */
+    private fun asked(capability: NodeCapability) = store.get(key(capability.id)) != null
+
+    private fun refresh() {
+        _connected.value = node.capabilities.filter {
+            if (it.permissions.isEmpty()) node.live.value[it.id] == true else asked(it) && it.granted
+        }.map { it.id }.toSet()
+    }
+
+    /**
+     * Connected, with Live access on, and reported, which it waits for: a card checks the Rome right
+     * after. The caller asked for the Android permissions before.
+     */
     suspend fun connect(id: String) {
+        val capability = node.capability(id) ?: return
+        if (capability.permissions.isNotEmpty()) store.set(key(id), "1")
         if (node.live.value[id] != true) node.setLive(id, true)
+        refresh()
+        onConnected(capability)
         report().join()
     }
 
@@ -89,6 +118,8 @@ class DeviceConnections(
      * heard from for 7 days.
      */
     fun report(force: Boolean = false): Job {
+        // A permission may have changed in Android's Settings meanwhile.
+        refresh()
         val previous = reporting
         return scope.launch {
             previous?.join()
@@ -124,6 +155,8 @@ class DeviceConnections(
     }
 
     fun forgetAccount() {
+        for (capability in node.capabilities) store.set(key(capability.id), null)
+        refresh()
         _request.value?.finish(false)
     }
 
@@ -135,12 +168,14 @@ class DeviceConnections(
             put("platform", NodeHost.PLATFORM)
             put("originId", installId)
         }
-        put("connections", JsonArray(capabilities.map { it.report(context, live = node.live.value[it.id] == true) }))
+        put("connections", JsonArray(capabilities.map { it.report(context, live = node.live.value[it.id] == true, asked = asked(it)) }))
     }
 
     companion object {
         const val RESEND_AFTER_MILLIS = 60 * 60 * 1000L
         private const val GOODBYE_MILLIS = 3_000L
+
+        private fun key(id: String) = "connections.connected.$id"
 
         /** The capability a connect card's link names, `/connections/device/<capability>` on the open Rome; null for any other link. */
         fun linked(link: String, origin: HttpUrl): String? {

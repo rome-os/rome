@@ -289,11 +289,13 @@ class NodeHostTest {
     private val reports = CopyOnWriteArrayList<JsonObject>()
     @Volatile private var lands = true
     @Volatile private var clock = 0L
+    private val newlyConnected = CopyOnWriteArrayList<String>()
 
     private fun connections(host: NodeHost) = DeviceConnections(
         context = ApplicationProvider.getApplicationContext<Context>(),
         scope = scope,
         node = host,
+        store = store,
         deviceName = "Pixel",
         installId = "install-1",
         deviceId = { credential?.deviceSessionId?.lowercase() },
@@ -301,6 +303,7 @@ class NodeHostTest {
             reports.add(it)
             lands
         },
+        onConnected = { newlyConnected.add(it.id) },
         now = { clock },
     )
 
@@ -321,6 +324,46 @@ class NodeHostTest {
         assertEquals("设备", device.getValue("labels").jsonObject.getValue("zh-CN").jsonObject.getValue("title").jsonPrimitive.content)
         assertEquals("Device", device.getValue("labels").jsonObject.getValue("en").jsonObject.getValue("title").jsonPrimitive.content)
         assertEquals("device.status", device.getValue("operations").jsonArray.single().jsonObject.getValue("name").jsonPrimitive.content)
+    }
+
+    @Test fun aPermissionIsReportedAsAndroidHasIt() {
+        val phone = FakeCalendar().apply { granted = false }
+        val host = host(CalendarCapability(DeviceKind.Phone, phone))
+        val connections = connections(host)
+        fun reported() = reports.last().listed.single().jsonObject
+        on { connections.report().join() }
+        assertEquals("unknown", reported().getValue("permission").jsonPrimitive.content)
+        assertEquals("apple_calendar", reported().getValue("feeds").jsonPrimitive.content)
+        assertEquals("calendar", reported().getValue("icon").jsonPrimitive.content)
+        assertEquals(
+            listOf("read", "read", "read", "write", "write", "write"),
+            reported().getValue("operations").jsonArray.map { it.jsonObject.getValue("access").jsonPrimitive.content },
+        )
+
+        phone.granted = true
+        on { connections.connect("apple_calendar") }
+        assertEquals(setOf("apple_calendar"), connections.connected.value)
+        assertEquals(listOf("apple_calendar"), newlyConnected)
+        assertEquals("granted", reported().getValue("permission").jsonPrimitive.content)
+        assertEquals(JsonPrimitive(true), reported()["live"])
+
+        // Its switch off leaves it connected; Android taking the permission back does not.
+        on {
+            host.setLive("apple_calendar", false)
+            connections.report().join()
+        }
+        assertEquals(setOf("apple_calendar"), connections.connected.value)
+        on { host.setLive("apple_calendar", true) }
+        phone.granted = false
+        on { connections.report().join() }
+        assertEquals(emptySet<String>(), connections.connected.value)
+        assertEquals("denied", reported().getValue("permission").jsonPrimitive.content)
+        assertEquals(JsonPrimitive(false), reported()["live"])
+
+        on { connections.forgetAccount() }
+        phone.granted = true
+        on { connections.report().join() }
+        assertEquals(emptySet<String>(), connections.connected.value)
     }
 
     @Test fun theSameReportGoesAgainOnlyWhenForcedLostOrOld() {

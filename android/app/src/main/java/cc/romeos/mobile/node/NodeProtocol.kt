@@ -20,8 +20,15 @@ data class NodeRequest(val id: String, val from: String, val action: String, val
 
 /** What an action came to. */
 sealed interface NodeResult {
-    data class Ok(val value: JsonObject) : NodeResult
+    /** `count`: how many items it answered, for the audit log. */
+    data class Ok(val value: JsonObject, val count: Int? = null) : NodeResult
     data class Failed(val code: String, val message: String) : NodeResult
+
+    companion object {
+        /** Where a read of a window says which one it was. */
+        const val WINDOW_START = "startISO"
+        const val WINDOW_END = "endISO"
+    }
 }
 
 object NodeProtocol {

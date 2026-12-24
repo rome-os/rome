@@ -1,6 +1,11 @@
 package cc.romeos.mobile.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.text.format.DateFormat
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -47,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
@@ -61,6 +67,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.ConnectionStatus
+import cc.romeos.mobile.node.CalendarCapability
 import cc.romeos.mobile.node.DeviceConnections
 import cc.romeos.mobile.node.DeviceKind
 import cc.romeos.mobile.node.NodeAuditEntry
@@ -68,9 +75,11 @@ import cc.romeos.mobile.node.NodeCapability
 import cc.romeos.mobile.node.NodeHost
 import cc.romeos.mobile.node.NodeOutcome
 import cc.romeos.mobile.node.NodeStop
+import cc.romeos.mobile.personaldata.CalendarSync
 import cc.romeos.mobile.settings.SettingsPage
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.launch
 
@@ -81,32 +90,44 @@ import kotlinx.coroutines.launch
 /** One short chat on a connection's page: something the Rome can do with it. */
 private class Example(val icon: ImageVector, @StringRes val title: Int, @StringRes val request: Int, @StringRes val reply: Int)
 
-private val NodeCapability.icon @Composable get() = RomeIcons.Battery
+private val NodeCapability.icon @Composable get() = if (id == CalendarCapability.ID) RomeIcons.CalendarMonth else RomeIcons.Battery
 
 private val NodeCapability.examples
-    @Composable get() = listOf(
-        Example(RomeIcons.BatteryAlert, R.string.device_example_charge, R.string.device_example_charge_request, R.string.device_example_charge_reply),
-        Example(RomeIcons.Thermostat, R.string.device_example_hot, R.string.device_example_hot_request, R.string.device_example_hot_reply),
-    )
+    @Composable get() = if (id == CalendarCapability.ID) {
+        listOf(
+            Example(RomeIcons.Sunrise, R.string.calendar_example_summary, R.string.calendar_example_summary_request, R.string.calendar_example_summary_reply),
+            Example(RomeIcons.Schedule, R.string.calendar_example_free, R.string.calendar_example_free_request, R.string.calendar_example_free_reply),
+            Example(RomeIcons.CalendarAdd, R.string.calendar_example_add, R.string.calendar_example_add_request, R.string.calendar_example_add_reply),
+        )
+    } else {
+        listOf(
+            Example(RomeIcons.BatteryAlert, R.string.device_example_charge, R.string.device_example_charge_request, R.string.device_example_charge_reply),
+            Example(RomeIcons.Thermostat, R.string.device_example_hot, R.string.device_example_hot_request, R.string.device_example_hot_reply),
+        )
+    }
 
 @get:StringRes
 private val DeviceKind.thisDevice get() = if (this == DeviceKind.Tablet) R.string.this_tablet else R.string.this_phone
 
 /** Settings › Connections' first group: this phone's connections, and whether the Rome can reach it now. */
 @Composable
-internal fun PhoneConnections(node: NodeHost, onOpen: (String) -> Unit) {
+internal fun PhoneConnections(node: NodeHost, connections: DeviceConnections, sync: CalendarSync, onOpen: (String) -> Unit) {
     val live by node.live.collectAsStateWithLifecycle()
+    val connected by connections.connected.collectAsStateWithLifecycle()
+    val syncing by sync.state.collectAsStateWithLifecycle()
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Box(Modifier.weight(1f)) { SectionHeader(stringResource(node.kind.thisDevice)) }
         // On the header's own line, whose space above is larger than the one below.
         if (live.values.any { it }) NodeStatus(node, Modifier.padding(top = 24.dp, end = 16.dp, bottom = 8.dp))
     }
     CardColumn {
-        node.capabilities.forEachIndexed { at, capability ->
+        // The connected ones first.
+        node.capabilities.sortedBy { it.id !in connected }.forEachIndexed { at, capability ->
             if (at > 0) FormDivider(start = 56.dp)
             ConnectionRow(
                 name = stringResource(capability.title),
-                status = ConnectionStatus.Working.takeIf { live[capability.id] == true },
+                status = ConnectionStatus.Working.takeIf { capability.id in connected },
+                off = live[capability.id] != true && !(capability.syncSource != null && syncing.enabled),
                 onClick = { onOpen(capability.id) },
             ) { CapabilityMark(capability, 30.dp, 18.dp) }
         }
@@ -150,18 +171,19 @@ private fun NodeStatus(node: NodeHost, modifier: Modifier = Modifier) {
 /** One of this phone's connections: Connect, or its Live access; where its data goes; and what the Rome can do with it. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun PhoneConnectionPage(workspace: Workspace, node: NodeHost, connections: DeviceConnections, id: String) {
+internal fun PhoneConnectionPage(workspace: Workspace, node: NodeHost, connections: DeviceConnections, sync: CalendarSync, id: String) {
     val capability = node.capability(id) ?: return
-    val live by node.live.collectAsStateWithLifecycle()
+    val connected by connections.connected.collectAsStateWithLifecycle()
     SettingsPageScaffold(title = "", onBack = workspace::settingsBack) {
         CapabilityHeader(capability)
-        if (live[id] == true) {
+        if (id in connected) {
             LiveAccess(node, capability) { workspace.openSettingsPage(SettingsPage.LiveReads(id)) }
+            if (capability.syncSource != null) SyncSection(sync) { workspace.openSettingsPage(SettingsPage.SyncHistory(id)) }
         } else {
             Spacer(Modifier.height(16.dp))
-            ConnectButton(connections, id)
+            ConnectButton(connections, capability)
         }
-        PhoneDataFlow(node.kind)
+        PhoneDataFlow(node.kind, capability)
         FormSection(header = stringResource(R.string.connection_can_do)) {
             capability.examples.forEachIndexed { at, example ->
                 if (at > 0) FormDivider(start = 0.dp)
@@ -200,21 +222,28 @@ private fun CapabilityHeader(capability: NodeCapability) {
     }
 }
 
-/** Turns the connection on, and goes on once the Rome was told. */
+/** Asks for the Android permissions it needs, turns the connection on, and goes on once the Rome was told. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ConnectButton(connections: DeviceConnections, id: String, onConnected: () -> Unit = {}) {
+private fun ConnectButton(connections: DeviceConnections, capability: NodeCapability, onConnected: () -> Unit = {}) {
     var connecting by remember { mutableStateOf(false) }
+    var refused by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val connect = {
+        connecting = true
+        scope.launch {
+            connections.connect(capability.id)
+            connecting = false
+            onConnected()
+        }
+    }
+    // Android asks only twice: after that it answers at once, and only its Settings can change it.
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        refused = !capability.granted
+        if (!refused) connect()
+    }
     Button(
-        onClick = {
-            connecting = true
-            scope.launch {
-                connections.connect(id)
-                connecting = false
-                onConnected()
-            }
-        },
+        onClick = { if (capability.granted) connect() else ask.launch(capability.permissions.toTypedArray()) },
         enabled = !connecting,
         shapes = ButtonDefaults.shapes(),
         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -225,30 +254,47 @@ private fun ConnectButton(connections: DeviceConnections, id: String, onConnecte
             Text(stringResource(R.string.connection_connect), style = MaterialTheme.typography.titleMedium)
         }
     }
+    if (refused) {
+        val context = LocalContext.current
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 4.dp)) {
+            Text(stringResource(R.string.connection_refused), style = RowLine, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+            TextButton(onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))) }) {
+                Text(stringResource(R.string.open_android_settings), color = MaterialTheme.colorScheme.tertiary)
+            }
+        }
+    }
 }
 
 /** The switch and the reads it answered, then whether the Rome can reach the phone now. */
 @Composable
 private fun LiveAccess(node: NodeHost, capability: NodeCapability, onReads: () -> Unit) {
     val reads = recentReads(node, capability).size
-    FormSection(footer = { NodeStatus(node, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .toggleable(value = true, role = Role.Switch) { node.setLive(capability.id, it) }
-                .padding(horizontal = 16.dp),
-        ) {
-            Text(stringResource(R.string.live_access), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-            Switch(checked = true, onCheckedChange = null)
-        }
+    val live by node.live.collectAsStateWithLifecycle()
+    val on = live[capability.id] == true
+    FormSection(footer = { if (on) NodeStatus(node, Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }) {
+        SwitchRow(stringResource(R.string.live_access), on) { node.setLive(capability.id, it) }
         FormDivider()
         FormRow(onClick = onReads) {
             Text(stringResource(R.string.recent_reads), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
             Text("$reads", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Icon(RomeIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
+    }
+}
+
+/** A row that is one switch. */
+@Composable
+internal fun SwitchRow(title: String, on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .toggleable(value = on, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 16.dp),
+    ) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+        Switch(checked = on, enabled = enabled, onCheckedChange = null)
     }
 }
 
@@ -262,13 +308,13 @@ private fun recentReads(node: NodeHost, capability: NodeCapability): List<NodeAu
 }
 
 @Composable
-private fun PhoneDataFlow(kind: DeviceKind) {
+private fun PhoneDataFlow(kind: DeviceKind, capability: NodeCapability) {
     val tablet = kind == DeviceKind.Tablet
     DataFlow(
         icon = if (tablet) RomeIcons.Tablet else RomeIcons.Phone,
         name = stringResource(kind.thisDevice),
         label = stringResource(if (tablet) R.string.this_tablet_flow else R.string.this_phone_flow),
-        text = stringResource(R.string.live_only_flow),
+        text = stringResource(if (capability.syncSource != null) R.string.sync_flow else R.string.live_only_flow),
     )
 }
 
@@ -324,7 +370,7 @@ internal fun LiveReadsPage(workspace: Workspace, node: NodeHost, id: String) {
                 FormSection(header = dayWords(day, LocalDate.now(zone))) {
                     entries.forEachIndexed { at, entry ->
                         if (at > 0) FormDivider(start = 0.dp)
-                        ReadRow(entry, zone)
+                        ReadRow(entry, capability.actions.any { it.name == entry.action && it.writes }, zone)
                     }
                 }
             }
@@ -334,10 +380,14 @@ internal fun LiveReadsPage(workspace: Workspace, node: NodeHost, id: String) {
 }
 
 @Composable
-private fun ReadRow(entry: NodeAuditEntry, zone: ZoneId) {
+private fun ReadRow(entry: NodeAuditEntry, writes: Boolean, zone: ZoneId) {
     val failed = entry.outcome == NodeOutcome.Error
     val detail = when (entry.outcome) {
-        NodeOutcome.Ok -> stringResource(R.string.read_done)
+        NodeOutcome.Ok -> listOfNotNull(
+            entry.window?.let { (from, to) -> windowWords(from.atZone(zone), to.atZone(zone)) }
+                ?: stringResource(if (writes) R.string.write_done else R.string.read_done),
+            entry.count?.takeIf { entry.action == CalendarCapability.EVENTS }?.let { pluralStringResource(R.plurals.read_events, it, it) },
+        ).joinToString(" · ")
         NodeOutcome.Error -> stringResource(failureWords(entry.errorCode))
         NodeOutcome.Interrupted, null -> stringResource(R.string.read_interrupted)
     }
@@ -346,7 +396,7 @@ private fun ReadRow(entry: NodeAuditEntry, zone: ZoneId) {
         modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}.padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(R.string.read_device_status), style = RowTitle, color = MaterialTheme.colorScheme.onSurface)
+            Text(stringResource(actionWords(entry.action)), style = RowTitle, color = MaterialTheme.colorScheme.onSurface)
             Text(detail, style = RowLine, color = if (failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         val context = LocalContext.current
@@ -359,14 +409,42 @@ private fun ReadRow(entry: NodeAuditEntry, zone: ZoneId) {
 }
 
 @StringRes
+private fun actionWords(action: String): Int = when (action) {
+    CalendarCapability.EVENTS -> R.string.read_events
+    CalendarCapability.FREE_BUSY -> R.string.read_free_busy
+    CalendarCapability.CALENDARS -> R.string.read_calendars
+    CalendarCapability.CREATE -> R.string.write_added
+    CalendarCapability.UPDATE -> R.string.write_changed
+    CalendarCapability.DELETE -> R.string.write_deleted
+    else -> R.string.read_device_status
+}
+
+/** The window a read covered: whole days as days, any other with its times. */
+@Composable
+private fun windowWords(from: ZonedDateTime, to: ZonedDateTime): String {
+    val today = LocalDate.now(from.zone)
+    if (from.isMidnight && to.isMidnight) {
+        val last = to.toLocalDate().minusDays(1)
+        val first = dayWords(from.toLocalDate(), today)
+        return if (last <= from.toLocalDate()) first else "$first – ${dayWords(last, today)}"
+    }
+    val clock = formatted(if (DateFormat.is24HourFormat(LocalContext.current)) "Hm" else "hm")
+    val start = "${dayWords(from.toLocalDate(), today)}, ${clock.format(from)}"
+    return if (from.toLocalDate() == to.toLocalDate()) "$start – ${clock.format(to)}" else "$start – ${dayWords(to.toLocalDate(), today)}, ${clock.format(to)}"
+}
+
+private val ZonedDateTime.isMidnight get() = toLocalDate().atStartOfDay(zone) == this
+
+@StringRes
 private fun failureWords(code: String?): Int = when (code) {
     "invalid_args" -> R.string.read_invalid
     "live_off" -> R.string.read_live_off
+    "not_connected" -> R.string.connection_not_connected
     else -> R.string.read_failed
 }
 
 @Composable
-private fun dayWords(day: LocalDate, today: LocalDate): String = when {
+internal fun dayWords(day: LocalDate, today: LocalDate): String = when {
     day == today -> stringResource(R.string.today)
     day == today.minusDays(1) -> stringResource(R.string.yesterday)
     day.year == today.year -> formatted("MMMd").format(day)
@@ -374,7 +452,7 @@ private fun dayWords(day: LocalDate, today: LocalDate): String = when {
 }
 
 @Composable
-private fun formatted(skeleton: String): DateTimeFormatter {
+internal fun formatted(skeleton: String): DateTimeFormatter {
     val locale = LocalConfiguration.current.locales[0]
     return DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale)
 }
@@ -397,9 +475,9 @@ internal fun ConnectDeviceSheet(node: NodeHost, connections: DeviceConnections) 
         CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
                 CapabilityHeader(capability)
-                PhoneDataFlow(node.kind)
+                PhoneDataFlow(node.kind, capability)
                 Spacer(Modifier.height(24.dp))
-                ConnectButton(connections, capability.id) { request.finish(true) }
+                ConnectButton(connections, capability) { request.finish(true) }
                 // Usable mid-connect too: the connect goes on, and the card stays open to check later.
                 TextButton(onClick = { request.finish(false) }, modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 4.dp).heightIn(min = 48.dp)) {
                     Text(stringResource(R.string.not_now), color = MaterialTheme.colorScheme.tertiary)

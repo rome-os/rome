@@ -27,11 +27,15 @@ import cc.romeos.mobile.net.Connectivity
 import cc.romeos.mobile.net.Http
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.node.CalendarCapability
+import cc.romeos.mobile.node.CalendarStore
 import cc.romeos.mobile.node.DeviceCapability
 import cc.romeos.mobile.node.DeviceConnections
 import cc.romeos.mobile.node.DeviceKind
 import cc.romeos.mobile.node.NodeAuditLog
 import cc.romeos.mobile.node.NodeHost
+import cc.romeos.mobile.personaldata.CalendarSync
+import cc.romeos.mobile.personaldata.InstancePersonalData
 import cc.romeos.mobile.romeupdate.InstanceUpdater
 import cc.romeos.mobile.romeupdate.UpdateKeep
 import cc.romeos.mobile.settings.AiConsent
@@ -65,6 +69,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -186,12 +192,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
      */
     val aiConsent = AiConsent(store)
 
+    private val phoneCalendar = CalendarStore(application)
+
     /** This phone as a device the Rome's Agent may read live. It answers nothing until the account agreed to [aiConsent]. */
     val node = NodeHost(
         scope = viewModelScope,
         store = store,
         audit = NodeAuditLog(File(application.noBackupFilesDir, "node-audit.jsonl")),
-        capabilities = listOf(DeviceCapability(application)),
+        capabilities = listOf(CalendarCapability(DeviceKind.of(application), phoneCalendar), DeviceCapability(application)),
         kind = DeviceKind.of(application),
         deviceName = deviceName,
         credential = { auth.deviceCredential.takeIf { aiConsent.given.value } },
@@ -199,15 +207,37 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         http = Http.client,
     )
 
+    /** Calendar's Sync with Rome. */
+    val calendarSync = CalendarSync(
+        scope = viewModelScope,
+        calendar = phoneCalendar,
+        prefs = application.getSharedPreferences("calendar_sync", Context.MODE_PRIVATE),
+        folder = File(application.noBackupFilesDir, "calendar-sync"),
+        origin = buildJsonObject {
+            put("id", installId(application))
+            put("name", deviceName.take(100))
+            put("platform", NodeHost.PLATFORM)
+            put("appVersion", BuildConfig.VERSION_NAME)
+        },
+        allowed = { aiConsent.given.value },
+    )
+
+    init {
+        // A change the Agent made on the phone reaches what the Rome keeps now, not at the next open.
+        node.onWritten = { if (it.syncSource != null) calendarSync.syncNow() }
+    }
+
     /** This phone's device connections, reported to the open Rome. */
     val connections = DeviceConnections(
         context = application,
         scope = viewModelScope,
         node = node,
+        store = store,
         deviceName = deviceName,
         installId = installId(application),
         deviceId = ::deviceId,
         send = { report -> (_phase.value as? Phase.Ready)?.workspace?.api?.let { report(it, report) } ?: false },
+        onConnected = { if (it.syncSource != null) calendarSync.setEnabled(true) },
     )
 
     /** The rome-node device id: the Rome Cloud sign-in's session. */
@@ -431,6 +461,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 forgetAccountFiles()
                 aiConsent.forget()
                 node.forgetAccount()
+                connections.forgetAccount()
+                calendarSync.forgetAccount()
                 loadInstances()
             } catch (e: AuthException) {
                 _phase.value = if (e.error == AuthError.StorageUnavailable) Phase.Failed(e.error) else Phase.SignedOut(e.error)
@@ -476,6 +508,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         aiConsent.forget()
         node.forgetAccount()
         connections.forgetAccount()
+        calendarSync.forgetAccount()
         local = null
         dropPreview()
         lastOpened.forget()
@@ -796,6 +829,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             syncLanguage()
             // Another Rome may have opened: it is told even what the last one was.
             connections.report(force = true)
+            // A debug build's local Rome has no Rome Cloud id.
+            calendarSync.open(currentInstanceId ?: "local", InstancePersonalData(workspace.api))
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             currentCoroutineContext().ensureActive()
@@ -826,6 +861,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         node.setFront(on)
         if (!on) return
         connections.report()
+        calendarSync.foreground()
         update?.foreground()
         syncLanguage()
         if (accountPageOpen) {

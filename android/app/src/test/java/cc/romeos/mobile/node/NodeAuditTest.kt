@@ -3,6 +3,7 @@ package cc.romeos.mobile.node
 import java.io.File
 import java.time.Duration
 import java.time.Instant
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -26,7 +27,7 @@ class NodeAuditTest {
         val seq = log.begin(request())!!
         assertTrue(file.readText().contains("\"start\""))
         assertNull(log.recent(5).single().outcome)
-        log.end(seq, NodeOutcome.Error, "invalid_args", 3)
+        log.end(seq, NodeOutcome.Error, NodeResult.Failed("invalid_args", "no"), 3)
         assertEquals(listOf(NodeAuditEntry(1, now, "device.status", NodeOutcome.Error, "invalid_args")), log.recent(5))
         assertEquals(JsonPrimitive("ok"), log.status()["state"])
     }
@@ -41,7 +42,7 @@ class NodeAuditTest {
         val first = log.begin(request())!!
         log.removeAll()
         assertFalse(file.exists())
-        log.end(first, NodeOutcome.Ok, null, 1)
+        log.end(first, NodeOutcome.Ok, NodeResult.Ok(JsonObject(emptyMap())), 1)
         assertEquals(emptyList<NodeAuditEntry>(), log.recent(5))
         assertEquals(first + 1, log.begin(request()))
     }
@@ -55,6 +56,20 @@ class NodeAuditTest {
         assertEquals(listOf(2), log.recent(5).map { it.seq })
         assertFalse(file.readText().contains("old.action"))
         assertEquals(3, log.begin(request()))
+    }
+
+    @Test fun keepsHowManyItAnsweredAndTheWindowButNoValue() {
+        val log = log()
+        val answer = buildJsonObject {
+            put("startISO", "2026-11-18T00:00:00+08:00")
+            put("endISO", "2026-11-19T00:00:00+08:00")
+            put("events", "Standup")
+        }
+        log.end(log.begin(request("calendar.events"))!!, NodeOutcome.Ok, NodeResult.Ok(answer, count = 3), 5)
+        val entry = log.recent(1).single()
+        assertEquals(3, entry.count)
+        assertEquals(Instant.parse("2026-11-17T16:00:00Z") to Instant.parse("2026-11-18T16:00:00Z"), entry.window)
+        assertFalse(file.readText().contains("Standup"))
     }
 
     @Test fun longArgsAreNotKept() {

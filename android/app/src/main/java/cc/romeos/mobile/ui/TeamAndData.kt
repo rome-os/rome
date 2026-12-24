@@ -215,6 +215,8 @@ internal fun AiDataSharingBody(workspace: Workspace, voice: Boolean = workspace.
                     sharing.speech?.let { stringResource(R.string.ai_data_voice_line_named, it, models) } ?: stringResource(R.string.ai_data_voice_line, models),
                 )
             }
+            FormDivider(start = 58.dp)
+            DataRow(RomeIcons.CalendarMonth, stringResource(R.string.ai_data_calendar), stringResource(R.string.ai_data_calendar_line, models))
         }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(stringResource(R.string.ai_data_terms, anthropic, openai), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

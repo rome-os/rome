@@ -40,6 +40,8 @@ class NodeAction(
     val input: JsonObject,
     /** Argument objects that work as they are. */
     val examples: List<JsonObject>,
+    /** It changes something on the phone. */
+    val writes: Boolean = false,
 )
 
 /**
@@ -67,14 +69,29 @@ interface NodeCapability {
 
     val actions: List<NodeAction>
 
+    /** The Android permissions it needs, asked for when the guardian connects it. */
+    val permissions: List<String> get() = emptyList()
+
+    /** Android gave them all, now. */
+    val granted: Boolean get() = true
+
+    /** The personal-data source its data also syncs to, if it does. */
+    val syncSource: String? get() = null
+
+    /** The icon a chat's connect card draws, by a name the Rome knows. */
+    val cardIcon: String? get() = null
+
     /** Called off the main thread, once the audit record is written and its Live access is on. */
     suspend fun run(action: String, args: JsonElement?): NodeResult
 
     fun handles(action: String): Boolean = actions.any { it.name == action }
 }
 
-/** What Rome is told of one connection (`PUT /api/device-connections`), its words in every language the app has. */
-fun NodeCapability.report(context: Context, live: Boolean): JsonObject = buildJsonObject {
+/**
+ * What Rome is told of one connection (`PUT /api/device-connections`), its words in every language
+ * the app has. `asked`: the guardian went through Connect, so a permission that is missing was refused.
+ */
+fun NodeCapability.report(context: Context, live: Boolean, asked: Boolean): JsonObject = buildJsonObject {
     put("capability", id)
     put("title", name)
     put("prefix", prefix)
@@ -84,7 +101,7 @@ fun NodeCapability.report(context: Context, live: Boolean): JsonObject = buildJs
             add(
                 buildJsonObject {
                     put("name", action.name)
-                    put("access", "read")
+                    put("access", if (action.writes) "write" else "read")
                     put("description", action.usage)
                     put("input", action.input)
                     put("examples", buildJsonArray { action.examples.forEach(::add) })
@@ -92,8 +109,18 @@ fun NodeCapability.report(context: Context, live: Boolean): JsonObject = buildJs
             )
         }
     }
-    put("permission", "not_needed")
-    put("live", live)
+    put(
+        "permission",
+        when {
+            permissions.isEmpty() -> "not_needed"
+            granted -> "granted"
+            asked -> "denied"
+            else -> "unknown"
+        },
+    )
+    put("live", live && granted)
+    syncSource?.let { put("feeds", it) }
+    cardIcon?.let { put("icon", it) }
     put("summary", context.wordsIn("en", summary))
     putJsonObject("labels") {
         // The app's languages, by the Rome's code for each (as `LanguageSync` names them).

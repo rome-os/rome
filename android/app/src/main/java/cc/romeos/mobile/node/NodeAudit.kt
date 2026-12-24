@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.time.Duration
 import java.time.Instant
+import java.time.OffsetDateTime
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -29,6 +30,9 @@ data class NodeAuditEntry(
     val action: String,
     val outcome: NodeOutcome? = null,
     val errorCode: String? = null,
+    /** How many items it answered, and the window it read, when it says. */
+    val count: Int? = null,
+    val window: Pair<Instant, Instant>? = null,
 )
 
 /**
@@ -80,7 +84,7 @@ class NodeAuditLog(private val file: File, private val now: () -> Instant = Inst
 
     /** A lost end leaves the request listed without an outcome. */
     @Synchronized
-    fun end(seq: Int, outcome: NodeOutcome, errorCode: String?, durationMillis: Long) {
+    fun end(seq: Int, outcome: NodeOutcome, result: NodeResult, durationMillis: Long) {
         write(
             buildJsonObject {
                 put("seq", seq)
@@ -88,7 +92,13 @@ class NodeAuditLog(private val file: File, private val now: () -> Instant = Inst
                 put("time", now().toString())
                 put("outcome", outcome.wire)
                 put("durationMs", durationMillis)
-                errorCode?.let { put("errorCode", it) }
+                when (result) {
+                    is NodeResult.Failed -> put("errorCode", result.code)
+                    is NodeResult.Ok -> {
+                        result.count?.let { put("count", it) }
+                        for (edge in WINDOW) result.value[edge]?.let { put(edge, it) }
+                    }
+                }
             },
         )
     }
@@ -107,6 +117,9 @@ class NodeAuditLog(private val file: File, private val now: () -> Instant = Inst
                     entries[seq] = start.copy(
                         outcome = NodeOutcome.entries.firstOrNull { it.wire == record.text("outcome") },
                         errorCode = record.text("errorCode"),
+                        count = (record["count"] as? JsonPrimitive)?.intOrNull,
+                        window = WINDOW.mapNotNull { edge -> record.text(edge)?.let { runCatching { OffsetDateTime.parse(it).toInstant() }.getOrNull() } }
+                            .takeIf { it.size == 2 }?.let { (from, to) -> from to to },
                     )
                 }
             }
@@ -169,5 +182,6 @@ class NodeAuditLog(private val file: File, private val now: () -> Instant = Inst
     private companion object {
         val RETENTION: Duration = Duration.ofDays(30)
         const val ARGS_LIMIT = 2048
+        val WINDOW = listOf(NodeResult.WINDOW_START, NodeResult.WINDOW_END)
     }
 }
