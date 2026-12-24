@@ -3,8 +3,9 @@ import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import i18n from "@/i18n";
 import { CommunityTrustSwitch } from "@/components/connections/community-trust";
-import { DiscordServers } from "@/components/connections/discord-servers";
+import { ServerTrust } from "@/components/connections/discord-servers";
 import { connectionOf, named, renderService } from "@/test/service-page";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -49,28 +50,33 @@ function server(
 
 const discordServers = (trusted: Set<string>) => ({
   servers: [
-    { serverId: "5", serverName: "Ray's Lab", serverIcon: null, installationId: "inst-5" },
-    { serverId: "6", serverName: "Old Hikes", serverIcon: null, installationId: null },
+    { serverId: "5", serverName: "Ray's Lab", installationId: "inst-5" },
+    { serverId: "6", serverName: "Old Hikes", installationId: null },
   ].map((each) => ({
     ...each,
     trusted: each.installationId ? trusted.has(each.installationId) : false,
   })),
-  users: [],
 });
 
-const renderServers = () => render(<DiscordServers />);
+const renderTrust = (serverId = "5") =>
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <ServerTrust serverId={serverId} />
+    </QueryClientProvider>,
+  );
 
-const switchOf = async (name: string) =>
-  within(await screen.findByRole("group", { name })).queryByRole("switch", { name: TRUST_SERVER });
+const trustSwitch = () => screen.findByRole("switch", { name: TRUST_SERVER });
 
 describe("the switch on each Discord server", () => {
   it("trusts the server and stops trusting it, showing what Rome read back", async () => {
     const { trusted, calls } = server({
       "/api/connections/discord-app/servers": discordServers,
     });
-    renderServers();
+    renderTrust();
 
-    const toggle = (await switchOf("Ray's Lab"))!;
+    const toggle = await trustSwitch();
     expect(toggle.getAttribute("aria-checked")).toBe("false");
 
     fireEvent.click(toggle);
@@ -94,9 +100,9 @@ describe("the switch on each Discord server", () => {
         return discordServers(each);
       },
     });
-    renderServers();
+    renderTrust();
 
-    const toggle = (await switchOf("Ray's Lab"))!;
+    const toggle = await trustSwitch();
     fireEvent.click(toggle);
     await waitFor(() => expect(reads).toBeGreaterThan(1));
     await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
@@ -120,9 +126,9 @@ describe("the switch on each Discord server", () => {
       if (refuseNext && init?.method === "DELETE") throw new Error("Rome is unreachable");
       return answer(input, init);
     }) as typeof fetch);
-    renderServers();
+    renderTrust();
 
-    const toggle = (await switchOf("Ray's Lab"))!;
+    const toggle = await trustSwitch();
     fireEvent.click(toggle);
     await waitFor(() => expect(reads).toBe(2));
     await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
@@ -145,9 +151,9 @@ describe("the switch on each Discord server", () => {
       null,
       held,
     );
-    renderServers();
+    renderTrust();
 
-    const toggle = (await switchOf("Ray's Lab"))!;
+    const toggle = await trustSwitch();
     fireEvent.click(toggle);
     await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(true));
     expect(toggle.getAttribute("aria-checked")).toBe("true");
@@ -160,10 +166,12 @@ describe("the switch on each Discord server", () => {
   });
 
   it("offers no switch on a server whose installation Rome Cloud did not name", async () => {
-    server({ "/api/connections/discord-app/servers": discordServers });
-    renderServers();
+    const { calls } = server({ "/api/connections/discord-app/servers": discordServers });
+    renderTrust("6");
 
-    expect(await switchOf("Old Hikes")).toBeNull();
+    await waitFor(() => expect(calls).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole("switch")).toBeNull();
   });
 
   it("goes back to what Rome read when the change is refused", async () => {
@@ -171,9 +179,9 @@ describe("the switch on each Discord server", () => {
       { "/api/connections/discord-app/servers": discordServers },
       "Rome can't tell which communities it is in right now. Try again later.",
     );
-    renderServers();
+    renderTrust();
 
-    const toggle = (await switchOf("Ray's Lab"))!;
+    const toggle = await trustSwitch();
     fireEvent.click(toggle);
     await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false));
     expect(toggle.getAttribute("aria-checked")).toBe("false");

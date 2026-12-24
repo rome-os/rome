@@ -1,16 +1,15 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
 import { CommunityTrustSwitch } from "@/components/connections/community-trust";
 import { RomeConfirmDialog } from "@/components/rome-confirm-dialog";
 import { Button } from "@/components/ui/button";
-import {
-  ListRow,
-  ListRowContent,
-  ListRowDescription,
-  ListRowTitle,
-} from "@/components/ui/list-row";
-import { Skeleton } from "@/components/ui/skeleton";
+import { ListRow, ListRowContent } from "@/components/ui/list-row";
+import { useMounted } from "@/hooks/use-mounted";
 import { openReservedPage, reservePlatformPage, type PlatformPage } from "@/lib/external-page";
+import { fetchJson } from "@/lib/fetch-json";
+import { useRereadSpaces } from "@/lib/spaces";
 
 /** A server bound to this Rome, as the Discord bot's Worker lists it. */
 interface DiscordServer {
@@ -65,45 +64,42 @@ export async function openDiscordPage(
   });
 }
 
-/**
- * The servers Rome's working Discord bot was added to, as rows of its account's
- * card: each with Remove and whether everyone there can use Rome, under a row
- * that adds it to another. Removing the last server keeps the connection, so
- * direct messages still reach Rome. Adding happens on Discord's own page, in a
- * new tab; the list reads again when the guardian comes back to this one.
- */
-export function DiscordServers() {
-  const { t } = useTranslation("settings");
-  const [servers, setServers] = useState<DiscordServer[] | null>(null);
-  const [loadError, setLoadError] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [removing, setRemoving] = useState<string | null>(null);
-  // The server whose Remove waits for the guardian to confirm it.
-  const [confirming, setConfirming] = useState<DiscordServer | null>(null);
-  const [reads, setReads] = useState(0);
-  const load = useCallback(async () => {
-    try {
-      const response = await fetch(`${BASE}/servers`);
-      if (!response.ok) throw new Error(String(response.status));
-      const data = (await response.json()) as { servers: DiscordServer[] };
-      setServers(data.servers);
-      setReads((n) => n + 1);
-      setLoadError(false);
-    } catch {
-      setLoadError(true);
-    }
-  }, []);
+const SERVERS_KEY = ["discord-servers"] as const;
 
+function useDiscordServers() {
+  return useQuery({
+    queryKey: SERVERS_KEY,
+    queryFn: async () => {
+      const { servers } = await fetchJson<{ servers: DiscordServer[] }>(`${BASE}/servers`, {
+        fallback: "",
+      });
+      return servers;
+    },
+  });
+}
+
+/** Reads again which servers Rome is in, and so the places it can listen in. */
+function useRereadServers() {
+  const client = useQueryClient();
+  const rereadSpaces = useRereadSpaces();
+  return () => Promise.all([client.invalidateQueries({ queryKey: SERVERS_KEY }), rereadSpaces()]);
+}
+
+/** Adds Rome's bot to a server on Discord's own page, in a new tab. Coming back
+ *  to this one reads the servers again. */
+export function AddToServer({ prominent }: { prominent: boolean }) {
+  const { t } = useTranslation("settings");
+  const [adding, setAdding] = useState(false);
+  const reread = useRereadServers();
+  const latest = useRef(reread);
+  latest.current = reread;
   useEffect(() => {
-    void load();
-    // Discord's page runs in another tab: coming back from it reads the list again.
     const again = () => {
       if (
         document.visibilityState === "visible" &&
         Date.now() - sentToDiscordAt < BACK_FROM_DISCORD_MS
       ) {
-        void load();
+        void latest.current();
       }
     };
     window.addEventListener("focus", again);
@@ -112,126 +108,122 @@ export function DiscordServers() {
       window.removeEventListener("focus", again);
       document.removeEventListener("visibilitychange", again);
     };
-  }, [load]);
+  }, []);
 
-  async function addToServer() {
-    setActionError(null);
+  async function add() {
     const tab = reservePlatformPage();
     setAdding(true);
     try {
       await openDiscordPage(tab);
     } catch (error) {
-      setActionError(
-        (error instanceof Error && error.message) || t("channels.discordApp.addFailed"),
-      );
+      toast.error((error instanceof Error && error.message) || t("channels.discordApp.addFailed"));
     } finally {
       setAdding(false);
     }
   }
 
-  async function remove(server: DiscordServer) {
-    setActionError(null);
-    setRemoving(server.serverId);
+  return (
+    <Button
+      variant={prominent ? "default" : "outline"}
+      size="sm"
+      onClick={() => void add()}
+      disabled={adding}
+    >
+      {t("channels.discordApp.add")}
+    </Button>
+  );
+}
+
+/** Whether everyone in the server can use Rome, once Rome Cloud names the
+ *  server's installation. */
+export function ServerTrust({ serverId }: { serverId: string }) {
+  const { t } = useTranslation("settings");
+  const { data, dataUpdatedAt, isError, refetch } = useDiscordServers();
+  if (!data && isError) {
+    return (
+      <ListRow>
+        <ListRowContent className="text-aux text-destructive-fg">
+          {t("channels.discordApp.loadFailed")}
+        </ListRowContent>
+        <Button variant="outline" size="sm" onClick={() => void refetch()}>
+          {t("channels.discordApp.retry")}
+        </Button>
+      </ListRow>
+    );
+  }
+  const server = data?.find((each) => each.serverId === serverId);
+  if (!server?.installationId) return null;
+  return (
+    <ListRow>
+      <ListRowContent>
+        <CommunityTrustSwitch
+          community="server"
+          installationId={server.installationId}
+          trusted={server.trusted}
+          readAt={dataUpdatedAt}
+          onChanged={refetch}
+        />
+      </ListRowContent>
+    </ListRow>
+  );
+}
+
+/** Takes Rome out of the server, after a confirm. Removing the last server keeps
+ *  the connection, so direct messages still reach Rome. */
+export function ServerLeave({
+  serverId,
+  name,
+  onLeft,
+}: {
+  serverId: string;
+  name: string;
+  onLeft: () => void;
+}) {
+  const { t } = useTranslation("settings");
+  const { data } = useDiscordServers();
+  const reread = useRereadServers();
+  const [confirming, setConfirming] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  // A leave can end after the guardian has gone to another page.
+  const open = useMounted();
+  if (!data?.some((server) => server.serverId === serverId)) return null;
+
+  async function leave() {
+    setConfirming(false);
+    setLeaving(true);
     try {
-      const response = await fetch(`${BASE}/servers/${encodeURIComponent(server.serverId)}`, {
+      await fetchJson(`${BASE}/servers/${encodeURIComponent(serverId)}`, {
         method: "DELETE",
+        fallback: "",
       });
-      if (!response.ok) throw new Error();
-      await load();
+      await reread();
+      if (open.current) onLeft();
     } catch {
-      setActionError(t("channels.discordApp.removeFailed", { name: server.serverName }));
-    } finally {
-      setRemoving(null);
+      toast.error(t("channels.discordApp.removeFailed", { name }));
+      setLeaving(false);
     }
   }
 
-  const failure = loadError ? t("channels.discordApp.loadFailed") : actionError;
   return (
-    <>
-      <ListRow className="flex-wrap">
-        <ListRowContent>
-          <ListRowTitle>{t("channels.discordApp.servers")}</ListRowTitle>
-          {servers?.length === 0 && !loadError ? (
-            <ListRowDescription>{t("channels.discordApp.empty")}</ListRowDescription>
-          ) : null}
-        </ListRowContent>
-        <Button
-          variant={servers?.length === 0 ? "default" : "outline"}
-          size="sm"
-          onClick={() => void addToServer()}
-          disabled={adding}
-        >
-          {t("channels.discordApp.add")}
-        </Button>
-      </ListRow>
-      {failure ? (
-        <ListRow>
-          <ListRowContent className="text-aux text-destructive-fg">{failure}</ListRowContent>
-          {loadError ? (
-            <Button variant="outline" size="sm" onClick={() => void load()}>
-              {t("channels.discordApp.retry")}
-            </Button>
-          ) : null}
-        </ListRow>
-      ) : null}
-      {servers === null && !loadError ? (
-        <ListRow>
-          <Skeleton className="h-5 w-40" />
-        </ListRow>
-      ) : null}
-      {(servers ?? []).map((server) => {
-        const name = server.serverName || server.serverId;
-        return (
-          <ListRow key={server.serverId} role="group" aria-label={name}>
-            <ListRowContent className="space-y-1">
-              <div className="flex items-center gap-3">
-                <p className="min-w-0 flex-1 wrap-anywhere">{name}</p>
-                {removing === server.serverId ? (
-                  <span className="text-aux text-muted-foreground">
-                    {t("channels.discordApp.removing")}
-                  </span>
-                ) : (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="-mr-2"
-                    disabled={removing !== null}
-                    onClick={() => setConfirming(server)}
-                    aria-label={t("channels.discordApp.removeNamed", { name })}
-                  >
-                    {t("channels.discordApp.remove")}
-                  </Button>
-                )}
-              </div>
-              {server.installationId && (
-                <CommunityTrustSwitch
-                  community="server"
-                  installationId={server.installationId}
-                  trusted={server.trusted}
-                  readAt={reads}
-                  disabled={removing === server.serverId}
-                  onChanged={load}
-                />
-              )}
-            </ListRowContent>
-          </ListRow>
-        );
-      })}
+    <div>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="-ml-2"
+        disabled={leaving}
+        onClick={() => setConfirming(true)}
+      >
+        {t(leaving ? "channels.discordApp.removing" : "channels.discordApp.leave")}
+      </Button>
       <RomeConfirmDialog
-        open={confirming !== null}
+        open={confirming}
         destructive
-        title={t("channels.discordApp.removeTitle", {
-          name: confirming?.serverName || confirming?.serverId,
-        })}
+        title={t("channels.discordApp.removeTitle", { name })}
         description={t("channels.discordApp.removeBody")}
         confirmLabel={t("channels.discordApp.remove")}
-        onCancel={() => setConfirming(null)}
-        onConfirm={() => {
-          const server = confirming;
-          setConfirming(null);
-          if (server) void remove(server);
-        }}
+        onCancel={() => setConfirming(false)}
+        onConfirm={() => void leave()}
       />
-    </>
+    </div>
   );
 }

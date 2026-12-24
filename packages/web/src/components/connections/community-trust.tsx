@@ -21,7 +21,6 @@ export function CommunityTrustSwitch({
   installationId,
   trusted,
   readAt,
-  disabled = false,
   onChanged,
 }: {
   /** What the platform calls the community, which the label names. */
@@ -30,8 +29,6 @@ export function CommunityTrustSwitch({
   trusted: boolean;
   /** Changes with each read of `trusted` that succeeds. */
   readAt: number;
-  /** Holds the switch still, such as while the server is being removed. */
-  disabled?: boolean;
   onChanged: () => Promise<unknown>;
 }) {
   const { t } = useTranslation("settings");
@@ -70,7 +67,7 @@ export function CommunityTrustSwitch({
       <Switch
         id={id}
         checked={asked ?? taken ?? trusted}
-        disabled={disabled || asked !== null}
+        disabled={asked !== null}
         onCheckedChange={(trust) => void change(trust)}
       />
     </div>

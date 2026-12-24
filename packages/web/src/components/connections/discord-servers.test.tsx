@@ -1,8 +1,7 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import i18n from "@/i18n";
-import { DiscordServers } from "@/components/connections/discord-servers";
 import { connectionOf, renderService } from "@/test/service-page";
 
 beforeAll(async () => {
@@ -14,16 +13,24 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
+const ACCOUNT = { platform: "discord", id: "bot-1" };
+const discord = (state: "working" | "broken" = "working") =>
+  connectionOf("discord_app", { state, link: "own_account", agent: "main", account: ACCOUNT });
+
+const place = (id: string, name: string | null, listening = true) => ({
+  account: ACCOUNT,
+  id,
+  name,
+  listening,
+});
+const DIRECT = place("direct", "Direct messages");
+const SPACES = { spaces: [place("5", "Ray's Lab"), DIRECT], complete: true };
 const LISTED = {
-  servers: [
-    {
-      serverId: "5",
-      serverName: "Ray's Lab",
-      serverIcon: "https://cdn.discordapp.com/icons/5/abc.png?size=96",
-      createdAt: 1,
-    },
-  ],
-  users: [{ userId: "700000000000000007", createdAt: 2, name: "Ray" }],
+  servers: [{ serverId: "5", serverName: "Ray's Lab", installationId: null, trusted: false }],
+};
+const READS = {
+  "GET /api/spaces": () => Response.json(SPACES),
+  "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
 };
 
 function answering(handlers: Record<string, () => Response>) {
@@ -40,35 +47,16 @@ function answering(handlers: Record<string, () => Response>) {
   return calls;
 }
 
-const section = () => render(<DiscordServers />);
-
-/** The row of the server named `name`. */
-const rowOf = (name: string) => screen.findByRole("group", { name });
+const openLab = async () =>
+  fireEvent.click(await screen.findByRole("button", { name: /^Ray's Lab/ }));
 
 describe("the servers Rome's Discord bot was added to", () => {
-  it("lists each server in the account's card, with Add to server", async () => {
-    answering({ "GET /api/connections/discord-app/servers": () => Response.json(LISTED) });
-    renderService("discord_app", [connectionOf("discord_app")]);
-    const row = await rowOf("Ray's Lab");
-    expect(within(row).getByRole("button", { name: "Remove Ray's Lab" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add to server" })).toBeTruthy();
-  });
-
-  it("asks for no servers while the connection is broken", () => {
-    const calls = answering({});
-    renderService("discord_app", [connectionOf("discord_app", { state: "broken" })]);
-    expect(screen.getByRole("button", { name: "Reconnect Discord" })).toBeTruthy();
-    expect(screen.queryByText("Servers")).toBeNull();
-    expect(calls).toEqual([]);
-  });
-
   it("disconnects only once the guardian confirms that the bot leaves every server", async () => {
     const calls = answering({
-      "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
+      ...READS,
       "DELETE /api/connections/conn-1": () => Response.json({}),
     });
-    renderService("discord_app", [connectionOf("discord_app")]);
-    await rowOf("Ray's Lab");
+    renderService("discord_app", [discord()]);
     fireEvent.click(screen.getByRole("button", { name: "Disconnect Discord" }));
     const dialog = await screen.findByRole("dialog", { name: "Disconnect Discord?" });
     expect(within(dialog).getByText(/leaves all of its Discord servers/)).toBeTruthy();
@@ -77,55 +65,48 @@ describe("the servers Rome's Discord bot was added to", () => {
     await waitFor(() => expect(calls).toContain("DELETE /api/connections/conn-1"));
   });
 
-  it("removes a server once the guardian confirms, and reads the list again", async () => {
+  it("leaves a server from its page once the guardian confirms, then steps back to the list", async () => {
+    let left = false;
     const calls = answering({
-      "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
-      "DELETE /api/connections/discord-app/servers/5": () =>
-        Response.json({ removed: true, left: true }),
+      "GET /api/spaces": () => Response.json(left ? { spaces: [DIRECT], complete: true } : SPACES),
+      "GET /api/connections/discord-app/servers": () =>
+        Response.json(left ? { servers: [] } : LISTED),
+      "DELETE /api/connections/discord-app/servers/5": () => {
+        left = true;
+        return Response.json({ removed: true, left: true });
+      },
     });
-    section();
-    fireEvent.click(
-      within(await rowOf("Ray's Lab")).getByRole("button", { name: "Remove Ray's Lab" }),
-    );
+    renderService("discord_app", [discord()]);
+    await openLab();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Rome from server" }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove Rome from Ray's Lab?" });
     expect(calls).not.toContain("DELETE /api/connections/discord-app/servers/5");
-    const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByText("Remove Rome from Ray's Lab?")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
-    await waitFor(() =>
-      expect(calls.filter((call) => call.startsWith("GET")).length).toBeGreaterThan(1),
-    );
-    expect(calls).toContain("DELETE /api/connections/discord-app/servers/5");
-  });
 
-  it("says what adding a server is for when there is none", async () => {
-    answering({
-      "GET /api/connections/discord-app/servers": () => Response.json({ servers: [], users: [] }),
-    });
-    section();
     expect(await screen.findByText(/Add Rome to a server to @mention it/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Add to server" })).toBeTruthy();
+    expect(screen.queryByText("Ray's Lab")).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Discord" })).toBeTruthy();
   });
 
-  it("says when the list cannot be read, with a way to try again", async () => {
-    answering({
-      "GET /api/connections/discord-app/servers": () => new Response(null, { status: 502 }),
-    });
-    section();
-    expect(await screen.findByText("Couldn't load your servers.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  it("offers neither leaving nor trust for direct messages", async () => {
+    const calls = answering(READS);
+    renderService("discord_app", [discord()]);
+    fireEvent.click(await screen.findByRole("button", { name: /^Direct messages/ }));
+    expect(screen.getAllByRole("switch")).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
+    expect(calls).not.toContain("GET /api/connections/discord-app/servers");
   });
 
   it("opens Discord's page for Add to server in a new tab", async () => {
     answering({
-      "GET /api/connections/discord-app/servers": () => Response.json({ servers: [], users: [] }),
+      ...READS,
       "POST /api/connections/discord-app/install-link": () =>
         Response.json({ url: "https://discord.com/oauth2/authorize?x=1" }),
     });
     const tab = { opener: {}, location: { href: "" }, close: rs.fn() };
     rs.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
-    section();
-    expect(await screen.findByText(/Add Rome to a server to @mention it/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Add to server" }));
+    renderService("discord_app", [discord()]);
+    fireEvent.click(await screen.findByRole("button", { name: "Add to server" }));
     await waitFor(() => expect(tab.location.href).toBe("https://discord.com/oauth2/authorize?x=1"));
     expect(tab.opener).toBeNull();
   });
@@ -133,12 +114,12 @@ describe("the servers Rome's Discord bot was added to", () => {
   it("hands Add to server to the system browser in the Mac app", async () => {
     window.rome = {};
     answering({
-      "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
+      ...READS,
       "POST /api/connections/discord-app/install-link": () =>
         Response.json({ url: "https://discord.com/oauth2/authorize?x=2" }),
     });
     const open = rs.spyOn(window, "open").mockReturnValue(null);
-    section();
+    renderService("discord_app", [discord()]);
     fireEvent.click(await screen.findByRole("button", { name: "Add to server" }));
     await waitFor(() =>
       expect(open).toHaveBeenCalledWith("https://discord.com/oauth2/authorize?x=2"),
@@ -147,26 +128,21 @@ describe("the servers Rome's Discord bot was added to", () => {
     delete window.rome;
   });
 
-  it("reads the list again on coming back from Discord, and not on any other focus", async () => {
-    const calls = answering({
-      "GET /api/connections/discord-app/servers": () => Response.json(LISTED),
+  it("lists a server added on Discord's page on coming back from it", async () => {
+    let added = false;
+    answering({
+      ...READS,
+      "GET /api/spaces": () => Response.json(added ? SPACES : { spaces: [DIRECT], complete: true }),
       "POST /api/connections/discord-app/install-link": () =>
         Response.json({ url: "https://discord.com/oauth2/authorize?x=3" }),
     });
-    const reads = () => calls.filter((call) => call.startsWith("GET")).length;
-    // Long after any trip to Discord: a focus reads nothing.
-    const now = rs.spyOn(Date, "now").mockReturnValue(Date.UTC(2100, 0, 1));
-    section();
-    await screen.findByText("Ray's Lab");
-    fireEvent.focus(window);
-    expect(reads()).toBe(1);
-    now.mockRestore();
-    // Back from Discord's page: the list is read again.
     const tab = { opener: {}, location: { href: "" }, close: rs.fn() };
     rs.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
-    fireEvent.click(screen.getByRole("button", { name: "Add to server" }));
+    renderService("discord_app", [discord()]);
+    fireEvent.click(await screen.findByRole("button", { name: "Add to server" }));
     await waitFor(() => expect(tab.location.href).toContain("x=3"));
+    added = true;
     fireEvent.focus(window);
-    await waitFor(() => expect(reads()).toBe(2));
+    expect(await screen.findByText("Ray's Lab")).toBeTruthy();
   });
 });
