@@ -53,7 +53,9 @@ export interface HeldAccount {
 }
 
 /** Every method of each feature. */
-const METHODS: { readonly [F in MessagingFeature]: ReadonlyArray<keyof MessagingFeatures[F]> } = {
+export const METHODS: {
+  readonly [F in MessagingFeature]: ReadonlyArray<keyof MessagingFeatures[F]>;
+} = {
   reactions: ["add", "remove"],
   typing: ["show"],
   working: ["show"],

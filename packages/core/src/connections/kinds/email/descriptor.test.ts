@@ -41,6 +41,7 @@ import {
 } from "./descriptor.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { hearAll } from "../../../test/fake-connections.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
 const INBOUND_SECRET = "test-inbound-secret";
 const GUARDIAN = "guardian@example.com";
@@ -473,4 +474,31 @@ describe("email descriptor over a real ConnectionRegistry", () => {
     };
     expect(next.status).toBe("dispatched");
   });
+});
+
+describeMessagingAdapter("email", () => {
+  const bodies = new Map<string, string>();
+  const base = makeProvider();
+  const provider = {
+    ...base,
+    getMessage: async (messageId: string) => ({
+      ...(await base.getMessage(messageId)),
+      body: { markdown: bodies.get(messageId)! },
+    }),
+  };
+  return {
+    descriptor: makeEmailDescriptor(makeDeps(provider)),
+    credential: validCred(),
+    profile: { address: ADDRESS },
+    chatId: GUARDIAN as ChatId,
+    // A mail to an address starts a thread of its own.
+    opens: "t_out" as ChatId,
+    say: (text, { registry, connectionId }) => {
+      const messageId = `said-${bodies.size + 1}`;
+      bodies.set(messageId, text);
+      const rawBody = JSON.stringify(buildEvent({ id: messageId, providerMessageId: messageId }));
+      return registry.ingest(connectionId, { rawBody, signature: sign(rawBody) });
+    },
+    sent: () => base.sent.map((mail) => mail.text ?? ""),
+  };
 });

@@ -27,6 +27,7 @@ import type { Connection, ProfileRecord } from "../../types.js";
 import { createFeishuDescriptor, feishuRegistrationAddons } from "./descriptor.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { calling, hearAll, sendTo } from "../../../test/fake-connections.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
 // A fresh drizzle-backed ledger per test; opened DBs are closed after each test.
 const openDbs: Array<() => void> = [];
@@ -465,3 +466,19 @@ describe("feishu app-auth fault drives renew-once-then-degrade", () => {
 
 // Silence unused import warnings for the SDK types re-exported by the descriptor.
 export type { CardActionEvent };
+
+describeMessagingAdapter("feishu", () => {
+  const channel = new FakeLarkChannel();
+  let id = 0;
+  return {
+    descriptor: makeDescriptor(channel),
+    credential: validCred(),
+    profile: { appId: "cli_x", domain: "feishu", botOpenId: "ou_bot" },
+    chatId: "oc_chat" as ChatId,
+    say: async (text) => {
+      if (channel.handlers.has("message"))
+        await channel.emitMessage({ messageId: `om_said_${++id}`, content: text });
+    },
+    sent: () => channel.sent.map(({ input }) => (input as { markdown: string }).markdown),
+  };
+});

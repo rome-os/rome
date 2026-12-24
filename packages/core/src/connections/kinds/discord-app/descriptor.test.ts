@@ -16,6 +16,8 @@ import {
 } from "./descriptor.js";
 import { refusal } from "./errors.js";
 import type { DiscordAppCloud } from "./worker.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
+import type { ChatId } from "@rome-os/app-runtime";
 
 const people = { nameOf: async () => undefined };
 
@@ -436,4 +438,46 @@ describe("Rome's Discord bot connection", () => {
     expect(talker.status?.neededSettings?.()).toEqual([]);
     await talker.stop();
   });
+});
+
+describeMessagingAdapter("discord_app", () => {
+  const sent: string[] = [];
+  let id = 0;
+  return {
+    descriptor: createDiscordAppDescriptor({
+      cloud: cloud({
+        send: (input) =>
+          Effect.sync(() => {
+            sent.push((input as { content: string }).content);
+            return { id: "9" };
+          }),
+      }),
+      depositUrl: async () => null,
+      ...people,
+    }),
+    credential: {
+      material: { depositKey: "key-1", botId: "1", botUsername: "Rome" },
+      expiresAt: "never",
+    },
+    profile: { botId: "1", botUsername: "Rome" },
+    chatId: "444444444444444444" as ChatId,
+    say: (text, { registry, connectionId }) => {
+      const deposit = {
+        id: `${++id}`,
+        channelId: "444444444444444444",
+        serverName: "",
+        channelName: "Direct message",
+        sender: { id: "222222222222222222", username: "ray", globalName: "Ray" },
+        content: text,
+        ts: "2026-11-20T10:00:00.000Z",
+      };
+      const body = new TextEncoder().encode(JSON.stringify(deposit));
+      const signature = createHmac("sha256", "key-1").update(body).digest("hex");
+      return registry.receive(connectionId, {
+        headers: { "x-rome-discord-signature": signature },
+        body,
+      });
+    },
+    sent: () => sent,
+  };
 });
