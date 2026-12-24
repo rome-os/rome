@@ -33,7 +33,9 @@ export function useSpaces(connections: readonly ApiConnection[]) {
     queryFn: () => fetchJson<SpacesPage>("/api/spaces", { fallback: "" }),
     enabled: own.some(({ id }) => id !== null),
     placeholderData: (previous) => previous,
-    refetchOnWindowFocus: "always",
+    // Discord's servers come from the bot all Romes share, so a tab switch must not
+    // ask for them. Coming back from Discord's own page does (`AddToServer`).
+    refetchOnWindowFocus: false,
   });
 }
 
