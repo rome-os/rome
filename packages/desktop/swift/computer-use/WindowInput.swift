@@ -497,7 +497,8 @@ struct WindowInput {
             if let code = Self.keys[name.lowercased()] {
                 try send(nil, key(code, flags: flags))
             } else if let (code, effectiveFlags) = lookupKey(name, flags) {
-                try send(nil, key(code, flags: effectiveFlags))
+                // An input method starts a composition from a bare key, but passes on a key that carries its character.
+                try send(nil, key(code, flags: effectiveFlags, chars: flags.isEmpty ? Array(name.utf16) : []))
             } else {
                 guard flags.isEmpty else { throw Failure("key_unavailable") }
                 try send(nil, key(0, flags: [], chars: Array(name.utf16)))

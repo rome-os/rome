@@ -3065,6 +3065,18 @@ final class SelfTest {
         lookup = { name, flags in name == "q" ? (12, flags) : nil }
         try run(action("key_press", ["key": "cmd+q"]))
         try expect(events.first?.getIntegerValueField(.keyboardEventKeycode) == 12, "character shortcut uses layout key code")
+        func typed(_ event: CGEvent) -> String {
+            var length = 0
+            var chars = [UniChar](repeating: 0, count: 16)
+            event.keyboardGetUnicodeString(maxStringLength: chars.count, actualStringLength: &length, unicodeString: &chars)
+            return String(decoding: chars.prefix(length), as: UTF16.self)
+        }
+        lookup = { _, _ in (12, .maskShift) }
+        try run(action("key_press", ["key": "Ж"]))
+        try expect(events.count == 2 && events.allSatisfy {
+            $0.getIntegerValueField(.keyboardEventKeycode) == 12 && $0.flags.contains(.maskShift) && typed($0) == "Ж"
+        }, "an unmodified character keeps its key code and carries its text")
+        lookup = { name, flags in name == "q" ? (12, flags) : nil }
         try rejects("key_unavailable") { try run(action("key_press", ["key": "cmd+🪴"])) }
         try run(action("key_press", ["key": "🪴"]))
         try expect(events.map(\.type) == [.keyDown, .keyUp], "unmapped unmodified character uses Unicode")
