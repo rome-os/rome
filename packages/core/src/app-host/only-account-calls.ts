@@ -21,7 +21,7 @@ interface Added {
 export function nameOnlyAccount(
   deps: {
     held: Pick<HeldConnections, "all" | "services">;
-    channels: Pick<ChannelRecordsRepository, "sendersOn">;
+    channels: Pick<ChannelRecordsRepository, "byConnection" | "sendersOn">;
     routines: Pick<RoutinesRepository, "nameOnlyAccount">;
     engine: Pick<RoutineEngine, "takeAccounts">;
     actions: Pick<ActionRegistry, "get">;
@@ -33,14 +33,18 @@ export function nameOnlyAccount(
   const accounts = deps.held
     .all()
     .filter((each) => each.service === service && each.connectionId !== added.id);
-  // The channel of `added` is not recorded yet.
   const { platform } = added;
-  const channels = platform === undefined ? null : deps.channels.sendersOn(platform);
+  // An account that comes back has its earlier channel already.
+  const own = deps.channels.byConnection(added.id)?.id;
+  const channels =
+    platform === undefined
+      ? []
+      : (deps.channels.sendersOn(platform) ?? []).filter((channel) => channel !== own);
   const only: OnlyAccount = {
     ...(service !== undefined && accounts.length === 1
       ? { ofService: { service, account: accounts[0].account } }
       : {}),
-    ...(platform !== undefined && channels?.length === 1
+    ...(platform !== undefined && channels.length === 1
       ? { onPlatform: { platform, channel: channels[0] } }
       : {}),
   };

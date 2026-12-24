@@ -44,7 +44,7 @@ export function withAccountArgument(
     }
   }
   const channel = declared(inputSchema, "x-channel-of");
-  if (onPlatform && channel && args[channel.field] === undefined) {
+  if (onPlatform && channel && !args[channel.field]) {
     const { [channel.of]: platform, ...rest } = args;
     if (platform === onPlatform.platform) return { ...rest, [channel.field]: onPlatform.channel };
   }

@@ -90,7 +90,7 @@ let afterNaming: () => void;
 beforeEach(async () => {
   testDb = createTestDb();
   routines = new RoutinesRepository(testDb.db);
-  channels = new ChannelRecordsRepository(testDb.db, () => "own_account");
+  channels = new ChannelRecordsRepository(testDb.db, () => null);
   events = new Events(testDb.db);
   calls = [];
   afterNaming = () => {};
@@ -110,6 +110,7 @@ beforeEach(async () => {
   registry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(testDb.db),
     onEvent: (tx, event) => {
+      if (event.kind === "disconnected") channels.vacate(tx, event.connection.id);
       if (event.kind !== "connected") return;
       nameOnlyAccount(
         {
@@ -282,4 +283,26 @@ it("keeps a call that names a platform on the channel of the only account there"
   await save("later", { ...ways, args: { platform: "forge" } });
   await connect("mo");
   expect(await args()).toEqual({ ...kept, later: { platform: "forge" } });
+});
+
+it("counts an account that comes back as the one being added", async () => {
+  const saved = { actionName: "relay:say", args: { platform: "forge" } };
+  const args = async () => (await routines.listRoutines()).map((r) => r.args);
+  await connect("yu");
+  await registry.remove(registry.all()[0].id);
+  await save("alone", saved);
+  await connect("yu");
+  expect(await args()).toEqual([saved.args]);
+
+  await connect("li");
+  const li = registry.all().find(({ profile }) => profile.login === "li");
+  const yu = registry.all().find(({ profile }) => profile.login === "yu");
+  if (!li || !yu) throw new Error("expected both accounts");
+  await registry.remove(yu.id);
+  await save("without yu", saved);
+  await connect("yu");
+  expect(await args()).toEqual([
+    { channel: expect.any(String) },
+    { channel: channels.idOf(li.id) },
+  ]);
 });
