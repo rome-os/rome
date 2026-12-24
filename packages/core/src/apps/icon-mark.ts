@@ -20,15 +20,15 @@ interface Box {
   height: number;
 }
 
-/** The smallest box around every pixel at least half covered, or null when none is. */
-function coveredBox(coverage: Uint8Array): (Box & { count: number }) | null {
+/** The smallest box around every pixel covered at least `min` of 255, or null when none is. */
+function coveredBox(coverage: Uint8Array, min = 128): (Box & { count: number }) | null {
   let left = READ_SIZE;
   let top = READ_SIZE;
   let right = -1;
   let bottom = -1;
   let count = 0;
   for (let i = 0; i < coverage.length; i++) {
-    if ((coverage[i] ?? 0) < 128) continue;
+    if ((coverage[i] ?? 0) < min) continue;
     const x = i % READ_SIZE;
     const y = Math.floor(i / READ_SIZE);
     left = Math.min(left, x);
@@ -114,7 +114,8 @@ async function glyphMark({ mime, bytes }: { mime: string; bytes: Buffer }): Prom
     .raw()
     .toBuffer();
   const coverage = glyphCoverage(rgba);
-  const box = coverage && coveredBox(coverage);
+  // Low, so a paler stroke at the glyph's edge is not cropped off.
+  const box = coverage && coveredBox(coverage, 32);
   if (!coverage || !box) return null;
 
   const mark = Buffer.alloc(rgba.length);

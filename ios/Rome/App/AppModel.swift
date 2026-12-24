@@ -442,7 +442,11 @@ final class Workspace {
     /// and the icon path the instance gives every app with one, with the
     /// glyph the last read gave it.
     func installedApp(_ appId: String, name: String? = nil) -> InstalledApp {
-        if let app = apps.first(where: { $0.id == appId }) { return app }
+        if var app = apps.first(where: { $0.id == appId }) {
+            // A read that kept only the marks may be newer than the list.
+            app.markUrl = appMarks[appId] ?? app.markUrl
+            return app
+        }
         let segment = appId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? appId
         return InstalledApp(id: appId, displayName: name, iconUrl: "/api/apps/\(segment)/icon", markUrl: appMarks[appId])
     }

@@ -47,6 +47,15 @@ describe("renderIconMark", () => {
     expect(alpha(0.01, 0.01)).toBe(0);
   });
 
+  it("keeps a paler stroke at the glyph's edge", async () => {
+    const icon = svg(
+      '<rect width="24" height="24" fill="#fff"/><path d="M6 8h12" stroke="#000" stroke-width="2"/><path d="M6 16h12" stroke="#a6a6a6" stroke-width="2"/>',
+    );
+    const alpha = await read(await renderIconMark(icon));
+    expect(alpha(0.5, 0.21)).toBe(255);
+    expect(alpha(0.5, 0.79)).toBeGreaterThan(60);
+  });
+
   it("reads a PNG icon", async () => {
     const { bytes } = svg(`<rect width="24" height="24" fill="#e6f0ff"/>${PLUS("#d96a7a")}`);
     const png = await sharp(bytes, { density: 288 }).png().toBuffer();

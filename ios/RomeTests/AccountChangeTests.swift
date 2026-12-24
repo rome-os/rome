@@ -260,6 +260,9 @@ final class HeldProtocol: URLProtocol, @unchecked Sendable {
         #expect(workspace.installedApp("skills").markUrl == "/api/apps/skills/icon?mark=1")
         #expect(workspace.installedApp("habits").markUrl == "/api/apps/habits/icon?mark=2")
         #expect(workspace.installedApp("gone").markUrl == nil)
+        // A later read of the marks alone wins over the kept list.
+        workspace.keepMarks([InstalledApp(id: "habits", iconUrl: "/api/apps/habits/icon", markUrl: "/api/apps/habits/icon?mark=3", origin: "local")])
+        #expect(workspace.installedApp("habits").markUrl == "/api/apps/habits/icon?mark=3")
     }
 
     /// The language seen on an instance belongs to the account that saw it.
