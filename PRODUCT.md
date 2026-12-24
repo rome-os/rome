@@ -2,7 +2,9 @@
 
 <!-- impeccable:product-schema 1 -->
 
-How to decide what Rome's product does and how it feels to use. Read this before you add, change or remove something that a person sees or does. Each principle takes a side, and its case is a real decision made for Rome.
+Who Rome is for, what we find good in a product, and how to design a change to it. Read this before you add, change or remove something that a person sees or does.
+
+Rome's product gets worse in one way more than any other: each request adds a thing. One change adds a setting, the next a special case for one service. Each change looks reasonable alone, and together they make Rome harder to learn. This file asks you to work as the designer of the product, not as the hands that carry out a request.
 
 ## Platform
 
@@ -19,91 +21,57 @@ The dashboard, the desktop shell and Rome Apps are web surfaces. The iOS app als
 
 ## Product Purpose
 
-Rome does the work a person hands over, and keeps what it learned as tools for the next task ([`VISION.md`](VISION.md)). The person owns everything that builds up. They can inspect it, correct it and take it with them.
+Rome does the work a team hands over, and keeps what it learned as tools for the next task ([`VISION.md`](VISION.md)). The team owns everything that builds up. They can inspect it, correct it and take it with them.
 
 ## Product Principles
 
-### 1. Start from the person's job, not from how Rome is built
+What we find good in a product. Two qualities come before all others. A design that lacks one of them is not finished, however well it is built.
 
-Before you design a screen or a step, write one sentence: who is here, what they want to get done, and how they know it is done. Keep what serves that sentence. What exists today is evidence, not the answer, and the same holds for what other products do.
+### Simple
 
-**Check:** a person who never saw the code could explain every group, word and order on the screen.
+Simple means that the person has few things to learn: few concepts, few settings, few pages, and no exceptions. Count them in the person's head, not in the code. Rome takes on the complexity so that the person does not have to.
 
-> **Case.** Settings listed services in two groups, by the technology that connects them. A person who looks for Gmail does not know which group it is in. Now there is one list.
-
-### 2. Build for a need that someone has
-
-"It could happen" is not a need, and neither is a line in a plan or a finding from a review. Name the person who hits the problem and what it costs them. Without one, leave it out and say so. When you want to add something that nobody asked for, state what it costs and ask first.
-
-**Check:** each new behavior in the diff traces to the request or to a problem someone met.
-
-> **Case.** A review found that two browser tabs could disagree about a sign-in in progress. The fix grew over nine review rounds until the page tracked sign-ins across tabs. Nobody had met the problem, so the change was closed.
-
-### 3. Decide for the person
-
-A setting hands our decision to someone with less information than we have. Add one only when the right answer differs between people and only the person knows it. Otherwise pick one behavior and make it good.
-
-**Check:** for each new setting, name two people who need different values, and why Rome cannot tell them apart. If you cannot, choose the value yourself.
-
-> **Case.** With two accounts on one service, the usual move is to let people name each connection. Rome shows the account that the service reports, so there is nothing to name and nothing to keep up to date.
-
-### 4. One idea, without exceptions
-
-Make things that do the same job for the person behave the same, however different they are inside. When a rule needs an exception, look for the wrong idea behind the rule before you write the exception. Use words the person already knows, with one word for each thing.
-
-**Check:** the behavior fits in one sentence without "except" or "unless".
+- **Add nothing that the purpose can do without.** Name the real case in which a person fails without the new thing. "It could happen", a line in a plan and a finding from a review are not such a case.
+- **One rule for every service.** Rome connects many outside services, and they differ. Decide first what a person gets from any service, in one sentence. A service then fits the sentence, or it lacks the feature. It does not get a rule of its own. When a rule needs an exception, the idea behind the rule is wrong, so correct the idea.
+- **Decide for the person.** A setting hands our decision to someone who knows less than we do. Add one only when the answer differs between people and only the person knows it.
+- **Every element earns its place.** A page answers one question. Rows of one kind show the same facts in the same order. Remove each element in turn, and keep only those the job fails without.
 
 > **Case.** A phone reported what it could do, and a computer was reached through a shell command. To the person both are devices that Rome can use. Rome now treats both as one thing, and the difference stays inside the device's own software.
 
-### 5. Every element earns its place
+> **Case.** With two accounts on one service, the usual move is to let people name each connection. Rome shows the account that the service reports, so there is nothing to name and nothing to keep up to date.
 
-A page answers one question. Rows of one kind show the same facts, in the same order and the same style, so every row says its state and not only the rows with a problem. Whatever does not fit that shape goes to the detail page. Show a fact once: a name beside an icon does not repeat what the icon says.
+### Intuitive
 
-**Check:** remove each element in turn. If the person can still do the job, leave it out.
+Intuitive means that the person can tell what Rome will do from what they already know.
 
-> **Case.** One service's settings page held its introduction, its accounts and its chat rules together. Each part was correct, and the page was still hard to use, because it answered three questions at once.
+- **Use concepts and words the person already has.** Take them from daily life and from the products they use, with one word for each thing. A concept that confuses people is wrong, however clean it is in the code.
+- **Follow the person's job, not Rome's structure.** Groups, order and names on a screen come from what the person wants to get done. A person who never saw the code could explain each of them.
+- **Carry the work through to its result.** People come with a task, mostly in chat. Offer the missing step inside the task, then continue the task. A step that succeeded for the system is not the end for the person.
+- **Tell the truth, and name the next step.** Say what happened, why, and the one thing that fixes it. Two causes with different fixes never share one message.
 
-### 6. Carry the work through to its result
+> **Case.** Settings listed services in two groups, by the technology that connects them. A person who looks for Gmail does not know which group it is in. Now there is one list.
 
-People come to Rome with a task, mostly in chat. Meet the need there: offer the missing step inside the task, then continue the task. Settings is where people go for a second look, to fix trouble and to turn things off. A step that succeeded for the system is not the end for the person.
+> **Case.** A simplification reduced a phone's abilities to on and off. When iOS had denied the calendar, Rome told people to turn on a switch that was already on. Simple must not cost the person the fact that tells them what to do next.
 
-**Check:** follow the flow from the person's first sentence to the result they wanted. Every stop on the way tells them what to do next.
+## How to design a change
 
-> **Case.** A chat app shows "Connected", and the person does not know what to do with it. The design therefore counts setup as done when they have said something to Rome there and Rome has answered, and its last step says where to try it.
+A request, the code as it is, and what another person or agent tells you are evidence. None of them is the design. The request names one way to solve a problem, the code shows what someone built once, and neither shows that it is right.
 
-### 7. Tell the truth, and name the next step
+1. **Name the problem behind the request.** Write who has it, what they want to get done, and how they manage today. If you cannot, find out or ask before you design.
+2. **Find what Rome already has for that purpose.** Two features that look different often serve one purpose, and the request may be a third.
+3. **Try these moves in order, and take the first that solves the problem.**
+   1. *Remove.* Take something out so that the problem cannot occur. A setting for an ability that is gone goes with it.
+   2. *Merge.* Make two things with one purpose into one.
+   3. *Extend.* Widen a concept that exists so that it covers the new case without an exception.
+   4. *Add.* Introduce a new thing, and say why the three moves before it fail.
+4. **Say the result as the person would.** It fits one sentence without "except" or "unless", in words they already use.
+5. **Propose the better design when it is not what was asked.** When it is larger than the request, do not build it and do not hide it. Describe it in two sentences beside the request, and let the person who asked choose.
 
-Say what happened, why, and the one thing that fixes it. Put what is broken first. Before an action that reaches other people or cannot be undone, say what it will change. When you simplify, keep every fact that changes what the person does next.
+In the PR, name the move you took and the simpler ones you ruled out.
 
-**Check:** two causes with different fixes never share one message.
+**Do not change what people rely on without asking.** A better design for new people is not permission to change how Rome behaves for the people who use it today. Say in the PR what an existing person will notice. If someone loses something, the person who owns the product decides before the code ships.
 
-> **Case.** A simplification reduced a phone's abilities to on and off. When iOS had denied the calendar, Rome told people to turn on a switch that was already on. The reason came back: "switched off" and "not allowed by the system" lead to different places.
-
-### 8. Do not change what people rely on without asking
-
-A better design for new people is not permission to change how Rome behaves for the people who use it today. Work out who notices the change and what they lose. If someone loses something, the person who owns the product decides before the code ships.
-
-**Check:** the PR says what an existing person will notice, or that they will notice nothing.
-
-> **Case.** A design cut the chat settings from five to two. People who had set the other three would have seen Rome behave differently, so the design was changed to keep today's behavior.
-
-## When principles conflict
-
-The earlier line wins.
-
-1. The person knows the truth and what an action will change (7).
-2. People keep what they rely on (8).
-3. The person gets the job done (1, 6).
-4. The product stays small and consistent (2, 3, 4, 5).
-
-For example, a page gets a line longer when the line tells the person how to fix a failure.
-
-## When nothing here decides
-
-- What Rome does today for its user is in [`docs/product/`](docs/product/writing-guide.md). When a change needs behavior that no doc states, ask, as that guide says.
-- When the choice is easy to change later, take the option with the fewest new things for the person to learn, and name the choice in the PR.
-
-Other questions have their own home: words on screen in [`docs/ui/VOICE.md`](docs/ui/VOICE.md) and [`docs/ui/secondary-text.md`](docs/ui/secondary-text.md), looks in [`DESIGN.md`](DESIGN.md), terms in [`docs/domains/`](docs/domains/README.md) and [`docs/concepts/`](docs/concepts/index.md).
+When simple and intuitive pull apart, the person's next step wins: a page gets a line longer when the line tells them how to fix a failure.
 
 ## Accessibility & Inclusion
 
@@ -112,6 +80,11 @@ Other questions have their own home: words on screen in [`docs/ui/VOICE.md`](doc
 - Motion respects `prefers-reduced-motion`, and nothing depends on motion.
 - Layouts hold both English and Simplified Chinese.
 
+## Related docs
+
+- What Rome does today for its user: [`docs/product/`](docs/product/writing-guide.md). When a change needs behavior that no doc states, ask, as that guide says.
+- Words on screen: [`docs/ui/VOICE.md`](docs/ui/VOICE.md) and [`docs/ui/secondary-text.md`](docs/ui/secondary-text.md). Looks: [`DESIGN.md`](DESIGN.md). Terms: [`docs/domains/`](docs/domains/README.md) and [`docs/concepts/`](docs/concepts/index.md).
+
 ## Changing this file
 
-Add a principle only when it changed a real decision and a careful person could get it wrong without it. Remove one that everybody follows without reading it. Never invent customers, quotes or numbers as evidence.
+A line belongs here when it changed a real decision and a careful person could get it wrong without it. Remove a line that everybody follows without reading it. Never invent customers, quotes or numbers as evidence.
