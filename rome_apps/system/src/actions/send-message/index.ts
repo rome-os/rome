@@ -258,10 +258,13 @@ async function validateAttachmentSources(input: SendMessageInput): Promise<SendM
   return { ...input, attachments };
 }
 
-/** The guardian's address on `channel`: the newest of their accounts on the
- *  platform of the account it sends from. */
+/** The guardian's address on the platform of the account it sends from: the
+ *  newest of their accounts there. An account of their own that Rome is
+ *  connected to, such as a WhatsApp number, writes to none of the others Rome
+ *  is connected to. */
 async function resolveGuardianThreadId(
-  channel: string,
+  channels: ChannelsService,
+  { name: channel, account: from }: ChannelSummary,
   platform: string,
   deps: SendMessageRuntimeDeps,
 ): Promise<string> {
@@ -269,7 +272,16 @@ async function resolveGuardianThreadId(
     throw new Error(`Channel "${channel}" recipient "guardian" requires the host's access port`);
   }
   const accounts = await deps.access.guardianAccounts();
-  const account = accounts.find((candidate) => candidate.platform === platform);
+  const there = accounts.filter((candidate) => candidate.platform === platform);
+  let account = there.at(0);
+  if (from && there.some(({ id }) => id === from.id)) {
+    const connected = new Set(
+      (await channels.list()).flatMap((summary) =>
+        summary.platform === platform && summary.account ? summary.account.id : [],
+      ),
+    );
+    account = there.find(({ id }) => id === from.id || !connected.has(id));
+  }
   if (!account) throw new Error(`The guardian has no account on channel "${channel}"`);
   return account.id;
 }
@@ -333,7 +345,9 @@ function agentRecipient(channel: unknown, to: unknown): string | undefined {
 }
 
 async function resolveChatThreadId(
+  channels: ChannelsService,
   chat: SendMessageChatInput,
+  target: ChannelSummary,
   platform: string,
   deps: SendMessageRuntimeDeps,
 ): Promise<string> {
@@ -348,7 +362,7 @@ async function resolveChatThreadId(
         : `Channel "${chat.channel}" only supports to: "guardian"; use threadId for explicit recipients`,
     );
   }
-  if (to === "guardian") return resolveGuardianThreadId(chat.channel, platform, deps);
+  if (to === "guardian") return resolveGuardianThreadId(channels, target, platform, deps);
   if (chat.threadId) return chat.threadId;
   throw new Error(`Channel "${chat.channel}" requires a threadId or to: "guardian"`);
 }
@@ -449,7 +463,7 @@ export async function executeSendMessage(
   if (!text && !hasAttachments && !hasParts) {
     throw new Error("At least one of `text`, `attachments`, or `parts` must be provided");
   }
-  const threadId = await resolveChatThreadId(chat, platform, deps);
+  const threadId = await resolveChatThreadId(channels, chat, target, platform, deps);
   const channelUserId = chat.channelUserId ?? threadId;
 
   log.info("sending message", {
