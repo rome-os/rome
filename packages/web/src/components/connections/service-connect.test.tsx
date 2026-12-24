@@ -536,6 +536,22 @@ describe("Shopify", () => {
   });
 
   it.each([
+    ["a new store beside those that work", "working", "shopify"],
+    ["the store whose access was refused", "broken", "conn-2"],
+  ] as const)("connects %s with the guardian's own app", async (_what, second, id) => {
+    const fetchMock = stubFetch((url) => (isStart(url) ? started("shop", ASKS_STORE) : null));
+    const stores = [shopify("working"), { ...shopify(second), id: "conn-2" }];
+    renderService(
+      "shopify",
+      stores.map((store) => ({ ...store, severalAccounts: true })),
+    );
+    fireEvent.click(ownApp()!);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/connections/${id}/grants/store/setup`),
+    );
+  });
+
+  it.each([
     [null, "shopify"],
     ["broken", "conn-1"],
   ] as const)("asks for the store of the guardian's own app, then opens its page (%s)", async (was, id) => {
