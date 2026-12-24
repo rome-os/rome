@@ -51,6 +51,7 @@ export interface LinkedInBrowser {
   /** Signs the browser out of LinkedIn and answers the sign-in it held. */
   readonly takeSignIn: Effect.Effect<LinkedInSignIn, Error>;
   giveSignIn(signIn: LinkedInSignIn): Effect.Effect<void, Error>;
+  isOpen(): boolean;
   /** Fails when the browser closes. */
   readonly closed: Effect.Effect<never, Error>;
 }
@@ -76,7 +77,7 @@ export function makeLinkedInBrowsers(opts: {
 }): LinkedInBrowsers {
   const startBrowser = opts.startBrowser ?? [...ENDS_WITH_ROME, START_BROWSER];
   const startDisplay = opts.startDisplay ?? [...ENDS_WITH_ROME, ...START_DISPLAY];
-  const shared = browserAt(sharedCdpEndpoint, Effect.never);
+  const shared = browserAt(sharedCdpEndpoint, () => true, Effect.never);
   const locks = new Map<string, Semaphore.Semaphore>();
   const lockOf = (id: string) => {
     const lock = locks.get(id) ?? Semaphore.makeUnsafe(1);
@@ -108,7 +109,12 @@ export function makeLinkedInBrowsers(opts: {
     runOn: (id) => (args, runOpts) => {
       if (id === null) return shared.run(args, runOpts);
       return RcMap.get(inBackground, id).pipe(
-        // The next command tries again, where the map would keep the failure.
+        Effect.filterOrFail(
+          (browser) => browser.isOpen(),
+          () => new Error("The LinkedIn browser was closed."),
+        ),
+        // The next command opens it again, where the map would keep the failure
+        // or the closed browser.
         Effect.tapError(() => RcMap.invalidate(inBackground, id)),
         Effect.mapError((error) => new OpencliCommandError(commandName(args), error.message)),
         Effect.flatMap((browser) => browser.run(args, runOpts)),
@@ -137,7 +143,11 @@ export function makeLinkedInBrowsers(opts: {
   };
 }
 
-function browserAt(endpoint: () => string, closed: Effect.Effect<never, Error>): LinkedInBrowser {
+function browserAt(
+  endpoint: () => string,
+  isOpen: () => boolean,
+  closed: Effect.Effect<never, Error>,
+): LinkedInBrowser {
   const cookies = Effect.map(cdp(endpoint, "Storage.getCookies", {}), ({ cookies: all }) =>
     (all as Record<string, unknown>[]).filter(({ domain }) =>
       /(^|\.)linkedin\.com$/.test(String(domain)),
@@ -155,6 +165,7 @@ function browserAt(endpoint: () => string, closed: Effect.Effect<never, Error>):
       return signIn;
     }),
     giveSignIn: setCookies,
+    isOpen,
     closed,
   };
 }
@@ -239,6 +250,9 @@ const openChrome = Effect.fnUntraced(function* (
     ROME_CHROME_INTERNAL_CDP_PORT: String(internalPort),
     ROME_CHROME_BIND_ADDRESS: "127.0.0.1",
     ROME_CHROME_KEEP_ALIVE: "0",
+    // With OpenCLI's extension in two browsers, every opencli command that names
+    // no browser is refused, and those are meant for Rome's own.
+    ROME_CHROME_DISABLE_EXTENSIONS: "1",
     ROME_CHROME_URL: "about:blank",
   });
   // The script prints Chrome's version answer once Chrome takes commands, and
@@ -246,6 +260,7 @@ const openChrome = Effect.fnUntraced(function* (
   yield* saying(chrome, chrome.stdout as Readable, "webSocketDebuggerUrl");
   return browserAt(
     () => `http://127.0.0.1:${port}`,
+    () => !hasEnded(chrome),
     Effect.callback<never, Error>((resume) => {
       const closed = () => resume(Effect.fail(new Error("The LinkedIn browser was closed.")));
       if (hasEnded(chrome)) closed();

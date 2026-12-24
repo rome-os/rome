@@ -48,6 +48,7 @@ function fakeBrowsers() {
         }),
         giveSignIn: ([given]) =>
           Effect.sync(() => void signedIn.set(id, given!.account as Account)),
+        isOpen: () => true,
         closed: Effect.never,
       };
     });

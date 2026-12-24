@@ -18,6 +18,7 @@ import { makeLinkedInBrowsers } from "./linkedin-browsers.js";
 const CHROME = `#!/usr/bin/env bash
 log="$(dirname "$ROME_CHROME_USER_DATA_DIR")/../log"
 echo "start $(basename "$ROME_CHROME_USER_DATA_DIR") on $DISPLAY" >>"$log"
+echo $$ >"$(dirname "$ROME_CHROME_USER_DATA_DIR")/../pid"
 trap 'echo "end $(basename "$ROME_CHROME_USER_DATA_DIR")" >>"$log"; exit 0' TERM
 if [ "$1" = broken ]; then echo "no display" >&2; exit 1; fi
 touch "$ROME_CHROME_USER_DATA_DIR/session"
@@ -112,6 +113,21 @@ describe("the browsers of further LinkedIn accounts", () => {
       expect(failure.message).toContain("no display");
       expect(log()).toHaveLength(time);
     }
+  });
+
+  it("opens a browser again after it ended by itself", async () => {
+    const browsers = browsersThat();
+    const run = browsers.runOn("a");
+    await Effect.runPromise(run(["linkedin", "inbox"]));
+    process.kill(Number(readFileSync(join(root, "pid"), "utf8")), "SIGTERM");
+    await logged(["start a on :7", "end a"]);
+    await rs.waitFor(async () => {
+      const failure = await Effect.runPromise(Effect.flip(run(["linkedin", "inbox"])));
+      expect(failure.message).toContain("was closed");
+    });
+    await Effect.runPromise(run(["linkedin", "inbox"]));
+    expect(log()).toEqual(["start a on :7", "end a", "start a on :7"]);
+    await Effect.runPromise(browsers.remove("a"));
   });
 
   it("removes a browser with its profile", async () => {

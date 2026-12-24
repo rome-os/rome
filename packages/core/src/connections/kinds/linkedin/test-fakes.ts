@@ -33,6 +33,7 @@ export function sharedBrowser(
         openTab,
         takeSignIn: unused(),
         giveSignIn: unused,
+        isOpen: () => true,
         closed: Effect.never,
       }),
     remove: unused,

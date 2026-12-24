@@ -27,6 +27,7 @@ CHROME_FULLSCREEN="${ROME_CHROME_FULLSCREEN:-0}"
 PROXY_URL="${ROME_CHROME_PROXY_URL:-}"
 # A second Chrome logs elsewhere, so it leaves the first one's logs alone.
 LOG_DIR="${ROME_CHROME_LOG_DIR:-/tmp}"
+DISABLE_EXTENSIONS="${ROME_CHROME_DISABLE_EXTENSIONS:-0}"
 ENABLE_STEALTH="${ROME_CHROME_ENABLE_STEALTH:-1}"
 DISABLE_SANDBOX="${ROME_CHROME_DISABLE_SANDBOX:-0}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -180,6 +181,10 @@ chrome_args=(
 )
 if [[ -n "$CHROME_USER_AGENT" ]]; then
   chrome_args+=("--user-agent=$CHROME_USER_AGENT")
+fi
+if [[ "$DISABLE_EXTENSIONS" != "0" ]]; then
+  # This holds off the ones the image's policy installs too.
+  chrome_args+=(--disable-extensions)
 fi
 if [[ "$DISABLE_SANDBOX" != "0" ]]; then
   chrome_args+=(--no-sandbox)
