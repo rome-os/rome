@@ -60,7 +60,11 @@ export function SyncStatusPanel({ path, className }: SyncStatusPanelProps) {
   const [busy, setBusy] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
-  const { measure, placeholder } = useRememberedHeight("sync", path);
+  // Kept by kind, not by path: this outlives a sign-out, and a path names a project.
+  const { measure, placeholder } = useRememberedHeight(
+    "sync",
+    path.startsWith("@") ? "memory" : "project",
+  );
 
   const refresh = useCallback(async () => {
     setLoading(true);
