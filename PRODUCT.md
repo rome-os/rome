@@ -1,14 +1,6 @@
 # Product
 
-<!-- impeccable:product-schema 1 -->
-
 Who Rome is for, what we find good in a product, and how to design a change to it. Read this before you add, change or remove something that a person sees or does.
-
-## Platform
-
-web
-
-The dashboard, the desktop shell and Rome Apps are web surfaces. The iOS app also follows [`ios/DESIGN.md`](ios/DESIGN.md).
 
 ## Users
 
@@ -93,18 +85,7 @@ A request, the code as it is, and what others tell you are evidence. None of the
 
 > **Example.** *Chat settings for a new messenger.* Five settings existed, and the quick move was to copy all five. Asked what job each one did, two remained: whether Rome replies here, and who can use it.
 
-## Accessibility & Inclusion
-
-- New UI meets WCAG 2.2 AA, with touch targets of 44 to 48px on compact surfaces.
-- Every action works by keyboard, touch, mouse, pen and assistive technology. Hover, long-press, right-click, drag and shortcuts are never the only way.
-- Motion respects `prefers-reduced-motion`, and nothing depends on motion.
-- Layouts hold both English and Simplified Chinese.
-
 ## Related docs
 
 - What Rome does today for its user: [`docs/product/`](docs/product/writing-guide.md). When a change needs behavior that no doc states, ask, as that guide says.
 - Words on screen: [`docs/ui/VOICE.md`](docs/ui/VOICE.md) and [`docs/ui/secondary-text.md`](docs/ui/secondary-text.md). Looks: [`DESIGN.md`](DESIGN.md). Terms: [`docs/domains/`](docs/domains/README.md) and [`docs/concepts/`](docs/concepts/index.md).
-
-## Changing this file
-
-A line belongs here when it changed a real decision and a careful person could get it wrong without it. Remove a line that everybody follows without reading it. Never invent customers, quotes or numbers as evidence.
