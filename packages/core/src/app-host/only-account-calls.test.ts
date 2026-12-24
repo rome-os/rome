@@ -1,0 +1,186 @@
+// Routines saved while a service had one account, when a second is connected. The
+// registry, the routines, the engine and Events run for real; the service is made up.
+
+import { afterEach, beforeEach, expect, it } from "@rstest/core";
+import { Effect } from "effect";
+import type { ActionEngine } from "../apps/actions/engine.js";
+import { heldConnections } from "../connections/held-connections.js";
+import { ConnectionRegistry } from "../connections/registry.js";
+import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
+import type { ConnectionDescriptor } from "../connections/types.js";
+import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
+import { RoutinesRepository } from "../db/repositories/routines.js";
+import { Events } from "../events/events.js";
+import { systemClock } from "../lib/clock.js";
+import { RoutineEngine } from "../routines/engine.js";
+import { EventBusTriggerProvider } from "../routines/event-bus-trigger-provider.js";
+import type { Trigger } from "../routines/types.js";
+import { createTestDb, type TestDb } from "../test/db.js";
+import { nameOnlyAccount } from "./only-account-calls.js";
+
+const PUSH = "provider:event:forge.push";
+const manual: Trigger = { type: "manual" };
+
+const forge: ConnectionDescriptor = {
+  connectionKind: "forge",
+  label: "Forge",
+  grant: "account",
+  severalAccounts: true,
+  accountIdOf: ({ login }) => String(login),
+  accountText: ({ login }) => String(login),
+  address: "https://forge.example",
+  serviceId: "forge",
+  capabilities: {},
+  adapter: {
+    requestAccess: () => Effect.never,
+    renewAccess: (_address, credential) => Effect.succeed(credential),
+    revokeAccess: () => Effect.void,
+    tools: () => [],
+    events: () => [],
+    createClient: () => ({
+      callTool: () => Effect.die("not called"),
+      followEvents: () => Effect.never,
+      close: Effect.void,
+    }),
+  },
+};
+
+let testDb: TestDb;
+let routines: RoutinesRepository;
+let engine: RoutineEngine;
+let events: Events;
+let registry: ConnectionRegistry;
+/** Each call a routine made: the action, and the account beside it. */
+let calls: string[];
+/** Runs after the routines are named, still in the connection's transaction. */
+let afterNaming: () => void;
+
+beforeEach(async () => {
+  testDb = createTestDb();
+  routines = new RoutinesRepository(testDb.db);
+  events = new Events(testDb.db);
+  calls = [];
+  afterNaming = () => {};
+  engine = new RoutineEngine(
+    routines,
+    new RoutineRunsRepository(testDb.db),
+    {
+      run: async (action: string, _args: unknown, { account }: { account?: string }) => {
+        calls.push(`${action} ${account ?? "-"}`);
+        return { status: "ok" };
+      },
+    } as unknown as ActionEngine,
+    0,
+    systemClock,
+  );
+  engine.registerProvider("event-bus", new EventBusTriggerProvider(events, routines));
+  registry = new ConnectionRegistry({
+    repository: new DrizzleConnectionsRepository(testDb.db),
+    onEvent: (tx, event) => {
+      if (event.kind !== "connected") return;
+      nameOnlyAccount({ held: heldConnections(registry), routines, engine }, tx, event.connection);
+      afterNaming();
+    },
+  });
+  registry.register(forge);
+  await registry.load();
+});
+
+afterEach(async () => {
+  engine.stop();
+  await registry.stopAll();
+  testDb.close();
+});
+
+const connect = (login: string) =>
+  registry.giveGrant(
+    "forge",
+    undefined,
+    "account",
+    { material: { token: login }, expiresAt: "never" },
+    { login },
+    { newConnection: true },
+  );
+
+const save = (name: string, over: Partial<Parameters<RoutinesRepository["create"]>[0]>) =>
+  routines.create({
+    name,
+    trigger: manual,
+    actionName: "forge:merge",
+    args: {},
+    createdBy: { kind: "anonymous" },
+    ...over,
+  });
+
+const saved = async () =>
+  Object.fromEntries(
+    (await routines.listRoutines()).map(({ name, account, trigger }) => [
+      name,
+      [account, trigger.type === "event-bus" ? trigger.account : undefined],
+    ]),
+  );
+
+const push = async (account: string) => {
+  events.publish(PUSH, { id: crypto.randomUUID(), publisher: "connector", data: { account } });
+  for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+it("keeps them on the only account, a paused one and an agent's wait too", async () => {
+  await connect("yu");
+  await save("tool", {});
+  await save("paused", { enabled: false });
+  await save("event", {
+    actionName: "system:summon",
+    trigger: { type: "event-bus", eventName: ` ${PUSH}` },
+  });
+  await save("wait", {
+    actionName: "system:resume_session",
+    trigger: { type: "event-bus", eventName: PUSH, once: true },
+  });
+  await save("other", {
+    actionName: "forge-notes:merge",
+    trigger: { type: "event-bus", eventName: "provider:event:forgery.push" },
+  });
+  expect((await saved()).tool).toEqual([undefined, undefined]);
+
+  await connect("li");
+
+  const named = {
+    tool: ["yu", undefined],
+    paused: ["yu", undefined],
+    event: [undefined, "yu"],
+    wait: [undefined, "yu"],
+    other: [undefined, undefined],
+  };
+  expect(await saved()).toEqual(named);
+
+  // With two there is no only one, so a third names nothing.
+  await save("later", {});
+  await connect("mo");
+  expect(await saved()).toEqual({ ...named, later: [undefined, undefined] });
+});
+
+it("keeps an active one firing for that account only, and calling with it", async () => {
+  await connect("yu");
+  await save("event", { trigger: { type: "event-bus", eventName: PUSH } });
+  await engine.start();
+  await push("yu");
+  expect(calls).toEqual(["forge:merge -"]);
+
+  await connect("li");
+  await push("li");
+  expect(calls).toEqual(["forge:merge -"]);
+  await push("yu");
+  expect(calls).toEqual(["forge:merge -", "forge:merge yu"]);
+});
+
+it("adds no second account when they cannot be saved", async () => {
+  await connect("yu");
+  await save("tool", {});
+  afterNaming = () => {
+    throw new Error("the disk is full");
+  };
+  await expect(connect("li")).rejects.toThrow("the disk is full");
+  expect(registry.all().map(({ profile }) => profile.login)).toEqual(["yu"]);
+  expect((await saved()).tool).toEqual([undefined, undefined]);
+});
