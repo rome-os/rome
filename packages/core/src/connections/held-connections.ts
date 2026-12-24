@@ -6,7 +6,7 @@ import { createLogger } from "../logger.js";
 import { hostOfAddedServiceId } from "./added-service-id.js";
 import type { HeldConnections } from "./connection-layer/connections.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { ConnectionDescriptor, ProfileRecord } from "./types.js";
+import type { Connection, ConnectionDescriptor, ProfileRecord } from "./types.js";
 
 const log = createLogger("connections");
 
@@ -38,9 +38,9 @@ const scopesOf = ({ scopes }: ProfileRecord): readonly unknown[] =>
  *  that its calls are refused until the person signs in again and allows it. */
 export const lacksPermission = (
   { adapter }: ConnectionDescriptor,
-  profile: ProfileRecord,
+  { id, profile }: Pick<Connection, "id" | "profile">,
 ): boolean =>
-  adapter?.tools().some(({ rome }) => rome?.permission?.granted(scopesOf(profile)) === false) ??
+  adapter?.tools(id).some(({ rome }) => rome?.permission?.granted(scopesOf(profile)) === false) ??
   false;
 
 /** The connections of `registry` whose kinds have an adapter, read each time. */
@@ -62,7 +62,7 @@ export function heldConnections(
             label: labelOf(descriptor),
             account: accountOf(descriptor, profile),
             scopes: scopesOf(profile),
-            tools: descriptor.adapter.tools(),
+            tools: descriptor.adapter.tools(connection.id),
             callTool: connection.act?.callTool,
             followEvents: connection.act?.followEvents,
             followWhileBroken: descriptor.adapter.followWhileBroken?.(connection.id),

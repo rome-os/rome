@@ -24,12 +24,14 @@ function person({
   chooses = "yes",
   renewing = false,
   refused = false,
+  adding = false,
   keys = [],
   returns = (page) => server.consent(page),
 }: {
   chooses?: "yes" | "no";
   renewing?: boolean;
   refused?: boolean;
+  adding?: boolean;
   keys?: string[];
   returns?: (page: string) => Record<string, string>;
 } = {}) {
@@ -55,7 +57,12 @@ function person({
                 return returns(page);
               }),
           },
-          { step: (_label, wait) => wait, renewing, refused },
+          {
+            step: (_label, wait) => wait,
+            renewing,
+            refused,
+            adding,
+          },
         ),
       ),
     );
@@ -184,6 +191,17 @@ describe("a server that works without a sign-in and offers one", () => {
     expect([who.forms, who.pages.length]).toEqual([[], 1]);
   });
 
+  it("goes to the page at once for another account, and adds none where there is no sign-in", async () => {
+    await start({ signIn: "optional" });
+    const who = person({ adding: true });
+    expect((await signedIn(who)).credential.material.accessToken).toBeTruthy();
+    expect([who.forms, who.pages.length]).toEqual([[], 1]);
+    server.registers = false;
+    expect(await failureOf(person({ adding: true }))).toBe(
+      `${server.host} works without a sign-in, so it has no other account to add.`,
+    );
+  });
+
   it("does not ask when Rome cannot register itself there", async () => {
     await start({ signIn: "optional" });
     server.registers = false;
@@ -218,7 +236,9 @@ describe("a server that works without a sign-in and offers one", () => {
     expect(await failureOf(person({ renewing: true }))).toBe(
       `The sign-in at ${server.host} cannot be reached now. Try again later.`,
     );
-    expect(await signedIn()).toMatchObject({ credential: { material: {} } });
+    const first = await signedIn();
+    expect(first).toMatchObject({ credential: { material: {} } });
+    expect(first.open).toBeUndefined();
   });
 
   it("asks for no key when it refuses to register Rome", async () => {

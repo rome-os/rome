@@ -17,7 +17,7 @@ export const byAddress = (kind: Kind, account?: Account) =>
   kind.host === undefined
     ? null
     : {
-        host: kind.host,
+        host: account?.host ?? kind.host,
         mark: <LinkMark />,
         inDialog: true as const,
         cancelOnLeave: true,

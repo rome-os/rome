@@ -2,24 +2,26 @@
 // its own, registered while Rome runs and again from its record at each start.
 // Vocabulary: docs/design/connections.md.
 //
-// A record is written with the service's connection and deleted with it. Until
-// then a try keeps the kind registered, and the last one to end lets it go.
+// A record is written with the service's first connection and deleted with its
+// last. Until then a try keeps the kind registered, and the last one to end lets
+// it go. Each account has its own address and tools in the record.
 //
 // One fiber for each record reads the service's tools again. It starts with the
 // record, or with Rome, and ends when the record is deleted or Rome stops.
 
-import { eq } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { Cause, Effect, Fiber, Queue, Schedule, type Scope } from "effect";
 import { z } from "zod";
 import type { DrizzleDb, DrizzleTx } from "../db/index.js";
-import { addedServices } from "../db/schema/system.js";
+import { addedServiceAccounts, addedServices, connections } from "../db/schema/system.js";
 import { createLogger } from "../logger.js";
 import { makeFiberRuntime } from "./actor/fibers.js";
 import { addedServiceId } from "./added-service-id.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { ServiceAdapter, ServiceTool } from "./service-adapter.js";
+import { askUntil } from "./setup/ask-until.js";
 import type { SetupContext, SetupGrant, SetupInteraction } from "./setup/types.js";
-import type { ConnectionDescriptor, Credential } from "./types.js";
+import type { ConnectionDescriptor, Credential, ProfileRecord } from "./types.js";
 
 const log = createLogger("connections");
 
@@ -33,12 +35,16 @@ export interface AddedServiceAccess {
   signIn(
     address: string,
     interact: SetupInteraction,
-    /** `refused`: the service at `address` refused what Rome had for it. */
-    ctx: SetupContext & { refused: boolean },
+    /** `refused`: the service at `address` refused what Rome had for it. `adding`:
+     *  Rome has an account there and this is another, so going without a sign-in
+     *  is no choice. */
+    ctx: SetupContext & { refused: boolean; adding: boolean },
   ): Effect.Effect<
     {
       credential: Credential;
       tools: readonly ServiceTool[];
+      /** The service lets Rome in without a sign-in and offers none. */
+      open?: true;
     },
     Error,
     Scope.Scope
@@ -50,7 +56,7 @@ export interface AddedServiceAccess {
 export interface AddedServices {
   /** Registers the kind of each. Call once, before the registry loads. */
   registerAll(): void;
-  /** Gets ready to connect to `address` as `name`, which also names its one
+  /** Gets ready to connect to `address` as `name`, which also names its first
    *  account, as no service says who signed in. `ready` registers the kind, which no
    *  list shows until it is connected. Call `release` once the setup has
    *  started, or did not: a running setup keeps the kind by itself, and the
@@ -73,9 +79,15 @@ export interface AddedServices {
     | { status: "not_an_address"; message: string };
   /** Joins the transaction that writes the credential. Throws when the name or
    *  the address is taken by then. */
-  save(tx: DrizzleTx, id: string, added: NonNullable<SetupGrant["added"]>): void;
-  /** Joins the transaction that deletes the service's last connection. The kind
-   *  goes once it commits. Does nothing for the id of a built-in kind. */
+  save(
+    tx: DrizzleTx,
+    id: string,
+    connectionId: string,
+    added: NonNullable<SetupGrant["added"]>,
+  ): void;
+  /** Joins the transaction that deleted a connection of the service. The record goes
+   *  with the last one, and the kind once that commits. Does nothing for the id of a
+   *  built-in kind. */
   remove(tx: DrizzleTx, id: string): void;
   /** Reads the tools of each now, and from then on every hour. Call once, when
    *  the connections are live. */
@@ -92,8 +104,8 @@ const READ_EVERY_MINUTES = 60;
 interface AddedService {
   id: string;
   name: string;
-  address: string;
-  tools: readonly ServiceTool[];
+  /** By connection, the oldest first. The next account signs in where that one did. */
+  accounts: Map<string, { address: string; tools: readonly ServiceTool[] }>;
 }
 
 const storedTools = z.array(
@@ -108,7 +120,11 @@ const storedTools = z.array(
   }),
 );
 
-const profileSchema = z.object({ account: z.string() });
+const profileSchema = z.object({ account: z.string(), open: z.literal(true).optional() });
+const accountIn = (profile: ProfileRecord) => profileSchema.safeParse(profile).data?.account;
+
+const oldestAddress = (service: AddedService | null) =>
+  service?.accounts.values().next().value?.address;
 
 const REMOVED = "This service was removed. Add it again.";
 
@@ -139,13 +155,15 @@ export const alreadyConnectedAs = (name: string) =>
   `This URL is already connected as ${name}. Open ${name} in the list to change or reconnect it.`;
 
 const MAX_NAME = 40;
+/** Longer than a service's name, as it is often a mail address. */
+const MAX_ACCOUNT = 80;
 const UNSEEN = /[\p{C}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]/u;
 const nameKey = (name: string) => name.normalize("NFC").toLowerCase();
 
 /** Why `name` cannot be a name, or null. */
-function malformed(name: string): string | null {
+function malformed(name: string, most: number): string | null {
   if (name === "") return "Enter a name.";
-  if ([...name].length > MAX_NAME) return `Use at most ${MAX_NAME} characters for the name.`;
+  if ([...name].length > most) return `Use at most ${most} characters for the name.`;
   if (UNSEEN.test(name)) return "Remove line breaks and invisible characters from the name.";
   return null;
 }
@@ -185,9 +203,10 @@ export class RomeAddedServices implements AddedServices {
   ) {}
 
   registerAll(): void {
-    const { id, address } = addedServices;
-    for (const each of this.deps.db.select({ id, address }).from(addedServices).all())
-      this.deps.registry.register(this.#describe(each.id, new URL(each.address)));
+    for (const { id } of this.deps.db.select({ id: addedServices.id }).from(addedServices).all()) {
+      const address = oldestAddress(this.#record(id));
+      if (address) this.deps.registry.register(this.#describe(id, new URL(address)));
+    }
   }
 
   prepare(address: string, givenName: string): ReturnType<AddedServices["prepare"]> {
@@ -213,7 +232,12 @@ export class RomeAddedServices implements AddedServices {
       : { status: "ready", address: url.href };
   }
 
-  save(tx: DrizzleTx, id: string, added: NonNullable<SetupGrant["added"]>): void {
+  save(
+    tx: DrizzleTx,
+    id: string,
+    connectionId: string,
+    added: NonNullable<SetupGrant["added"]>,
+  ): void {
     const name = added.name ?? this.#read(tx, id)?.name;
     if (name === undefined) throw new Error(REMOVED);
     // A name kept from before stays, even when Rome now has a service named so.
@@ -223,12 +247,15 @@ export class RomeAddedServices implements AddedServices {
     // Another try can have connected this address since this one started.
     const holder = this.#at(tx, address);
     if (holder && holder.id !== id) throw new Error(alreadyConnectedAs(holder.name));
-    const tools = storedTools.parse(added.tools);
-    const row = { name, address, tools, toolsReadAt: new Date() };
+    const account = { address, tools: storedTools.parse(added.tools), toolsReadAt: new Date() };
     try {
       tx.insert(addedServices)
-        .values({ id, ...row })
-        .onConflictDoUpdate({ target: addedServices.id, set: row })
+        .values({ id, name })
+        .onConflictDoUpdate({ target: addedServices.id, set: { name } })
+        .run();
+      tx.insert(addedServiceAccounts)
+        .values({ connectionId, ...account })
+        .onConflictDoUpdate({ target: addedServiceAccounts.connectionId, set: account })
         .run();
     } catch (error) {
       // The database's own error quotes the row, and so the address.
@@ -240,7 +267,8 @@ export class RomeAddedServices implements AddedServices {
 
   remove(tx: DrizzleTx, id: string): void {
     if (!this.deps.registry.getDescriptor(id)?.added) return;
-    tx.delete(addedServices).where(eq(addedServices.id, id)).run();
+    const left = tx.select().from(connections).where(eq(connections.connectionKind, id)).get();
+    if (!left) tx.delete(addedServices).where(eq(addedServices.id, id)).run();
     this.#changed(id);
   }
 
@@ -266,16 +294,25 @@ export class RomeAddedServices implements AddedServices {
     // one more read.
     const asked = this.#runtime.runSync(Queue.sliding<void>(1));
     const aMinute = Effect.sleep("1 minute");
-    const read = this.#readTools(id).pipe(
-      // Once more, as a sign-in that was over is renewed by then.
-      Effect.retry({ times: 1, schedule: Schedule.spaced("1 minute") }),
-      Effect.catchCause((cause) =>
-        Effect.sync(() =>
-          log.warn("could not read the tools of an added service", {
-            id,
-            error: Cause.squash(cause),
-          }),
+    const readOne = (connectionId: string) =>
+      this.#readTools(id, connectionId).pipe(
+        // Once more, as a sign-in that was over is renewed by then.
+        Effect.retry({ times: 1, schedule: Schedule.spaced("1 minute") }),
+        Effect.catchCause((cause) =>
+          Effect.sync(() =>
+            log.warn("could not read the tools of an added service", {
+              id,
+              connectionId,
+              error: Cause.squash(cause),
+            }),
+          ),
         ),
+      );
+    const read = Effect.suspend(() =>
+      Effect.forEach(
+        this.deps.registry.find(id).map((connection) => connection.id),
+        readOne,
+        { concurrency: "unbounded", discard: true },
       ),
     );
     const next = Effect.raceFirst(
@@ -292,12 +329,15 @@ export class RomeAddedServices implements AddedServices {
     this.#readings.delete(id);
   }
 
-  /** Reads the tools of `id` and keeps them. A failed read keeps those there are,
-   *  and a refused sign-in is the connection's to handle, as in a call. */
-  #readTools(id: string): Effect.Effect<void, unknown> {
+  /** Reads the tools of one account of `id` and keeps them. A failed read keeps
+   *  those there are, and a refused sign-in is the connection's to handle, as in a
+   *  call. */
+  #readTools(id: string, connectionId: string): Effect.Effect<void, unknown> {
     return Effect.gen({ self: this }, function* () {
-      const before = this.#record(id);
-      const listTools = this.deps.registry.find(id)[0]?.act?.listTools;
+      const account = () => this.#record(id)?.accounts.get(connectionId);
+      const before = account();
+      const listTools = this.deps.registry.find(id).find((each) => each.id === connectionId)
+        ?.act?.listTools;
       // Absent while the connection waits for a new sign-in, which reads them.
       if (!before || !listTools) return;
       const listed = yield* Effect.tryPromise({
@@ -305,17 +345,20 @@ export class RomeAddedServices implements AddedServices {
         catch: (error) => error,
       });
       // A reconnect or a removal came first, and its record is newer.
-      if (this.#record(id) !== before) return;
+      if (account() !== before) return;
       yield* Effect.try({
-        try: () =>
+        try: () => {
+          const tools = storedTools.parse(listed);
           this.deps.db
-            .update(addedServices)
-            .set({ tools: storedTools.parse(listed), toolsReadAt: new Date() })
-            .where(eq(addedServices.id, id))
-            .run(),
+            .update(addedServiceAccounts)
+            .set({ tools, toolsReadAt: new Date() })
+            .where(eq(addedServiceAccounts.connectionId, connectionId))
+            .run();
+          // In place, so that a read of another account that runs now still counts.
+          before.tools = tools;
+        },
         catch: (error) => error,
       });
-      this.#records.delete(id);
     });
   }
 
@@ -369,27 +412,40 @@ export class RomeAddedServices implements AddedServices {
   #read(exec: DrizzleDb | DrizzleTx, id: string): AddedService | null {
     const row = exec.select().from(addedServices).where(eq(addedServices.id, id)).get();
     if (!row) return null;
-    const tools = storedTools.safeParse(row.tools);
-    if (!tools.success) log.warn("the stored tools of an added service do not read", { id });
-    return { id, name: row.name, address: row.address, tools: tools.data ?? [] };
+    const { connectionId, address, tools } = addedServiceAccounts;
+    const accounts = exec
+      .select({ connectionId, address, tools })
+      .from(addedServiceAccounts)
+      .innerJoin(connections, eq(connections.id, connectionId))
+      .where(eq(connections.connectionKind, id))
+      .orderBy(asc(connections.createdAt), asc(sql`${connections}.rowid`))
+      .all()
+      .map((each) => {
+        const stored = storedTools.safeParse(each.tools);
+        if (!stored.success) log.warn("the stored tools of an added service do not read", { id });
+        return [each.connectionId, { address: each.address, tools: stored.data ?? [] }] as const;
+      });
+    return { ...row, accounts: new Map(accounts) };
   }
 
-  /** The service that is connected at the address `href`. */
+  /** The service that has an account at the address `href`. */
   #at(exec: DrizzleDb | DrizzleTx, href: string): { id: string; name: string } | undefined {
     return exec
       .select({ id: addedServices.id, name: addedServices.name })
       .from(addedServices)
-      .where(eq(addedServices.address, href))
+      .innerJoin(connections, eq(connections.connectionKind, addedServices.id))
+      .innerJoin(addedServiceAccounts, eq(addedServiceAccounts.connectionId, connections.id))
+      .where(eq(addedServiceAccounts.address, href))
       .get();
   }
 
   #addressOf(id: string): string | undefined {
-    return this.#record(id)?.address ?? this.#trying.get(id)?.url.href;
+    return oldestAddress(this.#record(id)) ?? this.#trying.get(id)?.url.href;
   }
 
   /** Why `name` cannot be the name of the service `id`, or null. */
   #refusal(name: string, id: string, exec: DrizzleDb | DrizzleTx): string | null {
-    const refused = malformed(name);
+    const refused = malformed(name, MAX_NAME);
     if (refused) return refused;
     const { registry } = this.deps;
     const builtIn = registry.registeredKinds().flatMap((kind) => {
@@ -407,32 +463,62 @@ export class RomeAddedServices implements AddedServices {
       : null;
   }
 
+  /** What the guardian calls another account of the service `id`. */
+  #askAccount(id: string, interact: SetupInteraction): Effect.Effect<string> {
+    return askUntil(
+      interact,
+      {
+        id: "added_service_account",
+        instructions:
+          "This service does not tell Rome which account you signed in to. Give the account a name, such as the email address you signed in with. You cannot change it later.",
+        instructionsNeeded: true,
+        fields: [{ name: "account", label: "Account name", secret: false }],
+      },
+      (answers) => {
+        const account = (answers.account ?? "").trim();
+        const taken = this.deps.registry
+          .find(id)
+          .some(({ profile }) => nameKey(accountIn(profile) ?? "") === nameKey(account));
+        const refused =
+          malformed(account, MAX_ACCOUNT) ??
+          (taken ? `Another account here is already named ${account}. Choose another name.` : null);
+        return refused ? Effect.fail(new Error(refused)) : Effect.succeed(account);
+      },
+    );
+  }
+
   /** The kind of `id`, which reaches `url` until its record says otherwise. */
   #describe(id: string, url: URL): ConnectionDescriptor {
     const { access, registry } = this.deps;
     const record = () => this.#record(id);
-    const addressOf = () => record()?.address ?? url.href;
+    const firstAddress = () => oldestAddress(record()) ?? url.href;
+    const addressOf = (profile: ProfileRecord) => {
+      const its = registry.find(id).find((each) => accountIn(each.profile) === accountIn(profile));
+      return (its && record()?.accounts.get(its.id)?.address) ?? firstAddress();
+    };
     const connect = Effect.fnUntraced(
       { self: this },
       function* (interact: SetupInteraction, ctx: SetupContext) {
-        const address = ctx.address ?? addressOf();
+        const renewed = registry.find(id).find((each) => each.id === ctx.connectionId);
+        const kept = renewed ? addressOf(renewed.profile) : firstAddress();
+        const address = ctx.address ?? kept;
         yield* Effect.acquireRelease(
           Effect.sync(() => this.#try(id, new URL(address))),
           (release) => Effect.sync(release),
         );
-        const { credential, tools } = yield* access.signIn(address, interact, {
+        const { credential, tools, open } = yield* access.signIn(address, interact, {
           ...ctx,
-          refused: address === addressOf() && registry.find(id)[0]?.state() === "broken",
+          refused: address === kept && renewed?.state() === "broken",
+          adding: !renewed && record() !== null,
         });
-        const kept = record();
         const grant = (account: string, name?: string): SetupGrant => ({
           credential,
-          profile: { account },
+          profile: { account, ...(open ? { open } : {}) },
           added: { address, tools, ...(name === undefined ? {} : { name }) },
-          summary: { title: `${name ?? kept?.name} connected` },
+          summary: { title: `${name ?? record()?.name} connected` },
         });
-        const connected = registry.find(id)[0];
-        if (kept && connected) return grant(profileSchema.parse(connected.profile).account);
+        if (renewed && record()) return grant(profileSchema.parse(renewed.profile).account);
+        if (record() && !ctx.renewing) return grant(yield* this.#askAccount(id, interact));
         const name = this.#trying.get(id)?.name;
         // A reconnect gives none, and its service was removed meanwhile.
         return name === undefined ? yield* Effect.fail(new Error(REMOVED)) : grant(name, name);
@@ -443,10 +529,18 @@ export class RomeAddedServices implements AddedServices {
       serviceId: id,
       added: {
         get host() {
-          return new URL(addressOf()).host;
+          return new URL(firstAddress()).host;
         },
         get lets() {
-          return (record()?.tools ?? []).map(whatItDoes);
+          const accounts = [...(record()?.accounts.values() ?? [])];
+          // Once for a tool that several accounts have.
+          const byName = new Map(accounts.flatMap(({ tools }) => tools.map((t) => [t.name, t])));
+          return [...byName.values()].map(whatItDoes);
+        },
+        get open() {
+          // The next account signs in where the oldest one is.
+          const [oldest] = record()?.accounts.keys() ?? [];
+          return registry.find(id).find((each) => each.id === oldest)?.profile.open === true;
         },
       },
       get label() {
@@ -461,7 +555,10 @@ export class RomeAddedServices implements AddedServices {
         avatarUrl: undefined,
       }),
       address: addressOf,
-      adapter: access.adapterOf({ requestAccess: connect, tools: () => record()?.tools ?? [] }),
+      adapter: access.adapterOf({
+        requestAccess: connect,
+        tools: (connectionId) => record()?.accounts.get(connectionId)?.tools ?? [],
+      }),
       capabilities: {},
     };
   }

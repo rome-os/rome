@@ -427,6 +427,9 @@ interface KindDeclaration {
     readonly host: string;
     /** What it lets the agent do, a line for each of its tools. */
     readonly lets: readonly string[];
+    /** The service lets Rome in without a sign-in and offers none, so it has one
+     *  account. */
+    readonly open: boolean;
   };
   /** True when the Connections list (`GET /connections`'s `kinds`) leaves
    *  this kind out, with any account of it, while a connection already made

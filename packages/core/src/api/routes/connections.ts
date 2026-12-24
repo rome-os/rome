@@ -37,6 +37,7 @@ import {
   githubAppSettings,
   withGithubAppInstall,
 } from "../../connections/github-app/install.js";
+import { addressOf } from "../../connections/access.js";
 import { lacksPermission } from "../../connections/held-connections.js";
 import type { NotionPages } from "../../connections/notion/pages.js";
 import {
@@ -144,8 +145,11 @@ export interface ConnectionView
   /** The kind's display name ("GitHub"), where `label` is the kind id until
    *  someone renames the connection. */
   kindLabel: string;
-  /** The host of a service the guardian added by its address. */
+  /** The host of a service the guardian added by its address, where the next
+   *  account signs in. */
   host?: string;
+  /** The host this account of it is at. */
+  accountHost?: string;
   /** What that service lets the agent do. */
   about?: KindAbout;
   /** Working or broken. Null for a placeholder, and for a connection a
@@ -299,8 +303,12 @@ function buildConnectionView(
     connectionKind: conn.connectionKind,
     label: conn.label,
     kindLabel: registry.getDescriptor(conn.connectionKind)?.label ?? conn.connectionKind,
-    ...(descriptor?.added
-      ? { host: descriptor.added.host, about: { lines: [...descriptor.added.lets] } }
+    ...(descriptor?.added && descriptor.adapter
+      ? {
+          host: descriptor.added.host,
+          accountHost: new URL(addressOf(descriptor, conn.profile)).host,
+          about: { lines: [...descriptor.added.lets] },
+        }
       : {}),
     state: conn.state(),
     grants,
@@ -522,7 +530,7 @@ async function finishConnectionViews(
   const permissionMissing = ({ id, state }: ConnectionViewBase): boolean => {
     const conn = state === "working" ? connectionOf(id) : undefined;
     const descriptor = conn && registry.getDescriptor(conn.connectionKind);
-    return descriptor ? lacksPermission(descriptor, conn.profile) : false;
+    return descriptor ? lacksPermission(descriptor, conn) : false;
   };
   const accountChecking = (id: string | null): boolean =>
     connectionOf(id)?.accountStatus().checking?.() === true;
@@ -584,12 +592,19 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     c.header("Cache-Control", "no-store");
     if (!otherKinds) return c.json({ connections });
     const registry = requireConnectionRegistry(deps);
+    const addsByUrl = deps.addedServices !== undefined && (await remoteMcpOffered());
     // Which kinds the list shows is decided here, not in the dashboard or
     // the iOS app, which draw `kinds` as given (docs/design/connections.md).
     const kinds = [
       ...kindEntries(connections, {
         excludesOf: (kind) => KIND_EXCLUDES[kind] ?? [],
-        offers: (kind) => offersKind(registry, kind),
+        offers: (kind) => {
+          const added = registry.getDescriptor(kind)?.added;
+          if (!added) return offersKind(registry, kind);
+          // One that is being disconnected takes no other account.
+          const has = registry.find(kind).some((each) => each.state() !== null);
+          return addsByUrl && has && !added.open;
+        },
         finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
       }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
       ...(await otherKinds).flat(),
@@ -600,9 +615,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     return c.json({
       kinds: withAbout(kinds, language),
       connections,
-      ...(deps.addedServices && (await remoteMcpOffered())
-        ? { addByUrl: { start: "/api/connections/added" } }
-        : {}),
+      ...(addsByUrl ? { addByUrl: { start: "/api/connections/added" } } : {}),
     });
   });
 

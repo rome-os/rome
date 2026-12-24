@@ -22,8 +22,9 @@ export interface ServiceAdapter {
   ): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
   /** Has the service end the access. Absent where Rome cannot. */
   revokeAccess?(address: string, credential: Credential): Effect.Effect<void, NotTakenBack>;
-  /** What a connection can do, known also while it needs a new sign-in. */
-  tools(): readonly ServiceTool[];
+  /** What a connection can do, known also while it needs a new sign-in. The
+   *  connections of one service differ only where the service gives its tools itself. */
+  tools(connectionId: string): readonly ServiceTool[];
   /** Whether Rome may read the mail, known also while it needs
    *  a new sign-in. Goes with `ServiceClient.pull`. */
   readonly pulls?: { granted(scopes: readonly unknown[]): boolean };

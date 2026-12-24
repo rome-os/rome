@@ -232,7 +232,13 @@ export class RomeConnections implements Connections {
   }
 
   tools(): readonly Tool[] {
-    const tools = new Map<string, Tool & { accounts: Tool["accounts"][number][] }>();
+    const tools = new Map<
+      string,
+      Omit<Tool, "annotations"> & {
+        accounts: Tool["accounts"][number][];
+        annotations?: Tool["annotations"];
+      }
+    >();
     for (const connection of this.deps.held.all()) {
       const { service, account } = connection;
       for (const { name, description, annotations, inputSchema, rome } of connection.tools) {
@@ -240,6 +246,8 @@ export class RomeConnections implements Connections {
         const known = tools.get(key);
         if (known) {
           known.accounts.push({ account, inputSchema });
+          // It only reads when it only reads in every account.
+          if (!annotations?.readOnlyHint) delete known.annotations;
           continue;
         }
         tools.set(key, {

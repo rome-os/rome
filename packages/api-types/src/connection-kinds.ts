@@ -99,6 +99,9 @@ export interface AccountEntry {
   /** The account's handle, email or number, such as "@rome_guardian_bot". */
   handle: string | null;
   status: ConnectionStatus;
+  /** Only for a service the guardian added by its address: the host this account
+   *  is at. Another account can be at another. */
+  host?: string;
   /** Only on a broken account: what fixes it. For a kind with a `host`, the
    *  body a client POSTs may carry `address`, the service's new full URL. */
   reconnect?: ConnectStart;
