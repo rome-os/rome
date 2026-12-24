@@ -78,9 +78,11 @@ export const shopifyKind: OAuthKind = {
       // it the connection would look fine and never be of use.
       if (!domain || normalizeShopifyShopDomain(domain) !== domain)
         throw new Error("Rome Cloud did not name the Shopify store's myshopify.com domain.");
-      return record;
+      // The domain names the store too, so a store's account is always known.
+      return { ...record, subject: record.subject ?? domain };
     },
   },
+  severalAccounts: true,
   asksFirst: askStore,
   serviceId: "shopify",
   adapter: shopify,
