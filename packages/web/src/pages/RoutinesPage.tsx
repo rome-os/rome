@@ -1719,6 +1719,7 @@ function CreateRoutineModal({
   function forgetActionAccount() {
     form.setFieldValue("actionAccount", "");
     setActionAccounts([]);
+    setServerError("");
   }
 
   return (
@@ -1983,6 +1984,7 @@ function CreateRoutineModal({
                                 field.handleChange(e.target.value);
                                 form.setFieldValue("eventAccount", "");
                                 setEventAccounts([]);
+                                setServerError("");
                               }}
                               onBlur={field.handleBlur}
                               placeholder={t("modal.placeholders.eventName")}

@@ -974,7 +974,7 @@ describe("RoutinesPage", () => {
     ]);
   });
 
-  it("asks which account the action uses, and asks again for another action", async () => {
+  it("asks which account the action uses, and forgets it with the action", async () => {
     rs.stubGlobal(
       "ResizeObserver",
       class {
@@ -984,28 +984,44 @@ describe("RoutinesPage", () => {
       },
     );
     Element.prototype.scrollIntoView = () => {};
-    const calls = mockBackend({ routines: [], actionAccounts: ["yu@acme.com", "yu@home.com"] });
+    const action = (name: string): ActionCatalogEntry => ({
+      name,
+      description: `Runs ${name}`,
+      inputSchema: null,
+      visibility: "default",
+      sideEffects: "write",
+      requiresApproval: false,
+      ownerType: "core",
+    });
+    const calls = mockBackend({
+      routines: [],
+      actions: [action("bank:send"), action("mail:reply")],
+      actionAccounts: ["yu@acme.com", "yu@home.com"],
+    });
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderPage();
     await user.click(await screen.findByRole("button", { name: "Create routine" }));
     await user.type(await screen.findByLabelText("Name"), "Pay rent");
-    const action = screen.getByPlaceholderText("send_reminder");
-    await user.type(action, "bank:send");
+    const pick = async (name: string) => {
+      await user.click(await screen.findByLabelText("Action name"));
+      await user.click(await screen.findByText(`Runs ${name}`, { selector: "[role=option] *" }));
+    };
     const create = within(screen.getByRole("dialog")).getByRole("button", {
       name: "Create routine",
     });
+    await pick("bank:send");
     await user.click(create);
-    const choose = async (account: string) => {
-      await user.click(await screen.findByLabelText("Account for the action"));
-      await user.click(await screen.findByRole("option", { name: account }));
-    };
-    await choose("yu@acme.com");
+    await user.click(await screen.findByLabelText("Account for the action"));
+    await user.click(await screen.findByRole("option", { name: "yu@acme.com" }));
 
-    await user.clear(action);
-    await user.type(action, "bank:send");
+    await pick("mail:reply");
     expect(screen.queryByLabelText("Account for the action")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await pick("bank:send");
     await user.click(create);
-    await choose("yu@home.com");
+    await user.click(await screen.findByLabelText("Account for the action"));
+    await user.click(await screen.findByRole("option", { name: "yu@home.com" }));
     await user.click(create);
 
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
