@@ -1,4 +1,10 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import type { AgentRunnerInterface, AppLogger, RomeAppContext } from "@rome-os/app-runtime";
+import {
+  runWithSessionActor,
+  type SessionActor,
+  withoutSessionActor,
+} from "../access/session-actor.js";
 import { importModuleWithCacheBuster, resolveModuleEntryPath } from "./actions/module-loader.js";
 import type { AppCatalog } from "./catalog.js";
 import { type ArtifactRef, isResolvedApp } from "./state.js";
@@ -17,6 +23,17 @@ export interface BaseHookDeps {
   logger: AppLogger;
   appContext?: RomeAppContext;
   agentRunner?: AgentRunnerInterface;
+}
+
+/** Whom the agents that the running hook runs act for; none for Rome's own work. */
+const hookSender = new AsyncLocalStorage<SessionActor | undefined>();
+
+/** Runs an app hook's handler `fn` so that the agents and actions it runs act
+ *  for `sender`. Without one they are Rome's own work. */
+export function asWorkOf<T>(sender: SessionActor | undefined, fn: () => T): T {
+  return hookSender.run(sender, () =>
+    sender ? runWithSessionActor(sender, fn) : withoutSessionActor(fn),
+  );
 }
 
 /**
@@ -50,10 +67,12 @@ export async function loadAppHook(
         agentRunner.run({
           ...params,
           initiatedBy: "system",
-          actor: undefined,
+          actor: hookSender.getStore(),
+          fromHook: true,
         }),
       ...(agentRunner.runForked && {
-        runForked: (params) => agentRunner.runForked!({ ...params, actor: undefined }),
+        runForked: (params) =>
+          agentRunner.runForked!({ ...params, actor: hookSender.getStore(), fromHook: true }),
       }),
       ...(catalogRunner.hasAgent && { hasAgent: catalogRunner.hasAgent.bind(catalogRunner) }),
       ...(catalogRunner.hasAction && { hasAction: catalogRunner.hasAction.bind(catalogRunner) }),

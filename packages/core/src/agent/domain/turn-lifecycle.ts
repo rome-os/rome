@@ -8,7 +8,16 @@ import type {
   AgentTurnRef,
   AgentTurnStartedEvent,
 } from "@rome-os/app-runtime";
+import type { TurnActor } from "./turn-facts.js";
 import { turnStatus, turnStop, type TurnEnding } from "./turn-end.js";
+import type { TurnTier } from "./turn-tier.js";
+
+/** Who or what started a turn. Rome's own: apps never hear it. */
+export interface TurnOrigin {
+  /** Absent for a turn that acts for no one person. */
+  readonly actor?: TurnActor;
+  readonly tier: TurnTier;
+}
 
 /** A turn that could not start, such as on a model that cannot be resolved. */
 export interface AgentTurnFailedBeforeStart {
@@ -39,8 +48,8 @@ export type EndedAgentTurn = AgentTurnFinishedEvent & {
  * on a listener and never fails the turn.
  */
 export interface TurnLifecycle {
-  started(event: AgentTurnStartedEvent): void;
-  ended(event: EndedAgentTurn): void;
+  started(event: AgentTurnStartedEvent, origin: TurnOrigin): void;
+  ended(event: EndedAgentTurn, origin: TurnOrigin): void;
   /** No ended call follows, and app hooks never hear of it. */
   couldNotStart(event: AgentTurnFailedBeforeStart): void;
 }

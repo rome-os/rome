@@ -95,6 +95,7 @@ export {
   type EndedAgentTurn,
   type TurnLifecycle,
   type TurnLifecycleListener,
+  type TurnOrigin,
 } from "./domain/turn-lifecycle.js";
 export type { TurnMiddleware } from "./domain/turn-middleware.js";
 export {

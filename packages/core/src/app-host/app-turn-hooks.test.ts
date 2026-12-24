@@ -52,7 +52,7 @@ describe("AppTurnHooks", () => {
     expect(failures).toEqual([]);
 
     const event = finishedEvent();
-    dispatcher.ended(event);
+    dispatcher.ended(event, { tier: "team" });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect((globalThis as LifecycleHookGlobal).__agentLifecycleHookEvents).toEqual([
@@ -117,7 +117,7 @@ describe("AppTurnHooks", () => {
     expect(failures).toEqual([]);
 
     const event = finishedEvent();
-    dispatcher.ended(event);
+    dispatcher.ended(event, { tier: "team" });
     await new Promise((resolve) => setTimeout(resolve, 0));
 
     expect((globalThis as LifecycleHookGlobal).__agentLifecycleHookEvents).toEqual([
@@ -260,7 +260,7 @@ describe("AppTurnHooks", () => {
 
     expect(failures).toEqual([]);
 
-    inOneHookChain(listeners).ended(finishedEvent());
+    inOneHookChain(listeners).ended(finishedEvent(), { tier: "team" });
     await flushHookDispatch();
 
     const listenerContext = (globalThis as LifecycleHookGlobal).__agentLifecycleListenerContext;
@@ -291,7 +291,7 @@ describe("AppTurnHooks", () => {
       if (!event.turn.turnId.endsWith("-nested")) {
         const nested = structuredClone(event);
         nested.turn.turnId = \`\${event.turn.turnId}-nested\`;
-        const result = globalThis.__agentLifecycleNestedDispatcher.ended(nested);
+        const result = globalThis.__agentLifecycleNestedDispatcher.ended(nested, { tier: "team" });
         globalThis.__agentLifecycleHookDispatchResults ??= [];
         globalThis.__agentLifecycleHookDispatchResults.push(result);
       }
@@ -311,7 +311,7 @@ describe("AppTurnHooks", () => {
 
     expect(failures).toEqual([]);
 
-    const result = dispatcher.ended(finishedEvent());
+    const result = dispatcher.ended(finishedEvent(), { tier: "team" });
     await flushHookDispatch();
 
     expect(result).toMatchObject({ invoked: 2, skipped: 0 });
@@ -352,7 +352,7 @@ describe("AppTurnHooks", () => {
       if (event.turn.turnId !== "turn-${step}") return;
       const nested = structuredClone(event);
       nested.turn.turnId = "turn-${step + 1}";
-      const result = globalThis.__agentLifecycleNestedDispatcher.ended(nested);
+      const result = globalThis.__agentLifecycleNestedDispatcher.ended(nested, { tier: "team" });
       globalThis.__agentLifecycleHookDispatchResults ??= [];
       globalThis.__agentLifecycleHookDispatchResults.push(result);
     },
@@ -365,7 +365,7 @@ describe("AppTurnHooks", () => {
     (globalThis as LifecycleHookGlobal).__agentLifecycleNestedDispatcher = dispatcher;
     expect(await dispatcher.loadFromCatalog(catalogWithHooks(refs))).toEqual([]);
 
-    dispatcher.ended(finishedEvent());
+    dispatcher.ended(finishedEvent(), { tier: "team" });
     for (let i = 0; i < 5; i++) await flushHookDispatch();
 
     const results = (globalThis as LifecycleHookGlobal).__agentLifecycleHookDispatchResults;

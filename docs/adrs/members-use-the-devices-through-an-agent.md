@@ -25,7 +25,7 @@ Personal data that a device has synced to Rome stays the guardian's alone.
 
 A member can ask an agent for what a phone gives live, such as the guardian's calendar, though the same data once synced is refused. The guardian accepted this.
 
-Work with no actor is let in without proof that the team started it. An agent that an app's hook runs has none, whoever's message the hook heard, and neither has a routine made in a session that names no one.
+Work with no actor is let in without proof that the team started it. A routine made in a session that names no one has none. An agent that an app's hook runs after someone's turn keeps that person as its actor, because the hook may hand it their words. After a turn that something from outside started, it acts for a session that names no one. Words that a hook only queues, and hands to an agent from a loop of its own, lose their sender.
 
 Future diffs must respect:
 
