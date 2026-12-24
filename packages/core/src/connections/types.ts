@@ -451,6 +451,10 @@ interface KindDeclaration {
    *  (docs/design/connections.md). A connection kind that leaves it
    *  unset, or a profile it answers null for, is never refused. */
   accountIdOf?(profile: ProfileRecord): string | null;
+  /** Whether `recorded`, a connected account's profile whose id is not that of
+   *  `signedIn`, is the same account all the same. For a kind that came to read
+   *  the id from something else, so an account connected before is known again. */
+  knowsAgain?(recorded: ProfileRecord, signedIn: ProfileRecord): boolean;
   /** The kind of link an agent has to this kind's accounts: `own_account` for
    *  an account made for the agent, `delegate` for the guardian's own signed-in
    *  account. A kind that leaves it unset takes no agent. It is the one place

@@ -293,6 +293,67 @@ describe("importProviderBundle records the grant profile", () => {
   });
 });
 
+describe("which Notion account signed in", () => {
+  const PERSON = { email: "yu@acme.com", displayName: "Yu" };
+  /** What Rome Cloud hands over once `user` lets Rome into `workspace`, as the bot `bot`. */
+  const answer = (workspace: string, user: string, bot: string) => ({
+    accessToken: `token-${bot}`,
+    raw: { bot_id: bot, workspace_id: workspace, owner: { type: "user", user: { id: user } } },
+  });
+  const before = (bot: string, login: string) => ({
+    bundle: { accessToken: `token-${bot}` },
+    account: { subject: bot, login, ...PERSON },
+  });
+  const reach = async (registry: ConnectionRegistry) =>
+    Promise.all(
+      registry.find("notion").map(async ({ id }) => (await registry.grantOf(id))?.account),
+    );
+
+  it("is the same one when the workspace is connected again as another bot", async () => {
+    const registry = makeRegistry(freshDb(), ["notion"]);
+    for (const [bot, login] of [
+      ["bot-1", "Acme"],
+      ["bot-2", "Acme Inc"],
+    ])
+      await importProviderBundle(registry, "notion", answer("w-1", "u-1", bot), {
+        subject: bot,
+        login,
+        ...PERSON,
+      });
+    expect(await reach(registry)).toEqual([{ platform: "notion", accountId: "w-1:u-1" }]);
+  });
+
+  it.each([
+    ["the bot", "bot-1", "Acme Inc"],
+    ["the name", "bot-2", "Acme"],
+  ])("knows a connection from before the lasting id by %s, and gives it that id", async (_by, bot, login) => {
+    const registry = makeRegistry(freshDb(), ["notion"]);
+    const old = before("bot-1", "Acme");
+    await importProviderBundle(registry, "notion", old.bundle, old.account);
+    expect(await reach(registry)).toEqual([{ platform: "notion", accountId: "bot-1" }]);
+
+    await importProviderBundle(registry, "notion", answer("w-1", "u-1", bot), {
+      subject: bot,
+      login,
+      ...PERSON,
+    });
+    expect(await reach(registry)).toEqual([{ platform: "notion", accountId: "w-1:u-1" }]);
+  });
+
+  it("refuses another workspace of the same name while one is connected", async () => {
+    const registry = makeRegistry(freshDb(), ["notion"]);
+    const signIn = (workspace: string, bot: string) =>
+      importProviderBundle(registry, "notion", answer(workspace, "u-1", bot), {
+        subject: bot,
+        login: "Acme",
+        ...PERSON,
+      });
+    await signIn("w-1", "bot-1");
+    await expect(signIn("w-2", "bot-2")).rejects.toThrow(/connected to another account/);
+    expect(await reach(registry)).toEqual([{ platform: "notion", accountId: "w-1:u-1" }]);
+  });
+});
+
 const BUNDLES: Array<[OAuthProvider, string, OAuthTokenBundle]> = [
   ["github", "user", { accessToken: "gho_a" }],
   ["google", "user", { accessToken: "ya29.a", refreshToken: "1//r" }],
