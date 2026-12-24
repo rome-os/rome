@@ -492,6 +492,43 @@ describe("send_message to an account with an opaque id", () => {
 
     expectSent(chats, FIRST, "2002");
   });
+
+  it.each([
+    // Connecting a number gives it to the guardian last, so "wa-2" is newer.
+    { connected: ["wa-1", "wa-2"], from: "wa-1", mine: ["wa-2", "wa-1"], to: "wa-1" },
+    { connected: ["wa-1", "wa-2"], from: "wa-2", mine: ["wa-2", "wa-1"], to: "wa-2" },
+    // A number Rome is not connected to is where the guardian reads.
+    { connected: ["wa-1"], from: "wa-1", mine: ["own", "wa-1"], to: "own" },
+    { connected: ["wa-1", "wa-2"], from: "wa-1", mine: ["own", "wa-2", "wa-1"], to: "own" },
+    // A bot writes to the guardian's account, connected or not.
+    { connected: ["bot", "signed-in"], from: "bot", mine: ["signed-in"], to: "signed-in" },
+  ])("sends to: guardian from $from of $connected to $to", async ({
+    connected,
+    from,
+    mine,
+    to,
+  }) => {
+    const accountOf = (id: string) => ({ platform: "whatsapp", id });
+    const adapter = {
+      ...accounts(),
+      list: async () =>
+        connected.map((id) => ({
+          name: id,
+          platform: "whatsapp",
+          account: accountOf(id),
+          sendable: true,
+        })),
+    };
+    const chats = host();
+
+    await executeSendMessage(
+      adapter,
+      { channel: from, to: "guardian", text: "hi" },
+      { access: guardianWith(mine.map(accountOf)), chats },
+    );
+
+    expectSent(chats, from, to);
+  });
 });
 
 describe("send_message conversation recording", () => {

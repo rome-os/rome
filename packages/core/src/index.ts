@@ -877,8 +877,10 @@ async function main() {
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
   let mailCollectionChanged = () => {};
-  let keepOnlyAccount: (tx: DrizzleTx, added: { id: string; connectionKind: string }) => void =
-    () => {};
+  let keepOnlyAccount: (
+    tx: DrizzleTx,
+    added: { id: string; connectionKind: string; platform?: string },
+  ) => void = () => {};
   const accounts = romeAccounts(connectionsRepository);
   const connectionRegistry: ConnectionRegistry = new ConnectionRegistry({
     repository: connectionsRepository,
@@ -891,12 +893,17 @@ async function main() {
       switch (event.kind) {
         case "connected": {
           const record = event.connection;
-          keepOnlyAccount(tx, record);
+          const claimed = { ...record, domain: domainOf(event.profile), account: event.account };
+          const platform =
+            event.account?.platform ?? platformOf(record.connectionKind, claimed.domain);
+          keepOnlyAccount(tx, {
+            ...record,
+            ...(talks(record.connectionKind) ? { platform } : {}),
+          });
           if (event.granted) {
             announceConnected(record.connectionKind, record.id, event);
           }
           if (!talks(record.connectionKind)) return;
-          const claimed = { ...record, domain: domainOf(event.profile), account: event.account };
           channelRecords.claim(tx, claimed, record.createdAt);
           connectedAccounts.add(tx, record.id, accountAgents.agentOfKind(record.connectionKind));
           rememberOwnAccountProfile(
@@ -1468,7 +1475,13 @@ async function main() {
   deactivateRoutine = (id) => routineEngine.deactivate(id);
   keepOnlyAccount = (tx, added) =>
     nameOnlyAccount(
-      { held, routines: routinesRepo, engine: routineEngine, actions: actionRegistry },
+      {
+        held,
+        channels: channelRecords,
+        routines: routinesRepo,
+        engine: routineEngine,
+        actions: actionRegistry,
+      },
       tx,
       added,
     );
@@ -1966,8 +1979,10 @@ async function main() {
             isCoreMainAgentId(agentName))
             ? await readConnectionsHeader({
                 connections: () =>
-                  registryServices(connectionRegistry, (id) =>
-                    held.all().find(({ connectionId }) => connectionId === id),
+                  registryServices(
+                    connectionRegistry,
+                    (id) => held.all().find(({ connectionId }) => connectionId === id),
+                    (id) => channelRecords.byConnection(id),
                   ),
                 connectorServices: () => {
                   const services = concierge.hasFollowing

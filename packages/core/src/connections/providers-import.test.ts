@@ -333,6 +333,32 @@ describe.each(BUNDLES)("importProviderBundle [%s]", (provider, grant, bundle) =>
   });
 });
 
+describe("Shopify holds several stores", () => {
+  const store = (name: string, accessToken: string) =>
+    [
+      { accessToken, refreshToken: `refresh-${accessToken}` },
+      { login: `${name}.myshopify.com`, displayName: name },
+    ] as const;
+
+  it("adds a second store, and reconnecting one leaves the other as it was", async () => {
+    const registry = makeRegistry(freshDb(), ["shopify"]);
+    await importProviderBundle(registry, "shopify", ...store("acme", "a-1"));
+    await importProviderBundle(registry, "shopify", ...store("globex", "g-1"));
+    const [acme, globex] = registry.find("shopify");
+    if (!acme || !globex) throw new Error("expected two stores");
+    const before = await registry.grantOf(acme.id);
+
+    await importProviderBundle(registry, "shopify", ...store("globex", "g-2"));
+
+    expect(registry.find("shopify")).toHaveLength(2);
+    expect(await registry.grantOf(acme.id)).toEqual(before);
+    expect(await registry.grantOf(globex.id)).toMatchObject({
+      account: { accountId: "globex.myshopify.com" },
+      credential: { material: { record: { accessToken: "g-2" } } },
+    });
+  });
+});
+
 describe("a sign-in fix that reaches another account", () => {
   it("refuses a connect that reaches another account, and keeps the first", async () => {
     const registry = makeRegistry(freshDb());

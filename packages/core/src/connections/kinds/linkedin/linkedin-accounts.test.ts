@@ -77,8 +77,8 @@ describe("several LinkedIn accounts", () => {
     testDb = createTestDb();
     registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(testDb.db) });
     const fake = fakeBrowsers();
-    registry.register({
-      ...createLinkedInDescriptor({
+    registry.register(
+      createLinkedInDescriptor({
         syncSinkOf: () =>
           ({
             getThreadCursors: async () => new Map(),
@@ -88,10 +88,8 @@ describe("several LinkedIn accounts", () => {
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
         browsers: fake.browsers,
-        severalAccounts: true,
       }),
-      severalAccounts: true,
-    });
+    );
     const manager = new SetupManager({ registry });
     /** Connects, or reconnects `connectionId`, as `account` when asked to sign in. */
     const connect = async (account: Account | null, connectionId?: string) => {

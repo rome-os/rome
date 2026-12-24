@@ -1,6 +1,6 @@
 import type { Action } from "@rome-os/app-runtime";
 import type { ArtifactMetadata } from "../types.js";
-import { accountArgumentOf } from "./account-argument.js";
+import { accountFieldOf } from "./account-argument.js";
 
 // Canonical action and envelope types live in @rome-os/app-runtime so apps and
 // core agree on the shape without two copies drifting.
@@ -68,9 +68,9 @@ export function onAccount(action: Action, account?: string): AccountAction {
   const on = (action as { [ON_ACCOUNT]?: (account?: string) => AccountAction })[ON_ACCOUNT];
   if (on) return on(account);
   if (account === undefined) return action;
-  const argument = accountArgumentOf(action.inputSchema);
-  const refused = argument
-    ? `${action.config.name} takes the account among its arguments, as ${argument.account}. Call it again with it there.`
+  const field = accountFieldOf(action.inputSchema);
+  const refused = field
+    ? `${action.config.name} takes the account among its arguments, as ${field}. Call it again with it there.`
     : `${action.config.name} is not a tool of a connected service or a device, so it takes no account. Call it again without one.`;
   return {
     config: { ...action.config, requiresApproval: false },
