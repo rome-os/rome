@@ -4,7 +4,7 @@ Who Rome is for, what we find good in a product, and how to design a change to i
 
 ## Users
 
-**Design for a team of people who are not engineers.** They share one Rome, hand it work and judge it by the result. They know their own business: their customers, orders and calendar. Some of them know what a token, a webhook or an MCP server is, and some do not. Rome must work for those who do not.
+**Design for a team of people who are not necessarily engineers.** They share one Rome, hand it work and judge it by the result. They are familiar with their business and their office tools. They may or may not be familiar with technology such as webhooks or MCP servers, and Rome must work for those who are not.
 
 ## Product Purpose
 
