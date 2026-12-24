@@ -81,6 +81,12 @@ export const shopifyKind: OAuthKind = {
       return record;
     },
   },
+  severalAccounts: true,
+  // Both are the store's domain, and `read` lets no record through without `login`.
+  accountIdOf: ({ subject, login }) => {
+    const domain = subject ?? login;
+    return typeof domain === "string" ? domain : null;
+  },
   asksFirst: askStore,
   serviceId: "shopify",
   adapter: shopify,

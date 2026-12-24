@@ -177,7 +177,7 @@ export function makeOAuthProviderDescriptor(
   const { renew } = romeCloudOAuth({ refresh: setupDeps.refresh });
   const setup = makeOAuthProviderSetup(provider, setupDeps);
   const kind = oauthKindOf(provider);
-  const { grant, profile, accountText, oldCalls } = kind;
+  const { grant, profile, accountText, severalAccounts, accountIdOf, oldCalls } = kind;
   const definition = OAUTH_PROVIDER_DESCRIPTORS[provider];
   return {
     connectionKind: provider,
@@ -185,9 +185,11 @@ export function makeOAuthProviderDescriptor(
     grant,
     reviveProfile: profile.revive,
     ...(accountText ? { accountText } : {}),
+    ...(severalAccounts ? { severalAccounts } : {}),
     // The provider's own id for the signed-in identity: the user, or for
     // Shopify the store.
-    accountIdOf: (record) => (typeof record.subject === "string" && record.subject) || null,
+    accountIdOf:
+      accountIdOf ?? ((record) => (typeof record.subject === "string" && record.subject) || null),
     custody: makeOAuthProviderCustody(provider),
     // What the provider's own definition declares for once it is connected.
     ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
