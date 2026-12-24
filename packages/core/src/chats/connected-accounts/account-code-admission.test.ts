@@ -799,7 +799,7 @@ describe("every channel's history", () => {
       readBack,
     });
     connections.push(later);
-    joinLaterChannel({ ...ports, channels, readBack }, later);
+    joinLaterChannel({ ...ports, db: testDb.db, channels, readBack }, later);
 
     const reading = channels.filter((channel) => channel.messages);
     expect(reading.map((channel) => channel.name).sort()).toEqual([

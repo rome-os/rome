@@ -49,8 +49,9 @@ export class GrantNotWanted extends Error {
 
 /**
  * `ConnectionRegistry.giveGrant` refuses a grant whose account another
- * Connection of the connection kind already holds, because two Connections of one bot
- * run two transports that conflict. The message reads to the guardian on a
+ * Connection already holds, because two Connections of one bot
+ * run two transports that conflict. Where its kind holds several accounts and the
+ * other Connection is of that kind, that one is fixed instead. The message reads to the guardian on a
  * failed setup, and the grant writes nothing.
  */
 export class AccountAlreadyConnectedError extends Error {

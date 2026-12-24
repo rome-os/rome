@@ -218,8 +218,11 @@ function connectHint(
   const unavailableReason = descriptor?.needsRomeCloud ? romeCloudUnavailableReason() : null;
   if (unavailableReason) return { url: null, available: false, unavailableReason };
   if (!isOAuthProvider(connectionKind)) return null;
-  // A broken connection is repaired, not started over: the link says so.
-  const link = createRomeCloudOAuthStartUrl(connectionKind, { reconnect: state === "broken" });
+  // A broken connection is repaired, not started over: the link says so. Beside an
+  // account that works it adds another, and has the provider ask which one.
+  const link = createRomeCloudOAuthStartUrl(connectionKind, {
+    reconnect: state === "broken" || (state !== null && offersAnotherAccount(descriptor)),
+  });
   return {
     url: link.connectUrl,
     available: link.available,

@@ -34,17 +34,17 @@ const credentialFor = (token: string): Credential => ({
   expiresAt: "never",
 });
 
-function setupRegistry(setup?: SetupFn) {
+function setupRegistry(setup?: SetupFn, severalAccounts = true) {
   const db = createTestDb();
   const ledger = new DrizzleConnectionsRepository(db.db);
   const registry = new ConnectionRegistry({ repository: ledger });
-  registry.register(botIdDescriptor(setup));
+  registry.register({ ...botIdDescriptor(setup), severalAccounts });
   return { ...db, ledger, registry };
 }
 
 describe("ConnectionRegistry.giveGrant account guard", () => {
   it("refuses a bot another Connection of the service holds, and writes nothing", async () => {
-    const { ledger, registry, close } = setupRegistry();
+    const { ledger, registry, close } = setupRegistry(undefined, false);
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
@@ -74,7 +74,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       repository: ledger,
       onEvent: (_tx, event) => events.push(`${event.kind}:${event.connection.id}`),
     });
-    registry.register(botIdDescriptor());
+    registry.register({ ...botIdDescriptor(), severalAccounts: false });
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
@@ -212,7 +212,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }
   });
 
-  it("fails the second Connection's setup with the guardian-readable reason", async () => {
+  it("fixes the Connection that has the bot when a setup for a new one reaches it", async () => {
     const pasteBot: SetupFn = (interact) =>
       Effect.gen(function* () {
         const { token, botId } = yield* interact.prompt({
@@ -236,12 +236,11 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       const secondSetup = await manager.start({ connectionKind: SERVICE }, "bot");
       const outcome = await manager.provideInput(secondSetup.cid, { token: "t-1b", botId: "100" });
 
-      expect(outcome?.state).toEqual({
-        status: "failed",
-        reason: new AccountAlreadyConnectedError(SERVICE, "100", first!.id).message,
-      });
+      expect(outcome?.state).toEqual({ status: "done", grant: { connectionId: first!.id } });
       expect(registry.find(SERVICE)).toHaveLength(1);
-      await expect(ledger.grantOf(first!.id)).resolves.toMatchObject({ state: "authorized" });
+      await expect(ledger.grantOf(first!.id)).resolves.toMatchObject({
+        credential: { material: { record: { token: "t-1b" } } },
+      });
     } finally {
       close();
     }
@@ -258,7 +257,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
         });
         return { credential: credentialFor(token!), profile: { botId } };
       });
-    const { registry, close } = setupRegistry(pasteBot);
+    const { registry, close } = setupRegistry(pasteBot, false);
     try {
       const manager = new SetupManager({ registry });
       const connect = await manager.start({ connectionKind: SERVICE }, "bot");
@@ -273,6 +272,97 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
         reason: expect.stringMatching(/connected to another account/),
       });
       expect(registry.all().map((connection) => connection.id)).toEqual([first!.id]);
+    } finally {
+      close();
+    }
+  });
+
+  /** Two bots, the first one broken, and what each Connection holds. */
+  async function twoBots() {
+    const rome = setupRegistry();
+    const give = (id: string | undefined, token: string, botId: string, opts = {}) =>
+      rome.registry.giveGrant(SERVICE, id, "bot", credentialFor(token), { botId }, opts);
+    const first = await give(undefined, "t-1", "100", { newConnection: true });
+    const second = await give(undefined, "t-2", "200", { newConnection: true });
+    await updateGrant(rome.ledger, first.id, (current) => ({
+      ...current,
+      state: "degraded",
+      degraded: { at: new Date(0), reason: "token revoked upstream" },
+    }));
+    const held = async () =>
+      (await rome.ledger.all()).map(({ grant }) => [
+        grant.account?.accountId,
+        grant.state,
+        grant.credential?.material.record.token,
+      ]);
+    return { ...rome, give, first, second, held };
+  }
+
+  it("adds the bot no Connection has, also when it was to fix one, which stays broken", async () => {
+    const { give, first, held, close } = await twoBots();
+    try {
+      const added = await give(first.id, "t-3", "300");
+      expect(added.id).not.toBe(first.id);
+      expect(await held()).toEqual([
+        ["100", "degraded", "t-1"],
+        ["200", "authorized", "t-2"],
+        ["300", "authorized", "t-3"],
+      ]);
+    } finally {
+      close();
+    }
+  });
+
+  it("fixes the Connection that has the bot, whichever one it was to fix", async () => {
+    const { give, first, second, held, close } = await twoBots();
+    try {
+      expect((await give(first.id, "t-2b", "200")).id).toBe(second.id);
+      expect((await give(undefined, "t-1b", "100", { newConnection: true })).id).toBe(first.id);
+      expect(await held()).toEqual([
+        ["100", "authorized", "t-1b"],
+        ["200", "authorized", "t-2b"],
+      ]);
+    } finally {
+      close();
+    }
+  });
+
+  it("leaves every Connection as it is when a sign-in to Rome reaches a bot none has", async () => {
+    const { give, first, held, close } = await twoBots();
+    try {
+      const before = await held();
+      expect((await give(undefined, "t-9", "900", { signIn: true })).id).toBe(first.id);
+      expect(await held()).toEqual(before);
+    } finally {
+      close();
+    }
+  });
+
+  it("tells a setup that was to fix another Connection which one it is instead of", async () => {
+    const pasteBot: SetupFn = (interact) =>
+      Effect.map(
+        interact.prompt({ fields: [{ name: "botId", label: "Bot id", secret: false }] }),
+        ({ botId }) => ({ credential: credentialFor(`t-${botId}`), profile: { botId } }),
+      );
+    const { registry, close } = setupRegistry(pasteBot);
+    try {
+      const manager = new SetupManager({ registry });
+      const run = async (botId: string, connectionId?: string) => {
+        const { cid } = await manager.start({ connectionKind: SERVICE, connectionId }, "bot");
+        return (await manager.provideInput(cid, { botId }))?.state;
+      };
+      await run("100");
+      const [first] = registry.find(SERVICE);
+      const other = await run("900", first!.id);
+      const added = registry.find(SERVICE).find(({ id }) => id !== first!.id);
+      expect(other).toEqual({
+        status: "done",
+        grant: { connectionId: added?.id, insteadOf: first!.id },
+      });
+      expect(await run("100", first!.id)).toEqual({
+        status: "done",
+        grant: { connectionId: first!.id },
+      });
     } finally {
       close();
     }
@@ -342,7 +432,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   });
 
   it("refuses a fix to another bot on a Connection the boot pass left without an account", async () => {
-    const { ledger, registry, close } = setupRegistry();
+    const { ledger, registry, close } = setupRegistry(undefined, false);
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });

@@ -96,12 +96,17 @@ export class ActionRegistryImpl implements ActionRegistry {
   }
 
   /** The account a call of the named action means, or why it reaches none.
-   *  Neither for an action that takes no account. */
-  accountFor(name: string, account?: string): { account?: string; error?: string } {
+   *  Neither for an action that takes no account. `accounts` lists those to choose from
+   *  when the call must name one and does not. */
+  accountFor(
+    name: string,
+    account?: string,
+  ): { account?: string; error?: string; accounts?: readonly string[] } {
     const action = this.get(name);
     if (!action) return {};
-    const { account: meant, refused } = onAccount(action, account);
-    return refused === undefined ? { account: meant } : { error: refused };
+    const { account: meant, refused, accounts } = onAccount(action, account);
+    if (refused === undefined) return { account: meant };
+    return { error: refused, ...(accounts ? { accounts } : {}) };
   }
 
   getCanonicalName(name: string): string | undefined {

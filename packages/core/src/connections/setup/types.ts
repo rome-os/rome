@@ -167,6 +167,9 @@ export interface SetupDoneView {
   /** The connection the grant wrote, so a setup for a new account can
    *  name the account it made. */
   connectionId?: string;
+  /** The connection the setup was to fix, when the guardian signed in to another
+   *  account. `connectionId` is that account's, and this one is as it was. */
+  insteadOf?: string;
 }
 
 /** The guardian-facing verbs handed to a setup coroutine. Deliberately
@@ -225,6 +228,8 @@ export type SetupFn = (
 /** What a setup's terminal write made: the connection it wrote. */
 export interface SetupCommitted {
   connectionId: string;
+  /** As in {@link SetupDoneView}. */
+  insteadOf?: string;
 }
 
 /**

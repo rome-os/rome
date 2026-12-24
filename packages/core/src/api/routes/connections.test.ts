@@ -591,6 +591,27 @@ describe("GET /connections", () => {
     }
   });
 
+  it("has the link that adds an account ask which one, and only that link", async () => {
+    const prev = process.env.PANTHEON_BASE_ORIGIN;
+    process.env.PANTHEON_BASE_ORIGIN = "https://rome-cloud.example";
+    try {
+      for (const severalAccounts of [false, true]) {
+        const registry = new ConnectionRegistry({ repository: makeLedger() });
+        const fixture = makeBotAll();
+        registry.register({ ...fixture.descriptor, connectionKind: "github", severalAccounts });
+        const conn = await registry.connect("github", "GitHub");
+        await registry.giveGrant("github", conn.id, "bot", fixture.botCredential());
+        const { connections } = await (await makeApp(registry).request("/connections")).json();
+        expect(connections[0].connect.url).toBe(
+          `/api/oauth/github/start${severalAccounts ? "?reconnect=1" : ""}`,
+        );
+      }
+    } finally {
+      if (prev === undefined) delete process.env.PANTHEON_BASE_ORIGIN;
+      else process.env.PANTHEON_BASE_ORIGIN = prev;
+    }
+  });
+
   it("makes the connect link of a broken OAuth connection a reconnect", async () => {
     const prev = process.env.PANTHEON_BASE_ORIGIN;
     process.env.PANTHEON_BASE_ORIGIN = "https://rome-cloud.example";

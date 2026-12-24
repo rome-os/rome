@@ -2,7 +2,7 @@
  * Contract between the LinkedIn inbox poller (the producer of opencli sync
  * rows) and whatever persists them. The poller translates `opencli linkedin
  * inbox` / `thread-snapshot` JSON into these plain DTOs and hands them to a
- * `LinkedInSyncSink`; `LinkedInStoreRepository` is the production sink, and
+ * `LinkedInSyncSink`; `LinkedInMirror` is the production sink, and
  * tests pass a fake. Keeping the contract here (not in the db layer) lets the
  * poller stay free of any database dependency and makes its unit tests trivial.
  */

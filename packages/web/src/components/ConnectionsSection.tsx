@@ -312,7 +312,7 @@ export function ConnectionsSection({
                     // finish an attempt this button left behind.
                     cancelOnLeave
                     mark={<LinkMark />}
-                    onConnected={(id) => void openAdded(id)}
+                    onConnected={({ connectionId }) => void openAdded(connectionId ?? null)}
                     onRefresh={refreshInBackground}
                     onFlash={onFlash}
                   />

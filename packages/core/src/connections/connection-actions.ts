@@ -147,13 +147,13 @@ export class ConnectionActions implements ActionSource {
       Effect.result(this.connections.accountFor({ service, account: asked, tool: name })),
     );
     if (Result.isFailure(meant)) {
-      const { message, reason } = meant.failure;
+      const { message, reason, accounts } = meant.failure;
       return {
         // Nothing is approved that cannot run.
         config: { ...config, requiresApproval: false },
         account: asked,
         refused: message,
-        ...(asked === undefined && reason === "which_account" ? { unnamed: true } : {}),
+        ...(asked === undefined && reason === "which_account" ? { unnamed: true, accounts } : {}),
         execute: async () => failure(message),
       };
     }

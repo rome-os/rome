@@ -4,12 +4,14 @@
 // connects: a form or a QR code in a dialog, or a platform page in a new tab.
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { toast } from "sonner";
 import i18n from "@/i18n";
 import {
   INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
   type ApiConnection,
   type ConnectHint,
 } from "@/lib/connections-api";
+import { kindsOf } from "@/test/kinds";
 import { connectionOf, named, renderService } from "@/test/service-page";
 
 beforeAll(async () => {
@@ -115,6 +117,62 @@ describe("a service that asks for its key", () => {
     expect(screen.queryByRole("button", { name: /^Reconnect/ })).toBeNull();
     show([broken]);
     expect(screen.getByRole("button", { name: /^Reconnect/ })).toBeTruthy();
+  });
+
+  it.each([
+    ["names both", 200, "Connected to @new_bot instead. @rome_bot was not reconnected."],
+    [
+      "says so without names it cannot read",
+      502,
+      "Connected to another account instead. The one you chose was not reconnected.",
+    ],
+  ])("%s when Reconnect reaches another account", async (_what, status, words) => {
+    const warned = rs.spyOn(toast, "warning");
+    const connected = rs.spyOn(toast, "success");
+    const broken = telegram({ state: "broken" });
+    const added = telegram({ id: "conn-2", display: named({ handle: "@new_bot" }) });
+    stubFetch((url) => {
+      if (url === "/api/connections")
+        return new Response(JSON.stringify({ kinds: kindsOf([broken, added]) }), { status });
+      if (!url.endsWith("/input")) return null;
+      const grant = { connectionId: "conn-2", insteadOf: "conn-1" };
+      return json({ accepted: true, state: { status: "done", grant } });
+    });
+    const onRefresh = rs.fn();
+    renderService("telegram", [broken], { onRefresh });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Reconnect/ }));
+    await submitToken();
+
+    await waitFor(() => expect(warned.mock.calls.map(([said]) => said)).toEqual([words]));
+    expect(connected).not.toHaveBeenCalled();
+    expect(onRefresh).toHaveBeenCalled();
+  });
+
+  it("takes the notice away once the account is reconnected", async () => {
+    const dismissed = rs.spyOn(toast, "dismiss");
+    const warned = rs.spyOn(toast, "warning");
+    let grant: object = { connectionId: "conn-2", insteadOf: "conn-1" };
+    const broken = telegram({ state: "broken" });
+    stubFetch((url) => {
+      if (url === "/api/connections") return json({ kinds: kindsOf([broken]) });
+      if (!url.endsWith("/input")) return null;
+      return json({ accepted: true, state: { status: "done", grant } });
+    });
+    renderService("telegram", [broken]);
+    const reconnect = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: /^Reconnect/ }));
+      await submitToken();
+    };
+
+    await reconnect();
+    await waitFor(() => expect(warned).toHaveBeenCalled());
+    expect(dismissed).not.toHaveBeenCalled();
+    grant = { connectionId: "conn-1" };
+    await reconnect();
+
+    const notice = (warned.mock.calls[0]?.[1] as { id: string }).id;
+    await waitFor(() => expect(dismissed).toHaveBeenCalledWith(notice));
   });
 
   it("returns to Reconnect when the guardian cancels", async () => {
@@ -475,6 +533,22 @@ describe("Shopify", () => {
     cleanup();
     renderService("shopify", [shopify("broken")]);
     expect(ownApp()).toBeTruthy();
+  });
+
+  it.each([
+    ["a new store beside those that work", "working", "shopify"],
+    ["the store whose access was refused", "broken", "conn-2"],
+  ] as const)("connects %s with the guardian's own app", async (_what, second, id) => {
+    const fetchMock = stubFetch((url) => (isStart(url) ? started("shop", ASKS_STORE) : null));
+    const stores = [shopify("working"), { ...shopify(second), id: "conn-2" }];
+    renderService(
+      "shopify",
+      stores.map((store) => ({ ...store, severalAccounts: true })),
+    );
+    fireEvent.click(ownApp()!);
+    await waitFor(() =>
+      expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/connections/${id}/grants/store/setup`),
+    );
   });
 
   it.each([

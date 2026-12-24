@@ -34,7 +34,7 @@ describe("LinkedInAccounts", () => {
     testDb = createTestDb();
     repo = new LinkedInStoreRepository(testDb.db);
     accounts = new LinkedInAccounts(repo);
-    await repo.upsertThreads([
+    await repo.mirrorOf("me").upsertThreads([
       {
         threadId: "t1",
         threadUrl: "https://www.linkedin.com/messaging/thread/t1/",
@@ -42,7 +42,7 @@ describe("LinkedInAccounts", () => {
         unread: false,
       },
     ]);
-    await repo.upsertThreadParticipants("t1", [ada, grace, self]);
+    await repo.mirrorOf("me").upsertThreadParticipants("t1", [ada, grace, self]);
   });
 
   afterEach(() => testDb.close());

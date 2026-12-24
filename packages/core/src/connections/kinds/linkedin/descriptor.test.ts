@@ -41,7 +41,7 @@ describe("connecting LinkedIn", () => {
     const show = rs.fn();
     const setup = accessOf(
       createLinkedInDescriptor({
-        syncSink: {} as LinkedInSyncSink,
+        syncSinkOf: () => ({}) as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
         run: fakeOpencli(probes),
@@ -95,7 +95,7 @@ describe("connecting LinkedIn", () => {
     let probes = 0;
     const setup = accessOf(
       createLinkedInDescriptor({
-        syncSink: {} as LinkedInSyncSink,
+        syncSinkOf: () => ({}) as LinkedInSyncSink,
         minIntervalMs: minute,
         maxIntervalMs: minute,
         // The check before the wait answers at once, each later probe in 90 s.
@@ -134,7 +134,7 @@ describe("renewing the LinkedIn session", () => {
     Effect.runPromise(
       accessOf(
         createLinkedInDescriptor({
-          syncSink: {} as LinkedInSyncSink,
+          syncSinkOf: () => ({}) as LinkedInSyncSink,
           minIntervalMs: 60_000,
           maxIntervalMs: 60_000,
           run: fakeOpencli(async () => answer),
@@ -160,7 +160,7 @@ describe("the LinkedIn talker", () => {
     const faults: ReceiveFault[] = [];
     const talker = driven(
       createLinkedInDescriptor({
-        syncSink: sink as LinkedInSyncSink,
+        syncSinkOf: () => sink as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
         run,
@@ -176,6 +176,20 @@ describe("the LinkedIn talker", () => {
     };
     return { time, faults, talker, start };
   }
+
+  it.each([
+    { reaches: "42", mirror: "42" },
+    { reaches: null, mirror: "" },
+  ])("syncs into the mirror of the account its grant reaches: $reaches", ({ reaches, mirror }) => {
+    const syncSinkOf = rs.fn((_accountId: string) => ({}) as LinkedInSyncSink);
+    createLinkedInDescriptor({
+      syncSinkOf,
+      minIntervalMs: 60_000,
+      maxIntervalMs: 60_000,
+    }).capabilities.messaging!.createClient(cred, { accountId: reaches } as never);
+
+    expect(syncSinkOf.mock.calls).toEqual([[mirror]]);
+  });
 
   it("reports a signed-out session as a refused credential", async () => {
     const { time, faults, start } = talkerOn(
@@ -321,7 +335,7 @@ describeMessagingAdapter("linkedin", () => {
   } as unknown as LinkedInSyncSink;
   return {
     descriptor: createLinkedInDescriptor({
-      syncSink,
+      syncSinkOf: () => syncSink,
       minIntervalMs: 60_000,
       maxIntervalMs: 60_000,
       run: fakeOpencli(async (args) => {

@@ -117,7 +117,7 @@ export type ConnectCardAnswer = Exclude<ConnectCardRequest, { status: "refused" 
 export interface KindSources {
   /** Whether a connection of `kind` gives Rome access, working or broken. */
   connected?: (kind: string) => boolean;
-  /** How the connections of `kind` stand now: `working` when one works, else `broken` when one is, else null. */
+  /** How the connections of `kind` stand now: `broken` when one is, else `working` when one works, else null. */
   kindState?: (kind: string) => "working" | "broken" | null;
 }
 

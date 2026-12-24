@@ -273,6 +273,17 @@ describe("fetch_channel_history", () => {
       expect(query).toHaveBeenCalledWith(account, expect.anything());
     });
 
+    it("shows the person's own lines as theirs on a second account too", async () => {
+      const { query, action } = platformDeps("6f1d2c3b-0000-4000-8000-000000000001");
+      query.mockResolvedValue([
+        makeMessage({ text: "on my way", direction: "outbound", senderId: "whatsapp:self" }),
+      ]);
+
+      const result = await action.execute({ platform: "whatsapp" });
+
+      expect((result.data as { content: string }).content).toContain("**You**: on my way");
+    });
+
     it("counts only the accounts Rome holds, and reads a disconnected one by its name", async () => {
       const held = { platform: "lark", id: "ou_new" };
       const query = rs.fn<ChannelsService["query"]>().mockResolvedValue([]);

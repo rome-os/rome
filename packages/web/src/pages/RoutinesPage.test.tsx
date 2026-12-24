@@ -75,6 +75,8 @@ function mockBackend(initial: {
   runOutcome?: { status: string; error?: string };
   // The accounts the server asks an event routine to choose from.
   eventAccounts?: string[];
+  // The accounts it asks to choose from for the action named "bank:send".
+  actionAccounts?: string[];
   // Endpoints the network never reaches — the guardian's side of an outage.
   unreachable?: { list?: boolean; run?: boolean };
   // Holds the action catalog response until resolved, so the in-flight window is
@@ -116,6 +118,14 @@ function mockBackend(initial: {
         ok: false,
         status: 400,
         json: async () => ({ error: "Which one?", eventAccounts: initial.eventAccounts }),
+      } as Response;
+    }
+    if (url === "/api/routines" && method === "POST" && initial.actionAccounts) {
+      if (body.account || body.actionName !== "bank:send") return ok({ id: "r-new" });
+      return {
+        ok: false,
+        status: 400,
+        json: async () => ({ error: "Which one?", actionAccounts: initial.actionAccounts }),
       } as Response;
     }
     const runsMatch = url.match(/^\/api\/routines\/([^/]+)\/runs/);
@@ -961,6 +971,65 @@ describe("RoutinesPage", () => {
     expect(posted.map((c) => (c.body as Pick<Routine, "trigger">).trigger)).toEqual([
       { type: "event-bus", eventName: "provider:event:gmail.new_message" },
       { type: "event-bus", eventName: "provider:event:gmail.new_message", account: "yu@home.com" },
+    ]);
+  });
+
+  it("asks which account the action uses, and forgets it with the action", async () => {
+    rs.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    Element.prototype.scrollIntoView = () => {};
+    const action = (name: string): ActionCatalogEntry => ({
+      name,
+      description: `Runs ${name}`,
+      inputSchema: null,
+      visibility: "default",
+      sideEffects: "write",
+      requiresApproval: false,
+      ownerType: "core",
+    });
+    const calls = mockBackend({
+      routines: [],
+      actions: [action("bank:send"), action("mail:reply")],
+      actionAccounts: ["yu@acme.com", "yu@home.com"],
+    });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create routine" }));
+    await user.type(await screen.findByLabelText("Name"), "Pay rent");
+    const pick = async (name: string) => {
+      await user.click(await screen.findByLabelText("Action name"));
+      await user.click(await screen.findByText(`Runs ${name}`, { selector: "[role=option] *" }));
+    };
+    const create = within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Create routine",
+    });
+    await pick("bank:send");
+    await user.click(create);
+    await user.click(await screen.findByLabelText("Account for the action"));
+    await user.click(await screen.findByRole("option", { name: "yu@acme.com" }));
+
+    await pick("mail:reply");
+    expect(screen.queryByLabelText("Account for the action")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    await pick("bank:send");
+    await user.click(create);
+    await user.click(await screen.findByLabelText("Account for the action"));
+    await user.click(await screen.findByRole("option", { name: "yu@home.com" }));
+    await user.click(create);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const posted = calls.filter((c) => c.url === "/api/routines" && c.method === "POST");
+    expect(posted.map((c) => (c.body as Pick<Routine, "account">).account)).toEqual([
+      undefined,
+      undefined,
+      "yu@home.com",
     ]);
   });
 

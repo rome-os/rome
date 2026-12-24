@@ -6,6 +6,7 @@ import {
   waHistoryJson,
   waHistoryRow,
 } from "../../db/repositories/whatsapp-store.js";
+import { accountOfChannel } from "../../db/repositories/channel-records.js";
 import { channelMessageDetail, queryPage, readQueryWindow, type Messages } from "./messages.js";
 import { inList, keysIn, sqlMessages } from "./messages-sql.js";
 import { whatsAppHistoryMessage } from "./whatsapp-history.js";
@@ -25,10 +26,10 @@ const baileys =
  * reads describe a message through the same row mapper, so a line reads the
  * same sender, chat and attachments through either.
  *
- * `query` reads what the channel's account synced, which `accountIdOf` names,
- * or, while it answers null, the rows Rome knows no account of. The account
- * reads are of a contact, whichever of Rome's accounts talked with them. A
- * message that two accounts' mirrors hold is one message there.
+ * `query` reads what the account of `channel` synced, or, while its record
+ * knows none, the rows Rome knows no account of. The account reads are of a
+ * contact, whichever of Rome's accounts talked with them. A message that two
+ * accounts' mirrors hold is one message there.
  *
  * The account reads are scoped by chat. A WhatsApp message hangs off the chat
  * it was said in, and a direct chat is addressed by the contact. A contact
@@ -45,20 +46,18 @@ const baileys =
  *   Carrying it here would let a directory row preview a thumbs-up and open on
  *   the message it was aimed at.
  */
-export function whatsAppMessages(
-  db: DrizzleDb,
-  accountIdOf: () => string | null = () => null,
-): Messages {
+export function whatsAppMessages(db: DrizzleDb, channel = "whatsapp"): Messages {
   const store = new WhatsAppStoreRepository(db);
   return {
     async query({ chatId, since, after, limit }) {
-      const mirror = store.mirrorOf(accountIdOf() ?? "");
+      const mirror = store.mirrorOf(accountOfChannel(db, channel)?.id ?? "");
       const chat = chatId ? canonicalChat(chatId) : null;
       const rows = await readQueryWindow(
         (from, count, until) => mirror.fetchHistory(chat, from, count, until),
         { since, after, limit },
       );
-      return queryPage(rows.map(whatsAppHistoryMessage), { after, limit });
+      const messages = rows.map((row) => ({ ...whatsAppHistoryMessage(row), channel }));
+      return queryPage(messages, { after, limit });
     },
     byAccount: sqlMessages({
       channel: "whatsapp",

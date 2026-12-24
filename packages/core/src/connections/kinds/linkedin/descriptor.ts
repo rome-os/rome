@@ -233,8 +233,9 @@ export function makeLinkedInSetup(deps: {
 
 /** Runtime deps threaded from index.ts, where the repos and config exist. */
 export interface LinkedInDescriptorDeps {
-  /** The inbox mirror (linkedin_threads/linkedin_messages). */
-  syncSink: LinkedInSyncSink;
+  /** Where the threads and messages that `accountId` syncs go. Empty for a
+   *  grant that names no account. */
+  syncSinkOf: (accountId: string) => LinkedInSyncSink;
   /** Jitter bounds for the poll cadence (config `linkedinPoll*Minutes`). */
   minIntervalMs: number;
   maxIntervalMs: number;
@@ -273,15 +274,15 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
         // The inbox is mirrored into the store by the poller; nothing is
         // delivered as an inbound turn.
         receives: false,
-        createClient() {
+        createClient(_credential, kit) {
+          const sink = deps.syncSinkOf(kit.accountId ?? "");
           const poller = new LinkedInInboxPoller({
-            sink: deps.syncSink,
+            sink,
             run,
             minIntervalMs: deps.minIntervalMs,
             maxIntervalMs: deps.maxIntervalMs,
           });
 
-          const sink = deps.syncSink;
           /** The conversation and text of a reply, or a refusal of it. */
           const replyOf = async (chatId: ChatId, msg: OutgoingMessage) => {
             if (msg.kind === "email") throw new Error("LinkedIn replies support plain text only");

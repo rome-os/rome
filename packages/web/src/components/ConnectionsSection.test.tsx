@@ -18,7 +18,7 @@ import { stateOfGrants, statusOfState } from "@/test/connection-state";
 import { accountOf, kindOf, kindsOf } from "@/test/kinds";
 
 rs.mock("sonner", () => ({
-  toast: Object.assign(rs.fn(), { success: rs.fn(), error: rs.fn() }),
+  toast: Object.assign(rs.fn(), { success: rs.fn(), error: rs.fn(), dismiss: rs.fn() }),
 }));
 
 beforeAll(async () => {
@@ -850,6 +850,87 @@ describe("Services added by URL", () => {
     const page = screen.getByRole("dialog", { name: "Company docs" });
     expect(within(page).getAllByText("Company docs")).toHaveLength(1);
     expect(within(page).getByRole("button", { name: "Disconnect Company docs" })).toBeTruthy();
+  });
+
+  describe("that takes several accounts", () => {
+    const account = (id: string, name: string, state: GrantState = "authorized") => ({
+      ...added(state),
+      id,
+      severalAccounts: true,
+      display: { user: grantDisplay({ displayName: name }) },
+    });
+    const row = (name: string) => within(screen.getByRole("group", { name }));
+    const start = "/api/connections/mcp.example.com_3f9a2c/start";
+
+    it("asks for the new account's name after the sign-in, and says when it is taken", async () => {
+      const connections = [account("conn-docs", "Company docs")];
+      const requests: string[] = [];
+      const form = {
+        status: "awaiting-input",
+        step: 1,
+        form: { fields: [{ name: "account", label: "Account name" }] },
+      };
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const url = String(input);
+        if (init?.method === "POST") requests.push(url);
+        const { answers } = JSON.parse(String(init?.body ?? "{}")) as {
+          answers?: { account: string };
+        };
+        const state = !answers
+          ? form
+          : answers.account === "Company docs"
+            ? { ...form, step: 2, error: "This name is taken." }
+            : { status: "done", grant: { connectionId: "conn-home" } };
+        return new Response(JSON.stringify({ cid: "c", accepted: true, state }));
+      });
+      const onRefresh = rs.fn(async () => {
+        const all = [...connections, account("conn-home", "Home")];
+        return { kinds: kindsOf(all), connections: all };
+      });
+      const shown = render(section(connections, { onRefresh }));
+      fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add account" }));
+
+      fireEvent.change(await screen.findByLabelText("Account name"), {
+        target: { value: "Company docs" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+      expect(await screen.findByText("This name is taken.")).toBeTruthy();
+      fireEvent.change(screen.getByLabelText("Account name"), { target: { value: "Home" } });
+      fireEvent.click(screen.getByRole("button", { name: "Connect" }));
+      await waitFor(() => expect(onRefresh).toHaveBeenCalled());
+      expect(requests[0]).toBe(start);
+
+      shown.rerender(section([...connections, account("conn-home", "Home")]));
+      expect(row("Home").getByRole("button", { name: "Disconnect Home" })).toBeTruthy();
+      expect(row("Company docs").getByRole("button", { name: /^Disconnect/ })).toBeTruthy();
+    });
+
+    it("reconnects, moves and disconnects each account on its own", async () => {
+      const requests: string[] = [];
+      rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        if (init?.method === "POST") requests.push(String(input));
+        return new Response(JSON.stringify({ cid: "c", state: { status: "done", grant: {} } }));
+      });
+      render(
+        section([account("conn-docs", "Company docs"), account("conn-home", "Home", "degraded")]),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Resolve Company docs" }));
+      const docs = row("Company docs");
+      expect(docs.queryByRole("button", { name: /^Reconnect/ })).toBeNull();
+      expect(docs.getByRole("button", { name: /^Change URL/ })).toBeTruthy();
+
+      const home = row("Home");
+      expect(home.getByText("Sign-in expired")).toBeTruthy();
+      expect(home.getByRole("button", { name: "Change URL of Home" })).toBeTruthy();
+      fireEvent.click(home.getByRole("button", { name: "Disconnect Home" }));
+      // The URL stays with the other account.
+      const confirm = within(screen.getByRole("dialog", { name: "Disconnect Home?" }));
+      expect(confirm.queryByText(/forgets its URL/)).toBeNull();
+      fireEvent.click(confirm.getByRole("button", { name: "Cancel" }));
+      fireEvent.click(home.getByRole("button", { name: "Reconnect Home" }));
+      await waitFor(() => expect(requests).toEqual(["/api/connections/conn-home/start"]));
+    });
   });
 
   it("says which service it waits for at a reconnect", () => {
