@@ -502,6 +502,14 @@ describe("send_message to an account with an opaque id", () => {
     { connected: ["wa-1", "wa-2"], from: "wa-1", mine: ["own", "wa-2", "wa-1"], to: "own" },
     // A bot writes to the guardian's account, connected or not.
     { connected: ["bot", "signed-in"], from: "bot", mine: ["signed-in"], to: "signed-in" },
+    { connected: ["bot", "own-1"], from: "bot", mine: ["own-1", "old"], to: "own-1" },
+    // Another one connected does not move the bot's messages.
+    {
+      connected: ["bot", "own-1", "own-2"],
+      from: "bot",
+      mine: ["own-2", "own-1", "old"],
+      to: "own-1",
+    },
   ])("sends to: guardian from $from of $connected to $to", async ({
     connected,
     from,
