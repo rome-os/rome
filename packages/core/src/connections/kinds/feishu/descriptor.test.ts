@@ -8,7 +8,6 @@
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { Effect } from "effect";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
-import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
 import { settled } from "../../actor/messaging-client.js";
 import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId } from "@rome-os/app-runtime";
@@ -27,6 +26,7 @@ import { ConnectionRegistry } from "../../registry.js";
 import type { Connection, ProfileRecord } from "../../types.js";
 import { createFeishuDescriptor, feishuRegistrationAddons } from "./descriptor.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
+import { calling, hearAll, sendTo } from "../../../test/fake-connections.js";
 
 // A fresh drizzle-backed ledger per test; opened DBs are closed after each test.
 const openDbs: Array<() => void> = [];
@@ -256,25 +256,23 @@ describe("feishu talk lifecycle", () => {
     expect(channel.connected).toBe(true);
 
     const received: string[] = [];
-    conn.hearMessages(async (msg) => {
+    hearAll(registry, async (msg) => {
       received.push(`${msg.sender.accountId}/${msg.where.chatId}:${msg.content.text}`);
       return;
     });
     await channel.emitMessage({ content: "hello there" });
     expect(received).toEqual(["ou_alice/oc_chat:hello there"]);
 
-    await expect(sendThrough(conn, "oc_chat" as ChatId, { text: "reply" })).resolves.toEqual({
+    await expect(sendTo(conn, "oc_chat" as ChatId, { text: "reply" })).resolves.toEqual({
       messageId: "om_sent",
       chatId: "oc_chat",
     });
 
-    const direct = await conn.withMessagingClient((talker) => talker.directChats?.find("ou_alice"));
+    const direct = await calling(conn, (talker) => talker.directChats!.find("ou_alice"));
     expect(direct).toBe("ou_alice");
-    await sendThrough(conn, direct!, { text: "paired" });
+    await sendTo(conn, direct!, { text: "paired" });
     expect(channel.sent.at(-1)).toMatchObject({ to: "ou_alice", input: { markdown: "paired" } });
-    const stop = await conn.withMessagingClient((talker) =>
-      talker.working?.show("oc_chat" as ChatId, "om_1"),
-    );
+    const stop = await calling(conn, (talker) => talker.working!.show("oc_chat" as ChatId, "om_1"));
     await settled(stop!);
     expect(channel.addedReactions).toEqual([
       { messageId: "om_1", emojiType: "Typing", reactionId: "reaction-1" },

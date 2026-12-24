@@ -10,7 +10,6 @@
 
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
-import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
 import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
 import { Bot, type Transformer } from "grammy";
@@ -22,6 +21,7 @@ import { ConnectionRegistry } from "../../registry.js";
 import type { Connection } from "../../types.js";
 import { makeTelegramDescriptor } from "./descriptor.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
+import { hearAll, sendTo } from "../../../test/fake-connections.js";
 
 // A fresh drizzle-backed connections repository per test;
 // opened DBs are closed after each test.
@@ -206,7 +206,7 @@ describe("telegram descriptor shape", () => {
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     const received: string[] = [];
     expect(conn.isUnlocked("chat")).toBe(true);
-    conn.hearMessages(async (msg) => {
+    hearAll(registry, async (msg) => {
       received.push(`${msg.where.chatId}:${msg.content.text}`);
       return;
     });
@@ -222,7 +222,7 @@ describe("telegram descriptor shape", () => {
     });
     expect(received).toEqual(["999:hi"]);
 
-    await sendThrough(conn, "999" as ChatId, { text: "yo" });
+    await sendTo(conn, "999" as ChatId, { text: "yo" });
     expect(factory.sent).toEqual([
       { method: "sendMessage", payload: { chat_id: "999", text: "yo", parse_mode: "HTML" } },
     ]);
@@ -412,7 +412,7 @@ describe("telegram send-401 drives renew-once-then-degrade", () => {
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     // The send() 401 surfaces to the caller as CredentialRejected AND triggers
     // the async grant flow: pasted().renew() → refused → degrade "bot".
-    await expect(sendThrough(conn, "999" as ChatId, { text: "hi" })).rejects.toBeInstanceOf(
+    await expect(sendTo(conn, "999" as ChatId, { text: "hi" })).rejects.toBeInstanceOf(
       CredentialRejected,
     );
     await flush();

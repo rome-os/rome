@@ -21,7 +21,8 @@
 // through anything.
 
 import type { Account, ChatId } from "@rome-os/app-runtime";
-import { AccountNotConnected, type ChannelSend } from "./connected-accounts/connected-account.js";
+import { AccountNotConnected } from "../connections/index.js";
+import type { ChannelSend } from "./connected-accounts/connected-account.js";
 import { chatKey, placeIn, type Place } from "./place.js";
 import type { RefusedState, Sender, SendResult } from "./send.js";
 import {

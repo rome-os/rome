@@ -6,6 +6,7 @@
 // nor the answer for the next one. Built here in test/ because it spans the
 // whole graph.
 
+import { promised } from "../connections/promised.js";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { Effect, Scope } from "effect";
 import type { Account, Channel, ChatId } from "@rome-os/app-runtime";
@@ -25,6 +26,7 @@ import { type MailboxRead, RecordingStopped } from "../connections/types.js";
 import { legacyMessage, makePasteTalk } from "../connections/test-fixtures.js";
 import { type UnknownSendersDeps, unknownSenders } from "../participation/unknown-senders.js";
 import { createTestDb, type TestDb } from "./db.js";
+import { portsOver } from "./fake-connections.js";
 
 const ROME: Account = { platform: "telegram", id: "rome-bot" };
 
@@ -84,11 +86,16 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
     const fx = makePasteTalk();
     registry.register(fx.descriptor);
     let recording: InboundRecording | undefined;
+    let beside: (message: connections.Message) => Promise<void> = async () => {};
+    const heldRegistry = Object.assign(Object.create(registry) as typeof registry, {
+      receiveAll: (receive: Parameters<typeof registry.receiveAll>[0]) =>
+        registry.receiveAll((connection, message) =>
+          receive(connection, message).pipe(Effect.andThen(promised(() => beside(message)))),
+        ),
+    });
     const ports = connectionPorts(
       {
-        registry,
-        channelOf: (connection) => connection.connectionKind,
-        accountOf: () => ROME,
+        ...portsOver(heldRegistry, undefined, () => ROME),
         accepted: (channel, ref) => recording?.accepted(channel, ref) ?? Promise.resolve(),
         entry: async () => ({ kind: "unknown" }),
       },
@@ -156,8 +163,9 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
       );
     const receive = () => registry.receive(connection.id, { headers: {}, body: null });
     /** Hears each message the talker delivers, beside Chats. */
-    const hear = (handler: (message: connections.Message) => Promise<void>) =>
-      registry.get(connection.id).hearMessages(handler);
+    const hear = (handler: (message: connections.Message) => Promise<void>) => {
+      beside = handler;
+    };
     /** Takes one mailbox request that holds `message`, and gives the answer. */
     const taking: connections.Message[] = [];
     reads(() => {

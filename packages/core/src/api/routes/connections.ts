@@ -514,11 +514,11 @@ async function finishConnectionViews(
   const connectionOf = (id: string | null) =>
     id ? registry.all().find((conn) => conn.id === id) : undefined;
   const accountSettings = (id: string | null): NeededSetting[] =>
-    connectionOf(id)?.withMessagingClient((client) => client.status?.neededSettings?.()) || [];
+    connectionOf(id)?.accountStatus().neededSettings?.() || [];
   const accountChecking = (id: string | null): boolean =>
-    connectionOf(id)?.withMessagingClient((client) => client.status?.checking?.()) === true;
+    connectionOf(id)?.accountStatus().checking?.() === true;
   const accountCommunities = (id: string | null): Community[] =>
-    connectionOf(id)?.withMessagingClient((client) => client.status?.communities?.()) || [];
+    connectionOf(id)?.accountStatus().communities?.() || [];
   // GitHub and Notion are asked at once: neither waits on the other.
   const [installed, notionPages] = await Promise.all([
     withGithubAppInstall(views, reads.githubAppInstall),

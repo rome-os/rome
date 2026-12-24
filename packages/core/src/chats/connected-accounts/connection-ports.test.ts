@@ -6,12 +6,13 @@ import {
   recordedChannelOf,
   type ConnectionPortsDeps,
 } from "./connection-ports.js";
-import { AccountNotConnected } from "./connected-account.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import type * as connections from "../../connections/message.js";
 import { legacyMessage, makePasteTalk } from "../../connections/test-fixtures.js";
 import { createTestDb, kindChannelOf } from "../../test/db.js";
+import { portsOver, fakeRegistry } from "../../test/fake-connections.js";
+import { AccountNotConnected } from "../../connections/index.js";
 
 const HOUR = 3_600_000;
 
@@ -33,7 +34,7 @@ describe("connection-backed send, across epochs", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(createTestDb().db),
     });
-    const fx = makePasteTalk();
+    const fx = makePasteTalk({ features: ["directChats"] });
     registry.register(fx.descriptor);
     const connection = await registry.connect("fake-telegram");
     const offerDirect = (answer: string) => {
@@ -43,8 +44,7 @@ describe("connection-backed send, across epochs", () => {
     };
     await registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
     offerDirect("first");
-    const direct = connectionPorts({ registry, channelOf: kindChannelOf }, "fake-telegram")?.send
-      ?.direct;
+    const direct = connectionPorts(portsOver(registry), "fake-telegram")?.send?.direct;
     if (!direct) throw new Error("the talker offers direct messaging");
     await expect(direct.chatFor("7")).resolves.toBe("first");
     await expect(direct.conversationFor("7")).resolves.toBe("first");
@@ -58,12 +58,11 @@ describe("connection-backed send, across epochs", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(createTestDb().db),
     });
-    const fx = makePasteTalk();
+    const fx = makePasteTalk({ features: ["directChats"] });
     registry.register(fx.descriptor);
     const connection = await registry.connect("fake-telegram");
 
-    const direct = connectionPorts({ registry, channelOf: kindChannelOf }, "fake-telegram")?.send
-      ?.direct;
+    const direct = connectionPorts(portsOver(registry), "fake-telegram")?.send?.direct;
     expect(direct).not.toBeNull();
     await expect(direct!.chatFor("7")).rejects.toBeInstanceOf(AccountNotConnected);
 
@@ -89,11 +88,11 @@ describe("connection ports for a service's later channels", () => {
     ]);
     // Only the second has reported the account it reaches.
     const account = { platform: "telegram", id: "8123" };
-    const deps: ConnectionPortsDeps = {
+    const deps = portsOver(
       registry,
-      channelOf: (connection) => names.get(connection.id) ?? connection.connectionKind,
-      accountOf: (connectionId) => (connectionId === second.id ? account : null),
-    };
+      (connection) => names.get(connection.id) ?? connection.connectionKind,
+      (connectionId) => (connectionId === second.id ? account : null),
+    );
     const ports = {
       first: connectionPorts(deps, "fake-telegram"),
       second: connectionPorts(deps, "fake-telegram", "fake-telegram-2"),
@@ -139,9 +138,7 @@ describe("what a sender called themselves", () => {
     const heard: ChannelMessage[] = [];
     const ports = connectionPorts(
       {
-        registry,
-        channelOf: (each) => each.connectionKind,
-        accountOf: () => account,
+        ...portsOver(registry, undefined, () => account),
         heard: (message) => heard.push(message),
       },
       "fake-telegram",
@@ -173,109 +170,6 @@ describe("what a sender called themselves", () => {
   });
 });
 
-describe("a Connection Rome does not listen to", () => {
-  function setup(listenedAtFirst: boolean) {
-    const { db } = createTestDb();
-    const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-    const fx = makePasteTalk();
-    registry.register(fx.descriptor);
-    let listened = listenedAtFirst;
-    const listeners: Array<(connectionId: string) => void> = [];
-    // The service's one Connection, once connected.
-    const held = () => registry.find("fake-telegram")[0]?.id;
-    const admitted: string[] = [];
-    const deps: ConnectionPortsDeps = {
-      registry,
-      channelOf: kindChannelOf,
-      admit: async (_connectionId, _service, message) => {
-        admitted.push(message.messageId);
-        return true;
-      },
-      listening: {
-        listens: (connectionId) => connectionId === held() && listened,
-        onChange: (listener) => listeners.push(listener),
-      },
-    };
-    const ports = connectionPorts(deps, "fake-telegram")!;
-    const heard: string[] = [];
-    ports.inbound!.subscribe(async (event) => {
-      heard.push(event.message.messageId);
-    });
-    const listen = (to: boolean, connectionId = held() ?? "") => {
-      listened = to;
-      for (const listener of listeners) listener(connectionId);
-    };
-    const deliver = async (id: string) => {
-      fx.talkerFactory.instances.at(-1)!.state.deliver!(said(id, "dm-1", 0));
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    };
-    return { registry, fx, ports, heard, admitted, listen, deliver };
-  }
-
-  it("hears nothing, not even admission, until it is listened to", async () => {
-    const { registry, fx, heard, admitted, listen, deliver } = setup(false);
-    const connection = await registry.connect("fake-telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
-
-    await deliver("before");
-    expect(heard).toEqual([]);
-    expect(admitted).toEqual([]);
-
-    listen(true);
-    await deliver("after");
-    expect(heard).toEqual(["after"]);
-    expect(admitted).toEqual(["after"]);
-  });
-
-  it("stops hearing when it stops being listened to, and starts again", async () => {
-    const { registry, fx, heard, listen, deliver } = setup(true);
-    const connection = await registry.connect("fake-telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
-
-    await deliver("m1");
-    listen(false);
-    await deliver("m2");
-    listen(true);
-    // A second change to the same answer adds no second subscription.
-    listen(true);
-    await deliver("m3");
-
-    expect(heard).toEqual(["m1", "m3"]);
-  });
-
-  it("ignores a change to another Connection", async () => {
-    const { registry, fx, heard, listen, deliver } = setup(false);
-    const connection = await registry.connect("fake-telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
-
-    listen(true, "another-connection");
-    await deliver("m1");
-
-    expect(heard).toEqual([]);
-  });
-
-  it("sends whether or not it is listened to", async () => {
-    const { registry, fx, ports } = setup(false);
-    const connection = await registry.connect("fake-telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
-
-    await ports.send!.send("dm-1" as ChatId, { text: "hi" });
-
-    expect(fx.talkerFactory.instances.at(-1)!.state.sends).toHaveLength(1);
-  });
-
-  it("starts listening on a Connection that unlocks after it was listened to", async () => {
-    const { registry, fx, heard, listen, deliver } = setup(false);
-    const connection = await registry.connect("fake-telegram");
-    listen(true);
-    await registry.giveGrant(connection.connectionKind, connection.id, "bot", fx.validCredential());
-
-    await deliver("m1");
-
-    expect(heard).toEqual(["m1"]);
-  });
-});
-
 describe("a Connection with no channel record", () => {
   it("backs no channel, not even its service's first", async () => {
     const { db } = createTestDb();
@@ -284,10 +178,10 @@ describe("a Connection with no channel record", () => {
     registry.register(fx.descriptor);
     // The service's only Connection, so nothing else could back the channel.
     const unrecorded = await registry.connect("fake-telegram");
-    const deps: ConnectionPortsDeps = {
+    const deps = portsOver(
       registry,
-      channelOf: recordedChannelOf({ idOf: () => null }, () => true),
-    };
+      recordedChannelOf({ idOf: () => null }, () => true),
+    );
     const ports = connectionPorts(deps, "fake-telegram")!;
     const heard: string[] = [];
     ports.inbound!.subscribe(async (event) => {
@@ -327,22 +221,10 @@ describe("send port", () => {
         return { chatId: "chat-1" };
       },
     };
-    const connection = {
-      id: "conn-1",
-      service: "telegram",
-      withMessagingClient: (call: (talker: object) => unknown) =>
-        live.talker ? call(talker) : undefined,
-      hearMessages: () => () => {},
-    };
-    const deps = {
-      registry: {
-        getDescriptor: () => ({ capabilities: { messaging: { features: [] } } }),
-        find: () => [connection],
-        onUnlocked: () => {},
-        registeredKinds: () => ["telegram"],
-      },
-      channelOf: (each: { service: string }) => each.service,
-    } as unknown as ConnectionPortsDeps;
+    const registry = fakeRegistry([
+      { id: "conn-1", connectionKind: "telegram", client: talker, works: () => live.talker },
+    ]);
+    const deps = portsOver(registry);
     return { send: connectionPorts(deps, "telegram")!.send!, sent, release, live };
   }
 
@@ -367,37 +249,27 @@ describe("send port", () => {
 });
 
 describe("private messages port", () => {
-  /** A channel whose Connection's talker may be live and may offer private
-   *  messages, noting each one it is asked to send. */
-  function portsFor(options: { connected?: boolean } = {}) {
+  /** A channel of an app that sends private messages, or does not, noting each
+   *  one its client is asked to send. */
+  function portsFor({ connected = true, privately = true } = {}) {
     const sent: unknown[][] = [];
     const live = { talker: true };
-    const talker: { privateReplies?: object } = {};
-    const offerPrivately = () => {
-      talker.privateReplies = {
-        async send(...args: unknown[]) {
-          sent.push(args);
-        },
-      };
-    };
-    const connection = {
-      id: "conn-1",
-      service: "slack-app",
-      withMessagingClient: (call: (talker: object) => unknown) =>
-        live.talker ? call(talker) : undefined,
-      hearMessages: () => () => {},
-    };
-    const deps = {
-      registry: {
-        getDescriptor: () => ({ capabilities: { messaging: { features: [] } } }),
-        find: () => (options.connected === false ? [] : [connection]),
-        onUnlocked: () => {},
-        registeredKinds: () => ["slack-app"],
+    const privateReplies = {
+      async send(...args: unknown[]) {
+        sent.push(args);
       },
-      channelOf: (each: { service: string }) => each.service,
-    } as unknown as ConnectionPortsDeps;
+    };
+    const registry = fakeRegistry([
+      {
+        id: "conn-1",
+        connectionKind: "slack-app",
+        client: privately ? { privateReplies } : {},
+        works: () => live.talker,
+      },
+    ]);
+    const deps = portsOver(connected ? registry : { ...registry, all: () => [], find: () => [] });
     const send = () => connectionPorts(deps, "slack-app")!.send!;
-    return { send, sent, live, offerPrivately };
+    return { send, sent, live };
   }
 
   const chat = "C1" as ChatId;
@@ -411,13 +283,13 @@ describe("private messages port", () => {
     );
   });
 
-  it("is null while the live talker sends no private messages", () => {
-    const { send } = portsFor();
+  it("is null for an app that sends no private messages", () => {
+    const { send } = portsFor({ privately: false });
     expect(send().privately).toBeNull();
   });
 
   it("stands while talk is locked, and sends on whichever talker is live when called", async () => {
-    const { send, sent, live, offerPrivately } = portsFor();
+    const { send, sent, live } = portsFor();
     live.talker = false;
     const privately = send().privately;
     expect(privately).not.toBeNull();
@@ -426,14 +298,12 @@ describe("private messages port", () => {
     );
 
     live.talker = true;
-    offerPrivately();
     await privately!.sendOnlyTo(chat, "U1", "Sign in here", { replyToMessageId: "1.0" });
     expect(sent).toEqual([[chat, "U1", { text: "Sign in here", replyToMessageId: "1.0" }]]);
   });
 
   it("refuses blank text as an empty message, and sends nothing", async () => {
-    const { send, sent, offerPrivately } = portsFor();
-    offerPrivately();
+    const { send, sent } = portsFor();
     await expect(send().privately!.sendOnlyTo(chat, "U1", "  \n ")).rejects.toMatchObject({
       reason: "empty",
     });
@@ -444,43 +314,30 @@ describe("private messages port", () => {
 describe("messages port", () => {
   /** A Connection whose talker reads its chat history live, and records each
    *  read it is asked for. */
-  function portsFor(reads: boolean | undefined) {
+  function portsFor(reads: boolean) {
     const asked: unknown[] = [];
     const live = { talker: true };
+    const history = {
+      async read(chatId: string, read: unknown) {
+        asked.push({ chatId, ...(read as object) });
+        return [{ ...said("m1", chatId, 1), channel: "discord" }];
+      },
+    };
     const talker = {
       send: async () => ({ chatId: "chat-1" }),
-      history: {
-        async read(chatId: string, read: unknown) {
-          asked.push({ chatId, ...(read as object) });
-          return [{ ...said("m1", chatId, 1), channel: "discord" }];
-        },
-      },
+      ...(reads ? { history } : {}),
     };
-    const connection = {
-      id: "conn-1",
-      service: "discord",
-      withMessagingClient: (call: (talker: object) => unknown) =>
-        live.talker ? call(talker) : undefined,
-      hearMessages: () => () => {},
-    };
-    const deps = {
-      registry: {
-        getDescriptor: () => ({
-          capabilities: { messaging: { features: reads ? ["history"] : [] } },
-        }),
-        find: () => [connection],
-        onUnlocked: () => {},
-        registeredKinds: () => ["discord"],
-      },
-      channelOf: () => "discord_2",
-    } as unknown as ConnectionPortsDeps;
+    const registry = fakeRegistry([
+      { id: "conn-1", connectionKind: "discord", client: talker, works: () => live.talker },
+    ]);
+    const deps = portsOver(registry, () => "discord_2");
     return { messages: connectionPorts(deps, "discord", "discord_2")!.messages, asked, live };
   }
 
   const chatId = "chat-1" as ChatId;
 
   it("is present only where the Talk reads history", () => {
-    expect(portsFor(undefined).messages).toBeNull();
+    expect(portsFor(false).messages).toBeNull();
     expect(portsFor(true).messages).toMatchObject({ live: true, byAccount: null });
   });
 

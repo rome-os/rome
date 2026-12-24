@@ -40,6 +40,7 @@ import {
   type EmailInboxMaterial,
 } from "./descriptor.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
+import { hearAll } from "../../../test/fake-connections.js";
 
 const INBOUND_SECRET = "test-inbound-secret";
 const GUARDIAN = "guardian@example.com";
@@ -435,7 +436,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     const received: ChannelMessage[] = [];
-    conn.hearMessages(async (msg) => {
+    hearAll(registry, async (msg) => {
       received.push(channelMessageOf(msg, "email"));
       return;
     });

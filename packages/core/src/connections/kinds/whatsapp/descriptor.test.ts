@@ -5,7 +5,6 @@ import { accessOf } from "../../access.js";
 import { promised } from "../../promised.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
-import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
 import { fakeKit, driven } from "../../test-fixtures.js";
 import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
 import type { AuthenticationState } from "@whiskeysockets/baileys";
@@ -22,6 +21,7 @@ import { WhatsAppUnavailable } from "./errors.js";
 import type { OpenWhatsAppSocket } from "./socket.js";
 import { fakeWhatsApp, noSync } from "./test-fakes.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
+import { sendTo } from "../../../test/fake-connections.js";
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -317,7 +317,7 @@ describe("whatsapp descriptor over a real registry", () => {
     await rs.waitFor(() => expect(sockets).toHaveLength(1));
     // A send addresses the conversation (the chat JID), and
     // its receipt is the Talk's as it is.
-    const receipt = await sendThrough(conn, "120@g.us" as ChatId, { text: "hi" });
+    const receipt = await sendTo(conn, "120@g.us" as ChatId, { text: "hi" });
     expect(sockets[0]!.sent).toEqual([{ jid: "120@g.us", content: { text: "hi" } }]);
     expect(receipt).toStrictEqual({ chatId: "120@g.us", messageId: "sent-1" });
   });

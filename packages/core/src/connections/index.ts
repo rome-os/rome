@@ -9,6 +9,12 @@ export * from "./events.js";
 export * from "./repository.js";
 export { DrizzleConnectionsRepository } from "./repository-db.js";
 export { settled } from "./actor/messaging-client.js";
+export {
+  connectionMessaging,
+  type ConnectionMessaging,
+  sendOn,
+  workingFeature,
+} from "./held-messaging.js";
 export { ConnectionRegistry, type ConnectionRegistryDeps } from "./registry.js";
 export type { ConnectParticipant } from "./setup/types.js";
 export type { Command, CommandOptionSpec, CommandSpec, Commands } from "./command.js";

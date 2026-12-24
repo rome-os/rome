@@ -36,6 +36,7 @@ import { kindReceiver, type MailboxAnswer } from "../connections/mailbox.js";
 import { chatMessages } from "../db/schema.js";
 import type { MailboxFrame } from "../connections/kinds/slack-app/slack-app.js";
 import { Effect } from "effect";
+import { portsOver } from "./fake-connections.js";
 
 const TEAM = "T_A";
 const BOT = "U_BOT";
@@ -127,8 +128,7 @@ describe("a Slack app backlog, end to end", () => {
     let recording: InboundRecording | undefined;
     const ports = connectionPorts(
       {
-        registry,
-        channelOf: (connection) => connection.connectionKind,
+        ...portsOver(registry),
         entry: async () => ({
           kind: "entered",
           person: { kind: "guardian", userId: "owner", via: "account" },

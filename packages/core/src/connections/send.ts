@@ -10,12 +10,12 @@
 import type { Account } from "@rome-os/app-runtime";
 import { platformOf } from "@rome/api-types/platform";
 import {
-  AccountNotConnected,
   channelsOn,
   type Channel,
   type Channels,
   type PlatformOfChannel,
 } from "../chats/connected-accounts/connected-account.js";
+import { AccountNotConnected } from "./errors.js";
 import { startChannelChat } from "./channel-chat.js";
 import { platformIdOfMessage, type ChatAdapters } from "./chat-adapter.js";
 import { kindAt } from "./recorded-sends.js";

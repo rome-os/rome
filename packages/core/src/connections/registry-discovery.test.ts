@@ -20,6 +20,7 @@ import {
 } from "./test-fixtures.js";
 import type { ConnectionsRepository } from "./repository.js";
 import type { Connection } from "./types.js";
+import { hearAll } from "../test/fake-connections.js";
 
 // Ledger factory — a fresh drizzle-backed ledger per test
 
@@ -90,7 +91,7 @@ describe("scenario 1: chat unlocked by its grant", () => {
     const conn = await reg.connect("fake-telegram");
     await reg.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
     const received: unknown[] = [];
-    conn.hearMessages(async (msg) => {
+    hearAll(reg, async (msg) => {
       received.push(msg);
     });
 

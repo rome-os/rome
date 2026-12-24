@@ -77,15 +77,6 @@ export interface AccountChats {
   }): Promise<ChatDescriptor[]>;
 }
 
-/** A send, or a direct-message lookup, through one of Rome's accounts that
- *  no connection reaches now. */
-export class AccountNotConnected extends Error {
-  constructor(readonly channel: string) {
-    super(`No connection backs channel "${channel}"`);
-    this.name = "AccountNotConnected";
-  }
-}
-
 /**
  * A channel Rome uses: one of Rome's presences on a platform, such as the
  * `telegram` bot or the `telegram_user` signed-in account. A second presence is

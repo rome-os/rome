@@ -44,6 +44,7 @@ import {
   Disconnected,
   DuplicateKindConnectionsError,
   GrantNotWanted,
+  AccountNotConnected,
 } from "./errors.js";
 import { DeliveryRefused, RecordingStopped } from "./types.js";
 import type {
@@ -66,7 +67,7 @@ import type {
   ProfileRecord,
   RuntimeKit,
 } from "./types.js";
-import type { AnyMessagingClient, ReceiveFault } from "./messaging/adapter.js";
+import type { AccountStatus, AnyMessagingClient, ReceiveFault } from "./messaging/adapter.js";
 
 type CapabilityKind = "messaging" | "actor";
 
@@ -184,9 +185,6 @@ interface CapabilitySlot {
   readonly kind: CapabilityKind;
   readonly needs: readonly GrantName[];
   epoch: Epoch | null;
-  /** Talk handler registrations for the CURRENT epoch — dropped on
-   *  relock so no duplicate listeners survive across epochs. */
-  messageHandlers: Array<(msg: Message) => Promise<void>>;
 }
 
 /** A registered descriptor plus its precomputed capability metadata. */
@@ -239,6 +237,9 @@ export class ConnectionRegistry {
     act: [],
   };
   private readonly clientHandlers: Array<(id: ConnectionId) => void> = [];
+  private receiver:
+    | ((connection: Connection, message: Message) => Effect.Effect<void, Error>)
+    | undefined;
   /** @internal */
   endEvents?: EndEvents;
   /** One mailbox per connection group: a kind and the kinds it excludes.
@@ -791,20 +792,28 @@ export class ConnectionRegistry {
    *  connection, then for every future unlock epoch (connect, load,
    *  grant, fix after degrade).
    *
-   *  Delivery guarantee: only handlers a caller registers SYNCHRONOUSLY inside
-   *  the onUnlocked callback (via `conn.hearMessages`)
-   *  are guaranteed to see the epoch's FIRST deliveries. For a fresh unlock epoch
-   *  the registry fires onUnlocked before the capability's stream starts, so a
-   *  synchronous registration is wired before the client receives; a handler attached
-   *  later (after an await, or on an already-unlocked connection whose stream is
-   *  already running) may miss deliveries the stream emitted synchronously from
-   *  start(). Send-before-start is permitted: the instance exists when the
-   *  callback runs, so a send through `conn.withMessagingClient` inside it works. */
+   *  For a fresh unlock epoch the registry fires onUnlocked before the
+   *  capability's stream starts, so what a caller sets up synchronously inside
+   *  the callback is there for the epoch's first message. The instance exists by
+   *  then, so a send inside the callback works. */
   onUnlocked(cap: Capability, handler: (conn: Connection) => void): void {
     this.unlockHandlers[cap].push(handler);
     for (const conn of this.connections.values()) {
       if (conn.isUnlocked(cap)) this.fireOne(cap, handler, conn);
     }
+  }
+
+  /** Gives every message of every connection to `receive`, a chat's in order. A
+   *  second call replaces the first. */
+  receiveAll(
+    receive: (connection: Connection, message: Message) => Effect.Effect<void, Error>,
+  ): void {
+    this.receiver = receive;
+  }
+
+  /** Settles once whoever receives accepted `message`. */
+  async received(connection: Connection, message: Message): Promise<void> {
+    if (this.receiver) await settled(this.receiver(connection, message));
   }
 
   /** Hears of a connection each time what it acts through is replaced or ends. */
@@ -955,7 +964,6 @@ class ConnectionImpl implements Connection {
         kind,
         needs: [descriptor.grant],
         epoch: null,
-        messageHandlers: [],
       });
     }
     this.auth = new AuthStateImpl(this);
@@ -1362,31 +1370,24 @@ class ConnectionImpl implements Connection {
     return { state: "unlocked" };
   }
 
-  withMessagingClient<T>(call: (client: LiveMessagingClient) => T): Settled<T> | undefined {
-    const slot = this.slots.get("chat");
-    const epoch = slot?.epoch;
-    if (!slot || !epoch) return undefined;
-    let answer: Settled<T>;
-    try {
-      answer = settled(call(epoch.instance as AnyMessagingClient));
-    } catch (err) {
-      this.handleThrownFault(slot, err, epoch);
-      throw err;
-    }
-    if (answer instanceof Promise) {
-      answer.catch((err: unknown) => this.handleThrownFault(slot, err, epoch));
-    }
-    return answer;
+  accountStatus(): AccountStatus {
+    const instance = this.slots.get("chat")?.epoch?.instance as AnyMessagingClient | undefined;
+    return instance?.status ?? {};
   }
 
-  hearMessages(handler: (message: Message) => Promise<void>): (() => void) | null {
-    const slot = this.slots.get("chat");
-    if (!slot || !slot.epoch) return null;
-    slot.messageHandlers.push(handler);
-    return () => {
-      const index = slot.messageHandlers.indexOf(handler);
-      if (index >= 0) slot.messageHandlers.splice(index, 1);
-    };
+  useMessagingClient<A>(
+    call: (client: LiveMessagingClient) => Effect.Effect<A, Error>,
+  ): Effect.Effect<A, Error> {
+    return Effect.suspend((): Effect.Effect<A, Error> => {
+      const slot = this.slots.get("chat");
+      const epoch = slot?.epoch;
+      if (!slot || !epoch) return Effect.fail(new AccountNotConnected(this.connectionKind));
+      return Effect.suspend(() => call(epoch.instance as AnyMessagingClient)).pipe(
+        Effect.tapCause((cause) =>
+          Effect.sync(() => this.handleThrownFault(slot, Cause.squash(cause), epoch)),
+        ),
+      );
+    });
   }
 
   get act(): Act | null {
@@ -1427,13 +1428,10 @@ class ConnectionImpl implements Connection {
    *  wire its events (messaging client), fire onUnlocked (when `fire`), THEN
    *  start it. The prior epoch (if any) must already be torn down.
    *
-   *  Ordering matters: onUnlocked fires BEFORE startInstance so that handlers a
-   *  caller registers SYNCHRONOUSLY inside its onUnlocked callback are wired
-   *  into the slot before the stream starts. A client that
-   *  delivers as soon as it runs (e.g. flushing buffered inbound) would otherwise send
-   *  into empty handler arrays and drop its first delivery. The instance already
-   *  exists when onUnlocked fires, so an onUnlocked handler may send through
-   *  `withMessagingClient` before it runs — send-before-start is permitted. */
+   *  Ordering matters: onUnlocked fires BEFORE startInstance, so what a caller
+   *  sets up synchronously in its callback, such as the channel this connection
+   *  is, is there for a client that delivers as soon as it runs. The instance
+   *  exists by then, so a send inside the callback works. */
   private buildEpoch(slot: CapabilitySlot, fire: boolean): void {
     const cred = this.cred;
     const ticket = this.machine.credential;
@@ -1457,11 +1455,7 @@ class ConnectionImpl implements Connection {
       disconnectStreak: 0,
     };
     slot.epoch = epoch;
-    slot.messageHandlers = [];
-    // Fire onUnlocked BEFORE starting the instance so handlers registered
-    // synchronously in the callback are wired when the stream starts (see the
-    // method doc). A handler may also send through withMessagingClient here — the
-    // instance exists, so send-before-start works.
+    // Before the instance starts (see the method doc).
     if (fire) this.registry.fireUnlock(slot.cap, this);
     this.startInstance(slot, epoch);
     if (slot.kind === "actor") this.registry.clientChanged(this.id);
@@ -1478,31 +1472,23 @@ class ConnectionImpl implements Connection {
       : descriptor.capabilities.actor!.build(credential, kit);
   }
 
-  /** Hands `msg` to every handler of the chat slot. Settles once every
-   *  handler has accepted it, which ends any backoff run; rejects when one did
-   *  not (MessagingClient.receive). */
-  private accept(slot: CapabilitySlot, epoch: Epoch, msg: Message): Promise<void> {
-    return Promise.all(
-      slot.messageHandlers.map((handler) =>
-        handler(msg).catch((err: unknown) => {
-          // A refusal is logged where it happens, and is no handler bug.
-          if (err instanceof DeliveryRefused) {
-            this.log.debug("Talk delivery refused for now", {
-              connectionId: this.id,
-              error: errMsg(err),
-            });
-          } else {
-            this.log.error("Talk onMessage handler threw", {
-              connectionId: this.id,
-              error: errMsg(err),
-            });
-          }
-          throw err;
-        }),
-      ),
-    ).then(() => {
-      epoch.disconnectStreak = 0;
-    });
+  /** Hands `msg` to whoever receives for every connection. Settles once it is
+   *  accepted, which ends any backoff run; rejects when it was not. A message of
+   *  an epoch that ended is dropped. */
+  private async accept(slot: CapabilitySlot, epoch: Epoch, msg: Message): Promise<void> {
+    if (slot.epoch !== epoch) return;
+    try {
+      await this.registry.received(this, msg);
+    } catch (err) {
+      // A refusal is logged where it happens, and is no bug of the receiver.
+      if (err instanceof DeliveryRefused) {
+        this.log.debug("message refused for now", { connectionId: this.id, error: errMsg(err) });
+      } else {
+        this.log.error("receiving a message threw", { connectionId: this.id, error: errMsg(err) });
+      }
+      throw err;
+    }
+    epoch.disconnectStreak = 0;
   }
 
   /**
@@ -1585,7 +1571,6 @@ class ConnectionImpl implements Connection {
     epoch.backoffGen++; // cancel any in-flight backoff loop
     this.stopInstance(slot, epoch);
     slot.epoch = null;
-    slot.messageHandlers = [];
     if (slot.kind === "actor") this.registry.clientChanged(this.id);
   }
 
@@ -1638,7 +1623,6 @@ class ConnectionImpl implements Connection {
       epoch.backoffGen++; // cancel any in-flight backoff loop
       await this.stopInstanceAwaiting(slot, epoch);
       slot.epoch = null;
-      slot.messageHandlers = [];
     }
   }
 
@@ -1701,7 +1685,7 @@ class ConnectionImpl implements Connection {
     this.reportRejected(source.token);
   }
 
-  /** Faults thrown from act.invoke or inside withMessagingClient. The caller still gets
+  /** Faults thrown from act.invoke or a messaging call. The caller still gets
    *  the original error; the grant hears the rejection in a turn. Any other
    *  thrown error is a plain application error. */
   private handleThrownFault(_slot: CapabilitySlot, err: unknown, source: Epoch): void {

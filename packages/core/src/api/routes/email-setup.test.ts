@@ -38,6 +38,7 @@ import {
   makeEmailDescriptor,
   makeEmailSetup,
 } from "../../connections/kinds/email/descriptor.js";
+import { hearAll } from "../../test/fake-connections.js";
 
 const EMAIL_ADDRESS = "slug@mail.romeos.cc";
 const EMAIL_SECRET = "setup-inbound-secret";
@@ -328,7 +329,7 @@ describe("Email cutover — generic setup routes + registry-native teardown", ()
 
     // Hello mail: a signed inbound deposit dispatches through the live Talk.
     const received: unknown[] = [];
-    conn.hearMessages(async (m) => {
+    hearAll(registry, async (m) => {
       received.push(m);
       return;
     });

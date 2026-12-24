@@ -12,6 +12,7 @@ import { AdmissionTimedOut, OrderedAdmission } from "./admission.js";
 import { connectionPorts } from "./connection-ports.js";
 import type { Entry } from "../../participation/entry.js";
 import { type AnyMessagingClient } from "../../connections/messaging/adapter.js";
+import { portsOver } from "../../test/fake-connections.js";
 
 describe("a channel's Connection across epochs", () => {
   let testDb: TestDb | undefined;
@@ -66,7 +67,7 @@ describe("a channel's Connection across epochs", () => {
         message.senderId === "guardian",
     );
     const ports = connectionPorts(
-      { registry, channelOf: kindChannelOf, ...(gated ? { admit } : {}) },
+      { ...portsOver(registry), ...(gated ? { admit } : {}) },
       "discord",
     )!;
     const sibling: string[] = [];
@@ -164,7 +165,7 @@ describe("a channel's Connection across epochs", () => {
       },
     });
     const admit = rs.fn(async () => false);
-    connectionPorts({ registry, admit, channelOf: kindChannelOf }, "telegram");
+    connectionPorts({ ...portsOver(registry), admit }, "telegram");
     const connection = await registry.connect("telegram");
     await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
       material: { token: "t" },

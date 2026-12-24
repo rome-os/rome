@@ -24,6 +24,7 @@ import {
   type AnyMessagingClient,
   type MessagingFeatures,
 } from "../connections/messaging/adapter.js";
+import { portsOver } from "../test/fake-connections.js";
 
 /** The rules each kind declares, as its descriptor does. */
 const CHAT_RULES = {
@@ -88,10 +89,10 @@ async function connectLive(registry: ConnectionRegistry, kind: string) {
  *  once per service as `channelList` builds them. */
 function channelsOver(registry: ConnectionRegistry): () => Channels {
   const built = new Map<string, ReturnType<typeof connectionPorts>>();
+  const deps = portsOver(registry);
   return () =>
     registry.registeredKinds().flatMap((name) => {
-      if (!built.has(name))
-        built.set(name, connectionPorts({ registry, channelOf: kindChannelOf }, name));
+      if (!built.has(name)) built.set(name, connectionPorts(deps, name));
       const ports = built.get(name);
       return ports ? [{ name, accounts: null, ...ports }] : [];
     });
