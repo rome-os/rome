@@ -1247,6 +1247,10 @@ export class CodexAppServerProvider implements ModelProvider {
     const binding: CodexThreadBinding = {
       onNotification,
       onDynamicToolCall,
+      // The session records the copy's id as its thread after its next turn.
+      onThreadReplaced: (replacement) => {
+        threadId = replacement;
+      },
       onExit: (error) => {
         if (closed) return;
         const turn = activeTurn;
@@ -1326,7 +1330,7 @@ export class CodexAppServerProvider implements ModelProvider {
         runtime.sink.push({ type: "error", error: contaminatedReason });
         return;
       }
-      const tid = threadId;
+      let tid = threadId;
       if (!tid) throw new Error("Codex session has no model thread id");
       // Inline any attached input images as data-URL items. Fails the turn
       // (never drops an image) so an edit/combine request can't silently run
@@ -1415,6 +1419,8 @@ export class CodexAppServerProvider implements ModelProvider {
           { expectedLogin },
         )) as { turn?: { id?: string } } | undefined;
         nameProviderTurn(turn, started?.turn?.id);
+        // Resuming before turn/start can move the thread to a copy.
+        tid = threadId ?? tid;
         threadWritten = true;
         // turn/start can acknowledge before the native input becomes steerable.
         // Identified chat inputs wait for their user-message confirmation.

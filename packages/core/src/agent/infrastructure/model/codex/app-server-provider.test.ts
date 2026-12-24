@@ -1859,6 +1859,62 @@ describe("CodexAppServerProvider", () => {
     await session.close();
   });
 
+  it("runs a chat that ran on Rome credits on a copy of its thread after a ChatGPT sign-in", async () => {
+    rs.stubEnv("PANTHEON_BASE_ORIGIN", "https://rome.example");
+    const appServerManager = onRomeCredits();
+    let turns = 0;
+    requestMock.mockImplementation(async (method: string, params: unknown) => {
+      if (method === "thread/start") return { thread: { id: "thr-credits" } };
+      if (method === "thread/resume") {
+        return { thread: { id: "thr-credits" }, modelProvider: "rome_credits" };
+      }
+      if (method === "thread/fork") {
+        return { thread: { id: "thr-own", historyMode: "paginated" }, modelProvider: "openai" };
+      }
+      if (method === "turn/start") {
+        const { threadId } = params as { threadId: string };
+        const turn = { id: `turn-${++turns}` };
+        captured.onNotification?.("turn/started", { threadId, turn });
+        captured.onNotification?.("turn/completed", {
+          threadId,
+          turn: { ...turn, status: "completed" },
+        });
+        return { turn };
+      }
+      return {};
+    });
+    const provider = new CodexAppServerProvider({ appServerManager });
+    try {
+      const session = await provider.openSession(buildParams());
+      const first = collectUntilTerminal(session);
+      await session.sendUserInput({ text: "on credits" });
+      expect((await first).at(-1)).toMatchObject({
+        type: "result",
+        position: { modelThreadId: "thr-credits", checkpointId: "turn-1" },
+      });
+
+      appServerManager.useLogin({ kind: "subscription" });
+      const second = collectUntilTerminal(session);
+      await session.sendUserInput({ text: "on ChatGPT" });
+
+      expect((await second).at(-1)).toMatchObject({
+        type: "result",
+        position: { modelThreadId: "thr-own", checkpointId: "turn-2" },
+      });
+      expect(session.modelThreadId).toBe("thr-own");
+      const turnStarts = requestMock.mock.calls.filter((call) => call[0] === "turn/start");
+      expect(turnStarts.map((call) => (call[1] as { threadId: string }).threadId)).toEqual([
+        "thr-credits",
+        "thr-own",
+      ]);
+      await session.close();
+      expect(requestMock).toHaveBeenLastCalledWith("thread/unsubscribe", { threadId: "thr-own" });
+    } finally {
+      appServerManager.close();
+      rs.unstubAllEnvs();
+    }
+  });
+
   it("names the login change when Codex restarts before turn/start returns", async () => {
     const appServerManager = new CodexAppServerManager();
     requestMock.mockImplementation(async (method: string) => {

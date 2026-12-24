@@ -26,10 +26,21 @@ class FakeConnection implements CodexAppServerConnection {
   started = 0;
   closed = 0;
 
+  /**
+   * `providers` stands for the rollouts on disk: the provider each thread ran
+   * on, kept across processes. Without it, a resume names no provider.
+   */
   constructor(
     readonly options: AppServerClientOptions,
     private readonly nextThreadId: () => string,
+    private readonly providers?: Map<string, string>,
   ) {}
+
+  private defaultProvider(): string {
+    return this.options.configArgs?.includes('model_provider="rome_credits"')
+      ? "rome_credits"
+      : "openai";
+  }
 
   start(): void {
     this.started += 1;
@@ -52,17 +63,28 @@ class FakeConnection implements CodexAppServerConnection {
     const deferred = this.deferredResponses.get(method);
     if (deferred) return await deferred.promise;
     if (method === "thread/start") {
+      const id = this.nextThreadId();
+      this.providers?.set(id, this.defaultProvider());
       return {
         thread: {
-          id: this.nextThreadId(),
+          id,
           historyMode: (params as ThreadStartParams).historyMode ?? "legacy",
         },
       };
     }
     if (method === "thread/resume") {
+      const threadId = (params as { threadId: string }).threadId;
       return {
-        thread: { id: (params as { threadId: string }).threadId, historyMode: "paginated" },
+        thread: { id: threadId, historyMode: "paginated" },
+        ...(this.providers ? { modelProvider: this.providers.get(threadId) } : {}),
       };
+    }
+    if (method === "thread/fork") {
+      const id = this.nextThreadId();
+      const provider =
+        (params as { modelProvider?: string }).modelProvider ?? this.defaultProvider();
+      this.providers?.set(id, provider);
+      return { thread: { id, historyMode: "paginated" }, modelProvider: provider };
     }
     if (method === "thread/unsubscribe") return { status: "unsubscribed" };
     if (method === "account/login/start") {
@@ -570,5 +592,129 @@ describe("CodexAppServerManager Rome credits wiring", () => {
       accountService.close();
       manager.close();
     }
+  });
+
+  describe("a thread that ran on the other login", () => {
+    const providersCapture = (login?: CodexLoginChoice) => {
+      const clients: FakeConnection[] = [];
+      const providers = new Map<string, string>();
+      let sequence = 0;
+      const manager = new CodexAppServerManager({
+        ...(login ? { login } : {}),
+        createClient: (options) => {
+          const client = new FakeConnection(options, () => `thread-${++sequence}`, providers);
+          clients.push(client);
+          return client;
+        },
+      });
+      return { clients, providers, manager };
+    };
+
+    it("continues on a copy on the guardian's login after a ChatGPT sign-in", async () => {
+      const { clients, providers, manager } = providersCapture(ROME_CREDITS);
+      const callbacks = binding("moved");
+      const replaced: string[] = [];
+      callbacks.onThreadReplaced = (threadId) => replaced.push(threadId);
+      try {
+        const { threadId } = await manager.openThread(config("moved"), callbacks);
+        expect(providers.get(threadId)).toBe("rome_credits");
+
+        manager.useLogin({ kind: "subscription" });
+        await manager.requestForThread(threadId, Method.turnStart, { threadId, input: [] });
+
+        expect(clients[1].requests.map((r) => r.method)).toEqual([
+          "initialize",
+          "thread/resume",
+          "thread/fork",
+          "thread/unsubscribe",
+          "turn/start",
+        ]);
+        const fork = clients[1].requests[2].params as Record<string, unknown>;
+        expect(fork).toMatchObject({ threadId, ephemeral: false, excludeTurns: true });
+        expect(fork).not.toHaveProperty("modelProvider");
+        expect(fork).not.toHaveProperty("dynamicTools");
+        expect(clients[1].requests[3].params).toEqual({ threadId });
+        expect(replaced).toEqual(["thread-2"]);
+        expect(providers.get("thread-2")).toBe("openai");
+        expect(clients[1].requests[4].params).toEqual({ threadId: "thread-2", input: [] });
+
+        // The copy's notifications reach the session, and a request that
+        // still names the old thread reaches the copy.
+        clients[1].options.onNotification("turn/completed", { threadId: "thread-2" });
+        expect(callbacks.notifications).toEqual([
+          { method: "turn/completed", params: { threadId: "thread-2" } },
+        ]);
+        await manager.requestForThread(threadId, Method.turnInterrupt, { threadId });
+        expect(clients[1].requests.at(-1)).toEqual({
+          method: "turn/interrupt",
+          params: { threadId: "thread-2" },
+        });
+
+        await manager.unsubscribe(threadId);
+        expect(clients[1].requests.at(-1)).toEqual({
+          method: "thread/unsubscribe",
+          params: { threadId: "thread-2" },
+        });
+        await expect(
+          manager.requestForThread(threadId, Method.turnStart, { threadId }),
+        ).rejects.toThrow("Unknown codex thread binding");
+      } finally {
+        manager.close();
+      }
+    });
+
+    it("moves a thread on the guardian's login to Rome credits when they become the login", async () => {
+      const { clients, providers, manager } = providersCapture();
+      try {
+        const { threadId } = await manager.openThread(config("moved"), binding("moved"));
+        manager.useLogin(ROME_CREDITS);
+        await manager.requestForThread(threadId, Method.turnStart, { threadId });
+
+        const fork = clients[1].requests.find((r) => r.method === "thread/fork");
+        expect(fork?.params).toMatchObject({ threadId, modelProvider: "rome_credits" });
+        expect(providers.get("thread-2")).toBe("rome_credits");
+      } finally {
+        manager.close();
+      }
+    });
+
+    it("opens the copy when a chat that ran on Rome credits resumes cold", async () => {
+      const { clients, providers, manager } = providersCapture();
+      providers.set("thread-old", "rome_credits");
+      try {
+        const handle = await manager.openThread(config("cold"), binding("cold"), "thread-old");
+
+        expect(handle).toEqual({ threadId: "thread-1", historyMode: "paginated" });
+        expect(clients[0].requests.map((r) => r.method)).toEqual([
+          "initialize",
+          "thread/resume",
+          "thread/fork",
+          "thread/unsubscribe",
+        ]);
+        await manager.requestForThread("thread-1", Method.turnStart, { threadId: "thread-1" });
+        expect(clients[0].requests.at(-1)?.method).toBe("turn/start");
+      } finally {
+        manager.close();
+      }
+    });
+
+    it("resumes in place a thread that already runs on the login", async () => {
+      const { clients, manager } = providersCapture(ROME_CREDITS);
+      try {
+        const { threadId } = await manager.openThread(config("kept"), binding("kept"));
+        manager.useLogin({ kind: "subscription" });
+        manager.useLogin(ROME_CREDITS);
+        await manager.requestForThread(threadId, Method.turnStart, { threadId });
+
+        expect(clients).toHaveLength(2);
+        expect(clients[1].requests.map((r) => r.method)).toEqual([
+          "initialize",
+          "thread/resume",
+          "turn/start",
+        ]);
+      } finally {
+        manager.close();
+      }
+    });
   });
 });

@@ -1,5 +1,5 @@
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
-import { createServer } from "node:http";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
@@ -22,6 +22,41 @@ async function filesContaining(dir: string, needle: string): Promise<string[]> {
     }
   }
   return found;
+}
+
+function respondOk(response: ServerResponse, id: string): void {
+  const events = [
+    { type: "response.created", response: { id } },
+    {
+      type: "response.output_item.done",
+      item: { type: "reasoning", id: `rs-${id}`, summary: [], encrypted_content: `enc-${id}` },
+    },
+    {
+      type: "response.output_item.done",
+      item: {
+        type: "message",
+        role: "assistant",
+        id: `msg-${id}`,
+        content: [{ type: "output_text", text: "ok" }],
+      },
+    },
+    {
+      type: "response.completed",
+      response: {
+        id,
+        usage: {
+          input_tokens: 1,
+          input_tokens_details: null,
+          output_tokens: 1,
+          output_tokens_details: null,
+          total_tokens: 2,
+        },
+      },
+    },
+  ];
+  response
+    .writeHead(200, { "content-type": "text/event-stream" })
+    .end(events.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(""));
 }
 
 /**
@@ -193,6 +228,141 @@ describe("Rome credits provider on the bundled Codex app-server", () => {
       if (previousPort === undefined) delete process.env.INTERNAL_API_PORT;
       else process.env.INTERNAL_API_PORT = previousPort;
       await new Promise<void>((resolve) => gateway.close(() => resolve()));
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
+    }
+  }, 60_000);
+
+  it("moves a chat that ran on Rome credits to the guardian's login after a sign-in", async () => {
+    const home = await mkdtemp(join(tmpdir(), "rome-codex-moved-"));
+    // Which provider served each request, and the history it was sent.
+    const served: Array<{ provider: "credits" | "own"; input: Array<{ type?: string }> }> = [];
+    const server = createServer((request, response) => {
+      let raw = "";
+      request.on("data", (chunk) => {
+        raw += chunk;
+      });
+      request.on("end", () => {
+        const provider =
+          request.url === "/_internal/rome-credits/v1/responses"
+            ? "credits"
+            : request.url === "/own/v1/responses"
+              ? "own"
+              : null;
+        if (request.method !== "POST" || !provider) {
+          response.writeHead(404).end();
+          return;
+        }
+        served.push({ provider, input: (JSON.parse(raw) as { input: [] }).input });
+        respondOk(response, `resp-${served.length}`);
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("mock server did not bind");
+    // The guardian's own login is ChatGPT, which a test cannot sign in to. A
+    // default provider in the guardian's Codex config stands in for it.
+    await writeFile(
+      join(home, "config.toml"),
+      [
+        'model_provider = "own_test"',
+        "[model_providers.own_test]",
+        'name = "Own"',
+        `base_url = "http://127.0.0.1:${address.port}/own/v1"`,
+        'wire_api = "responses"',
+        "request_max_retries = 0",
+        "stream_max_retries = 0",
+        "",
+      ].join("\n"),
+    );
+    const previousOrigin = process.env.PANTHEON_BASE_ORIGIN;
+    process.env.PANTHEON_BASE_ORIGIN = `http://127.0.0.1:${address.port}`;
+    const previousPort = process.env.INTERNAL_API_PORT;
+    process.env.INTERNAL_API_PORT = String(address.port);
+
+    const completed: string[] = [];
+    const waiters: Array<() => void> = [];
+    const replaced: string[] = [];
+    const binding: CodexThreadBinding = {
+      onNotification(method, params) {
+        if (method !== "turn/completed") return;
+        const { threadId, turn } = params as { threadId: string; turn: { status: string } };
+        completed.push(`${threadId}:${turn.status}`);
+        waiters.shift()?.();
+      },
+      async onDynamicToolCall() {
+        return { contentItems: [], success: false };
+      },
+      onExit() {},
+      onThreadReplaced(threadId) {
+        replaced.push(threadId);
+      },
+    };
+    const config: ThreadStartParams = {
+      model: "gpt-5.6-terra",
+      cwd: home,
+      approvalPolicy: "never",
+      sandbox: "danger-full-access",
+      historyMode: "paginated",
+      dynamicTools: null,
+    };
+    const runTurn = async (manager: CodexAppServerManager, threadId: string) => {
+      const done = new Promise<void>((resolve) => waiters.push(resolve));
+      await manager.requestForThread(threadId, Method.turnStart, {
+        threadId,
+        input: [{ type: "text", text: "Reply with ok.", text_elements: [] }],
+      });
+      await done;
+    };
+    const manager = new CodexAppServerManager({
+      cwd: home,
+      env: {
+        HOME: home,
+        CODEX_HOME: home,
+        PATH: process.env.PATH ?? "",
+        [ROME_CREDITS_TOKEN_ENV]: TOKEN,
+      },
+      login: { kind: "rome_credits", credentialId: "romeinst_test" },
+    });
+    let cold: CodexAppServerManager | undefined;
+    try {
+      const { threadId } = await manager.openThread(config, binding);
+      await runTurn(manager, threadId);
+
+      manager.useLogin({ kind: "subscription" });
+      await runTurn(manager, threadId);
+      await runTurn(manager, threadId);
+
+      expect(served.map((s) => s.provider)).toEqual(["credits", "own", "own"]);
+      expect(replaced).toHaveLength(1);
+      const [copy] = replaced;
+      expect(completed).toEqual([
+        `${threadId}:completed`,
+        `${copy}:completed`,
+        `${copy}:completed`,
+      ]);
+      // The copy carries the chat: the first turn's reply is in its history.
+      expect(served[1].input.some((item) => item.type === "reasoning")).toBe(true);
+      manager.close();
+
+      // After a restart, the chat resumes the thread it recorded, the copy,
+      // in place.
+      cold = new CodexAppServerManager({
+        cwd: home,
+        env: { HOME: home, CODEX_HOME: home, PATH: process.env.PATH ?? "" },
+      });
+      const reopened = await cold.openThread(config, binding, copy);
+      expect(reopened.threadId).toBe(copy);
+      await runTurn(cold, copy);
+      expect(served.map((s) => s.provider)).toEqual(["credits", "own", "own", "own"]);
+    } finally {
+      manager.close();
+      cold?.close();
+      if (previousOrigin === undefined) delete process.env.PANTHEON_BASE_ORIGIN;
+      else process.env.PANTHEON_BASE_ORIGIN = previousOrigin;
+      if (previousPort === undefined) delete process.env.INTERNAL_API_PORT;
+      else process.env.INTERNAL_API_PORT = previousPort;
+      await new Promise<void>((resolve) => server.close(() => resolve()));
       await new Promise((resolve) => setTimeout(resolve, 100));
       await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
     }
