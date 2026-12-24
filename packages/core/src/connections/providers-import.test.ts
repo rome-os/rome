@@ -340,7 +340,7 @@ describe("which Notion account signed in", () => {
     expect(await reach(registry)).toEqual([{ platform: "notion", accountId: "w-1:u-1" }]);
   });
 
-  it("refuses another workspace of the same name while one is connected", async () => {
+  it("adds another workspace beside the first, also one of the same name", async () => {
     const registry = makeRegistry(freshDb(), ["notion"]);
     const signIn = (workspace: string, bot: string) =>
       importProviderBundle(registry, "notion", answer(workspace, "u-1", bot), {
@@ -349,8 +349,13 @@ describe("which Notion account signed in", () => {
         ...PERSON,
       });
     await signIn("w-1", "bot-1");
-    await expect(signIn("w-2", "bot-2")).rejects.toThrow(/connected to another account/);
-    expect(await reach(registry)).toEqual([{ platform: "notion", accountId: "w-1:u-1" }]);
+    await signIn("w-2", "bot-2");
+    // Each is known again as itself.
+    await signIn("w-1", "bot-3");
+    expect(await reach(registry)).toEqual([
+      { platform: "notion", accountId: "w-1:u-1" },
+      { platform: "notion", accountId: "w-2:u-1" },
+    ]);
   });
 });
 
