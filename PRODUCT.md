@@ -2,94 +2,116 @@
 
 <!-- impeccable:product-schema 1 -->
 
+How to decide what Rome's product does and how it feels to use. Read this before you add, change or remove something that a person sees or does. Each principle takes a side, and its case is a real decision made for Rome.
+
 ## Platform
 
 web
 
-The guardian dashboard (`packages/web`) and the desktop shell are web surfaces. `packages/desktop` is an Electron shell that signs in at Rome Cloud and opens the guardian's own instance. It has no design language of its own. The native iOS app (`ios/`) follows [`ios/DESIGN.md`](ios/DESIGN.md).
+The dashboard, the desktop shell and Rome Apps are web surfaces. The iOS app also follows [`ios/DESIGN.md`](ios/DESIGN.md).
 
 ## Users
 
-**Guardian.** One Rome instance serves exactly one guardian, who owns its configuration, memory, policies, and approvals ([`docs/design/access.md`](docs/design/access.md)). Rome designs for two guardian populations, in this order:
+**Design for a person who runs a business and is not technical.** They hand Rome work and judge it by the result. They know their customers, orders and calendar. They do not know what a token, a webhook, an MCP server or an agent trace is, and using Rome must not require it.
 
-1. **Technical builders first.** Developers and technical power users who self-host with Docker or run on Rome Cloud. They read code, git history, and agent traces, and they build or remix apps.
-2. **Capable non-developers next.** The product is deliberately moving toward people who delegate outcomes in plain language and rarely open code. Everyday use must not require code literacy, even where builders get deeper inspection.
-
-**Visitor.** A Rome Cloud account holder the guardian granted scoped access to, usually to open one shared app. A visitor never holds guardian privileges and does not need to understand Rome to use a shared app ([`docs/design/access.md`](docs/design/access.md)).
-
-**App author.** Anyone who builds a Rome App with `@rome-os/app-runtime` and `@rome-os/app-web-sdk`, including the guardian, the in-Rome coding agent, and community authors publishing to the App Store.
-
-**Operator.** The Rome Cloud team that provisions instances, handles account support, and monitors usage across guardian accounts.
+- The **guardian** owns the Rome, and **members** are their team. Members do almost everything the guardian does ([access](docs/product/access/README.md)). A **visitor** opens one shared app and needs to know nothing about Rome.
+- **Builders** write apps, read code and self-host. They get their depth one step further in, such as a trace behind a link. When the two groups need different things on one screen, the person who is not technical wins.
 
 ## Product Purpose
 
-Rome is a compounding agent OS for recursive agents. It scales the environment an agent works within, meaning its tools, workflows, memory, and interfaces, instead of only the model ([`VISION.md`](VISION.md)).
-
-The guardian describes an outcome. Rome completes it, and when the work repeats, Rome turns it into a durable capability: an action, a skill, a workflow, or a Rome App with its own interface, agent, and data. Each capability becomes a building block for later, more ambitious requests.
-
-Success means the environment compounds. Repeated work runs through proven actions instead of fresh model reasoning. Each repeated workload has a home of its own that stays useful after the conversation ends. The guardian trusts Rome with more responsibility because the evidence supports it.
-
-## Positioning
-
-Rome compounds a user-owned environment. What accumulates is executable software (actions, skills, and apps as git-tracked code, plus memory and app-private data), not bot state, chat history, or text notes. Agents, routines, and app interfaces all call the same named actions, which can pause for approval and record every run.
-
-Rome earns autonomy through evidence and approvals. Access, competence, and authority are separate, and consequential actions need the guardian's approval.
-
-Rome stays invisible while helping and fully inspectable on demand. The guardian can see what capabilities exist, what data and permissions they use, where they came from, and how they changed, and can correct or roll them back.
-
-Rome is open source (MIT), self-hostable or run on Rome Cloud, and exportable, so the accumulated environment survives a model swap or a departure. The README comparison with Grok Bot, Muse, Hermes Agent, Manus, and Wabi is the maintained statement of this position.
-
-## Operating Context
-
-- **Chat (webchat)** is the only interactive surface and the default entry point. Guardians also reach the agent through channels such as Telegram, Discord, and WhatsApp.
-- **Rome Apps** are the home for repeated work. "A workflow is a verb, an app is a noun." First-party apps in `rome_apps/` (assistant, browser-automation, coding, connector, dream, inbox, showcases, skills, system, workflow-studio) use the same app model as user-authored apps. [Replay](https://github.com/rome-os/rome-apps/tree/main/apps/replay) is maintained in the Rome Apps repository and installed separately.
-- **Self-evolution loop.** The guardian describes a need, Rome writes a short spec, the guardian approves it, and Rome builds the app or workflow into the instance and keeps iterating in the same conversation.
-- **Approvals and suspensions.** Actions can pause for the guardian's decision, and the guardian answers from the dashboard or a channel.
-- **Background work.** Routines, scheduled tasks, and long-running follow-through run while the guardian is away, and results arrive as notifications, briefs, or app state.
-- **Inspection.** Agent traces, replays, projects and memory file browsers, local changes and sync, and settings let the guardian check what happened.
-- **Shared apps.** Guardians set each app to private, public, or a Rome Cloud email list, and visitors open it through the hosted app shell and sign-in gate.
-- **Devices.** Keyboard-heavy desktop use, compact phone and tablet use through the browser or the iOS app, and hybrid touch-and-pointer devices.
-- **First run.** On Rome Cloud the signup survey runs before the instance exists. The first sign-in uses its answers for the guardian's and the agent's names and background, and when they chose a service to use with Rome, sends the Concierge one message for it, such as "Help me connect Gmail."
-
-## Capabilities and Constraints
-
-- A Rome App ships any mix of actions, agents, skills, hooks, web UI and APIs, and a database and files, declared in `app.yaml`. Together these form a capability, the unit Rome discovers and reuses. The app is that capability's human interface.
-- App web bundles mount inside a Shadow DOM in the dashboard host. Apps receive the theme layer from the host and must compile their own geometry and typography tokens ([`rome_apps/AGENTS.md`](rome_apps/AGENTS.md)).
-- Apps build on the public SDKs and the shared kit `@rome-os/ui`, which are published to npm through release-please.
-- A Rome instance keeps working without Rome Cloud. It loses only centralized provisioning, third-party OAuth, and App Store installs.
-- The dashboard is guardian-only. Visitors reach only the surfaces their email is allow-listed for.
-- The interface ships in English and Simplified Chinese (`packages/web/src/i18n/locales`).
-- Canonical terminology lives in [`docs/concepts/`](docs/concepts/index.md). Use "guardian", "visitor", "Rome App", "action", "skill", "routine", "approval", "capability", and "instance" as defined there.
-- Rome Cloud is in preview.
-
-## Brand Commitments
-
-- **Name and line.** "Rome" and "A compounding agent OS for recursive agents." The closing line "Give your agents a place to grow." appears in the README.
-- **Voice.** [`docs/ui/VOICE.md`](docs/ui/VOICE.md) governs every string a guardian reads. Rome is plain and calm, describes what the system does and what that costs, and does not perform warmth or apologize. Failure copy is economical, and everything else uses full sentences. Negative contractions are spelled out. Rome names itself only when Rome is the actor.
-- **Documentation prose** follows [`docs/authoring/WRITING.md`](docs/authoring/WRITING.md).
-- **Assets.** The logo (`packages/web/src/components/logo/rome-logo.svg`), the 3D mark (`docs/assets/rome-3d.png`), and the overview video poster (`docs/assets/rome-overview-video.jpg`).
-- **Community.** The website at romeos.cc, the App Store, X (@RomeAILab), and Discord.
-
-## Evidence on Hand
-
-- Product thesis and principles: [`VISION.md`](VISION.md).
-- Competitive comparison: the "How Rome compares" section of [`README.md`](README.md).
-- Example requests Rome follows through on: code review loops, inbox triage, price tracking, and customer interviews (README).
-- The overview video on YouTube, linked from the README.
-- First-party apps in `rome_apps/`, the App Store at romeos.cc/store, and trace showcases through the showcases app.
-- The repository holds no customer testimonials, case studies, usage metrics, benchmarks, pricing, or press. Future work must not invent any of these.
+Rome does the work a person hands over, and keeps what it learned as tools for the next task ([`VISION.md`](VISION.md)). The person owns everything that builds up. They can inspect it, correct it and take it with them.
 
 ## Product Principles
 
-1. **Experience becomes capability.** Completed work feeds reusable actions, skills, and apps. A surface that finishes a task should leave something the next task can reuse.
-2. **Start from outcomes.** The guardian describes what they want, and apps are interfaces Rome builds when the work deserves one, not software the guardian must specify in advance.
-3. **Earn autonomy.** Value comes before access, and evidence comes before autonomy. Consequential actions show their evidence, assumptions, and approval requirements before they run.
-4. **Invisible by default, inspectable on demand.** Everyday use does not require managing the environment or reading code. Builders can always reach what exists, what it uses, where it came from, and how to roll it back.
-5. **The environment belongs to the guardian.** It is open, git-tracked, and exportable, and Rome competes without lock-in.
+### 1. Start from the person's job, not from how Rome is built
+
+Before you design a screen or a step, write one sentence: who is here, what they want to get done, and how they know it is done. Keep what serves that sentence. What exists today is evidence, not the answer, and the same holds for what other products do.
+
+**Check:** a person who never saw the code could explain every group, word and order on the screen.
+
+> **Case.** Settings listed services in two groups, by the technology that connects them. A person who looks for Gmail does not know which group it is in. Now there is one list.
+
+### 2. Build for a need that someone has
+
+"It could happen" is not a need, and neither is a line in a plan or a finding from a review. Name the person who hits the problem and what it costs them. Without one, leave it out and say so. When you want to add something that nobody asked for, state what it costs and ask first.
+
+**Check:** each new behavior in the diff traces to the request or to a problem someone met.
+
+> **Case.** A review found that two browser tabs could disagree about a sign-in in progress. The fix grew over nine review rounds until the page tracked sign-ins across tabs. Nobody had met the problem, so the change was closed.
+
+### 3. Decide for the person
+
+A setting hands our decision to someone with less information than we have. Add one only when the right answer differs between people and only the person knows it. Otherwise pick one behavior and make it good.
+
+**Check:** for each new setting, name two people who need different values, and why Rome cannot tell them apart. If you cannot, choose the value yourself.
+
+> **Case.** With two accounts on one service, the usual move is to let people name each connection. Rome shows the account that the service reports, so there is nothing to name and nothing to keep up to date.
+
+### 4. One idea, without exceptions
+
+Make things that do the same job for the person behave the same, however different they are inside. When a rule needs an exception, look for the wrong idea behind the rule before you write the exception. Use words the person already knows, with one word for each thing.
+
+**Check:** the behavior fits in one sentence without "except" or "unless".
+
+> **Case.** A phone reported what it could do, and a computer was reached through a shell command. To the person both are devices that Rome can use. Rome now treats both as one thing, and the difference stays inside the device's own software.
+
+### 5. Every element earns its place
+
+A page answers one question. Rows of one kind show the same facts, in the same order and the same style, so every row says its state and not only the rows with a problem. Whatever does not fit that shape goes to the detail page. Show a fact once: a name beside an icon does not repeat what the icon says.
+
+**Check:** remove each element in turn. If the person can still do the job, leave it out.
+
+> **Case.** One service's settings page held its introduction, its accounts and its chat rules together. Each part was correct, and the page was still hard to use, because it answered three questions at once.
+
+### 6. Carry the work through to its result
+
+People come to Rome with a task, mostly in chat. Meet the need there: offer the missing step inside the task, then continue the task. Settings is where people go for a second look, to fix trouble and to turn things off. A step that succeeded for the system is not the end for the person.
+
+**Check:** follow the flow from the person's first sentence to the result they wanted. Every stop on the way tells them what to do next.
+
+> **Case.** A chat app shows "Connected", and the person does not know what to do with it. The design therefore counts setup as done when they have said something to Rome there and Rome has answered, and its last step says where to try it.
+
+### 7. Tell the truth, and name the next step
+
+Say what happened, why, and the one thing that fixes it. Put what is broken first. Before an action that reaches other people or cannot be undone, say what it will change. When you simplify, keep every fact that changes what the person does next.
+
+**Check:** two causes with different fixes never share one message.
+
+> **Case.** A simplification reduced a phone's abilities to on and off. When iOS had denied the calendar, Rome told people to turn on a switch that was already on. The reason came back: "switched off" and "not allowed by the system" lead to different places.
+
+### 8. Do not change what people rely on without asking
+
+A better design for new people is not permission to change how Rome behaves for the people who use it today. Work out who notices the change and what they lose. If someone loses something, the person who owns the product decides before the code ships.
+
+**Check:** the PR says what an existing person will notice, or that they will notice nothing.
+
+> **Case.** A design cut the chat settings from five to two. People who had set the other three would have seen Rome behave differently, so the design was changed to keep today's behavior.
+
+## When principles conflict
+
+The earlier line wins.
+
+1. The person knows the truth and what an action will change (7).
+2. People keep what they rely on (8).
+3. The person gets the job done (1, 6).
+4. The product stays small and consistent (2, 3, 4, 5).
+
+For example, a page gets a line longer when the line tells the person how to fix a failure.
+
+## When nothing here decides
+
+- What Rome does today for its user is in [`docs/product/`](docs/product/writing-guide.md). When a change needs behavior that no doc states, ask, as that guide says.
+- When the choice is easy to change later, take the option with the fewest new things for the person to learn, and name the choice in the PR.
+
+Other questions have their own home: words on screen in [`docs/ui/VOICE.md`](docs/ui/VOICE.md) and [`docs/ui/secondary-text.md`](docs/ui/secondary-text.md), looks in [`DESIGN.md`](DESIGN.md), terms in [`docs/domains/`](docs/domains/README.md) and [`docs/concepts/`](docs/concepts/index.md).
 
 ## Accessibility & Inclusion
 
-- WCAG 2.2 AA for new UI, with 44 to 48px touch targets on compact surfaces.
-- Every action is reachable by keyboard, touch, mouse, pen, and assistive technology. Shortcuts, long-press, right-click, hover, and drag are accelerators, never the only path.
-- Motion respects `prefers-reduced-motion`, and no interaction depends on motion.
-- Copy works in English and Simplified Chinese, so layouts must tolerate both scripts and differing string lengths.
+- New UI meets WCAG 2.2 AA, with touch targets of 44 to 48px on compact surfaces.
+- Every action works by keyboard, touch, mouse, pen and assistive technology. Hover, long-press, right-click, drag and shortcuts are never the only way.
+- Motion respects `prefers-reduced-motion`, and nothing depends on motion.
+- Layouts hold both English and Simplified Chinese.
+
+## Changing this file
+
+Add a principle only when it changed a real decision and a careful person could get it wrong without it. Remove one that everybody follows without reading it. Never invent customers, quotes or numbers as evidence.
