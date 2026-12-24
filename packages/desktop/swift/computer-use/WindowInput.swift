@@ -272,8 +272,8 @@ struct WindowInput {
 
         // PID-directed events skip another app's overlay, such as an input method's candidate window.
         // The target's own windows stay out: a click there belongs to its menu or popover.
-        func isOtherAppOverlay(pid: pid_t?) -> Bool {
-            guard let pid, pid > 0, pid != target.pid else { return false }
+        func isOtherAppOverlay(pid: pid_t?, layer: Int32?) -> Bool {
+            guard let pid, pid > 0, pid != target.pid, let layer, layer > 0 else { return false }
             return DesktopAccess.isThirdParty(executablePath(pid))
         }
 
@@ -289,7 +289,7 @@ struct WindowInput {
             let hitLayer = windowLayer(hitRow)
             let ownLayeredWindow = point == nil && hitPID == target.pid &&
                 hitLayer.map { $0 < CGWindowLevelForKey(.screenSaverWindow) } == true
-            let passable = ownLayeredWindow || isOtherAppOverlay(pid: hitPID)
+            let passable = ownLayeredWindow || isOtherAppOverlay(pid: hitPID, layer: hitLayer)
             if let dockIndex, hitIndex <= dockIndex, !passable { return false }
             let allowedHitLayer = hitLayer == 0 || passable
             return allowedHitLayer && (hitPID ?? 0) > 0 && hitPID != dockPID &&
@@ -309,7 +309,7 @@ struct WindowInput {
             // Normal windows can overlap without intercepting PID-directed events.
             if let pid, pid > 0, layer == 0 { return true }
             if pid == target.pid, point == nil, let layer, layer < CGWindowLevelForKey(.screenSaverWindow) { return true }
-            if isOtherAppOverlay(pid: pid) { return true }
+            if isOtherAppOverlay(pid: pid, layer: layer) { return true }
             return layer == CGWindowLevelForKey(.cursorWindow) &&
                 row[kCGWindowOwnerName as String] as? String == "Window Server" && pid.map(isWindowServer) == true
         }

@@ -1972,6 +1972,9 @@ final class SelfTest {
             try rejects("window_occluded") { try verify([spoof], at: location) { _ in target.id } }
             try rejects("window_occluded") { try verify([dock, normal], at: location, below: [normal]) { _ in normalID } }
             try rejects("window_occluded") { try verify([normal, dock], at: location) { _ in normalID } }
+            try rejects("window_occluded") {
+                try verify([normal, dock], at: location, paths: [101: "/Applications/Other.app/Contents/MacOS/Other"]) { _ in normalID }
+            }
             do {
                 try verify([dock], at: location, below: [normal]) { _ in normalID }
                 throw Failure("self-test: expected the Dock hit test to block input")
