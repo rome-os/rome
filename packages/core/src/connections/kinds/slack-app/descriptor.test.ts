@@ -743,14 +743,14 @@ describe("disconnecting the Slack app in Rome (R8)", () => {
 });
 
 describeMessagingAdapter("slack_app", () => {
-  const sent: string[] = [];
+  const sent: { to: string; text: string }[] = [];
   let id = 0;
   return {
     descriptor: descriptor({
       api: fakeApi({
         postMessage: (_team, message) =>
           Effect.sync(() => {
-            sent.push((message as { markdown: string }).markdown);
+            sent.push({ to: message.channel, text: message.markdown ?? "" });
             return { ts: "3.0" };
           }),
       }),
@@ -763,6 +763,7 @@ describeMessagingAdapter("slack_app", () => {
       installerUserId: "U_GUARDIAN",
     },
     chatId: "D1" as ChatId,
+    heardIn: { chatId: "D1", accountId: "T_A/U_GUARDIAN" },
     say: (text, { registry, connectionId }) => {
       const event = {
         type: "message",

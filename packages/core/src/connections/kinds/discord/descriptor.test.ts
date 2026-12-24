@@ -560,6 +560,7 @@ describeMessagingAdapter("discord", () => {
     credential: validCred(),
     profile: { botId: "bot-1", botUsername: "rome" },
     chatId: "channel-1" as ChatId,
+    heardIn: { chatId: "channel-1", accountId: "user-1" },
     say: (text) =>
       fakeState.inbound?.({
         id: `said-${++id}`,
@@ -571,6 +572,11 @@ describeMessagingAdapter("discord", () => {
         saidAt: new Date(),
         raw: {},
       }),
-    sent: () => fakeState.sent.map(({ message }) => (message as { text: string }).text),
+    sent: () =>
+      fakeState.sent.map(({ chatId, message }) => ({
+        to: chatId,
+        text: (message as { text: string }).text,
+      })),
+    closed: () => fakeState.stopCalls > 0,
   };
 });

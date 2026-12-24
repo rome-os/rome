@@ -493,12 +493,13 @@ describeMessagingAdapter("email", () => {
     chatId: GUARDIAN as ChatId,
     // A mail to an address starts a thread of its own.
     opens: "t_out" as ChatId,
+    heardIn: { chatId: "t1", accountId: GUARDIAN },
     say: (text, { registry, connectionId }) => {
       const messageId = `said-${bodies.size + 1}`;
       bodies.set(messageId, text);
       const rawBody = JSON.stringify(buildEvent({ id: messageId, providerMessageId: messageId }));
       return registry.ingest(connectionId, { rawBody, signature: sign(rawBody) });
     },
-    sent: () => base.sent.map((mail) => mail.text ?? ""),
+    sent: () => base.sent.map((mail) => ({ to: String(mail.to), text: mail.text ?? "" })),
   };
 });

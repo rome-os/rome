@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import type * as connections from "../../connections/message.js";
-import { legacyMessage } from "../../connections/test-fixtures.js";
+import { uncheckedAdapter, legacyMessage } from "../../connections/test-fixtures.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
@@ -33,7 +33,7 @@ describe("a channel's Connection across epochs", () => {
       grant: "bot",
       auth: pasted(),
       capabilities: {
-        messaging: {
+        messaging: uncheckedAdapter({
           features: [],
           createClient(): AnyMessagingClient {
             const state: (typeof instances)[number] = {
@@ -54,7 +54,7 @@ describe("a channel's Connection across epochs", () => {
                 }),
             };
           },
-        },
+        }),
       },
     };
     const registry = new ConnectionRegistry({
@@ -151,7 +151,7 @@ describe("a channel's Connection across epochs", () => {
       grant: "bot",
       auth: pasted(),
       capabilities: {
-        messaging: {
+        messaging: uncheckedAdapter({
           features: [],
           createClient: (): AnyMessagingClient => ({
             receive: (hand) =>
@@ -161,7 +161,7 @@ describe("a channel's Connection across epochs", () => {
               }),
             send: (chatId) => Effect.succeed({ chatId }),
           }),
-        },
+        }),
       },
     });
     const admit = rs.fn(async () => false);

@@ -485,16 +485,17 @@ describe("a running LINE connection", () => {
 });
 
 describeMessagingAdapter("line", () => {
-  const sent: string[] = [];
+  const sent: { to: string; text: string }[] = [];
   let id = 0;
   return {
     descriptor: createLineDescriptor({
       webhookUrl: async () => null,
       apiOf: (credentials) => ({
         ...fakeApi(credentials),
-        push: (_to, messages) =>
+        push: (to, messages) =>
           Effect.sync(() => {
-            for (const message of messages) sent.push((message as { text: string }).text);
+            for (const message of messages)
+              sent.push({ to, text: (message as { text: string }).text });
             return { sentMessages: [{ id: "sent-1" }] };
           }),
       }),
@@ -505,6 +506,7 @@ describeMessagingAdapter("line", () => {
     },
     profile: { botUserId: "Ubot", basicId: "@rome", displayName: "Rome" },
     chatId: "Uaiko" as ChatId,
+    heardIn: { chatId: "Uaiko", accountId: "Uaiko" },
     say: (text, { registry, connectionId }) => {
       const event = {
         type: "message",

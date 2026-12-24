@@ -426,7 +426,8 @@ describeMessagingAdapter("agents", () => {
     credential: { material: {}, expiresAt: "never" },
     profile: { agentId: HOME.agentId, name: HOME.name },
     chatId: ATLAS as ChatId,
+    heardIn: { chatId: ATLAS, accountId: ATLAS },
     say: (text) => pages.push([envelope({ messageId: `said-${++id}`, text })]),
-    sent: () => client.sent.map((message) => (message as { text: string }).text),
+    sent: () => client.sent as { to: string; text: string }[],
   };
 });

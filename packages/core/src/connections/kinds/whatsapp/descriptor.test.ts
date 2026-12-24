@@ -401,6 +401,7 @@ describeMessagingAdapter("whatsapp", () => {
     credential: sessionCred(),
     profile: { jid: "15550002222@s.whatsapp.net" },
     chatId: "15550001111@s.whatsapp.net" as ChatId,
+    heardIn: { chatId: "15550001111@s.whatsapp.net", accountId: "15550001111@s.whatsapp.net" },
     say: async (text) => {
       await rs.waitFor(() => expect(sockets.length).toBeGreaterThan(0));
       sockets.at(-1)!.emit("messages.upsert", {
@@ -414,6 +415,10 @@ describeMessagingAdapter("whatsapp", () => {
         ],
       });
     },
-    sent: () => sockets.flatMap(({ sent }) => sent.map(({ content }) => String(content.text))),
+    sent: () =>
+      sockets.flatMap(({ sent }) =>
+        sent.map(({ jid, content }) => ({ to: jid, text: String(content.text) })),
+      ),
+    closed: () => sockets.every(({ ended }) => ended),
   };
 });

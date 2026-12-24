@@ -143,6 +143,10 @@ class FaultBotFactory {
     return this.polling;
   }
 
+  get closed(): boolean {
+    return !this.polling;
+  }
+
   untilPolling(): Promise<void> {
     if (this.polling) return Promise.resolve();
     return new Promise((resolve) => this.pollingWaiters.push(resolve));
@@ -445,6 +449,7 @@ describeMessagingAdapter("telegram", () => {
     credential: validCred(),
     profile: { botId: "424242", botUsername: "fault_bot" },
     chatId: "999" as ChatId,
+    heardIn: { chatId: "999", accountId: "111" },
     say: async (text) => {
       await factory.untilPolling();
       await factory.emitUpdate({
@@ -457,6 +462,11 @@ describeMessagingAdapter("telegram", () => {
         },
       });
     },
-    sent: () => factory.sent.map(({ payload }) => String(payload.text)),
+    sent: () =>
+      factory.sent.map(({ payload }) => ({
+        to: String(payload.chat_id),
+        text: String(payload.text),
+      })),
+    closed: () => factory.closed,
   };
 });

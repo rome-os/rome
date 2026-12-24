@@ -475,10 +475,13 @@ describeMessagingAdapter("feishu", () => {
     credential: validCred(),
     profile: { appId: "cli_x", domain: "feishu", botOpenId: "ou_bot" },
     chatId: "oc_chat" as ChatId,
+    heardIn: { chatId: "oc_chat", accountId: "ou_alice" },
     say: async (text) => {
       if (channel.handlers.has("message"))
         await channel.emitMessage({ messageId: `om_said_${++id}`, content: text });
     },
-    sent: () => channel.sent.map(({ input }) => (input as { markdown: string }).markdown),
+    sent: () =>
+      channel.sent.map(({ to, input }) => ({ to, text: (input as { markdown: string }).markdown })),
+    closed: () => !channel.connected,
   };
 });

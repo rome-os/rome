@@ -504,6 +504,7 @@ describeMessagingAdapter("telegram_user", () => {
     credential: validCred(),
     profile: { ...telegramUserProfileFromSettings(SETTINGS) },
     chatId: "dialog-1" as ChatId,
+    heardIn: { chatId: "dialog-1", accountId: "111" },
     say: async (text) => {
       await rs.waitFor(() => expect(fakeState.inbound).not.toBeNull());
       if (fakeState.stopped) return;
@@ -519,6 +520,8 @@ describeMessagingAdapter("telegram_user", () => {
       };
       (fakeState.inbound as unknown as (message: Message) => void)(message);
     },
-    sent: () => fakeState.sent.map(({ message }) => message.text ?? ""),
+    sent: () =>
+      fakeState.sent.map(({ chatId, message }) => ({ to: chatId, text: message.text ?? "" })),
+    closed: () => fakeState.stopped,
   };
 });

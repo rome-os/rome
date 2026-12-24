@@ -1,5 +1,6 @@
 // What every chat app's adapter owes Rome, checked through Messaging over a
-// real registry, with the app's platform on a stand-in. Each kind runs it from
+// real registry, with a stand-in for the app's platform, or for the kind's
+// own transport where that has no seam. Each kind runs it from
 // its descriptor test, which connections/messaging/adapter.test.ts checks. What a
 // person sees in a chat is checked by the conformance suite
 // (kit/im/adapter-conformance.ts), for the platforms that have a peer.
@@ -35,8 +36,13 @@ export interface MessagingStandIn {
    *  after the account stopped, when nobody hears it. Absent for an app whose
    *  adapter has `receives: false`. */
   say?(text: string, at: { registry: ConnectionRegistry; connectionId: string }): unknown;
-  /** The text of each message the platform took from Rome. */
-  sent(): string[];
+  /** Each message the platform took from Rome, and where it went. */
+  sent(): { to: string; text: string }[];
+  /** The chat `say` speaks in, and who speaks there. */
+  heardIn?: { chatId: string; accountId: string };
+  /** Whether the app's own connection is closed, for an app that holds one
+   *  open: a message after a disconnect does not show it. */
+  closed?(): boolean;
 }
 
 const FEATURES = Object.keys(METHODS) as MessagingFeature[];
@@ -51,7 +57,7 @@ export function describeMessagingAdapter(
     let messaging: ConnectionMessaging;
     let connectionId: string;
     let account: Account;
-    let heard: { text: string; on: Account; listening: boolean }[];
+    let heard: Record<string, unknown>[];
     let close: () => void;
 
     beforeEach(async () => {
@@ -65,7 +71,16 @@ export function describeMessagingAdapter(
       messaging = connectionMessaging(registry, () => null);
       heard = [];
       messaging.start((message: Message, at, listening) =>
-        Effect.sync(() => void heard.push({ text: message.content.text, on: at, listening })),
+        Effect.sync(
+          () =>
+            void heard.push({
+              text: message.content.text,
+              chatId: message.where.chatId,
+              accountId: message.sender.accountId,
+              on: at,
+              listening,
+            }),
+        ),
       );
       const connection = await registry.connect(kind);
       connectionId = connection.id;
@@ -108,7 +123,7 @@ export function describeMessagingAdapter(
     it("sends, and answers with the message's chat and id", async () => {
       await signIn();
       const receipt = await settled(messaging.send(account, on.chatId, { text: "hello" }));
-      expect(on.sent()).toEqual(["hello"]);
+      expect(on.sent()).toEqual([{ to: on.chatId, text: "hello" }]);
       expect(receipt).toMatchObject({ messageId: expect.stringMatching(/./) });
       expect(receipt.chatId).toBe(on.opens ?? on.chatId);
     });
@@ -130,16 +145,21 @@ export function describeMessagingAdapter(
       await say("first");
       await say("second");
       await rs.waitFor(() => expect(heard).toHaveLength(2));
+      // The time a second delivery of the same message would take.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const said = { ...on.heardIn, on: account, listening: true };
       expect(heard).toEqual([
-        { text: "first", on: account, listening: true },
-        { text: "second", on: account, listening: true },
+        { text: "first", ...said },
+        { text: "second", ...said },
       ]);
+      if (on.closed) expect(on.closed()).toBe(false);
 
       await registry.remove(connectionId);
       // Not awaited: a stand-in may wait for the account to listen again.
       void (async () => say("too late"))().catch(() => {});
       await new Promise((resolve) => setTimeout(resolve, 20));
       expect(heard).toHaveLength(2);
+      if (on.closed) expect(on.closed()).toBe(true);
     });
   });
 }

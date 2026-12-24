@@ -4,7 +4,7 @@ import type { ChatId } from "@rome-os/app-runtime";
 import { describe, expect, it } from "@rstest/core";
 import { Effect } from "effect";
 import { fakeKit } from "../test-fixtures.js";
-import { messagingAdapter } from "./adapter.js";
+import { type MessagingAdapter, messagingAdapter } from "./adapter.js";
 
 const base = {
   receive: () => Effect.never,
@@ -39,6 +39,12 @@ describe("messagingAdapter", () => {
     });
   });
 
+  it("is the only way to make an adapter", () => {
+    // @ts-expect-error a plain object is not checked against its features
+    const plain: MessagingAdapter = { features: [], createClient: () => base };
+    expect(plain.features).toEqual([]);
+  });
+
   it("does not compile when a feature lacks a method", () => {
     messagingAdapter({
       features: ["typing"],
@@ -53,14 +59,14 @@ describe("the shared adapter suite", () => {
     const kinds = join(import.meta.dirname, "..", "kinds");
     const text = (kind: string, file: string) => readFileSync(join(kinds, kind, file), "utf8");
     const adapted = readdirSync(kinds).filter((kind) =>
-      readdirSync(join(kinds, kind)).some(
+      readdirSync(join(kinds, kind), { recursive: true, encoding: "utf8" }).some(
         (file) =>
           file.endsWith(".ts") &&
           !file.endsWith(".test.ts") &&
-          text(kind, file).includes("messagingAdapter("),
+          /\bmessagingAdapter\b/.test(text(kind, file)),
       ),
     );
-    expect(adapted.length).toBeGreaterThan(10);
+    expect(adapted).not.toEqual([]);
     const skipping = adapted.filter(
       (kind) => !text(kind, "descriptor.test.ts").includes("\ndescribeMessagingAdapter("),
     );

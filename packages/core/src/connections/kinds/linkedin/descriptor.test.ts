@@ -307,7 +307,7 @@ describe("the LinkedIn talker", () => {
 });
 
 describeMessagingAdapter("linkedin", () => {
-  const sent: string[] = [];
+  const sent: { to: string; text: string }[] = [];
   const syncSink = {
     findReplyTarget: async () => ({
       threadId: "t1",
@@ -327,7 +327,7 @@ describeMessagingAdapter("linkedin", () => {
       run: fakeOpencli(async (args) => {
         if (args[1] === "inbox") return ok([]);
         const text = args.find((arg) => arg === "hello");
-        if (text) sent.push(text);
+        if (text) sent.push({ to: "t1", text });
         return ok([
           {
             status: "sent",

@@ -441,14 +441,14 @@ describe("Rome's Discord bot connection", () => {
 });
 
 describeMessagingAdapter("discord_app", () => {
-  const sent: string[] = [];
+  const sent: { to: string; text: string }[] = [];
   let id = 0;
   return {
     descriptor: createDiscordAppDescriptor({
       cloud: cloud({
         send: (input) =>
           Effect.sync(() => {
-            sent.push((input as { content: string }).content);
+            sent.push({ to: input.channelId, text: input.content });
             return { id: "9" };
           }),
       }),
@@ -461,6 +461,7 @@ describeMessagingAdapter("discord_app", () => {
     },
     profile: { botId: "1", botUsername: "Rome" },
     chatId: "444444444444444444" as ChatId,
+    heardIn: { chatId: "444444444444444444", accountId: "222222222222222222" },
     say: (text, { registry, connectionId }) => {
       const deposit = {
         id: `${++id}`,
