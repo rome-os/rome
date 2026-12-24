@@ -144,6 +144,33 @@ describe("the connections header", () => {
     expect(connectionsBlock(await listed(["bot", "work"]))).not.toContain("channel");
   });
 
+  it("says how to use each of several accounts outside their tools", async () => {
+    const custody = {
+      usage: (accounts: readonly { profile: { login?: unknown } }[]) =>
+        accounts.map(({ profile }, index) => (index === 0 ? null : `use ${profile.login}`)),
+    };
+    const services = await registryServices(
+      {
+        all: () =>
+          ["ann", "bob"].map((login) => ({
+            id: login,
+            connectionKind: "github",
+            profile: { login },
+            state: () => "working" as const,
+          })),
+        getDescriptor: () => ({ label: "GitHub", custody }),
+        grantOf: async () => null,
+      },
+      (account) => ({ service: "github", account }),
+    );
+    expect(connectionsBlock(services)).toContain(
+      [
+        "- github · GitHub · working · ann · actions github:*",
+        "- github · GitHub · working · bob · actions github:* · use bob",
+      ].join("\n"),
+    );
+  });
+
   it("keeps a connection whose stored profile its kind no longer reads, with no account", async () => {
     const registry = {
       all: () => [

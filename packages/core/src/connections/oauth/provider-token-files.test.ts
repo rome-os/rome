@@ -1,10 +1,19 @@
-import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import {
   clearProviderTokenFile,
   getProviderTokenFilePath,
+  githubTokenUsage,
+  syncOtherGithubTokenFiles,
   syncProviderTokenFile,
 } from "./provider-token-files.js";
 
@@ -82,5 +91,39 @@ describe("provider token files", () => {
     writeFileSync(getProviderTokenFilePath(provider), "stale");
     await syncProviderTokenFile(provider, { accessToken: "token" });
     expect(existsSync(getProviderTokenFilePath(provider))).toBe(false);
+  });
+
+  it("keeps one file for each other GitHub account, and touches nothing beside them", async () => {
+    await syncProviderTokenFile("github", { accessToken: "gho_first" });
+    writeFileSync(join(tempDir, "github-oauth-token-backup"), "mine");
+    const mona = { material: { accessToken: "gho_mona" }, profile: { login: "Mona" } };
+    const broken = { profile: { login: "hubot" } };
+    await syncOtherGithubTokenFiles([mona, broken]);
+    const others = join(tempDir, "github-oauth-token.others");
+    expect(readdirSync(others)).toEqual(["mona"]);
+    expect(readFileSync(join(others, "mona"), "utf8")).toBe("gho_mona\n");
+
+    await syncOtherGithubTokenFiles([broken]);
+    expect(readdirSync(others)).toEqual([]);
+    await syncOtherGithubTokenFiles([]);
+    expect(existsSync(others)).toBe(false);
+    expect(readFileSync(getProviderTokenFilePath("github"), "utf8")).toBe("gho_first\n");
+    expect(readFileSync(join(tempDir, "github-oauth-token-backup"), "utf8")).toBe("mine");
+  });
+
+  it("tells how to use each account once there are several", () => {
+    const [first, second] = ["octocat", "Mona"].map((login) => ({
+      profile: { login },
+      works: true,
+    }));
+    expect(githubTokenUsage([first])).toEqual([null]);
+    expect(githubTokenUsage([first, second])).toEqual([
+      expect.stringContaining("default"),
+      expect.stringContaining(
+        `token=$(cat "${join(tempDir, "github-oauth-token.others", "mona")}") &&`,
+      ),
+    ]);
+    const broken = { ...second, works: false };
+    expect(githubTokenUsage([first, broken])).toEqual([expect.any(String), null]);
   });
 });

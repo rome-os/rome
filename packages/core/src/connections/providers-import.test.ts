@@ -22,6 +22,8 @@ rs.mock("./oauth/github-shell-integration.js", () => ({
   clearGithubShellIntegrationForProvider: rs.fn(async () => {}),
 }));
 rs.mock("./oauth/provider-token-files.js", () => ({
+  syncOtherGithubTokenFiles: rs.fn(async () => {}),
+  githubTokenUsage: rs.fn(() => []),
   syncProviderTokenFile: rs.fn(async () => {}),
   clearProviderTokenFile: rs.fn(async () => {}),
 }));

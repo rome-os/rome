@@ -9,6 +9,8 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
 rs.mock("../oauth/provider-token-files.js", () => ({
+  syncOtherGithubTokenFiles: rs.fn(async () => {}),
+  githubTokenUsage: rs.fn(() => []),
   syncProviderTokenFile: rs.fn(async () => {}),
   clearProviderTokenFile: rs.fn(async () => {}),
 }));

@@ -27,6 +27,8 @@ const {
 // Both the sync and clear halves are stubbed: `makeAuthorizedRegistry` imports a
 // bundle (→ custody sync fires) before the test tears down (→ custody clear).
 rs.mock("../../connections/oauth/provider-token-files.js", () => ({
+  syncOtherGithubTokenFiles: rs.fn(async () => {}),
+  githubTokenUsage: rs.fn(() => []),
   syncProviderTokenFile,
   clearProviderTokenFile,
 }));
@@ -36,6 +38,7 @@ rs.mock("../../connections/oauth/github-shell-integration.js", () => ({
 }));
 rs.mock("../../connections/oauth/oauth-providers.js", () => ({
   OAUTH_PROVIDERS: ["google", "github"],
+  GITHUB_PROVIDERS: new Set(["github"]),
   isOAuthProvider: (value: string) => ["google", "github"].includes(value),
   getEnabledOAuthProviders: () => ["github", "google"],
   isEnabledOAuthProvider: () => true,
