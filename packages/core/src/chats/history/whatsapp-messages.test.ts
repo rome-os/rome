@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { countingDb, createTestDb, type TestDb } from "../../test/db.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import type { DrizzleDb } from "../../db/index.js";
-import { waChats, waContacts, waMessages } from "../../db/schema.js";
+import { channels as channelRecords, waChats, waContacts, waMessages } from "../../db/schema.js";
 import {
   testAccountMessagesContract,
   testMessagesQueryContract,
@@ -269,8 +269,20 @@ describe("whatsAppMessages", () => {
       .insert(waMessages)
       .values([said("w", "work"), said("h", "home")])
       .run();
+    testDb.db
+      .insert(channelRecords)
+      .values(
+        ["work", "home"].map((account) => ({
+          id: `channel-${account}`,
+          connectionKind: "whatsapp",
+          platform: "whatsapp",
+          platformAccountId: account,
+          createdAt: new Date(0),
+        })),
+      )
+      .run();
     const ids = async (account: string) =>
-      (await whatsAppMessages(testDb.db, () => account).query({})).map((m) => m.messageId);
+      (await whatsAppMessages(testDb.db, `channel-${account}`).query({})).map((m) => m.messageId);
 
     expect(await ids("work")).toEqual(["w"]);
     expect(await ids("home")).toEqual(["h"]);

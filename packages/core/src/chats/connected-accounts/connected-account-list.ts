@@ -7,11 +7,11 @@
 
 import type { Connection } from "../../connections/types.js";
 import type { DrizzleDb } from "../../db/index.js";
-import { accountOfChannel } from "../../db/repositories/channel-records.js";
 import type { Accounts } from "../accounts/accounts.js";
 import type { Channel, Channels } from "./connected-account.js";
 import { type ReadBack, readingBack } from "./admission.js";
-import { type ChannelOf, connectionPorts, type ConnectionPortsDeps } from "./connection-ports.js";
+import { connectionPorts, type ConnectionPortsDeps } from "./connection-ports.js";
+import type { Messages } from "../history/messages.js";
 import { linkedInMessages } from "../history/linkedin-messages.js";
 import { whatsAppMessages } from "../history/whatsapp-messages.js";
 
@@ -62,18 +62,16 @@ export function channelList(deps: {
    *  handed on. */
   readBack?: ReadBack;
 }): Channel[] {
-  // A mirror's channel reads what its own account synced.
-  const accountIdOf = (name: string) => accountOfChannel(deps.db, name)?.id ?? null;
   const reads: Array<Pick<Channel, "name" | "accounts" | "messages">> = [
     {
       name: "whatsapp",
       accounts: deps.whatsAppAccounts,
-      messages: whatsAppMessages(deps.db, () => accountIdOf("whatsapp")),
+      messages: whatsAppMessages(deps.db),
     },
     {
       name: "linkedin",
       accounts: deps.linkedInAccounts,
-      messages: linkedInMessages(deps.db, () => accountIdOf("linkedin")),
+      messages: linkedInMessages(deps.db),
     },
   ];
   const connections = deps.connections;
@@ -101,7 +99,7 @@ export function channelList(deps: {
   if (connections) {
     for (const later of deps.laterChannels ?? []) {
       if (channels.some((channel) => channel.name === later.name)) continue;
-      const channel = laterChannel(connections, later.connectionKind, later.name);
+      const channel = laterChannel(deps.db, connections, later.connectionKind, later.name);
       if (channel) channels.push(channel);
     }
   }
@@ -114,21 +112,33 @@ function readBackOn(channel: Channel, readBack: ReadBack | undefined): Channel {
   return { ...channel, messages: readingBack(channel.messages, readBack) };
 }
 
+/** The connection kinds whose messages a sync stores, each with the history of
+ *  one of its channels. */
+const STORED_MESSAGES: Partial<Record<string, (db: DrizzleDb, channel: string) => Messages>> = {
+  whatsapp: whatsAppMessages,
+  linkedin: linkedInMessages,
+};
+
 /**
  * A later channel of `connectionKind`, named `name`, backed by its own Connection.
- * Null when the connection kind has no Talk. It has no address book or store of its
- * own: those a connection kind keeps are its first channel's.
+ * Null when the connection kind has no Talk. It has no address book of its own, and of a
+ * stored history only its own account's messages: the first channel's address
+ * book and account reads cover every account of the kind.
  *
  * Build it once per registry and name, as `channelList` does for the first
  * channel of each connection kind: its inbound port runs admission for every message.
  */
 function laterChannel(
+  db: DrizzleDb,
   connections: ConnectionPortsDeps,
   connectionKind: string,
   name: string,
 ): Channel | null {
   const backed = connectionPorts(connections, connectionKind, name);
-  return backed && { name, accounts: null, ...backed };
+  if (!backed) return null;
+  const stored = STORED_MESSAGES[connectionKind]?.(db, name);
+  const messages = stored ? { ...stored, byAccount: null } : backed.messages;
+  return { name, accounts: null, ...backed, messages };
 }
 
 /**
@@ -140,12 +150,12 @@ function laterChannel(
  * Connection receives, so the new channel hears its first message.
  */
 export function joinLaterChannel(
-  deps: ConnectionPortsDeps & { channelOf: ChannelOf; channels: Channel[]; readBack?: ReadBack },
+  deps: ConnectionPortsDeps & { db: DrizzleDb; channels: Channel[]; readBack?: ReadBack },
   connection: Pick<Connection, "id" | "connectionKind">,
 ): Channel | null {
   const name = deps.channelOf(connection);
   if (name === null || deps.channels.some((channel) => channel.name === name)) return null;
-  const later = laterChannel(deps, connection.connectionKind, name);
+  const later = laterChannel(deps.db, deps, connection.connectionKind, name);
   if (!later) return null;
   const channel = readBackOn(later, deps.readBack);
   deps.channels.push(channel);
