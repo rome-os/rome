@@ -5,6 +5,7 @@ Durable design documentation for Rome. For the rules used when writing docs, see
 ## What lives where
 
 - [`VISION.md`](../VISION.md) (repo root) — why Rome exists, posture constraints, scope.
+- [`PRODUCT.md`](../PRODUCT.md) (repo root) — who Rome is for, and the principles that decide a product question.
 - [`domains/`](domains/README.md) — the shared language for chats, accounts, agents and connections, one file per context, with the context map. [authoring/domains.md](authoring/domains.md) defines the family.
 - [`concepts/`](concepts/index.md) — entity definitions outside those contexts. The single source of truth for what each remaining term means.
 - [`architecture/`](architecture/index.md) — the components on each surface and the invariants binding them.
