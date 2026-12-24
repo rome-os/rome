@@ -533,7 +533,7 @@ button.rome-upgrade-row:hover {
   position: relative;
   color: inherit;
   text-decoration: none;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   background-color: color-mix(in oklab, var(--foreground) 7%, transparent);
   @apply px-1;
   box-decoration-break: clone;
@@ -553,11 +553,11 @@ button.rome-upgrade-row:hover {
 [data-task-link-mark] {
   position: absolute;
   top: calc(1em - 12px);
-  left: 4px;
+  @apply left-1;
 }
 
 [data-task-link-name] {
-  padding-left: 18px;
+  @apply pl-4.5;
 }
 
 [data-task-link-mark] > * {

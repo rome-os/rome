@@ -8,11 +8,16 @@ const TASKS = [
   { id: "flights", name: "Lisbon：比较三月的 flights，整理成 price table" },
   { id: "hotels", name: "Kyoto Trip：把酒店清单的 Google 表改成 shared" },
   { id: "path", name: "packages/web/src/components/chat/task-link/TaskLink.test.tsx" },
+  { id: "table", name: "Internationalization" },
 ];
-const [flights, hotels, path] = TASKS.map(({ id, name }) => taskLink(name, id));
+const [flights, hotels, path, table] = TASKS.map(({ id, name }) => taskLink(name, id));
 const REPLY = `开工了，两件事各一个：${flights}、${hotels}。等两个都做完了，我就把 list 发给你。\n\nThen ${path}, last.`;
 
-async function openReply(page: Page) {
+const TABLE = `| Task | Where | Next step |
+| --- | --- | --- |
+| ${table} | Lisbon and Porto | Pick a departure date |`;
+
+async function openReply(page: Page, reply: string, chips: number) {
   await page.addInitScript(
     ({ tasks, reply }) => {
       const fetch = window.fetch.bind(window);
@@ -41,10 +46,10 @@ async function openReply(page: Page) {
         return fetch(input, init);
       };
     },
-    { tasks: TASKS, reply: REPLY },
+    { tasks: TASKS, reply },
   );
   await page.goto("/message");
-  await expect(page.locator('[data-task-link][data-status="active"]')).toHaveCount(TASKS.length, {
+  await expect(page.locator('[data-task-link][data-status="active"]')).toHaveCount(chips, {
     timeout: 30_000,
   });
   await page.evaluate(() => document.fonts.ready);
@@ -84,7 +89,7 @@ function measureChips(page: Page) {
 for (const width of [320, 390, 640, 1280]) {
   test(`task links wrap inside their bubble at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
-    await openReply(page);
+    await openReply(page, REPLY, 3);
 
     const chips = await measureChips(page);
     for (const chip of chips) {
@@ -95,3 +100,13 @@ for (const width of [320, 390, 640, 1280]) {
     if (width < 640) expect(Math.min(...chips.map((chip) => chip.lines))).toBeGreaterThan(1);
   });
 }
+
+test("a table column does not split a word of a task link", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 900 });
+  await openReply(page, TABLE, 1);
+
+  const lines = await page
+    .locator("[data-task-link]")
+    .evaluate((chip) => chip.getClientRects().length);
+  expect(lines).toBe(1);
+});
