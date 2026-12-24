@@ -1165,7 +1165,7 @@ describe("WorkerRpcServer event discovery", () => {
     });
   });
 
-  it("passes events.searchCatalog's match through to the event service", async () => {
+  it("passes events.searchCatalog's match and account through to the event service", async () => {
     const eventService = new EventService(testEvents().events, new EventCatalog());
     const search = rs
       .spyOn(eventService, "search")
@@ -1176,10 +1176,12 @@ describe("WorkerRpcServer event discovery", () => {
     const response = await rpc(fake, "events.searchCatalog", {
       query: "github",
       match: { "repository.full_name": "acme/widgets" },
+      account: "octocat",
     });
 
     expect(search).toHaveBeenCalledWith("github", 10, {
       match: { "repository.full_name": "acme/widgets" },
+      account: "octocat",
     });
     expect(response.result).toEqual({ entries: [], total: 0, matchError: "not connected" });
   });

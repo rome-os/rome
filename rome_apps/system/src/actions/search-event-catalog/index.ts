@@ -35,6 +35,14 @@ export const searchEventCatalogInputSchema = z.object({
     .describe(
       'Optional payload field values naming a subscription target, e.g. {"repository.full_name": "acme/widgets"}. Each subscribable result then reports `active`: whether the producer already delivers it there. Asks the provider, so leave it out when you only need names and fields.',
     ),
+  account: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "Only with `match`, for events of a connected account, such as GitHub's: whose events. May be left out while the service has one account.",
+    ),
 });
 
 export type SearchEventCatalogInput = z.infer<typeof searchEventCatalogInputSchema>;
@@ -52,7 +60,7 @@ export async function searchEventCatalog(
   const { entries, total, matchError } = await deps.eventCatalog.search(
     input.query,
     input.limit,
-    input.match ? { match: input.match } : {},
+    input.match ? { match: input.match, ...(input.account ? { account: input.account } : {}) } : {},
   );
   log.info("searched event catalog", { query: input.query, returned: entries.length, total });
   return { events: entries, total, ...(matchError ? { matchError } : {}) };

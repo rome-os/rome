@@ -130,10 +130,13 @@ export class EventSources {
     eventName: string,
     filter: EventFilterCondition[],
     run: RunEnsureAction,
+    asked?: string,
   ): Promise<{ ok: true; active: boolean } | { ok: false; error: string }> {
+    const { account, error } = this.deps.eventAccountFor?.(eventName, asked) ?? {};
+    if (error !== undefined) return { ok: false, error };
     const source = this.sourceFor(eventName);
     if (!source) return { ok: false, error: `No app declares "${eventName}"` };
-    const result = await this.ensure(source, eventName, filter, run, true);
+    const result = await this.ensure(source, eventName, filter, run, true, account);
     if (!result.ok) return result;
     return { ok: true, active: result.subscription === "active" };
   }

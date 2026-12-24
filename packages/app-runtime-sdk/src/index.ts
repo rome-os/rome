@@ -3233,6 +3233,9 @@ export interface EventCatalogSearchOptions {
    * subscribable match reports `active`; this asks the producer, so it costs
    * one provider API call per returned type. */
   match?: Record<string, string>;
+  /** With `match`: the connected account whose events are meant. It may be left out while the
+   * service has one account. */
+  account?: string;
 }
 
 export interface PollTrigger {
