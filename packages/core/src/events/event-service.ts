@@ -116,7 +116,7 @@ export class EventService implements EventPublisher, EventCatalogReader {
         entries.push(entry);
         continue;
       }
-      const probe = await sources.probe(entry.eventType, filter, run);
+      const probe = await sources.probe(entry.eventType, filter, run, options.account);
       if (probe.ok) {
         entries.push({ ...entry, active: probe.active });
         continue;

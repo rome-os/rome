@@ -273,6 +273,7 @@ export class EventCatalogProxy implements EventCatalogReader {
       query,
       limit,
       ...(options.match ? { match: options.match } : {}),
+      ...(options.account ? { account: options.account } : {}),
     });
   }
 }

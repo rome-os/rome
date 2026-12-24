@@ -109,6 +109,7 @@ const EventsSearchCatalogParams = z.object({
   query: z.string().default(""),
   limit: z.number().int().positive().max(50).default(10),
   match: z.record(z.string(), z.string()).optional(),
+  account: z.string().optional(),
 });
 
 export interface WorkerRpcServices {
@@ -314,11 +315,14 @@ export class WorkerRpcServer {
   }
 
   private async handleEventsSearchCatalog(params: unknown): Promise<unknown> {
-    const { query, limit, match } = parseWorkerCallParams(
+    const { query, limit, match, account } = parseWorkerCallParams(
       "events.searchCatalog",
       EventsSearchCatalogParams,
       params,
     );
-    return await this.services.eventService.search(query, limit, match ? { match } : {});
+    return await this.services.eventService.search(query, limit, {
+      ...(match ? { match } : {}),
+      ...(account ? { account } : {}),
+    });
   }
 }

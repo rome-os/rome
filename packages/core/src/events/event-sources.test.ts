@@ -92,11 +92,14 @@ describe("EventSources", () => {
       });
       const run = rs.fn<RunEnsureAction>();
       expect(await two.prepareWait("mail", [], run)).toEqual({ ok: false, error: "Which one?" });
+      expect(await two.probe("mail", [], run)).toEqual({ ok: false, error: "Which one?" });
       expect(waits).toEqual([]);
       expect(await two.prepareWait("mail", [], run, "yu@acme.com")).toMatchObject({ ok: true });
       expect(waits).toEqual([
         { eventName: "mail", filter: [], account: "yu@acme.com", dryRun: false },
       ]);
+      await two.probe("mail", [], run, "yu@acme.com");
+      expect(waits[1]).toMatchObject({ account: "yu@acme.com", dryRun: true });
     });
 
     it("calls the ensure action and returns its subscription", async () => {
