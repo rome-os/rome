@@ -273,7 +273,7 @@ async function resolveGuardianThreadId(
   }
   const accounts = await deps.access.guardianAccounts();
   const there = accounts.filter((candidate) => candidate.platform === platform);
-  let [account] = there;
+  let account = there.at(0);
   if (from && there.some(({ id }) => id === from.id)) {
     const connected = new Set(
       (await channels.list()).flatMap((summary) =>
