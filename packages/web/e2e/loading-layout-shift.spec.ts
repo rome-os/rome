@@ -3,6 +3,8 @@ import { expect, type Page, test } from "@playwright/test";
 /** Pages whose loading placeholders stand in for the content at its own size. */
 const ROUTES = [
   "/settings/general",
+  // No AI account, so Rome credits stand above the account cards.
+  "/settings/general?aiTools=none",
   "/settings/team",
   "/settings/connections",
   "/settings/devices",

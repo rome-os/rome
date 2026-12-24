@@ -90,6 +90,8 @@ export function TeamSection() {
   const { copy } = useCopyFeedback();
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
+  // Held here, so an address typed before the team failed to load is there after Retry.
+  const [inviteEmail, setInviteEmail] = useState("");
   const { confirm, dialog } = useConfirm();
   const refresh = () => queryClient.invalidateQueries({ queryKey: TEAM_QUERY_KEY });
 
@@ -243,7 +245,12 @@ export function TeamSection() {
   return (
     <div className="flex w-full max-w-2xl flex-col gap-4">
       <TeamCard title={t("team.members.title")} count={pending ? null : emails.length}>
-        <InviteRow ready={!pending} onCreated={() => void refresh()} />
+        <InviteRow
+          email={inviteEmail}
+          setEmail={setInviteEmail}
+          ready={!pending}
+          onCreated={() => void refresh()}
+        />
         {guardianRow && emails.length === 0 && (
           <ul className="divide-y divide-border">{guardianRow}</ul>
         )}
@@ -570,16 +577,19 @@ function TeamRowSkeleton({ mine, panels }: { mine: boolean; panels: number }) {
  * row hands over the link to send another way.
  */
 function InviteRow({
+  email,
+  setEmail,
   ready,
   onCreated,
 }: {
+  email: string;
+  setEmail: (email: string) => void;
   /** False until the team is first read: a read already on its way when an invite
    *  is made would answer without it. */
   ready: boolean;
   onCreated: () => void;
 }) {
   const { t } = useTranslation("settings");
-  const [email, setEmail] = useState("");
   const [error, setError] = useState("");
   const [sending, setSending] = useState(false);
   const [handOver, setHandOver] = useState<HandOver | null>(null);

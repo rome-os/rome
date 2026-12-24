@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { RomeCreditsResponse, RomeCreditsView } from "@rome/api-types/rome-credits";
 
 import { RomeLogo } from "@/components/logo";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 
 type RomeCreditsState = "inUse" | "usedUp" | "paused";
 
@@ -111,6 +112,29 @@ export function RomeCreditsRow({
           style={{ width: `${remainingPercent}%` }}
         />
       </div>
+    </div>
+  );
+}
+
+/** The row while the balance loads, at the loaded row's height. */
+export function RomeCreditsRowSkeleton() {
+  return (
+    <div aria-hidden className="px-4 py-2">
+      <div className="flex items-center gap-2">
+        <InlineSkeleton className="size-7 shrink-0" />
+        <p className="min-w-0 flex-1 text-ui">
+          <InlineSkeleton className="h-3.5 w-24" />
+        </p>
+        <div className="ml-auto shrink-0 text-right">
+          <p className="text-title">
+            <InlineSkeleton className="h-4 w-14" />
+          </p>
+          <p className="text-aux">
+            <InlineSkeleton className="h-3 w-20" />
+          </p>
+        </div>
+      </div>
+      <div className="mt-2 mb-1 h-1.5 rounded-full bg-border-subtle" />
     </div>
   );
 }

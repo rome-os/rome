@@ -20,7 +20,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetTitle } from "@/components/ui/sheet";
-import { InlineSkeleton } from "@/components/inline-skeleton";
+import { TextSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -42,6 +42,7 @@ import {
   type VaultItem,
   vaultLockedText,
 } from "@/lib/vault-api";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 
 /** Blank form for "add"; prefilled name+label (value always retyped) for
  * "replace". The value is write-only end to end: the API never returns it, so
@@ -190,19 +191,22 @@ function KeysRow<T extends KeyRowItem>({ spec }: { spec: KeysRowSpec<T> }) {
   };
   const keysQuery = useQuery({ queryKey: spec.queryKey, queryFn: spec.fetch });
   const count = keysQuery.data?.length;
+  const lastCount = useRememberedCount(`keys.${spec.i18nPrefix}`, count, 0);
+  const countText = (stored: number) =>
+    stored === 0 ? tk("noKeysYet") : tk("keyCount", { count: stored });
 
   const summary =
     count === undefined ? (
       keysQuery.isPending ? (
         // Holds the count's place, so the line wraps as it will once it loads.
         <>
-          <InlineSkeleton className="h-3 w-10" /> · {tk("summary")}
+          <TextSkeleton>{countText(lastCount)}</TextSkeleton> · {tk("summary")}
         </>
       ) : (
         tk("summary")
       )
     ) : (
-      `${count === 0 ? tk("noKeysYet") : tk("keyCount", { count })} · ${tk("summary")}`
+      `${countText(count)} · ${tk("summary")}`
     );
 
   return (

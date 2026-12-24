@@ -32,7 +32,7 @@ import {
 } from "@/components/default-provider";
 import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/ui/icon-button";
-import { RomeCreditsRow } from "@/components/rome-credits-row";
+import { RomeCreditsRow, RomeCreditsRowSkeleton } from "@/components/rome-credits-row";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import {
@@ -934,7 +934,8 @@ export function AiToolsPanel({
   const fetchesRomeCredits = showRomeCredits && providedRomeCredits === undefined;
   // Rome Cloud owns the balance. A failed read keeps the last known one rather
   // than hiding the row during a transient outage.
-  const { data: fetchedRomeCredits = null } = useRomeCredits(fetchesRomeCredits);
+  const creditsQuery = useRomeCredits(fetchesRomeCredits);
+  const fetchedRomeCredits = creditsQuery.data ?? null;
   const romeCredits = providedRomeCredits === undefined ? fetchedRomeCredits : providedRomeCredits;
 
   function handleTerminalClose() {
@@ -1265,12 +1266,31 @@ export function AiToolsPanel({
     useRememberedCount(`${shapesKey}.second`, cardShapes?.[1], CARD_SIGNED_OUT),
   ];
 
+  const creditsPending =
+    showRomeCredits &&
+    (cardsPending || (fetchesRomeCredits && noAccountLoggedIn && awaitsFirstRead(creditsQuery)));
+  const creditsKnown =
+    !creditsPending &&
+    status.data !== undefined &&
+    !(fetchesRomeCredits && noAccountLoggedIn && creditsQuery.data === undefined);
+  const creditsShown = showRomeCredits && romeCredits !== null && statusLoaded && noAccountLoggedIn;
+  const creditsRows = useRememberedCount(
+    `${shapesKey}.credits`,
+    creditsKnown ? Number(creditsShown) : undefined,
+    0,
+  );
+
   const panel = (
     <PanelMeasure>
       <PanelSection>
         {showHeader && <DefaultProviderNote state={defaultProvider} />}
         <div className="flex flex-col gap-3">
-          {showRomeCredits && romeCredits && statusLoaded && noAccountLoggedIn && (
+          {creditsPending && creditsRows > 0 && (
+            <div className="overflow-hidden rounded-12 border border-border bg-surface py-2">
+              <RomeCreditsRowSkeleton />
+            </div>
+          )}
+          {!creditsPending && creditsShown && romeCredits && (
             <div className="overflow-hidden rounded-12 border border-border bg-surface py-2">
               <RomeCreditsRow
                 credits={romeCredits}

@@ -41,7 +41,12 @@ const settingsKey = ["voice-conversation", "settings"];
  * it is picked, and how fast. Every conversation reads them as it starts, on
  * the web and on iPhone. Absent where no voice conversation is offered.
  */
-export function VoiceConversationRows() {
+export function VoiceConversationRows({
+  ready = true,
+}: {
+  /** False while it is not known whether voice is offered here: nothing can be changed yet. */
+  ready?: boolean;
+}) {
   const { t, i18n } = useTranslation("settings");
   const uid = useId();
   const client = useQueryClient();
@@ -111,7 +116,7 @@ export function VoiceConversationRows() {
           <Button
             variant={sample.playing ? "secondary" : "ghost"}
             size="icon-sm"
-            disabled={!settings}
+            disabled={!ready || !settings}
             aria-pressed={sample.playing}
             aria-label={sampleLabel}
             title={sampleLabel}
@@ -128,7 +133,7 @@ export function VoiceConversationRows() {
           <Select
             value={settings?.voice ?? ""}
             // One save at a time, so an older answer never replaces a newer pick.
-            disabled={!settings || mutation.isPending}
+            disabled={!ready || !settings || mutation.isPending}
             onValueChange={(voice) => update({ voice: voice as VoiceConversationVoice }, true)}
           >
             <SelectTrigger
@@ -163,7 +168,7 @@ export function VoiceConversationRows() {
         <FormRowControl>
           <Select
             value={settings ? String(settings.speed) : ""}
-            disabled={!settings || mutation.isPending}
+            disabled={!ready || !settings || mutation.isPending}
             onValueChange={(speed) => update({ speed: Number(speed) }, true)}
           >
             <SelectTrigger

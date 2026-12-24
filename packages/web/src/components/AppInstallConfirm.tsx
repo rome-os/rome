@@ -177,7 +177,7 @@ export function AppInstallConfirm({
   const displayName = listing?.name ?? listing?.id ?? listingId;
 
   if (loading) {
-    return <InstallConfirmSkeleton onCancel={onCancel} />;
+    return <InstallConfirmSkeleton scoped={scoped} onCancel={onCancel} />;
   }
 
   if (loadError) {
@@ -292,7 +292,14 @@ export function AppInstallConfirm({
 
 /** The install card while the listing loads. Labels and Cancel are already
  *  known, so only the listing's own values are placeholders. */
-function InstallConfirmSkeleton({ onCancel }: { onCancel: () => void }) {
+function InstallConfirmSkeleton({
+  scoped,
+  onCancel,
+}: {
+  /** Only a scoped listing names its publisher. */
+  scoped: boolean;
+  onCancel: () => void;
+}) {
   const { t } = useTranslation("apps");
   return (
     <section
@@ -310,7 +317,10 @@ function InstallConfirmSkeleton({ onCancel }: { onCancel: () => void }) {
         <InlineSkeleton className="h-3 w-full" />
       </p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-aux">
-        {(["version", "size", "publisher", "checksum"] as const).map((key) => (
+        {(scoped
+          ? (["version", "size", "publisher", "checksum"] as const)
+          : (["version", "size", "checksum"] as const)
+        ).map((key) => (
           <Fragment key={key}>
             <dt className="text-subtle-foreground">{t(`install.${key}`)}</dt>
             <dd>

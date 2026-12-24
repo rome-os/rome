@@ -1371,8 +1371,9 @@ function VoiceSection() {
         ) : (
           <VoiceInputRow info={info.data} failed={info.isError} />
         )}
-        <VoiceConversationRows />
-        <VoiceTermsRow />
+        {/* The group can still turn out not to be offered, so nothing in it acts before that. */}
+        <VoiceConversationRows ready={!info.isPending} />
+        <VoiceTermsRow ready={!info.isPending} />
       </FormRows>
     </SettingsGroup>
   );

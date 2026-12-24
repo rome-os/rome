@@ -10,3 +10,17 @@ export function InlineSkeleton({ className }: { className?: string }) {
     />
   );
 }
+
+/** A placeholder in the shape of `children`, the words expected there, so it
+ *  wraps onto as many lines as they will. */
+export function TextSkeleton({ children }: { children: string }) {
+  return (
+    <span
+      aria-hidden
+      data-slot="skeleton"
+      className="animate-pulse rounded-4 bg-muted box-decoration-clone text-transparent select-none"
+    >
+      {children}
+    </span>
+  );
+}

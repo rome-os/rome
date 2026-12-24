@@ -67,12 +67,12 @@ function mockBackend(options: BackendOptions = {}) {
         team.cloudEmailAccess = (body as { cloudEmailAccess: string[] }).cloudEmailAccess;
         return ok({ ok: true });
       }
+      const asked = structuredClone(team);
+      if (options.pendingLoad) await options.pendingLoad;
       if (failedLoads > 0) {
         failedLoads--;
         return respond(502, { error: "bad gateway" });
       }
-      const asked = structuredClone(team);
-      if (options.pendingLoad) await options.pendingLoad;
       return ok(asked);
     }
     const member = url.match(/^\/api\/team\/members\/([^/]+)$/);
@@ -430,6 +430,21 @@ describe("SettingsPage Team tab", () => {
       ]),
     );
     await waitFor(() => expect(screen.queryByText("Pending invites")).toBeNull());
+  });
+
+  it("keeps an address typed before the team fails to load", async () => {
+    let release = () => {};
+    const pendingLoad = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockBackend({ pendingLoad, failedLoads: 1 });
+    renderSettings("/settings/team");
+    const user = userEvent.setup();
+
+    await user.type(await inviteField(), "lin@example.com");
+    release();
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(((await inviteField()) as HTMLInputElement).value).toBe("lin@example.com");
   });
 
   it("shows a failed load with a retry", async () => {

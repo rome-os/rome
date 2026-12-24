@@ -18,6 +18,8 @@ import {
 } from "@/hooks/use-system-upgrade";
 import { offeredVersion } from "@/hooks/use-upgrade-available";
 import { fetchJson } from "@/lib/fetch-json";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
+import { TextSkeleton } from "@/components/inline-skeleton";
 
 /** Mirrors GET /api/build-info from @rome/core (build identity + boot version report). */
 interface BuildInfoResponse {
@@ -134,7 +136,14 @@ export function SystemVersionRow() {
     startCheck,
   } = versionCheck;
   const { restartingTo, restartTimedOut, targetConflict } = upgrade;
-  const unversioned = build !== null && build.version === null;
+  // A build without a version says so in more lines and offers no check, so a
+  // browser that last saw one keeps that shape while it reads the build again.
+  const unversioned =
+    useRememberedCount(
+      "system.unversioned",
+      build ? Number(build.version === null) : undefined,
+      0,
+    ) > 0 && !buildQuery.error;
 
   let status: ReactNode = null;
   if (restartingTo !== null) {
@@ -174,7 +183,11 @@ export function SystemVersionRow() {
   } else if (check) {
     status = t("system.upToDate", { version: check.latest.version });
   } else if (unversioned) {
-    status = t("system.upgradeUnsupported");
+    status = build ? (
+      t("system.upgradeUnsupported")
+    ) : (
+      <TextSkeleton>{t("system.upgradeUnsupported")}</TextSkeleton>
+    );
   } else if (build?.upgradedSinceLastBoot && build.version) {
     status = (
       <span className="text-success-fg">
@@ -193,7 +206,13 @@ export function SystemVersionRow() {
           </FormRowDescription>
         ) : (
           <FormRowDescription>
-            {build ? (build.version ?? t("system.versionUnknown")) : "…"}
+            {build ? (
+              (build.version ?? t("system.versionUnknown"))
+            ) : unversioned ? (
+              <TextSkeleton>{t("system.versionUnknown")}</TextSkeleton>
+            ) : (
+              "…"
+            )}
             {build?.builtAt &&
               ` · ${t("system.builtAt", { builtAt: formatBuildDate(build.builtAt) })}`}
           </FormRowDescription>

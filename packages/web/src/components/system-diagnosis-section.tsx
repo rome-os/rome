@@ -16,6 +16,8 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetTitle } from "@/components/ui/sheet";
 import { fetchJson } from "@/lib/fetch-json";
 import { beginInstanceEnroll } from "@/lib/instance-enroll";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
+import { TextSkeleton } from "@/components/inline-skeleton";
 
 /** Mirrors GET /api/diagnosis from @rome/core. */
 interface DiagnosisResponse {
@@ -98,6 +100,11 @@ export function SystemDiagnosisRow({ details }: { details?: ReactNode }) {
       }),
   });
   const d = query.data ?? null;
+  // A problem takes a longer line and a wider badge than a pass, so a browser
+  // that last saw one holds their place.
+  const holdsProblem =
+    useRememberedCount("system.degraded", d ? Number(d.status !== "ok") : undefined, 0) > 0 &&
+    query.isLoading;
 
   return (
     <>
@@ -105,14 +112,26 @@ export function SystemDiagnosisRow({ details }: { details?: ReactNode }) {
         <FormRowHeading>
           <FormRowLabel>{t("advanced.diagnosis.title")}</FormRowLabel>
           <FormRowDescription>
-            {query.isLoading
-              ? t("advanced.diagnosis.loading")
-              : !d
-                ? t("advanced.diagnosis.loadFailed")
-                : t(`advanced.diagnosis.summary.${d.status}`)}
+            {holdsProblem ? (
+              <>
+                <span className="sr-only">{t("advanced.diagnosis.loading")}</span>
+                <TextSkeleton>{t("advanced.diagnosis.summary.degraded")}</TextSkeleton>
+              </>
+            ) : query.isLoading ? (
+              t("advanced.diagnosis.loading")
+            ) : !d ? (
+              t("advanced.diagnosis.loadFailed")
+            ) : (
+              t(`advanced.diagnosis.summary.${d.status}`)
+            )}
           </FormRowDescription>
         </FormRowHeading>
         <FormRowControl>
+          {holdsProblem && (
+            <Badge variant="muted">
+              <TextSkeleton>{t("advanced.diagnosis.status.degraded")}</TextSkeleton>
+            </Badge>
+          )}
           {d && (
             <Badge variant={d.status === "ok" ? "success" : "destructive"}>
               {t(`advanced.diagnosis.status.${d.status}`)}
