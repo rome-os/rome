@@ -25,8 +25,9 @@ import { whatsAppMessages } from "../history/whatsapp-messages.js";
  * Where an answer comes from is the channel's business. WhatsApp's and
  * LinkedIn's address books and stores read tables a sync fills; every connection kind
  * with a Talk backs its channel's `send` and `inbound` through its Connection.
- * A channel a Connection backs has `messages` only where its Talk reads the
- * platform's own history live, as Discord's does.
+ * A channel a Connection backs has `messages` only where a sync stores its
+ * kind's messages, or where its Talk reads the platform's own history live, as
+ * Discord's does.
  * A channel answering the same questions from a live API call implements the
  * same ports and joins the same way.
  *
