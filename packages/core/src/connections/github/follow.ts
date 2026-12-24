@@ -94,9 +94,7 @@ export function followGithub(
   const end = (key: string, before: Followed, url: string) => {
     const target = targetOfKey(key);
     const app = gatewayFor(target);
-    const ended = app
-      ? app.gateway.stop(app.repo)
-      : removeMadeHooks(ask, target, url, connected(), before.hook?.id);
+    const ended = app ? app.gateway.stop(app.repo) : removeMadeHooks(ask, target, url, connected);
     const unanswered: Settled = {
       followed: { ...before, sure: false },
       refused: [],

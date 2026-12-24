@@ -105,8 +105,6 @@ function urlsBeside(url: string, connected: readonly string[]) {
   return {
     isFormer,
     isMade,
-    isAnothers,
-    isOurs: (each: string | undefined) => isMade(each) || isFormer(each),
   };
 }
 
@@ -126,7 +124,8 @@ export interface KnownHook {
 /**
  * Has Rome's one webhook on the target deliver `events`, and answers it. One an older Rome
  * made moves to `url` and keeps its events. The `others` of Rome's are then for the caller to
- * delete: this one delivers their events too. A failure of `hooks`, which reads what is there,
+ * delete: this one delivers their events too. One of a connection that is gone is always among
+ * them, as its disconnect may still be deleting it, and its events were that account's. A failure of `hooks`, which reads what is there,
  * comes before anything is written.
  */
 export const keepHook = <E>(
@@ -150,13 +149,14 @@ export const keepHook = <E>(
   Effect.gen(function* () {
     const { url, secret, known } = wanted;
     const hooksPath = `${pathOf(target)}/hooks`;
-    const { isFormer, isOurs } = urlsBeside(url, wanted.connected);
+    const { isFormer, isMade } = urlsBeside(url, wanted.connected);
     const rank = ({ id, config }: GithubHook) =>
       id === known?.id ? 0 : config?.url === url ? 1 : 2;
 
     const ours = hooks
-      .filter(({ id, config }) => id === known?.id || isOurs(config?.url))
+      .filter(({ id, config }) => id === known?.id || config?.url === url || isFormer(config?.url))
       .sort((a, b) => rank(a) - rank(b));
+    const left = hooks.filter((each) => !ours.includes(each) && isMade(each.config?.url));
     const earlier = unionEvents(
       known?.earlier ?? [],
       ...ours
@@ -179,8 +179,9 @@ export const keepHook = <E>(
       (made) => (made as GithubHook).id,
     );
 
-    const [kept, ...others] = ours;
-    if (!kept) return { hook: { id: yield* create, earlier }, others: [] };
+    const [kept, ...rest] = ours;
+    const others = [...rest, ...left].map((other) => other.id);
+    if (!kept) return { hook: { id: yield* create, earlier }, others };
     const same =
       !wanted.rewrite &&
       kept.active !== false &&
@@ -201,7 +202,7 @@ export const keepHook = <E>(
                 ),
           ),
         );
-    return { hook: { id, earlier }, others: others.map((other) => other.id) };
+    return { hook: { id, earlier }, others };
   });
 
 /** Whether the webhook posts to `url`, asked when the answer to its move was lost. Taken for
@@ -226,27 +227,20 @@ export const removeHook = <E>(ask: AskGithub<E>, target: GithubTarget, id: numbe
 export const removeHooks = <E>(
   ask: AskGithub<E>,
   target: GithubTarget,
-  isOurs: (url: string | undefined, id: number) => boolean,
+  isOurs: (url: string | undefined) => boolean,
 ) =>
   Effect.gen(function* () {
-    const ours = (yield* hooksOf(ask, target)).filter(({ id, config }) => isOurs(config?.url, id));
+    const ours = (yield* hooksOf(ask, target)).filter(({ config }) => isOurs(config?.url));
     for (const { id } of ours) yield* removeHook(ask, target, id);
     return ours.length;
   });
 
-/** {@link removeHooks} for all that {@link keepHook} may have made for the connection at `url`,
- *  and for the one it `knows`, wherever that posts. One still at an older URL was not touched,
- *  and stays. So does one that another connection took over while this one was being
- *  disconnected. */
+/** {@link removeHooks} for all that {@link keepHook} may have made for the connection at `url`.
+ *  One still at an older URL was not touched, and stays. `connected` is asked once the webhooks
+ *  are read, so one of a connection made meanwhile stays too. */
 export const removeMadeHooks = <E>(
   ask: AskGithub<E>,
   target: GithubTarget,
   url: string,
-  connected: readonly string[],
-  knows?: number,
-) => {
-  const { isMade, isAnothers } = urlsBeside(url, connected);
-  return Effect.asVoid(
-    removeHooks(ask, target, (each, id) => isMade(each) || (id === knows && !isAnothers(each))),
-  );
-};
+  connected: () => readonly string[],
+) => Effect.asVoid(removeHooks(ask, target, (each) => urlsBeside(url, connected()).isMade(each)));
