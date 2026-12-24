@@ -1015,8 +1015,9 @@ device id and lists each capability with its title, prefix, `personal`,
 operations, `permission` (Health is always `unknown`, since HealthKit hides it),
 `live`, and for Health the source it `feeds`, `apple_health`. The device names
 the app install's personal-data origin as `originId`, and signing out reports an
-empty list first. Rome keeps an ability as on or off, so a denied `permission` reads
-as off. Each message the guardian sends carries the phone's device id
+empty list first. Rome keeps an ability with a denied `permission` as off and
+`not_allowed`, and one that is only not `live` as `switched_off`, as
+[Devices in Rome](#devices-in-rome) says. Each message the guardian sends carries the phone's device id
 in `x-rome-device`, so the agent knows which device they write from and can name it.
 
 The system sheet's text (`NSHealthShareUsageDescription`) says the same: the
@@ -1100,7 +1101,8 @@ for action arguments, examples, and result handling. Each command also accepts
 
 `rome-node device` reads the authorized device list from Cloud. It does not claim
 that listed devices are online. `device describe <id>` invokes `system.info`,
-which returns the computer name, platform, and supported actions.
+which returns the computer's name, platform and supported actions, and from a later
+version its [abilities](#what-a-computer-lets-rome-do) with the description of each tool.
 
 Use the selected device's `items[].id`. If the ID is missing in a later turn,
 read the list again before building the command. The CLI rejects the literal
