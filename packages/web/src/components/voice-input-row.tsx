@@ -156,9 +156,11 @@ function MicrophoneRow({ disabled }: { disabled: boolean }) {
   // names were kept gets its name.
   const stale = found !== null && (found.id !== chosen?.id || found.label !== chosen.label);
   useEffect(() => {
+    // A row that only holds its place changes no saved choice.
+    if (disabled) return;
     if (unplugged) setChosen(chooseMicrophone(null));
     else if (stale && found) setChosen(chooseMicrophone(found));
-  }, [unplugged, stale, found]);
+  }, [disabled, unplugged, stale, found]);
   const description = refused
     ? t("system.voiceInput.microphone.refused")
     : t("system.voiceInput.microphone.description");
