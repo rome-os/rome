@@ -994,17 +994,17 @@ async function main() {
     rulesOf: (connectionKind) => connectionRegistry.getDescriptor(connectionKind)?.chatRules,
   });
   // Every sender is admitted: Rome never asks a sender to pair. Only an account code is taken out of
-  // the chat, and every message said in a chat switched off but a stop said to
-  // Rome.
-  const admit: Admission = async (connectionId, connectionKind, message) => {
+  // the chat, and every message said in a chat switched off, or in a space
+  // where Rome does not listen, but a stop said to Rome.
+  const admit: Admission = async (connectionId, connectionKind, message, listening) => {
     // Before the inbox resolves the sender, so the first message already
     // reads as the guardian's.
     const ownAgent = connectionKind === AGENTS_KIND ? ownAccountAgentOf(message) : null;
     if (ownAgent) giveOwnAgent(ownAgent);
     await readBotsOfPersons(senderPlatformOf(connectionId, message), message);
-    // A code said in a chat switched off is still voided.
-    if (!(await heardAccountCode(connectionId, connectionKind, message))) return false;
-    return heardInChat(connectionId, connectionKind, message);
+    // A code said where Rome does not hear is still voided.
+    if (!(await heardAccountCode(connectionId, connectionKind, message, listening))) return false;
+    return heardInChat(connectionId, connectionKind, message, listening);
   };
   const entryOf: MessageEntry = (connectionId, message, installation) =>
     entrance.message({

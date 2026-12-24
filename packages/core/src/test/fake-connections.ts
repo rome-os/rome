@@ -40,8 +40,8 @@ export function portsOver(
   registry: HeldRegistry,
   channelOf: ChannelOf = (connection) => connection.connectionKind,
   accountOf: (connectionId: string) => Account | null = () => null,
+  messaging = messagingOver(registry, accountOf),
 ): ConnectionPortsDeps & { messaging: ReturnType<typeof connectionMessaging> } {
-  const messaging = messagingOver(registry, accountOf);
   return { registry, messaging, arrivals: arrivals(messaging, channelOf), channelOf, accountOf };
 }
 

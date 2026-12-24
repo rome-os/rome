@@ -81,8 +81,11 @@ export const METHODS: {
 export function createMessaging(held: HeldAccounts, unheard: UnheardSpaces): Messaging {
   return {
     ...accountSpaces(held, unheard),
-    // Rome hears every space alike: Chats does not leave any out yet.
-    start: (hear) => held.receive((message, on) => hear(message, on, true)),
+    start: (hear) =>
+      held.receive((message, on) => {
+        const id = message.where.space ?? on.id;
+        return hear(message, on, !unheard.has({ account: on, id }));
+      }),
     send: (from, chatId, message) =>
       Effect.suspend(
         () =>
