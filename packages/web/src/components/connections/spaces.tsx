@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { ChevronRight } from "lucide-react";
@@ -36,6 +36,12 @@ export const spaceName = ({ id, name }: ListedSpace, t: TFunction<"settings">): 
 export const matches = (name: string, query: string): boolean =>
   name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 
+interface PlaceList {
+  onOpen: (space: ListedSpace) => void;
+  query: string;
+  onQuery: (query: string) => void;
+}
+
 /**
  * Where Rome listens in one account, as rows of its card: the switch itself for
  * an account its app does not divide, and otherwise a row for each place, which
@@ -45,14 +51,13 @@ export function SpaceBlock({
   service,
   connection,
   connections,
-  onOpen,
+  ...list
 }: {
   service: string;
   connection: ApiConnection;
   /** Those of the kind. */
   connections: readonly ApiConnection[];
-  onOpen: (spaceId: string) => void;
-}) {
+} & PlaceList) {
   const { t } = useTranslation("settings");
   const { data, isError, refetch } = useSpaces(connections);
   if (!data) {
@@ -77,7 +82,7 @@ export function SpaceBlock({
   if (spaces.whole) return <ListeningRow space={spaces.whole} />;
   const divided = spaces.places.length > 0 || spaces.partial;
   return divided ? (
-    <Places service={service} spaces={spaces} connection={connection} onOpen={onOpen} />
+    <Places service={service} spaces={spaces} connection={connection} {...list} />
   ) : null;
 }
 
@@ -86,14 +91,14 @@ function Places({
   spaces: { places, partial },
   connection,
   onOpen,
+  query,
+  onQuery,
 }: {
   service: string;
   spaces: AccountSpaces;
   connection: ApiConnection;
-  onOpen: (spaceId: string) => void;
-}) {
+} & PlaceList) {
   const { t } = useTranslation("settings");
-  const [query, setQuery] = useState("");
   const expired = connection.state === "broken";
   const found = places.filter((space) => matches(spaceName(space, t), query));
   const inNoServer = !partial && places.every(({ id }) => id === DIRECT_MESSAGES);
@@ -115,12 +120,12 @@ function Places({
           <SearchField
             label={t("connections.spaces.searchServers")}
             value={query}
-            onChange={setQuery}
+            onChange={onQuery}
           />
         </ListRow>
       ) : null}
       {found.map((space) => (
-        <PlaceRow key={space.id} space={space} onOpen={() => onOpen(space.id)} />
+        <PlaceRow key={space.id} space={space} onOpen={() => onOpen(space)} />
       ))}
       {found.length === 0 && query ? <NoMatch query={query} /> : null}
       {partial ? (
@@ -213,7 +218,13 @@ export function OpeningRow({
 }
 
 /** The switch for whether Rome listens in a space. */
-function ListeningRow({ space }: { space: ListedSpace }) {
+function ListeningRow({
+  space,
+  onChanged,
+}: {
+  space: ListedSpace;
+  onChanged?: (listening: boolean) => void;
+}) {
   const { t } = useTranslation("settings");
   const id = useId();
   const change = useSetListening();
@@ -237,7 +248,10 @@ function ListeningRow({ space }: { space: ListedSpace }) {
         checked={listening}
         disabled={change.isPending}
         onCheckedChange={(next) =>
-          change.mutate({ account: space.account, id: space.id, listening: next })
+          change.mutate(
+            { account: space.account, id: space.id, listening: next },
+            { onSuccess: () => onChanged?.(next) },
+          )
         }
       />
     </ListRow>
@@ -252,6 +266,7 @@ export function SpacePane({
   backLabel,
   status,
   reconnect,
+  onChanged,
   onClose,
 }: {
   space: ListedSpace;
@@ -262,6 +277,7 @@ export function SpacePane({
   /** Why the account needs the guardian, when it does. */
   status: ReactNode;
   reconnect: ReactNode;
+  onChanged: (listening: boolean) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation("settings");
@@ -281,7 +297,7 @@ export function SpacePane({
       action={reconnect}
     >
       <List className="overflow-hidden rounded-12 border border-border">
-        <ListeningRow space={space} />
+        <ListeningRow space={space} onChanged={onChanged} />
         {server ? <ServerTrust serverId={space.id} /> : null}
       </List>
       {server ? <ServerLeave serverId={space.id} name={name} onLeft={onClose} /> : null}

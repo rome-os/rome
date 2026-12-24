@@ -4,6 +4,7 @@ import type { TFunction } from "i18next";
 import { Bot } from "lucide-react";
 import { agentLabel } from "@rome/api-types/account-agents";
 import type { ChatLink } from "@rome/api-types/connection-kinds";
+import type { ListedSpace } from "@rome/api-types/spaces";
 import { ChatRulesSection } from "@/components/connections/chat-rules-section";
 import { CommunityTrustSwitch } from "@/components/connections/community-trust";
 import { SettingText, wordedSetting } from "@/components/connections/setting-text";
@@ -38,6 +39,8 @@ export function AccountBlocks({
   connection,
   connections,
   onOpenSpace,
+  query,
+  onQuery,
   onRefresh,
   onFlash,
 }: {
@@ -46,7 +49,9 @@ export function AccountBlocks({
   connection: ApiConnection | undefined;
   /** Those of the kind. */
   connections: readonly ApiConnection[];
-  onOpenSpace: (spaceId: string) => void;
+  onOpenSpace: (space: ListedSpace) => void;
+  query: string;
+  onQuery: (query: string) => void;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
@@ -71,6 +76,8 @@ export function AccountBlocks({
           connection={connection}
           connections={connections}
           onOpen={onOpenSpace}
+          query={query}
+          onQuery={onQuery}
         />
       )}
       {parts.workspace && <WorkspaceRow accountId={connection?.account?.id ?? null} />}

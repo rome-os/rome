@@ -61,7 +61,9 @@ export function useSetListening() {
           },
       );
     },
-    onSettled: reread,
+    // Not awaited: the read waits for every app, and one that hangs must not hold
+    // the switch of another.
+    onSettled: () => void reread(),
   });
 }
 

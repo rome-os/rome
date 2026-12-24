@@ -1,5 +1,6 @@
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
+import type { ListedSpace } from "@rome/api-types/spaces";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
 import { LinkMark, ServiceMark } from "@/components/brand-icons/connector-icon";
@@ -56,7 +57,10 @@ export function KindBadge({ kind, className }: { kind: Kind; className?: string 
 interface PageProps {
   kind: Kind;
   connections: readonly ApiConnection[];
-  onOpenSpace: (accountId: string, spaceId: string) => void;
+  onOpenSpace: (accountId: string, space: ListedSpace) => void;
+  /** What the page's list is searched for, kept while a place is open. */
+  query: string;
+  onQuery: (query: string) => void;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }
@@ -81,7 +85,7 @@ export function ServicePane({
   onOpen,
   onOpenAccount,
   ...page
-}: Omit<PageProps, "kind" | "onOpenSpace"> & {
+}: Omit<PageProps, "kind" | "onOpenSpace" | "query" | "onQuery"> & {
   view: ConnectionView;
   /** Shown above the page, such as the Shopify store to finish connecting. */
   notice?: ReactNode;
@@ -94,27 +98,34 @@ export function ServicePane({
 }) {
   const { kind, account } = view;
   // The place open from an account's list. It has no address of its own.
-  const [opened, setOpened] = useState<{ accountId: string; spaceId: string } | null>(null);
+  const [opened, setOpened] = useState<{ accountId: string; space: ListedSpace } | null>(null);
+  const [query, setQuery] = useState("");
   const props = {
     ...page,
     kind,
-    onOpenSpace: (accountId: string, spaceId: string) => setOpened({ accountId, spaceId }),
+    onOpenSpace: (accountId: string, space: ListedSpace) => setOpened({ accountId, space }),
+    query,
+    onQuery: setQuery,
   };
   const connections = ofKind(kind, page.connections);
   const spaces = useSpaces(connections).data;
+  const inside = kind.accounts.find(({ id }) => id === opened?.accountId);
+  const connection = inside && connectionOf(inside, connections);
+  const now = spaces && connection && spacesOf(spaces, connection);
+  const listed = now?.places.find(({ id }) => id === opened?.space.id);
+  // A list with only what is off leaves out the place just turned on.
+  const space = listed ?? (now?.partial ? opened?.space : undefined);
+  const gone = opened !== null && spaces !== undefined && !space;
+  useEffect(() => {
+    if (gone) setOpened(null);
+  }, [gone]);
   const added = kind.host === undefined ? undefined : kind.accounts[0];
   if (added) {
     return (
       <AddedService {...props} account={added} mark={<KindBadge kind={kind} />} onClose={onClose} />
     );
   }
-  const inside = kind.accounts.find(({ id }) => id === opened?.accountId);
-  const connection = inside && connectionOf(inside, connections);
-  const space =
-    spaces &&
-    connection &&
-    spacesOf(spaces, connection).places.find(({ id }) => id === opened?.spaceId);
-  if (space) {
+  if (space && inside && connection) {
     return (
       <SpacePane
         key={space.id}
@@ -124,6 +135,9 @@ export function ServicePane({
         backLabel={kind.accounts.length > 1 ? accountTitle(kind, inside) : kind.name}
         status={<AttentionStatus account={inside} />}
         reconnect={<Reconnect {...props} account={inside} />}
+        onChanged={(listening) =>
+          setOpened((was) => was && { ...was, space: { ...was.space, listening } })
+        }
         onClose={() => setOpened(null)}
       />
     );
@@ -255,7 +269,7 @@ function AddAccount({
   onRefresh,
   onFlash,
   onOpenAccount,
-}: Omit<PageProps, "connections" | "onOpenSpace"> & {
+}: Omit<PageProps, "connections" | "onOpenSpace" | "query" | "onQuery"> & {
   start: string;
   onOpenAccount: (connectionId: string) => void | Promise<void>;
 }) {
@@ -380,7 +394,9 @@ function OnlyAccount({
           account={account}
           connection={connectionOf(account, connections)}
           connections={ofKind(kind, connections)}
-          onOpenSpace={(spaceId) => onOpenSpace(account.id, spaceId)}
+          onOpenSpace={(space) => onOpenSpace(account.id, space)}
+          query={props.query}
+          onQuery={props.onQuery}
           onRefresh={onRefresh}
           onFlash={onFlash}
         />
@@ -395,8 +411,7 @@ function OnlyAccount({
  *  finds the servers inside the accounts. */
 function AccountRows({ onOpen, ...props }: PageProps & { onOpen: (accountId: string) => void }) {
   const { t } = useTranslation("settings");
-  const { kind, connections, onOpenSpace } = props;
-  const [query, setQuery] = useState("");
+  const { kind, connections, onOpenSpace, query, onQuery } = props;
   const page = useSpaces(ofKind(kind, connections)).data;
   const calm = (account: Account) => (account.status.state === "working" ? 1 : 0);
   const accounts = kind.accounts
@@ -429,7 +444,7 @@ function AccountRows({ onOpen, ...props }: PageProps & { onOpen: (accountId: str
               : "connections.accounts.search",
           )}
           value={query}
-          onChange={setQuery}
+          onChange={onQuery}
         />
       ) : null}
       <List className="overflow-hidden rounded-12 border border-border">
@@ -471,7 +486,7 @@ function AccountRows({ onOpen, ...props }: PageProps & { onOpen: (accountId: str
             key={`${account.id}/${space.id}`}
             space={space}
             of={title}
-            onOpen={() => onOpenSpace(account.id, space.id)}
+            onOpen={() => onOpenSpace(account.id, space)}
           />
         ))}
         {found.length + foundServers.length === 0 ? <NoMatch query={query} /> : null}
@@ -538,7 +553,9 @@ function AccountPane({
             account={account}
             connection={connection}
             connections={ofKind(kind, connections)}
-            onOpenSpace={(spaceId) => onOpenSpace(account.id, spaceId)}
+            onOpenSpace={(space) => onOpenSpace(account.id, space)}
+            query={props.query}
+            onQuery={props.onQuery}
             onRefresh={onRefresh}
             onFlash={onFlash}
           />

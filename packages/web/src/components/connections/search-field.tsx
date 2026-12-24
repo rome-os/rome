@@ -4,6 +4,15 @@ import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
+/** Marks a field where Escape empties what is typed before it leaves the page. */
+const ESCAPE_CLEARS = "data-escape-clears";
+
+/** Whether `event`, an Escape, is for the search field it was pressed in. */
+export const isForSearch = (event: KeyboardEvent): boolean =>
+  event.target instanceof HTMLInputElement &&
+  event.target.hasAttribute(ESCAPE_CLEARS) &&
+  event.target.value !== "";
+
 /** Filters a list of connections, with a button that empties it. */
 export function SearchField({
   label,
@@ -23,6 +32,7 @@ export function SearchField({
       />
       <Input
         type="text"
+        {...{ [ESCAPE_CLEARS]: "" }}
         // A URL pasted here can hold a key, so the browser is asked not to
         // remember it.
         autoComplete="off"

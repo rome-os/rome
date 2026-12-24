@@ -1,8 +1,13 @@
 // @rstest-environment jsdom
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ListedSpace, SpaceListening, SpacesPage } from "@rome/api-types/spaces";
+import { MemoryRouter } from "react-router-dom";
+import { ConnectionsSection } from "@/components/ConnectionsSection";
 import i18n from "@/i18n";
+import SettingsDialog from "@/pages/SettingsDialog";
+import { kindsOf } from "@/test/kinds";
 import { connectionOf, named, renderService } from "@/test/service-page";
 
 beforeAll(async () => {
@@ -174,6 +179,21 @@ describe("Discord's places", () => {
     expect(screen.queryAllByRole("button", { name: "Add to server" })).toHaveLength(adds);
   });
 
+  it("stays on a place turned on while only what is off is listed", async () => {
+    page = { spaces: [space("bot", "3", "Moon", false)], complete: false };
+    renderService("discord_app", [discord()]);
+    fireEvent.click(await screen.findByRole("button", { name: /^Moon/ }));
+    const toggle = await repliesHere();
+    page = { spaces: [], complete: false };
+    fireEvent.click(toggle);
+    const reads = () => rs.mocked(globalThis.fetch).mock.calls.length;
+    await waitFor(() => expect(reads()).toBeGreaterThan(3));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByRole("dialog", { name: "Moon" })).toBeTruthy();
+    expect(isOn(toggle)).toBe(true);
+    expect(toggle.disabled).toBe(false);
+  });
+
   it("says the list could not be read, and reads it again", async () => {
     rs.mocked(globalThis.fetch).mockImplementationOnce(
       async () => new Response(null, { status: 500 }),
@@ -212,5 +232,37 @@ describe("several accounts", () => {
     fireEvent.click(screen.getByRole("button", { name: /Dev/ }));
     const pane = screen.getByRole("dialog", { name: "Ray's Lab" });
     expect(isOn(within(pane).getByRole("switch", { name: "Rome replies here" }))).toBe(true);
+  });
+
+  it("clears the search with Escape before it leaves the page, and keeps it past a place", async () => {
+    page.spaces = servers("Acme", ["Ray's Lab", "B", "C", "D", "E", "F", "G", "H"]);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter initialEntries={["/settings/connections"]}>
+          <SettingsDialog onClose={rs.fn()}>
+            <ConnectionsSection
+              kinds={kindsOf([discord("Acme")])}
+              connections={[discord("Acme")]}
+              loading={false}
+              error={null}
+              onRefresh={async () => null}
+              onFlash={() => {}}
+            />
+          </SettingsDialog>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open Discord" }));
+    const search = await screen.findByRole<HTMLInputElement>("textbox", { name: "Search servers" });
+    fireEvent.change(search, { target: { value: "ray" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Ray's Lab/ }));
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Ray's Lab" }), { key: "Escape" });
+    const again = screen.getByRole<HTMLInputElement>("textbox", { name: "Search servers" });
+    expect(again.value).toBe("ray");
+    fireEvent.keyDown(again, { key: "Escape" });
+    expect(again.value).toBe("");
+    expect(screen.getByRole("dialog", { name: "Discord" })).toBeTruthy();
+    fireEvent.keyDown(again, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "Discord" })).toBeNull();
   });
 });
