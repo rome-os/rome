@@ -1940,8 +1940,8 @@ async function main() {
           connectionRegistry.find(kind).some((connection) => connection.state() !== null),
         kindState: (kind) => {
           const states = connectionRegistry.find(kind).map((connection) => connection.state());
-          if (states.includes("working")) return "working";
-          return states.includes("broken") ? "broken" : null;
+          if (states.includes("broken")) return "broken";
+          return states.includes("working") ? "working" : null;
         },
       }),
       // A session an approval waits to resume mid-turn stays until it ends.

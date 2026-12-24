@@ -436,7 +436,7 @@ interface KindDeclaration {
    *  and the list says why. */
   needsRomeCloud?: boolean;
   /** True when the guardian can add another account of this connection kind, each
-   *  with its own Connection and channel. A connection kind that keeps its stores or
+   *  with its own Connection and channel. The sign-in then says which one it is for. A connection kind that keeps its stores or
    *  adapter state under one channel, or is a single presence by nature
    *  (webchat, email), leaves it unset. Vocabulary:
    *  docs/domains/chats.md#account. */
