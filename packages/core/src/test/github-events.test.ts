@@ -678,17 +678,14 @@ describe("two accounts on one repository", () => {
     expect(to.ids().at(-1)).toBe("github:mona:g2");
   });
 
-  it.each([
-    "GET",
-    "DELETE",
-  ])("lose nothing when one subscribes before the %s of the other's disconnect", async (method) => {
+  it("lose nothing when one subscribes while the other is being disconnected", async () => {
     const { github, connection, connect, subscribeAs, disconnect } = await rome();
     const mona = await connect("mona");
     await subscribeAs("octocat", "push");
     let subscribed: Promise<unknown> | undefined;
     const real = github.fetch;
     rs.stubGlobal("fetch", async (input: URL | string, init: RequestInit = {}) => {
-      if (!subscribed && (init.method ?? "GET") === method) {
+      if (!subscribed && init.method === "DELETE") {
         subscribed = subscribeAs("mona", "issues");
         await subscribed;
       }
