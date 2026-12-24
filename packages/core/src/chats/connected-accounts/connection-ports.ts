@@ -107,11 +107,11 @@ export function recordedChannelOf(
 }
 
 export interface ConnectionPorts {
-  send: ChannelSend | null;
+  send: ChannelSend;
   inbound: ChannelInbound | null;
   directory: AccountChats;
-  /** The chat history the platform keeps, read live, where the Talk reads
-   *  it (`reads`). Null otherwise. */
+  /** The chat history the platform keeps, read live, for an app with the
+   *  feature `history`. Null otherwise. */
   messages: Messages | null;
 }
 

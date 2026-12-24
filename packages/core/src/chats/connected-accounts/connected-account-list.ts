@@ -81,7 +81,6 @@ export function channelList(deps: {
   channels.push(...(deps.own ?? []));
   for (const [name, backed] of ports) {
     if (reads.some((read) => read.name === name)) continue;
-    if (!backed.send && !backed.inbound) continue;
     channels.push({
       name,
       accounts: deps.connectionAccounts?.[name] ?? null,
@@ -118,8 +117,7 @@ function laterChannel(
   name: string,
 ): Channel | null {
   const backed = connectionPorts(connections, connectionKind, name);
-  if (!backed || (!backed.send && !backed.inbound)) return null;
-  return { name, accounts: null, ...backed };
+  return backed && { name, accounts: null, ...backed };
 }
 
 /**
