@@ -469,7 +469,7 @@ export class WhatsAppAdapter {
     if (!data) return message.attachments;
 
     return yield* promised(() =>
-      saveIncomingAttachmentPayloads({ ...message, channel: "whatsapp" }, [
+      saveIncomingAttachmentPayloads(message, [
         { attachment, data, mimeType: attachment.mimeType, fileName: attachment.fileName },
       ]),
     );
