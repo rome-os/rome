@@ -559,7 +559,9 @@ describe("ConnectionDetailPage — chat rules", () => {
     ]);
     renderDetail("discord");
     const row = await screen.findByRole("button", { name: /^Chat rules/ });
-    expect(row.textContent).toBe("Chat rulesOnly when addressed · Replies in a thread");
+    expect(row.textContent).toBe(
+      "Chat rulesGroup chats by default: Only when addressed · Replies in a thread",
+    );
     fireEvent.click(row);
     expect(screen.getByRole("heading", { name: "Chat rules" })).toBeTruthy();
     await waitFor(() =>

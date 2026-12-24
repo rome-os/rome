@@ -137,12 +137,11 @@ export function ServicePane({
   }
   const ruled = kind.accounts.find(({ id }) => id === rulesOf);
   if (ruled) {
-    const several = kind.accounts.length > 1;
     return (
       <DetailPane
         label={t("channels.conversationSettings.chatRules.title")}
         onClose={() => setRulesOf(null)}
-        backLabel={several ? accountTitle(kind, ruled) : kind.name}
+        backLabel={account ? accountTitle(kind, ruled) : kind.name}
         mark={<KindBadge kind={kind} />}
         detail={
           <p className="text-ui text-muted-foreground wrap-anywhere">{accountTitle(kind, ruled)}</p>
@@ -403,32 +402,30 @@ function OnlyAccount({
 }: PageProps & { account: Account; installStep: InstallStep }) {
   const { kind, connections, onOpenSpace, onRefresh, onFlash } = props;
   return (
-    <>
-      <List className="overflow-hidden rounded-12 border border-border">
-        <ListRow className="min-h-13 flex-wrap bg-surface-muted/60">
-          <ListRowContent className="min-w-32">
-            <ListRowTitle className="font-medium wrap-anywhere">
-              {accountTitle(kind, account)}
-            </ListRowTitle>
-            <AttentionStatus account={account} />
-          </ListRowContent>
-          {/* The only account is the service to the guardian, so the confirm names that. */}
-          <Actions {...props} account={account} name={kind.name} installStep={installStep} />
-        </ListRow>
-        <AccountBlocks
-          kind={kind}
-          account={account}
-          connection={connectionOf(account, connections)}
-          connections={ofKind(kind, connections)}
-          onOpenSpace={(space) => onOpenSpace(account.id, space)}
-          onOpenChatRules={() => props.onOpenChatRules(account.id)}
-          query={props.query}
-          onQuery={props.onQuery}
-          onRefresh={onRefresh}
-          onFlash={onFlash}
-        />
-      </List>
-    </>
+    <List className="overflow-hidden rounded-12 border border-border">
+      <ListRow className="min-h-13 flex-wrap bg-surface-muted/60">
+        <ListRowContent className="min-w-32">
+          <ListRowTitle className="font-medium wrap-anywhere">
+            {accountTitle(kind, account)}
+          </ListRowTitle>
+          <AttentionStatus account={account} />
+        </ListRowContent>
+        {/* The only account is the service to the guardian, so the confirm names that. */}
+        <Actions {...props} account={account} name={kind.name} installStep={installStep} />
+      </ListRow>
+      <AccountBlocks
+        kind={kind}
+        account={account}
+        connection={connectionOf(account, connections)}
+        connections={ofKind(kind, connections)}
+        onOpenSpace={(space) => onOpenSpace(account.id, space)}
+        onOpenChatRules={() => props.onOpenChatRules(account.id)}
+        query={props.query}
+        onQuery={props.onQuery}
+        onRefresh={onRefresh}
+        onFlash={onFlash}
+      />
+    </List>
   );
 }
 

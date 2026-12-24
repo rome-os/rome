@@ -241,25 +241,12 @@ export function ChatRulesSection({ connectionId }: { connectionId: string }) {
   }, [added, items, query]);
   const shownKeys = useMemo(() => new Set(shown.map(keyOf)), [shown]);
   const groups = useMemo(() => groupByContainer(shown), [shown]);
-  const defaultsSummary = defaultRules(t, connection);
-  // A direct message offers only the session reset, so a kind that offers
-  // another rule has group chats, which that rule's default is for.
-  const groupDefaults = (connection?.chatRules ?? []).some((rule) => rule !== "session.reset");
 
   return (
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="min-w-0 flex-1 text-aux text-muted-foreground">
-          {defaultsSummary && (
-            <>
-              <span className="text-foreground">
-                {groupDefaults
-                  ? t("channels.conversationSettings.otherChats")
-                  : t("channels.conversationSettings.allChats")}
-              </span>{" "}
-              {defaultsSummary}
-            </>
-          )}
+          <DefaultRules connection={connection} />
         </p>
         <Button ref={addButton} variant="outline" size="sm" onClick={() => setAdding(true)}>
           <Plus data-icon="inline-start" aria-hidden />
@@ -307,9 +294,9 @@ export function ChatRulesSection({ connectionId }: { connectionId: string }) {
           {groups.map((group) => (
             <div key={group.container} className="space-y-2">
               {group.container && (
-                <h4 className="px-[var(--row-px-md)] text-aux text-muted-foreground">
+                <h3 className="px-[var(--row-px-md)] text-aux text-muted-foreground">
                   {group.container}
-                </h4>
+                </h3>
               )}
               <List className="overflow-hidden rounded-12 border border-border bg-surface">
                 {group.items.map((item) => (
@@ -1000,14 +987,12 @@ function ChatRow({
   );
 }
 
-/** The values the connection's chats run on unless one has rules of its own, as
- *  one line. Empty while core says none. */
-export function defaultRules(
-  t: TFunction<"settings">,
-  connection: ApiConnection | undefined,
-): string {
+/** What a chat of the connection runs on where it has no rules of its own, as one
+ *  line that says which chats. Nothing while core gives no defaults. */
+export function DefaultRules({ connection }: { connection: ApiConnection | undefined }) {
+  const { t } = useTranslation("settings");
   const defaults = connection?.chatRuleDefaults;
-  if (!connection || !defaults) return "";
+  if (!connection || !defaults) return null;
   const offered = new Set(connection.chatRules);
   const accountAgent = accountAgentOf(connection);
   const parts: string[] = [];
@@ -1025,7 +1010,20 @@ export function defaultRules(
     );
   }
   if (offered.has("session.reset")) parts.push(resetSummary(t, defaults.session.reset));
-  return parts.join(" · ");
+  if (parts.length === 0) return null;
+  // A direct message offers only the session reset, so a kind that offers
+  // another rule has group chats, which that rule's default is for.
+  const groups = [...offered].some((rule) => rule !== "session.reset");
+  return (
+    <>
+      <span className="text-foreground">
+        {groups
+          ? t("channels.conversationSettings.otherChats")
+          : t("channels.conversationSettings.allChats")}
+      </span>{" "}
+      {parts.join(" · ")}
+    </>
+  );
 }
 
 /** A linkable account's agent answers each chat on it that has no agent of its own. */

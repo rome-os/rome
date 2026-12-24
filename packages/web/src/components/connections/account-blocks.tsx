@@ -4,7 +4,7 @@ import { Bot } from "lucide-react";
 import { agentLabel } from "@rome/api-types/account-agents";
 import type { ChatLink } from "@rome/api-types/connection-kinds";
 import type { ListedSpace } from "@rome/api-types/spaces";
-import { defaultRules } from "@/components/connections/chat-rules-section";
+import { DefaultRules } from "@/components/connections/chat-rules-section";
 import { CommunityTrustSwitch } from "@/components/connections/community-trust";
 import { SettingText, wordedSetting } from "@/components/connections/setting-text";
 import { OpeningRow, SpaceBlock } from "@/components/connections/spaces";
@@ -29,8 +29,8 @@ import {
 /**
  * What stands inside one account, as rows of its card. Every service has the
  * same blocks in the same order, each shown only where the account has it: the
- * step still to do, what Rome reaches, where it chats, and what to check at the
- * service. Which blocks an account has: `accountParts`.
+ * step still to do, what Rome reaches, where it chats and by which rules, and what
+ * to check at the service. Which blocks an account has: `accountParts`.
  */
 export function AccountBlocks({
   kind,
@@ -273,7 +273,8 @@ function ChatLinkRow({ link }: { link: ChatLink }) {
   );
 }
 
-/** Opens the account's chat rules, and says what its chats run on. */
+/** Opens the account's chat rules, and says what its chats run on while Rome
+ *  listens to the account. */
 function ChatRulesRow({
   connection,
   onOpen,
@@ -282,13 +283,15 @@ function ChatRulesRow({
   onOpen: () => void;
 }) {
   const { t } = useTranslation("settings");
-  const defaults = defaultRules(t, connection);
+  const listens = !(connection?.link && connection.agent === null);
   return (
     <OpeningRow onOpen={onOpen}>
       <span className="block">{t("channels.conversationSettings.chatRules.title")}</span>
-      {defaults ? (
-        <span className="block text-aux text-muted-foreground wrap-anywhere">{defaults}</span>
-      ) : null}
+      {listens && (
+        <span className="block text-aux text-muted-foreground wrap-anywhere">
+          <DefaultRules connection={connection} />
+        </span>
+      )}
     </OpeningRow>
   );
 }

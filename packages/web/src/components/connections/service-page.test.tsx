@@ -167,6 +167,37 @@ describe("a service with several accounts", () => {
   });
 });
 
+describe("an account's chat rules", () => {
+  const rulesRow = () => screen.getByRole("button", { name: /^Chat rules/ });
+
+  it("opens those of the account it is on", async () => {
+    renderService("t2", [bot("t1", "@b_bot"), bot("t2", "@a_bot")]);
+    fireEvent.click(rulesRow());
+    expect(screen.getByRole("heading", { name: "Chat rules" })).toBeTruthy();
+    await waitFor(() =>
+      expect(calls.some((call) => /chat-settings\?.*connectionId=t2/.test(call))).toBe(true),
+    );
+    expect(screen.getByText("@a_bot")).toBeTruthy();
+  });
+
+  it("closes them once the account is gone", () => {
+    const { show } = renderService("telegram", [bot("t1", "@b_bot")]);
+    fireEvent.click(rulesRow());
+    show([bot("t2", "@a_bot")]);
+    expect(screen.queryByRole("heading", { name: "Chat rules" })).toBeNull();
+  });
+
+  it("does not say when Rome replies on an account it does not listen to", () => {
+    const chatRuleDefaults = {
+      session: { reset: { mode: "idle", idleDays: 7 } },
+    } as unknown as ApiConnection["chatRuleDefaults"];
+    const { show } = renderService("telegram", [bot("t1", "@b_bot", { chatRuleDefaults })]);
+    expect(rulesRow().textContent).toMatch(/^Chat rulesAll chats by default: /);
+    show([bot("t1", "@b_bot", { chatRuleDefaults, agent: null })]);
+    expect(rulesRow().textContent).toBe("Chat rules");
+  });
+});
+
 describe("Add account", () => {
   const connects = (connectionId?: string) => {
     answer = (url) =>
