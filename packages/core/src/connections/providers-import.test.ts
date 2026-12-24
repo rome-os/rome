@@ -333,15 +333,28 @@ describe.each(BUNDLES)("importProviderBundle [%s]", (provider, grant, bundle) =>
   });
 });
 
-describe("Shopify holds several stores", () => {
+describe("Shopify stores", () => {
   const store = (name: string, accessToken: string) =>
     [
       { accessToken, refreshToken: `refresh-${accessToken}` },
       { login: `${name}.myshopify.com`, displayName: name },
     ] as const;
 
-  it("adds a second store, and reconnecting one leaves the other as it was", async () => {
+  it("refuses a second store, and leaves the first as it was", async () => {
     const registry = makeRegistry(freshDb(), ["shopify"]);
+    await importProviderBundle(registry, "shopify", ...store("acme", "a-1"));
+    const [acme] = registry.find("shopify");
+    if (!acme) throw new Error("expected a store");
+    const before = await registry.grantOf(acme.id);
+    await expect(
+      importProviderBundle(registry, "shopify", ...store("globex", "g-1")),
+    ).rejects.toThrow("connected to another account");
+    expect(await registry.grantOf(acme.id)).toEqual(before);
+  });
+
+  it("are told apart once a kind may hold several", async () => {
+    const registry = makeRegistry(freshDb(), []);
+    registry.register({ ...oauthDescriptor("shopify"), severalAccounts: true });
     await importProviderBundle(registry, "shopify", ...store("acme", "a-1"));
     await importProviderBundle(registry, "shopify", ...store("globex", "g-1"));
     const [acme, globex] = registry.find("shopify");
