@@ -1959,6 +1959,91 @@ describe("CodexAppServerProvider", () => {
     }
   });
 
+  it("sends no turn on a thread that belongs to another login", async () => {
+    requestMock.mockImplementation(async (method: string) =>
+      method === "thread/resume"
+        ? { thread: { id: "credits-thread" }, modelProvider: "rome_credits" }
+        : {},
+    );
+    const session = await new CodexAppServerProvider().openSession(
+      buildParams({ thread: { kind: "resume", modelThreadId: "credits-thread" } }),
+    );
+    expect(session.needsNewThread).toBe(true);
+
+    const collected = collectUntilTerminal(session);
+    await session.sendUserInput({ text: "hi" });
+    expect(await collected).toEqual([
+      expect.objectContaining({ type: "error", code: "transient" }),
+    ]);
+    expect(requestMock).not.toHaveBeenCalledWith("turn/start", expect.anything());
+    await session.close();
+  });
+
+  it("defers a steer sent while a turn the login change stopped is still ending", async () => {
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/start") return { thread: { id: "thr-1" } };
+      if (method === "turn/start") return { turn: { id: "native-a" } };
+      return {};
+    });
+    const appServerManager = new CodexAppServerManager();
+    const provider = new CodexAppServerProvider({ appServerManager });
+    try {
+      const session = await provider.openSession(buildParams());
+      const collected = collectUntilTerminal(session);
+      await session.sendUserInput({ text: "first" });
+      expect(await session.steerUserInput!({ text: "second" })).toBe("accepted");
+      requestMock.mockClear();
+
+      appServerManager.useLogin(ROME_CREDITS);
+      expect(await session.steerUserInput!({ text: "third" })).toBe("deferred");
+      expect(requestMock).not.toHaveBeenCalledWith("turn/steer", expect.anything());
+      await collected;
+      await session.close();
+    } finally {
+      appServerManager.close();
+    }
+  });
+
+  it("rolls a borrowed turn back on its own thread when the login changes under it", async () => {
+    const appServerManager = new CodexAppServerManager();
+    const provider = new CodexAppServerProvider({ appServerManager });
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/start") {
+        return { thread: { id: "source-thread", historyMode: "paginated" } };
+      }
+      if (method !== "turn/start") return {};
+      // The login changes once Codex has taken the borrowed turn.
+      setTimeout(() => appServerManager.useLogin(ROME_CREDITS));
+      return { turn: { id: "fork-turn" } };
+    });
+    try {
+      const source = await provider.openSession(buildParams());
+      await completeSourceTurn(source);
+      const fork = await provider.openSession(buildBranchParams({ lifetime: "ephemeral" }));
+      const collected = collectUntilTerminal(fork);
+      await fork.sendUserInput({ text: "feedback" });
+      expect((await collected).at(-1)).toMatchObject({ type: "error" });
+      await fork.close();
+
+      expect(requestMock).toHaveBeenCalledWith("thread/revert", {
+        threadId: "source-thread",
+        beforeTurnId: "fork-turn",
+      });
+      // A native child would replay the old login's reasoning on the new one.
+      await expect(provider.openSession(buildBranchParams({ lifetime: "kept" }))).rejects.toThrow(
+        "Model login changed",
+      );
+      expect(requestMock).not.toHaveBeenCalledWith("thread/fork", expect.anything());
+      await source.close();
+      // The subscription the rollback opened goes with the session.
+      expect(requestMock).toHaveBeenLastCalledWith("thread/unsubscribe", {
+        threadId: "source-thread",
+      });
+    } finally {
+      appServerManager.close();
+    }
+  });
+
   it("lazily resumes an idle thread on a new shared process after exit", async () => {
     let turnNumber = 0;
     requestMock.mockImplementation(async (method: string) => {

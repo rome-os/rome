@@ -6,6 +6,7 @@ import type { AppServerClientOptions } from "./app-server-client.js";
 import { SharedCodexAccountService } from "./account-service.js";
 import {
   CodexAppServerManager,
+  LoginChangedError,
   type CodexAppServerConnection,
   type CodexThreadBinding,
 } from "./app-server-manager.js";
@@ -464,7 +465,7 @@ describe("CodexAppServerManager Rome credits wiring", () => {
     }
   });
 
-  it("treats a login change like an exit and lazily resumes idle threads", async () => {
+  it("treats a login change like an exit, and resumes the old login's thread only to roll it back", async () => {
     rs.stubEnv("PANTHEON_BASE_ORIGIN", "https://cloud.example");
     const { clients, manager } = capture();
     const callbacks = binding("credits");
@@ -480,14 +481,26 @@ describe("CodexAppServerManager Rome credits wiring", () => {
       expect(callbacks.exits).toEqual([expect.objectContaining({ message: LOGIN_RESTART })]);
       expect(exited).toHaveBeenCalledWith(expect.objectContaining({ message: LOGIN_RESTART }));
 
-      await manager.requestForThread(threadId, Method.turnStart, { threadId });
+      // Codex would bill the turn to the login the thread started on.
+      await expect(
+        manager.requestForThread(
+          threadId,
+          Method.turnStart,
+          { threadId },
+          { expectedLogin: "rome_credits" },
+        ),
+      ).rejects.toThrow(LoginChangedError);
+      await manager.requestForThread(threadId, Method.threadRevert, { threadId });
+      await manager.unsubscribe(threadId);
 
       expect(clients).toHaveLength(2);
       expect(clients[1].options.configArgs).toContain('model_provider="rome_credits"');
+      // Closing releases the subscription the rollback opened.
       expect(clients[1].requests.map((request) => request.method)).toEqual([
         "initialize",
         "thread/resume",
-        "turn/start",
+        "thread/revert",
+        "thread/unsubscribe",
       ]);
     } finally {
       manager.close();

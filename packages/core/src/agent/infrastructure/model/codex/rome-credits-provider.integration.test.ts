@@ -1,10 +1,15 @@
-import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
-import { CodexAppServerManager, type CodexThreadBinding } from "./app-server-manager.js";
+import {
+  CodexAppServerManager,
+  LoginChangedError,
+  type CodexThreadBinding,
+} from "./app-server-manager.js";
 import { Method, type ThreadStartParams } from "./app-server-protocol.js";
+import type { CodexLoginChoice } from "../../../domain/model-login.js";
 import { ROME_CREDITS_TOKEN_ENV } from "./rome-credits-provider.js";
 import { isRomeCreditsExhaustedError } from "./rome-credits-error.js";
 
@@ -25,16 +30,23 @@ async function filesContaining(dir: string, needle: string): Promise<string[]> {
 }
 
 /**
- * Smoke the bundled Codex binary: after a login change, a resumed thread
- * follows the replacement process default.
+ * Smoke the bundled Codex binary: a thread stays on the login it started on,
+ * and a new thread takes the login Codex runs on now.
  */
 describe("Rome credits provider on the bundled Codex app-server", () => {
-  it("routes a thread to the gateway after a login change", async () => {
+  it("bills each thread to the login it started on", async () => {
     const home = await mkdtemp(join(tmpdir(), "rome-codex-credits-"));
     const authorizations: string[] = [];
     let exhaustCredits = false;
     const gatewayTurnIds: unknown[] = [];
+    let ownTurns = 0;
     const gateway = createServer((request, response) => {
+      if (request.url === "/own/v1/responses") {
+        ownTurns += 1;
+        request.resume();
+        response.writeHead(400).end();
+        return;
+      }
       if (request.method !== "POST" || request.url !== "/_internal/rome-credits/v1/responses") {
         response.writeHead(404).end();
         return;
@@ -91,6 +103,18 @@ describe("Rome credits provider on the bundled Codex app-server", () => {
     const address = gateway.address();
     if (!address || typeof address === "string") throw new Error("mock gateway did not bind");
 
+    await writeFile(
+      join(home, "config.toml"),
+      `model_provider = "own"
+[model_providers.own]
+name = "Own"
+base_url = "http://127.0.0.1:${address.port}/own/v1"
+wire_api = "responses"
+request_max_retries = 0
+stream_max_retries = 0
+`,
+    );
+
     const completions: Array<{ threadId: string; status: string }> = [];
     const turnErrors: unknown[] = [];
     const waiters: Array<() => void> = [];
@@ -112,7 +136,8 @@ describe("Rome credits provider on the bundled Codex app-server", () => {
     // This mock listens where core's credits proxy would.
     const previousPort = process.env.INTERNAL_API_PORT;
     process.env.INTERNAL_API_PORT = String(address.port);
-    const newManager = () =>
+    const credits = { kind: "rome_credits", credentialId: "romeinst_test" } as const;
+    const newManager = (login: CodexLoginChoice = credits) =>
       new CodexAppServerManager({
         cwd: home,
         env: {
@@ -121,7 +146,7 @@ describe("Rome credits provider on the bundled Codex app-server", () => {
           PATH: process.env.PATH ?? "",
           [ROME_CREDITS_TOKEN_ENV]: TOKEN,
         },
-        login: { kind: "rome_credits", credentialId: "romeinst_test" },
+        login,
       });
     const config: ThreadStartParams = {
       model: "gpt-5.6-terra",
@@ -154,7 +179,7 @@ describe("Rome credits provider on the bundled Codex app-server", () => {
       await runTurn(manager, threadId);
 
       manager.useLogin({ kind: "subscription" });
-      manager.useLogin({ kind: "rome_credits", credentialId: "romeinst_test" });
+      manager.useLogin(credits);
       await runTurn(manager, threadId);
 
       // The real gateway response from #124 makes bundled Codex retain the
@@ -183,7 +208,30 @@ describe("Rome credits provider on the bundled Codex app-server", () => {
       });
       expect(shell.stdout).not.toContain(TOKEN);
       expect(shell.stdout.trim()).toBe("exit=1");
+
+      manager.useLogin({ kind: "subscription" });
+      const turn = { threadId, input: [{ type: "text", text: "Hi.", text_elements: [] }] };
+      await expect(
+        manager.requestForThread(threadId, Method.turnStart, turn, {
+          expectedLogin: "subscription",
+        }),
+      ).rejects.toThrow(LoginChangedError);
+      // The new thread's first turn fails, and a cold open still finds it.
+      const moved = await manager.openThread(config, binding);
+      await runTurn(manager, moved.threadId);
+      expect(completions.at(-1)).toEqual({ threadId: moved.threadId, status: "failed" });
       manager.close();
+      const reopened = newManager({ kind: "subscription" });
+      try {
+        const open = async (id: string) =>
+          (await reopened.openThread(config, binding, id)).loginKind;
+        expect(await open(threadId)).toBe("rome_credits");
+        expect(await open(moved.threadId)).toBe("subscription");
+      } finally {
+        reopened.close();
+      }
+      expect(ownTurns).toBe(1);
+      expect(authorizations).toHaveLength(3);
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(await filesContaining(home, TOKEN)).toEqual([]);
     } finally {

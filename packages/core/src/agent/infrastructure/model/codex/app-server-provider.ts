@@ -880,6 +880,7 @@ export class CodexAppServerProvider implements ModelProvider {
     let resolveSourceStarted: (() => void) | undefined;
     let lastCheckpointId: string | undefined;
     const loginKind = this.options.loginKind;
+    const appServerManager = this.appServerManager;
     const dynamicToolOutputs = new Map<string, RomeToolResult>();
     const usageByTurnId = new Map<
       string,
@@ -900,6 +901,9 @@ export class CodexAppServerProvider implements ModelProvider {
       },
       get loginKind(): ModelLoginKind | undefined {
         return loginKind?.();
+      },
+      get needsNewThread(): boolean {
+        return openedThread.loginKind !== appServerManager.login().kind;
       },
     } as ModelSession;
 
@@ -1272,7 +1276,7 @@ export class CodexAppServerProvider implements ModelProvider {
       threadConfig,
       binding,
       params.thread.kind === "resume" ? params.thread.modelThreadId : undefined,
-      // A login change restarts Codex, and the thread resumes on the new login.
+      // Codex may restart on other settings before the thread resumes.
       () => codexCompactionConfig(modelName, this.options.loginKind?.(), this.options.compaction),
     );
     threadId = openedThread.threadId;
@@ -1562,7 +1566,9 @@ export class CodexAppServerProvider implements ModelProvider {
         return "deferred";
       const nativeInput = await buildTurnInput(input.text, input.images ?? []);
       for (let attempt = 0; ; attempt++) {
-        if (activeTurn !== turn || turn.completed) return "deferred";
+        // A turn Codex exited under has failed and is still ending. Nothing
+        // was sent to it, so the input waits for the next turn.
+        if (activeTurn !== turn || turn.completed || turn.failed) return "deferred";
         if (closed || closing) throw new Error("ModelSession is closed");
         const response = this.appServerManager.requestForThread(threadId!, Method.turnSteer, {
           threadId,
@@ -1765,7 +1771,11 @@ export class CodexAppServerProvider implements ModelProvider {
           };
           return await this.appServerManager.requestForThread<
             { thread?: { id?: string } } | undefined
-          >(source, Method.threadFork, nativeForkParams);
+          >(source, Method.threadFork, nativeForkParams, {
+            // The child runs on the current login, which may refuse the
+            // reasoning another login encrypted.
+            expectedLogin: openedThread.loginKind,
+          });
         });
         const forkedId = forkRes?.thread?.id;
         if (!forkedId) throw new Error("codex thread/fork did not return a thread id");
