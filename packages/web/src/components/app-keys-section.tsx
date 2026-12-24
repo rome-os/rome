@@ -43,6 +43,7 @@ import {
   vaultLockedText,
 } from "@/lib/vault-api";
 import { useRememberedCount } from "@/hooks/use-remembered-count";
+import { awaitsFirstRead } from "@/lib/first-read";
 
 /** Blank form for "add"; prefilled name+label (value always retyped) for
  * "replace". The value is write-only end to end: the API never returns it, so
@@ -197,7 +198,7 @@ function KeysRow<T extends KeyRowItem>({ spec }: { spec: KeysRowSpec<T> }) {
 
   const summary =
     count === undefined ? (
-      keysQuery.isPending ? (
+      awaitsFirstRead(keysQuery) ? (
         // Holds the count's place, so the line wraps as it will once it loads.
         <>
           <TextSkeleton>{countText(lastCount)}</TextSkeleton> · {tk("summary")}

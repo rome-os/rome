@@ -78,7 +78,7 @@ import {
   useRomeCredits,
 } from "@/hooks/use-ai-tools-status";
 import { useRememberedCount } from "@/hooks/use-remembered-count";
-import { InlineSkeleton } from "@/components/inline-skeleton";
+import { InlineSkeleton, TextSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { getApiErrorMessage } from "@/lib/api-error";
@@ -652,11 +652,15 @@ function UsageWindowTile({
 const CARD_SIGNED_OUT = 0;
 const CARD_CONNECTED = 1;
 const CARD_USAGE = 2;
+// Added to CARD_USAGE for each line the usage block shows above its windows.
+const USAGE_ERROR_LINE = 1;
+const USAGE_CREDITS_LINE = 2;
 
 /** An account card while the accounts are read, at the height of the `CARD_*` shape. */
 function AiToolCardSkeleton({ shape }: { shape: number }) {
   const { t } = useTranslation("settings");
   const connected = shape !== CARD_SIGNED_OUT;
+  const usageLines = shape - CARD_USAGE;
   return (
     <div aria-hidden className="overflow-hidden rounded-12 border border-border bg-surface">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
@@ -678,8 +682,18 @@ function AiToolCardSkeleton({ shape }: { shape: number }) {
           className={`ml-auto h-[var(--control-h-md)] max-w-full ${connected ? "w-64" : "w-36"}`}
         />
       </div>
-      {shape === CARD_USAGE ? (
+      {usageLines >= 0 ? (
         <div className="border-t border-border p-4">
+          {usageLines & USAGE_ERROR_LINE ? (
+            <p className="mb-3 text-ui">
+              <TextSkeleton>{t("aiTools.usage.unavailable")}</TextSkeleton>
+            </p>
+          ) : null}
+          {usageLines & USAGE_CREDITS_LINE ? (
+            <p className="mb-3 text-ui">
+              <InlineSkeleton className="h-3.5 w-40 max-w-full" />
+            </p>
+          ) : null}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <UsageWindowTile
               label={t("aiTools.usage.fiveHour")}
@@ -1240,6 +1254,7 @@ export function AiToolsPanel({
     .filter((at): at is string => at !== undefined && !Number.isNaN(Date.parse(at)))
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 
+  const allowsChatgptCredits = useSettings().data?.["aiTools.codex.allowCredits"] === true;
   // How tall each card stood, so the next visit's placeholders match it.
   const cardShapes =
     cardsPending || !status.data
@@ -1251,7 +1266,15 @@ export function AiToolsPanel({
             (account?.authMethod === "stored-compatible" ||
               account?.authMethod === "environment" ||
               configuredAnthropicProvider?.hasApiKey === true);
-          if (!apiKey && shouldShowAiToolUsage(showUsage, account, available)) return CARD_USAGE;
+          if (!apiKey && shouldShowAiToolUsage(showUsage, account, available)) {
+            const showsCredits =
+              statusKey === "codex" && account?.authMode === "chatgpt" && allowsChatgptCredits;
+            return (
+              CARD_USAGE +
+              (account?.usage?.error ? USAGE_ERROR_LINE : 0) +
+              (showsCredits ? USAGE_CREDITS_LINE : 0)
+            );
+          }
           return apiKey || account?.loggedIn === true ? CARD_CONNECTED : CARD_SIGNED_OUT;
         });
   // A chat's sign-in panel shows no usage, so it keeps its own.
@@ -1909,7 +1932,7 @@ export function AiToolsPanel({
               {refreshError}
             </p>
           ) : null}
-          {cardsPending && placeholderShapes.includes(CARD_USAGE) ? (
+          {cardsPending && placeholderShapes.some((shape) => shape >= CARD_USAGE) ? (
             // On a phone the label wraps the heading onto a second line.
             <span aria-hidden className="invisible">
               <LastChecked at={new Date(Date.now() - 5 * 60_000).toISOString()} />

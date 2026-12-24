@@ -93,7 +93,10 @@ export function DevicesSection() {
 
   const loading = !query.devices || thisDevice === undefined;
   const listed =
-    devices.length + Number(!!thisDevice && !devices.some(({ id }) => id === thisDevice.id));
+    devices.length +
+    Number(
+      !!thisDevice && !devices.some(({ id }) => id.toLowerCase() === thisDevice.id.toLowerCase()),
+    );
   const loadingCount = useRememberedCount("devices", loading ? undefined : listed, 2);
 
   // While there are no devices to show yet, the page shows placeholder cards.

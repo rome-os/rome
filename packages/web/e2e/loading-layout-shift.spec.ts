@@ -5,6 +5,8 @@ const ROUTES = [
   "/settings/general",
   // No AI account, so Rome credits stand above the account cards.
   "/settings/general?aiTools=none",
+  // The usage read failed, which adds a line to the card.
+  "/settings/general?aiTools=usage-error",
   "/settings/team",
   "/settings/connections",
   "/settings/devices",

@@ -27,6 +27,7 @@ import {
   type RecapSettings,
   type RecapThreshold,
 } from "../../../../rome_apps/system/src/settings";
+import { awaitsFirstRead } from "@/lib/first-read";
 
 // The System app owns these settings and validates every write; this section
 // is only their editor.
@@ -128,7 +129,7 @@ export function SpokenRecapsRows() {
           />
         </FormRowControl>
       </FormRow>
-      {query.isPending &&
+      {awaitsFirstRead(query) &&
         Array.from({ length: extraRows }, (_, index) => <FormRowSkeleton key={index} />)}
       {settings?.enabled && (
         <>

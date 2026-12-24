@@ -138,12 +138,12 @@ export function SystemVersionRow() {
   const { restartingTo, restartTimedOut, targetConflict } = upgrade;
   // A build without a version says so in more lines and offers no check, so a
   // browser that last saw one keeps that shape while it reads the build again.
-  const unversioned =
-    useRememberedCount(
-      "system.unversioned",
-      build ? Number(build.version === null) : undefined,
-      0,
-    ) > 0 && !buildQuery.error;
+  const lastUnversioned = useRememberedCount(
+    "system.unversioned",
+    build ? Number(build.version === null) : undefined,
+    0,
+  );
+  const unversioned = build ? build.version === null : lastUnversioned > 0 && !buildQuery.error;
 
   let status: ReactNode = null;
   if (restartingTo !== null) {

@@ -1355,25 +1355,28 @@ function VoiceSection() {
   // Whether Rome Cloud can serve voice input changes, so ask again each time
   // Settings opens. The microphone row shows this answer rather than asking again.
   const info = useVoiceInputInfo({ refetchOnMount: "always" });
-  const shown = useRememberedCount(
+  const remembered = useRememberedCount(
     "voice-settings",
-    info.isPending ? undefined : info.isError || info.data.available ? 1 : 0,
+    info.data && Number(info.data.available),
     // Rome Cloud offers voice to some accounts only.
     0,
   );
-  if (shown === 0) return null;
+  // Until the first check ends, retries included. A failed one shows the group,
+  // whose first row says so, and stays while it is asked again.
+  const checking = info.isPending && info.errorUpdateCount === 0;
+  if (checking ? remembered === 0 : info.data?.available === false) return null;
 
   return (
     <SettingsGroup title={t("voice.title")}>
       <FormRows>
-        {info.isPending ? (
+        {checking ? (
           <FormRowSkeleton description />
         ) : (
-          <VoiceInputRow info={info.data} failed={info.isError} />
+          <VoiceInputRow info={info.data} failed={!info.data || info.isError} />
         )}
         {/* The group can still turn out not to be offered, so nothing in it acts before that. */}
-        <VoiceConversationRows ready={!info.isPending} />
-        <VoiceTermsRow ready={!info.isPending} />
+        <VoiceConversationRows ready={!checking} />
+        <VoiceTermsRow ready={!checking} />
       </FormRows>
     </SettingsGroup>
   );

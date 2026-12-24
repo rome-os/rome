@@ -31,6 +31,7 @@ import { useVoiceConversationInfo } from "@/hooks/use-voice-conversation-info";
 import { fetchJson } from "@/lib/fetch-json";
 import { patchQueries } from "@/lib/query-client";
 import { createPcmPlayer, type PcmPlayer } from "@/lib/voice-conversation/player";
+import { awaitsFirstRead } from "@/lib/first-read";
 
 const SETTINGS_URL = "/api/voice-conversation/settings";
 const WAV_HEADER_BYTES = 44;
@@ -78,7 +79,7 @@ export function VoiceConversationRows({
     info.data && (info.data.available ? 2 : 0),
     0,
   );
-  if (info.isPending) {
+  if (awaitsFirstRead(info)) {
     return Array.from({ length: rows }, (_, index) => <FormRowSkeleton key={index} description />);
   }
   if (!info.data?.available) return null;
