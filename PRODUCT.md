@@ -49,7 +49,7 @@ Rome is open source (MIT), self-hostable or run on Rome Cloud, and exportable, s
 - **Inspection.** Agent traces, replays, projects and memory file browsers, local changes and sync, and settings let the guardian check what happened.
 - **Shared apps.** Guardians set each app to private, public, or a Rome Cloud email list, and visitors open it through the hosted app shell and sign-in gate.
 - **Devices.** Keyboard-heavy desktop use, compact phone and tablet use through the browser or the iOS app, and hybrid touch-and-pointer devices.
-- **First run.** On Rome Cloud the signup survey runs before the instance exists. The first sign-in uses its answers for the guardian's and the agent's names and background, and when they asked Rome to follow a service, sends the Concierge one message for it, such as "Help me follow Gmail."
+- **First run.** On Rome Cloud the signup survey runs before the instance exists. The first sign-in uses its answers for the guardian's and the agent's names and background, and when they chose a service to use with Rome, sends the Concierge one message for it, such as "Help me connect Gmail."
 
 ## Capabilities and Constraints
 

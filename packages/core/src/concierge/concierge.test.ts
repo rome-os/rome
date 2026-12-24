@@ -9165,12 +9165,12 @@ describe("Concierge first sign-in and connection notices", () => {
   it("makes the Concierge's main chat and sends the guardian's message into it", async () => {
     const s = setup({ startEvents: false });
 
-    const chatId = await s.service.startMainChat("Help me follow Gmail.");
+    const chatId = await s.service.startMainChat("Help me connect Gmail.");
 
     expect(chatId).toBe(CONCIERGE_CHAT);
     expect(s.settingsWrites).toEqual([]);
     expect(s.chats.sendAsGuardian).toHaveBeenCalledTimes(1);
-    expect(s.chats.sendAsGuardian).toHaveBeenCalledWith(CONCIERGE_CHAT, "Help me follow Gmail.");
+    expect(s.chats.sendAsGuardian).toHaveBeenCalledWith(CONCIERGE_CHAT, "Help me connect Gmail.");
     // The message is the guardian's own, so no system turn or input is made for it.
     expect(s.backendTurns).toEqual([]);
   });
@@ -9190,7 +9190,7 @@ describe("Concierge first sign-in and connection notices", () => {
       throw new Error("no model");
     });
 
-    expect(await s.service.startMainChat("Help me follow Gmail.")).toBe(CONCIERGE_CHAT);
+    expect(await s.service.startMainChat("Help me connect Gmail.")).toBe(CONCIERGE_CHAT);
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
 

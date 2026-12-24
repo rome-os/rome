@@ -861,8 +861,7 @@ const CHANGE_SCHEMA_PROPERTIES = {
   },
   target: {
     type: "string",
-    description:
-      "What to follow, in the source's target format. Leave it out for a source with no target.",
+    description: "The mailbox's address. Leave it out for the connected mailbox.",
   },
   kinds: {
     type: "object",
@@ -901,7 +900,7 @@ function registerFollowingActions(
   actions.register({
     config: followingActionConfig(
       CONCIERGE_FOLLOWING_ACTIONS.list,
-      "Everything about what the Concierge follows for the guardian, in one structure: every service (connected or not, with what is missing), its account, what is followed there with its current settings, and the rules. Pass service for that service's watch catalog too: its target format, kinds and options, which a follow card is built from.",
+      "The guardian's mail alerts in one structure: every service (connected or not, with what is missing) and its account, for a Gmail or Outlook mailbox its alerts (`follows`) with their current settings, and the rules. Pass service for that service's kinds too.",
       "read-only",
     ),
     inputSchema: {
@@ -909,7 +908,7 @@ function registerFollowingActions(
       properties: {
         service: {
           type: "string",
-          description: "One service, as the list names it, with its watch catalog.",
+          description: "One service, as the list names it, with its kinds.",
         },
       },
     },
@@ -926,7 +925,7 @@ function registerFollowingActions(
   actions.register({
     config: followingActionConfig(
       CONCIERGE_FOLLOWING_ACTIONS.follow,
-      "Follow something for the guardian at a source, or change a follow that exists. Kinds and options take the names the following list gives; what is left out keeps its default. Following the same target again is harmless.",
+      "Turn on the guardian's mail alerts for a connected Gmail or Outlook mailbox. Only a mailbox can be followed. What is left out keeps its value, or its default when alerts were off. Turning them on again is harmless.",
       "write",
     ),
     inputSchema: {
@@ -959,7 +958,7 @@ function registerFollowingActions(
   actions.register({
     config: followingActionConfig(
       CONCIERGE_FOLLOWING_ACTIONS.unfollow,
-      `Stop following something for the guardian. Take source and target from ${CONCIERGE_FOLLOWING_ACTIONS.list}.`,
+      `Turn off the guardian's mail alerts for a mailbox. Take source and target from ${CONCIERGE_FOLLOWING_ACTIONS.list}.`,
       "write",
     ),
     inputSchema: {
@@ -985,7 +984,7 @@ function registerFollowingActions(
   actions.register({
     config: followingActionConfig(
       CONCIERGE_FOLLOWING_ACTIONS.configure,
-      "Change what the Concierge follows when the guardian asks. With source (and target), change that follow's kinds, options, preference or delivery (now: important items told at once; digest: its mail in the daily brief; one stays on), by the names the following list gives, or move its alerts to another Concierge chat with chatId. One rule holds for every source: quietHours (a daily window in which nothing urgent is told, null for off).",
+      "Change the guardian's mail alerts when they ask. With source (and target), change that mailbox's preference or delivery (now: important mail told at once; digest: its mail in the daily brief; one stays on), or move its alerts to another Concierge chat with chatId. One rule holds for every mailbox: quietHours (a daily window in which nothing urgent is told, null for off).",
       "write",
     ),
     inputSchema: {

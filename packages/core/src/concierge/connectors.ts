@@ -152,10 +152,9 @@ export function mergeConnectors(input: {
  * The following list as the Concierge reads it, leaving out what only a
  * client draws with: each entry's icon, connection id and how to connect it.
  * Without `service`, each watch capability also leaves out its catalog
- * (target format, kinds and options), which a follow card needs for one
- * service only. With `service`, only that service's entries, catalog
- * included. A Composio toolkit and a connection may share a name, so `origin`
- * stays wherever two entries do.
+ * (target format, kinds and options). With `service`, only that service's
+ * entries, catalog included. A Composio toolkit and a connection may share a
+ * name, so `origin` stays wherever two entries do.
  */
 export function agentViewOf(list: ConciergeConnectorsResponse, service?: string) {
   const entries = service
