@@ -458,9 +458,9 @@ struct AppMark: View {
                 draw: { await AppIconImage.decode($0, side: side) }
             ) {
                 image = fresh
-            } else if image == nil, !Task.isCancelled {
+            } else if !Task.isCancelled {
                 // Another row of the same app may have stored it meanwhile.
-                image = CachedImage.cached(instance: instance, key: key)
+                image = CachedImage.cached(instance: instance, key: key) ?? image
                 failed = image == nil
             }
         }

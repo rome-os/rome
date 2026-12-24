@@ -666,8 +666,10 @@ final class Workspace {
         archivedTopics.refresh()
         Task {
             if role == .unknown { await readRole() }
-            // The widget shows this instance's apps, even before Apps opens.
-            if isGuardian, let apps = try? await backend.apps() { await keepApps(apps) }
+            guard let apps = try? await backend.apps() else { return }
+            // Everyone's chat rows show their app's glyph. The guardian's
+            // widget shows this instance's apps, even before Apps opens.
+            if isGuardian { await keepApps(apps) } else { keepMarks(apps) }
         }
         await openConcierge()
     }
@@ -847,10 +849,16 @@ final class Workspace {
     /// Keeps a fresh read of every app: the marks of all, and the list of the
     /// guardian's own.
     func keepApps(_ all: [InstalledApp]) async {
+        keepMarks(all)
+        await shelve(AppLinks.mine(all))
+    }
+
+    /// The marks alone, for a read that leaves the kept list as it is. A read
+    /// that ends after its account did keeps nothing.
+    func keepMarks(_ all: [InstalledApp]) {
         guard backend.account.isCurrent else { return }
         let marks = Dictionary(all.compactMap { app in app.markUrl.map { (app.id, $0) } }, uniquingKeysWith: { first, _ in first })
         if appMarks != marks { appMarks = marks }
-        await shelve(AppLinks.mine(all))
     }
 
     /// Keeps the apps list; an unchanged list leaves it as it is, and a read
