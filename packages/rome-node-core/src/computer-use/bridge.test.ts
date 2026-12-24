@@ -234,7 +234,7 @@ describe.skipIf(process.platform === "win32")("Computer Use Unix socket bridge",
     expect(helper.connect).toHaveBeenCalledTimes(1);
     expect(helper.received[0]).toMatchObject({
       method: "hello",
-      params: { sessionApi: 8, promptCode: true, coverCode: true, capturePromptCode: true },
+      params: { sessionApi: 8, promptCode: true, capturePromptCode: true },
     });
     expect(helper.received[0].params).not.toHaveProperty("nonce");
     expect(helper.received[0].params).not.toHaveProperty("proof");

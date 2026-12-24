@@ -3,6 +3,7 @@
  * each account's status (docs/design/connections.md); this module words it.
  */
 
+import { accountTitle as titleOf } from "@rome/api-types/connection-kinds";
 import { AlertTriangle } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Account, Kind } from "@/lib/connections-api";
@@ -17,11 +18,10 @@ export interface ConnectionStatus {
   title?: string;
 }
 
-/** An account as its platform tells it apart, such as "Rome (@rome_bot)"; the
- *  service's name where it says neither. */
-export function accountTitle(kind: Kind, { name, handle }: Account): string {
-  if (name && handle && name !== handle) return `${name} (${handle})`;
-  return name ?? handle ?? kind.name;
+/** An account as its platform tells it apart; the service's name where the
+ *  platform names neither. */
+export function accountTitle(kind: Kind, account: Account): string {
+  return titleOf(account) ?? kind.name;
 }
 
 /** Why an account needs the guardian, and nothing for one that works. */

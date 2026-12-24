@@ -215,6 +215,7 @@ import {
   memberContext,
 } from "./access/application/members.js";
 import { accountLinkOf, connectionKindOf } from "./chats/connected-accounts/account-links.js";
+import { saidByOwnOtherAccount } from "./chats/connected-accounts/own-accounts-talking.js";
 import { recordedCardChannels, sendApprovalCard } from "./apps/actions/approval-card.js";
 import { keepApprovalCardsCurrent } from "./webchat/approval-cards.js";
 import { createChannelsService, emailConnection } from "./app-host/accounts-service.js";
@@ -471,7 +472,7 @@ import { unknownSenders } from "./participation/unknown-senders.js";
 import { answerUnknownSenders } from "./chats/connected-accounts/unknown-sender-answer.js";
 import { wakeGateLoader } from "./participation/wake-gate/index.js";
 import { directMessageNames } from "./chats/accounts/direct-message-names.js";
-import { ownAccountNames } from "./connections/own-account-name.js";
+import { ownAccountNames, ownAccountsShown } from "./connections/own-account-name.js";
 import { ensureProfileMemoryInitialized, resolveProfileMemoryPath } from "./profile-memory.js";
 import { ensureProfileExampleAppsSeeded } from "./profile-example-apps.js";
 import type { EmailAdapter, EmailSettings } from "./connections/kinds/email/email.js";
@@ -1042,6 +1043,7 @@ async function main() {
     channelOf,
     platformOf: (name: string) => channelRecords.platformOf(name),
     accounts,
+    shownAs: ownAccountsShown(connectionRegistry),
   });
   const approvalCardChannels = recordedCardChannels(channelsService, () => recordedChannels);
   keepApprovalCardsCurrent({ approvals: approvalsRepo, messages: webchatRepo });
@@ -3236,6 +3238,8 @@ async function main() {
     accountAgentOf: hookAgentOf,
     runsOwnTurns: (agent) => deprecatedRunsOwnTurns(agentLoader.find(agent)),
     wakeGateFor,
+    fromOwnOtherAccount: (message) =>
+      saidByOwnOtherAccount(channelRecords, speaksAsRomesOwnAccount, message),
   });
   await connectionMessages.register();
   // Every app that declares a channel-message hook hears through its own,

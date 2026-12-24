@@ -286,7 +286,7 @@ async function resolveGuardianThreadId(
   return account.id;
 }
 
-const AGENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * An agent's id from its name, for `to` on `agents`. Cloud lists the
@@ -296,7 +296,7 @@ const AGENT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$
  */
 async function resolveAgentThreadId(name: string, deps: SendMessageRuntimeDeps): Promise<string> {
   const wanted = name.trim();
-  if (AGENT_ID.test(wanted)) return wanted.toLowerCase();
+  if (ID.test(wanted)) return wanted.toLowerCase();
   const context = getCurrentActionContext();
   // `main` is a name only core may define, so an installed app's agent cannot
   // take it; an app calling through runAction is refused the same way.
@@ -386,6 +386,31 @@ async function sendableAccount(
     throw new Error(`No Talk connection registered for "${selector.channel ?? selector.platform}"`);
   }
   return target;
+}
+
+/** The account a message goes out from, as its approval card names it: the
+ *  service, and the account too where Rome has several there. */
+async function sendingAs(
+  channels: ChannelsService,
+  { channel, platform }: AccountSelector,
+): Promise<string> {
+  const named = channel ?? platform ?? "";
+  // The card still shows when the accounts cannot be read.
+  const summaries = await channels.list().catch(() => []);
+  const target = summaries.find((summary) => summary.name === channel);
+  const several =
+    summaries.filter(
+      (summary) => summary.sendable && summary.platform && summary.platform === target?.platform,
+    ).length > 1;
+  if (several && target?.shownAs) {
+    const { service, account } = target.shownAs;
+    return account ? `${service} · ${account}` : service;
+  }
+  // An account's channel can be an id, which says nothing to a person.
+  const label = (name: string) => CHANNEL_LABELS[name];
+  if (!target || !ID.test(named)) return label(named) ?? named;
+  const { platform: on = named, shownAs } = target;
+  return label(on) ?? shownAs?.service ?? on;
 }
 
 /** What `system:send_message` takes: a message naming the account to send as by its
@@ -593,11 +618,11 @@ export function createSendMessageAction(
     },
     execute: async (input: Record<string, unknown>): Promise<ActionResult> =>
       executeSendMessage(channels, input as unknown as SendMessageRequest, deps),
-    // Ground-truth render of the bound call. Pure over args (no I/O), so it
-    // surfaces the message body and channel — the decision-relevant facts — but
+    // Ground-truth render of the bound call. It surfaces the message body and
+    // the account it goes out from — the decision-relevant facts — but
     // deliberately omits the raw threadId/channelUserId recipient, which would
     // need a lookup to humanize and must never reach the UI as an internal id.
-    preview(args: Record<string, unknown>): PreviewPayload {
+    async preview(args: Record<string, unknown>): Promise<PreviewPayload> {
       const input = args as Partial<SendMessageInput> & AccountSelector;
       const channel = typeof input.channel === "string" ? input.channel : undefined;
       // A platform names where the message goes as plainly as a channel does.
@@ -606,10 +631,10 @@ export function createSendMessageAction(
       // An agent's name given as `to` is already readable, so the card names
       // the agent. An id stays off the card, as every recipient id does.
       const recipient = agentRecipient(destination, input.to);
-      const agentName = recipient && !AGENT_ID.test(recipient) ? recipient : undefined;
+      const agentName = recipient && !ID.test(recipient) ? recipient : undefined;
       const fields = [
         ...(destination
-          ? [{ label: "Channel", value: CHANNEL_LABELS[destination] ?? destination }]
+          ? [{ label: "Channel", value: await sendingAs(channels, { channel, platform }) }]
           : []),
         ...(agentName ? [{ label: "To", value: agentName }] : []),
       ];

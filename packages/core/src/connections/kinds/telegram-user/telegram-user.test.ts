@@ -227,6 +227,23 @@ describe("TelegramUserAdapter", () => {
       await expect(readFile(attachments[0]!.localPath!)).resolves.toEqual(body);
     });
 
+    it("keeps the files of the same message id and chat apart on two accounts", async () => {
+      const save = async (channel: string, body: string) => {
+        internals.client = { downloadMedia: rs.fn().mockResolvedValue(Buffer.from(body)) };
+        const [saved] = await adapter.saveIncomingAttachments({
+          ...inbound(documentMessage()),
+          channel,
+        });
+        return saved?.localPath ?? "";
+      };
+
+      const first = await save("channel-of-the-first", "first");
+      const second = await save("channel-of-the-second", "second");
+
+      await expect(readFile(first, "utf8")).resolves.toBe("first");
+      await expect(readFile(second, "utf8")).resolves.toBe("second");
+    });
+
     it("keeps the attachments as they are when raw is missing or not an Api.Message", async () => {
       const downloadMedia = rs.fn();
       internals.client = { downloadMedia };

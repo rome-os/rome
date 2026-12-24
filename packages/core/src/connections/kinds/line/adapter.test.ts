@@ -1,8 +1,12 @@
 import { createHmac } from "node:crypto";
-import { describe, expect, it } from "@rstest/core";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { describe, expect, it, rs } from "@rstest/core";
 import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
 import { Clock, Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
+import { getIncomingAttachmentDirectory } from "../../inbound/attachment-files.js";
 import type { Message } from "../../messaging/message.js";
 import { LineAdapter, REPLY_TOKEN_MS, splitText } from "./adapter.js";
 import type { LineApi, LineOutgoing } from "./api.js";
@@ -280,6 +284,34 @@ describe("LineAdapter.send", () => {
     const text = Array.from({ length: 7 }, (_, i) => `${i}`.repeat(4000)).join("\n");
     await s.adapter.send(USER as ChatId, { text });
     expect(s.api.calls.map((call) => call.messages.length)).toEqual([5, 2]);
+  });
+});
+
+describe("LineAdapter.saveIncomingAttachments", () => {
+  it("saves a file in the folder of the account's channel, where its turn may read it", async () => {
+    const home = await mkdtemp(join(tmpdir(), "line-adapter-"));
+    rs.stubEnv("HOME", home);
+    rs.stubEnv("ROME_PROFILE", "line-adapter-test");
+    try {
+      const api = fakeApi();
+      api.content = () => Effect.succeed({ data: Buffer.from("photo"), mimeType: "image/png" });
+      const line = new LineAdapter({ api, channelSecret: SECRET, botUserId: BOT });
+      const message = {
+        channel: "channel-of-the-account",
+        direction: "inbound" as const,
+        messageId: "m1",
+        chatId: USER as ChatId,
+        senderId: USER,
+        text: "",
+        attachments: [{ type: "image" as const, url: "m1" }],
+        timestamp: new Date(SENT_AT),
+      };
+      const [saved] = await Effect.runPromise(line.saveIncomingAttachments(message));
+      expect(dirname(saved?.localPath ?? "")).toBe(getIncomingAttachmentDirectory(message));
+    } finally {
+      rs.unstubAllEnvs();
+      await rm(home, { recursive: true, force: true });
+    }
   });
 });
 

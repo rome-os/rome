@@ -330,7 +330,7 @@ export class TelegramAdapter {
         });
       }
     }
-    return saveIncomingAttachmentPayloads({ ...message, channel: "telegram" }, payloads);
+    return saveIncomingAttachmentPayloads(message, payloads);
   }
 
   private extractAttachments(ctx: Context): Attachment[] {

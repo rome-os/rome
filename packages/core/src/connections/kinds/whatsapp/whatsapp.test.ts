@@ -839,6 +839,18 @@ describe("WhatsAppAdapter", () => {
       await expect(readFile(attachments[0].localPath!)).resolves.toEqual(Buffer.from("image-data"));
     });
 
+    it("saves a file under the channel of the account it reached", async () => {
+      mockDownloadMediaMessage.mockResolvedValue(Readable.from([Buffer.from("image-data")]));
+      const raw = makeWAMessage({ message: { imageMessage: { mimetype: "image/jpeg" } } });
+      const [saved] = await whatsappRuntime.runPromise(
+        adapter.saveIncomingAttachments({ ...imageMessage({ raw }), channel: "second-number" }),
+      );
+
+      expect(saved.localPath).toContain(
+        chatAttachmentDirectory("second-number", "1234567890@s.whatsapp.net"),
+      );
+    });
+
     it("fails a download that takes longer than two minutes, and stops reading it", async () => {
       // The media server keeps the download open and never finishes it. Baileys
       // pipes its response into the stream it answers.
