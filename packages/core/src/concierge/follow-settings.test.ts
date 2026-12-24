@@ -79,6 +79,18 @@ describe("follows of the older form", () => {
     expect(of("third@example.com")).toBeUndefined();
   });
 
+  it("keep the last words of a mailbox followed twice, its address in another case", () => {
+    const settings = migrated(
+      mailbox({ target: "ME@example.com", chat: "old", createdAt: 1 }),
+      mailbox({ target: "work@example.com", createdAt: 2 }),
+      mailbox({ kinds: [], createdAt: 3 }),
+    );
+    expect(Object.keys(settings.guardian!).sort()).toEqual(["google", "google:work@example.com"]);
+    expect(
+      settingOfItem(settings, "guardian", { source: "google", target: "me@example.com" }),
+    ).toMatchObject({ off: true, chat: null });
+  });
+
   it("keep one setting per target, and the ended ones for what they still owe", () => {
     const repo = (target: string) => ({
       ...mailbox({ source: "github", target, account: "octo" }),
