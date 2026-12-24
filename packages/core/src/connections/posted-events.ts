@@ -37,11 +37,17 @@ export interface Told<Data> extends Known<Data> {
   events: Progress["events"];
 }
 
+/** Reads one request for one connection: what it tells of, or null when it is not for this
+ *  one. `known` is enough for that, so it needs no sign-in. A request that only says that
+ *  something is new answers no events, and a `syncBy` of now. */
+export type ReadWebhookRequest<Data> = (
+  request: MailboxDelivery,
+  known: Known<Data>,
+) => Told<Data> | null;
+
 /** What one service does itself. */
 export interface PostingService<Data> {
-  /** What `request` tells of, or null when the service did not send it. One that only says
-   *  that something is new answers no events, and a `syncBy` of now. */
-  read(request: MailboxDelivery, known: Known<Data>): Told<Data> | null;
+  read: ReadWebhookRequest<Data>;
   /** Brings the service in line with `wanted`, has it post to `url`, renews what lapses,
    *  and reads what no request told of. `known` is null the first time.
    *
@@ -182,27 +188,17 @@ export class PostedEvents {
           Effect.uninterruptible,
         );
 
-        const answerNext = Effect.gen(function* () {
-          const { request, answer } = yield* Queue.take(posts);
-          const said = yield* Effect.exit(
-            Effect.gen(function* () {
-              if (!state || !settled) return "not_yet";
-              const told = read(request, state);
-              if (!told) return "rejected";
-              const { events, data } = told;
-              // A request never puts off a round.
-              const syncBy = Math.min(told.syncBy, state.syncBy);
-              const next = { ...state, data, syncBy };
-              yield* save({ events, syncState: next, refused: [] });
-              // When it is late already, a round failed and waits for its minute.
-              if (syncBy < state.syncBy) due = Math.min(due, syncBy);
-              state = next;
-              return "taken";
-            }),
-          );
-          // A throw fails the request, and the relay sends it again.
-          yield* Deferred.done(answer, said);
-        }).pipe(Effect.uninterruptible);
+        const answerNext = answerOne(posts, (request) =>
+          Effect.gen(function* () {
+            if (!state || !settled) return "not_yet";
+            const next = yield* readOne(read, request, state, save);
+            if (!next) return "rejected";
+            // When it is late already, a round failed and waits for its minute.
+            if (next.syncBy < state.syncBy) due = Math.min(due, next.syncBy);
+            state = next;
+            return "taken";
+          }),
+        );
 
         if (
           state &&
@@ -230,6 +226,29 @@ export class PostedEvents {
       }).pipe(Effect.scoped);
   }
 
+  /** `ServiceAdapter.followWhileBroken` of a service whose requests `read` reads. What only says
+   *  that something is new is noted, so that `follow` reads it once there is a sign-in. */
+  followWhileBroken<Data>(
+    connectionId: string,
+    read: ReadWebhookRequest<Data>,
+  ): ServiceClient["followEvents"] {
+    return ({ syncState, save }) =>
+      Effect.gen({ self: this }, function* () {
+        const posts = yield* this.#take(connectionId);
+        let state = syncState as PostedSyncState<Data> | null;
+        const answerNext = answerOne(posts, (request) =>
+          Effect.gen(function* () {
+            const next = state && (yield* readOne(read, request, state, save));
+            if (!next) return "rejected";
+            state = next;
+            return "taken";
+          }),
+        );
+        // It stays in the queue until then, so an interruption here loses none.
+        for (;;) yield* Effect.andThen(Queue.peek(posts), answerNext);
+      }).pipe(Effect.scoped);
+  }
+
   /** The requests of `connectionId`, and a drained mailbox, for as long as the scope is open.
    *  Those left at its end are sent again. */
   #take(connectionId: string) {
@@ -249,6 +268,35 @@ export class PostedEvents {
     ).pipe(Effect.map(({ posts }) => posts));
   }
 }
+
+/** Takes the next request, and has it answered as `answerOf` says. A stop waits for it. */
+const answerOne = (
+  posts: Queue.Queue<Post>,
+  answerOf: (request: MailboxDelivery) => Effect.Effect<MailboxAnswer>,
+) =>
+  Effect.gen(function* () {
+    const { request, answer } = yield* Queue.take(posts);
+    // A throw fails the request, and the relay sends it again.
+    yield* Deferred.done(answer, yield* Effect.exit(answerOf(request)));
+  }).pipe(Effect.uninterruptible);
+
+/** Saves what `request` tells of, and answers the state after it, or null when it is not for
+ *  this connection. */
+const readOne = <Data>(
+  read: ReadWebhookRequest<Data>,
+  request: MailboxDelivery,
+  state: PostedSyncState<Data>,
+  save: (progress: Progress) => Effect.Effect<void>,
+) =>
+  Effect.gen(function* () {
+    const told = read(request, state);
+    if (!told) return null;
+    const { events, data } = told;
+    // A request never puts off a round.
+    const next = { ...state, data, syncBy: Math.min(told.syncBy, state.syncBy) };
+    yield* save({ events, syncState: next, refused: [] });
+    return next;
+  });
 
 const sameSources = (one: readonly EventSource[], other: readonly EventSource[]) =>
   one.length === other.length &&

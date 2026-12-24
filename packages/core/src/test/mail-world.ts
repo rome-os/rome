@@ -5,6 +5,7 @@ import { createHmac } from "node:crypto";
 import { rs } from "@rstest/core";
 import { NewMail } from "../concierge/new-mail.js";
 import { RomeConnections } from "../connections/connection-layer/connections.js";
+import { CredentialRejected } from "../connections/errors.js";
 import { heldConnections } from "../connections/held-connections.js";
 import { makeOAuthProviderDescriptor } from "../connections/oauth/descriptor.js";
 import { PostedEvents } from "../connections/posted-events.js";
@@ -62,7 +63,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
   const events = new Events(db);
   const told: Event[] = [];
   events.listen(topic, (event) => void told.push(event));
-  const world = { relay: RELAY as string | null, renewals: 0 };
+  const world = { relay: RELAY as string | null, renewals: 0, renews: true };
 
   /** Rome as it boots over the same database. */
   const boot = async () => {
@@ -78,10 +79,13 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       connectionsTo: (name) =>
         held.all().flatMap((each) => (each.service === name ? each.connectionId : [])),
     });
-    const refresh = async (): Promise<Credential> => ({
-      material: { accessToken: `renewed ${++world.renewals}`, refreshToken: "r" },
-      expiresAt: new Date(Date.now() + 60 * 60_000),
-    });
+    const refresh = async (): Promise<Credential> => {
+      if (!world.renews) throw new CredentialRejected();
+      return {
+        material: { accessToken: `renewed ${++world.renewals}`, refreshToken: "r" },
+        expiresAt: new Date(Date.now() + 60 * 60_000),
+      };
+    };
     const notHere = () => Promise.reject(new Error("no sign-in in this test"));
     registry.register(
       makeOAuthProviderDescriptor(

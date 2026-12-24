@@ -3,7 +3,7 @@ import { NEW_MESSAGE, newMail } from "../mail-events.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import { GMAIL_READ_SCOPE, Mailbox } from "./api.js";
-import { gmailMail } from "./events.js";
+import { gmailMail, readGmailRequest } from "./events.js";
 import { gmailPull } from "./pull.js";
 import { gmailTools } from "./tools.js";
 
@@ -17,6 +17,7 @@ export const gmail = (
   tools: () => gmailTools,
   events: () => [NEW_MESSAGE],
   pulls: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
+  followWhileBroken: (connectionId) => posted.followWhileBroken(connectionId, readGmailRequest),
   createClient(address, credential, connectionId) {
     const mailbox = new Mailbox(address, credential.material.accessToken?.trim() ?? "");
     return {

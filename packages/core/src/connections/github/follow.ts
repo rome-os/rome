@@ -9,7 +9,7 @@ import type { CredentialRejected } from "../errors.js";
 import { GATEWAY_HEADER, type GithubGateway } from "../github-app/gateway.js";
 import type { NotSent } from "../http-call.js";
 import { headerOf } from "../mailbox.js";
-import type { PostingService } from "../posted-events.js";
+import type { PostingService, ReadWebhookRequest } from "../posted-events.js";
 import { type EventSource, NoAnswer, type Progress } from "../service-adapter.js";
 import {
   EVERY_EVENT,
@@ -79,6 +79,21 @@ const why = (error: GithubRefused | NoAnswer | NotSent) =>
     : error._tag === "NotSent"
       ? error.message
       : "no answer came";
+
+/** Reads a delivery, whichever way it comes. */
+export const readGithubRequest: ReadWebhookRequest<GithubKept> = (request, { data, syncBy }) => {
+  const event = readDelivery(request, data.secret);
+  if (!event) return null;
+  if (event === "ping") return { data, syncBy, events: [] };
+  // The app sends every event of a repository. One that was renamed is not found here,
+  // and the gateway goes on with it, so its events pass.
+  if (headerOf(request.headers, GATEWAY_HEADER) !== undefined) {
+    const { repository } = event.data as { repository?: { full_name?: unknown } };
+    const followed = data.targets[keyOf({ repo: String(repository?.full_name) })];
+    if (followed && !covers(followed.events, event.name)) return { data, syncBy, events: [] };
+  }
+  return { data, syncBy, events: [event] };
+};
 
 export function followGithub(
   ask: AskGithub<CredentialRejected | NoAnswer | NotSent>,
@@ -238,19 +253,7 @@ export function followGithub(
     });
 
   return {
-    read(request, { data, syncBy }) {
-      const event = readDelivery(request, data.secret);
-      if (!event) return null;
-      if (event === "ping") return { data, syncBy, events: [] };
-      // The app sends every event of a repository. One that was renamed is not found here,
-      // and the gateway goes on with it, so its events pass.
-      if (headerOf(request.headers, GATEWAY_HEADER) !== undefined) {
-        const { repository } = event.data as { repository?: { full_name?: unknown } };
-        const followed = data.targets[keyOf({ repo: String(repository?.full_name) })];
-        if (followed && !covers(followed.events, event.name)) return { data, syncBy, events: [] };
-      }
-      return { data, syncBy, events: [event] };
-    },
+    read: readGithubRequest,
 
     sync: ({ wanted, url, known }) =>
       Effect.gen(function* () {

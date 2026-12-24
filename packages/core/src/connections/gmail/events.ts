@@ -4,7 +4,13 @@
 
 import { Effect } from "effect";
 import { createLogger } from "../../logger.js";
-import { type MailFailed, type MailPage, type MailService, notAnnounced } from "../mail-events.js";
+import {
+  type MailFailed,
+  type MailPage,
+  type MailService,
+  mailReader,
+  notAnnounced,
+} from "../mail-events.js";
 import { PullFailed } from "../pull.js";
 import { NoAnswer } from "../service-adapter.js";
 import type { Mailbox } from "./api.js";
@@ -29,6 +35,8 @@ interface HistoryRecord {
 
 const unread = (status: number) => new NoAnswer({ cause: new PullFailed("Gmail", status) });
 
+export const readGmailRequest = mailReader<GmailPlace>("x-rome-google-signature");
+
 export const gmailMail = (
   mailbox: Mailbox,
   gatewayUrl: string | undefined,
@@ -38,7 +46,7 @@ export const gmailMail = (
   gatewayUrl,
   token: mailbox.token,
   mailboxField: "emailAddress",
-  signatureHeader: "x-rome-google-signature",
+  read: readGmailRequest,
 
   announce: Effect.fnUntraced(function* ({ topicName }) {
     // https://developers.google.com/workspace/gmail/api/reference/rest/v1/users/watch

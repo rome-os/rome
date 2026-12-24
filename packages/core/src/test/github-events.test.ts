@@ -204,6 +204,7 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
     deliver,
     happens: (repo: string, event: string, id: string) => deliver(github.happens(repo, event, id)),
     ids: () => heard.map(({ id }) => id),
+    state: () => now.connections.list()[0]?.state,
     subscribe: (target: { repo: string } | { org: string }, ...events: string[]) =>
       ask(now.github.subscribe(target, events)),
     subscribeAs: (account: string, ...events: string[]) =>
@@ -355,6 +356,25 @@ describe.each(TWO_WAYS)("a repository, connected as %s", (kind) => {
     const asked = github.calls.length;
     await pass(60_000);
     expect(github.calls.length).toBeGreaterThan(asked);
+  });
+
+  it("tells of what happens while the sign-in is broken, also over a restart", async () => {
+    const { subscribe, github, happens, reboot, state, ids } = await rome({ kind });
+    await subscribe(WEB, "push");
+    github.instead = () => Response.json({ message: "Bad credentials" }, { status: 401 });
+    if (kind === "github_app")
+      github.instead = (call) =>
+        call.endsWith("/v1/watch")
+          ? Response.json({ error: "bad_user_token" }, { status: 401 })
+          : Response.json({ message: "Bad credentials" }, { status: 401 });
+    await pass(6 * HOUR);
+    expect(state()).toBe("needs_reconnect");
+    const asked = github.calls.length;
+    expect(await happens("Acme/Web", "push", "g1")).toEqual([200]);
+    await reboot();
+    expect(await happens("Acme/Web", "push", "g2")).toEqual([200]);
+    expect(ids()).toEqual(["github:octocat:g1", "github:octocat:g2"]);
+    expect(github.calls).toHaveLength(asked);
   });
 
   it("ends what GitHub may have taken although its answer was lost", async () => {
