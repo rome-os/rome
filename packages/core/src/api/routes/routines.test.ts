@@ -228,6 +228,37 @@ describe("Routines API", () => {
     expect(await created.json()).toMatchObject({ trigger: { account: "yu@home.com" } });
   });
 
+  it("lists the accounts to choose from when the action must run on a named one", async () => {
+    const deps = await buildTestDeps(testDb.db);
+    registerStubAction(deps.actionRegistry, "bank:send");
+    routineEngine.registerProvider("manual", new ManualTriggerProvider());
+    const accounts = ["yu@acme.com", "yu@home.com"];
+    rs.spyOn(deps.actionRegistry, "accountFor").mockImplementation((_name, account) =>
+      account ? { account } : { error: "Two.", accounts },
+    );
+    const routes = routinesRoutes({ ...deps, routineEngine });
+    const create = (account?: string) =>
+      routes.request("/routines", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Pay",
+          trigger: { type: "manual" },
+          actionName: "bank:send",
+          account,
+        }),
+      });
+
+    const refused = await create();
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({ error: "Two.", actionAccounts: accounts });
+    expect(await deps.routinesRepo.findAll()).toEqual([]);
+
+    const created = await create("yu@home.com");
+    expect(created.status).toBe(201);
+    expect(await created.json()).toMatchObject({ account: "yu@home.com" });
+  });
+
   it("saves the account of the card's draft when a phone sends none", async () => {
     const deps = await buildTestDeps(testDb.db);
     registerStubAction(deps.actionRegistry, "shopify:call");
