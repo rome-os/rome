@@ -69,7 +69,8 @@ export class NewMail {
   readonly #changed = Effect.runSync(Queue.sliding<void>(1));
   #running?: Fiber.Fiber<never>;
   /** The address each mailbox gave last, by connection, for while it cannot say. */
-  readonly #addresses = new Map<string, string>();
+  readonly #addresses = new Map<string, { address: string; turn: number }>();
+  #turns = 0;
 
   constructor(private readonly deps: NewMailDeps) {}
 
@@ -107,7 +108,7 @@ export class NewMail {
         kind,
         label,
         connectionId,
-        address: this.#addresses.get(connectionId) ?? account.toLowerCase(),
+        address: this.#addresses.get(connectionId)?.address ?? account.toLowerCase(),
         ensure: (dryRun) => this.ensure(mailbox, { account, dryRun }),
         status: () => this.#statusOf(connectionId, label, name(account)),
       }));
@@ -132,8 +133,11 @@ export class NewMail {
           };
     if (!(await this.deps.relayUrl())) return { status: "no_relay", reason: NO_RELAY };
     try {
+      const turn = ++this.#turns;
       const account = await pull.address(AbortSignal.timeout(ADDRESS_MS));
-      this.#addresses.set(connectionId, account);
+      // One asked later knows it better.
+      if (turn > (this.#addresses.get(connectionId)?.turn ?? 0))
+        this.#addresses.set(connectionId, { address: account, turn });
       return { status: "ready", account };
     } catch (error) {
       return {

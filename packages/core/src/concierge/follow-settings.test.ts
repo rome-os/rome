@@ -74,7 +74,7 @@ describe("follows of the older form", () => {
     const of = (target: string) =>
       settingOfItem(settings, "guardian", { source: "google", target });
     expect(of("new@example.com")!.preference).toBe("Not the newsletters.");
-    expect(of("ME@example.com")).toBeUndefined();
+    expect(of("ME@example.com")!.preference).toBe("The old one.");
     expect(of("me@example.com")!.preference).toBe("The old one.");
     expect(of("third@example.com")).toBeUndefined();
   });

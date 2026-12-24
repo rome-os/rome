@@ -16,7 +16,7 @@ function setup(state: "working" | "needs_reconnect" = "working") {
   ];
   const subscribed = new Set<string>();
   /** What a mailbox says, where that is not its account. */
-  const addresses: Record<string, string> = {};
+  const addresses: Record<string, string | Promise<string>> = {};
   const held = accounts.map(({ account }, i) => ({
     connectionId: `c${i + 1}`,
     kind: "google",
@@ -80,6 +80,22 @@ describe("new mail of two mailboxes of one service", () => {
     expect(await work!.status()).toEqual({ status: "ready", account: "me@new.example" });
     accounts[0]!.state = "needs_reconnect";
     expect(await work!.status()).toMatchObject({ status: "not_connected" });
+    expect(newMail.sources()[0]!.address).toBe("me@new.example");
+  });
+
+  it("keeps the address asked for last when an earlier answer comes after it", async () => {
+    const { newMail, accounts, addresses } = setup();
+    const [work] = newMail.sources();
+    let answer = (_address: string) => {};
+    addresses.c1 = new Promise((resolve) => (answer = resolve));
+    const earlier = work!.status();
+    // It is asked once its connection is read.
+    await new Promise((resolve) => setTimeout(resolve));
+    addresses.c1 = "me@new.example";
+    await work!.status();
+    answer("me@work.example");
+    await earlier;
+    accounts[0]!.state = "needs_reconnect";
     expect(newMail.sources()[0]!.address).toBe("me@new.example");
   });
 

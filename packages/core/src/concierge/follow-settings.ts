@@ -249,6 +249,9 @@ export function settingOfItem(
   const mine = follows[owner];
   const own = mine?.[`${item.source}:${item.target}`];
   if (own) return own;
+  // An address is one however the item has it.
+  const mailbox = mine?.[`${item.source}:${item.target}`.toLowerCase()];
+  if (mailbox && !mailbox.service) return mailbox;
   const setting = mine?.[item.source];
   return !setting?.target || setting.target.toLowerCase() === item.target.toLowerCase()
     ? setting
