@@ -56,14 +56,14 @@ async function textsFor(permission: string, live = false) {
   });
   Effect.runSync(devices.receiveReport(deviceReportOf(report)));
 
-  const guardianOwn = async () => true;
-  const actions = new DeviceActions(devices, guardianOwn, () => undefined);
+  const forTeam = () => true;
+  const actions = new DeviceActions(devices, forTeam, () => undefined);
   const called = await actions.call("calendar.events", phone.id, {});
   const deps = {
     devices,
     romeNode: createRomeNodeService(node.createClient),
     actions,
-    guardianOwn,
+    forTeam,
   };
   const read = await readDevices.action(deps).execute({});
   const listed = await Effect.runPromise(devices.list());

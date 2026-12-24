@@ -130,7 +130,8 @@ Solid lines carry something said to the Concierge or by it. Dashed lines are wha
 | Skills and subagents | yes | no | no |
 | Actions | the agent's list | `system:fetch_channel_history` of this chat | that history read, `core:mail_search`, `core:mail_read`, `core:concierge_following_list` |
 | Follow changes, trusting a community | yes | no | no |
-| Personal data and devices | the guardian's own turn, or Rome's in the guardian's private chat | no | no |
+| Personal data | the guardian's own turn, or Rome's in the guardian's private chat | no | no |
+| Devices | yes | no | no |
 | Shell, `Edit`, `Write`, `Glob`, `Grep` | yes | no | no |
 | `Read` | yes | files sent in this chat only; none on Codex | files sent in this chat only; none on Codex |
 | Web search; `WebFetch` | yes | yes; a public page only | yes; a public page only |

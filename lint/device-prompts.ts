@@ -1,6 +1,6 @@
 // Checks that no text an agent reads names the `rome-node` command. Agents reach
 // a device through its `device:` actions, which name the device, run for the
-// guardian only and tell a true outcome. It reads the strings of
+// team only and tell a true outcome. It reads the strings of
 // packages/core/src, of the apps and of the descriptions of a computer's tools, and
 // the whole of the prompt files: agents, skills, app and action manifests, and the
 // Charter. A string counts when it

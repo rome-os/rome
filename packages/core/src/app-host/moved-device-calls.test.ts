@@ -41,14 +41,14 @@ async function start() {
     turnOffSyncedData: () => {},
     createClient: node.createClient,
   });
-  const guardianOwn = async () => true;
-  const actions = new DeviceActions(devices, guardianOwn, () => undefined);
+  const forTeam = () => true;
+  const actions = new DeviceActions(devices, forTeam, () => undefined);
   rome.actionRegistry.provide(actions);
   const deps: DeviceToolDeps = {
     devices,
     romeNode: { state: async () => "online" },
     actions,
-    guardianOwn,
+    forTeam,
   };
   registerOlderDeviceActions(rome.actionRegistry, deps);
   rome.actionRegistry.register(runOnDeviceTool.action(deps));
