@@ -148,7 +148,9 @@ function withMailboxKeys(settings: [string, FollowSetting][]): Record<string, Fo
       const [key, s] = each;
       if (s.service) return [each];
       if (kept.get(mailboxOf(key, s)) !== each) return [];
-      return [[key.toLowerCase(), s.target ? { ...s, target: s.target.toLowerCase() } : s]];
+      const setting = s.target ? { ...s, target: s.target.toLowerCase() } : s;
+      // One that ended leaves the source's name to the follow that comes next.
+      return [[s.ended && s.target ? mailboxOf(key, s) : key.toLowerCase(), setting]];
     }),
   );
 }
@@ -230,7 +232,9 @@ export function settingsOfLegacyFollows(following: unknown, retired: unknown): F
   };
   for (const follow of listed(following)) add(follow, false);
   for (const follow of listed(retired)) add(follow, true);
-  return settings;
+  return Object.fromEntries(
+    Object.entries(settings).map(([owner, mine]) => [owner, withMailboxKeys(Object.entries(mine))]),
+  );
 }
 
 /**

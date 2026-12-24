@@ -60,13 +60,17 @@ export type WatchSources = ReturnType<typeof createWatchSources>;
 /** `mailboxes` answers those there are now, and at least one for each service. */
 export function createWatchSources(mailboxes: () => readonly MailSource[]) {
   const listeners: ((before: WatchSource[] | null, after: WatchSource[]) => void)[] = [];
-  let last: { at: number; sources: WatchSource[] } | null = null;
+  let last: { at: number; turn: number; sources: WatchSource[] } | null = null;
+  let turns = 0;
   /** Every mailbox. A read is reused for a short while unless `fresh`. */
   const read = async (fresh = false): Promise<WatchSource[]> => {
     if (!fresh && last && Date.now() - last.at < SOURCES_TTL_MS) return last.sources;
+    const turn = ++turns;
     const sources = await Promise.all(mailboxes().map(sourceOf));
+    // One that began later knows the mailboxes better.
+    if (last && last.turn > turn) return last.sources;
     const before = last?.sources ?? null;
-    last = { at: Date.now(), sources };
+    last = { at: Date.now(), turn, sources };
     for (const listener of listeners) listener(before, sources);
     return sources;
   };

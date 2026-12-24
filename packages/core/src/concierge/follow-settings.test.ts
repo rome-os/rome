@@ -91,6 +91,17 @@ describe("follows of the older form", () => {
     ).toMatchObject({ off: true, chat: null });
   });
 
+  it("keep an ended mailbox under its own address, so the next follow takes nothing of it", () => {
+    const settings = settingsOfLegacyFollows(
+      {},
+      { follows: [mailbox({ target: "ME@example.com" })] },
+    );
+    expect(settings.guardian).toMatchObject({
+      "google:me@example.com": { ended: true, target: "me@example.com" },
+    });
+    expect(settings.guardian).not.toHaveProperty("google");
+  });
+
   it("keep one setting per target, and the ended ones for what they still owe", () => {
     const repo = (target: string) => ({
       ...mailbox({ source: "github", target, account: "octo" }),
