@@ -144,6 +144,28 @@ describe("ChannelRecordsRepository", () => {
     expect(b).toMatchObject({ id: a.id, platformAccountId: "b@x.test" });
   });
 
+  it("gives each of several accounts its own channel back, and none another's", () => {
+    const records = repository();
+    const db = testDb!.db;
+    const connect = (id: string, accountId: string) =>
+      records.claim(
+        db,
+        { id, connectionKind: "whatsapp", account: { platform: "whatsapp", accountId } },
+        NOW,
+      ).id;
+    const first = connect("a1", "a");
+    const second = connect("b1", "b");
+    records.vacate(db, "a1");
+
+    // One more account beside a connected one leaves the released channel alone.
+    const third = connect("c1", "c");
+    expect(new Set([first, second, third]).size).toBe(3);
+    expect(connect("a2", "a")).toBe(first);
+
+    for (const id of ["a2", "b1", "c1"]) records.vacate(db, id);
+    expect(connect("b2", "b")).toBe(second);
+  });
+
   it("gives a reconnected account that takes an agent a fresh record", () => {
     const records = repository();
     const db = testDb!.db;

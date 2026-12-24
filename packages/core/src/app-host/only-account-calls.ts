@@ -1,6 +1,8 @@
 // A saved routine may leave its account out while the service has one. It keeps that
 // account when the person connects another.
 
+import { withAccountArgument } from "../apps/actions/account-argument.js";
+import type { ActionRegistry } from "../apps/actions/types.js";
 import type { HeldConnections } from "../connections/connection-layer/connections.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
 import type { DrizzleTx } from "../db/index.js";
@@ -13,6 +15,7 @@ export function nameOnlyAccount(
     held: Pick<HeldConnections, "all" | "services">;
     routines: Pick<RoutinesRepository, "nameOnlyAccount">;
     engine: Pick<RoutineEngine, "takeAccounts">;
+    actions: Pick<ActionRegistry, "get">;
   },
   tx: DrizzleTx,
   added: { id: string; connectionKind: string },
@@ -23,5 +26,10 @@ export function nameOnlyAccount(
     .all()
     .filter((each) => each.service === service && each.connectionId !== added.id);
   if (before.length !== 1) return;
-  deps.engine.takeAccounts(deps.routines.nameOnlyAccount(tx, service, before[0].account));
+  const { account } = before[0];
+  deps.engine.takeAccounts(
+    deps.routines.nameOnlyAccount(tx, service, account, (name, args) =>
+      withAccountArgument(deps.actions.get(name)?.inputSchema, args, service, account),
+    ),
+  );
 }

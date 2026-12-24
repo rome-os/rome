@@ -162,9 +162,9 @@ export class RoutineEngine {
   /** Has each active one of `named` use the accounts it now names, from its next fire on.
    * Its trigger is not set up again, so a fire that is due comes once. */
   takeAccounts(named: readonly Routine[]): void {
-    for (const { id, account, trigger } of named) {
+    for (const { id, account, trigger, args } of named) {
       const routine = this.active.get(id);
-      if (routine) Object.assign(routine, { account, trigger });
+      if (routine) Object.assign(routine, { account, trigger, args });
     }
   }
 
