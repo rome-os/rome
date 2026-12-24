@@ -607,10 +607,6 @@
     "zhCN": "更改仓库",
     "zhTW": "變更儲存庫"
   },
-  "settings:connections.reach.repositories.none": {
-    "zhCN": "没有仓库",
-    "zhTW": "沒有儲存庫"
-  },
   "settings:connections.reach.repositories.title": {
     "zhCN": "仓库",
     "zhTW": "儲存庫"

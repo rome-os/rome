@@ -660,6 +660,32 @@ describe("ConnectionsSection — inside Settings", () => {
       within(list()).getByRole("button", { name: "Open GitHub" }),
     );
   });
+
+  it("leaves the guardian where they went when a disconnect ends after they left", async () => {
+    let end: () => void = () => {};
+    rs.spyOn(globalThis, "fetch").mockImplementation((_input, init) =>
+      init?.method === "DELETE"
+        ? new Promise((resolve) => (end = () => resolve(new Response("{}"))))
+        : Promise.resolve(new Response(QUIET)),
+    );
+    renderInSettings([
+      telegramBot("authorized", "@rome_bot"),
+      telegramBot("authorized", "@ops_bot", "conn-telegram-2"),
+      oauth("google"),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rome (@ops_bot)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect Rome (@ops_bot)" }));
+    const confirm = screen.getByRole("dialog", { name: "Disconnect Rome (@ops_bot)?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Disconnect" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Telegram bot" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connections" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Gmail" }));
+
+    end();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByRole("dialog", { name: "Gmail" })).toBeTruthy();
+  });
 });
 
 describe("Services added by URL", () => {

@@ -344,13 +344,11 @@
         "title": "仓库",
         "change": "更改仓库",
         "all": "所有仓库",
-        "unlisted": "选定的仓库",
-        "none": "没有仓库"
+        "unlisted": "选定的仓库"
       },
       "pages": {
         "title": "页面",
         "change": "更改页面",
-        "all": "所有页面",
         "unlisted": "选定的页面",
         "none": "没有共享给 Rome 的页面"
       },

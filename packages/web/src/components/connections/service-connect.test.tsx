@@ -499,6 +499,17 @@ describe("Shopify", () => {
     );
   });
 
+  it("asks for the store once when the refreshed list has the setup too", async () => {
+    stubOpen();
+    stubFetch((url) => (isStart(url) ? started("shop", ASKS_STORE) : state(ASKS_STORE)));
+    const { show } = renderService("shopify", [shopify(null)]);
+    fireEvent.click(ownApp()!);
+    await screen.findByLabelText("Store address");
+    show([{ ...shopify(null), setups: { store: "shop" } }]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getAllByLabelText("Store address")).toHaveLength(1);
+  });
+
   it("leaves the dialog for the wait, with the page as a link when the browser blocks it", async () => {
     stubOpen(null);
     stubFetch((url) =>

@@ -18,7 +18,13 @@ import {
   ListRowTitle,
 } from "@/components/ui/list-row";
 import { accountParts, type AccountParts, type Reach } from "@/lib/account-parts";
-import type { Account, ApiConnection, Kind, Setting } from "@/lib/connections-api";
+import {
+  type Account,
+  type ApiConnection,
+  type Kind,
+  runningSetup,
+  type Setting,
+} from "@/lib/connections-api";
 
 /**
  * What stands inside one account, as rows of its card. Every service has the
@@ -46,7 +52,13 @@ export function AccountBlocks({
         <ToDoRow key={setting.id + setting.url} setting={setting} service={kind.name} />
       ))}
       {parts.reach && (
-        <ReachRow kind={kind} reach={parts.reach} onRefresh={onRefresh} onFlash={onFlash} />
+        <ReachRow
+          kind={kind}
+          reach={parts.reach}
+          resume={runningSetup([connection])}
+          onRefresh={onRefresh}
+          onFlash={onFlash}
+        />
       )}
       {parts.communities === "servers" && <DiscordServers />}
       {parts.communities === "workspace" && (
@@ -83,11 +95,14 @@ function ToDoRow({ setting, service }: { setting: Setting; service: string }) {
 function ReachRow({
   kind,
   reach,
+  resume,
   onRefresh,
   onFlash,
 }: {
   kind: Kind;
   reach: Reach;
+  /** A sign-in still under way, such as from before a reload. */
+  resume?: string;
   onRefresh: () => void;
   onFlash: (message: string) => void;
 }) {
@@ -117,6 +132,7 @@ function ReachRow({
           start={reach.change.start}
           again
           label={change}
+          resume={resume}
           onRefresh={onRefresh}
           onFlash={onFlash}
         />
@@ -130,9 +146,9 @@ function chosenLine(
   chosen: Reach["parts"][number]["chosen"],
   t: TFunction<"settings">,
 ): string {
-  if (chosen === "all") return t(`connections.reach.${of}.all`);
+  if (chosen === "all") return t("connections.reach.repositories.all");
   if (!chosen.names) return t(`connections.reach.${of}.unlisted`);
-  if (chosen.names.length === 0) return t(`connections.reach.${of}.none`);
+  if (chosen.names.length === 0) return t("connections.reach.pages.none");
   const names = chosen.names
     .map((name) => name || t("connections.reach.untitled"))
     .join(t("connections.reach.separator"));

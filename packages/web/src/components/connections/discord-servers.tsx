@@ -16,8 +16,6 @@ import { openReservedPage, reservePlatformPage, type PlatformPage } from "@/lib/
 interface DiscordServer {
   serverId: string;
   serverName: string;
-  /** Its icon on Discord's CDN, or null when it has none. */
-  serverIcon: string | null;
   /** Its installation, or null while Rome Cloud names none. */
   installationId: string | null;
   /** Whether someone trusts the installation. */

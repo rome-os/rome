@@ -5,7 +5,7 @@ import { AccountActions, useDisconnect } from "@/components/connections/account-
 import { DetailPane } from "@/components/connections/detail-pane";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { Button } from "@/components/ui/button";
-import { AttentionStatus } from "@/lib/connection-status";
+import { AttentionStatus, StatusIndicator } from "@/lib/connection-status";
 import type { Account, Kind } from "@/lib/connections-api";
 
 /** How many of the things a service does its page lists before Show all. */
@@ -60,7 +60,14 @@ export function AddedService({
       detail={
         <div className="flex flex-wrap items-center gap-x-3">
           <p className="text-ui text-muted-foreground wrap-anywhere">{kind.host}</p>
-          <AttentionStatus account={account} />
+          {account.status.state === "working" ? (
+            <StatusIndicator
+              status={{ label: t("connections.tile.connected"), tone: "success" }}
+              className="gap-1 text-aux"
+            />
+          ) : (
+            <AttentionStatus account={account} />
+          )}
         </div>
       }
       action={broken && again ? <TileConnect {...again} inDialog prominent /> : null}

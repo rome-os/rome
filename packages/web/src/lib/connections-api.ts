@@ -260,3 +260,10 @@ async function teardown(url: string): Promise<TeardownResult> {
     ? { ok: true, warning: payload.warning }
     : { ok: true };
 }
+
+/** A setup still running on one of `connections`, such as from before a reload. */
+export function runningSetup(
+  connections: readonly (ApiConnection | undefined)[],
+): string | undefined {
+  return connections.flatMap((connection) => Object.values(connection?.setups ?? {}))[0];
+}

@@ -344,13 +344,11 @@
         "title": "Repositories",
         "change": "Change repositories",
         "all": "All repositories",
-        "unlisted": "Selected repositories",
-        "none": "No repositories"
+        "unlisted": "Selected repositories"
       },
       "pages": {
         "title": "Pages",
         "change": "Change pages",
-        "all": "All pages",
         "unlisted": "Selected pages",
         "none": "No pages shared with Rome"
       },

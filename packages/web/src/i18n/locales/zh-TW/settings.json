@@ -344,13 +344,11 @@
         "title": "儲存庫",
         "change": "變更儲存庫",
         "all": "所有儲存庫",
-        "unlisted": "選定的儲存庫",
-        "none": "沒有儲存庫"
+        "unlisted": "選定的儲存庫"
       },
       "pages": {
         "title": "頁面",
         "change": "變更頁面",
-        "all": "所有頁面",
         "unlisted": "選定的頁面",
         "none": "沒有共享給 Rome 的頁面"
       },

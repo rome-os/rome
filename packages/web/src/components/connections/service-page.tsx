@@ -1,4 +1,4 @@
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { toast } from "sonner";
@@ -24,7 +24,7 @@ import {
 import { accountParts, hasParts } from "@/lib/account-parts";
 import { accountHasPage, connectionOf, type ConnectionView } from "@/lib/connection-routes";
 import { accountTitle, AttentionStatus } from "@/lib/connection-status";
-import type { Account, ApiConnection, Kind } from "@/lib/connections-api";
+import { type Account, type ApiConnection, type Kind, runningSetup } from "@/lib/connections-api";
 
 /** A kind's mark, as core names its icon. */
 export function KindBadge({ kind, className }: { kind: Kind; className?: string }) {
@@ -186,7 +186,12 @@ function ConnectKind({
         start={kind.connect.start}
         label={label}
         prominent={prominent}
-        resume={runningSetup(connections.filter((c) => c.connectionKind === kind.kind))}
+        resume={
+          // Shopify's running setup is always the one its own-app button started.
+          kind.kind === "shopify"
+            ? undefined
+            : runningSetup(connections.filter((c) => c.connectionKind === kind.kind))
+        }
         onConnected={() => {
           installStep?.connected();
           onRefresh();
@@ -196,11 +201,6 @@ function ConnectKind({
       />
     </span>
   );
-}
-
-/** A setup still running on one of `connections`, such as from before a reload. */
-function runningSetup(connections: readonly (ApiConnection | undefined)[]): string | undefined {
-  return connections.flatMap((connection) => Object.values(connection?.setups ?? {}))[0];
 }
 
 /** "Add account": connects a new account of the kind, then opens it. */
@@ -260,7 +260,9 @@ function Reconnect({
         again
         prominent
         size="sm"
-        resume={runningSetup([connectionOf(account, connections)])}
+        resume={
+          kind.kind === "shopify" ? undefined : runningSetup([connectionOf(account, connections)])
+        }
         onConnected={() => {
           installStep?.connected();
           onRefresh();
@@ -398,6 +400,14 @@ function AccountPane({
   const connection = connectionOf(account, connections);
   const parts = accountParts(kind, account, connection);
   const title = accountTitle(kind, account);
+  // A disconnect can end after the guardian has gone to another page.
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   return (
     <DetailPane
       label={title}
@@ -405,7 +415,16 @@ function AccountPane({
       backLabel={kind.name}
       mark={<KindBadge kind={kind} />}
       detail={<AttentionStatus account={account} />}
-      action={<Actions {...props} account={account} name={title} onDisconnected={onClose} />}
+      action={
+        <Actions
+          {...props}
+          account={account}
+          name={title}
+          onDisconnected={() => {
+            if (open.current) onClose();
+          }}
+        />
+      }
     >
       {hasParts({ ...parts, chatRules: false }) ? (
         <List className="overflow-hidden rounded-12 border border-border">
@@ -485,6 +504,7 @@ function OwnShopifyApp({ kind, connections, onRefresh, onFlash }: PageProps) {
         start={`/api/connections/${encodeURIComponent(connection.id ?? kind.kind)}/grants/${encodeURIComponent(grant)}/setup`}
         again={connection.state === "broken"}
         label={t("connections.oauth.shopify.ownApp")}
+        resume={runningSetup([connection])}
         onRefresh={onRefresh}
         onFlash={onFlash}
       />
