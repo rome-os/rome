@@ -117,7 +117,11 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }
   });
 
-  it("refuses a grant whose bot cannot be read once the kind has a Connection, and leaves it as it was", async () => {
+  it.each([
+    ["names no Connection", () => undefined, {}],
+    ["names the Connection", (id: string) => id, {}],
+    ["asks for a new Connection", () => undefined, { newConnection: true }],
+  ] as const)("refuses a grant whose bot cannot be read once the kind has one: it %s", async (_, target, opts) => {
     const { ledger, registry, close } = setupRegistry();
     try {
       const first = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-1"), {
@@ -126,8 +130,24 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       const before = await ledger.grantOf(first.id);
 
       await expect(
-        registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-9"), {}),
+        registry.giveGrant(SERVICE, target(first.id), "bot", credentialFor("t-9"), {}, opts),
       ).rejects.toThrow(/could not tell which .* account signed in/);
+
+      expect(registry.all().map((connection) => connection.id)).toEqual([first.id]);
+      await expect(ledger.grantOf(first.id)).resolves.toEqual(before);
+    } finally {
+      close();
+    }
+  });
+
+  it("changes no Connection for a sign-in to Rome whose bot cannot be read", async () => {
+    const { ledger, registry, close } = setupRegistry();
+    try {
+      const first = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-1"), {
+        botId: "100",
+      });
+      const before = await ledger.grantOf(first.id);
+
       const signedIn = await registry.giveGrant(
         SERVICE,
         undefined,
@@ -138,8 +158,19 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       );
 
       expect(signedIn.id).toBe(first.id);
-      expect(registry.all().map((connection) => connection.id)).toEqual([first.id]);
       await expect(ledger.grantOf(first.id)).resolves.toEqual(before);
+    } finally {
+      close();
+    }
+  });
+
+  it("reconnects a Connection whose bot was never known with one that cannot be read", async () => {
+    const { ledger, registry, close } = setupRegistry();
+    try {
+      const first = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-1"), {});
+      const fixed = await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-2"), {});
+      expect(fixed.id).toBe(first.id);
+      expect(JSON.stringify(await ledger.grantOf(first.id))).toContain('"token":"t-2"');
     } finally {
       close();
     }
@@ -192,7 +223,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   });
 
   it("replaces the grant whole, so a fix with no profile leaves none behind", async () => {
-    const { ledger, registry, close } = setupRegistry();
+    const { ledger, registry, close } = setupRegistry(undefined, false);
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });

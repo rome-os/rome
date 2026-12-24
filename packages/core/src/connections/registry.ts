@@ -511,9 +511,10 @@ export class ConnectionRegistry {
    *  connection of the kind. Where the kind holds several accounts, the account the
    *  grant reaches decides over all of these: the connection that has it is fixed, and
    *  an account no connection has gets a new one. So the answer may be another
-   *  connection than the one addressed, which then stays as it was. A grant that
-   *  addresses none and whose account cannot be read is refused once such a kind
-   *  has a connection (a sign-in then grants nothing).
+   *  connection than the one addressed, which then stays as it was. A grant whose
+   *  account cannot be read is refused once such a kind has a connection (a
+   *  sign-in then grants nothing), unless it addresses one whose own account is
+   *  unknown.
    *  Refused while the
    *  connection, or a kind it excludes, is still disconnecting (a sign-in
    *  then grants nothing and is not refused), and, where the kind holds one
@@ -658,18 +659,17 @@ export class ConnectionRegistry {
     }
     const account =
       registered && profile !== undefined ? accountOf(registered.descriptor, profile) : undefined;
-    // An unaddressed grant would fill the kind's first connection. Where the kind
-    // holds several, one whose account is unknown may belong to another of them.
-    const unaddressed = !connectionId && !opts.newConnection;
-    if (
-      unaddressed &&
-      registered?.descriptor.severalAccounts &&
-      registered.descriptor.accountIdOf &&
-      !account
-    ) {
+    // Where a kind holds several, a grant whose account is unknown may belong to
+    // any of them, or be one more. Only a connection addressed by id whose own
+    // account is unknown too can take it.
+    if (registered?.descriptor.severalAccounts && registered.descriptor.accountIdOf && !account) {
       const connected = this.find(connectionKind).find((other) => other.state() !== null);
-      if (connected && opts.signIn) return connected;
-      if (connected) {
+      const nothingToMatch =
+        connectionId &&
+        conn &&
+        !reachedAccount(registered.descriptor, (await this.store.grantOf(conn.id)) ?? NO_GRANT);
+      if (connected && !nothingToMatch) {
+        if (opts.signIn) return connected;
         throw new Error(
           `Rome could not tell which ${label(connectionKind)} account signed in, so nothing changed. Connect it again.`,
         );
