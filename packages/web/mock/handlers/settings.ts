@@ -236,10 +236,11 @@ const aiToolsMockState =
       : (new URLSearchParams(window.location.search).get("aiTools") ?? "")
   ] ?? AI_TOOLS_MOCK_STATES.claude;
 
-/** `?voice=on` on the mock dashboard's URL offers voice in Settings. Nothing listens or speaks. */
-const offersVoice =
-  typeof window !== "undefined" &&
-  new URLSearchParams(window.location.search).get("voice") === "on";
+const mockQuery = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+/** `?voice=on` on the mock dashboard's URL offers voice in Settings, and `?voice=signed-out`
+ *  offers it while Rome Cloud refuses this Rome. Nothing listens or speaks. */
+const offersVoice = mockQuery.has("voice");
+const voiceSignedOut = mockQuery.get("voice") === "signed-out";
 
 const aiToolStatus: Record<string, AIToolStatus> = {
   claude: aiToolsMockState.claude,
@@ -608,7 +609,11 @@ const statusDevices: DevicesStatus["devices"] = [
 ];
 
 // The System app serves these; the mock keeps whatever the page last saved.
-let recapSettings: RecapSettings = { ...DEFAULT_RECAP_SETTINGS };
+/** `?recaps=on` turns spoken recaps and their audio on. */
+let recapSettings: RecapSettings = {
+  ...DEFAULT_RECAP_SETTINGS,
+  ...(mockQuery.get("recaps") === "on" ? { enabled: true, createAudio: true } : {}),
+};
 
 export const settingsHandlers = [
   http.get("/api/apps/system/settings", () => HttpResponse.json(recapSettings)),
@@ -696,7 +701,9 @@ export const settingsHandlers = [
   http.get("/api/voice-input", () =>
     HttpResponse.json({
       available: offersVoice,
-      place: offersVoice ? { provider: "Soniox", host: "stt-rt.soniox.com" } : null,
+      place:
+        offersVoice && !voiceSignedOut ? { provider: "Soniox", host: "stt-rt.soniox.com" } : null,
+      ...(voiceSignedOut ? { placeUnknown: "rome-cloud-signed-out" as const } : {}),
     } satisfies VoiceInputInfo),
   ),
   http.get("/api/integrations/relay", () => {
@@ -936,6 +943,9 @@ export const settingsHandlers = [
   // round-trip with no fixture equivalent, so it stays unhandled like the
   // AI-tool login flows.
   http.get("/api/favors/recharge", () =>
-    HttpResponse.json({ packs: favorPacks } satisfies FavorRechargePackList),
+    // `?packs=none` configures no recharge packs.
+    HttpResponse.json({
+      packs: mockQuery.get("packs") === "none" ? [] : favorPacks,
+    } satisfies FavorRechargePackList),
   ),
 ];

@@ -584,7 +584,7 @@ function FavorRequestRow({
   );
 }
 
-function FavorsSkeleton() {
+function FavorsSkeleton({ packs }: { packs: number }) {
   return (
     <Section className="gap-8" aria-busy>
       <span role="status" className="sr-only">
@@ -607,10 +607,17 @@ function FavorsSkeleton() {
       </div>
       <Section className="gap-1">
         <h3 className="text-section text-foreground">Recharge</h3>
-        <div className="grid gap-2 py-4 sm:grid-cols-2">
-          <Skeleton className="h-[var(--control-h-md)]" />
-          <Skeleton className="h-[var(--control-h-md)]" />
-        </div>
+        {packs === 0 ? (
+          <p className="py-4 text-ui">
+            <InlineSkeleton className="h-3.5 w-56 max-w-full" />
+          </p>
+        ) : (
+          <div className="grid gap-2 py-4 sm:grid-cols-2">
+            {Array.from({ length: packs }, (_, index) => (
+              <Skeleton key={index} className="h-[var(--control-h-md)]" />
+            ))}
+          </div>
+        )}
       </Section>
       <Section className="gap-1">
         <h3 className="text-section text-foreground">Awaiting your payment decision</h3>
@@ -651,6 +658,7 @@ function FavorsSection() {
   });
   const [busyRequest, setBusyRequest] = useState<string | null>(null);
   const [busyPack, setBusyPack] = useState<string | null>(null);
+  const skeletonPacks = useRememberedCount("favors.packs", query.data?.packs.length, 2);
 
   async function resolveRequest(request: FavorActionRequestView, decision: "pay" | "decline") {
     setBusyRequest(`${decision}:${request.id}`);
@@ -690,7 +698,7 @@ function FavorsSection() {
     }
   }
 
-  if (query.isLoading) return <FavorsSkeleton />;
+  if (query.isLoading) return <FavorsSkeleton packs={skeletonPacks} />;
 
   if (query.isError || !query.data) {
     return (

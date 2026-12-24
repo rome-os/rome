@@ -21,6 +21,13 @@ const ROUTES: { route: string; loaded: string }[] = [
   { route: "/settings/advanced", loaded: "Rome was upgraded from 1.3.2 to 1.4.0" },
   // Voice is offered, whose rows wrap on a phone.
   { route: "/settings/advanced?voice=on", loaded: "Conversation voice" },
+  // Rome Cloud refuses this Rome, which adds a row that says so.
+  {
+    route: "/settings/advanced?voice=signed-out",
+    loaded: "Sign in to Rome Cloud again to use voice input.",
+  },
+  // Recaps and their audio are on, which adds three rows.
+  { route: "/settings/advanced?recaps=on", loaded: "Length threshold" },
   { route: "/apps", loaded: "Fitness Tracker" },
   { route: "/routines", loaded: "Morning brief" },
   { route: "/memory", loaded: "IDENTITY.md" },
@@ -119,6 +126,16 @@ const HEADINGS: { route: string; loaded: string; headings: string[] }[] = [
     headings: ["What it runs", "Run history"],
   },
   { route: "/settings/team", loaded: "partner@example.com", headings: ["Pending invites"] },
+  {
+    route: "/settings/advanced?voice=signed-out&recaps=on",
+    loaded: "Length threshold",
+    headings: ["Features", "Access and privacy"],
+  },
+  {
+    route: "/settings/favors?packs=none",
+    loaded: "No recharge packs configured.",
+    headings: ["Awaiting your payment decision"],
+  },
 ];
 
 for (const { name, ...use } of [

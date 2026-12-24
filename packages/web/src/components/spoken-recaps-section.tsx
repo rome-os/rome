@@ -130,7 +130,18 @@ export function SpokenRecapsRows() {
         </FormRowControl>
       </FormRow>
       {awaitsFirstRead(query) &&
-        Array.from({ length: extraRows }, (_, index) => <FormRowSkeleton key={index} />)}
+        Array.from({ length: extraRows }, (_, index) =>
+          // The second is Create audio, the only one with a description.
+          index === 1 ? (
+            <FormRowSkeleton
+              key={index}
+              description={t("advanced.spokenRecaps.createAudio.description")}
+              control={<Switch disabled checked={false} />}
+            />
+          ) : (
+            <FormRowSkeleton key={index} />
+          ),
+        )}
       {settings?.enabled && (
         <>
           <FormRow>

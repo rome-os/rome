@@ -25,6 +25,20 @@ import {
   revealMicrophones,
 } from "@/lib/voice-input/microphone-choice";
 import { TextSkeleton } from "@/components/inline-skeleton";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
+
+/** Why Rome Cloud cannot serve voice input right now. */
+const PROBLEM_TEXT = {
+  "rome-cloud-unreachable": "system.voiceInput.romeCloudUnreachable",
+  "rome-cloud-not-configured": "system.voiceInput.romeCloudNotConfigured",
+  "rome-cloud-signed-out": "system.voiceInput.romeCloudSignedOut",
+} as const;
+type Problem = keyof typeof PROBLEM_TEXT;
+const PROBLEMS = Object.keys(PROBLEM_TEXT) as Problem[];
+
+function problemOf(info: VoiceInputInfo): Problem {
+  return info.placeUnknown ?? "rome-cloud-unreachable";
+}
 
 /**
  * Voice input's settings: which microphone it records from, and, while Rome
@@ -44,6 +58,12 @@ export function VoiceInputRow({
   checking?: boolean;
 }) {
   const { t } = useTranslation("settings");
+  // Which problem the last visit showed, counted from 1, so its row wraps the same.
+  const lastProblem = useRememberedCount(
+    "voice-input-problem",
+    info && (info.available && !info.place ? PROBLEMS.indexOf(problemOf(info)) + 1 : 0),
+    0,
+  );
   if (failed) {
     return (
       <FormRow>
@@ -55,10 +75,21 @@ export function VoiceInputRow({
     );
   }
   if (!checking && !info?.available) return null;
-  const problem = info ? describeProblem(info, t) : null;
+  const expected = checking ? PROBLEMS[lastProblem - 1] : undefined;
+  const problem = info ? (info.place ? null : t(PROBLEM_TEXT[problemOf(info)])) : null;
   return (
     <>
-      {problem && (
+      {expected && (
+        <FormRow aria-hidden>
+          <FormRowHeading>
+            <FormRowLabel>{t("system.voiceInput.title")}</FormRowLabel>
+            <FormRowDescription>
+              <TextSkeleton>{t(PROBLEM_TEXT[expected])}</TextSkeleton>
+            </FormRowDescription>
+          </FormRowHeading>
+        </FormRow>
+      )}
+      {!checking && problem && (
         <FormRow>
           <FormRowHeading>
             <FormRowLabel>{t("system.voiceInput.title")}</FormRowLabel>
@@ -182,17 +213,4 @@ function MicrophoneRow({ disabled }: { disabled: boolean }) {
       </FormRowControl>
     </FormRow>
   );
-}
-
-/** Why Rome Cloud cannot serve voice input right now; null while it can. */
-function describeProblem(
-  info: VoiceInputInfo,
-  t: (key: string, options?: Record<string, string>) => string,
-): string | null {
-  if (info.place) return null;
-  return info.placeUnknown === "rome-cloud-not-configured"
-    ? t("system.voiceInput.romeCloudNotConfigured")
-    : info.placeUnknown === "rome-cloud-signed-out"
-      ? t("system.voiceInput.romeCloudSignedOut")
-      : t("system.voiceInput.romeCloudUnreachable");
 }
