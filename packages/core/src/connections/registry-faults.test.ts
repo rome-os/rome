@@ -32,6 +32,7 @@ import type {
 } from "./types.js";
 import { RecordingStopped } from "./types.js";
 import {
+  uncheckedAdapter,
   CredentialRejected,
   Disconnected,
   makeFakeTalkerFactory,
@@ -865,7 +866,10 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
         }),
       },
       capabilities: {
-        messaging: { features: [], createClient: (cred) => talkerFactory.build(cred) },
+        messaging: uncheckedAdapter({
+          features: [],
+          createClient: (cred) => talkerFactory.build(cred),
+        }),
       },
     };
     registry.register(descriptor);
@@ -953,7 +957,10 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
         renew,
       },
       capabilities: {
-        messaging: { features: [], createClient: (cred) => talkerFactory.build(cred) },
+        messaging: uncheckedAdapter({
+          features: [],
+          createClient: (cred) => talkerFactory.build(cred),
+        }),
       },
     };
   }

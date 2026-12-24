@@ -17,6 +17,8 @@ import {
   type SlackAppDescriptorDeps,
   slackAppAccountId,
 } from "./descriptor.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
+import type { ChatId } from "@rome-os/app-runtime";
 
 const DEPOSIT_URL = "https://ingest.test/h/mbx.sig";
 const INSTALL_URL = "https://slack.com/oauth/v2/authorize?state=s";
@@ -738,4 +740,47 @@ describe("disconnecting the Slack app in Rome (R8)", () => {
     });
     await expect(disconnect({ cloud: c }, MATERIAL)).rejects.toThrow(/did not let go of this Rome/);
   });
+});
+
+describeMessagingAdapter("slack_app", () => {
+  const sent: { to: string; text: string }[] = [];
+  let id = 0;
+  return {
+    descriptor: descriptor({
+      api: fakeApi({
+        postMessage: (_team, message) =>
+          Effect.sync(() => {
+            sent.push({ to: message.channel, text: message.markdown ?? "" });
+            return { ts: "3.0" };
+          }),
+      }),
+    }),
+    credential: { material: MATERIAL, expiresAt: "never" },
+    profile: {
+      teamId: "T_A",
+      workspaceName: "Acme",
+      botUserId: "U_BOT",
+      installerUserId: "U_GUARDIAN",
+    },
+    chatId: "D1" as ChatId,
+    heardIn: { chatId: "D1", accountId: "T_A/U_GUARDIAN" },
+    say: (text, { registry, connectionId }) => {
+      const event = {
+        type: "message",
+        channel_type: "im",
+        channel: "D1",
+        user: "U_GUARDIAN",
+        text,
+        ts: `${++id}.0`,
+      };
+      const body = new TextEncoder().encode(
+        JSON.stringify({ type: "event_callback", team_id: "T_A", event_id: `Ev${id}`, event }),
+      );
+      return registry.receive(connectionId, {
+        headers: { [SLACK_SIGNATURE_HEADER]: depositSignature(body, "key-1") },
+        body,
+      });
+    },
+    sent: () => sent,
+  };
 });

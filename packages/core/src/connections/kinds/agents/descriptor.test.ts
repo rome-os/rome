@@ -23,6 +23,7 @@ import {
   toAgentInboundMessage,
 } from "./descriptor.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
 const ATLAS = "6f1c2d9e-0a4b-4c1d-9e2f-3a4b5c6d7e8f";
 const HOME = { agentId: "0d9e8f7a-6b5c-4d3e-8f1a-2b3c4d5e6f70", name: "home-rome" };
@@ -407,4 +408,26 @@ describe("agents channel", () => {
     expect(reviveAgentsProfile({ endpointId: "ep-1", name: "home-rome" }).handle).toBe("home-rome");
     expect(reviveAgentsProfile({}).handle).toBeUndefined();
   });
+});
+
+describeMessagingAdapter("agents", () => {
+  const pages: AgentMessageEnvelope[][] = [];
+  const client = fakeClient([]);
+  let id = 0;
+  return {
+    descriptor: makeAgentsDescriptor({
+      ...client,
+      // Cloud's poll waits until there is something to say.
+      poll: async () => {
+        while (pages.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+        return { self: HOME, messages: pages.splice(0).flat() };
+      },
+    }),
+    credential: { material: {}, expiresAt: "never" },
+    profile: { agentId: HOME.agentId, name: HOME.name },
+    chatId: ATLAS as ChatId,
+    heardIn: { chatId: ATLAS, accountId: ATLAS },
+    say: (text) => pages.push([envelope({ messageId: `said-${++id}`, text })]),
+    sent: () => client.sent as { to: string; text: string }[],
+  };
 });

@@ -18,6 +18,7 @@ import type * as connections from "../../message.js";
 import type { ConnectionApiRequest, ConnectionApiResult } from "../../../apps/platform-requests.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
 // ── Fake DiscordAdapter (module mock) ──────────────────────────────────────
 // Captures the config the descriptor passes (so we can drive onGatewayFault)
@@ -550,4 +551,32 @@ describe("discord Talker fault mapping", () => {
     expect(h.faults[0]).toBeInstanceOf(Disconnected);
     expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
   });
+});
+
+describeMessagingAdapter("discord", () => {
+  let id = 0;
+  return {
+    descriptor: makeDiscordDescriptor(deps),
+    credential: validCred(),
+    profile: { botId: "bot-1", botUsername: "rome" },
+    chatId: "channel-1" as ChatId,
+    heardIn: { chatId: "channel-1", accountId: "user-1" },
+    say: (text) =>
+      fakeState.inbound?.({
+        id: `said-${++id}`,
+        where: { chatId: "channel-1" as ChatId, kind: "group" },
+        sender: { accountId: "user-1", name: "Alice" },
+        content: { text, attachments: [] },
+        receivedBy: "bot-1",
+        mentions: [],
+        saidAt: new Date(),
+        raw: {},
+      }),
+    sent: () =>
+      fakeState.sent.map(({ chatId, message }) => ({
+        to: chatId,
+        text: (message as { text: string }).text,
+      })),
+    closed: () => fakeState.stopCalls > 0,
+  };
 });

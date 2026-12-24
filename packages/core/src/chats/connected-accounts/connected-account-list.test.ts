@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId, InboundEvent } from "@rome-os/app-runtime";
 import type * as connections from "../../connections/message.js";
-import { legacyMessage } from "../../connections/test-fixtures.js";
+import { uncheckedAdapter, legacyMessage } from "../../connections/test-fixtures.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { pasted } from "../../connections/schemes.js";
@@ -56,7 +56,7 @@ function talkKind(
       grant: "bot",
       auth: pasted(),
       capabilities: {
-        messaging: {
+        messaging: uncheckedAdapter({
           features: [
             ...(direct ? (["directChats"] as const) : []),
             ...(activity ? (["working"] as const) : []),
@@ -78,7 +78,7 @@ function talkKind(
               ...(directory && { chats: directory }),
             };
           },
-        },
+        }),
       },
     },
   };
