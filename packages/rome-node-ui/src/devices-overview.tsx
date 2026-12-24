@@ -199,8 +199,9 @@ function DeviceCard({
         <div className="flex items-center p-3">{body}</div>
       )}
       {menu && (
-        // Over the card's link at the identity row, because a control cannot nest inside a link.
-        <span className="absolute top-3 right-3 flex h-9 items-center">
+        // Over the card's link, because a control cannot nest inside a link. One line of the name's
+        // text high, so the button centers on the name however many lines follow it.
+        <span className="absolute top-3 right-3 flex h-lh items-center text-ui">
           <DeviceMenu device={device} self={self} manage={manage} m={m} />
         </span>
       )}
