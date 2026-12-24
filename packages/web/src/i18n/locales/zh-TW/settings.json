@@ -211,11 +211,13 @@
       "accounts": "{{n}} 個帳號"
     },
     "advanced": {
+      "github": "進階",
       "github_app": "進階"
     },
     "oauth": {
       "advanced": {
-        "github": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"
+        "github": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。一個帳號只能用其中一種方式連線。",
+        "github_app": "安裝 Rome 的 GitHub App，只連線你選擇的儲存庫。一個帳號只能用其中一種方式連線。"
       },
       "githubApp": {
         "settings": {

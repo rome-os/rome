@@ -211,11 +211,13 @@
       "accounts": "{{n}} 个账号"
     },
     "advanced": {
+      "github": "高级",
       "github_app": "高级"
     },
     "oauth": {
       "advanced": {
-        "github": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。"
+        "github": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。一个账号只能用其中一种方式连接。",
+        "github_app": "安装 Rome 的 GitHub App，只连接你选择的仓库。一个账号只能用其中一种方式连接。"
       },
       "githubApp": {
         "settings": {

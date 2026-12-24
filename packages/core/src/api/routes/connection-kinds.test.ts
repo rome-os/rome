@@ -41,11 +41,11 @@ const broken: ConnectionStatus = { state: "broken", reason: "access-refused" };
 const account = (kind: string, id: string, status: ConnectionStatus, extra = {}) =>
   view(kind, { id, status, state: status.state === "broken" ? "broken" : "working", ...extra });
 
-const noExcludes = { excludesOf: () => [], offers: () => true };
+const offered = { offers: () => true };
 
 describe("kindEntries", () => {
   it("offers a kind with no account through its start path", () => {
-    const [telegram] = kindEntries([view("telegram")], noExcludes);
+    const [telegram] = kindEntries([view("telegram")], offered);
     expect(telegram).toMatchObject({
       kind: "telegram",
       name: "TELEGRAM",
@@ -67,7 +67,7 @@ describe("kindEntries", () => {
           },
         }),
       ],
-      noExcludes,
+      offered,
     );
     expect(telegram!.status).toEqual(broken);
     expect(telegram!.connect).toEqual({ start: "/api/connections/telegram/start" });
@@ -84,7 +84,7 @@ describe("kindEntries", () => {
   });
 
   it("offers no new account for a kind of one account that has it", () => {
-    const [gmail] = kindEntries([account("google", "g1", working)], noExcludes);
+    const [gmail] = kindEntries([account("google", "g1", working)], offered);
     expect(gmail!.connect).toBeNull();
   });
 
@@ -95,48 +95,53 @@ describe("kindEntries", () => {
           connect: { url: null, available: false, unavailableReason: "No Rome Cloud." },
         }),
       ],
-      noExcludes,
+      offered,
     );
     expect(gmail!.connect).toEqual({ unavailable: "No Rome Cloud." });
   });
 
   it("lists no account a disconnect kept with no access", () => {
-    const [gmail] = kindEntries([view("google", { id: "g1", status: null })], noExcludes);
+    const [gmail] = kindEntries([view("google", { id: "g1", status: null })], offered);
     expect(gmail!.accounts).toEqual([]);
   });
 
-  describe("GitHub's two kinds, which reach one account", () => {
-    const excludes = {
-      excludesOf: (kind: string) =>
-        kind === "github" ? ["github_app"] : kind === "github_app" ? ["github"] : [],
-      offers: () => true,
-    };
-
+  describe("GitHub's two kinds", () => {
     it("offers the whole-account kind under Rome's GitHub App while neither is connected", () => {
-      const entries = kindEntries([view("github"), view("github_app")], excludes);
+      const entries = kindEntries([view("github"), view("github_app")], offered);
       expect(entries.map((entry) => entry.kind)).toEqual(["github_app"]);
       expect(entries[0]!.otherWays?.map((entry) => entry.kind)).toEqual(["github"]);
       expect(entries[0]!.name).toBe("GitHub");
       expect(entries[0]!.otherWays?.[0]!.name).toBe("GitHub (whole account)");
     });
 
-    it("lists only the connected one once either is connected", () => {
-      const entries = kindEntries([account("github", "h1", working), view("github_app")], excludes);
-      expect(entries.map((entry) => entry.kind)).toEqual(["github"]);
-      expect(entries[0]!.otherWays).toBeUndefined();
+    it("offers the way without an account under the one that has it", () => {
+      const [byOAuth, ...rest] = kindEntries(
+        [account("github", "h1", working), view("github_app")],
+        offered,
+      );
+      expect(rest).toEqual([]);
+      expect(byOAuth).toMatchObject({
+        kind: "github",
+        otherWays: [{ kind: "github_app", name: "GITHUB_APP" }],
+      });
+      const [byApp] = kindEntries([view("github"), account("github_app", "a1", working)], offered);
+      expect(byApp).toMatchObject({
+        kind: "github_app",
+        otherWays: [{ kind: "github", name: "GitHub (whole account)" }],
+      });
     });
 
     it("names the tile GitHub whichever way is connected", () => {
-      const byApp = kindEntries([view("github"), account("github_app", "a1", working)], excludes);
+      const byApp = kindEntries([view("github"), account("github_app", "a1", working)], offered);
       expect(byApp.map((entry) => [entry.kind, entry.name])).toEqual([["github_app", "GitHub"]]);
-      const byOAuth = kindEntries([account("github", "h1", working), view("github_app")], excludes);
+      const byOAuth = kindEntries([account("github", "h1", working), view("github_app")], offered);
       expect(byOAuth.map((entry) => [entry.kind, entry.name])).toEqual([["github", "GitHub"]]);
     });
 
     it("keeps each kind's own name when both have an account", () => {
       const entries = kindEntries(
         [account("github", "h1", working), account("github_app", "a1", working)],
-        excludes,
+        offered,
       );
       expect(entries.map((entry) => [entry.kind, entry.name])).toEqual([
         ["github", "GITHUB"],
@@ -147,7 +152,7 @@ describe("kindEntries", () => {
 
   it("says where a kind is connected and managed when not every client can", () => {
     const rules = {
-      ...noExcludes,
+      ...offered,
       finishesOn: (kind: string) =>
         kind === "line"
           ? ("web" as const)
@@ -169,14 +174,11 @@ describe("kindEntries", () => {
   });
 
   it("marks an account Rome is still asking the platform about, and only that one", () => {
-    const [app] = kindEntries(
-      [account("github_app", "a1", working, { checking: true })],
-      noExcludes,
-    );
+    const [app] = kindEntries([account("github_app", "a1", working, { checking: true })], offered);
     expect(app!.accounts).toEqual([
       { id: "a1", name: null, handle: null, status: working, checking: true },
     ]);
-    const [settled] = kindEntries([account("github_app", "a1", working)], noExcludes);
+    const [settled] = kindEntries([account("github_app", "a1", working)], offered);
     expect(settled!.accounts[0]).not.toHaveProperty("checking");
   });
 
@@ -185,13 +187,10 @@ describe("kindEntries", () => {
     const chatLink = { url: "https://line.me/R/ti/p/@rome", qr: "data:image/png;base64,AA" };
     const [line] = kindEntries(
       [account("line", "l1", working, { settingsToCheck: [toCheck], chatLink })],
-      noExcludes,
+      offered,
     );
     expect(line!.accounts[0]).toMatchObject({ settingsToCheck: [toCheck], chatLink });
-    const [bare] = kindEntries(
-      [account("line", "l1", working, { settingsToCheck: [] })],
-      noExcludes,
-    );
+    const [bare] = kindEntries([account("line", "l1", working, { settingsToCheck: [] })], offered);
     expect(bare!.accounts[0]).not.toHaveProperty("settingsToCheck");
   });
 
@@ -202,18 +201,18 @@ describe("kindEntries", () => {
     ];
     const [discord] = kindEntries(
       [account("discord_app", "d1", working, { communities })],
-      noExcludes,
+      offered,
     );
     expect(discord!.accounts[0]).toMatchObject({ communities });
     const [bare] = kindEntries(
       [account("discord_app", "d1", working, { communities: [] })],
-      noExcludes,
+      offered,
     );
     expect(bare!.accounts[0]).not.toHaveProperty("communities");
   });
 
   describe("a kind this Rome does not offer, such as a deprecated one", () => {
-    const notOffered = { excludesOf: () => [], offers: (kind: string) => kind !== "discord" };
+    const notOffered = { offers: (kind: string) => kind !== "discord" };
 
     it("is not listed while it has no account, even with an account kept with no access", () => {
       const entries = kindEntries([view("discord", { id: "d1", status: null })], notOffered);
@@ -230,7 +229,7 @@ describe("kindEntries", () => {
   it("lists the kinds in display order, then any other kind by name", () => {
     const entries = kindEntries(
       [view("zulip"), view("shopify"), view("acme"), view("telegram_user"), view("telegram")],
-      noExcludes,
+      offered,
     );
     expect(entries.map((entry) => entry.kind)).toEqual([
       "telegram",

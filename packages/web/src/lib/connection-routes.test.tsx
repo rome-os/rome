@@ -39,11 +39,6 @@ describe("resolveRoute", () => {
     expect(viewRoute(resolveRoute(kinds, connections, "github")!)).toBe("github_app");
   });
 
-  it("opens the kind left in place of one its connected account rules out", () => {
-    const app = kindOf("github_app", { accounts: [accountOf("conn-app")] });
-    expect(resolveRoute([app], [], "github")).toEqual({ kind: app, account: null });
-  });
-
   it("is null for a route nothing holds", () => {
     expect(resolveRoute(kinds, connections, "nope")).toBeNull();
   });

@@ -6,7 +6,6 @@ import type { SettingsRepository } from "../db/repositories/settings.js";
 import type { WhatsAppSyncSink } from "../connections/kinds/whatsapp/whatsapp-sync.js";
 import type { MailProvider } from "../connections/kinds/email/rome-cloud-mail.js";
 import {
-  GITHUB_PROVIDERS,
   OAUTH_PROVIDERS,
   ROME_CLOUD_REFRESHABLE_PROVIDERS,
   type OAuthProvider,
@@ -110,23 +109,11 @@ export function registerBuiltinConnections(
   // fresh consent (correct for a degraded grant; a no-op-shaped extra on first
   // connect, where consent is shown anyway). This subsumes the legacy
   // reconnect route.
-  // Both GitHub connections give `gh` and `git` the same token file,
-  // so connecting one while the other is connected is refused.
-  const otherGithubConnected = (provider: OAuthProvider): string | null => {
-    if (!GITHUB_PROVIDERS.has(provider)) return null;
-    const other = provider === "github" ? "github_app" : "github";
-    const connected = registry.find(other).some((connection) => connection.state() !== null);
-    if (!connected) return null;
-    return other === "github"
-      ? "GitHub (whole account) is connected. Disconnect GitHub in Settings → Connections, then connect it by repository."
-      : "GitHub (by repository) is connected. Disconnect GitHub in Settings → Connections, then connect it for the whole account.";
-  };
   for (const provider of OAUTH_PROVIDERS) {
     registry.register(
       makeOAuthProviderDescriptor(
         provider,
         {
-          blockedBy: () => otherGithubConnected(provider),
           beginRedirect: (opts) =>
             createRomeCloudOAuthStartRedirect(deps.db, provider, {
               ...opts,

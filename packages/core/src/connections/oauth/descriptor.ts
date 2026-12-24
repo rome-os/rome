@@ -100,9 +100,6 @@ export interface OAuthProviderSetupDeps {
    *  Cloud. Lets an expiring grant (Shopify's hourly token) renew without the
    *  guardian; it throws when Rome Cloud can't refresh it. */
   refresh?: (refreshToken: string) => Promise<Credential>;
-  /** Why this connection can't start now, or null when it can. Asked before
-   *  the guardian is sent anywhere. */
-  blockedBy?: () => string | null;
 }
 
 /**
@@ -127,8 +124,6 @@ export function makeOAuthProviderSetup(
 ): SetupFn {
   return Effect.fnUntraced(function* (interact, ctx) {
     const label = connectCardLabel(provider);
-    const blocked = deps.blockedBy?.();
-    if (blocked) return yield* Effect.fail(new Error(blocked));
     const asked = yield* oauthKindOf(provider).asksFirst?.(interact) ?? Effect.succeed(undefined);
     const url = yield* promised(() => deps.beginRedirect(asked));
     const returned = yield* interact.redirect(url);

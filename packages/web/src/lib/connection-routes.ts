@@ -1,7 +1,6 @@
 // What each address under Settings → Connections opens: a service's page, or
 // one account's. The page itself: components/connections/service-page.tsx.
 
-import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { accountParts, hasParts } from "@/lib/account-parts";
 import type { Account, ApiConnection, Kind } from "@/lib/connections-api";
 
@@ -44,10 +43,6 @@ export function resolveRoute(
   if (own) return { kind: own, account: null };
   const holding = kinds.find((kind) => (kind.otherWays ?? []).some((way) => way.kind === route));
   if (holding) return { kind: holding, account: null };
-  // A kind left out because its other way is connected, as GitHub for the
-  // whole account beside Rome's GitHub App.
-  const instead = kinds.find((kind) => (KIND_EXCLUDES[route] ?? []).includes(kind.kind));
-  if (instead) return { kind: instead, account: null };
   const id = connections.find((entry) => entry.channel === route)?.id ?? route;
   for (const kind of kinds) {
     const account = kind.accounts.find((entry) => entry.id === id);

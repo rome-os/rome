@@ -664,8 +664,8 @@ function AccountPane({
 }
 
 /**
- * Another way to reach the kind's account, folded away: GitHub for the whole
- * account, under Rome's GitHub App. It opens by itself while a connect through
+ * The kind's other way of connecting, folded away while it has no account: GitHub for the
+ * whole account, under Rome's GitHub App, or the reverse. It opens by itself while a connect through
  * it is under way, so a guardian back from the platform sees where it stands.
  */
 function OtherWay({ way, ...props }: PageProps & { way: Kind }) {

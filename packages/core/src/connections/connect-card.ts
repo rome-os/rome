@@ -129,6 +129,7 @@ export function kindCardRequest(named: OAuthProvider, sources: KindSources): Con
       ? githubConnectKind({
           oauthConnected: sources.connected?.("github") ?? false,
           appOffered: connectableKinds().includes("github_app"),
+          appBroken: sources.kindState?.("github_app") === "broken",
         })
       : named;
   // A kind that already works needs no card; a broken one gets the card
