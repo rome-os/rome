@@ -510,6 +510,7 @@ export function createSendMessageAction(
       properties: {
         channel: {
           type: "string",
+          "x-channel-of": "platform",
           description:
             'The account to send as, by the channel a message arrived on, such as "webchat", "email", "agents", or a Telegram, Discord or Feishu account\'s id. Give this or `platform`. "agents" messages an agent on Rome Cloud, such as a dot, in this account or a linked one: pass its id (a UUID, the threadId its messages arrive on) as `threadId`, or, from the main agent, its name as `to`.',
         },
