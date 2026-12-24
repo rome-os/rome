@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
 import { connectionMessaging } from "../../connections/index.js";
-import { fakeRegistry } from "../../test/fake-connections.js";
+import { fakeRegistry, messagingOver } from "../../test/fake-connections.js";
 import type { UnknownSenderMessage } from "../../participation/unknown-senders.js";
 import {
   ANSWERED_KEPT,
@@ -68,7 +68,7 @@ function harness(
   ]);
   const tell = answerUnknownSenders({
     registry,
-    messaging: connectionMessaging(registry, () => null),
+    messaging: messagingOver(registry),
     publicOrigin: () => (options.origin === undefined ? ORIGIN : options.origin),
     now: () => clock,
     ...(options.connectsOnTeam

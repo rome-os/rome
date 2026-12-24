@@ -44,6 +44,7 @@ export default defineConfig({
     "added_services",
     "event_subscriptions",
     "connection_sync_states",
+    "unheard_spaces",
     "channels",
     "rome_sessions",
     "task_chats",

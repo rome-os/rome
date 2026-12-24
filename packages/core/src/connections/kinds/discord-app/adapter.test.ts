@@ -70,6 +70,16 @@ describe("Rome's Discord bot, as a frame from its Worker reaches it", () => {
     expect(isSignedBy(bytes, "zz", KEY)).toBe(false);
   });
 
+  it("names the space a message was said in: its server, a thread's too, or the direct messages", () => {
+    const spaceOf = (over: Partial<DiscordAppDeposit>) =>
+      messageOf(deposit(over), BOT, "Rome").where.space;
+    expect(spaceOf({})).toBe("direct");
+    expect(spaceOf({ serverId: "555555555555555555" })).toBe("555555555555555555");
+    expect(spaceOf({ serverId: "555555555555555555", parentId: "666666666666666666" })).toBe(
+      "555555555555555555",
+    );
+  });
+
   it("describes a direct message, a mention in a server and a thread as platform facts", () => {
     const direct = messageOf(deposit(), BOT, "Rome");
     expect(direct).toMatchObject({

@@ -190,6 +190,7 @@ import { accountEntry } from "./access/application/account-entry.js";
 import { domainOf, domainOfGrant } from "./connections/platform.js";
 import { runningSendersOn } from "./connections/send.js";
 import type { MessagingFeature } from "./connections/messaging/adapter.js";
+import { UnheardSpaces } from "./connections/messaging/unheard-spaces.js";
 import {
   accountAgentResolver,
   byAccount,
@@ -970,7 +971,11 @@ async function main() {
     accounts.accountOf(connectionId)?.platform ?? platformOfChannel(message.channel);
   const accountCodes = accountCodeContext(db);
   // Sending and receiving on every account, and what each one's app can do.
-  const messaging = connectionMessaging(connectionRegistry, (id) => accounts.accountOf(id));
+  const messaging = connectionMessaging(
+    connectionRegistry,
+    (id) => accounts.accountOf(id),
+    new UnheardSpaces(db),
+  );
   const heardAccountCode = accountCodeAdmission({
     codes: accountCodes,
     linkOf: accountLinkOf(connectionRegistry),
@@ -3003,6 +3008,13 @@ async function main() {
           .all()
           .some((connection) => connection.connectionKind === DISCORD_APP_KIND),
       isTrusted: (installationId) => createAccess(db).isTrusted(installationId),
+      // A server Rome is removed from here is listened to again if it comes back.
+      serverRemoved: async (serverId) => {
+        const [connection] = connectionRegistry.find(DISCORD_APP_KIND);
+        if (!connection) return;
+        const account = messaging.accountOf(connection);
+        await settled(messaging.setListening({ account, id: serverId }, true));
+      },
       person: async () => ownBrowserPerson(db, await currentSessionActor()),
       accountLinked: (link) => teamDiscordAccounts.linked(link),
       accounts: {
