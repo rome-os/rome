@@ -260,6 +260,39 @@ describe("disconnecting a connection", () => {
     });
   });
 
+  it("tells two accounts of one person apart on the card and in the list", async () => {
+    const gmail = (id: string, email: string) => ({
+      id,
+      connectionKind: "google",
+      label: "google",
+      kindLabel: "Gmail",
+      state: "working" as const,
+      display: { user: { displayName: "Yu Zhang", handle: null, email } },
+      capabilities: {
+        chat: { state: "unsupported" as const },
+        act: { state: "unlocked" as const },
+        watch: { state: "unsupported" as const },
+      },
+    });
+    const both = [gmail("work", "yu@acme.com"), gmail("home", "yu@home.example")];
+    const { ops } = operations({ connections: async () => both });
+    expect(await ops.approval({ connectionId: "home" })).toMatchObject({
+      title: "Disconnect Gmail (Yu Zhang (yu@home.example))",
+    });
+    expect(await ops.read({})).toMatchObject({
+      data: {
+        connections: [
+          { connectionId: "work", account: { name: "Yu Zhang (yu@acme.com)" } },
+          { connectionId: "home", account: { name: "Yu Zhang (yu@home.example)" } },
+        ],
+      },
+    });
+    const alone = operations({ connections: async () => [both[1]!] });
+    expect(await alone.ops.approval({ connectionId: "home" })).toMatchObject({
+      title: "Disconnect Gmail (Yu Zhang)",
+    });
+  });
+
   it("words the approval card for an id it does not know with the way to find one", async () => {
     const { ops } = operations();
 

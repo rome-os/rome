@@ -9,6 +9,7 @@
 // Vocabulary: docs/design/connections.md. How a tool is declared:
 // docs/concepts/actions.md#core-agent-tools.
 
+import { accountTitle } from "@rome/api-types/connection-kinds";
 import { Effect } from "effect";
 import { z } from "zod";
 import { agentToolsOf, type ToolTurn, toolError } from "../apps/actions/agent-tool.js";
@@ -82,7 +83,7 @@ export const readConnections = agentTool({
         .map((c) => {
           const spaces = heard.spaces.filter((space) => space.connectionId === c.id);
           return {
-            ...forAgent(c),
+            ...forAgent(c, listed),
             ...(spaces.length ? { spaces: spaces.map(spaceForAgent) } : {}),
           };
         }),
@@ -104,9 +105,10 @@ export const disconnectService = agentTool({
   input: z.object({ connectionId }),
   approval: async (input, { deps }) => {
     const id = input.connectionId.trim();
-    const found = (await deps.connections()).find((c) => c.id !== null && c.id === id);
+    const listed = await deps.connections();
+    const found = listed.find((c) => c.id !== null && c.id === id);
     if (!found) return { title: "Disconnect a connection", summary: notFound(id) };
-    const account = accountName(found);
+    const account = accountName(found, listed);
     const what = `${found.kindLabel}${account ? ` (${account})` : ""}`;
     return {
       title: `Disconnect ${what}`,
@@ -241,7 +243,7 @@ function communityOf(named: string | undefined, turn: ToolTurn): string | null {
 
 /** What the agent needs of one connection: what it is, whether it works,
  *  the account it reaches and what it lets Rome do. No credential is listed. */
-function forAgent(c: ListedConnection) {
+function forAgent(c: ListedConnection, listed: readonly ListedConnection[]) {
   const capabilities: Partial<Record<"chat" | "act" | "watch", CapabilityStatus["state"]>> = {};
   for (const name of ["chat", "act", "watch"] as const) {
     const state = c.capabilities[name]?.state;
@@ -256,7 +258,7 @@ function forAgent(c: ListedConnection) {
     // A connection a disconnect kept with no access has no state.
     state: c.state ?? "not_connected",
     account: {
-      name: accountName(c),
+      name: accountName(c, listed),
       ...(c.agent !== undefined ? { agent: c.agent } : {}),
     },
     capabilities,
@@ -284,9 +286,17 @@ function githubAppForAgent(install: GithubAppInstall) {
   };
 }
 
-function accountName(c: ListedConnection): string | null {
+/** The account's name, with its handle or address where the service has another one:
+ *  a person's work and home mailbox often go by the same name. */
+function accountName(c: ListedConnection, listed: readonly ListedConnection[]): string | null {
+  const several = listed.some(
+    (other) => other.id !== null && other.id !== c.id && other.connectionKind === c.connectionKind,
+  );
   for (const display of Object.values(c.display)) {
-    const name = display?.displayName ?? display?.handle ?? display?.email;
+    if (!display) continue;
+    const { displayName, handle, email } = display;
+    const title = several ? accountTitle({ name: displayName, handle: handle ?? email }) : null;
+    const name = title ?? displayName ?? handle ?? email;
     if (name) return name;
   }
   return null;

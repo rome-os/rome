@@ -269,6 +269,7 @@ describe("mail read", () => {
       data: {
         id: "g1",
         service: "Gmail",
+        account: "me@x.io",
         subject: "Subject g1",
         body: { trust: "untrusted", text: "full text", truncated: false },
       },
