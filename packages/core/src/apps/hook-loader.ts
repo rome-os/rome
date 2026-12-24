@@ -68,9 +68,11 @@ export async function loadAppHook(
           ...params,
           initiatedBy: "system",
           actor: hookSender.getStore(),
+          fromHook: true,
         }),
       ...(agentRunner.runForked && {
-        runForked: (params) => agentRunner.runForked!({ ...params, actor: hookSender.getStore() }),
+        runForked: (params) =>
+          agentRunner.runForked!({ ...params, actor: hookSender.getStore(), fromHook: true }),
       }),
       ...(catalogRunner.hasAgent && { hasAgent: catalogRunner.hasAgent.bind(catalogRunner) }),
       ...(catalogRunner.hasAction && { hasAction: catalogRunner.hasAction.bind(catalogRunner) }),

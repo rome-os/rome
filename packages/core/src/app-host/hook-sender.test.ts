@@ -142,6 +142,7 @@ for (const [kind, after] of Object.entries(hear)) {
     ["a community account's", { actor: COMMUNITY, tier: "community" }, "community"],
     ["an app visitor's", { actor: OUTSIDER, tier: "team" }, "team"],
     ["a mail's", { tier: "event" }, "event"],
+    ["a mail's retried", { actor: { kind: "guardian", userId: "g" }, tier: "event" }, "event"],
   ])(`${kind}: an agent run after %s turn reaches no device`, async (_, origin, tier) => {
     await after(origin);
     await expect.poll(() => ran).toHaveLength(1);
@@ -162,6 +163,22 @@ for (const [kind, after] of Object.entries(hear)) {
     await expect.poll(() => reached).toEqual(["mac-1"]);
   });
 }
+
+it.each<[string, TurnOrigin]>([
+  ["an app visitor's", { actor: OUTSIDER, tier: "team" }],
+  ["a member's", { actor: MEMBER, tier: "team" }],
+  ["the guardian's", { actor: { kind: "guardian", userId: "g" }, tier: "team" }],
+])("a hook that prompts the Concierge after %s turn gives it limited tools", async (_, origin) => {
+  await write(
+    "agent-turn-finished",
+    `async onAgentTurnFinished() { ${RUN_AGENT.replace('"main"', '"core:concierge"')} }`,
+  );
+  const hooks = new AppTurnHooks({ appRuntimeServices: services });
+  expect(await hooks.loadFromCatalog(catalog)).toEqual([]);
+  hooks.ended({ type: "agent-turn-finished", turn: {} } as never, origin);
+  await expect.poll(() => ran).toHaveLength(1);
+  expect(ran[0].tier).toBe("event");
+});
 
 it("a hook's actions act for the turn's sender, whoever opened the session", async () => {
   const actingAfter = (origin: TurnOrigin) =>

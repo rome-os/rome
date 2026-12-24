@@ -10,6 +10,8 @@ import type { AgentEvent } from "../types.js";
 export type { ForkRunMode, ForkSourceCheckpoint, ThreadContext } from "@rome-os/app-runtime";
 
 export interface RunParams extends SdkRunParams {
+  /** Whether an app's hook starts the turn. */
+  fromHook?: boolean;
   shouldRun?: () => boolean;
   /** Internal continuations should not be treated as guardian-authored turns. */
   initiatedBy?: "user" | "system";
@@ -73,6 +75,8 @@ export interface ForkRunParams extends SdkForkRunParams {
    * until the run starts.
    */
   persistThreadKey?: (forkSessionId: string) => string;
+  /** Whether an app's hook starts the turn. */
+  fromHook?: boolean;
   /** Where the forked turn's tier comes from (RunParams.tierSource). */
   tierSource?: TierSource;
   /** Who the forked turn acts for: the person who asked for the fork. Absent, no one. */
