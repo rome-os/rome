@@ -2,6 +2,7 @@
 // the registry, the engine, its journal and its approvals, on a made-up service
 // whose accounts differ.
 
+import { defineAction, z } from "@rome-os/app-runtime";
 import { afterEach, expect, it } from "@rstest/core";
 import { Effect } from "effect";
 import { NO_EVENTS } from "../test/no-events.js";
@@ -333,6 +334,60 @@ it("shows no card for a routine that must say which account, and lists them", as
   expect((await proposeRoutine(rome, "bank:read")).refused).toBe(false);
   accounts.pop();
   expect((await proposeRoutine(rome, "bank:read")).refused).toBe(false);
+});
+
+it("saves no routine on an action that names the service in its arguments, but not the account", async () => {
+  const { accounts } = await bank();
+  rome.actionRegistry.register(
+    defineAction({
+      config: {
+        name: "relay:request",
+        type: "custom",
+        description: "Calls a service.",
+        complexity: "simple",
+        speed: "fast",
+        reliability: "high",
+        sideEffects: "write",
+      },
+      schema: z.object({
+        toolkit: z.string(),
+        account: z.string().optional().meta({ "x-account-of": "toolkit" }),
+      }),
+      execute: async () => ({ status: "ok" }),
+    }),
+  );
+  const testDb = createTestDb();
+  const save = (args: Record<string, unknown>) =>
+    createRoutine(
+      { name: "r", trigger: { type: "manual" }, actionName: "relay:request", args },
+      {
+        routinesRepo: new RoutinesRepository(testDb.db),
+        routineEngine: { activate: async () => {}, deactivate: async () => {} } as never,
+        actionRegistry: rome.actionRegistry,
+        resolveOneOffDate: async (trigger) => trigger,
+      },
+      { kind: "person" },
+    );
+  const propose = (args: Record<string, unknown>) =>
+    proposeRoutine(rome, "relay:request", undefined, args);
+  const which = expect.stringContaining("ann, bob");
+  // Named beside the arguments, no click on the card could turn it on.
+  expect(await proposeRoutine(rome, "relay:request", "bob", { toolkit: "Bank" })).toMatchObject({
+    refused: true,
+    text: expect.stringContaining("among its arguments, as account"),
+  });
+
+  expect(await save({ toolkit: "Bank" })).toMatchObject({ status: "error", error: which });
+  expect(await propose({ toolkit: "Bank" })).toMatchObject({ refused: true, text: which });
+  // With the account, or for a service Rome holds no account of, nothing is asked.
+  for (const args of [{ toolkit: "Bank", account: "bob" }, { toolkit: "elsewhere" }]) {
+    expect(await save(args)).toMatchObject({ status: "ok" });
+    expect(await propose(args)).toMatchObject({ refused: false });
+  }
+  accounts.pop();
+  expect(await save({ toolkit: "Bank" })).toMatchObject({ status: "ok" });
+  expect(await propose({ toolkit: "Bank" })).toMatchObject({ refused: false });
+  testDb.close();
 });
 
 it("a call to a service that is not connected says what to connect", async () => {

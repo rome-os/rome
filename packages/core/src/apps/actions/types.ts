@@ -85,6 +85,8 @@ export function onAccount(action: Action, account?: string): AccountAction {
 export interface ActionSource {
   list(): readonly Action[];
   get(name: string): Action | undefined;
+  /** The connected accounts of `service`, for a source whose actions are services' tools. */
+  accountsOf?(service: string): readonly string[];
 }
 
 export interface ActionRegistry {
@@ -94,6 +96,10 @@ export interface ActionRegistry {
   getCanonicalName?(name: string): string | undefined;
   /** Who registered action `name`, under any of its names. */
   getMetadata?(name: string): ArtifactMetadata | undefined;
+  /** Why a saved call of action `name` must name an account and does not, beside its
+   *  arguments or among them, or names it beside when it belongs among. Null when the
+   *  call may stay as it is. */
+  accountToName?(name: string, args: Record<string, unknown>, account?: string): string | null;
   list(): string[];
   /** Return named agent-callable actions plus public actions when "*" is present. */
   getForAgent(names: string[]): Action[];

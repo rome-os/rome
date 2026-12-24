@@ -1,4 +1,5 @@
 import { type Action, type ActionRegistry, type ActionSource, onAccount } from "./types.js";
+import { accountArgumentMissing, accountFieldOf } from "./account-argument.js";
 import type { ArtifactMetadata } from "../types.js";
 import { validateActionArgs } from "./validate-action-args.js";
 import {
@@ -86,13 +87,30 @@ export class ActionRegistryImpl implements ActionRegistry {
     return this.get(name)?.config.visibility === "explicit";
   }
 
-  /** Checks args against the named action's input schema. Returns an error
-   * message, or null when the args fit, the action declares no schema, or the
-   * action is unknown (`has()` answers that). */
+  /** Checks the args of a call to save: against the named action's input schema, and
+   * whether they must name an account. Returns an error message, or null when the
+   * args fit or the action is unknown (`has()` answers that). */
   validateArgs(name: string, args: Record<string, unknown>, account?: string): string | null {
     const action = this.get(name);
     if (!action) return null;
-    return validateActionArgs(action.config.name, args, onAccount(action, account).inputSchema);
+    return (
+      validateActionArgs(action.config.name, args, onAccount(action, account).inputSchema) ??
+      this.#accountMissingIn(action, args)
+    );
+  }
+
+  accountToName(name: string, args: Record<string, unknown>, account?: string): string | null {
+    const action = this.get(name);
+    if (!action) return null;
+    const { unnamed, refused } = onAccount(action, account);
+    if (account !== undefined) return (accountFieldOf(action.inputSchema) && refused) || null;
+    return (unnamed && refused) || this.#accountMissingIn(action, args);
+  }
+
+  #accountMissingIn(action: Action, args: Record<string, unknown>): string | null {
+    return accountArgumentMissing(action.inputSchema, args, (service) =>
+      this.sources.flatMap((source) => source.accountsOf?.(service) ?? []),
+    );
   }
 
   /** The account a call of the named action means, or why it reaches none.
