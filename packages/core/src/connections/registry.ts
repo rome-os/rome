@@ -65,6 +65,7 @@ import type {
   MailboxDelivery,
   ProfileRecord,
   RuntimeKit,
+  SecretRecord,
 } from "./types.js";
 import type { AccountStatus, AnyMessagingClient, ReceiveFault } from "./messaging/adapter.js";
 
@@ -80,6 +81,13 @@ const KIND_OF: Record<Capability, CapabilityKind> = {
 export type SetupAdmission =
   | { admitted: true }
   | { admitted: false; why: "gone" | "disconnecting" | "stuck" | "held" };
+
+/** What a connection holds of its account. */
+export interface HeldGrant {
+  readonly connectionId: ConnectionId;
+  readonly material: SecretRecord;
+  readonly profile: ProfileRecord;
+}
 
 /** How {@link ConnectionRegistry.giveGrant} writes. */
 export interface GiveGrantOptions {
@@ -414,6 +422,20 @@ export class ConnectionRegistry {
   /** Convenience: every loaded connection of a connection kind. */
   find(connectionKind: string): Connection[] {
     return this.all().filter((c) => c.connectionKind === connectionKind);
+  }
+
+  /** What each connection of a kind holds, broken ones and ones being
+   *  disconnected included, for a kind that shares something between its
+   *  accounts. */
+  async grantsOf(connectionKind: string): Promise<HeldGrant[]> {
+    const held: HeldGrant[] = [];
+    for (const { id } of this.find(connectionKind)) {
+      const grant = await this.store.grantOf(id);
+      if (!grant?.credential) continue;
+      const { material } = fromPersisted(grant.credential);
+      held.push({ connectionId: id, material, profile: grant.profile ?? {} });
+    }
+    return held;
   }
 
   /** Stop every live capability instance across every connection WITHOUT

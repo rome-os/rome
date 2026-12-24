@@ -3065,6 +3065,7 @@ async function main() {
       apiUrl: config.lineApiUrl,
     }),
     linkedin({
+      grants: () => connectionRegistry.grantsOf("linkedin"),
       syncSinkOf: (accountId) =>
         refreshingAfter(
           linkedInStoreRepo.mirrorOf(accountId),
