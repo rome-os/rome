@@ -96,14 +96,7 @@ export function followGithub(
     const app = gatewayFor(target);
     const ended = app
       ? app.gateway.stop(app.repo)
-      : before.hook && before.sure
-        ? removeHook(ask, target, before.hook.id)
-        : before.hook
-          ? Effect.andThen(
-              removeHook(ask, target, before.hook.id),
-              removeMadeHooks(ask, target, url, connected()),
-            )
-          : removeMadeHooks(ask, target, url, connected());
+      : removeMadeHooks(ask, target, url, connected(), before.hook?.id);
     const unanswered: Settled = {
       followed: { ...before, sure: false },
       refused: [],

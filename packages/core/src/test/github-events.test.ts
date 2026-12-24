@@ -669,6 +669,39 @@ describe("two accounts on one repository", () => {
     expect(to.ids().at(-1)).toBe("github:mona:g2");
   });
 
+  it("lose nothing when one subscribes while the other is being disconnected", async () => {
+    const { github, connection, connect, subscribeAs, disconnect } = await rome();
+    const mona = await connect("mona");
+    await subscribeAs("octocat", "push");
+    let subscribed: Promise<unknown> | undefined;
+    // The disconnect has come to its webhook, and the other's subscribe goes first.
+    const real = github.fetch;
+    rs.stubGlobal("fetch", async (input: URL | string, init: RequestInit = {}) => {
+      if (!subscribed) {
+        subscribed = subscribeAs("mona", "push");
+        await subscribed;
+      }
+      return real(input, init);
+    });
+    await disconnect(connection.id);
+    expect(await subscribed).toMatchObject({ status: "ok" });
+    expect(github.happens("Acme/Web", "push", "g1").map(({ url }) => url)).toEqual([
+      `${MAILBOX}/github/${mona.id}`,
+    ]);
+  });
+
+  it("keep what was subscribed to before the ids named an account", async () => {
+    const { store, reboot, unsubscribe, github, happens, ids } = await rome();
+    const id = "github_subscribe:repo:acme/web:push";
+    store.putSubscription({ id, service: "github", account: "octocat", event: "push", args: WEB });
+    await reboot();
+    await happens("Acme/Web", "push", "g1");
+    expect(ids()).toEqual(["github:octocat:g1"]);
+    expect(await unsubscribe(WEB)).toMatchObject({ status: "ok", data: { deleted: 1 } });
+    await settle();
+    expect(github.hooksOf(HOOKS)).toEqual([]);
+  });
+
   it("are asked which one is meant when none is named", async () => {
     const { connect, subscribe, subscribeAs, unsubscribe, wait, store } = await rome();
     await connect("mona");

@@ -92,16 +92,22 @@ export function isFormerUrl(url: string | undefined, mailbox: string): boolean {
 /** Tells Rome's webhooks by their URLs, from the `…/github/<connection id>` of one
  *  connection. A webhook of a connection that is gone counts too, as nobody else ends it.
  *  The others that are `connected` keep their own, and those an older Rome made are the
- *  first one's: it had one account then. */
+ *  first one's: it had one account then. One being disconnected is in `connected` no more. */
 function urlsBeside(url: string, connected: readonly string[]) {
   const service = url.slice(0, url.lastIndexOf("/"));
   const mailbox = service.slice(0, service.lastIndexOf("/"));
-  const isMade = (each: string | undefined) =>
-    each?.startsWith(`${service}/`) === true &&
-    (each === url || !connected.includes(each.slice(service.length + 1)));
+  const isBeside = (each: string | undefined) => each?.startsWith(`${service}/`) === true;
+  const isAnothers = (each: string | undefined) =>
+    each !== url && connected.some((id) => each === `${service}/${id}`);
+  const isMade = (each: string | undefined) => isBeside(each) && !isAnothers(each);
   const isFirst = connected.length === 0 || url === `${service}/${connected[0]}`;
   const isFormer = (each: string | undefined) => isFirst && isFormerUrl(each, mailbox);
-  return { isFormer, isMade, isOurs: (each: string | undefined) => isMade(each) || isFormer(each) };
+  return {
+    isFormer,
+    isMade,
+    isAnothers,
+    isOurs: (each: string | undefined) => isMade(each) || isFormer(each),
+  };
 }
 
 /** All of `lists`, in one order. */
@@ -216,23 +222,31 @@ export const removeHook = <E>(ask: AskGithub<E>, target: GithubTarget, id: numbe
     Effect.catchIf(isGone, () => Effect.void),
   );
 
-/** Deletes the target's webhooks that post to a URL `isOurs`, and answers how many. */
+/** Deletes the target's webhooks that `isOurs` tells, and answers how many. */
 export const removeHooks = <E>(
   ask: AskGithub<E>,
   target: GithubTarget,
-  isOurs: (url: string | undefined) => boolean,
+  isOurs: (url: string | undefined, id: number) => boolean,
 ) =>
   Effect.gen(function* () {
-    const ours = (yield* hooksOf(ask, target)).filter(({ config }) => isOurs(config?.url));
+    const ours = (yield* hooksOf(ask, target)).filter(({ id, config }) => isOurs(config?.url, id));
     for (const { id } of ours) yield* removeHook(ask, target, id);
     return ours.length;
   });
 
-/** {@link removeHooks} for all that {@link keepHook} may have made for the connection at `url`.
- *  One still at an older URL was not touched, and stays. */
+/** {@link removeHooks} for all that {@link keepHook} may have made for the connection at `url`,
+ *  and for the one it `knows`, wherever that posts. One still at an older URL was not touched,
+ *  and stays. So does one that another connection took over while this one was being
+ *  disconnected. */
 export const removeMadeHooks = <E>(
   ask: AskGithub<E>,
   target: GithubTarget,
   url: string,
   connected: readonly string[],
-) => Effect.asVoid(removeHooks(ask, target, urlsBeside(url, connected).isMade));
+  knows?: number,
+) => {
+  const { isMade, isAnothers } = urlsBeside(url, connected);
+  return Effect.asVoid(
+    removeHooks(ask, target, (each, id) => isMade(each) || (id === knows && !isAnothers(each))),
+  );
+};
