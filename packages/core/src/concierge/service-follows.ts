@@ -704,6 +704,12 @@ export function startServiceFollows(
         withChanges(stored, [
           // The one the account before left ended, when this goes back to that account.
           { owner, key: `${source.source}:${target}`, setting: null },
+          // One of Composio's Gmail that waits gives way to it.
+          ...(source.source === "google"
+            ? followsOf(stored, owner)
+                .filter((f) => f.source === COMPOSIO_GMAIL)
+                .map(({ key }) => ({ owner, key, setting: null }))
+            : []),
           // What the account before is still owed goes where its follow said.
           ...(existing && !own
             ? [

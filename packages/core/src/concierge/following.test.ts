@@ -1360,7 +1360,6 @@ describe("the follows of an older version", () => {
     await s.refresh();
     expect(guardianFollows(s).map((f) => f.source)).toEqual(["gmail"]);
     await s.following().follow({ source: "google", target: ME });
-    await s.refresh();
     await s.following().unfollow("google", ME);
     second.current = undefined;
     await s.refresh();
