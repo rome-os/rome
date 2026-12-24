@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { devicesRoutes } from "./devices.js";
 import { devicesStatusSchema } from "@rome/api-types/devices";
+import { describedDevices } from "../../device-abilities/described-devices.js";
 import type { Devices } from "../../devices/devices.js";
 import { createDevices } from "../../devices/index.js";
 import { createRomeNodeService, type RomeNodeService } from "../../desktops/rome-node-service.js";
@@ -12,6 +13,7 @@ describe("starting Rome Node", () => {
   const startWith = (start: RomeNodeService["start"]) =>
     devicesRoutes({
       devices: {} as Devices,
+      describedDevices: { last: () => [], read: async () => [] },
       romeNode: { state: async () => "not_running", start },
     });
 
@@ -47,13 +49,15 @@ describe("device list, rename and remove", () => {
   beforeEach(async () => {
     node = await startRomeNode();
     testDb = createTestDb();
+    const devices = createDevices({
+      db: testDb.db,
+      turnOffSyncedData: () => {},
+      createClient: node.createClient,
+    });
     app = devicesRoutes({
       romeNode: createRomeNodeService(node.createClient),
-      devices: createDevices({
-        db: testDb.db,
-        turnOffSyncedData: () => {},
-        createClient: node.createClient,
-      }),
+      devices,
+      describedDevices: describedDevices(devices, () => {}),
     });
   });
   afterEach(async () => {
@@ -110,6 +114,21 @@ describe("device list, rename and remove", () => {
       },
       { id: fresh.id, name: "New phone", platform: "ios", status: "not_connected" },
     ]);
+  });
+
+  it("shows the devices as last read while one of them does not answer", async () => {
+    const mac = node.signIn({ name: "Mac", platform: "macos" });
+    const before = await (await app.request("/devices")).json();
+    expect(before.devices).toMatchObject([{ id: mac.id, status: "connected" }]);
+    mac.silent = true;
+    const reading = Promise.resolve(app.request("/devices"));
+    let ended = false;
+    void reading.then(() => (ended = true));
+    const last = await app.request("/devices/last");
+    expect(last.headers.get("cache-control")).toBe("no-store");
+    expect(await last.json()).toEqual({ devices: before.devices });
+    expect(ended).toBe(false);
+    await reading;
   });
 
   it("says that the service is unavailable, not that there is no device, when Rome Cloud is down from the start", async () => {

@@ -3568,6 +3568,7 @@ async function main() {
       agentNameEvents,
       personalData: personalDataRepo,
       devices,
+      describedDevices: described,
       concierge,
       connectOrigins,
       ...(connectionIntros ? { connectionIntros } : {}),

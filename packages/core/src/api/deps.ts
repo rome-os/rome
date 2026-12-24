@@ -11,6 +11,7 @@ import type { SpeakerSource } from "../voice-output/speaker-source.js";
 import type { OverSpeechJudge } from "../voice-conversation/over-speech.js";
 import type { SpeakingChanges } from "../voice-output/speaking-settings.js";
 import type { PersonalDataRepository } from "../personal-data/repository.js";
+import type { DescribedDevices } from "../device-abilities/described-devices.js";
 import type { Devices } from "../devices/devices.js";
 import type { SessionOpeningFor } from "../core/session-opening.js";
 import type { LoginUsageSink, TranscriptionUsageSink } from "../usage/recorder.js";
@@ -192,6 +193,8 @@ export interface ApiDeps {
   personalData: PersonalDataRepository;
   /** The guardian's phones and computers. */
   devices: Devices;
+  /** The last list of them that was read, for a page that must not wait. */
+  describedDevices: Pick<DescribedDevices, "last" | "read">;
   /** AppCatalog — sole read surface for app artifacts. */
   appCatalog: AppCatalog;
   /** The agents under every name they have had, for reading names stored before ids were canonical. */

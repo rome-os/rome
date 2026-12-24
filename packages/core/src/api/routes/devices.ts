@@ -7,10 +7,11 @@ import {
   type DeviceManageErrorCode,
   type DeviceServiceStartError,
   type DevicesStatus,
+  type LastDevices,
   deviceFolderCreateSchema,
   deviceRenameSchema,
 } from "@rome/api-types/devices";
-import type { NoAnswer, NotRun } from "../../devices/devices.js";
+import type { Device, NoAnswer, NotRun } from "../../devices/devices.js";
 import { createFolder, listFolder } from "../../webchat/device-folder.js";
 import type { ApiDeps } from "../deps.js";
 
@@ -59,25 +60,37 @@ async function answerChange(c: Context, change: Effect.Effect<void, NotRun | NoA
   return error ? c.json({ error }, manageErrorStatus[error]) : c.body(null, 204);
 }
 
-export function devicesRoutes(deps: Pick<ApiDeps, "devices" | "romeNode">): Hono {
+const statusOf = ({ id, name, platform, online, lastSeenAt, problem }: Device) => ({
+  id,
+  name,
+  platform: platform ?? null,
+  status:
+    online === undefined
+      ? ("unknown" as const)
+      : online
+        ? ("connected" as const)
+        : ("not_connected" as const),
+  lastSeenAt,
+  problem,
+});
+
+export function devicesRoutes(
+  deps: Pick<ApiDeps, "devices" | "describedDevices" | "romeNode">,
+): Hono {
   const app = new Hono();
   app.get("/devices", async (c) => {
     c.header("Cache-Control", "no-store");
     const [connection, devices] = await Promise.all([
       deps.romeNode.state(),
-      Effect.runPromise(deps.devices.list()),
+      deps.describedDevices.read(),
     ]);
-    return c.json({
-      connection,
-      devices: devices.map(({ id, name, platform, online, lastSeenAt, problem }) => ({
-        id,
-        name,
-        platform: platform ?? null,
-        status: online === undefined ? "unknown" : online ? "connected" : "not_connected",
-        lastSeenAt,
-        problem,
-      })),
-    } satisfies DevicesStatus);
+    return c.json({ connection, devices: devices.map(statusOf) } satisfies DevicesStatus);
+  });
+  // What the page shows while the read above waits for the devices to answer.
+  app.get("/devices/last", (c) => {
+    c.header("Cache-Control", "no-store");
+    const devices = deps.describedDevices.last();
+    return c.json({ devices: devices.map(statusOf) } satisfies LastDevices);
   });
   // Names the device a routine runs on. While Rome Cloud is out of reach these
   // are the devices it listed last.

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { devicesStatusSchema } from "@rome/api-types/devices";
+import { devicesStatusSchema, lastDevicesSchema } from "@rome/api-types/devices";
 import { NODE_CONSOLE_PATH } from "@rome/api-types/node-console";
 import { NodeDeviceCard, NodeDevices, type NodeNavigation } from "@rome-os/node-ui";
 import { Measure } from "@rome-os/ui/page";
@@ -27,10 +27,14 @@ export function deviceHref(deviceId: string | null, commandId?: number): string 
   return commandId === undefined ? path : `${path}?command=${commandId}`;
 }
 
-/** The linked devices and the service's connection, read every 15 seconds. */
+/**
+ * The linked devices and the service's connection, read every 15 seconds. A read waits until the
+ * devices say whether they are online, so until the first one ends `devices` are those of the
+ * server's last read. Undefined while there are none to show.
+ */
 export function useDevicesQuery() {
   const { t } = useTranslation("settings");
-  return useQuery({
+  const query = useQuery({
     queryKey: ["node-devices"],
     refetchInterval: 15_000,
     retry: false,
@@ -39,6 +43,23 @@ export function useDevicesQuery() {
         await fetchJson<unknown>("/api/devices", { signal, fallback: t("devices.loadFailed") }),
       ),
   });
+  const last = useQuery({
+    queryKey: ["node-devices", "last"],
+    enabled: query.isPending,
+    // Only for the first draw: a later visit reads it anew.
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) =>
+      lastDevicesSchema.parse(
+        await fetchJson<unknown>("/api/devices/last", {
+          signal,
+          fallback: t("devices.loadFailed"),
+        }),
+      ),
+  });
+  // An empty last list may only mean that none was read, so it does not say there are no devices.
+  const lastDevices = last.data?.devices.length ? last.data.devices : undefined;
+  return { ...query, devices: query.data?.devices ?? (query.isPending ? lastDevices : undefined) };
 }
 
 export function DevicesSection() {
@@ -65,11 +86,11 @@ export function DevicesSection() {
   const unavailable = data
     ? ["unavailable", "incompatible", "not_configured", "not_running"].includes(connection)
     : query.isError;
-  const devices = data?.devices ?? [];
+  const devices = query.devices ?? [];
   const thisDevice = useThisDevice(() => void query.refetch());
   const manage = useDeviceManage();
 
-  // While the first read is pending, the devices page shows placeholder cards.
+  // While there are no devices to show yet, the page shows placeholder cards.
   if (!unavailable)
     return (
       <NodeDevices
@@ -84,7 +105,7 @@ export function DevicesSection() {
           empty: <DeviceConnectionCards />,
         }}
         // The order is set when the cards first draw, so they wait to learn which is this computer.
-        loading={!data || thisDevice === undefined}
+        loading={!query.devices || thisDevice === undefined}
       />
     );
 

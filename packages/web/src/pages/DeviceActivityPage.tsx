@@ -24,7 +24,7 @@ export default function DeviceActivityPage() {
     useCallback(() => navigate(deviceHref(null), { replace: true }), [navigate]),
   );
   useSettingsBack(() => navigate(deviceHref(null)));
-  const devices = query.data?.devices ?? [];
+  const devices = query.devices ?? [];
   const device = devices.find((item) => item.id.toLowerCase() === deviceId.toLowerCase()) ?? {
     id: deviceId,
     name: deviceId,

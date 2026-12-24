@@ -4,6 +4,7 @@ import type {
   DeviceFolderCreated,
   DeviceList,
   DevicesStatus,
+  LastDevices,
 } from "@rome/api-types/devices";
 import { validateCustomAnthropicEnv } from "@rome/api-types/anthropic-compatible-env";
 import {
@@ -639,6 +640,9 @@ export const settingsHandlers = [
     return HttpResponse.json({ path } satisfies DeviceFolderCreated, { status: 201 });
   }),
   http.post("/api/devices/start", () => new HttpResponse(null, { status: 204 })),
+  http.get("/api/devices/last", () =>
+    HttpResponse.json({ devices: statusDevices } satisfies LastDevices),
+  ),
   http.get("/api/devices", () =>
     HttpResponse.json({
       connection: "online",

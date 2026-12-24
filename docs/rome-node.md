@@ -155,6 +155,10 @@ disconnects it, and Cloud deletes the record. A removed device returns only as a
 new device, after `rome-node connect` and a new approval. The dashboard
 refreshes every 15 seconds while open.
 
+Learning who is online takes up to about four seconds. Until that first answer, an
+opened page shows the devices and statuses of the last read, from
+`GET /api/devices/last`. When Rome has none, it shows placeholder cards.
+
 The devices come from `Devices.list()`. Whether the service itself works, and
 **Start service**, are about no device, so they are in
 [`rome-node-service.ts`](../packages/core/src/desktops/rome-node-service.ts).

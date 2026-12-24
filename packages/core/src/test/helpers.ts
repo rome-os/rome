@@ -816,6 +816,7 @@ export async function buildTestDeps(
     routinesRepo,
     routineRunsRepo,
     personalData: new PersonalDataRepository(db, PERSONAL_DATA_SOURCES),
+    describedDevices: { last: () => [], read: async () => [] },
     // Of a Rome that is not set up to reach devices.
     devices: createDevices({
       db,
