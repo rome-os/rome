@@ -466,6 +466,7 @@ async function persistRoutineDraftCard(
   turnId: string,
   toolUseId: string,
   toolInput: unknown,
+  eventAccountFor: ApiDeps["eventAccountFor"],
   routineKey?: string,
 ): Promise<void> {
   const normalized = normalizeRoutineDraftForCard(toolInput ?? {});
@@ -491,9 +492,17 @@ async function persistRoutineDraftCard(
       error: err instanceof Error ? err.message : String(err),
     });
   }
+  // The only account its event could mean now. The card does not show it: it is for
+  // turning the card on once there are several.
+  const { trigger } = normalized.draft;
+  const accounts =
+    trigger.type === "event-bus" && trigger.account === undefined
+      ? eventAccountFor?.(trigger.eventName).accounts
+      : undefined;
   const part = {
     type: "routine_draft_card" as const,
     toolUseId,
+    ...(accounts?.length === 1 ? { eventAccount: accounts[0] } : {}),
     draft: {
       ...normalized.draft,
       ...(account === undefined ? {} : { account }),
@@ -5518,6 +5527,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
               turnId,
               toolUseId,
               toolInput,
+              deps.eventAccountFor,
               (toolInput as { activate?: unknown } | undefined)?.activate === true
                 ? chatRoutineKeyForToolUse(turnId, toolUseId)
                 : undefined,
