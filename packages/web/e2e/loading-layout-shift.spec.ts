@@ -33,17 +33,20 @@ async function openSlowly(page: Page, route: string): Promise<number> {
     const fetchNow = window.fetch.bind(window);
     window.fetch = async (input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-      const response = await fetchNow(input, init);
       if (!url.pathname.startsWith("/api/") || /health|bootstrap/.test(url.pathname)) {
-        return response;
+        return fetchNow(input, init);
       }
       let hash = 0;
       for (const char of url.pathname) hash = (hash * 31 + char.charCodeAt(0)) % 997;
       state.__pending += 1;
-      await new Promise((resolve) => setTimeout(resolve, 600 + hash));
-      state.__pending -= 1;
-      state.__served += 1;
-      return response;
+      try {
+        const response = await fetchNow(input, init);
+        await new Promise((resolve) => setTimeout(resolve, 600 + hash));
+        return response;
+      } finally {
+        state.__pending -= 1;
+        state.__served += 1;
+      }
     };
     const root = () =>
       document.querySelector("[role=dialog] [data-slot=page]") ?? document.querySelector("main");

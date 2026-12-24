@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { GitFork } from "lucide-react";
 import type { AppRemixStoreIntent, AppRemixStorePin } from "@rome/api-types/apps";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 import { DialogTitle } from "@/components/ui/dialog";
 import { resolveRemixListing } from "@/lib/app-remix";
 
@@ -73,7 +73,7 @@ export function AppStoreRemixConfirm({ intent, onConfirm, onCancel, inDialog = f
         <>
           <div>
             <p className="text-ui text-foreground">
-              {detail ? detail.name : <Skeleton className="inline-block h-3.5 w-32 align-middle" />}
+              {detail ? detail.name : <InlineSkeleton className="h-3.5 w-32" />}
             </p>
             {/* The request already names the listing and version. */}
             <p className="break-all text-ui text-muted-foreground">

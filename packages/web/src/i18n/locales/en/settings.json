@@ -1208,7 +1208,6 @@
         "fastest": "Fastest (+30%)"
       },
       "loadFailed": "Recap settings didn’t load or save.",
-      "loading": "Loading recap settings…",
       "saving": "Saving…",
       "retry": "Try again"
     }

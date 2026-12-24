@@ -46,6 +46,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useRememberedCount } from "@/hooks/use-remembered-count";
@@ -329,7 +330,7 @@ function StatCell({
     <div className="flex flex-col gap-1">
       <div className="text-aux text-muted-foreground">{label}</div>
       <div className={`text-title tabular-nums ${valueClassName}`}>
-        {value ?? <Skeleton className="inline-block h-4 w-6 align-middle" />}
+        {value ?? <InlineSkeleton className="h-4 w-6" />}
       </div>
     </div>
   );
@@ -359,7 +360,7 @@ function NextUpBlock({ routine, loading }: { routine: Routine | undefined; loadi
       </div>
       {loading ? (
         <div className="text-ui">
-          <Skeleton className="inline-block h-3.5 w-40 align-middle" />
+          <InlineSkeleton className="h-3.5 w-40" />
         </div>
       ) : hasNext ? (
         <div className="truncate text-ui text-foreground">
@@ -843,7 +844,7 @@ function RoutineCardsSkeleton({ count }: { count: number }) {
   return (
     <div role="status" aria-label={t("loading")} className="space-y-3">
       <h2 className="text-section">
-        <Skeleton className="inline-block h-3.5 w-28 align-middle" />
+        <InlineSkeleton className="h-3.5 w-28" />
       </h2>
       {Array.from({ length: count }, (_, index) => (
         <div
@@ -852,10 +853,10 @@ function RoutineCardsSkeleton({ count }: { count: number }) {
         >
           <div className="min-w-0 flex-1">
             <p className="text-section">
-              <Skeleton className="inline-block h-3.5 w-32 align-middle" />
+              <InlineSkeleton className="h-3.5 w-32" />
             </p>
             <p className="text-aux">
-              <Skeleton className="inline-block h-3 w-56 max-w-full align-middle" />
+              <InlineSkeleton className="h-3 w-56 max-w-full" />
             </p>
           </div>
           <Skeleton className="h-[var(--control-h-sm)] w-20" />

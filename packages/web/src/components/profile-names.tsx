@@ -19,14 +19,17 @@ import { usePatchSettings, useSettings, useInvalidateSettings } from "@/hooks/us
 import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { mainAgentDisplayName } from "@/lib/agent-name";
 import { fetchJson } from "@/lib/fetch-json";
+import { awaitsFirstRead } from "@/lib/first-read";
 
 type Names = Partial<Record<"guardianName" | "agentName", string>>;
 
 export function ProfileNames() {
   const { t } = useTranslation("settings");
   const id = useId();
-  const { data: identity, isPending: identityPending } = useDashboardIdentity();
-  const { data: settings, isPending: settingsPending } = useSettings();
+  const identityQuery = useDashboardIdentity();
+  const settingsQuery = useSettings();
+  const identity = identityQuery.data;
+  const settings = settingsQuery.data;
   const [draft, setDraft] = useState<Names>({});
   const patch = usePatchSettings();
   const invalidate = useInvalidateSettings();
@@ -50,16 +53,16 @@ export function ProfileNames() {
     },
     onError: (error) => toast.error(error.message || t("page.saveFailedFallback")),
   });
-  const pending = identityPending || settingsPending;
+  const pending = awaitsFirstRead(identityQuery) || awaitsFirstRead(settingsQuery);
   const isGuardian = identity?.kind === "guardian";
   // The fields hold their place while they load, unless this browser last
   // belonged to a member, who has none.
-  const shown = useRememberedCount(
+  const remembered = useRememberedCount(
     "profile-names",
-    pending ? undefined : isGuardian && settings ? 1 : 0,
+    identity && settings && Number(isGuardian),
     1,
   );
-  if (shown === 0) return null;
+  if (pending ? remembered === 0 : !isGuardian || !settings) return null;
   const saved = {
     guardianName: (isGuardian && identity.displayName) || "",
     agentName: pending ? "" : mainAgentDisplayName(settings?.agentName),

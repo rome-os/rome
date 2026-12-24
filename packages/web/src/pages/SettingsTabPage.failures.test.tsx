@@ -1,6 +1,6 @@
 // @rstest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
@@ -77,28 +77,40 @@ function renderSettings(path = "/settings/advanced") {
 }
 
 describe("SettingsPage failures", () => {
-  it("replaces settings content with the load error and retries the request", async () => {
+  it("keeps a key being typed when the settings fail late, and retries the request", async () => {
     let settingsLoads = 0;
+    let fail!: (value: Response) => void;
+    const first = new Promise<Response>((resolve) => {
+      fail = resolve;
+    });
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
       const url = String(input);
       if (url === "/api/settings") {
         settingsLoads += 1;
-        if (settingsLoads === 1) {
-          return response(false, 503, { error: "Settings service unavailable" });
-        }
-        return response(true, 200, {});
+        return settingsLoads === 1 ? first : response(true, 200, {});
       }
+      if (url.endsWith("/app-keys")) return response(true, 200, { keys: [] });
       return defaultResponse(url);
     }) as typeof fetch);
 
     renderSettings();
+    await userEvent.click(await screen.findByRole("button", { name: "Open App keys" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Add key" }));
+    const name = await screen.findByLabelText("Name apps use");
+    await userEvent.type(name, "shop_db_password");
+    const typed = (name as HTMLInputElement).value;
 
+    act(() => fail(response(false, 503, { error: "Settings service unavailable" })));
     expect(await screen.findByText("Settings service unavailable")).toBeTruthy();
-    expect(screen.queryByRole("heading", { level: 2, name: "Features" })).toBeNull();
+    expect((screen.getByLabelText("Name apps use") as HTMLInputElement).value).toBe(typed);
+    expect(screen.queryByRole("switch", { name: "Allow agent reports", hidden: true })).toBeNull();
 
-    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
-
-    expect(await screen.findByRole("heading", { level: 2, name: "Features" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry", hidden: true }));
+    expect(
+      await screen.findByRole("switch", { name: "Allow agent reports", hidden: true }),
+    ).toBeTruthy();
+    expect(screen.queryByText("Settings service unavailable")).toBeNull();
+    expect((screen.getByLabelText("Name apps use") as HTMLInputElement).value).toBe(typed);
     expect(settingsLoads).toBe(2);
   });
 

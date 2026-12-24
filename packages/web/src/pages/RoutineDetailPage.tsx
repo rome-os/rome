@@ -5,6 +5,7 @@ import type { TFunction } from "i18next";
 import { ArrowLeft, Check, ChevronRight, Clock, Radio, X } from "lucide-react";
 import { Spinner } from "@rome-os/ui/spinner";
 import { Badge } from "@/components/ui/badge";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { List, ListRow } from "@/components/ui/list-row";
 import { formatDuration } from "@/components/agent-trace/CollapsedTraceSummary";
@@ -79,10 +80,10 @@ function RoutineDetailSkeleton({ label, t }: { label: string; t: TFunction }) {
       </span>
       <div aria-hidden>
         <div className="text-title">
-          <Skeleton className="inline-block h-5 w-48 max-w-full align-middle" />
+          <InlineSkeleton className="h-5 w-48 max-w-full" />
         </div>
         <div className="mt-1 text-aux">
-          <Skeleton className="inline-block h-3 w-64 max-w-full align-middle" />
+          <InlineSkeleton className="h-3 w-64 max-w-full" />
         </div>
       </div>
       <section className="space-y-3">
@@ -91,7 +92,7 @@ function RoutineDetailSkeleton({ label, t }: { label: string; t: TFunction }) {
           <div className="flex gap-3">
             <dt className="w-24 shrink-0 text-subtle-foreground">{t("detail.action")}</dt>
             <dd>
-              <Skeleton className="inline-block h-3 w-40 align-middle" />
+              <InlineSkeleton className="h-3 w-40" />
             </dd>
           </div>
         </dl>

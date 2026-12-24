@@ -70,7 +70,7 @@ export function VoiceConversationRows() {
   const sample = useSample(i18n.language.startsWith("zh") ? "zh" : "en");
   const rows = useRememberedCount(
     "voice-conversation-rows",
-    info.isPending ? undefined : info.data?.available ? 2 : 0,
+    info.data && (info.data.available ? 2 : 0),
     0,
   );
   if (info.isPending) {

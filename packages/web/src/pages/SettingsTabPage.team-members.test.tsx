@@ -35,6 +35,8 @@ interface BackendOptions {
   createError?: string;
   /** Holds every invite request until it settles. */
   pendingCreate?: Promise<void>;
+  /** Holds the first load of the team, which answers with the team as it was asked. */
+  pendingLoad?: Promise<void>;
   /** How many loads of the team fail before one succeeds. */
   failedLoads?: number;
 }
@@ -69,7 +71,9 @@ function mockBackend(options: BackendOptions = {}) {
         failedLoads--;
         return respond(502, { error: "bad gateway" });
       }
-      return ok(team);
+      const asked = structuredClone(team);
+      if (options.pendingLoad) await options.pendingLoad;
+      return ok(asked);
     }
     const member = url.match(/^\/api\/team\/members\/([^/]+)$/);
     if (member && method === "DELETE") {
@@ -309,6 +313,28 @@ describe("SettingsPage Team tab", () => {
 
     await waitFor(() => expect((field as HTMLInputElement).value).toBe(""));
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
+  });
+
+  it("sends an invite only once the team is read, so the list shows it", async () => {
+    let release = () => {};
+    const pendingLoad = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { calls } = mockBackend({ pendingLoad });
+    renderSettings("/settings/team");
+    const user = userEvent.setup();
+
+    const field = await inviteField();
+    await user.type(field, "lin@example.com{Enter}");
+    const send = screen.getByRole("button", { name: "Send invite" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
+
+    release();
+    await waitFor(() => expect(send.disabled).toBe(false));
+    await user.type(field, "{Enter}");
+    const pending = await screen.findByRole("list", { name: "Pending invites" });
+    expect(within(pending).getByText("lin@example.com")).toBeTruthy();
   });
 
   it("refuses an invalid address without asking core", async () => {

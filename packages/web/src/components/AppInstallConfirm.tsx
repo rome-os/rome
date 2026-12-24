@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Spinner } from "@rome-os/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateAction, EmptyStateTitle } from "@/components/ui/empty-state";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getApiErrorMessage } from "@/lib/api-error";
 
@@ -306,14 +307,14 @@ function InstallConfirmSkeleton({ onCancel }: { onCancel: () => void }) {
         <Skeleton className="h-6 w-48 max-w-full" />
       </div>
       <p className="text-aux">
-        <Skeleton className="inline-block h-3 w-full align-middle" />
+        <InlineSkeleton className="h-3 w-full" />
       </p>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-aux">
         {(["version", "size", "publisher", "checksum"] as const).map((key) => (
           <Fragment key={key}>
             <dt className="text-subtle-foreground">{t(`install.${key}`)}</dt>
             <dd>
-              <Skeleton className="inline-block h-3 w-24 align-middle" />
+              <InlineSkeleton className="h-3 w-24" />
             </dd>
           </Fragment>
         ))}

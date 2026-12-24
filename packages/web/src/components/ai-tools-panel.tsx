@@ -68,6 +68,7 @@ import {
   useDismissDefaultProviderNote,
 } from "@/hooks/use-default-provider";
 import { fetchJson } from "@/lib/fetch-json";
+import { awaitsFirstRead } from "@/lib/first-read";
 import {
   AI_TOOLS_REFETCH_MS,
   useAiToolsStatus,
@@ -77,6 +78,7 @@ import {
   useRomeCredits,
 } from "@/hooks/use-ai-tools-status";
 import { useRememberedCount } from "@/hooks/use-remembered-count";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { getApiErrorMessage } from "@/lib/api-error";
@@ -667,7 +669,7 @@ function AiToolCardSkeleton({ shape }: { shape: number }) {
             </div>
             {connected ? (
               <p className="mt-1 text-ui">
-                <Skeleton className="inline-block h-3 w-36 max-w-full align-middle" />
+                <InlineSkeleton className="h-3 w-36 max-w-full" />
               </p>
             ) : null}
           </div>
@@ -926,8 +928,8 @@ export function AiToolsPanel({
   // card's height and the cards' order, so they draw once all three are known.
   // A read that fails holds nothing up.
   const cardsPending =
-    status.isPending ||
-    (defaultProviderQuery.isPending && defaultProviderQuery.failureCount === 0) ||
+    (status.isPending && status.errorUpdateCount === 0) ||
+    awaitsFirstRead(defaultProviderQuery) ||
     showUsage === null;
   const fetchesRomeCredits = showRomeCredits && providedRomeCredits === undefined;
   // Rome Cloud owns the balance. A failed read keeps the last known one rather
@@ -1238,18 +1240,19 @@ export function AiToolsPanel({
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 
   // How tall each card stood, so the next visit's placeholders match it.
-  const cardShapes = cardsPending
-    ? undefined
-    : orderedProviders.map(({ id, statusKey, available }) => {
-        const account = toolStatus[statusKey];
-        const apiKey =
-          id === "claude-login" &&
-          (account?.authMethod === "stored-compatible" ||
-            account?.authMethod === "environment" ||
-            configuredAnthropicProvider?.hasApiKey === true);
-        if (!apiKey && shouldShowAiToolUsage(showUsage, account, available)) return CARD_USAGE;
-        return apiKey || account?.loggedIn === true ? CARD_CONNECTED : CARD_SIGNED_OUT;
-      });
+  const cardShapes =
+    cardsPending || !status.data
+      ? undefined
+      : orderedProviders.map(({ id, statusKey, available }) => {
+          const account = toolStatus[statusKey];
+          const apiKey =
+            id === "claude-login" &&
+            (account?.authMethod === "stored-compatible" ||
+              account?.authMethod === "environment" ||
+              configuredAnthropicProvider?.hasApiKey === true);
+          if (!apiKey && shouldShowAiToolUsage(showUsage, account, available)) return CARD_USAGE;
+          return apiKey || account?.loggedIn === true ? CARD_CONNECTED : CARD_SIGNED_OUT;
+        });
   // A chat's sign-in panel shows no usage, so it keeps its own.
   const shapesKey = showHeader ? "ai-tools.settings" : "ai-tools.sign-in";
   const placeholderShapes = [

@@ -23,6 +23,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { DiscordPanel, useTeamDiscord } from "@/components/team-discord";
 import { GitHubPanel, useGitHubLinkOutcome, useTeamGitHub } from "@/components/team-github";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PlatformPanels, PlatformPanelsSkeleton } from "@/components/team-platforms";
 import { SlackPanels, useTeamSlack } from "@/components/team-slack";
@@ -31,6 +32,7 @@ import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { useCopyFeedback } from "@/hooks/use-copy-feedback";
 import { cn } from "@/lib/utils";
 import { FetchJsonError, fetchJson } from "@/lib/fetch-json";
+import { awaitsFirstRead } from "@/lib/first-read";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
 
 // The team: the people who use this Rome as the guardian does, and the invite
@@ -156,9 +158,10 @@ export function TeamSection() {
   // Whose row is the reader's own decides its panels too. One failed read of
   // any is enough to go on without it.
   const platformsPending =
-    (identity.isPending && identity.failureCount === 0) ||
-    (discord.isPending && discord.failureCount === 0) ||
-    (slack.isPending && slack.failureCount === 0);
+    awaitsFirstRead(identity) ||
+    awaitsFirstRead(discord) ||
+    awaitsFirstRead(slack) ||
+    awaitsFirstRead(github);
   const slackWorkspaces = slack.data?.workspaces?.length ?? 0;
   const people = team.data && team.data.cloudEmailAccess.length + (team.data.guardian ? 1 : 0);
   const skeletonPeople = useRememberedCount("team.people", people, 1);
@@ -166,9 +169,13 @@ export function TeamSection() {
   // The account panels each person's row holds.
   const skeletonPanels = useRememberedCount(
     "team.panels",
-    platformsPending ? undefined : Number(discord.data?.on === true) + slackWorkspaces,
+    discord.data && slack.data && Number(discord.data.on === true) + slackWorkspaces,
     0,
   );
+  // A member's own row holds one more, for GitHub.
+  const skeletonOwnPanels =
+    skeletonPanels +
+    useRememberedCount("team.github", github.data && Number(github.data.member === true), 0);
 
   if (team.isError) {
     return (
@@ -236,16 +243,28 @@ export function TeamSection() {
   return (
     <div className="flex w-full max-w-2xl flex-col gap-4">
       <TeamCard title={t("team.members.title")} count={pending ? null : emails.length}>
-        <InviteRow onCreated={() => void refresh()} />
+        <InviteRow ready={!pending} onCreated={() => void refresh()} />
         {guardianRow && emails.length === 0 && (
           <ul className="divide-y divide-border">{guardianRow}</ul>
         )}
         {pending ? (
-          <ul role="status" aria-label={t("page.loading")} className="divide-y divide-border">
-            {Array.from({ length: skeletonPeople }, (_, index) => (
-              <TeamRowSkeleton key={index} mine={index === 0} panels={skeletonPanels} />
-            ))}
-          </ul>
+          <>
+            <ul role="status" aria-label={t("page.loading")} className="divide-y divide-border">
+              {Array.from({ length: skeletonPeople }, (_, index) => (
+                <TeamRowSkeleton
+                  key={index}
+                  mine={index === 0}
+                  panels={index === 0 ? skeletonOwnPanels : skeletonPanels}
+                />
+              ))}
+            </ul>
+            {/* A guardian alone reads a line that says so. */}
+            {skeletonPeople <= 1 && (
+              <p aria-hidden className="px-4 py-3 text-ui">
+                <InlineSkeleton className="h-3.5 w-56 max-w-full" />
+              </p>
+            )}
+          </>
         ) : emails.length === 0 ? (
           <p className="px-4 py-3 text-ui text-muted-foreground">{t("team.members.empty")}</p>
         ) : (
@@ -264,7 +283,10 @@ export function TeamSection() {
                   detail={signedIn ? undefined : t("team.members.notSignedInHint")}
                   below={
                     platformsPending ? (
-                      <PlatformPanelsSkeleton mine={mine} count={skeletonPanels} />
+                      <PlatformPanelsSkeleton
+                        mine={mine}
+                        count={mine ? skeletonOwnPanels : skeletonPanels}
+                      />
                     ) : (
                       (platformsOn || githubHere) && (
                         <PlatformPanels mine={mine}>
@@ -533,7 +555,7 @@ function TeamRowSkeleton({ mine, panels }: { mine: boolean; panels: number }) {
   return (
     <TeamRow
       mark={<Skeleton className="size-8 shrink-0 rounded-full" />}
-      name={<Skeleton className="inline-block h-3.5 w-40 max-w-full align-middle" />}
+      name={<InlineSkeleton className="h-3.5 w-40 max-w-full" />}
       below={<PlatformPanelsSkeleton mine={mine} count={panels} />}
       // The guardian's row ends in a badge, everyone else's in a menu button.
       end={
@@ -547,7 +569,15 @@ function TeamRowSkeleton({ mine, panels }: { mine: boolean; panels: number }) {
  * The email field that sends an invite link. When the email cannot go, the
  * row hands over the link to send another way.
  */
-function InviteRow({ onCreated }: { onCreated: () => void }) {
+function InviteRow({
+  ready,
+  onCreated,
+}: {
+  /** False until the team is first read: a read already on its way when an invite
+   *  is made would answer without it. */
+  ready: boolean;
+  onCreated: () => void;
+}) {
   const { t } = useTranslation("settings");
   const [email, setEmail] = useState("");
   const [error, setError] = useState("");
@@ -557,7 +587,7 @@ function InviteRow({ onCreated }: { onCreated: () => void }) {
 
   async function send() {
     // Enter in the field could send again while the first request runs.
-    if (sending) return;
+    if (sending || !ready) return;
     const to = email.trim();
     if (!EMAIL_RE.test(to)) {
       setError(t("team.invite.invalidEmail"));
@@ -620,7 +650,7 @@ function InviteRow({ onCreated }: { onCreated: () => void }) {
         <Button
           type="button"
           size="md"
-          disabled={sending || !email.trim()}
+          disabled={!ready || sending || !email.trim()}
           onClick={() => void send()}
         >
           {sending ? t("team.invite.sending") : t("team.invite.send")}

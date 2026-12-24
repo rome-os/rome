@@ -11,6 +11,7 @@ import {
 import { Spinner } from "@rome-os/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { IconButton } from "@/components/ui/icon-button";
 import {
@@ -120,7 +121,7 @@ export function SyncStatusPanel({ path, className }: SyncStatusPanelProps) {
             <div className="min-w-0 flex-1">
               <p className="text-section">Sync</p>
               <p className="text-aux">
-                <Skeleton className="inline-block h-3 w-40 max-w-full align-middle" />
+                <InlineSkeleton className="h-3 w-40 max-w-full" />
               </p>
             </div>
             <Skeleton className="h-[var(--control-h-sm)] w-24" />

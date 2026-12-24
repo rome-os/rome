@@ -36,6 +36,7 @@ import type {
 import { artifactLocalName } from "@/lib/artifact-name";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { fetchJson } from "@/lib/fetch-json";
+import { awaitsFirstRead } from "@/lib/first-read";
 import { setPresentationMode, usePresentationMode } from "@/lib/presentation-mode";
 import { relativeTime } from "@/lib/routine-language";
 import { cn } from "@/lib/utils";
@@ -100,6 +101,7 @@ import {
   ADVANCED_EASTER_EGG_INITIAL_SEQUENCE,
   advanceAdvancedEasterEggSequence,
 } from "@/lib/advanced-easter-egg";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { FormRowSkeleton } from "@/components/form-row-skeleton";
 import { AppKeysRow, VaultRow } from "@/components/app-keys-section";
@@ -167,12 +169,6 @@ export function settingsMenuTabs(): readonly Tab[] {
 function tabIsAvailable(tab: Tab) {
   return tab !== "This Mac" || !!desktopMacPermissions();
 }
-
-// Only these tabs wait for the settings (/api/settings). Team, Connections,
-// Devices and Favors own their requests, and General reads the theme/i18n context, the Mac app
-// and the AI accounts, so neither the initial settings load nor a settings failure has anything
-// to say about them — gating every tab on one request would strand a guardian on a healthy tab.
-const SETTINGS_BACKED_TABS: ReadonlySet<Tab> = new Set<Tab>(["Advanced"]);
 
 export function tabToSlug(tab: Tab): string {
   return tab.toLowerCase().replace(/\s+/g, "-");
@@ -255,67 +251,48 @@ export default function SettingsPage() {
     return <Navigate to="/settings/general" replace />;
   }
 
-  // The frame, heading and nav render unconditionally: gating them on `loading`
-  // reintroduced the whole-page swap this page is supposed to have stopped, and
-  // it hid the nav during the wait so no other tab was reachable.
-  const tabNeedsSettings = SETTINGS_BACKED_TABS.has(activeTab);
-
   return (
     <Page>
-      {tabNeedsSettings && loadError ? (
+      {activeTab === "General" && <GeneralSection />}
+      {activeTab === "Team" && (
         <Measure>
-          <Card>
-            <CardContent className="flex flex-col items-start gap-3">
-              <p className="text-ui text-destructive">{loadError}</p>
-              <Button type="button" size="sm" onClick={() => void settingsQuery.refetch()}>
-                <RefreshCw data-icon="inline-start" />
-                {t("page.retry")}
-              </Button>
-            </CardContent>
-          </Card>
+          <TeamSection />
         </Measure>
-      ) : (
-        <>
-          {activeTab === "General" && <GeneralSection />}
-          {activeTab === "Team" && (
-            <Measure>
-              <TeamSection />
-            </Measure>
-          )}
-          {activeTab === "Connections" && (
-            <ConnectionsSection
-              kinds={connections.kinds}
-              connections={connections.connections}
-              addByUrl={connections.addByUrl}
-              loading={connections.loading}
-              error={connections.error}
-              onRefresh={connections.refresh}
-              onFlash={(message) => toast.error(message)}
-            />
-          )}
-          {activeTab === "Devices" && (
-            <Measure>
-              <DevicesSection />
-            </Measure>
-          )}
-          {activeTab === "This Mac" && macPermissions && (
-            <Measure>
-              <ThisMacSettings bridge={macPermissions} />
-            </Measure>
-          )}
-          {activeTab === "Favors" && (
-            <Measure>
-              <FavorsSection />
-            </Measure>
-          )}
-          {activeTab === "Advanced" && (
-            <AdvancedSection
-              settings={loading ? null : settings}
-              onSave={saveSettings}
-              saving={saving}
-            />
-          )}
-        </>
+      )}
+      {activeTab === "Connections" && (
+        <ConnectionsSection
+          kinds={connections.kinds}
+          connections={connections.connections}
+          addByUrl={connections.addByUrl}
+          loading={connections.loading}
+          error={connections.error}
+          onRefresh={connections.refresh}
+          onFlash={(message) => toast.error(message)}
+        />
+      )}
+      {activeTab === "Devices" && (
+        <Measure>
+          <DevicesSection />
+        </Measure>
+      )}
+      {activeTab === "This Mac" && macPermissions && (
+        <Measure>
+          <ThisMacSettings bridge={macPermissions} />
+        </Measure>
+      )}
+      {activeTab === "Favors" && (
+        <Measure>
+          <FavorsSection />
+        </Measure>
+      )}
+      {activeTab === "Advanced" && (
+        <AdvancedSection
+          settings={loading || loadError ? null : settings}
+          loadError={loadError}
+          onRetry={() => void settingsQuery.refetch()}
+          onSave={saveSettings}
+          saving={saving}
+        />
       )}
     </Page>
   );
@@ -333,7 +310,7 @@ function GeneralSection() {
   const settings = query.data as SettingsData | undefined;
   const showUsage = settings
     ? (settings.showAiToolUsage ?? true)
-    : query.isPending && query.failureCount === 0
+    : awaitsFirstRead(query)
       ? null
       : false;
   return (
@@ -620,10 +597,10 @@ function FavorsSkeleton() {
             <CardContent>
               <p className="text-ui text-muted-foreground">{label}</p>
               <p className="mt-2 text-title">
-                <Skeleton className="inline-block h-4 w-16 align-middle" />
+                <InlineSkeleton className="h-4 w-16" />
               </p>
               <p className="mt-1 text-aux">
-                <Skeleton className="inline-block h-3 w-24 align-middle" />
+                <InlineSkeleton className="h-3 w-24" />
               </p>
             </CardContent>
           </Card>
@@ -639,7 +616,7 @@ function FavorsSkeleton() {
       <Section className="gap-1">
         <h3 className="text-section text-foreground">Awaiting your payment decision</h3>
         <p className="py-4 text-ui">
-          <Skeleton className="inline-block h-3.5 w-56 max-w-full align-middle" />
+          <InlineSkeleton className="h-3.5 w-56 max-w-full" />
         </p>
       </Section>
     </Section>
@@ -913,11 +890,16 @@ function FavorsSection() {
 
 function AdvancedSection({
   settings,
+  loadError,
+  onRetry,
   onSave,
   saving,
 }: {
-  /** Null while they load. Only the controls that show one wait for them. */
+  /** Null while they load or after that failed. Only the controls that show one wait for them. */
   settings: SettingsData | null;
+  /** Why the settings could not load. The other rows keep working, with what was typed in them. */
+  loadError: string | null;
+  onRetry: () => void;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
@@ -941,6 +923,19 @@ function AdvancedSection({
   return (
     <Measure>
       <Section className="gap-8">
+        {loadError && (
+          <Card>
+            <CardContent className="flex flex-col items-start gap-3">
+              <p role="alert" className="text-ui text-destructive">
+                {loadError}
+              </p>
+              <Button type="button" size="sm" onClick={onRetry}>
+                <RefreshCw data-icon="inline-start" />
+                {t("page.retry")}
+              </Button>
+            </CardContent>
+          </Card>
+        )}
         <SettingsGroup title={t("system.title")}>
           <FormRows>
             <SystemVersionRow />

@@ -20,6 +20,7 @@ import { Field, FieldLabel } from "@/components/ui/field";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { Sheet, SheetTitle } from "@/components/ui/sheet";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -195,7 +196,7 @@ function KeysRow<T extends KeyRowItem>({ spec }: { spec: KeysRowSpec<T> }) {
       keysQuery.isPending ? (
         // Holds the count's place, so the line wraps as it will once it loads.
         <>
-          <Skeleton className="inline-block h-3 w-10 align-middle" /> · {tk("summary")}
+          <InlineSkeleton className="h-3 w-10" /> · {tk("summary")}
         </>
       ) : (
         tk("summary")

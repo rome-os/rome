@@ -22,6 +22,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { AppActionDropdownItems, getAppActionMenuEntries } from "@/components/app-action-menu";
 import { AppRemixDialog } from "@/components/app-remix-dialog";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { AppStoreSheet } from "@/components/AppStoreSheet";
@@ -479,7 +480,7 @@ export default function AppsIndexPage() {
       >
         <Skeleton className="h-14 w-14 rounded-16 sm:h-16 sm:w-16" />
         <span className={TILE_NAME_CLASS}>
-          <Skeleton className="inline-block h-3 w-16 max-w-full align-middle" />
+          <InlineSkeleton className="h-3 w-16 max-w-full" />
         </span>
       </div>
     ));
