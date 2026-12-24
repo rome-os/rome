@@ -102,15 +102,11 @@ function keysOf(
     Object.keys(targets).filter((key) => fits(targets[key], key));
 
   if (headerOf(headers, GATEWAY_HEADER) === undefined) {
-    const hookId = Number(headerOf(headers, HOOK_ID_HEADER));
-    const recorded = which(({ hook }) => hook?.id === hookId);
-    if (recorded.length > 0) return recorded;
-    // It was ended since, or the answer that told of it was lost. A target whose webhook is
-    // known for sure has another one.
+    // Whichever webhook brings it, also one that was ended or replaced since: an event has one
+    // id at all of them, so it is told once.
     const { login } = (organization ?? {}) as { login?: unknown };
-    return [named, keyOf({ org: String(login) })].filter(
-      (key) => !(targets[key]?.hook && targets[key].sure),
-    );
+    const hookId = Number(headerOf(headers, HOOK_ID_HEADER));
+    return [named, keyOf({ org: String(login) }), ...which(({ hook }) => hook?.id === hookId)];
   }
   // A target with a webhook has the same event from that.
   const byId = which(

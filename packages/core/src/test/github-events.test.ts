@@ -481,17 +481,28 @@ describe("webhooks", () => {
     expect(ids()).toEqual(["github:octocat:g3"]);
   });
 
-  it("of a repository tell of nothing once ended, also while its organization is followed", async () => {
-    const { subscribe, unsubscribe, github, deliver, ids } = await rome();
+  it.each(TWO_WAYS)("tell once of what is wanted, also one that ended (%s)", async (kind) => {
+    const { subscribe, unsubscribe, github, deliver, ids } = await rome({ kind });
+    await subscribe({ org: "Acme" }, "push", "issues");
     await subscribe(WEB, "push");
-    await subscribe({ org: "Acme" }, "push");
     const organization = { organization: { login: "Acme" } };
-    const [ofRepo] = github.happens("Acme/Web", "push", "g1", organization);
-    await unsubscribe(WEB);
+    const push = github.happens("Acme/Web", "push", "g1", organization);
+    const issues = github.happens("Acme/Web", "issues", "g2", organization);
+    expect(push).toHaveLength(2);
+    await unsubscribe({ org: "Acme" });
     await settle();
-    expect(await deliver([ofRepo])).toEqual([200]);
-    expect(ids()).toEqual([]);
-    expect(await deliver(github.happens("Acme/Web", "push", "g1", organization))).toEqual([200]);
+    expect(new Set(await deliver([...push, ...issues]))).toEqual(new Set([200]));
+    expect(ids()).toEqual(["github:octocat:g1"]);
+  });
+
+  it("tell of what they sent before another one took their place", async () => {
+    const { subscribe, github, deliver, ids } = await rome();
+    await subscribe(WEB, "push");
+    const late = github.happens("Acme/Web", "push", "g1");
+    github.hooksOf(HOOKS).splice(0);
+    await pass(6 * HOUR);
+    expect(github.hooksOf(HOOKS)).toHaveLength(1);
+    expect(await deliver(late)).toEqual([200]);
     expect(ids()).toEqual(["github:octocat:g1"]);
   });
 
