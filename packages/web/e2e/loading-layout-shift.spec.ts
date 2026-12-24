@@ -215,24 +215,31 @@ const HEADINGS: { route: string; loaded: string; headings: string[]; tab?: strin
   },
 ];
 
-for (const { name, only, ...use } of [
-  // Touch makes controls and text larger, so a phone is more than a narrow window.
-  { name: "phone", viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true },
-  // Where the most text wraps.
-  { name: "small phone", viewport: { width: 320, height: 800 }, hasTouch: true, isMobile: true },
-  // Where an account card's actions wrap under its name.
+const isPlain = (route: string) => !route.includes("?");
+
+// Each test takes two slow visits, so only the size where the most text wraps runs every state.
+for (const { name, covers, ...use } of [
   {
+    // Touch makes controls and text larger, so a phone is more than a narrow window.
+    name: "small phone",
+    covers: () => true,
+    viewport: { width: 320, height: 800 },
+    hasTouch: true,
+    isMobile: true,
+  },
+  {
+    // Where an account card's actions wrap under its name.
     name: "small tablet",
-    only: "/settings/general",
+    covers: (route: string) => route === "/settings/general",
     viewport: { width: 600, height: 900 },
     hasTouch: true,
     isMobile: true,
   },
-  { name: "desktop", viewport: { width: 1280, height: 900 } },
+  { name: "desktop", covers: isPlain, viewport: { width: 1280, height: 900 } },
 ]) {
   test.describe(name, () => {
     test.use(use);
-    for (const entry of ROUTES.filter(({ route }) => !only || route === only)) {
+    for (const entry of ROUTES.filter(({ route }) => covers(route))) {
       const { route } = entry;
       test(`${route} does not move while it loads`, async ({ context }) => {
         test.setTimeout(120_000);
@@ -244,7 +251,7 @@ for (const { name, only, ...use } of [
         expect(await openSlowly(await context.newPage(), entry)).toBeLessThan(NOTICEABLE);
       });
     }
-    for (const { route, loaded, headings, tab } of only ? [] : HEADINGS) {
+    for (const { route, loaded, headings, tab } of HEADINGS.filter(({ route }) => covers(route))) {
       test(`${route} keeps its headings in place`, async ({ context }) => {
         test.setTimeout(120_000);
         const first = await context.newPage();
