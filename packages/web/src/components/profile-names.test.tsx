@@ -42,7 +42,7 @@ function setup(kind: string, fail = false) {
 it("updates the greeting identity and saves only the names that changed", async () => {
   const { client, writes } = setup("guardian");
   const user = userEvent.setup();
-  const owner = await screen.findByLabelText("Your name");
+  const owner = await screen.findByDisplayValue("Alex");
   const agent = screen.getByLabelText("Agent name");
   const save = screen.getByRole("button", { name: "Save" });
   await user.clear(owner);
@@ -67,11 +67,19 @@ it("shows the server error and keeps the unsaved draft", async () => {
   const show = rs.spyOn(toast, "error");
   setup("guardian", true);
   const user = userEvent.setup();
-  const agent = await screen.findByLabelText("Agent name");
+  const agent = await screen.findByDisplayValue("Nova");
   await user.type(agent, "2");
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(show).toHaveBeenCalledWith("Guardian session required"));
   expect(screen.getByDisplayValue("Nova2")).toBeTruthy();
+});
+
+it("holds the fields' place, disabled, until the names load", async () => {
+  setup("guardian");
+  const owner = screen.getByLabelText<HTMLInputElement>("Your name");
+  expect(owner.disabled).toBe(true);
+  expect(await screen.findByDisplayValue("Alex")).toBe(owner);
+  expect(owner.disabled).toBe(false);
 });
 
 it("keeps the profile fields hidden from members", async () => {

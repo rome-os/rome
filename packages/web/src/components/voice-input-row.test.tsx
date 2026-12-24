@@ -106,6 +106,16 @@ describe("choosing the microphone in Settings", () => {
     ]);
   });
 
+  it("keeps a chosen microphone that is unplugged while voice is still being checked", async () => {
+    localStorage.setItem("rome.voiceInput.microphone", "gone");
+    devices([{ kind: "audioinput", deviceId: "usb", label: "USB Microphone" }]);
+    render(<VoiceInputRow failed={false} checking />);
+    const select = await screen.findByRole("combobox", { name: "Microphone" });
+    await waitFor(() => expect(select.textContent).toContain("System default"));
+    await waitFor(() => expect(document.querySelector('[data-slot="skeleton"]')).toBeNull());
+    expect(localStorage.getItem("rome.voiceInput.microphone")).toBe("gone");
+  });
+
   it("shows no choice and changes nothing when the browser fails to list the microphones", async () => {
     localStorage.setItem("rome.voiceInput.microphone", "usb");
     devices([]);

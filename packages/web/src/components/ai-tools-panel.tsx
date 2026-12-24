@@ -2,6 +2,7 @@ import { useMutation } from "@tanstack/react-query";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { Measure, Section } from "@rome-os/ui/page";
 import {
+  type CSSProperties,
   Fragment,
   Suspense,
   useEffect,
@@ -32,7 +33,7 @@ import {
 } from "@/components/default-provider";
 import { Badge } from "@/components/ui/badge";
 import { IconButton } from "@/components/ui/icon-button";
-import { RomeCreditsRow } from "@/components/rome-credits-row";
+import { RomeCreditsRow, RomeCreditsRowSkeleton } from "@/components/rome-credits-row";
 import { Button } from "@/components/ui/button";
 import { ButtonGroup } from "@/components/ui/button-group";
 import {
@@ -68,6 +69,7 @@ import {
   useDismissDefaultProviderNote,
 } from "@/hooks/use-default-provider";
 import { fetchJson } from "@/lib/fetch-json";
+import { awaitsFirstRead } from "@/lib/first-read";
 import {
   AI_TOOLS_REFETCH_MS,
   useAiToolsStatus,
@@ -76,6 +78,9 @@ import {
   useRereadAiTools,
   useRomeCredits,
 } from "@/hooks/use-ai-tools-status";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
+import { InlineSkeleton, TextSkeleton } from "@/components/inline-skeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { getApiErrorMessage } from "@/lib/api-error";
 import {
@@ -84,6 +89,7 @@ import {
   type AnthropicCompatibleProviderSummary,
 } from "@rome/api-types/anthropic-compatible-providers";
 import type { RomeCreditsView } from "@rome/api-types/rome-credits";
+import { useRememberedHeight } from "@/hooks/use-remembered-height";
 
 const TerminalModal = lazy(() => import("@/components/terminal-modal"));
 const ChatGPTLoginModal = lazy(() =>
@@ -491,7 +497,8 @@ function configuredApiProvider(
 
 interface AiToolsPanelProps {
   hiddenProviders?: readonly AiToolProviderId[];
-  showUsage?: boolean;
+  /** Null while the choice is unknown: the cards wait for it. */
+  showUsage?: boolean | null;
   /** Show the account's Rome credits above the sign-ins when it has any. */
   showRomeCredits?: boolean;
   /** Credits the caller already read. The panel then shows these and does not
@@ -644,6 +651,90 @@ function UsageWindowTile({
   );
 }
 
+const CARD_SIGNED_OUT = 0;
+const CARD_CONNECTED = 1;
+const CARD_USAGE = 2;
+// Added to CARD_USAGE for each line the usage block shows above its windows.
+const USAGE_ERROR_LINE = 1;
+const USAGE_CREDITS_LINE = 2;
+// Added to any shape for the note on a usage limit that could not be confirmed.
+const QUOTA_NOTE = 8;
+
+/** An account card while the accounts are read, at the height of the `CARD_*` shape. */
+function AiToolCardSkeleton({
+  shape,
+  provider,
+  height,
+}: {
+  shape: number;
+  provider: string;
+  /** The height the card here last had, since its actions and reset times can wrap. */
+  height: CSSProperties | undefined;
+}) {
+  const { t } = useTranslation("settings");
+  const card = shape % QUOTA_NOTE;
+  const connected = card !== CARD_SIGNED_OUT;
+  const usageLines = card - CARD_USAGE;
+  return (
+    <div
+      aria-hidden
+      className="overflow-hidden rounded-12 border border-border bg-surface"
+      style={height}
+    >
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
+        <div className="flex min-w-0 grow basis-60 items-center gap-3">
+          <Skeleton className="size-10 shrink-0" />
+          <div className="min-w-0 flex-1">
+            {/* The name's line is as tall as the badges beside it. */}
+            <div className="flex h-[var(--badge-h)] items-center">
+              <Skeleton className="h-3.5 w-24" />
+            </div>
+            {connected ? (
+              <p className="mt-1 text-ui">
+                <InlineSkeleton className="h-3 w-36 max-w-full" />
+              </p>
+            ) : null}
+          </div>
+        </div>
+        <Skeleton
+          className={`ml-auto h-[var(--control-h-md)] max-w-full ${connected ? "w-64" : "w-36"}`}
+        />
+      </div>
+      {shape >= QUOTA_NOTE ? (
+        <p className="border-t border-border p-4 text-ui">
+          <TextSkeleton>{t("aiTools.quotaUnknownNote", { provider })}</TextSkeleton>
+        </p>
+      ) : null}
+      {usageLines >= 0 ? (
+        <div className="border-t border-border p-4">
+          {usageLines & USAGE_ERROR_LINE ? (
+            <p className="mb-3 text-ui">
+              <TextSkeleton>{t("aiTools.usage.unavailable")}</TextSkeleton>
+            </p>
+          ) : null}
+          {usageLines & USAGE_CREDITS_LINE ? (
+            <p className="mb-3 text-ui">
+              <InlineSkeleton className="h-3.5 w-40 max-w-full" />
+            </p>
+          ) : null}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <UsageWindowTile
+              label={t("aiTools.usage.fiveHour")}
+              window={undefined}
+              windowKey="fiveHour"
+            />
+            <UsageWindowTile
+              label={t("aiTools.usage.sevenDay")}
+              window={undefined}
+              windowKey="sevenDay"
+            />
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function AiToolIcon({ icon, muted = false }: { icon: AiToolBrandIconName; muted?: boolean }) {
   const color = muted
     ? "text-muted-foreground"
@@ -774,6 +865,28 @@ export function DefaultProviderControl({
     />
   );
 }
+/** The notice's place while the default is first read. */
+function DefaultProviderNoteSkeleton() {
+  const { t } = useTranslation("settings");
+  const providerName = useProviderName();
+  return (
+    <div
+      aria-hidden
+      className="flex items-center gap-2 rounded-8 border border-border bg-surface px-4 py-2"
+    >
+      <p className="min-w-0 flex-1 text-ui">
+        <TextSkeleton>
+          {t("aiTools.defaultProvider.removedNote", {
+            to: providerName("openai"),
+            from: providerName("anthropic"),
+          })}
+        </TextSkeleton>
+      </p>
+      <Skeleton className="size-[var(--control-h-sm)] shrink-0" />
+    </div>
+  );
+}
+
 /** "{to} is now the default, because {from} was removed." until the guardian dismisses it. */
 function DefaultProviderNote({ state }: { state: DefaultProviderState | null | undefined }) {
   const { t } = useTranslation("settings");
@@ -868,11 +981,18 @@ export function AiToolsPanel({
   const [anthropicProviderMessage, setAnthropicProviderMessage] = useState("");
   const [refreshPending, setRefreshPending] = useState(false);
   const [refreshError, setRefreshError] = useState<string | null>(null);
-  const { data: defaultProvider } = useDefaultProvider({ refetchInterval: AI_TOOLS_REFETCH_MS });
+  const defaultProviderQuery = useDefaultProvider({ refetchInterval: AI_TOOLS_REFETCH_MS });
+  const defaultProvider = defaultProviderQuery.data;
+  // The accounts, the default among them and the usage setting decide each
+  // card's height and the cards' order, so they draw once all three are known.
+  // A read that fails holds nothing up.
+  const cardsPending =
+    awaitsFirstRead(status) || awaitsFirstRead(defaultProviderQuery) || showUsage === null;
   const fetchesRomeCredits = showRomeCredits && providedRomeCredits === undefined;
   // Rome Cloud owns the balance. A failed read keeps the last known one rather
   // than hiding the row during a transient outage.
-  const { data: fetchedRomeCredits = null } = useRomeCredits(fetchesRomeCredits);
+  const creditsQuery = useRomeCredits(fetchesRomeCredits);
+  const fetchedRomeCredits = creditsQuery.data ?? null;
   const romeCredits = providedRomeCredits === undefined ? fetchedRomeCredits : providedRomeCredits;
 
   function handleTerminalClose() {
@@ -1177,12 +1297,95 @@ export function AiToolsPanel({
     .filter((at): at is string => at !== undefined && !Number.isNaN(Date.parse(at)))
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 
+  const allowsChatgptCredits = useSettings().data?.["aiTools.codex.allowCredits"] === true;
+  // How tall each card stood, so the next visit's placeholders match it.
+  const cardShapes =
+    cardsPending || !status.data
+      ? undefined
+      : orderedProviders.map(({ id, statusKey, available }) => {
+          const account = toolStatus[statusKey];
+          const apiKey =
+            id === "claude-login" &&
+            (account?.authMethod === "stored-compatible" ||
+              account?.authMethod === "environment" ||
+              configuredAnthropicProvider?.hasApiKey === true);
+          const note =
+            !apiKey &&
+            account?.loggedIn === true &&
+            account.quotaExhausted === true &&
+            account.quotaUnconfirmed === true
+              ? QUOTA_NOTE
+              : 0;
+          if (!apiKey && shouldShowAiToolUsage(showUsage, account, available)) {
+            const showsCredits =
+              statusKey === "codex" && account?.authMode === "chatgpt" && allowsChatgptCredits;
+            return (
+              note +
+              CARD_USAGE +
+              (account?.usage?.error ? USAGE_ERROR_LINE : 0) +
+              (showsCredits ? USAGE_CREDITS_LINE : 0)
+            );
+          }
+          return note + (apiKey || account?.loggedIn === true ? CARD_CONNECTED : CARD_SIGNED_OUT);
+        });
+  // A chat's sign-in panel shows no usage, so it keeps its own.
+  const shapesKey = showHeader ? "ai-tools.settings" : "ai-tools.sign-in";
+  const placeholderShapes = [
+    useRememberedCount(
+      `${shapesKey}.first`,
+      cardShapes?.[0],
+      // Settings mostly opens on a Rome that has an account.
+      showHeader ? CARD_USAGE : CARD_SIGNED_OUT,
+    ),
+    useRememberedCount(`${shapesKey}.second`, cardShapes?.[1], CARD_SIGNED_OUT),
+  ];
+
+  const cardHeights = [
+    useRememberedHeight(`${shapesKey}.card`, "first"),
+    useRememberedHeight(`${shapesKey}.card`, "second"),
+  ];
+
+  const creditsPending =
+    showRomeCredits &&
+    (cardsPending || (fetchesRomeCredits && noAccountLoggedIn && awaitsFirstRead(creditsQuery)));
+  const creditsKnown =
+    !creditsPending &&
+    status.data !== undefined &&
+    !(fetchesRomeCredits && noAccountLoggedIn && creditsQuery.data === undefined);
+  const creditsShown = showRomeCredits && romeCredits !== null && statusLoaded && noAccountLoggedIn;
+  const creditsRows = useRememberedCount(
+    `${shapesKey}.credits`,
+    creditsKnown ? Number(creditsShown) : undefined,
+    0,
+  );
+
+  const checkedLabels = useRememberedCount(
+    `${shapesKey}.checked`,
+    cardShapes && Number(showUsage === true && lastCheckedAt !== undefined),
+    1,
+  );
+  const noteRows = useRememberedCount(
+    `${shapesKey}.note`,
+    defaultProvider ? Number(Boolean(defaultProvider.note)) : undefined,
+    0,
+  );
+
   const panel = (
     <PanelMeasure>
       <PanelSection>
-        {showHeader && <DefaultProviderNote state={defaultProvider} />}
+        {showHeader &&
+          (awaitsFirstRead(defaultProviderQuery) && noteRows > 0 ? (
+            <DefaultProviderNoteSkeleton />
+          ) : (
+            <DefaultProviderNote state={defaultProvider} />
+          ))}
         <div className="flex flex-col gap-3">
-          {showRomeCredits && romeCredits && statusLoaded && noAccountLoggedIn && (
+          {creditsPending && creditsRows > 0 && (
+            <div className="overflow-hidden rounded-12 border border-border bg-surface py-2">
+              <RomeCreditsRowSkeleton />
+            </div>
+          )}
+          {!creditsPending && creditsShown && romeCredits && (
             <div className="overflow-hidden rounded-12 border border-border bg-surface py-2">
               <RomeCreditsRow
                 credits={romeCredits}
@@ -1192,7 +1395,17 @@ export function AiToolsPanel({
               />
             </div>
           )}
-          {orderedProviders.map((provider) => {
+          {cardsPending
+            ? visibleProviders.map((provider, index) => (
+                <AiToolCardSkeleton
+                  key={provider.id}
+                  shape={placeholderShapes[index] ?? CARD_SIGNED_OUT}
+                  height={cardHeights[index]?.placeholder}
+                  provider={t(`aiTools.providers.${provider.i18nKey}.name` as const)}
+                />
+              ))
+            : null}
+          {(cardsPending ? [] : orderedProviders).map((provider, index) => {
             const status = toolStatus[provider.statusKey];
             const isLoggedIn = status?.loggedIn === true;
             // Revoked credentials read as a distinct "needs re-login" badge (and
@@ -1217,31 +1430,33 @@ export function AiToolsPanel({
                 ? t("aiTools.otherProviders.custom.providerName")
                 : (configuredAnthropicProvider?.providerName ?? accountType ?? providerName);
             const shouldShowUsage =
-              !usesApiKey && shouldShowAiToolUsage(showUsage, status, provider.available);
+              !usesApiKey && shouldShowAiToolUsage(showUsage === true, status, provider.available);
             const connected = isLoggedIn || usesApiKey;
             // A connected account at its usage limit says so, and whether the
             // limit could be confirmed, instead of reading as merely connected.
             const quotaHeld = isLoggedIn && !usesApiKey && status?.quotaExhausted === true;
             const quotaUnconfirmed = quotaHeld && status?.quotaUnconfirmed === true;
-            const statusPill = loadingStatus ? null : quotaHeld ? (
-              <StatusPill tone="warning">
-                {quotaUnconfirmed
-                  ? t("aiTools.status.quotaUnknown")
-                  : t("aiTools.status.quotaUsedUp")}
-              </StatusPill>
-            ) : isLoggedIn ? (
-              <StatusPill tone="success">
-                {usesApiKey ? t("aiTools.status.apiKeyActive") : t("aiTools.status.connected")}
-              </StatusPill>
-            ) : needsReauth ? (
-              <StatusPill tone="warning">
-                {usesApiKey
-                  ? t("aiTools.status.apiKeyNeedsUpdate")
-                  : t("aiTools.status.needsReauth")}
-              </StatusPill>
-            ) : (
-              <StatusPill tone="muted">{t("aiTools.status.notConnected")}</StatusPill>
-            );
+            // A re-read keeps the pill, so the buttons beside it stay in place.
+            const statusPill =
+              loadingStatus && !statusLoaded ? null : quotaHeld ? (
+                <StatusPill tone="warning">
+                  {quotaUnconfirmed
+                    ? t("aiTools.status.quotaUnknown")
+                    : t("aiTools.status.quotaUsedUp")}
+                </StatusPill>
+              ) : isLoggedIn ? (
+                <StatusPill tone="success">
+                  {usesApiKey ? t("aiTools.status.apiKeyActive") : t("aiTools.status.connected")}
+                </StatusPill>
+              ) : needsReauth ? (
+                <StatusPill tone="warning">
+                  {usesApiKey
+                    ? t("aiTools.status.apiKeyNeedsUpdate")
+                    : t("aiTools.status.needsReauth")}
+                </StatusPill>
+              ) : (
+                <StatusPill tone="muted">{t("aiTools.status.notConnected")}</StatusPill>
+              );
 
             // The line under the name.
             let subtitle: ReactNode = null;
@@ -1393,6 +1608,7 @@ export function AiToolsPanel({
             return (
               <div
                 key={provider.id}
+                ref={cardHeights[index]?.measure}
                 data-ai-tool-card={provider.statusKey}
                 className={`overflow-hidden rounded-12 border bg-surface ${
                   connected || needsReauth ? "border-border" : "border-dashed border-border-strong"
@@ -1791,7 +2007,16 @@ export function AiToolsPanel({
               {refreshError}
             </p>
           ) : null}
-          {showUsage && <LastChecked at={lastCheckedAt} />}
+          {cardsPending &&
+          checkedLabels > 0 &&
+          placeholderShapes.some((shape) => shape % QUOTA_NOTE >= CARD_USAGE) ? (
+            // On a phone the label wraps the heading onto a second line.
+            <span aria-hidden className="invisible">
+              <LastChecked at={new Date(Date.now() - 5 * 60_000).toISOString()} />
+            </span>
+          ) : showUsage && !cardsPending ? (
+            <LastChecked at={lastCheckedAt} />
+          ) : null}
           <Button
             type="button"
             variant="ghost"

@@ -1,6 +1,6 @@
 // @rstest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import i18n from "@/i18n";
@@ -13,10 +13,14 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
+  localStorage.clear();
 });
 
 /** Renders Advanced over a fake backend whose voice input check gives `voiceInput`. */
-function renderAdvanced(voiceInput: () => Response, options: { retry: number; seed?: unknown }) {
+function renderAdvanced(
+  voiceInput: () => Response | Promise<Response>,
+  options: { retry: number; seed?: unknown },
+) {
   let asked = 0;
   rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
     const url = String(input);
@@ -72,6 +76,30 @@ describe("SettingsPage Advanced voice group", () => {
     expect(await screen.findByText("Voice terms")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Voice" })).toBeTruthy();
     expect(asked()).toBe(1);
+  });
+
+  it("lets no one change a remembered voice group before it is known to be offered", async () => {
+    localStorage.setItem("rome.loading-count.voice-settings", "1");
+    let answer!: (value: Response) => void;
+    const check = new Promise<Response>((resolve) => {
+      answer = resolve;
+    });
+    renderAdvanced(() => check, { retry: 0 });
+    expect(await screen.findByText("Voice terms")).toBeTruthy();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const group = screen.getByText("Voice terms").closest('[data-slot="form-row"]') as HTMLElement;
+    for (const control of group.querySelectorAll("button")) expect(control.disabled).toBe(true);
+
+    answer(Response.json({ available: false, place: null }));
+    await waitFor(() => expect(screen.queryByText("Voice terms")).toBeNull());
+  });
+
+  it("says the check failed even when an earlier answer was that voice is not offered", async () => {
+    renderAdvanced(() => Response.json({ error: "boom" }, { status: 503 }), {
+      retry: 0,
+      seed: { available: false, place: null },
+    });
+    expect(await screen.findByText("Failed to load voice input")).toBeTruthy();
   });
 
   it("shows one steady alert, and stops asking, when the check keeps failing", async () => {

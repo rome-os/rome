@@ -8,6 +8,8 @@ import { SyncStatusPanel } from "./SyncStatusPanel";
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
+  rs.unstubAllGlobals();
+  localStorage.clear();
 });
 
 function mockStatus(status: SyncStatus) {
@@ -37,6 +39,29 @@ describe("SyncStatusPanel", () => {
     expect(repoLink.getAttribute("target")).toBe("_blank");
     expect(screen.queryByText("github.com/amantru/rome-internal")).toBeNull();
   });
+});
+
+it("stores no project name with the card's height", async () => {
+  rs.stubGlobal(
+    "ResizeObserver",
+    class {
+      constructor(private readonly notify: () => void) {}
+      observe() {
+        this.notify();
+      }
+      disconnect() {}
+    },
+  );
+  rs.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+    height: 80,
+  } as DOMRect);
+  mockStatus({ state: "linked", ref: "main" });
+  render(<SyncStatusPanel path="clients/secret-launch" />);
+  await screen.findByText("main");
+
+  const stored = JSON.stringify(Object.entries(localStorage));
+  expect(stored).toContain("rome.loading-height.sync");
+  expect(stored).not.toContain("secret-launch");
 });
 
 describe("SyncStatusPanel branch reset", () => {
