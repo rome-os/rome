@@ -31,7 +31,7 @@ Both are the one service `github` of `Connections`. A consumer names an event an
 Each delivery is signed in `x-hub-signature-256` over the exact body. GitHub signs a webhook's with the secret of the connection that made it, and the gateway signs the GitHub App's with [this Rome's one secret for Rome Cloud](#where-github-posts). Every GitHub connection is shown each delivery and says from its content whether it is its own:
 
 - **From a webhook:** it is signed with the connection's own secret.
-- **From the GitHub App:** the connection follows its repository through the app, by GitHub's id or by name. Several connections may follow one repository, and each takes the delivery.
+- **From the GitHub App:** the connection follows its repository through the app, by GitHub's id or by name. Several connections may follow one repository, and each takes the delivery. The gateway keeps one follow for all of them, which ends with the last.
 
 `Connections` publishes the body as GitHub sent it, with the connected account added.
 

@@ -83,6 +83,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       connectionsTo: (name) =>
         held.all().flatMap((each) => (each.service === name ? each.connectionId : [])),
       hasSyncState: (id) => store.syncStateOf(id) !== null,
+      wantedBeside: () => [],
       cloudSecret: () => cloudSecretOf(db),
     });
     const refresh = async (): Promise<Credential> => {

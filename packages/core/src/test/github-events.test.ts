@@ -5,6 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { RomeConnections } from "../connections/connection-layer/connections.js";
+import { wantedOf } from "../connections/connection-layer/following.js";
 import { fakeGithub, GATEWAY, type Post } from "../connections/github/fake-github.js";
 import { githubFormerUrls, githubReceiver } from "../connections/github/former-urls.js";
 import { githubSubscriptions } from "../connections/github/subscriptions.js";
@@ -105,6 +106,11 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
       connectionsTo: (service) =>
         held.all().flatMap((each) => (each.service === service ? each.connectionId : [])),
       hasSyncState: (id) => store.syncStateOf(id) !== null,
+      wantedBeside: (kind, id) =>
+        held
+          .all()
+          .filter((each) => each.kind === kind && each.connectionId !== id)
+          .flatMap((each) => wantedOf(store, each)),
       cloudSecret: () => cloudSecretOf(db),
     });
     const notHere = () => Promise.reject(new Error("this test connects by giving a grant"));
@@ -817,6 +823,47 @@ describe("Rome's GitHub App, by its one URL", () => {
     await pass(2 * 60_000);
     expect(await deliver(github.happens("Acme/Web", "push", "g1", strange))).toEqual([400]);
     expect(ids()).toEqual([]);
+  });
+
+  it("follows a repository until the last of its accounts ends", async () => {
+    const { github, connection, connect, subscribeAs, unsubscribe, disconnect, ...to } =
+      await rome(APP);
+    await connect("mona");
+    await subscribeAs("octocat", "push");
+    await subscribeAs("mona", "push");
+    await to.happens("Acme/Web", "push", "g1");
+    expect(to.ids()).toEqual(["github:octocat:g1", "github:mona:g1"]);
+    await unsubscribe(WEB, "mona");
+    await settle();
+    await to.happens("Acme/Web", "push", "g2");
+    expect(to.ids().slice(2)).toEqual(["github:octocat:g2"]);
+
+    await subscribeAs("mona", "push");
+    await disconnect(connection.id);
+    await to.happens("Acme/Web", "push", "g3");
+    expect(to.ids().slice(3)).toEqual(["github:mona:g3"]);
+    await unsubscribe(WEB);
+    await settle();
+    expect(github.app.follows).toEqual(new Set());
+  });
+
+  it("follows on for an account that subscribes while another ends", async () => {
+    const { github, connect, subscribeAs, unsubscribe } = await rome(APP);
+    await connect("mona");
+    await subscribeAs("octocat", "push");
+    const real = github.fetch;
+    let release = () => {};
+    rs.stubGlobal("fetch", async (input: URL | string, init: RequestInit = {}) => {
+      if (init.method === "DELETE") await new Promise<void>((resolve) => (release = resolve));
+      return real(input, init);
+    });
+    await unsubscribe(WEB, "octocat");
+    await settle();
+    const subscribed = subscribeAs("mona", "push");
+    await settle();
+    release();
+    expect(await subscribed).toMatchObject({ status: "ok" });
+    expect(github.app.follows).toEqual(new Set(["acme/web"]));
   });
 
   it("has an event sent again that comes before a new subscription is saved", async () => {
