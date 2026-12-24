@@ -8889,11 +8889,7 @@ describe("Concierge connect_service", () => {
     expect(cards(broken)[0][0]).toMatchObject({ service: "github" });
 
     const appBroken = setup();
-    withServices(appBroken, [
-      github("working"),
-      { ...app, state: "working" },
-      { ...app, state: "broken" },
-    ]);
+    withServices(appBroken, [github("working"), { ...app, state: "broken" }]);
     await appBroken.tool("connect_service", { kind: "github" });
     expect(cards(appBroken)[0][0]).toMatchObject({ service: "github_app" });
 

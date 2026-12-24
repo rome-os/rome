@@ -115,22 +115,23 @@ describe("agentViewOf", () => {
 
 type ConnectionView = Parameters<typeof mergeConnectors>[0]["connections"][number];
 
+const view = (connectionKind: string, state: ConnectionView["state"]) =>
+  ({
+    id: state ? `c-${connectionKind}` : null,
+    connectionKind,
+    kindLabel: connectionKind,
+    state,
+    display: {},
+    account: null,
+    connect: null,
+    capabilities: {
+      chat: { state: "unsupported" },
+      act: { state: "unsupported" },
+      watch: { state: "unsupported" },
+    },
+  }) as unknown as ConnectionView;
+
 describe("mergeConnectors, a mailbox and the connections", () => {
-  const view = (connectionKind: string, state: ConnectionView["state"]) =>
-    ({
-      id: state ? `c-${connectionKind}` : null,
-      connectionKind,
-      kindLabel: connectionKind,
-      state,
-      display: {},
-      account: null,
-      connect: null,
-      capabilities: {
-        chat: { state: "unsupported" },
-        act: { state: "unsupported" },
-        watch: { state: "unsupported" },
-      },
-    }) as unknown as ConnectionView;
   const follow = { target: "me@example.com" } as never;
   const list = mergeConnectors({
     connections: [view("google", "working"), view("github_app", "working")],
@@ -144,6 +145,26 @@ describe("mergeConnectors, a mailbox and the connections", () => {
   it("can be followed only at the connection of its own kind", () => {
     expect(watchOf("google")).toMatchObject({ state: "unlocked", follows: [follow] });
     expect(watchOf("github_app")).toEqual({ state: "unsupported" });
+  });
+});
+
+describe("mergeConnectors, several accounts of a service", () => {
+  it("lists a broken account before the others of its service, and moves no service", () => {
+    const list = mergeConnectors({
+      connections: [
+        view("github_app", "working"),
+        view("github_app", "broken"),
+        view("notion", "broken"),
+      ],
+      services: [],
+      sources: [],
+      followsOf: () => [],
+    });
+    expect(list.map(({ service, state }) => [service, state])).toEqual([
+      ["github_app", "broken"],
+      ["github_app", "working"],
+      ["notion", "broken"],
+    ]);
   });
 });
 

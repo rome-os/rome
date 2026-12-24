@@ -2873,8 +2873,7 @@ export async function buildConciergeTools(
             (named.length === 1 ? named[0] : undefined);
           // GitHub connects through Rome's GitHub App, as Settings offers it
           // first, unless Rome's OAuth app is already there and no GitHub App account is broken.
-          const githubApps = connectors.filter((entry) => entry.service === "github_app");
-          const githubApp = githubApps.find((entry) => entry.state === "broken") ?? githubApps[0];
+          const githubApp = connectors.find((entry) => entry.service === "github_app");
           const connector =
             asked?.service === "github" &&
             githubConnectKind({
