@@ -28,6 +28,22 @@ export function accountFieldOf(inputSchema: InputSchema): string | undefined {
   return declared(inputSchema, "x-account-of")?.field;
 }
 
+/** Why a saved call must name an account among its arguments and does not: the service
+ *  they name has several. Null for any other call. */
+export function accountArgumentMissing(
+  inputSchema: InputSchema,
+  args: Record<string, unknown>,
+  accountsOf: (service: string) => readonly string[],
+): string | null {
+  const account = declared(inputSchema, "x-account-of");
+  if (!account || args[account.field] !== undefined) return null;
+  const service = args[account.of];
+  if (typeof service !== "string") return null;
+  const accounts = accountsOf(service.toLowerCase());
+  if (accounts.length < 2) return null;
+  return `${service} has more than one account, so say which one in args, as ${account.field}: ${accounts.join(", ")}.`;
+}
+
 /** `args` with the `only` account written in, when they mean it without naming it.
  *  Undefined for any other call. */
 export function withAccountArgument(

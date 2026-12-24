@@ -108,6 +108,12 @@ export class ConnectionActions implements ActionSource {
     return { service, label: this.#labelOf(service) ?? service, accounts };
   }
 
+  accountsOf(service: string): string[] {
+    return this.connections
+      .list()
+      .flatMap((each) => (each.service === service ? each.account : []));
+  }
+
   /** How long a caller waits for action `name`. */
   callMs(name: string): number {
     const tool = this.connections.tools().find((each) => actionNameOf(each) === name);

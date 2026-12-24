@@ -260,7 +260,10 @@ describe("normalizeRoutineDraftForCard", () => {
     const [tool] = proposeRoutineTools({
       widgets: "card",
       hasSpeaker: true,
-      gate: { ...gate, accountToName: () => "Say which one: ann, bob." },
+      gate: {
+        ...gate,
+        accountToName: (_action, _args, account) => (account ? null : "Say which one: ann, bob."),
+      },
       runAction: ran,
     });
     const refused = await tool.handler({ ...validInput, activate });
