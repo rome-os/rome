@@ -19,6 +19,7 @@ import { z } from "zod";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, Disconnected, NotTakenBack } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
+import { type MessagingClient, messagingAdapter } from "../../messaging/adapter.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import {
@@ -44,9 +45,6 @@ import type {
   ProfileDisplay,
   ProfileRecord,
   SecretRecord,
-  TalkReactions,
-  Talker,
-  TalkerEvents,
 } from "../../types.js";
 
 const log = createLogger("slack-app");
@@ -123,11 +121,6 @@ function materialOf(material: unknown): SlackAppMaterial | null {
   }
   return { teamId: record.teamId, botUserId: record.botUserId, depositKey: record.depositKey };
 }
-
-/** What Slack, or the Worker, answers a reaction this workspace's app may
- *  not make: a token approved before the app asked for `reactions:write`, or
- *  a Worker that does not yet make Slack's reaction calls. */
-const REACTIONS_REFUSED = new Set(["missing_scope", "method_not_allowed"]);
 
 /** How often the setup asks the Worker whether Slack's approve screen was
  *  passed, and for how long: Rome Cloud's link lasts ten minutes. */
@@ -367,20 +360,24 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     // Reached through the Worker, which holds the workspace's token.
     address: "https://slack.com/api",
     capabilities: {
-      talker: {
-        // Every read asks Slack (slack-app/timeline.ts).
-        reads: true,
-        build(cred, kit): Talker {
+      messaging: messagingAdapter({
+        features: ["reactions", "history", "chats", "directChats", "privateReplies"],
+        createClient(cred, kit) {
           const material = materialOf(cred.material);
           if (!material) {
-            const refused = needsApproval();
+            const refused = () => Effect.fail(needsApproval());
             return {
-              run: () => Effect.fail(refused),
-              send: () => Effect.fail(refused),
+              receive: refused,
+              send: refused,
+              reactions: { add: refused, remove: refused },
+              history: { read: refused },
+              chats: { list: refused },
+              directChats: { find: refused },
+              privateReplies: { send: refused },
             };
           }
           /** Hears the faults the adapter reports beside any call, while the
-           *  talker runs. */
+           *  client receives. */
           let onFault: SlackAppAdapterConfig["onFault"];
           const holds = (workspaces: SlackAppWorkspace[]) =>
             workspaces.some(
@@ -417,7 +414,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               }
             }),
           );
-          const refresh = (rejected: TalkerEvents["rejected"]) =>
+          const refresh = (rejected: Parameters<MessagingClient["receive"]>[1]) =>
             Effect.gen(function* () {
               const depositUrl = yield* promised(() => deps.depositUrl());
               if (!depositUrl) return;
@@ -458,38 +455,11 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
               }),
             );
 
-          // Refused once, the app takes no reaction until its grant is built
-          // again, as when the workspace approves the app again, so a failure
-          // is said as a reply and the Concierge answers in words
-          // (docs/domains/chats.md#status).
-          let reactionsRefused = false;
-          const reacting = (react: () => Promise<void>) =>
-            promised(react).pipe(
-              Effect.tapError((error) =>
-                Effect.sync(() => {
-                  if (!(error instanceof SlackRefused && REACTIONS_REFUSED.has(error.code))) return;
-                  if (!reactionsRefused) {
-                    log.warn(
-                      "Slack refused the app's reactions; taking none until it is approved again",
-                      { code: error.code },
-                    );
-                  }
-                  reactionsRefused = true;
-                }),
-              ),
-            );
-          const reactions: TalkReactions = {
-            add: (chatId, messageId, emoji) =>
-              reacting(() => adapter.react(chatId, messageId, emoji)),
-            remove: (chatId, messageId, emoji) =>
-              reacting(() => adapter.unreact(chatId, messageId, emoji)),
-          };
-
           return {
             // Every message comes through the mailbox, read here and
             // delivered by Connections, which tells the mailbox only once
             // Chats has it on record (connections/mailbox.ts).
-            run: ({ rejected }) =>
+            receive: (_deliver, rejected) =>
               Effect.gen(function* () {
                 const failed = yield* Deferred.make<never, Disconnected>();
                 yield* Effect.acquireRelease(
@@ -530,8 +500,8 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
             },
             // The channels the app is a member of, by name, for chat settings
             // and for an agent that names a channel.
-            directory: {
-              listConversations: (input) =>
+            chats: {
+              list: (input) =>
                 Effect.gen(function* () {
                   const page = yield* promised(() => adapter.channels(input));
                   return {
@@ -547,20 +517,23 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
                 }),
             },
             // Slack offers a bot no typing indicator, so the app shows none.
-            get reactions() {
-              return reactionsRefused ? undefined : reactions;
+            reactions: {
+              add: (chatId, messageId, emoji) =>
+                promised(() => adapter.react(chatId, messageId, emoji)),
+              remove: (chatId, messageId, emoji) =>
+                promised(() => adapter.unreact(chatId, messageId, emoji)),
             },
-            directMessaging: {
-              chatFor: (senderId) => promised(() => adapter.directConversationFor(senderId)),
+            directChats: {
+              find: (senderId) => promised(() => adapter.directConversationFor(senderId)),
             },
             // Slack's own "Only visible to you" message, in the chat it answers.
-            privateMessaging: {
-              sendOnlyTo: (chatId, accountId, text, options) =>
+            privateReplies: {
+              send: (chatId, accountId, { text, ...options }) =>
                 promised(() => adapter.sendOnlyTo(chatId, accountId, text, options)),
             },
           };
         },
-      },
+      }),
     },
   };
 }

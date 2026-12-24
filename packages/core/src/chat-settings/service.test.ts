@@ -2,14 +2,13 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
 import type { ChatDescriptor, ChatId, ChatRef, EnsureChannelChatInput } from "@rome-os/app-runtime";
-import type { TalkDirectory } from "../connections/types.js";
 import { createTestDb, kindChannelOf, testChatsWiring, type TestDb } from "../test/helpers.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { pasted } from "../connections/schemes.js";
 import type { Channels } from "../chats/connected-accounts/connected-account.js";
 import { connectionPorts } from "../chats/connected-accounts/connection-ports.js";
-import type { ConnectionDescriptor, Talker } from "../connections/types.js";
+import type { ConnectionDescriptor } from "../connections/types.js";
 import { chatsWiring } from "../chats-wiring.js";
 import { openChannelChat } from "../connections/open-chat.js";
 import { startChannelChat } from "../connections/channel-chat.js";
@@ -21,6 +20,10 @@ import { ChatSettingsService } from "./service.js";
 import { type KindChatRules, WAKES_ON_EVERY_MESSAGE } from "./rules.js";
 import { DISCORD_CHAT_RULES, FEISHU_CHAT_RULES } from "@rome/api-types/chat-rules";
 import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
+import {
+  type AnyMessagingClient,
+  type MessagingFeatures,
+} from "../connections/messaging/adapter.js";
 
 /** The rules each kind declares, as its descriptor does. */
 const CHAT_RULES = {
@@ -45,10 +48,11 @@ function directoryDescriptor(
     chatRules: CHAT_RULES[service],
     auth: pasted(),
     capabilities: {
-      talker: {
-        build(_cred, kit): Talker {
-          const directory: TalkDirectory = {
-            listConversations: (input) =>
+      messaging: {
+        features: ["chats"],
+        createClient(_cred, kit): AnyMessagingClient {
+          const chats: MessagingFeatures["chats"] = {
+            list: (input) =>
               Effect.sync(() => {
                 const all = conversations(kit.connectionId).filter(
                   (conversation) => input.includeTopics || conversation.kind !== "topic",
@@ -60,9 +64,9 @@ function directoryDescriptor(
               }),
           };
           return {
-            run: () => Effect.never,
+            receive: () => Effect.never,
             send: (chatId) => Effect.succeed({ chatId }),
-            directory,
+            chats,
           };
         },
       },

@@ -5,11 +5,12 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
-import type { Credential, StreamFault } from "../../types.js";
+import type { Credential } from "../../types.js";
 import { createLinkedInDescriptor } from "./descriptor.js";
 import type { OpencliResult, RunOpencli } from "./linkedin-cli.js";
 import type { LinkedInMessageInput, LinkedInSyncSink } from "./linkedin-sync.js";
 import { fakeOpencli, settled } from "./test-fakes.js";
+import { type ReceiveFault } from "../../messaging/adapter.js";
 
 const ok = (payload: unknown): OpencliResult => ({
   code: 0,
@@ -155,7 +156,7 @@ describe("the LinkedIn talker", () => {
 
   function talkerOn(run: RunOpencli, sink: Partial<LinkedInSyncSink> = {}) {
     const time = clock();
-    const faults: StreamFault[] = [];
+    const faults: ReceiveFault[] = [];
     const talker = driven(
       createLinkedInDescriptor({
         syncSink: sink as LinkedInSyncSink,
@@ -163,7 +164,7 @@ describe("the LinkedIn talker", () => {
         maxIntervalMs: 60_000,
         run,
         clock: time,
-      }).capabilities.talker!.build(cred, {} as never),
+      }).capabilities.messaging!.createClient(cred, {} as never),
     );
     const start = () => {
       started.push(talker);

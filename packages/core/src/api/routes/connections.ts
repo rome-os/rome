@@ -189,7 +189,7 @@ export interface ConnectionView
   settingsToCheck?: NeededSetting[];
   /** How to open a chat with the account on its platform. */
   chatLink?: ChatLink;
-  /** The communities the account is in, as its talker last read them on the
+  /** The communities the account is in, as its client last read them on the
    *  platform, such as the Discord servers Rome's bot is in. */
   communities?: Community[];
 }
@@ -246,13 +246,13 @@ function accountView(
 
 /** The chat rules a kind offers, or none for a kind that has no chats. */
 function chatRulesOfKind(descriptor: ConnectionDescriptor | null): ChatSettingField[] {
-  return descriptor?.capabilities.talker ? offeredChatRules(descriptor.chatRules) : [];
+  return descriptor?.capabilities.messaging ? offeredChatRules(descriptor.chatRules) : [];
 }
 
 /** What a kind's group chats run on where nobody set a value, or null for a
  *  kind that has no chats. */
 function chatRuleDefaultsOfKind(descriptor: ConnectionDescriptor | null): ChatSettings | null {
-  if (!descriptor?.capabilities.talker) return null;
+  if (!descriptor?.capabilities.messaging) return null;
   return asChatSettings(effectiveChatRules(descriptor.chatRules ?? UNDECLARED_CHAT_RULES, {}));
 }
 
@@ -377,7 +377,7 @@ function placeholderView(
   const grants: Record<GrantName, GrantState> = { [descriptor.grant]: "unauthorized" };
   const display: Record<GrantName, GrantDisplayView | null> = { [descriptor.grant]: null };
 
-  const capStatus = (kind: "talker" | "actor"): CapabilityStatus => {
+  const capStatus = (kind: "messaging" | "actor"): CapabilityStatus => {
     const cap =
       descriptor.capabilities[kind] ?? (kind === "actor" ? descriptor.adapter : undefined);
     if (!cap) return { state: "unsupported" };
@@ -393,7 +393,7 @@ function placeholderView(
     grants,
     display,
     capabilities: wireCapabilities({
-      chat: capStatus("talker"),
+      chat: capStatus("messaging"),
       act: capStatus("actor"),
     }),
     connect: connectHint(descriptor, connectionKind, null),
@@ -511,14 +511,14 @@ async function finishConnectionViews(
   views: ConnectionViewBase[],
   reads: Pick<ApiDeps, "githubAppInstall" | "notionPages">,
 ): Promise<ConnectionView[]> {
-  const talkerOf = (id: string | null) =>
+  const connectionOf = (id: string | null) =>
     id ? registry.all().find((conn) => conn.id === id) : undefined;
-  const talkerSettings = (id: string | null): NeededSetting[] =>
-    talkerOf(id)?.withTalker((t) => t.neededSettings?.()) || [];
-  const talkerChecking = (id: string | null): boolean =>
-    talkerOf(id)?.withTalker((t) => t.checking?.()) === true;
-  const talkerCommunities = (id: string | null): Community[] =>
-    talkerOf(id)?.withTalker((t) => t.communities?.()) || [];
+  const accountSettings = (id: string | null): NeededSetting[] =>
+    connectionOf(id)?.withMessagingClient((client) => client.status?.neededSettings?.()) || [];
+  const accountChecking = (id: string | null): boolean =>
+    connectionOf(id)?.withMessagingClient((client) => client.status?.checking?.()) === true;
+  const accountCommunities = (id: string | null): Community[] =>
+    connectionOf(id)?.withMessagingClient((client) => client.status?.communities?.()) || [];
   // GitHub and Notion are asked at once: neither waits on the other.
   const [installed, notionPages] = await Promise.all([
     withGithubAppInstall(views, reads.githubAppInstall),
@@ -527,15 +527,16 @@ async function finishConnectionViews(
   return installed.map((base) => {
     const pages = base.id ? notionPages.get(base.id) : undefined;
     const view = pages ? { ...base, notionPages: pages } : base;
-    // Settings first: reading them may start the talker's check, which this
+    // Settings first: reading them may start the client's check, which this
     // same answer then reports.
     const settings = [
       ...(view.install ? githubAppSettings(view.install) : []),
-      ...talkerSettings(view.id),
+      ...accountSettings(view.id),
     ];
     const checking =
-      view.state === "working" && (view.install?.installations === null || talkerChecking(view.id));
-    const communities = talkerCommunities(view.id);
+      view.state === "working" &&
+      (view.install?.installations === null || accountChecking(view.id));
+    const communities = accountCommunities(view.id);
     return {
       ...view,
       ...(checking ? { checking: true as const } : {}),

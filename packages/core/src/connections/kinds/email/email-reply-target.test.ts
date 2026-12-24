@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { MailProvider, RomeMailListItem } from "./rome-cloud-mail.js";
-import { settled } from "../../actor/talker.js";
+import { settled } from "../../actor/messaging-client.js";
 import {
   type ResolvedEmailReplyTarget,
   resolveEmailReplyTarget as replyTarget,

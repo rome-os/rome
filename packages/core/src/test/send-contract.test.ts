@@ -9,7 +9,7 @@
 // counts what reached that edge and reads back the text it got.
 
 import { emailMailbox } from "../connections/kinds/email/test-fakes.js";
-import { settled } from "../connections/actor/talker.js";
+import { settled } from "../connections/actor/messaging-client.js";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

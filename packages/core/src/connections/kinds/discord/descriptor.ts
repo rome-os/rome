@@ -1,6 +1,6 @@
 // Discord connection integration. Channel contract: docs/architecture/channels.md.
 //
-// Discord is a Talker with a single `bot` grant (a pasted bot token). The
+// Discord is a messaging client with a single `bot` grant (a pasted bot token). The
 // transport core — gateway lifecycle, the inbound `Message`, slash
 // commands, send formatting — is `DiscordAdapter`
 // (packages/core/src/connections/kinds/discord/discord.ts), wrapped here so the runtime's
@@ -17,7 +17,11 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Effect } from "effect";
-import type { TalkActivity, TalkDirectory, TalkFeatures, TalkInboundMedia } from "../../types.js";
+import {
+  type ChatsRequest,
+  type MessagingFeatures,
+  messagingAdapter,
+} from "../../messaging/adapter.js";
 import { DiscordAdapter, type GuildChannelInfo } from "./discord.js";
 import type { Commands } from "../../command.js";
 import { askUntil } from "../../setup/ask-until.js";
@@ -25,7 +29,7 @@ import type { SetupFn } from "../../setup/types.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { promised, promisedTransport } from "../../promised.js";
 import { pasted } from "../../schemes.js";
-import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord, Talker } from "../../types.js";
+import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord } from "../../types.js";
 import { directoryPage } from "../../directory-page.js";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
 import type { ChatSettingsPort } from "../../types.js";
@@ -231,9 +235,9 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
     chatRules: DISCORD_CHAT_RULES,
     auth: botScheme,
     capabilities: {
-      talker: {
-        reads: true,
-        build(cred, kit): Talker {
+      messaging: messagingAdapter({
+        features: ["working", "attachments", "chats", "history", "directChats", "privateReplies"],
+        createClient(cred, kit) {
           const token = cred.material as { token: string };
           let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
 
@@ -261,23 +265,12 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
             );
           };
 
-          const inboundMedia: TalkInboundMedia = {
-            materialize: (message) => promised(() => adapter.saveIncomingAttachments(message)),
-          };
-          const activity: TalkActivity = {
-            begin: (input) => {
-              const typing = promised(async () => adapter.notifyTyping(input.chatId));
-              return Effect.as(typing, { update: () => typing, finish: () => Effect.void });
-            },
-          };
           // A listing of archived threads reads every archive from Discord,
           // so later pages read the first page's snapshot instead of reading
           // the archives again, which would also shift offsets between reads.
           // A few listings may run at once; the oldest is dropped past that.
           const snapshots = new Map<string, GuildChannelInfo[]>();
-          const listed = async (
-            input: Parameters<TalkDirectory["listConversations"]>[0],
-          ): Promise<GuildChannelInfo[]> => {
+          const listed = async (input: ChatsRequest): Promise<GuildChannelInfo[]> => {
             const query = input.query?.toLocaleLowerCase();
             // The gateway keeps a thread it saw archived; one is listed only
             // when archived threads are asked for.
@@ -306,8 +299,8 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
                 ),
               );
           };
-          const directory: TalkDirectory = {
-            listConversations: (input) =>
+          const chats: MessagingFeatures["chats"] = {
+            list: (input) =>
               promised(async () => {
                 // Before the gateway logs in it names no chats, which is no
                 // listing of them.
@@ -364,9 +357,9 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
                 };
               }),
           };
-          const features: TalkFeatures = {
-            directMessaging: {
-              chatFor: (userId) =>
+          return {
+            directChats: {
+              find: (userId) =>
                 promised(
                   async () =>
                     (await adapter.directConversationFor(
@@ -376,17 +369,25 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
             },
             // In the account's direct message, whatever chat or message the
             // text answers.
-            privateMessaging: {
-              sendOnlyTo: (_chatId, accountId, text) =>
+            privateReplies: {
+              send: (_chatId, accountId, { text }) =>
                 promised(() => adapter.sendOnlyTo(accountId, text)),
             },
-            inboundMedia,
-            activity,
-            directory,
+            attachments: {
+              save: (message) => promised(() => adapter.saveIncomingAttachments(message)),
+            },
+            // Discord's typing indicator, shown once when the work starts. It lapses
+            // by itself, so there is nothing to stop.
+            working: {
+              show: (chatId) =>
+                Effect.as(
+                  promised(async () => adapter.notifyTyping(chatId)),
+                  Effect.void,
+                ),
+            },
+            chats,
             history: { read: (chatId, read) => promised(() => adapter.readHistory(chatId, read)) },
-          };
-          return {
-            run: ({ deliver, rejected }) =>
+            receive: (deliver, rejected) =>
               promisedTransport({
                 rejected,
                 start(fault) {
@@ -401,10 +402,9 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
                 stop: () => adapter.stop(),
               }),
             send: (chatId, msg) => promised(() => adapter.send(chatId, msg)),
-            ...features,
           };
         },
-      },
+      }),
       actor: {
         build(cred) {
           const token = cred.material as { token: string };

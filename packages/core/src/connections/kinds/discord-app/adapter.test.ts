@@ -1,4 +1,4 @@
-import { settled } from "../../actor/talker.js";
+import { settled } from "../../actor/messaging-client.js";
 import { createHmac } from "node:crypto";
 import { describe, expect, it, rs } from "@rstest/core";
 import type { ChatId } from "@rome-os/app-runtime";

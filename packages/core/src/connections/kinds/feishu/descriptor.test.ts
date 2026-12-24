@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { Effect } from "effect";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
-import { settled } from "../../actor/talker.js";
+import { settled } from "../../actor/messaging-client.js";
 import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import {
@@ -24,8 +24,9 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { Connection, ProfileRecord, StreamFault } from "../../types.js";
+import type { Connection, ProfileRecord } from "../../types.js";
 import { createFeishuDescriptor, feishuRegistrationAddons } from "./descriptor.js";
+import { type ReceiveFault } from "../../messaging/adapter.js";
 
 // A fresh drizzle-backed ledger per test; opened DBs are closed after each test.
 const openDbs: Array<() => void> = [];
@@ -255,7 +256,7 @@ describe("feishu talk lifecycle", () => {
     expect(channel.connected).toBe(true);
 
     const received: string[] = [];
-    conn.hearTalker(async (msg) => {
+    conn.hearMessages(async (msg) => {
       received.push(`${msg.sender.accountId}/${msg.where.chatId}:${msg.content.text}`);
       return;
     });
@@ -267,17 +268,14 @@ describe("feishu talk lifecycle", () => {
       chatId: "oc_chat",
     });
 
-    const direct = await conn.withTalker((talker) => talker.directMessaging?.chatFor("ou_alice"));
+    const direct = await conn.withMessagingClient((talker) => talker.directChats?.find("ou_alice"));
     expect(direct).toBe("ou_alice");
     await sendThrough(conn, direct!, { text: "paired" });
     expect(channel.sent.at(-1)).toMatchObject({ to: "ou_alice", input: { markdown: "paired" } });
-    const session = await conn.withTalker((talker) =>
-      talker.activity?.begin({
-        chatId: "oc_chat" as ChatId,
-        messageId: "om_1",
-      }),
+    const stop = await conn.withMessagingClient((talker) =>
+      talker.working?.show("oc_chat" as ChatId, "om_1"),
     );
-    await settled(session!.finish("done"));
+    await settled(stop!);
     expect(channel.addedReactions).toEqual([
       { messageId: "om_1", emojiType: "Typing", reactionId: "reaction-1" },
     ]);
@@ -289,7 +287,7 @@ describe("feishu inbound delivery", () => {
   it("delivers the transport's message as apps receive it, field for field", async () => {
     const channel = new FakeLarkChannel();
     const talker = driven(
-      makeDescriptor(channel).capabilities.talker!.build(validCred(), fakeKit().kit),
+      makeDescriptor(channel).capabilities.messaging!.createClient(validCred(), fakeKit().kit),
     );
     const delivered: unknown[] = [];
     talker.start(
@@ -335,11 +333,11 @@ describe("feishu inbound delivery", () => {
 });
 
 // Direct-Talker harness for the raw start()/fault() contract.
-function buildTalker(channel: FakeLarkChannel): { talker: DrivenTalker; faults: StreamFault[] } {
+function buildTalker(channel: FakeLarkChannel): { talker: DrivenTalker; faults: ReceiveFault[] } {
   const talker = driven(
-    makeDescriptor(channel).capabilities.talker!.build(validCred(), fakeKit().kit),
+    makeDescriptor(channel).capabilities.messaging!.createClient(validCred(), fakeKit().kit),
   );
-  const faults: StreamFault[] = [];
+  const faults: ReceiveFault[] = [];
   talker.start(
     () => {},
     (err) => faults.push(err),

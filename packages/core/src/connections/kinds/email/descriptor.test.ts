@@ -33,12 +33,13 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { ChatId, StreamFault } from "../../types.js";
+import type { ChatId } from "../../types.js";
 import {
   makeEmailDescriptor,
   type EmailDescriptorDeps,
   type EmailInboxMaterial,
 } from "./descriptor.js";
+import { type ReceiveFault } from "../../messaging/adapter.js";
 
 const INBOUND_SECRET = "test-inbound-secret";
 const GUARDIAN = "guardian@example.com";
@@ -175,14 +176,14 @@ function buildTalker(
   depsOverride: Partial<EmailDescriptorDeps> = {},
 ): {
   talker: DrivenTalker;
-  faults: StreamFault[];
+  faults: ReceiveFault[];
   start: () => void;
   ingest: (rawBody: string, signature: string) => Promise<EmailInboundResult>;
 } {
   const desc = makeEmailDescriptor(makeDeps(provider, depsOverride));
   const { kit, ingress } = fakeKit();
-  const talker = driven(desc.capabilities.talker!.build(validCred(material), kit));
-  const faults: StreamFault[] = [];
+  const talker = driven(desc.capabilities.messaging!.createClient(validCred(material), kit));
+  const faults: ReceiveFault[] = [];
   return {
     talker,
     faults,
@@ -261,7 +262,7 @@ describe("email Talker fault mapping", () => {
     const provider = makeProvider();
     const desc = makeEmailDescriptor(makeDeps(provider));
     const { kit, ingress } = fakeKit();
-    const talker = driven(desc.capabilities.talker!.build(validCred(), kit));
+    const talker = driven(desc.capabilities.messaging!.createClient(validCred(), kit));
     const received: ChannelMessage[] = [];
     talker.start(
       (msg) => void received.push(channelMessageOf(msg, "email")),
@@ -295,7 +296,7 @@ describe("email Talker fault mapping", () => {
     const h = buildTalker(makeProvider());
     h.start();
 
-    expect(h.talker.inboundMedia).toBeDefined();
+    expect(h.talker.attachments).toBeDefined();
   });
 });
 
@@ -307,7 +308,7 @@ function buildDeliveringTalker(provider: MailProvider): {
 } {
   const desc = makeEmailDescriptor(makeDeps(provider));
   const { kit, ingress } = fakeKit();
-  const talker = driven(desc.capabilities.talker!.build(validCred(), kit));
+  const talker = driven(desc.capabilities.messaging!.createClient(validCred(), kit));
   const delivered: ChannelMessage[] = [];
   talker.start(
     (msg) => void delivered.push(channelMessageOf(msg, "email")),
@@ -380,7 +381,7 @@ describe("email inbound delivery", () => {
     const h = buildDeliveringTalker(makeProvider({ getAttachment }));
     await h.ingest(event);
 
-    const saved = await h.talker.inboundMedia!.materialize(h.delivered[0]);
+    const saved = await h.talker.attachments!.save(h.delivered[0]);
 
     expect(getAttachment).toHaveBeenCalledWith("msg_1", "att_1");
     expect(saved[0].localPath).toContain(
@@ -400,7 +401,7 @@ describe("email inbound delivery", () => {
     const h = buildDeliveringTalker(makeProvider({ getAttachment }));
     const attachments = [{ type: "document" as const, fileName: "doc.pdf" }];
 
-    const saved = await h.talker.inboundMedia!.materialize({
+    const saved = await h.talker.attachments!.save({
       channel: "email",
       direction: "inbound",
       messageId: "msg_unknown",
@@ -434,7 +435,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     const received: ChannelMessage[] = [];
-    conn.hearTalker(async (msg) => {
+    conn.hearMessages(async (msg) => {
       received.push(channelMessageOf(msg, "email"));
       return;
     });

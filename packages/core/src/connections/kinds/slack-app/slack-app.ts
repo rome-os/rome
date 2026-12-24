@@ -18,7 +18,8 @@ import { createLogger } from "../../../logger.js";
 import { makeFiberRuntime } from "../../actor/fibers.js";
 import { InboundDedup } from "../../inbound/inbound-dedup.js";
 import { replyToShaped } from "../../outbound/send-refusals.js";
-import type { MailboxRead, TalkHistoryRead } from "../../types.js";
+import type { HistoryRange } from "../../messaging/adapter.js";
+import type { MailboxRead } from "../../types.js";
 import {
   parseSlackChatId,
   type SlackEventCallback,
@@ -44,7 +45,7 @@ import { type SlackAppCloud, SlackCloud } from "./rome-cloud.js";
 import { inWorkspace, type SlackAppWebApi, SlackWorkspace } from "./web-api.js";
 import { CredentialRejected } from "../../errors.js";
 import type { Message } from "../../message.js";
-import { type PrivateMessageOptions, PrivateMessageRefused } from "../../types.js";
+import { PrivateMessageRefused } from "../../messaging/adapter.js";
 
 const log = createLogger("slack-app");
 const runtime = makeFiberRuntime();
@@ -514,7 +515,7 @@ export class SlackAppAdapter {
     named: ChatId,
     accountId: string,
     text: string,
-    options: PrivateMessageOptions = {},
+    options: { replyToMessageId?: string } = {},
   ): Promise<void> {
     const replyTo = replyToShaped("slack", options.replyToMessageId, SLACK_MESSAGE_ID);
     const user = slackUserIdOf(accountId.trim());
@@ -561,7 +562,7 @@ export class SlackAppAdapter {
   }
 
   /** Contract: `SlackChats.read`. */
-  async readHistory(chatId: ChatId, read: TalkHistoryRead): Promise<ChannelMessage[]> {
+  async readHistory(chatId: ChatId, read: HistoryRange): Promise<ChannelMessage[]> {
     return this.#run(this.chats.read(chatId, read));
   }
 

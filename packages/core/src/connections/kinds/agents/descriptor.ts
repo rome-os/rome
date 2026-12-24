@@ -3,7 +3,7 @@
 // account or in an account linked to it.
 //
 // Rome Cloud stores each message for this instance's agent until the
-// instance acknowledges it, so the talker polls and acknowledges after
+// instance acknowledges it, so the client polls and acknowledges after
 // delivering. The instance token is the credential and lives outside the
 // grant; the grant only records the agent Cloud assigned. A sender is
 // never mapped to a person here. This connection hands on Cloud's statement
@@ -32,6 +32,11 @@ import {
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
+import {
+  type MessagingFeatures,
+  messagingAdapter,
+  type ReceiveFault,
+} from "../../messaging/adapter.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
@@ -41,10 +46,6 @@ import type {
   Credential,
   ProfileDisplay,
   ProfileRecord,
-  StreamFault,
-  TalkFeatures,
-  TalkInboundMedia,
-  Talker,
 } from "../../types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
@@ -119,8 +120,8 @@ function hasData(message: AgentMessageEnvelope): boolean {
 }
 
 /** Saves a message's data as the JSON file its attachment names. */
-const inboundMedia: TalkInboundMedia = {
-  materialize: (message) =>
+const attachments: MessagingFeatures["attachments"] = {
+  save: (message) =>
     promised(async () => {
       const envelope = message.raw as AgentMessageEnvelope | undefined;
       const attachment = message.attachments.find((each) => each.mimeType === JSON_MIME);
@@ -185,7 +186,7 @@ function agentsScheme(client: AgentMessagingClient): AuthScheme {
   return {
     // The instance token is the real credential and Cloud renews nothing here.
     // A token Cloud still refuses needs the guardian, so renewal only confirms
-    // it works; returning it unchanged would rebuild a talker that faults again.
+    // it works; returning it unchanged would rebuild a client that faults again.
     renew: (cred) =>
       promised(() => client.agents()).pipe(
         Effect.as(cred),
@@ -240,7 +241,7 @@ const takeMessages = Effect.fnUntraced(function* (
 const poll = Effect.fnUntraced(function* (
   client: AgentMessagingClient,
   deliver: (msg: connections.Message) => void,
-): Effect.fn.Return<never, StreamFault> {
+): Effect.fn.Return<never, ReceiveFault> {
   let failures = 0;
   while (true) {
     const waitMs = yield* takeMessages(client, deliver).pipe(
@@ -271,56 +272,55 @@ const poll = Effect.fnUntraced(function* (
   }
 });
 
-export function createAgentsTalker(client: AgentMessagingClient): Talker {
-  // An agent's id is both how Cloud reaches it and the conversation
-  // its messages arrive in, so Rome can write to a dot first as well as answer
-  // one. An address that is not an agent id, such as
-  // a link left from before agent ids, offers nothing to write to.
-  const features: TalkFeatures = {
-    inboundMedia,
-    directMessaging: {
-      chatFor: (channelUserId) => {
-        const address = channelUserId.trim();
-        return Effect.succeed(isAgentId(address) ? (address as ChatId) : null);
+export const agentsMessagingAdapter = (client: AgentMessagingClient) =>
+  messagingAdapter({
+    features: ["attachments", "directChats"],
+    createClient: () => ({
+      attachments,
+      // An agent's id is both how Cloud reaches it and the conversation
+      // its messages arrive in, so Rome can write to a dot first as well as answer
+      // one. An address that is not an agent id, such as
+      // a link left from before agent ids, offers nothing to write to.
+      directChats: {
+        find: (channelUserId) => {
+          const address = channelUserId.trim();
+          return Effect.succeed(isAgentId(address) ? (address as ChatId) : null);
+        },
       },
-    },
-  };
-  return {
-    run: ({ deliver }) => poll(client, deliver),
-    send: (chatId, msg) =>
-      promised(async () => {
-        // Cloud carries text and data only. Refusing here keeps a partial send
-        // from being reported, and recorded, as if the files went too.
-        if (msg.attachments?.length) {
-          throw new SendRefused(
-            "attachment_unsupported",
-            "Agent messages carry text only; send the files another way.",
-          );
-        }
-        refuseUnshownParts("agents", msg);
-        if (!isAgentId(chatId)) {
-          throw new Error("Address an agent by its agent id (a UUID), not its name.");
-        }
-        const text = messageAsText(msg);
-        if (!text.trim()) throw new SendRefused("empty", "An agent message needs text.");
-        try {
-          const sent = await client.send({
-            to: chatId,
-            text,
-            ...(msg.replyToMessageId ? { inReplyTo: msg.replyToMessageId } : {}),
-          });
-          return { chatId, messageId: sent.messageId };
-        } catch (err) {
-          if (!isNotReachable(err)) throw err;
-          throw new Error(
-            "Rome Cloud can't deliver to this agent. It may no longer exist, or no link between your accounts lets this Rome reach it.",
-            { cause: err },
-          );
-        }
-      }),
-    ...features,
-  };
-}
+      receive: (deliver) => poll(client, deliver),
+      send: (chatId, msg) =>
+        promised(async () => {
+          // Cloud carries text and data only. Refusing here keeps a partial send
+          // from being reported, and recorded, as if the files went too.
+          if (msg.attachments?.length) {
+            throw new SendRefused(
+              "attachment_unsupported",
+              "Agent messages carry text only; send the files another way.",
+            );
+          }
+          refuseUnshownParts("agents", msg);
+          if (!isAgentId(chatId)) {
+            throw new Error("Address an agent by its agent id (a UUID), not its name.");
+          }
+          const text = messageAsText(msg);
+          if (!text.trim()) throw new SendRefused("empty", "An agent message needs text.");
+          try {
+            const sent = await client.send({
+              to: chatId,
+              text,
+              ...(msg.replyToMessageId ? { inReplyTo: msg.replyToMessageId } : {}),
+            });
+            return { chatId, messageId: sent.messageId };
+          } catch (err) {
+            if (!isNotReachable(err)) throw err;
+            throw new Error(
+              "Rome Cloud can't deliver to this agent. It may no longer exist, or no link between your accounts lets this Rome reach it.",
+              { cause: err },
+            );
+          }
+        }),
+    }),
+  });
 
 export function makeAgentsDescriptor(
   client: AgentMessagingClient = createRomeCloudAgentsClient(),
@@ -340,9 +340,7 @@ export function makeAgentsDescriptor(
     chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: agentsScheme(client),
     capabilities: {
-      talker: {
-        build: () => createAgentsTalker(client),
-      },
+      messaging: agentsMessagingAdapter(client),
     },
   };
 }

@@ -33,7 +33,7 @@ describe("connection state", () => {
     const { registry, fx, conn } = await connected();
 
     expect(() =>
-      conn.withTalker(() => {
+      conn.withMessagingClient(() => {
         throw new CredentialRejected({ grant: "bot" });
       }),
     ).toThrow(CredentialRejected);

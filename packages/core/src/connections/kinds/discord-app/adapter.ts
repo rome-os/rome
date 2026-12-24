@@ -7,7 +7,8 @@ import { Cause, Effect } from "effect";
 import { createLogger } from "../../../logger.js";
 import type { Message } from "../../message.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
-import type { MailboxRead, TalkHistoryRead } from "../../types.js";
+import type { HistoryRange } from "../../messaging/adapter.js";
+import type { MailboxRead } from "../../types.js";
 import { discordAttachment } from "../discord/discord-attachment.js";
 import { type DiscordGet, readDiscordHistory } from "../discord/discord-history.js";
 import { botReadsHistory } from "../discord/discord-permissions.js";
@@ -238,7 +239,7 @@ export class DiscordAppAdapter {
   /** `chatId`'s history as Discord keeps it, read live as the bot through
    *  the Worker's proxy (discord-history.ts), so it holds the messages that
    *  never mentioned the bot and so never reached Rome. */
-  readHistory(chatId: ChatId, read: TalkHistoryRead) {
+  readHistory(chatId: ChatId, read: HistoryRange) {
     const { botId, cloud } = this.config;
     return Effect.tryPromise({
       try: (signal) => {

@@ -1,5 +1,5 @@
 // What Rome's Slack app says and reads in the chats of one workspace, for the
-// connection's talker and for its account's tools alike. Channel contract:
+// connection's messaging client and for its account's tools alike. Channel contract:
 // docs/architecture/channels.md.
 
 import type {
@@ -13,7 +13,7 @@ import { Cache, Data, Effect, Exit, Fiber, Option } from "effect";
 import { createLogger } from "../../../logger.js";
 import { directoryPage } from "../../directory-page.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
-import type { TalkHistoryRead } from "../../types.js";
+import type { HistoryRange } from "../../messaging/adapter.js";
 import { parseSlackChatId, replyThreadOf, slackMessageId, splitSlackText } from "../slack/slack.js";
 import { SlackMemberChannels } from "./channels.js";
 import { cannot, type SlackCallError, SlackCredentialRefused, SlackRefused } from "./errors.js";
@@ -73,7 +73,7 @@ function tsOfId(messageId: string | undefined): string {
 }
 
 /** Whether a message said at `ts` is within a read's bounds. */
-function withinRead(ts: string, read: TalkHistoryRead): boolean {
+function withinRead(ts: string, read: HistoryRange): boolean {
   const at = Number.parseFloat(ts) * 1_000;
   if (read.since && at < read.since.getTime()) return false;
   if (read.until && at > read.until.getTime()) return false;
@@ -228,11 +228,11 @@ export class SlackChats {
   read = Effect.fn("SlackChats.read")(function* (
     this: SlackChats,
     chatId: ChatId,
-    read: TalkHistoryRead,
+    read: HistoryRange,
   ) {
     const olderThan = yield* boundOf("olderThan", read.olderThan);
     const newerThan = yield* boundOf("newerThan", read.newerThan);
-    const within: TalkHistoryRead = {
+    const within: HistoryRange = {
       ...read,
       ...(olderThan ? { olderThan } : {}),
       ...(newerThan ? { newerThan } : {}),
@@ -258,7 +258,7 @@ export class SlackChats {
     this: SlackChats,
     channelId: string,
     threadTs: string,
-    read: TalkHistoryRead,
+    read: HistoryRange,
   ) {
     const oldest = read.newerThan;
     const page = yield* this.config.gates.replies.run(

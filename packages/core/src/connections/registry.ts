@@ -11,7 +11,7 @@ import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { actOf } from "./actor/act.js";
 import { accessOf, addressOf } from "./access.js";
 import type { ServiceClient } from "./service-adapter.js";
-import { runTalker, type Settled, settled } from "./actor/talker.js";
+import { receiveOn, type Settled, settled } from "./actor/messaging-client.js";
 import { promised } from "./promised.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
 import { ConnectionStore } from "./connection-store.js";
@@ -60,19 +60,18 @@ import type {
   Credential,
   GrantName,
   GrantState,
-  LiveTalker,
+  LiveMessagingClient,
   MailboxContents,
   MailboxDelivery,
   ProfileRecord,
   RuntimeKit,
-  StreamFault,
-  Talker,
 } from "./types.js";
+import type { AnyMessagingClient, ReceiveFault } from "./messaging/adapter.js";
 
-type CapabilityKind = "talker" | "actor";
+type CapabilityKind = "messaging" | "actor";
 
 const KIND_OF: Record<Capability, CapabilityKind> = {
-  chat: "talker",
+  chat: "messaging",
   act: "actor",
 };
 
@@ -160,9 +159,9 @@ interface Epoch {
   /** Holds what follows events on the instance. It is closed before the instance is. */
   readonly scope: Scope.Closeable;
   /** The current built instance (swapped by backoff rebuild). */
-  instance: Talker | Actor | ServiceClient;
-  /** Stops the running talker; absent for an actor. */
-  stopTalker?: () => Promise<void>;
+  instance: AnyMessagingClient | Actor | ServiceClient;
+  /** Stops the client's receiving; absent for an actor. */
+  stopReceiving?: () => Promise<void>;
   /** True once the epoch has been torn down; wrapper calls then throw. */
   dead: boolean;
   /** In-flight Disconnected backoff generation; cancels superseded loops. */
@@ -184,7 +183,6 @@ interface CapabilitySlot {
   readonly cap: Capability;
   readonly kind: CapabilityKind;
   readonly needs: readonly GrantName[];
-  readonly degradation?: (instance: Talker) => import("./types.js").CapabilityDegradation | null;
   epoch: Epoch | null;
   /** Talk handler registrations for the CURRENT epoch — dropped on
    *  relock so no duplicate listeners survive across epochs. */
@@ -422,7 +420,7 @@ export class ConnectionRegistry {
    *  deleting connections or touching grant state — the graceful-shutdown
    *  counterpart to the adapter `stop()` loop. Commands are refused from the
    *  start and no capability starts again, nor is one rebuilt after a dropped
-   *  connection; events still run. Each Talker's end is AWAITED,
+   *  connection; events still run. Each messaging client's end is AWAITED,
    *  so a transport that drains asynchronously (grammy's `bot.stop()`) and a
    *  capability's last save of its own state complete before the process
    *  moves on. Then the mailboxes stop, and work running beside them is dropped: a
@@ -794,14 +792,14 @@ export class ConnectionRegistry {
    *  grant, fix after degrade).
    *
    *  Delivery guarantee: only handlers a caller registers SYNCHRONOUSLY inside
-   *  the onUnlocked callback (via `conn.hearTalker`)
+   *  the onUnlocked callback (via `conn.hearMessages`)
    *  are guaranteed to see the epoch's FIRST deliveries. For a fresh unlock epoch
    *  the registry fires onUnlocked before the capability's stream starts, so a
-   *  synchronous registration is wired before the talker runs; a handler attached
+   *  synchronous registration is wired before the client receives; a handler attached
    *  later (after an await, or on an already-unlocked connection whose stream is
    *  already running) may miss deliveries the stream emitted synchronously from
    *  start(). Send-before-start is permitted: the instance exists when the
-   *  callback runs, so a send through `conn.withTalker` inside it works. */
+   *  callback runs, so a send through `conn.withMessagingClient` inside it works. */
   onUnlocked(cap: Capability, handler: (conn: Connection) => void): void {
     this.unlockHandlers[cap].push(handler);
     for (const conn of this.connections.values()) {
@@ -842,7 +840,7 @@ export class ConnectionRegistry {
    * Hands a mailbox request to connection `connectionId`'s reader, and takes
    * what it holds (ConnectionImpl.takeFromMailbox). Null when the connection
    * reads no mailbox requests, so its ingress takes them instead. Throws
-   * {@link IngressUnavailable} while the connection has no live talker.
+   * {@link IngressUnavailable} while the connection has no live client.
    */
   async receive(
     connectionId: ConnectionId,
@@ -956,7 +954,6 @@ class ConnectionImpl implements Connection {
         cap,
         kind,
         needs: [descriptor.grant],
-        degradation: kind === "talker" ? descriptor.capabilities.talker?.degradation : undefined,
         epoch: null,
         messageHandlers: [],
       });
@@ -1359,19 +1356,19 @@ class ConnectionImpl implements Connection {
     const missing = this.grantState() === "authorized" ? [] : [...slot.needs];
     if (missing.length > 0) return { state: "needs-auth", missingGrants: missing };
     if (cap === "chat" && slot.epoch) {
-      const degradation = slot.degradation?.(slot.epoch.instance as Talker);
+      const degradation = (slot.epoch.instance as AnyMessagingClient).status?.degradation?.();
       if (degradation) return { state: "unlocked", degradation };
     }
     return { state: "unlocked" };
   }
 
-  withTalker<T>(call: (talker: LiveTalker) => T): Settled<T> | undefined {
+  withMessagingClient<T>(call: (client: LiveMessagingClient) => T): Settled<T> | undefined {
     const slot = this.slots.get("chat");
     const epoch = slot?.epoch;
     if (!slot || !epoch) return undefined;
     let answer: Settled<T>;
     try {
-      answer = settled(call(epoch.instance as Talker));
+      answer = settled(call(epoch.instance as AnyMessagingClient));
     } catch (err) {
       this.handleThrownFault(slot, err, epoch);
       throw err;
@@ -1382,7 +1379,7 @@ class ConnectionImpl implements Connection {
     return answer;
   }
 
-  hearTalker(handler: (message: Message) => Promise<void>): (() => void) | null {
+  hearMessages(handler: (message: Message) => Promise<void>): (() => void) | null {
     const slot = this.slots.get("chat");
     if (!slot || !slot.epoch) return null;
     slot.messageHandlers.push(handler);
@@ -1427,16 +1424,16 @@ class ConnectionImpl implements Connection {
   }
 
   /** Build a fresh epoch for an unlocked capability: instantiate the builder,
-   *  wire its events (Talker), fire onUnlocked (when `fire`), THEN
+   *  wire its events (messaging client), fire onUnlocked (when `fire`), THEN
    *  start it. The prior epoch (if any) must already be torn down.
    *
    *  Ordering matters: onUnlocked fires BEFORE startInstance so that handlers a
    *  caller registers SYNCHRONOUSLY inside its onUnlocked callback are wired
-   *  into the slot before the stream starts. A Talker that
+   *  into the slot before the stream starts. A client that
    *  delivers as soon as it runs (e.g. flushing buffered inbound) would otherwise send
    *  into empty handler arrays and drop its first delivery. The instance already
    *  exists when onUnlocked fires, so an onUnlocked handler may send through
-   *  `withTalker` before it runs — send-before-start is permitted. */
+   *  `withMessagingClient` before it runs — send-before-start is permitted. */
   private buildEpoch(slot: CapabilitySlot, fire: boolean): void {
     const cred = this.cred;
     const ticket = this.machine.credential;
@@ -1463,7 +1460,7 @@ class ConnectionImpl implements Connection {
     slot.messageHandlers = [];
     // Fire onUnlocked BEFORE starting the instance so handlers registered
     // synchronously in the callback are wired when the stream starts (see the
-    // method doc). A handler may also send through withTalker here — the
+    // method doc). A handler may also send through withMessagingClient here — the
     // instance exists, so send-before-start works.
     if (fire) this.registry.fireUnlock(slot.cap, this);
     this.startInstance(slot, epoch);
@@ -1474,14 +1471,16 @@ class ConnectionImpl implements Connection {
    *  through the client its adapter creates. */
   private build({ kind }: CapabilitySlot, credential: Credential, kit: RuntimeKit) {
     const { descriptor } = this;
-    return kind === "actor" && descriptor.adapter
+    if (kind === "messaging")
+      return descriptor.capabilities.messaging!.createClient(credential, kit);
+    return descriptor.adapter
       ? descriptor.adapter.createClient(addressOf(descriptor, this.profile), credential, this.id)
-      : descriptor.capabilities[kind]!.build(credential, kit);
+      : descriptor.capabilities.actor!.build(credential, kit);
   }
 
   /** Hands `msg` to every handler of the chat slot. Settles once every
    *  handler has accepted it, which ends any backoff run; rejects when one did
-   *  not (Talker.run). */
+   *  not (MessagingClient.receive). */
   private accept(slot: CapabilitySlot, epoch: Epoch, msg: Message): Promise<void> {
     return Promise.all(
       slot.messageHandlers.map((handler) =>
@@ -1508,7 +1507,7 @@ class ConnectionImpl implements Connection {
 
   /**
    * Takes what a mailbox request holds for this connection: runs its events in
-   * order, then delivers its messages through the live talker. A chat's
+   * order, then delivers its messages through the live client. A chat's
    * messages go one at a time, each once the one before is recorded, and a
    * chat stops at its first that is not, so a resend records them in order;
    * different chats go side by side. A chat's messages wait for those of an
@@ -1533,7 +1532,7 @@ class ConnectionImpl implements Connection {
       [...chats].map(([chatId, messages]) =>
         this.afterChat(chatId, async () => {
           for (const msg of messages) {
-            // A talker torn down mid-request has no handlers left to record
+            // A client torn down mid-request has no handlers left to record
             // the rest, so they wait for the resend.
             if (epoch.dead) throw new RecordingStopped();
             await this.accept(slot, epoch, msg);
@@ -1559,17 +1558,17 @@ class ConnectionImpl implements Connection {
     return run;
   }
 
-  /** Start a long-lived instance (Talker), wiring deliver into the
+  /** Start a long-lived instance (messaging client), wiring deliver into the
    *  current epoch's handler list and fault into the runtime decoration. Actor
    *  has no run(). Delivery routes through the SLOT so a backoff rebuild
    *  (new instance, same epoch/wrapper) keeps existing handlers wired. */
   private startInstance(slot: CapabilitySlot, epoch: Epoch): void {
-    if (slot.kind !== "talker") return;
-    epoch.stopTalker = runTalker(
-      epoch.instance as Talker,
+    if (slot.kind !== "messaging") return;
+    epoch.stopReceiving = receiveOn(
+      epoch.instance as AnyMessagingClient,
       (msg) => {
         epoch.disconnectStreak = 0; // a successful delivery ends any backoff run
-        // Nobody waits on it (Talker.run): the catch leaves no unhandled
+        // Nobody waits on it (MessagingClient.receive): the catch leaves no unhandled
         // rejection.
         this.accept(slot, epoch, msg).catch(() => {});
       },
@@ -1609,7 +1608,7 @@ class ConnectionImpl implements Connection {
               (epoch.instance as Actor).close ?? Effect.void,
             ),
           )
-        : epoch.stopTalker?.());
+        : epoch.stopReceiving?.());
     } catch (err) {
       this.warnStopThrew(slot, err);
     }
@@ -1683,8 +1682,8 @@ class ConnectionImpl implements Connection {
     return out;
   }
 
-  /** Faults a running talker reports or ends with. */
-  private handleFault(slot: CapabilitySlot, err: StreamFault, source: Epoch): void {
+  /** Faults a running client reports or ends with. */
+  private handleFault(slot: CapabilitySlot, err: ReceiveFault, source: Epoch): void {
     if (err instanceof Disconnected) {
       // A fault callback can outlive its epoch: transports fire terminal
       // errors from in-flight work while teardown is still draining. Only the
@@ -1702,7 +1701,7 @@ class ConnectionImpl implements Connection {
     this.reportRejected(source.token);
   }
 
-  /** Faults thrown from act.invoke or inside withTalker. The caller still gets
+  /** Faults thrown from act.invoke or inside withMessagingClient. The caller still gets
    *  the original error; the grant hears the rejection in a turn. Any other
    *  thrown error is a plain application error. */
   private handleThrownFault(_slot: CapabilitySlot, err: unknown, source: Epoch): void {

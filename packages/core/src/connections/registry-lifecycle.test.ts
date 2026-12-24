@@ -6,7 +6,7 @@
 //   Scenario 13 — a capability's own state
 //   Extra: remove(id) stops instances and cascades the connection's grants
 
-import { settled } from "./actor/talker.js";
+import { settled } from "./actor/messaging-client.js";
 import { Effect } from "effect";
 import { describe, it, expect, rs } from "@rstest/core";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
@@ -172,10 +172,12 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
 function keepingKits() {
   const kits: RuntimeKit[] = [];
   const fx = makePasteTalk();
-  const build = fx.descriptor.capabilities.talker!.build.bind(fx.descriptor.capabilities.talker!);
-  fx.descriptor.capabilities.talker = {
-    ...fx.descriptor.capabilities.talker!,
-    build(cred, kit) {
+  const build = fx.descriptor.capabilities.messaging!.createClient.bind(
+    fx.descriptor.capabilities.messaging!,
+  );
+  fx.descriptor.capabilities.messaging = {
+    ...fx.descriptor.capabilities.messaging!,
+    createClient(cred, kit) {
       kits.push(kit);
       return build(cred, kit);
     },
@@ -636,7 +638,7 @@ describe("disconnect takes back access at the platform", () => {
       });
       registryA.register({
         ...descriptor,
-        capabilities: { talker: { build: (cred) => makeFakeTalker(cred) } },
+        capabilities: { messaging: { features: [], createClient: (cred) => makeFakeTalker(cred) } },
         onDisconnect: () => Effect.never,
       });
       const conn = await registryA.connect("fake-oauth-provider");
@@ -663,8 +665,9 @@ describe("disconnect takes back access at the platform", () => {
       registryB.register({
         ...again,
         capabilities: {
-          talker: {
-            build: (cred) => {
+          messaging: {
+            features: [],
+            createClient: (cred) => {
               builds++;
               return makeFakeTalker(cred);
             },
@@ -789,8 +792,9 @@ describe("disconnect takes back access at the platform", () => {
         ),
       },
       capabilities: {
-        talker: {
-          build(cred) {
+        messaging: {
+          features: [],
+          createClient(cred) {
             talker = makeFakeTalker(cred);
             return talker;
           },
@@ -832,8 +836,10 @@ describe("disconnect takes back access at the platform", () => {
     registry.register({
       ...descriptor,
       capabilities: {
-        talker: {
-          build: (cred) => makeFakeTalker(cred, { stop: async () => void events.push("stopped") }),
+        messaging: {
+          features: [],
+          createClient: (cred) =>
+            makeFakeTalker(cred, { stop: async () => void events.push("stopped") }),
         },
       },
       onDisconnect: takesBackWith(async () => {
@@ -864,8 +870,9 @@ describe("disconnect takes back access at the platform", () => {
     registry.register({
       ...descriptor,
       capabilities: {
-        talker: {
-          build(cred) {
+        messaging: {
+          features: [],
+          createClient(cred) {
             builds++;
             return makeFakeTalker(cred);
           },
@@ -911,7 +918,7 @@ describe("disconnect takes back access at the platform", () => {
     registry.register({
       ...descriptor,
       capabilities: {
-        talker: { build: (cred) => makeFakeTalker(cred, { stop }) },
+        messaging: { features: [], createClient: (cred) => makeFakeTalker(cred, { stop }) },
         ...(actorStop
           ? {
               actor: {
@@ -1018,8 +1025,9 @@ describe("disconnect takes back access at the platform", () => {
     registry.register({
       ...descriptor,
       capabilities: {
-        talker: {
-          build: (cred) => makeFakeTalker(cred, { stop: () => new Promise(() => {}) }),
+        messaging: {
+          features: [],
+          createClient: (cred) => makeFakeTalker(cred, { stop: () => new Promise(() => {}) }),
         },
       },
       onDisconnect: () => Effect.never,

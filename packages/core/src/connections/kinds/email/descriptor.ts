@@ -1,6 +1,6 @@
 // Email connection integration. Channel contract: docs/architecture/channels.md.
 //
-// Email is a Talker with a single `inbox` grant: the Rome Cloud-provisioned
+// Email is a messaging client with a single `inbox` grant: the Rome Cloud-provisioned
 // `<slug>@romeos.cc` address, its inbound-HMAC secret, and the guardian's
 // resolved address. The transport core — outbound send, inbound HMAC verify +
 // gate + body-pull + the inbound `Message`, attachment download — is
@@ -29,7 +29,7 @@
 // make the same write without the click (`autoConnectEmail`).
 
 import { Effect } from "effect";
-import type { TalkFeatures } from "../../types.js";
+import { messagingAdapter } from "../../messaging/adapter.js";
 import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./email.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import type { MailProvider } from "./rome-cloud-mail.js";
@@ -44,7 +44,6 @@ import type {
   Credential,
   ProfileDisplay,
   ProfileRecord,
-  Talker,
 } from "../../types.js";
 import { EMAIL_CHAT_RULES } from "@rome/api-types/chat-rules";
 
@@ -285,8 +284,9 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
     chatRules: EMAIL_CHAT_RULES,
     auth: inboxScheme,
     capabilities: {
-      talker: {
-        build(cred, kit): Talker {
+      messaging: messagingAdapter({
+        features: ["attachments"],
+        createClient(cred, kit) {
           const material = cred.material as unknown as EmailInboxMaterial;
           const config: EmailInboxCoordinates = {
             address: material.address,
@@ -300,13 +300,11 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
           });
           deps.onAdapterBuilt?.(adapter);
 
-          const features: TalkFeatures = {
-            inboundMedia: {
-              materialize: (message) => promised(() => adapter.saveIncomingAttachments(message)),
-            },
-          };
           return {
-            run: ({ deliver }) =>
+            attachments: {
+              save: (message) => promised(() => adapter.saveIncomingAttachments(message)),
+            },
+            receive: (deliver) =>
               Effect.gen(function* () {
                 yield* kit.registerIngress((input) => {
                   const deposit = input as { rawBody?: unknown; signature?: unknown };
@@ -324,10 +322,9 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
                 return yield* Effect.never;
               }),
             send: (chatId, msg) => adapter.send(chatId, msg),
-            ...features,
           };
         },
-      },
+      }),
     },
   };
 }

@@ -81,9 +81,9 @@ import type {
   MessageReceipt,
 } from "@rome-os/app-runtime";
 import { Effect } from "effect";
-import { settled } from "../connections/actor/talker.js";
+import { settled } from "../connections/actor/messaging-client.js";
 import { promised } from "../connections/promised.js";
-import type { LiveTalker } from "../connections/types.js";
+import type { LiveMessagingClient } from "../connections/types.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import { LinkedInStoreRepository } from "../db/repositories/linkedin-store.js";
@@ -281,8 +281,10 @@ export type TestConnections = ConnectionPortsDeps["registry"] &
  */
 export function createTestConnections(
   transports: ReadonlyMap<string, FakeTransport>,
-  talker: (connectionKind: string, talker: LiveTalker) => LiveTalker = (_connectionKind, talker) =>
+  talker: (connectionKind: string, talker: LiveMessagingClient) => LiveMessagingClient = (
+    _connectionKind,
     talker,
+  ) => talker,
 ): TestConnections {
   const connections = new Map<string, Connection>();
   for (const [connectionKind, transport] of transports) {
@@ -291,8 +293,8 @@ export function createTestConnections(
     connections.set(id, {
       id,
       connectionKind,
-      withTalker: (call: (talker: LiveTalker) => unknown) => settled(call(live)),
-      hearTalker: (handler: (message: connections.Message) => Promise<void>) =>
+      withMessagingClient: (call: (talker: LiveMessagingClient) => unknown) => settled(call(live)),
+      hearMessages: (handler: (message: connections.Message) => Promise<void>) =>
         transport.listen(handler),
       isUnlocked: (capability: string) => capability === "chat",
       status: () => ({ chat: { state: "unlocked" } }),
@@ -315,7 +317,7 @@ export function createTestConnections(
         ? ({
             connectionKind,
             auth: {},
-            capabilities: { talker: {} },
+            capabilities: { messaging: { features: ["directChats"] } },
           } as unknown as ConnectionDescriptor)
         : null,
     // Every test Connection is unlocked from the start, so a handler hears
@@ -328,11 +330,11 @@ export function createTestConnections(
 }
 
 /** A talker over a fake transport. */
-function talkerOver(transport: FakeTransport): LiveTalker {
+function talkerOver(transport: FakeTransport): LiveMessagingClient {
   return {
     send: (chatId, message) => promised(() => transport.send(chatId, message)),
-    directMessaging: {
-      chatFor: (channelUserId) => Effect.succeed(channelUserId as ChatId),
+    directChats: {
+      find: (channelUserId) => Effect.succeed(channelUserId as ChatId),
     },
   };
 }

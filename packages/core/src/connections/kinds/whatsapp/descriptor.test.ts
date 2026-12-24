@@ -15,12 +15,13 @@ import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import type { Message } from "../../message.js";
-import type { Credential, RuntimeKit, SecretRecord, StreamFault } from "../../types.js";
+import type { Credential, RuntimeKit, SecretRecord } from "../../types.js";
 import { createWhatsAppDescriptor } from "./descriptor.js";
 import { createWhatsAppAuthState } from "./auth-state.js";
 import { WhatsAppUnavailable } from "./errors.js";
 import type { OpenWhatsAppSocket } from "./socket.js";
 import { fakeWhatsApp, noSync } from "./test-fakes.js";
+import { type ReceiveFault } from "../../messaging/adapter.js";
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -67,10 +68,10 @@ function startTalker(kit = runtimeKit(), openSocket?: OpenWhatsAppSocket) {
         auths.push(auth);
         return (openSocket ?? open)(auth);
       },
-    }).capabilities.talker!.build(sessionCred(), kit),
+    }).capabilities.messaging!.createClient(sessionCred(), kit),
   );
   const delivered: Message[] = [];
-  const faults: StreamFault[] = [];
+  const faults: ReceiveFault[] = [];
   talker.start(
     (msg) => void delivered.push(msg),
     (err) => faults.push(err),
@@ -102,7 +103,7 @@ describe("whatsapp descriptor shape", () => {
       createWhatsAppDescriptor({
         syncSink: { ...noSync, upsertContacts },
         openSocket: whatsapp.openSocket,
-      }).capabilities.talker!.build(sessionCred(), runtimeKit()),
+      }).capabilities.messaging!.createClient(sessionCred(), runtimeKit()),
     );
     talker.start(
       () => {},
@@ -239,7 +240,7 @@ describe("whatsapp Talker fault mapping", () => {
       createWhatsAppDescriptor({
         syncSink: noSync,
         openSocket: whatsapp.openSocket,
-      }).capabilities.talker!.build(sessionCred(), runtimeKit()),
+      }).capabilities.messaging!.createClient(sessionCred(), runtimeKit()),
     );
     const stopped = new Promise<void>((resolve) => {
       talker.start(
@@ -386,7 +387,7 @@ describe("whatsapp inbound delivery", () => {
       timestamp: new Date(),
     } satisfies ChannelMessage;
 
-    await expect(talker.inboundMedia?.materialize(message)).resolves.toBe(message.attachments);
+    await expect(talker.attachments?.save(message)).resolves.toBe(message.attachments);
     await talker.stop();
   });
 });

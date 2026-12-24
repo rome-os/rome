@@ -62,6 +62,9 @@ class FakeSink implements LinkedInSyncSink {
   syncedMeta = new Map<string, { isGroup?: boolean | null; conversationTitle?: string | null }>();
   cursors = new Map<string, LinkedInThreadCursor>();
 
+  async findReplyTarget(): Promise<null> {
+    return null;
+  }
   async upsertThreads(threads: LinkedInThreadInput[]): Promise<void> {
     this.threads.push(...threads);
   }

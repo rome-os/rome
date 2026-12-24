@@ -2,7 +2,7 @@
 // account. Vocabulary: docs/domains/participation.md#entry.
 
 import type { ConnectionRegistry } from "../../connections/index.js";
-import { PrivateMessageRefused } from "../../connections/types.js";
+import { PrivateMessageRefused } from "../../connections/messaging/adapter.js";
 import { createLogger } from "../../logger.js";
 import type { UnknownSenderMessage } from "../../participation/unknown-senders.js";
 import { sendThrough } from "./connection-ports.js";
@@ -127,8 +127,8 @@ export function answerUnknownSenders(
       const privately =
         message.addressing === "direct"
           ? undefined
-          : connection.withTalker((talker) =>
-              talker.privateMessaging?.sendOnlyTo(message.chatId, message.sender.id, text, reply),
+          : connection.withMessagingClient((client) =>
+              client.privateReplies?.send(message.chatId, message.sender.id, { text, ...reply }),
             );
       if (!privately) {
         await visibly();

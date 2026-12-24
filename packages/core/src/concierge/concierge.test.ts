@@ -1326,7 +1326,7 @@ describe("Concierge tools", () => {
         (await buildConciergeTools(s.service, there(s, chatId))).map((tool) => tool.name);
       expect(await names()).toContain("react");
       expect(await names()).toContain("say");
-      // An account that takes none, such as a Slack workspace that refused the app's reactions, gets no react:
+      // An account that takes none gets no react:
       // the Concierge answers in one short line instead.
       takes.set("discord_app", false);
       expect(await names()).not.toContain("react");

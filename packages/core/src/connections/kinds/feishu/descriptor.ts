@@ -16,7 +16,7 @@
 // Fault mapping: the running connection is one Effect, which ends by failing:
 // when it cannot open, or once Feishu reports an error. A tenant-access-token
 // auth failure (`isFeishuAuthError`) is a CredentialRejected{ grant: "app" };
-// every other failure is a Disconnected. Stopping the Talker interrupts it.
+// every other failure is a Disconnected. Stopping the client interrupts it.
 
 import { Data, Effect } from "effect";
 import type {
@@ -40,13 +40,13 @@ import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn, SetupForm, SetupFormFieldOption, SetupView } from "../../setup/types.js";
-import type { ChatId, TalkActivity, TalkDirectory, TalkFeatures } from "../../types.js";
+import { messagingAdapter } from "../../messaging/adapter.js";
+import type { ChatId } from "../../types.js";
 import type {
   ConnectionDescriptor,
   ProfileDisplay,
   ProfileRecord,
   SecretRecord,
-  Talker,
 } from "../../types.js";
 import { directoryPage } from "../../directory-page.js";
 import { createLogger } from "../../../logger.js";
@@ -544,8 +544,9 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
     ),
     address: ({ domain }) => addressOf(domain),
     capabilities: {
-      talker: {
-        build(cred, kit): Talker {
+      messaging: messagingAdapter({
+        features: ["working", "chats", "directChats"],
+        createClient(cred, kit) {
           // Inline material for the `app` grant (never an external resolver for
           // a Talk grant); the setup packs these fields.
           const app = cred.material as unknown as FeishuAppMaterial;
@@ -562,62 +563,57 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
           };
           const adapter = new FeishuAdapter(config, createChannel);
 
-          const activity: TalkActivity = {
-            begin: ({ messageId }) =>
-              Effect.gen(function* () {
-                if (!messageId) return null;
-                const reactionId = yield* promised(() => adapter.addProcessingReaction(messageId));
-                if (!reactionId) return null;
-                return {
-                  update: () => Effect.void,
-                  finish: () =>
-                    promised(async () => adapter.removeProcessingReaction(messageId, reactionId)),
-                };
-              }),
-          };
-          const directory: TalkDirectory = {
-            listConversations: (input) =>
-              Effect.sync(() => {
-                const query = input.query?.toLocaleLowerCase();
-                const page = directoryPage(
-                  adapter
-                    .listObservedConversations()
-                    .filter(
-                      (conversation) =>
-                        !query || conversation.displayName.toLocaleLowerCase().includes(query),
-                    )
-                    .sort((left, right) =>
-                      `${left.displayName}\0${left.id}`.localeCompare(
-                        `${right.displayName}\0${right.id}`,
-                      ),
-                    ),
-                  input,
-                );
-                return {
-                  conversations: page.items.map((conversation) => ({
-                    ref: {
-                      connectionId: kit.connectionId,
-                      chatId: conversation.id as import("@rome-os/app-runtime").ChatId,
-                    },
-                    connectionKind: "feishu",
-                    service: "feishu",
-                    kind: conversation.kind,
-                    displayName: conversation.displayName,
-                  })),
-                  ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
-                };
-              }),
-          };
-          const features: TalkFeatures = {
-            directMessaging: {
-              // The account's own address names its direct chat.
-              chatFor: (address) => Effect.succeed((address.trim() as ChatId) || null),
-            },
-            activity,
-            directory,
-          };
           return {
-            run: ({ deliver }) =>
+            working: {
+              show: (_chatId, messageId) =>
+                promised(() => adapter.addProcessingReaction(messageId)).pipe(
+                  Effect.map((reactionId) =>
+                    reactionId
+                      ? promised(async () =>
+                          adapter.removeProcessingReaction(messageId, reactionId),
+                        )
+                      : Effect.void,
+                  ),
+                ),
+            },
+            chats: {
+              list: (input) =>
+                Effect.sync(() => {
+                  const query = input.query?.toLocaleLowerCase();
+                  const page = directoryPage(
+                    adapter
+                      .listObservedConversations()
+                      .filter(
+                        (conversation) =>
+                          !query || conversation.displayName.toLocaleLowerCase().includes(query),
+                      )
+                      .sort((left, right) =>
+                        `${left.displayName}\0${left.id}`.localeCompare(
+                          `${right.displayName}\0${right.id}`,
+                        ),
+                      ),
+                    input,
+                  );
+                  return {
+                    conversations: page.items.map((conversation) => ({
+                      ref: {
+                        connectionId: kit.connectionId,
+                        chatId: conversation.id as import("@rome-os/app-runtime").ChatId,
+                      },
+                      connectionKind: "feishu",
+                      service: "feishu",
+                      kind: conversation.kind,
+                      displayName: conversation.displayName,
+                    })),
+                    ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+                  };
+                }),
+            },
+            directChats: {
+              // The account's own address names its direct chat.
+              find: (address) => Effect.succeed((address.trim() as ChatId) || null),
+            },
+            receive: (deliver) =>
               Effect.suspend(() => {
                 adapter.onInbound(async (msg) => deliver(msg));
                 return Effect.flatten(adapter.open);
@@ -631,10 +627,9 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
                     : error,
                 ),
               ),
-            ...features,
           };
         },
-      },
+      }),
     },
   };
 }

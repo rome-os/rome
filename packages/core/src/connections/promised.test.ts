@@ -1,8 +1,8 @@
 import { expect, it } from "@rstest/core";
 import { Effect, Fiber } from "effect";
 import { CredentialRejected, Disconnected } from "./errors.js";
-import type { StreamFault } from "./types.js";
 import { promised, promisedTransport } from "./promised.js";
+import { type ReceiveFault } from "./messaging/adapter.js";
 
 it("stops a transport whose start throws halfway", async () => {
   let listening = false;
@@ -28,7 +28,7 @@ it("goes on after a refused credential, and ends with a lost connection", async 
   const refused = new CredentialRejected({ grant: "bot" });
   const lost = new Disconnected();
   const heard: CredentialRejected[] = [];
-  let tell: (fault: StreamFault) => void = () => {};
+  let tell: (fault: ReceiveFault) => void = () => {};
   let stopped = false;
   const running = Effect.runPromise(
     Effect.scoped(

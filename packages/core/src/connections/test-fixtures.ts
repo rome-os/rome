@@ -14,7 +14,8 @@ import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } fr
 import { Deferred, Effect, type Scope } from "effect";
 import type { ServiceClient } from "./service-adapter.js";
 import { actOf } from "./actor/act.js";
-import { runTalker, settled } from "./actor/talker.js";
+import type { AnyMessagingClient, ReceiveFault } from "./messaging/adapter.js";
+import { receiveOn, settled } from "./actor/messaging-client.js";
 import type {
   Act,
   Actor,
@@ -23,7 +24,7 @@ import type {
   Credential,
   GrantCustody,
   GrantName,
-  LiveTalker,
+  LiveMessagingClient,
   MailboxDelivery,
   MailboxRead,
   OperationCall,
@@ -32,8 +33,6 @@ import type {
   ProfileRecord,
   RuntimeKit,
   SecretRecord,
-  StreamFault,
-  Talker,
 } from "./types.js";
 import { DeliveryRefused } from "./types.js";
 import type { SetupContext, SetupFn, SetupGrant, SetupInteraction } from "./setup/types.js";
@@ -88,7 +87,7 @@ export interface FakeTalkerState {
 
 /** A fake Talker that records all interactions and exposes the captured
  *  deliver/fault callbacks so tests can push messages and faults in. */
-export interface FakeTalker extends Talker {
+export interface FakeTalker extends AnyMessagingClient {
   readonly state: FakeTalkerState;
 }
 
@@ -116,7 +115,7 @@ export function makeFakeTalker(cred: Credential, opts?: FakeTalkerOptions): Fake
 
   const talker: FakeTalker = {
     state,
-    run: ({ deliver, rejected }) =>
+    receive: (deliver, rejected) =>
       Effect.gen(function* () {
         const lost = yield* Deferred.make<never, Disconnected>();
         yield* Effect.acquireRelease(
@@ -168,21 +167,21 @@ type Answering<T> = T extends (...args: infer A) => Effect.Effect<infer R, infer
       ? { [K in keyof T]: Answering<T[K]> }
       : T;
 
-/** A talker whose calls answer promises, as `Connection.withTalker` gives them. */
-export type AnsweringTalker = Answering<LiveTalker>;
+/** A talker whose calls answer promises, as `Connection.withMessagingClient` gives them. */
+export type AnsweringTalker = Answering<LiveMessagingClient>;
 
 /** A talker a test starts and stops, whose calls answer promises. */
 export type DrivenTalker = AnsweringTalker & {
-  start(deliver: (msg: connections.Message) => void, fault: (fault: StreamFault) => void): void;
+  start(deliver: (msg: connections.Message) => void, fault: (fault: ReceiveFault) => void): void;
   stop(): Promise<void>;
 };
 
 /** `talker` as the registry drives it. */
-export function driven(talker: Talker): DrivenTalker {
+export function driven(talker: AnyMessagingClient): DrivenTalker {
   let stop: (() => Promise<void>) | undefined;
   const lifecycle: Pick<DrivenTalker, "start" | "stop"> = {
     start(deliver, fault) {
-      stop = runTalker(talker, deliver, fault);
+      stop = receiveOn(talker, deliver, fault);
     },
     stop: async () => stop?.(),
   };
@@ -201,14 +200,14 @@ export function ran(
   adapter: RunningAdapter,
   deliver: (message: connections.Message) => void,
 ): () => Promise<void> {
-  const run: Talker["run"] = (events) =>
-    Effect.mapError(adapter.run(events.deliver), (error) => new Disconnected(error));
-  return runTalker({ run }, deliver, () => {});
+  const receive: AnyMessagingClient["receive"] = (deliver) =>
+    Effect.mapError(adapter.run(deliver), (error) => new Disconnected(error));
+  return receiveOn({ receive }, deliver, () => {});
 }
 
 /** `adapter` with the start, stop and promises that the kinds not yet on Effect
  *  have, for the tests that drive every kind's adapter alike. */
-export function startable(adapter: RunningAdapter & Pick<Talker, "send">) {
+export function startable(adapter: RunningAdapter & Pick<AnyMessagingClient, "send">) {
   let deliver: (message: connections.Message) => void = () => {};
   let stop: (() => Promise<void>) | undefined;
   return {
@@ -502,10 +501,9 @@ export function makePasteTalk(opts?: FakeTalkerOptions): PasteTalkFixture {
     grant: "bot",
     auth: pasted(),
     capabilities: {
-      talker: {
-        build(cred) {
-          return talkerFactory.build(cred);
-        },
+      messaging: {
+        features: [],
+        createClient: (cred) => talkerFactory.build(cred),
       },
     },
   };
@@ -542,10 +540,9 @@ export function makeBotAll(): BotAllFixture {
     grant: "bot",
     auth: botScheme,
     capabilities: {
-      talker: {
-        build(cred) {
-          return talkerFactory.build(cred);
-        },
+      messaging: {
+        features: [],
+        createClient: (cred) => talkerFactory.build(cred),
       },
       actor: {
         build(cred) {

@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
-import { runSetup, driven } from "../../test-fixtures.js";
+import { driven, fakeKit, runSetup } from "../../test-fixtures.js";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import {
   type AgentMessageEnvelope,
@@ -14,15 +14,15 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { StreamFault } from "../../types.js";
 import {
-  createAgentsTalker,
+  agentsMessagingAdapter,
   makeAgentsDescriptor,
   makeAgentsSetup,
   ownAccountAgentOf,
   reviveAgentsProfile,
   toAgentInboundMessage,
 } from "./descriptor.js";
+import { type ReceiveFault } from "../../messaging/adapter.js";
 
 const ATLAS = "6f1c2d9e-0a4b-4c1d-9e2f-3a4b5c6d7e8f";
 const HOME = { agentId: "0d9e8f7a-6b5c-4d3e-8f1a-2b3c4d5e6f70", name: "home-rome" };
@@ -39,6 +39,12 @@ function envelope(overrides: Partial<AgentMessageEnvelope> = {}): AgentMessageEn
     hop: 0,
     ...overrides,
   };
+}
+
+/** The kind's messaging client over `client`, as Connections runs it. */
+function drivenOver(client: AgentMessagingClient) {
+  const credential = { material: {}, expiresAt: "never" as const };
+  return driven(agentsMessagingAdapter(client).createClient(credential, fakeKit().kit));
 }
 
 function fakeClient(pages: AgentMessageEnvelope[][]): AgentMessagingClient & {
@@ -124,9 +130,9 @@ describe("agents channel", () => {
     rs.stubEnv("HOME", home);
     rs.stubEnv("ROME_PROFILE", "agents-test");
     try {
-      const talker = driven(createAgentsTalker(fakeClient([])));
+      const talker = drivenOver(fakeClient([]));
       const message = asApp(envelope({ data: { order: 41 } }))!;
-      const [saved] = await talker.inboundMedia!.materialize(message);
+      const [saved] = await talker.attachments!.save(message);
       expect(saved?.localPath).toMatch(/\.json$/);
       expect(JSON.parse(await readFile(saved!.localPath!, "utf8"))).toEqual({ order: 41 });
     } finally {
@@ -161,7 +167,7 @@ describe("agents channel", () => {
     });
     expect(toAgentInboundMessage(removed)).toBeNull();
     const client = fakeClient([[removed, envelope({ messageId: "msg_2" })]]);
-    const talker = driven(createAgentsTalker(client));
+    const talker = drivenOver(client);
     const delivered: ChannelMessage[] = [];
     talker.start(
       (message) => void delivered.push(channelMessageOf(message, "agents")),
@@ -178,7 +184,7 @@ describe("agents channel", () => {
     const client = fakeClient([
       [envelope({ from: from as never }), envelope({ messageId: "msg_2" })],
     ]);
-    const talker = driven(createAgentsTalker(client));
+    const talker = drivenOver(client);
     const delivered: ChannelMessage[] = [];
     const faults: unknown[] = [];
     talker.start(
@@ -195,7 +201,7 @@ describe("agents channel", () => {
   it("keeps a message whose sender id is not in Cloud's spelling, and reports the connection broken", async () => {
     const odd = envelope({ from: { ...envelope().from, agentId: ATLAS.toUpperCase() } });
     const client = fakeClient([[odd]]);
-    const talker = driven(createAgentsTalker(client));
+    const talker = drivenOver(client);
     const faults: unknown[] = [];
     talker.start(
       () => {},
@@ -209,7 +215,7 @@ describe("agents channel", () => {
 
   it("delivers polled messages, then acknowledges them", async () => {
     const client = fakeClient([[envelope(), envelope({ messageId: "msg_2" })]]);
-    const talker = driven(createAgentsTalker(client));
+    const talker = drivenOver(client);
     const delivered: ChannelMessage[] = [];
     talker.start(
       (message) => void delivered.push(channelMessageOf(message, "agents")),
@@ -230,7 +236,7 @@ describe("agents channel", () => {
       if (calls === 1) throw new Error("Rome Cloud unavailable");
       return { self: HOME, messages: [envelope()] };
     };
-    const talker = driven(createAgentsTalker(client));
+    const talker = drivenOver(client);
     const delivered: ChannelMessage[] = [];
     talker.start(
       (message) => void delivered.push(channelMessageOf(message, "agents")),
@@ -251,8 +257,8 @@ describe("agents channel", () => {
       calls++;
       return { self: HOME, messages: [{ ...envelope(), data: undefined as never }] };
     };
-    const talker = driven(createAgentsTalker(client));
-    const faults: StreamFault[] = [];
+    const talker = drivenOver(client);
+    const faults: ReceiveFault[] = [];
     talker.start(
       () => {},
       (fault) => faults.push(fault),
@@ -278,8 +284,8 @@ describe("agents channel", () => {
     client.agents = async () => {
       throw error;
     };
-    const talker = driven(createAgentsTalker(client));
-    const faults: StreamFault[] = [];
+    const talker = drivenOver(client);
+    const faults: ReceiveFault[] = [];
     talker.start(
       () => {},
       (fault) => faults.push(fault),
@@ -299,8 +305,8 @@ describe("agents channel", () => {
       calls++;
       throw new AgentMessagingError("forbidden", 403);
     };
-    const talker = driven(createAgentsTalker(client));
-    const faults: StreamFault[] = [];
+    const talker = drivenOver(client);
+    const faults: ReceiveFault[] = [];
     talker.start(
       () => {},
       (fault) => faults.push(fault),
@@ -339,7 +345,7 @@ describe("agents channel", () => {
 
   it("refuses attachments rather than sending only the text", async () => {
     const client = fakeClient([]);
-    const talker = driven(createAgentsTalker(client));
+    const talker = drivenOver(client);
     await expect(
       talker.send(ATLAS as ChatId, {
         text: "Here is the invoice",
@@ -351,7 +357,7 @@ describe("agents channel", () => {
 
   it("sends to the agent id named by the conversation and threads replies", async () => {
     const client = fakeClient([]);
-    const talker = driven(createAgentsTalker(client));
+    const talker = drivenOver(client);
     const receipt = await talker.send(ATLAS as ChatId, {
       text: "On it",
       replyToMessageId: "msg_1",
@@ -366,27 +372,25 @@ describe("agents channel", () => {
     client.send = async () => {
       throw new AgentMessagingError("Not reachable", 404, "not_reachable");
     };
-    await expect(
-      driven(createAgentsTalker(client)).send(ATLAS as ChatId, { text: "Hi" }),
-    ).rejects.toThrow(
+    await expect(drivenOver(client).send(ATLAS as ChatId, { text: "Hi" })).rejects.toThrow(
       "Rome Cloud can't deliver to this agent. It may no longer exist, or no link between your accounts lets this Rome reach it.",
     );
   });
 
   it("refuses a name in place of an agent id without asking Cloud", async () => {
     const client = fakeClient([]);
-    await expect(
-      driven(createAgentsTalker(client)).send("atlas" as ChatId, { text: "Hi" }),
-    ).rejects.toThrow("Address an agent by its agent id (a UUID), not its name.");
+    await expect(drivenOver(client).send("atlas" as ChatId, { text: "Hi" })).rejects.toThrow(
+      "Address an agent by its agent id (a UUID), not its name.",
+    );
     expect(client.sent).toEqual([]);
   });
 
   it("reaches a dot directly at its agent id, so Rome can write to it first", async () => {
-    const direct = driven(createAgentsTalker(fakeClient([]))).directMessaging;
-    expect(await direct?.chatFor(ATLAS)).toBe(ATLAS);
-    expect(await direct?.chatFor(" ")).toBeNull();
+    const direct = drivenOver(fakeClient([])).directChats;
+    expect(await direct?.find(ATLAS)).toBe(ATLAS);
+    expect(await direct?.find(" ")).toBeNull();
     // A link left from before agent ids offers nothing to write to.
-    expect(await direct?.chatFor("atlas")).toBeNull();
+    expect(await direct?.find("atlas")).toBeNull();
   });
 
   it("records the agent Cloud assigned when the guardian connects", async () => {

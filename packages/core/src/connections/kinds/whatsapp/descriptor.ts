@@ -1,6 +1,6 @@
 // WhatsApp connection integration. Channel contract: docs/architecture/channels.md.
 //
-// WhatsApp is a Talker with a single `session` grant: a linked-device session
+// WhatsApp is a messaging client with a single `session` grant: a linked-device session
 // (Baileys auth state) that comes from scanning a linking QR on the phone. The
 // transport core — the inbound `Message`, address-book sync, media
 // download, the reconnect loop — is `WhatsAppAdapter`
@@ -22,7 +22,7 @@
 //      an abandoned or cancelled pairing leaves zero durable state. renew() is
 //      refused: a dead session can only be re-linked.
 //
-// The Talker and the setup each run the link as one fiber, whose scope holds
+// The client and the setup each run the link as one fiber, whose scope holds
 // the socket, the reconnect wait and the last save: stopping interrupts it.
 //
 // Fault mapping: the link reopens a dropped socket itself; only its failure
@@ -31,7 +31,8 @@
 
 import { Deferred, Effect, FiberHandle } from "effect";
 import { z } from "zod";
-import type { ChatId, TalkFeatures } from "../../types.js";
+import { messagingAdapter } from "../../messaging/adapter.js";
+import type { ChatId } from "../../types.js";
 import { createLogger } from "../../../logger.js";
 import {
   describeCause,
@@ -54,7 +55,6 @@ import type {
   ProfileRecord,
   RuntimeKit,
   SecretRecord,
-  Talker,
 } from "../../types.js";
 import { createWhatsAppAuthState, type WhatsAppAuthMaterial } from "./auth-state.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
@@ -165,7 +165,7 @@ async function defaultQrDataUrl(content: string): Promise<string> {
  * mirrors contacts and history, so the address book fills during pairing.
  *
  * It answers once the socket has ended: WhatsApp rejects a second concurrent
- * socket on the same session, and the registry builds the real Talker the
+ * socket on the same session, and the registry builds the real client the
  * moment the grant lands.
  */
 const pairDevice = Effect.fn("WhatsApp.pair")(function* (
@@ -274,8 +274,9 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
     chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: sessionScheme,
     capabilities: {
-      talker: {
-        build(cred, kit: RuntimeKit): Talker {
+      messaging: messagingAdapter({
+        features: ["attachments", "directChats"],
+        createClient(cred, kit: RuntimeKit) {
           const material = asSessionMaterial(cred.material as SecretRecord);
           const adapter = new WhatsAppAdapter(deps);
           // One auth state for the whole link: every socket (initial + each
@@ -307,27 +308,24 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
             );
           });
 
-          const features: TalkFeatures = {
-            inboundMedia: {
-              materialize: (message) => adapter.saveIncomingAttachments(message),
+          return {
+            attachments: {
+              save: (message) => adapter.saveIncomingAttachments(message),
             },
             // A WhatsApp direct chat is addressed by the contact's own JID,
             // so the address is already the conversation.
-            directMessaging: {
-              chatFor: (address) => Effect.succeed((address.trim() as ChatId) || null),
+            directChats: {
+              find: (address) => Effect.succeed((address.trim() as ChatId) || null),
             },
-          };
-          return {
-            run: ({ deliver }) =>
+            receive: (deliver) =>
               Effect.suspend(() => {
                 adapter.onInbound(deliver);
                 return Effect.mapError(link, faultOf);
               }),
             send: (chatId, message) => adapter.send(chatId, message),
-            ...features,
           };
         },
-      },
+      }),
     },
   };
 }

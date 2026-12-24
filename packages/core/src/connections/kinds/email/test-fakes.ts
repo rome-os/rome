@@ -1,5 +1,5 @@
 import type { ChannelMessage, ChatId, OutgoingMessage } from "@rome-os/app-runtime";
-import { settled } from "../../actor/talker.js";
+import { settled } from "../../actor/messaging-client.js";
 import type { Message } from "../../message.js";
 import { EmailAdapter, type EmailAdapterDeps } from "./email.js";
 
