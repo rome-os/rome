@@ -1,10 +1,9 @@
 import type { Account, ChatId } from "@rome-os/app-runtime";
 import { describe, expect, it } from "@rstest/core";
 import { Effect } from "effect";
-import { fakeRegistry } from "../../test/fake-connections.js";
+import { fakeRegistry, messagingOver } from "../../test/fake-connections.js";
 import { settled } from "../actor/messaging-client.js";
 import { AccountNotConnected, CredentialRejected } from "../errors.js";
-import { connectionMessaging } from "../held-messaging.js";
 import { ConnectionRegistry } from "../registry.js";
 import { createTestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
@@ -39,7 +38,7 @@ function twoAccounts() {
       works: () => !down.has(id),
     })),
   );
-  const messaging = connectionMessaging(registry, (id) => accounts[id] ?? null);
+  const messaging = messagingOver(registry, (id) => accounts[id] ?? null);
   return { messaging, registry, asked, down, a: accounts.c1!, b: accounts.c2! };
 }
 
@@ -94,7 +93,7 @@ describe("Messaging", () => {
     const fx = makePasteTalk({ features: ["chats"] });
     registry.register(fx.descriptor);
     const connection = await registry.connect("fake-telegram");
-    const messaging = connectionMessaging(registry, () => null);
+    const messaging = messagingOver(registry);
     const chats = messaging.feature(messaging.accountOf(connection), "chats")!;
     await registry.giveGrant("fake-telegram", connection.id, "bot", fx.validCredential());
     fx.talkerFactory.instances.at(-1)!.chats = {

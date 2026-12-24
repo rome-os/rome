@@ -44,6 +44,7 @@ function routesDeps(over: Partial<DiscordAppCloud> = {}): Deps {
     requester: async () => "acct-member",
     isOn: () => true,
     isTrusted: async (installationId) => installationId === "inst-5",
+    serverRemoved: async () => {},
     person: async () => "person-1",
     accounts: {
       of: async (personId) =>
@@ -121,6 +122,20 @@ describe("the dashboard's routes for Rome's Discord bot", () => {
       headers: SAME_ORIGIN,
     });
     expect(bad.status).toBe(400);
+  });
+
+  it("tells of a server Rome was removed from, and of none that the Worker kept", async () => {
+    const gone: string[] = [];
+    const remove = (over: Partial<DiscordAppCloud> = {}) =>
+      app(over, { serverRemoved: async (id) => void gone.push(id) }).request(
+        "/connections/discord-app/servers/5",
+        { method: "DELETE", headers: SAME_ORIGIN },
+      );
+    const refused = await remove({ removeServer: () => Effect.fail(refusal("http_503", 503)) });
+    expect(refused.status).toBe(502);
+    expect(gone).toEqual([]);
+    expect((await remove()).status).toBe(200);
+    expect(gone).toEqual(["5"]);
   });
 
   it("refuses a cross-site change, and passes a refusal on in the guardian's words", async () => {

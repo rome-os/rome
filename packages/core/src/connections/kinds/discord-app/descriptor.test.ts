@@ -188,7 +188,12 @@ describe("Rome's Discord bot connection", () => {
     expect(talker.reactions).toBeDefined();
     // A chat's history, read from Discord.
     expect(talker.history).toBeDefined();
-    expect(descriptor.capabilities.messaging?.features).toEqual(["typing", "reactions", "history"]);
+    expect(descriptor.capabilities.messaging?.features).toEqual([
+      "spaces",
+      "typing",
+      "reactions",
+      "history",
+    ]);
     expect(reader()).toBeDefined();
     await settled();
     expect(saved).toEqual([{ depositKey: "key-2", botId: "1", botUsername: "Rome" }]);
@@ -360,6 +365,41 @@ describe("Rome's Discord bot connection", () => {
     expect(unnamed.talker.status?.communities?.()[0]).toEqual({ id: "5", name: "Old name" });
     expect(unnamed.talker.status?.neededSettings?.()).toEqual([]);
     await unnamed.talker.stop();
+  });
+
+  it("says its spaces are each server, by the name Discord shows, and the direct messages", async () => {
+    const { talker } = running({
+      cloud: {
+        bindings: () =>
+          Effect.succeed({
+            servers: [
+              { serverId: "5", serverName: "Old name", createdAt: 1 },
+              { serverId: "6", serverName: "Rome Lab", createdAt: 2 },
+            ],
+            users: [],
+          }),
+        servers: () => Effect.succeed([{ id: "5", name: "Wall Street", icon: null }]),
+      },
+    });
+    expect(await talker.spaces!.list()).toEqual([
+      { id: "5", name: "Wall Street" },
+      { id: "6", name: "Rome Lab" },
+      { id: "direct", name: "Direct messages" },
+    ]);
+    await talker.stop();
+  });
+
+  it("cannot say its spaces while the Worker does not answer, and says a refused token is refused", async () => {
+    const failing = async (error: ReturnType<typeof refusal>) => {
+      const { talker } = running({ cloud: { bindings: () => Effect.fail(error) } });
+      const failure = await talker.spaces!.list().catch((error: unknown) => error);
+      await talker.stop();
+      return failure;
+    };
+    expect(await failing(refusal("discord_unavailable", 503))).toMatchObject({
+      message: expect.stringContaining("unavailable"),
+    });
+    expect(await failing(refusal("invalid_token", 401))).toBeInstanceOf(CredentialRejected);
   });
 
   it("settles its status without waiting for Discord to name the servers", async () => {

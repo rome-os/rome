@@ -31,7 +31,7 @@ import { OrderedAdmission } from "./admission.js";
 import type { Channel } from "./connected-account.js";
 import { channelList, joinLaterChannel } from "./connected-account-list.js";
 import type { ConnectionPortsDeps } from "./connection-ports.js";
-import { portsOver, fakeRegistry } from "../../test/fake-connections.js";
+import { portsOver, fakeRegistry, messagingOver } from "../../test/fake-connections.js";
 import { connectionMessaging } from "../../connections/index.js";
 
 const ANN_SLACK = { platform: "slack", accountId: "T1:U7" };
@@ -97,7 +97,7 @@ describe("account code admission", () => {
       codes: ctx,
       linkOf: () => link,
       registry,
-      messaging: connectionMessaging(registry, () => null),
+      messaging: messagingOver(registry),
       platformOf: () => ANN_SLACK.platform,
     });
     // What a channel's subscribers hear, and so what Chats records.
@@ -229,7 +229,7 @@ describe("account code admission", () => {
           codes: ctx,
           linkOf: () => "own_account",
           registry: { get: () => ({}) } as unknown as Pick<ConnectionRegistry, "get">,
-          messaging: connectionMessaging(fakeRegistry([]), () => null),
+          messaging: messagingOver(fakeRegistry([])),
           platformOf: () => ANN_SLACK.platform,
         }),
       );

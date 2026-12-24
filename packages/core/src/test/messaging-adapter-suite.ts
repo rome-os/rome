@@ -8,12 +8,7 @@
 import type { Account, ChatId } from "@rome-os/app-runtime";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
-import {
-  AccountNotConnected,
-  type ConnectionMessaging,
-  connectionMessaging,
-  settled,
-} from "../connections/index.js";
+import { AccountNotConnected, type ConnectionMessaging, settled } from "../connections/index.js";
 import type { Message } from "../connections/message.js";
 import type { MessagingFeature } from "../connections/messaging/adapter.js";
 import { METHODS } from "../connections/messaging/messaging.js";
@@ -21,6 +16,7 @@ import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import type { ConnectionDescriptor, Credential, ProfileRecord } from "../connections/types.js";
 import { createTestDb } from "./db.js";
+import { messagingOver } from "./fake-connections.js";
 
 /** A kind over a stand-in for its platform, where nothing was said or sent yet. */
 export interface MessagingStandIn {
@@ -68,7 +64,7 @@ export function describeMessagingAdapter(
         repository: new DrizzleConnectionsRepository(testDb.db),
       });
       registry.register(on.descriptor);
-      messaging = connectionMessaging(registry, () => null);
+      messaging = messagingOver(registry, undefined, testDb.db);
       heard = [];
       messaging.start((message: Message, at, listening) =>
         Effect.sync(

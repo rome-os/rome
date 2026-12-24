@@ -19,6 +19,9 @@ export interface MessageWhere {
   readonly kind: "direct" | "group";
   /** The chat's or thread's name, when the platform gives one. */
   readonly name?: string;
+  /** The id of the space the chat is in. Always there for an app with the
+   *  feature `spaces`, and never for another. */
+  readonly space?: string;
   /** The platform thread it was said in, when it was said in one: the chat
    *  the thread was opened under, and the account that started it when the
    *  platform says. A thread that lives inside its chat, as on Slack, also

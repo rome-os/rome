@@ -12,16 +12,27 @@ import { settled } from "../connections/actor/messaging-client.js";
 import { AccountNotConnected } from "../connections/errors.js";
 import { connectionMessaging } from "../connections/held-messaging.js";
 import type { Message } from "../connections/message.js";
+import { UnheardSpaces } from "../connections/messaging/unheard-spaces.js";
 import type { LiveMessagingClient } from "../connections/types.js";
 import { promised } from "../connections/promised.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
 import type { Connection, ConnectionDescriptor } from "../connections/types.js";
+import type { DrizzleDb } from "../db/index.js";
+import { createTestDb } from "./db.js";
 
 /** What Messaging and the channel ports read of a registry. */
 export type HeldRegistry = Pick<
   ConnectionRegistry,
   "all" | "find" | "getDescriptor" | "registeredKinds" | "receiveAll"
 >;
+
+/** Messaging over `registry`, where Rome listens in every space until a test turns
+ *  one off. `db` keeps those turned off. */
+export const messagingOver = (
+  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "receiveAll">,
+  accountOf: (connectionId: string) => Account | null = () => null,
+  db: DrizzleDb = createTestDb().db,
+) => connectionMessaging(registry, accountOf, new UnheardSpaces(db));
 
 /** What `connectionPorts` and `channelList` take, over `registry` as Rome wires
  *  it. Build it once per registry. */
@@ -30,7 +41,7 @@ export function portsOver(
   channelOf: ChannelOf = (connection) => connection.connectionKind,
   accountOf: (connectionId: string) => Account | null = () => null,
 ): ConnectionPortsDeps & { messaging: ReturnType<typeof connectionMessaging> } {
-  const messaging = connectionMessaging(registry, accountOf);
+  const messaging = messagingOver(registry, accountOf);
   return { registry, messaging, arrivals: arrivals(messaging, channelOf), channelOf, accountOf };
 }
 
@@ -41,6 +52,8 @@ export interface FakeConnection {
   id: string;
   connectionKind: string;
   client: PromisedClient;
+  /** Whose account its kind reaches. */
+  link?: ConnectionDescriptor["link"];
   /** Whether it works now. It does by default. */
   works?: () => boolean;
 }
@@ -70,6 +83,8 @@ export function fakeConnection({
     id,
     connectionKind,
     isUnlocked: () => works(),
+    state: () => (works() ? "working" : "broken"),
+    profile: {},
     status: () => ({ chat: { state: works() ? "unlocked" : "needs-auth" } }),
     accountStatus: () => ({}),
     useMessagingClient: (call: (live: LiveMessagingClient) => Effect.Effect<unknown, Error>) =>
@@ -100,12 +115,14 @@ export function fakeRegistry(connections: readonly FakeConnection[]): HeldRegist
     get,
     find: (kind) => all().filter((connection) => connection.connectionKind === kind),
     getDescriptor: (kind) => {
-      const client = connections.find((each) => each.connectionKind === kind)?.client;
-      if (!client) return null;
+      const connection = connections.find((each) => each.connectionKind === kind);
+      if (!connection) return null;
+      const { client, link } = connection;
       const features = Object.keys(client).filter((name) => name !== "send");
       return {
         connectionKind: kind,
         auth: {},
+        link,
         capabilities: { messaging: { features } },
       } as unknown as ConnectionDescriptor;
     },

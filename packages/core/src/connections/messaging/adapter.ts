@@ -72,6 +72,10 @@ export type AnyMessagingClient = MessagingClient & Partial<MessagingFeatures>;
 export type ReceiveFault = CredentialRejected | Disconnected;
 
 export interface MessagingFeatures {
+  /** The spaces of the account now: together they hold every chat it is in, and
+   *  each message names its own (`MessageWhere.space`). Only an app that divides
+   *  an account has it. Fails when the app cannot say. */
+  spaces: { list(): Effect.Effect<Space[], Error> };
   /** Reacting to a message with an emoji, as the account. */
   reactions: {
     add(chatId: ChatId, messageId: string, emoji: string): Effect.Effect<void, Error>;
@@ -115,6 +119,16 @@ export interface MessagingFeatures {
 }
 
 export type MessagingFeature = keyof MessagingFeatures;
+
+/** A group of an account's chats that Rome listens to together or not at all,
+ *  such as one server's channels, or all direct messages. A chat is in exactly
+ *  one. */
+export interface Space {
+  /** Stays the same when Rome leaves and comes back, and is never the
+   *  account's own id. */
+  readonly id: string;
+  readonly name: string;
+}
 
 /** Which of a chat's messages a read asks for. Every bound is optional, and
  *  `limit` is already defaulted and capped. */

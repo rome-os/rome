@@ -121,6 +121,7 @@ function connectionKinds(deps: TestDeps): KindMount[] {
       requester: async () => undefined,
       isOn: () => false,
       isTrusted: async () => false,
+      serverRemoved: async () => {},
       person: async () => null,
       accounts: {
         of: async () => null,
