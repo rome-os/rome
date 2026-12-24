@@ -663,7 +663,9 @@ export class ConnectionRegistry {
     // any of them, or be one more. Only a connection addressed by id whose own
     // account is unknown too can take it.
     if (registered?.descriptor.severalAccounts && registered.descriptor.accountIdOf && !account) {
-      const connected = this.find(connectionKind).find((other) => other.state() !== null);
+      const connected = (this.find(connectionKind) as ConnectionImpl[]).find(
+        (other) => other.phase !== "unauthorized",
+      );
       const nothingToMatch =
         connectionId &&
         conn &&

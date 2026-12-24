@@ -140,6 +140,55 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }
   });
 
+  it("adds no Connection for a bot that cannot be read while another is being disconnected", async () => {
+    const db = createTestDb();
+    let finish = () => {};
+    const revoked = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let revoking = () => {};
+    const started = new Promise<void>((resolve) => {
+      revoking = resolve;
+    });
+    const descriptor = botIdDescriptor();
+    const registry = new ConnectionRegistry({
+      repository: new DrizzleConnectionsRepository(db.db),
+    });
+    registry.register({
+      ...descriptor,
+      onDisconnect: () =>
+        Effect.promise(() => {
+          revoking();
+          return revoked;
+        }),
+    });
+    try {
+      const first = await registry.giveGrant(SERVICE, undefined, "bot", credentialFor("t-1"), {
+        botId: "100",
+      });
+      const disconnected = registry.disconnect(first.id);
+      await started;
+
+      await expect(
+        registry.giveGrant(
+          SERVICE,
+          undefined,
+          "bot",
+          credentialFor("t-9"),
+          {},
+          {
+            newConnection: true,
+          },
+        ),
+      ).rejects.toThrow(/could not tell which .* account signed in/);
+
+      finish();
+      await disconnected;
+    } finally {
+      db.close();
+    }
+  });
+
   it("changes no Connection for a sign-in to Rome whose bot cannot be read", async () => {
     const { ledger, registry, close } = setupRegistry();
     try {
