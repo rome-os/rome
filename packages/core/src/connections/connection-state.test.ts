@@ -7,6 +7,8 @@ import { createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
 import { CredentialRejected, makePasteTalk } from "./test-fixtures.js";
+import { calling } from "../test/fake-connections.js";
+import { Effect } from "effect";
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -32,11 +34,9 @@ describe("connection state", () => {
   it("is broken when the platform rejects the grant, and working once fixed", async () => {
     const { registry, fx, conn } = await connected();
 
-    expect(() =>
-      conn.withTalker(() => {
-        throw new CredentialRejected({ grant: "bot" });
-      }),
-    ).toThrow(CredentialRejected);
+    await expect(
+      calling(conn, () => Effect.fail(new CredentialRejected({ grant: "bot" }))),
+    ).rejects.toBeInstanceOf(CredentialRejected);
     await flush();
     expect(conn.state()).toBe("broken");
 

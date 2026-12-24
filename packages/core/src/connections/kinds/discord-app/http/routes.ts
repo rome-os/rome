@@ -28,6 +28,9 @@ export interface DiscordAppRoutesDeps {
   /** Whether someone trusts the installation. Trust lives outside
    *  Connections, so this comes in. */
   isTrusted: (installationId: string) => Promise<boolean>;
+  /** Told once Rome is removed from a server here, and never when the server
+   *  itself removes Rome. */
+  serverRemoved: (serverId: string) => Promise<void>;
   /** The id of the person this request runs for, when their own signed-in
    *  browser made it; null otherwise. */
   person: () => Promise<string | null>;
@@ -180,12 +183,15 @@ export function discordAppRoutes(deps: DiscordAppRoutesDeps): Hono {
     }
     const serverId = c.req.param("serverId");
     if (!/^\d{1,20}$/.test(serverId)) return c.json({ error: "Unknown server." }, 400);
+    let removed;
     try {
-      return c.json(await runDiscordApp(deps.cloud.removeServer(serverId)));
+      removed = await runDiscordApp(deps.cloud.removeServer(serverId));
     } catch (error) {
       const { body, status } = refusal(error);
       return c.json(body, status);
     }
+    await deps.serverRemoved(serverId);
+    return c.json(removed);
   });
 
   return app;

@@ -18,22 +18,11 @@ export interface ChannelSurface {
 /** What the named channel's surface supports, or null for a name no channel has. */
 export type ChannelSurfaces = (channel: string) => ChannelSurface | null;
 
-const MESSAGING_CHANNEL_SURFACE: ChannelSurface = {
+/** The surface of every chat on a connection. */
+export const MESSAGING_CHANNEL_SURFACE: ChannelSurface = {
   interactiveCards: false,
   promptContext: true,
 };
-
-/** The surface a channel's talker declares, with an omitted fact read as a
- *  messaging channel's. */
-export function talkerChannelSurface(talker: {
-  interactiveCards?: boolean;
-  promptContext?: boolean;
-}): ChannelSurface {
-  return {
-    interactiveCards: talker.interactiveCards ?? MESSAGING_CHANNEL_SURFACE.interactiveCards,
-    promptContext: talker.promptContext ?? MESSAGING_CHANNEL_SURFACE.promptContext,
-  };
-}
 
 /** A channel's surface. A name no channel has reads as a messaging channel. */
 export function surfaceOf(surfaces: ChannelSurfaces, channel: string): ChannelSurface {

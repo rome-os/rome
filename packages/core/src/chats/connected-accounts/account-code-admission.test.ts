@@ -31,6 +31,8 @@ import { OrderedAdmission } from "./admission.js";
 import type { Channel } from "./connected-account.js";
 import { channelList, joinLaterChannel } from "./connected-account-list.js";
 import type { ConnectionPortsDeps } from "./connection-ports.js";
+import { portsOver, fakeRegistry, messagingOver } from "../../test/fake-connections.js";
+import { connectionMessaging } from "../../connections/index.js";
 
 const ANN_SLACK = { platform: "slack", accountId: "T1:U7" };
 
@@ -88,29 +90,27 @@ describe("account code admission", () => {
       return { messageId: "sent", chatId };
     });
     // `ConnectionRegistry.get` throws for a connection it no longer holds.
-    const registry = {
-      get: () => {
-        if (!connected) throw new Error("Unknown connection conn");
-        return { withTalker: (call: (talker: object) => unknown) => call({ send }) };
-      },
-    } as unknown as Pick<ConnectionRegistry, "get">;
+    const registry = fakeRegistry(
+      connected ? [{ id: "conn", connectionKind: "slack_app", client: { send } }] : [],
+    );
     const admit = accountCodeAdmission({
       codes: ctx,
       linkOf: () => link,
       registry,
+      messaging: messagingOver(registry),
       platformOf: () => ANN_SLACK.platform,
     });
     // What a channel's subscribers hear, and so what Chats records.
     const heard: ChannelMessage[] = [];
     const ordered = new OrderedAdmission(admit);
-    const deliver = (m: ChannelMessage) =>
+    const deliver = (m: ChannelMessage, listening = true) =>
       ordered.deliver(
         { id: "conn", connectionKind: "slack_app" },
         m,
         async (h) => {
           heard.push(h);
         },
-        undefined,
+        { listening, installation: undefined },
       );
     const later = (ms: number) => {
       clock.now = new Date(clock.now.getTime() + ms);
@@ -133,6 +133,20 @@ describe("account code admission", () => {
     expect(await answers(1)).toEqual([ACCOUNT_CODE_ANSWERS.added]);
     expect(sent[0].chatId).toBe("D1");
     expect(heard).toEqual([]);
+  });
+
+  it("voids a code said where Rome does not listen, adds nothing, and says nothing", async () => {
+    const { ctx, identity, deliver, sent, answers } = setup();
+    const ann = await identity.createPerson({ accounts: [] });
+    const { code } = await accountCodeIssued(ctx, ann.id);
+
+    await deliver(message(code), false);
+    expect(await identity.personOf(ANN_SLACK)).toBeNull();
+    expect(sent).toEqual([]);
+
+    await deliver(message(code, { messageId: "m2" }));
+    expect(await identity.personOf(ANN_SLACK)).toBeNull();
+    expect(await answers(1)).toEqual([ACCOUNT_CODE_ANSWERS.used]);
   });
 
   it("refuses the same code a second time and answers", async () => {
@@ -229,6 +243,7 @@ describe("account code admission", () => {
           codes: ctx,
           linkOf: () => "own_account",
           registry: { get: () => ({}) } as unknown as Pick<ConnectionRegistry, "get">,
+          messaging: messagingOver(fakeRegistry([])),
           platformOf: () => ANN_SLACK.platform,
         }),
       );
@@ -243,7 +258,7 @@ describe("account code admission", () => {
             (error) => error instanceof AccountCodeUsedError,
           );
         },
-        undefined,
+        { listening: true, installation: undefined },
       );
 
       expect(heard).toEqual([reply]);
@@ -508,25 +523,12 @@ describe("a history read from the platform", () => {
       send: async (chatId: ChatId) => ({ messageId: "sent", chatId }),
       history: { read: async () => [...platform].reverse() },
     };
-    const connection = {
-      id: "conn",
-      connectionKind: "slack_app",
-      withTalker: (call: (talker: object) => unknown) => call(talker),
-      hearTalker: () => () => {},
-    };
-    const registry = {
-      get: () => connection,
-      getDescriptor: () => ({ capabilities: { talker: { reads: true } } }),
-      find: () => [connection],
-      onUnlocked: (_feature: string, unlocked: (c: typeof connection) => void) =>
-        unlocked(connection),
-      registeredKinds: () => ["slack_app"],
-    };
+    const registry = fakeRegistry([{ id: "conn", connectionKind: "slack_app", client: talker }]);
     const channels = channelList({
       db: testDb.db,
       whatsAppAccounts: noAccounts,
       linkedInAccounts: noAccounts,
-      connections: { registry, channelOf: () => "slack_app" } as unknown as ConnectionPortsDeps,
+      connections: portsOver(registry),
       readBack: accountCodeReadBack({ codes }),
     });
     // The port an app's `ChannelsService.query` and an agent's read of the
@@ -776,40 +778,28 @@ describe("every channel's history", () => {
     const connectionOf = (id: string, text: string) => ({
       id,
       connectionKind: "slack_app",
-      withTalker: (call: (talker: object) => unknown) =>
-        call({
-          send: async (chatId: ChatId) => ({ messageId: "sent", chatId }),
-          history: { read: async () => [answering("slack_app", text)] },
-        }),
-      hearTalker: () => () => {},
+      client: {
+        send: async (chatId: ChatId) => ({ messageId: "sent", chatId }),
+        history: { read: async () => [answering("slack_app", text)] },
+      },
     });
     const first = connectionOf("c1", talkerCode);
     const later = connectionOf("c2", laterCode);
     const connections = [first];
-    const registry = {
-      getDescriptor: () => ({ capabilities: { talker: { reads: true } } }),
-      find: () => connections,
-      onUnlocked: () => {},
-      registeredKinds: () => ["slack_app"],
-    };
     const channelOf = (connection: { id: string }) =>
       connection.id === "c1" ? "slack_app" : "slack_app-2";
+    const ports = portsOver(fakeRegistry(connections), channelOf);
     const readBack = accountCodeReadBack({ codes });
     const channels = channelList({
       db: testDb.db,
       whatsAppAccounts: noAccounts,
       linkedInAccounts: noAccounts,
-      connections: { registry, channelOf } as unknown as ConnectionPortsDeps,
+      connections: ports,
       own: [own],
       readBack,
     });
     connections.push(later);
-    joinLaterChannel(
-      { registry, channelOf, channels, readBack } as unknown as Parameters<
-        typeof joinLaterChannel
-      >[0],
-      later,
-    );
+    joinLaterChannel({ ...ports, channels, readBack }, later);
 
     const reading = channels.filter((channel) => channel.messages);
     expect(reading.map((channel) => channel.name).sort()).toEqual([

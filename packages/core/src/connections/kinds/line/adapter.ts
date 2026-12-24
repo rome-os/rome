@@ -18,7 +18,7 @@ import {
   type IncomingAttachmentPayload,
   saveIncomingAttachmentPayloads,
 } from "../../inbound/attachment-files.js";
-import type { Message } from "../../message.js";
+import type { Message } from "../../messaging/message.js";
 import { refuseAttachments, textToSend } from "../../outbound/send-refusals.js";
 import type { MailboxRead } from "../../types.js";
 import type { LineApi, LineOutgoing } from "./api.js";

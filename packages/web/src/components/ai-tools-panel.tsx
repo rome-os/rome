@@ -1341,6 +1341,11 @@ export function AiToolsPanel({
     0,
   );
 
+  const checkedLabels = useRememberedCount(
+    `${shapesKey}.checked`,
+    cardShapes && Number(showUsage === true && lastCheckedAt !== undefined),
+    1,
+  );
   const noteRows = useRememberedCount(
     `${shapesKey}.note`,
     defaultProvider ? Number(Boolean(defaultProvider.note)) : undefined,
@@ -1982,7 +1987,9 @@ export function AiToolsPanel({
               {refreshError}
             </p>
           ) : null}
-          {cardsPending && placeholderShapes.some((shape) => shape % QUOTA_NOTE >= CARD_USAGE) ? (
+          {cardsPending &&
+          checkedLabels > 0 &&
+          placeholderShapes.some((shape) => shape % QUOTA_NOTE >= CARD_USAGE) ? (
             // On a phone the label wraps the heading onto a second line.
             <span aria-hidden className="invisible">
               <LastChecked at={new Date(Date.now() - 5 * 60_000).toISOString()} />

@@ -1,11 +1,16 @@
 // Answering a sender nobody in Rome holds with the way to connect their
 // account. Vocabulary: docs/domains/participation.md#entry.
 
-import type { ConnectionRegistry } from "../../connections/index.js";
-import { PrivateMessageRefused } from "../../connections/types.js";
+import {
+  type ConnectionMessaging,
+  type ConnectionRegistry,
+  sendOn,
+  settled,
+  workingFeature,
+} from "../../connections/index.js";
+import { PrivateMessageRefused } from "../../connections/messaging/adapter.js";
 import { createLogger } from "../../logger.js";
 import type { UnknownSenderMessage } from "../../participation/unknown-senders.js";
-import { sendThrough } from "./connection-ports.js";
 
 const log = createLogger("unknown-sender-answer");
 
@@ -56,6 +61,7 @@ function answerOn(
 
 export interface UnknownSenderAnswerDeps {
   registry: Pick<ConnectionRegistry, "get">;
+  messaging: Pick<ConnectionMessaging, "send" | "feature" | "accountOf">;
   /** This Rome's public dashboard origin, or null when none is configured.
    *  Read on each message. */
   publicOrigin(): string | null;
@@ -122,19 +128,17 @@ export function answerUnknownSenders(
           return;
         }
         chats.take(chat, visibleAt);
-        await sendThrough(connection, message.chatId, { text, ...reply });
+        await settled(sendOn(deps.messaging, connection, message.chatId, { text, ...reply }));
       };
-      const privately =
+      const replies =
         message.addressing === "direct"
-          ? undefined
-          : connection.withTalker((talker) =>
-              talker.privateMessaging?.sendOnlyTo(message.chatId, message.sender.id, text, reply),
-            );
-      if (!privately) {
+          ? null
+          : workingFeature(deps.messaging, connection, "privateReplies");
+      if (!replies) {
         await visibly();
       } else {
         try {
-          await privately;
+          await settled(replies.send(message.chatId, message.sender.id, { text, ...reply }));
         } catch (error) {
           if (!(error instanceof PrivateMessageRefused)) throw error;
           await visibly();

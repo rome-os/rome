@@ -408,6 +408,8 @@ describe("SystemVersionRow", () => {
   });
 
   it("shows an error with a retry when build info can't be loaded, not a loading placeholder", async () => {
+    // This browser last saw a build date and an upgrade notice.
+    localStorage.setItem("rome.loading-count.system.build-parts", "3");
     mockBackend({
       build: [
         { status: 500, body: { error: "boom" } },
@@ -419,6 +421,7 @@ describe("SystemVersionRow", () => {
 
     expect(await screen.findByText("Couldn't load version info.")).toBeTruthy();
     expect(screen.queryByText("…")).toBeNull();
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
     // Whether this build supports upgrades is unknown, so the check must not
     // be offered.
     expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();

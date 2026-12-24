@@ -131,6 +131,25 @@ import Testing
         #expect(MarkdownText.gallery(blocks, origin: nil).count == 1)
     }
 
+    /// A video or audio file written as an image plays from a tile, and the
+    /// viewer has no page for it.
+    @MainActor @Test func aVideoOrAudioFileWrittenAsAnImageIsMedia() throws {
+        let video = try #require(ImageSource(src: "/api/assets/a.mp4").media)
+        #expect(video.kind == .video)
+        #expect(video.link.absoluteString == "/api/assets/a.mp4")
+        let audio = try #require(ImageSource(src: "projects/a%20b/c.M4A").media)
+        #expect(audio.kind == .audio)
+        #expect(audio.link.absoluteString == "/projects/a%20b/c.M4A")
+        // The instance's own absolute URL opens as the path does.
+        let origin = try #require(URL(string: "https://me.romeos.cc"))
+        #expect(ImageSource(src: "https://me.romeos.cc/api/assets/a.mp4", origin: origin).media?.link.absoluteString == "/api/assets/a.mp4")
+        #expect(ImageSource(src: "https://x.example/a.mp4?v=2").media?.link.absoluteString == "https://x.example/a.mp4?v=2")
+        #expect(ImageSource(src: "/api/assets/a.png").isPicture)
+        #expect(ImageSource(src: "http://x.example/a.mp4") == .rejected)
+        let blocks = MarkdownParser.parse("![a](/api/assets/a.mp4)\n\n![b](/api/assets/b.png)")
+        #expect(MarkdownText.gallery(blocks, origin: nil).map(\.id) == ["1|/api/assets/b.png"])
+    }
+
     @Test func pngAndGifStayImages() {
         #expect(MarkdownParser.parse("![a](/api/assets/a.png)") == [.image(alt: "a", src: "/api/assets/a.png")])
         #expect(MarkdownParser.parse("![g](/api/assets/g.GIF)") == [.image(alt: "g", src: "/api/assets/g.GIF")])

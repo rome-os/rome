@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelRecord } from "../../db/repositories/channel-records.js";
 import { buildAgent, testAccountLinkOf } from "../../test/helpers.js";
 import {
-  AccountListening,
   answeringAgentOf,
   accountAgentResolver,
   byChannel,
@@ -103,15 +102,6 @@ describe("byChannel", () => {
   it("answers undefined for a channel whose kind takes no agent", () => {
     for (const name of ["webchat", "email", "agents", "whatsapp"]) {
       expect(agentOf(name)).toBeUndefined();
-    }
-  });
-});
-
-describe("AccountListening", () => {
-  it("listens to every account", () => {
-    const listening = new AccountListening();
-    for (const id of ["c-feishu-2", "c-telegram-user", "c-email"]) {
-      expect(listening.listens(id)).toBe(true);
     }
   });
 });

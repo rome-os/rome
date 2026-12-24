@@ -9,7 +9,6 @@ import type { Account, ChatSettingsSnapshot } from "@rome-os/app-runtime";
 import { isCoreMainAgentId } from "../../apps/artifact-id.js";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { createLogger } from "../../logger.js";
-import type { InboundListening } from "./connection-ports.js";
 import { isAccount, type RomeAccounts } from "./rome-accounts.js";
 
 const log = createLogger("account-agents");
@@ -82,19 +81,6 @@ export function byAccount(
     const connectionId = accounts.holderOf(target);
     return connectionId ? agentOf(connectionId) : null;
   };
-}
-
-/**
- * Which accounts Rome listens to, by connection id. Every account is, since
- * the kind of connection decides each account's agent. The inbound ports
- * still ask, until they stop reading it.
- */
-export class AccountListening implements InboundListening {
-  listens(_connectionId: string): boolean {
-    return true;
-  }
-
-  onChange(_listener: (connectionId: string) => void): void {}
 }
 
 /**

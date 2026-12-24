@@ -207,7 +207,7 @@ export function SystemVersionRow() {
         {t("system.upgradedNotice", { from: build.previousVersion, to: build.version })}
       </span>
     );
-  } else if (!build && lastParts & UPGRADE_NOTICE) {
+  } else if (!build && !buildQuery.error && lastParts & UPGRADE_NOTICE) {
     status = (
       <TextSkeleton>{t("system.upgradedNotice", { from: "0.0.0", to: "0.0.0" })}</TextSkeleton>
     );

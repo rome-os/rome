@@ -15,7 +15,7 @@ import { describe, expect, it } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
 import type { DrizzleTx, SqliteExec } from "../db/index.js";
 import type { ChatId } from "@rome-os/app-runtime";
-import type * as connections from "./message.js";
+import type * as connections from "./messaging/message.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository, StoredConnection } from "./repository.js";
@@ -32,6 +32,7 @@ import type {
 } from "./types.js";
 import { RecordingStopped } from "./types.js";
 import {
+  uncheckedAdapter,
   CredentialRejected,
   Disconnected,
   makeFakeTalkerFactory,
@@ -43,6 +44,7 @@ import {
   renewsWith,
 } from "./test-fixtures.js";
 import { guardianOnly } from "./schemes.js";
+import { calling, hearAll } from "../test/fake-connections.js";
 
 // A macrotask flush: lets the async `void handle…` fault flows (which chain
 // awaits over the ledger + reconcile) settle before assertions run.
@@ -466,7 +468,7 @@ describe("registry faults", () => {
 
   // Scenario 8 — epoch handle death + fresh talker
   describe("scenario 8: epoch handle death + fresh talker", () => {
-    it("a new grant ends the talker's epoch and its listeners and reaches a NEW talker", async () => {
+    it("a new grant ends the talker's epoch and reaches a NEW talker, and loses no message of either", async () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
       const fx = makePasteTalk();
@@ -476,32 +478,33 @@ describe("registry faults", () => {
 
       expect(conn.isUnlocked("chat")).toBe(true);
       const heard: connections.Message[] = [];
-      expect(conn.hearTalker(async (msg) => void heard.push(msg))).not.toBeNull();
-      await conn.withTalker((talker) =>
+      hearAll(registry, async (msg) => void heard.push(msg));
+      await calling(conn, (talker) =>
         talker.send("thread-1" as ChatId, { text: "before regrant" }),
       );
       const oldTalker = fx.talkerFactory.instances.at(-1);
       if (!oldTalker) throw new Error("talker not built");
 
-      // A new grant → a NEW talker, which the old epoch's listener does not hear.
+      // A new grant → a NEW talker. What the old one had read by then is still heard.
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
       expect(conn.isUnlocked("chat")).toBe(true);
       const newTalker = fx.talkerFactory.instances.at(-1);
       if (!newTalker) throw new Error("talker not rebuilt");
       expect(newTalker).not.toBe(oldTalker);
-      await conn.withTalker((talker) =>
+      await calling(conn, (talker) =>
         talker.send("thread-1" as ChatId, { text: "after reimport" }),
       );
       expect(newTalker.state.sends.map((s) => s.msg)).toEqual([{ text: "after reimport" }]);
       newTalker.state.deliver?.(makeInboundMessage({ id: "after-reimport" }));
+      oldTalker.state.deliver?.(makeInboundMessage({ id: "read-before" }));
       await flush();
-      expect(heard).toEqual([]);
+      expect(heard.map((message) => message.id)).toEqual(["after-reimport", "read-before"]);
     });
   });
 
-  // A talker reached through `withTalker` reports a rejected credential the way
+  // A talker reached through `useMessagingClient` reports a rejected credential the way
   // `act.invoke` does: thrown or rejected, from `send` or from a feature.
-  describe("faults through withTalker", () => {
+  describe("faults through useMessagingClient", () => {
     async function unlocked() {
       const registry = new ConnectionRegistry({ repository: makeLedger() });
       const fx = makePasteTalk();
@@ -515,13 +518,13 @@ describe("registry faults", () => {
 
     it("degrades the grant when a feature call fails with CredentialRejected", async () => {
       const { conn, talker } = await unlocked();
-      talker.directory = {
-        listConversations: () => Effect.fail(new CredentialRejected({ grant: "bot" })),
+      talker.chats = {
+        list: () => Effect.fail(new CredentialRejected({ grant: "bot" })),
       };
 
-      await expect(
-        conn.withTalker((live) => live.directory?.listConversations({ limit: 1 })),
-      ).rejects.toBeInstanceOf(CredentialRejected);
+      await expect(calling(conn, (live) => live.chats!.list({ limit: 1 }))).rejects.toBeInstanceOf(
+        CredentialRejected,
+      );
       await flush();
 
       expect(conn.auth.grants().bot).toBe("degraded");
@@ -531,11 +534,11 @@ describe("registry faults", () => {
     it("degrades the grant when the call throws CredentialRejected", async () => {
       const { conn } = await unlocked();
 
-      expect(() =>
-        conn.withTalker(() => {
+      await expect(
+        calling(conn, () => {
           throw new CredentialRejected({ grant: "bot" });
         }),
-      ).toThrow(CredentialRejected);
+      ).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
 
       expect(conn.auth.grants().bot).toBe("degraded");
@@ -545,8 +548,8 @@ describe("registry faults", () => {
     it("ignores a rejection that settles after its epoch was replaced", async () => {
       const { registry, fx, conn, talker } = await unlocked();
       let reject: (err: unknown) => void = () => {};
-      talker.directory = {
-        listConversations: () =>
+      talker.chats = {
+        list: () =>
           promised(
             () =>
               new Promise((_resolve, rejectRead) => {
@@ -554,7 +557,7 @@ describe("registry faults", () => {
               }),
           ),
       };
-      const pending = conn.withTalker((live) => live.directory?.listConversations({ limit: 1 }));
+      const pending = calling(conn, (live) => live.chats!.list({ limit: 1 }));
 
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
       reject(new CredentialRejected({ grant: "bot" }));
@@ -608,17 +611,17 @@ describe("registry faults", () => {
       // Record the global order of stop() vs build() across instances.
       const order: string[] = [];
       // Wrap the factory build so we log the build event and each instance's stop.
-      const originalBuild = fx.descriptor.capabilities.talker?.build;
+      const originalBuild = fx.descriptor.capabilities.messaging?.createClient;
       if (!originalBuild) throw new Error("talker build missing");
       let buildIndex = 0;
-      fx.descriptor.capabilities.talker!.build = (cred, kit) => {
+      fx.descriptor.capabilities.messaging!.createClient = (cred, kit) => {
         const idx = buildIndex++;
         order.push(`build:${idx}`);
         const instance = originalBuild(cred, kit);
         return {
           ...instance,
-          run: (events) =>
-            Effect.onExit(instance.run(events), () =>
+          receive: (deliver, rejected) =>
+            Effect.onExit(instance.receive(deliver, rejected), () =>
               Effect.sync(() => void order.push(`stop:${idx}`)),
             ),
         };
@@ -682,7 +685,7 @@ describe("registry faults", () => {
       );
       // A send through the Connection after the backoff rebuild routes to the
       // NEW instance.
-      await conn.withTalker((talker) =>
+      await calling(conn, (talker) =>
         talker.send("thread-1" as ChatId, { text: "after reconnect" }),
       );
       expect(instance1.state.sends.map((s) => s.msg)).toContainEqual({ text: "after reconnect" });
@@ -708,7 +711,7 @@ describe("registry faults", () => {
       // Wrapper still usable after the whole backoff run.
       const instance3 = fx.talkerFactory.instances.at(-1);
       if (!instance3) throw new Error("instance3 not built");
-      await conn.withTalker((talker) => talker.send("thread-1" as ChatId, { text: "final" }));
+      await calling(conn, (talker) => talker.send("thread-1" as ChatId, { text: "final" }));
       expect(instance3.state.sends.map((s) => s.msg)).toContainEqual({ text: "final" });
     });
 
@@ -814,8 +817,8 @@ describe("registry faults", () => {
       // the handler synchronously registers an onMessage listener — which must be
       // wired before start() runs, or the buffered flush is lost.
       const received: connections.Message[] = [];
-      registry.onUnlocked("chat", (c) => {
-        c.hearTalker(async (msg) => {
+      registry.onUnlocked("chat", () => {
+        hearAll(registry, async (msg) => {
           received.push(msg);
         });
       });
@@ -863,7 +866,10 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
         }),
       },
       capabilities: {
-        talker: { build: (cred) => talkerFactory.build(cred) },
+        messaging: uncheckedAdapter({
+          features: [],
+          createClient: (cred) => talkerFactory.build(cred),
+        }),
       },
     };
     registry.register(descriptor);
@@ -951,7 +957,10 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
         renew,
       },
       capabilities: {
-        talker: { build: (cred) => talkerFactory.build(cred) },
+        messaging: uncheckedAdapter({
+          features: [],
+          createClient: (cred) => talkerFactory.build(cred),
+        }),
       },
     };
   }

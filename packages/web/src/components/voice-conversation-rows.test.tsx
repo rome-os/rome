@@ -42,6 +42,7 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
+  localStorage.clear();
   player.opened = 0;
   player.closed = 0;
   player.played = [];
@@ -150,6 +151,12 @@ describe("the voice conversation rows in Settings", () => {
       expect(screen.getByRole("combobox", { name: "Conversation voice" }).textContent).toContain(
         "Iris",
       ),
+    );
+    // The placeholder names a voice too, so wait for the settings themselves.
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "Play a sample" }) as HTMLButtonElement).disabled,
+      ).toBe(false),
     );
     fireEvent.click(screen.getByRole("button", { name: "Play a sample" }));
     await waitFor(() => expect(player.played).not.toHaveLength(0));

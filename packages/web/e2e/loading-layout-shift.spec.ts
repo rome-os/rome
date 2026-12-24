@@ -12,11 +12,15 @@ const ROUTES: { route: string; loaded: string }[] = [
   { route: "/settings/general?aiTools=usage-error", loaded: "Usage is unavailable right now." },
   // A provider was removed, so a notice stands above the cards.
   { route: "/settings/general?aiTools=note", loaded: "is now the default" },
+  // Usage not read yet, so no time of the last check.
+  { route: "/settings/general?aiTools=usage-missing", loaded: "Log out" },
   { route: "/settings/team", loaded: "partner@example.com" },
   { route: "/settings/connections", loaded: "Company docs" },
   { route: "/settings/devices", loaded: "MacBook Pro" },
   // An upgraded release build, with its date and notice.
   { route: "/settings/advanced", loaded: "Rome was upgraded from 1.3.2 to 1.4.0" },
+  // Voice is offered, whose rows wrap on a phone.
+  { route: "/settings/advanced?voice=on", loaded: "Conversation voice" },
   { route: "/apps", loaded: "Fitness Tracker" },
   { route: "/routines", loaded: "Morning brief" },
   { route: "/memory", loaded: "IDENTITY.md" },

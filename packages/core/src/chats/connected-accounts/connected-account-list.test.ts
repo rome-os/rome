@@ -1,18 +1,22 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId, InboundEvent } from "@rome-os/app-runtime";
-import type * as connections from "../../connections/message.js";
-import { legacyMessage } from "../../connections/test-fixtures.js";
-import type { TalkActivity, TalkDirectMessaging, TalkDirectory } from "../../connections/types.js";
+import type * as connections from "../../connections/messaging/message.js";
+import { uncheckedAdapter, legacyMessage } from "../../connections/test-fixtures.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { pasted } from "../../connections/schemes.js";
-import type { Connection, ConnectionDescriptor, Talker } from "../../connections/types.js";
+import type { Connection, ConnectionDescriptor } from "../../connections/types.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import type { Accounts } from "../accounts/accounts.js";
-import { AccountNotConnected } from "./connected-account.js";
 import { channelList, joinLaterChannel } from "./connected-account-list.js";
 import type { ConnectionPortsDeps } from "./connection-ports.js";
+import {
+  type AnyMessagingClient,
+  type MessagingFeatures,
+} from "../../connections/messaging/adapter.js";
+import { portsOver } from "../../test/fake-connections.js";
+import { AccountNotConnected } from "../../connections/index.js";
 
 const noAccounts: Accounts = {
   listAccounts: async () => ({ accounts: [] }),
@@ -36,10 +40,10 @@ function message(
 /** A pasted-token service whose every talker epoch is recorded. */
 function talkKind(
   service: string,
-  ports: { sends?: boolean; receives?: boolean } = {},
-  direct: TalkDirectMessaging | null = null,
-  activity: TalkActivity | null = null,
-  directory: TalkDirectory | null = null,
+  ports: { receives?: false } = {},
+  direct: MessagingFeatures["directChats"] | null = null,
+  activity: MessagingFeatures["working"] | null = null,
+  directory: MessagingFeatures["chats"] | null = null,
 ): {
   descriptor: ConnectionDescriptor;
   epochs: Array<{ deliver?: (m: connections.Message) => void }>;
@@ -52,24 +56,29 @@ function talkKind(
       grant: "bot",
       auth: pasted(),
       capabilities: {
-        talker: {
+        messaging: uncheckedAdapter({
+          features: [
+            ...(direct ? (["directChats"] as const) : []),
+            ...(activity ? (["working"] as const) : []),
+            ...(directory ? (["chats"] as const) : []),
+          ],
           ...ports,
-          build(): Talker {
+          createClient(): AnyMessagingClient {
             const epoch: (typeof epochs)[number] = {};
             epochs.push(epoch);
             return {
-              run: ({ deliver }) =>
+              receive: (deliver) =>
                 Effect.suspend(() => {
                   epoch.deliver = deliver;
                   return Effect.never;
                 }),
               send: (chatId) => Effect.succeed({ chatId, messageId: `sent-${epochs.length}` }),
-              ...(direct && { directMessaging: direct }),
-              ...(activity && { activity }),
-              ...(directory && { directory }),
+              ...(direct && { directChats: direct }),
+              ...(activity && { working: activity }),
+              ...(directory && { chats: directory }),
             };
           },
-        },
+        }),
       },
     },
   };
@@ -91,46 +100,18 @@ describe("channelList", () => {
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
     for (const descriptor of descriptors) registry.register(descriptor);
-    // The Connection ids the channel ports hear a talker on.
-    const subscribed: string[] = [];
-    const tracked = (connection: Connection): Connection =>
-      new Proxy(connection, {
-        get(target, property, receiver) {
-          if (property !== "hearTalker") {
-            const value = Reflect.get(target, property, receiver);
-            return typeof value === "function" ? value.bind(target) : value;
-          }
-          return (handler: (message: connections.Message) => Promise<void>) => {
-            const detach = target.hearTalker(handler);
-            if (!detach) return detach;
-            subscribed.push(target.id);
-            return () => {
-              subscribed.splice(subscribed.indexOf(target.id), 1);
-              detach();
-            };
-          };
-        },
-      });
-    const watched: ConnectionPortsDeps["registry"] = {
-      find: (service) => registry.find(service).map(tracked),
-      getDescriptor: (service) => registry.getDescriptor(service),
-      onUnlocked: (capability, handler) =>
-        registry.onUnlocked(capability, (connection) => handler(tracked(connection))),
-      registeredKinds: () => registry.registeredKinds(),
-    };
     const channels = channelList({
       db: testDb.db,
       whatsAppAccounts: noAccounts,
       linkedInAccounts: noAccounts,
       connections: {
-        registry: watched,
+        ...portsOver(registry),
         admit,
-        channelOf: kindChannelOf,
         ...(admission ? { admission } : {}),
       },
       ...(connectionAccounts ? { connectionAccounts } : {}),
     });
-    return { registry, channels, subscribed };
+    return { registry, channels };
   }
 
   it("gives every service with a Talk a channel, beside the read-backed ones", () => {
@@ -146,7 +127,6 @@ describe("channelList", () => {
       talkKind("whatsapp").descriptor,
       talkKind("linkedin", { receives: false }).descriptor,
       talkKind("telegram").descriptor,
-      talkKind("silent", { sends: false, receives: false }).descriptor,
       actOnly,
     ]);
 
@@ -192,9 +172,9 @@ describe("channelList", () => {
   });
 
   it("reaches an account directly only through a Connection that offers it", async () => {
-    const chatFor = rs.fn((id: string) => Effect.succeed(id as ChatId));
+    const find = rs.fn((id: string) => Effect.succeed(id as ChatId));
     const { registry, channels } = setup([
-      talkKind("telegram", {}, { chatFor }).descriptor,
+      talkKind("telegram", {}, { find }).descriptor,
       talkKind("discord").descriptor,
     ]);
     const telegram = channels.find((channel) => channel.name === "telegram")!;
@@ -230,9 +210,9 @@ describe("channelList", () => {
       }),
     );
     const { registry, channels } = setup([
-      talkKind("discord", {}, null, null, { listConversations }).descriptor,
+      talkKind("discord", {}, null, null, { list: listConversations }).descriptor,
       talkKind("feishu", {}, null, null, {
-        listConversations: () => Effect.fail(new Error("provider down")),
+        list: () => Effect.fail(new Error("provider down")),
       }).descriptor,
     ]);
     const discord = channels.find((channel) => channel.name === "discord")!;
@@ -269,8 +249,8 @@ describe("channelList", () => {
   });
 
   it("shows typing through the send port once a Connection offers it", async () => {
-    const begin = rs.fn(() => Effect.succeed(null));
-    const { registry, channels } = setup([talkKind("telegram", {}, null, { begin }).descriptor]);
+    const show = rs.fn(() => Effect.succeed(Effect.void));
+    const { registry, channels } = setup([talkKind("telegram", {}, null, { show }).descriptor]);
     const send = channels.find((channel) => channel.name === "telegram")!.send!;
 
     expect(send.activity).toBeNull();
@@ -279,8 +259,11 @@ describe("channelList", () => {
       material: { token: "t" },
       expiresAt: "never",
     });
-    await send.activity!.begin({ chatId: "c-1" as ChatId });
-    expect(begin).toHaveBeenCalledWith({ chatId: "c-1" });
+    await send.activity!.begin({ chatId: "c-1" as ChatId, messageId: "m-1" });
+    expect(show).toHaveBeenCalledWith("c-1", "m-1");
+    // The sign stands on a message, so work that names none shows nothing.
+    await expect(send.activity!.begin({ chatId: "c-1" as ChatId })).resolves.toBeNull();
+    expect(show).toHaveBeenCalledTimes(1);
   });
 
   it("delivers admitted, answerable messages to a subscription that outlives reconnects", async () => {
@@ -343,9 +326,9 @@ describe("channelList", () => {
     await rs.waitFor(() => expect(heard).toEqual(["both", "both", "second only"]));
   });
 
-  it("follows a Connection removed and connected again, holding only the live one", async () => {
+  it("follows a Connection removed and connected again", async () => {
     const service = talkKind("telegram");
-    const { registry, channels, subscribed } = setup([service.descriptor]);
+    const { registry, channels } = setup([service.descriptor]);
     const inbound = channels.find((channel) => channel.name === "telegram")!.inbound!;
     const heard: string[] = [];
     inbound.subscribe(async (event) => {
@@ -361,7 +344,6 @@ describe("channelList", () => {
     service.epochs[1]!.deliver?.(message({ messageId: "after reconnect" }));
 
     await rs.waitFor(() => expect(heard).toEqual(["after reconnect"]));
-    expect(subscribed).toEqual([second.id]);
   });
 
   it("hears one conversation's events in order, without waiting on another conversation", async () => {
@@ -520,18 +502,18 @@ describe("joinLaterChannel", () => {
     const first = await registry.connect("telegram");
     const channelOf = (connection: Pick<Connection, "id" | "connectionKind">) =>
       connection.id === first.id ? "telegram" : `later-${connection.id}`;
-    const admit = async () => true;
+    const ports = { ...portsOver(registry, channelOf), admit: async () => true };
     const channels = channelList({
       db: testDb.db,
       whatsAppAccounts: noAccounts,
       linkedInAccounts: noAccounts,
-      connections: { registry, admit, channelOf },
+      connections: ports,
     });
     // What index.ts does: every channel a chat unlock adds, the hook hears.
     const joined: string[] = [];
     const heard: InboundEvent[] = [];
     registry.onUnlocked("chat", (connection) => {
-      const channel = joinLaterChannel({ registry, admit, channelOf, channels }, connection);
+      const channel = joinLaterChannel({ ...ports, channels }, connection);
       if (!channel) return;
       joined.push(channel.name);
       channel.inbound!.subscribe(async (event) => {

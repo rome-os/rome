@@ -17,6 +17,8 @@ import {
   makeLineSetup,
   qrSvg,
 } from "./descriptor.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
+import type { ChatId } from "@rome-os/app-runtime";
 
 const BOT = { userId: "Ubot", basicId: "@rome", displayName: "Rome" };
 
@@ -194,7 +196,7 @@ describe("the LINE talker", () => {
       createLineDescriptor({
         webhookUrl: async () => null,
         apiOf: (credentials) => fakeApi(credentials),
-      }).capabilities.talker!.build({ material, expiresAt: "never" }, kit),
+      }).capabilities.messaging!.createClient({ material, expiresAt: "never" }, kit),
     );
     talker?.start(
       () => {},
@@ -281,7 +283,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.talker!.build(
+      }).capabilities.messaging!.createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -294,7 +296,7 @@ describe("a running LINE connection", () => {
       () => {},
     );
     await advance(clock, 0);
-    expect(talker?.neededSettings?.()).toEqual([
+    expect(talker?.status?.neededSettings?.()).toEqual([
       {
         id: "line.webhook",
         params: {},
@@ -306,7 +308,7 @@ describe("a running LINE connection", () => {
 
     for (const api of apis) api.active = true;
     await advance(clock, WEBHOOK_REREAD_MS);
-    expect(talker?.neededSettings?.()).toEqual([]);
+    expect(talker?.status?.neededSettings?.()).toEqual([]);
     await talker?.stop();
   });
 
@@ -322,7 +324,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.talker!.build(
+      }).capabilities.messaging!.createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -335,14 +337,14 @@ describe("a running LINE connection", () => {
       () => {},
     );
     await advance(clock, 0);
-    expect(talker?.neededSettings?.()).toHaveLength(1);
+    expect(talker?.status?.neededSettings?.()).toHaveLength(1);
 
     for (const api of apis) api.active = true;
     await advance(clock, WEBHOOK_RECHECK_MS + 1);
     // The first read after the wait still answers what was known, and asks LINE.
-    expect(talker?.neededSettings?.()).toHaveLength(1);
+    expect(talker?.status?.neededSettings?.()).toHaveLength(1);
     await advance(clock, 0);
-    expect(talker?.neededSettings?.()).toEqual([]);
+    expect(talker?.status?.neededSettings?.()).toEqual([]);
     await talker?.stop();
   });
 
@@ -361,7 +363,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.talker!.build(
+      }).capabilities.messaging!.createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -391,7 +393,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.talker!.build(
+      }).capabilities.messaging!.createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -430,7 +432,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.talker!.build(
+      }).capabilities.messaging!.createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -448,7 +450,7 @@ describe("a running LINE connection", () => {
     garbled = false;
     for (const api of apis) api.active = false;
     await advance(clock, WEBHOOK_REREAD_MS);
-    expect(talker?.neededSettings?.()).toHaveLength(1);
+    expect(talker?.status?.neededSettings?.()).toHaveLength(1);
     await talker?.stop();
   });
 
@@ -463,7 +465,7 @@ describe("a running LINE connection", () => {
           throw new Error("settings store unavailable");
         },
         apiOf: (credentials) => fakeApi(credentials),
-      }).capabilities.talker!.build(
+      }).capabilities.messaging!.createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -477,7 +479,47 @@ describe("a running LINE connection", () => {
     );
     await advance(clock, WEBHOOK_REREAD_MS);
     expect(reads).toBe(2);
-    expect(talker?.neededSettings?.()).toEqual([]);
+    expect(talker?.status?.neededSettings?.()).toEqual([]);
     await talker?.stop();
   });
+});
+
+describeMessagingAdapter("line", () => {
+  const sent: { to: string; text: string }[] = [];
+  let id = 0;
+  return {
+    descriptor: createLineDescriptor({
+      webhookUrl: async () => null,
+      apiOf: (credentials) => ({
+        ...fakeApi(credentials),
+        push: (to, messages) =>
+          Effect.sync(() => {
+            for (const message of messages)
+              sent.push({ to, text: (message as { text: string }).text });
+            return { sentMessages: [{ id: "sent-1" }] };
+          }),
+      }),
+    }),
+    credential: {
+      material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+      expiresAt: "never",
+    },
+    profile: { botUserId: "Ubot", basicId: "@rome", displayName: "Rome" },
+    chatId: "Uaiko" as ChatId,
+    heardIn: { chatId: "Uaiko", accountId: "Uaiko" },
+    say: (text, { registry, connectionId }) => {
+      const event = {
+        type: "message",
+        timestamp: Date.now(),
+        source: { type: "user", userId: "Uaiko" },
+        message: { id: `said-${++id}`, type: "text", text },
+      };
+      const body = new TextEncoder().encode(
+        JSON.stringify({ destination: "Ubot", events: [event] }),
+      );
+      const signature = createHmac("sha256", "right").update(body).digest("base64");
+      return registry.receive(connectionId, { headers: { "x-line-signature": signature }, body });
+    },
+    sent: () => sent,
+  };
 });

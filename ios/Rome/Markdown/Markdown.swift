@@ -924,16 +924,16 @@ struct MarkdownText: View {
             switch block {
             case .image(let alt, let src):
                 let source = ImageSource(src: src, origin: origin)
-                return source == .rejected ? [] : [ViewerImage.markdown(source, alt: alt, src: src, position: position)]
+                return !source.isPicture ? [] : [ViewerImage.markdown(source, alt: alt, src: src, position: position)]
             case .pictures(_, let items):
                 return items.enumerated().compactMap { index, item -> ViewerImage? in
                     let source = ImageSource(src: item.src, origin: origin)
-                    return source == .rejected ? nil : ViewerImage.markdown(source, alt: item.alt, src: item.src, position: pictureKey(block: position, item: index))
+                    return !source.isPicture ? nil : ViewerImage.markdown(source, alt: item.alt, src: item.src, position: pictureKey(block: position, item: index))
                 }
             case .table(let header, _, let rows):
                 return MarkdownTable.images(header: header, rows: rows).enumerated().compactMap { index, image -> ViewerImage? in
                     let source = ImageSource(src: image.src, origin: origin)
-                    return source == .rejected ? nil : ViewerImage.markdown(source, alt: image.alt, src: image.src, position: pictureKey(block: position, item: index))
+                    return !source.isPicture ? nil : ViewerImage.markdown(source, alt: image.alt, src: image.src, position: pictureKey(block: position, item: index))
                 }
             default:
                 return []

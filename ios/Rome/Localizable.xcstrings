@@ -10866,7 +10866,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "松手后先改字"
+            "value" : "松手改字"
           }
         }
       }
@@ -10881,12 +10881,12 @@
         }
       }
     },
-    "The microphone is allowed. Hold it again to talk." : {
+    "The microphone is allowed. Hold again to talk." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已允许使用麦克风。请再次按住话筒说话。"
+            "value" : "已允许使用麦克风。请再次按住说话。"
           }
         }
       }

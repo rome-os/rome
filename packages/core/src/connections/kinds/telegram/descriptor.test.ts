@@ -10,7 +10,6 @@
 
 import { afterEach, describe, expect, it } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
-import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
 import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
 import { Bot, type Transformer } from "grammy";
@@ -19,8 +18,11 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { Connection, StreamFault } from "../../types.js";
+import type { Connection } from "../../types.js";
 import { makeTelegramDescriptor } from "./descriptor.js";
+import { type ReceiveFault } from "../../messaging/adapter.js";
+import { hearAll, sendTo } from "../../../test/fake-connections.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
 // A fresh drizzle-backed connections repository per test;
 // opened DBs are closed after each test.
@@ -141,6 +143,10 @@ class FaultBotFactory {
     return this.polling;
   }
 
+  get closed(): boolean {
+    return !this.polling;
+  }
+
   untilPolling(): Promise<void> {
     if (this.polling) return Promise.resolve();
     return new Promise((resolve) => this.pollingWaiters.push(resolve));
@@ -165,7 +171,7 @@ describe("telegram descriptor shape", () => {
   it("exposes an awaitable stop() and forwards saveIncomingAttachments", () => {
     const factory = new FaultBotFactory(true);
     const desc = makeTelegramDescriptor({ createBot: factory.createBot });
-    const talker = driven(desc.capabilities.talker!.build(validCred(), fakeKit().kit));
+    const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
     // stop() returns the adapter's drain promise so registry.stopAll can await
     // grammy's bot.stop() letting in-flight sends / the long-poll finish.
     talker.start(
@@ -184,7 +190,7 @@ describe("telegram descriptor shape", () => {
       attachments: [],
       timestamp: new Date(),
     } satisfies ChannelMessage;
-    void talker.inboundMedia?.materialize(message);
+    void talker.attachments?.save(message);
     return stopped as Promise<void>;
   });
 
@@ -205,7 +211,7 @@ describe("telegram descriptor shape", () => {
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     const received: string[] = [];
     expect(conn.isUnlocked("chat")).toBe(true);
-    conn.hearTalker(async (msg) => {
+    hearAll(registry, async (msg) => {
       received.push(`${msg.where.chatId}:${msg.content.text}`);
       return;
     });
@@ -221,7 +227,7 @@ describe("telegram descriptor shape", () => {
     });
     expect(received).toEqual(["999:hi"]);
 
-    await sendThrough(conn, "999" as ChatId, { text: "yo" });
+    await sendTo(conn, "999" as ChatId, { text: "yo" });
     expect(factory.sent).toEqual([
       { method: "sendMessage", payload: { chat_id: "999", text: "yo", parse_mode: "HTML" } },
     ]);
@@ -232,7 +238,7 @@ describe("telegram inbound delivery", () => {
   it("delivers the transport's message as apps receive it, field for field", async () => {
     const factory = new FaultBotFactory(/* skipInit */ true);
     const desc = makeTelegramDescriptor({ createBot: factory.createBot });
-    const talker = driven(desc.capabilities.talker!.build(validCred(), fakeKit().kit));
+    const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
     const delivered: unknown[] = [];
     talker.start(
       (msg) => void delivered.push(channelMessageOf(msg, "telegram")),
@@ -297,12 +303,12 @@ describe("telegram inbound delivery", () => {
 // registry so we observe exactly what the builder reports.
 function buildTalker(factory: FaultBotFactory): {
   talker: DrivenTalker;
-  faults: StreamFault[];
+  faults: ReceiveFault[];
   start: () => void;
 } {
   const desc = makeTelegramDescriptor({ createBot: factory.createBot });
-  const talker = driven(desc.capabilities.talker!.build(validCred(), fakeKit().kit));
-  const faults: StreamFault[] = [];
+  const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
+  const faults: ReceiveFault[] = [];
   return {
     talker,
     faults,
@@ -411,7 +417,7 @@ describe("telegram send-401 drives renew-once-then-degrade", () => {
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     // The send() 401 surfaces to the caller as CredentialRejected AND triggers
     // the async grant flow: pasted().renew() → refused → degrade "bot".
-    await expect(sendThrough(conn, "999" as ChatId, { text: "hi" })).rejects.toBeInstanceOf(
+    await expect(sendTo(conn, "999" as ChatId, { text: "hi" })).rejects.toBeInstanceOf(
       CredentialRejected,
     );
     await flush();
@@ -433,4 +439,34 @@ describe("telegram send-401 drives renew-once-then-degrade", () => {
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     expect(reUnlocked).not.toBeNull();
   });
+});
+
+describeMessagingAdapter("telegram", () => {
+  const factory = new FaultBotFactory(true);
+  let id = 0;
+  return {
+    descriptor: makeTelegramDescriptor({ createBot: factory.createBot }),
+    credential: validCred(),
+    profile: { botId: "424242", botUsername: "fault_bot" },
+    chatId: "999" as ChatId,
+    heardIn: { chatId: "999", accountId: "111" },
+    say: async (text) => {
+      await factory.untilPolling();
+      await factory.emitUpdate({
+        message: {
+          message_id: ++id,
+          date: 1700000000,
+          text,
+          from: { id: 111, is_bot: false, first_name: "Alice" },
+          chat: { id: 999, type: "private" },
+        },
+      });
+    },
+    sent: () =>
+      factory.sent.map(({ payload }) => ({
+        to: String(payload.chat_id),
+        text: String(payload.text),
+      })),
+    closed: () => factory.closed,
+  };
 });

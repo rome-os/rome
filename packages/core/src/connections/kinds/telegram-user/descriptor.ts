@@ -26,7 +26,7 @@
 // ever arrives — so the Talk epoch polls `checkAuthorization` on its OWN live
 // client on a fixed interval. An auth failure is reported as
 // `CredentialRejected` (→ the grant degrades with reason + timestamp), and the
-// talker goes on, so the next probe reports it again. A network failure is NOT a fault: the live
+// client goes on, so the next probe reports it again. A network failure is NOT a fault: the live
 // NewMessage stream + GramJS reconnection own transport health, so a probe blip
 // stays silent. The probe is a private idiom of this one integration (the only
 // channel with silent-death sessions), NOT a health-check surface on the
@@ -36,7 +36,7 @@
 
 import { Effect, type Scope } from "effect";
 import { z } from "zod";
-import type { TalkDirectory, TalkFeatures } from "../../types.js";
+import { messagingAdapter } from "../../messaging/adapter.js";
 import {
   isTelegramUserSessionRejected,
   openTelegramUserLogin,
@@ -55,7 +55,6 @@ import type {
   ProfileDisplay,
   ProfileRecord,
   SecretRecord,
-  Talker,
 } from "../../types.js";
 import { directoryCursorOffset, directoryPage } from "../../directory-page.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
@@ -340,55 +339,55 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
     chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: session,
     capabilities: {
-      talker: {
-        build(cred, kit): Talker {
+      messaging: messagingAdapter({
+        features: ["attachments", "chats"],
+        createClient(cred, kit) {
           const settings = telegramUserSettingsFromMaterial(cred.material as SecretRecord);
           const adapter = new TelegramUserAdapter(settings);
 
-          const directory: TalkDirectory = {
-            listConversations: (input) =>
-              Effect.gen(function* () {
-                const dialogs = yield* promised(() =>
-                  adapter.listDialogs(directoryCursorOffset(input.cursor) + input.limit),
-                );
-                const query = input.query?.toLocaleLowerCase();
-                const page = directoryPage(
-                  dialogs
-                    .filter((dialog) => !query || dialog.title.toLocaleLowerCase().includes(query))
-                    .sort((left, right) =>
-                      `${left.title}\0${left.id}`.localeCompare(`${right.title}\0${right.id}`),
-                    ),
-                  input,
-                );
-                return {
-                  conversations: page.items.map((dialog) => ({
-                    ref: {
-                      connectionId: kit.connectionId,
-                      chatId: dialog.id as import("@rome-os/app-runtime").ChatId,
-                    },
-                    connectionKind: "telegram_user",
-                    service: "telegram_user",
-                    kind:
-                      dialog.type === "private"
-                        ? ("dm" as const)
-                        : dialog.type === "group"
-                          ? ("group" as const)
-                          : ("channel" as const),
-                    displayName: dialog.title,
-                  })),
-                  ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
-                };
-              }),
-          };
-          const features: TalkFeatures = {
-            inboundMedia: {
-              materialize: (message) => promised(() => adapter.saveIncomingAttachments(message)),
-            },
-            directory,
-          };
           return {
-            run: ({ deliver, rejected }) => {
-              // A refused session is told and the talker runs on, so the next
+            chats: {
+              list: (input) =>
+                Effect.gen(function* () {
+                  const dialogs = yield* promised(() =>
+                    adapter.listDialogs(directoryCursorOffset(input.cursor) + input.limit),
+                  );
+                  const query = input.query?.toLocaleLowerCase();
+                  const page = directoryPage(
+                    dialogs
+                      .filter(
+                        (dialog) => !query || dialog.title.toLocaleLowerCase().includes(query),
+                      )
+                      .sort((left, right) =>
+                        `${left.title}\0${left.id}`.localeCompare(`${right.title}\0${right.id}`),
+                      ),
+                    input,
+                  );
+                  return {
+                    conversations: page.items.map((dialog) => ({
+                      ref: {
+                        connectionId: kit.connectionId,
+                        chatId: dialog.id as import("@rome-os/app-runtime").ChatId,
+                      },
+                      connectionKind: "telegram_user",
+                      service: "telegram_user",
+                      kind:
+                        dialog.type === "private"
+                          ? ("dm" as const)
+                          : dialog.type === "group"
+                            ? ("group" as const)
+                            : ("channel" as const),
+                      displayName: dialog.title,
+                    })),
+                    ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+                  };
+                }),
+            },
+            attachments: {
+              save: (message) => promised(() => adapter.saveIncomingAttachments(message)),
+            },
+            receive: (deliver, rejected) => {
+              // A refused session is told and the client goes on, so the next
               // probe tells it again.
               const tellRefusal = <R>(step: Effect.Effect<void, Error, R>) =>
                 step.pipe(
@@ -416,10 +415,9 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
               }).pipe(Effect.mapError((error) => new Disconnected(error)));
             },
             send: (chatId, msg) => Effect.mapError(adapter.send(chatId, msg), refusalOr),
-            ...features,
           };
         },
-      },
+      }),
     },
   };
 }

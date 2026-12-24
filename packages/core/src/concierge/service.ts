@@ -511,11 +511,10 @@ export interface ConciergeDeps {
     emoji: string,
   ) => Promise<void>;
   /** Whether the account a chat on a connection is on takes a reaction:
-   *  false only when its running connection offers none, such as a Slack
-   *  workspace that refused the app's reactions. Such an account gives a
-   *  Concierge session opened there no `react`, and gets the fallback ✅
-   *  said. A connection that is not running counts as taking one, so an
-   *  outage never changes a session's tools. Absent, every account takes one
+   *  false only when its app has none. Such an account gives a Concierge
+   *  session opened there no `react`, and gets the fallback ✅ said. The answer
+   *  is the same while the connection is not running, so an outage never
+   *  changes a session's tools. Absent, every account takes one
    *  where `reactInChat` is given. */
   takesReaction?: (channel: string) => boolean;
   /** The key a reply in chat `chatId` quotes the message the platform calls

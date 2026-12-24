@@ -16,6 +16,8 @@ import {
 } from "./descriptor.js";
 import { refusal } from "./errors.js";
 import type { DiscordAppCloud } from "./worker.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
+import type { ChatId } from "@rome-os/app-runtime";
 
 const people = { nameOf: async () => undefined };
 
@@ -63,7 +65,7 @@ function running(options: {
     ...people,
   });
   const talker = driven(
-    descriptor.capabilities.talker!.build(
+    descriptor.capabilities.messaging!.createClient(
       { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
       kit,
     ),
@@ -156,7 +158,7 @@ describe("Rome's Discord bot connection", () => {
         }),
         depositUrl: async () => null,
         ...people,
-      }).capabilities.talker!.build(credential, kit),
+      }).capabilities.messaging!.createClient(credential, kit),
     );
     await expect(refused.history?.read("4" as never, { limit: 15 })).rejects.toBeInstanceOf(
       CredentialRejected,
@@ -168,7 +170,7 @@ describe("Rome's Discord bot connection", () => {
         }),
         depositUrl: async () => null,
         ...people,
-      }).capabilities.talker!.build(credential, kit),
+      }).capabilities.messaging!.createClient(credential, kit),
     );
     await expect(gone.history?.read("4" as never, { limit: 15 })).rejects.toThrow(
       "This Discord account sees no chat 4",
@@ -186,7 +188,12 @@ describe("Rome's Discord bot connection", () => {
     expect(talker.reactions).toBeDefined();
     // A chat's history, read from Discord.
     expect(talker.history).toBeDefined();
-    expect(descriptor.capabilities.talker?.reads).toBe(true);
+    expect(descriptor.capabilities.messaging?.features).toEqual([
+      "spaces",
+      "typing",
+      "reactions",
+      "history",
+    ]);
     expect(reader()).toBeDefined();
     await settled();
     expect(saved).toEqual([{ depositKey: "key-2", botId: "1", botUsername: "Rome" }]);
@@ -216,7 +223,7 @@ describe("Rome's Discord bot connection", () => {
     const bindings = rs.fn(() => Effect.never);
     const { talker } = running({ cloud: { connect, bindings } });
     await talker.stop();
-    talker.neededSettings?.();
+    talker.status?.neededSettings?.();
     await settled();
     expect(connect).not.toHaveBeenCalled();
     expect(bindings).not.toHaveBeenCalled();
@@ -233,7 +240,7 @@ describe("Rome's Discord bot connection", () => {
     await settled();
     await reading.talker.stop();
     expect(ended).toEqual(["connect", "bindings"]);
-    expect(reading.talker.checking?.()).toBe(false);
+    expect(reading.talker.status?.checking?.()).toBe(false);
   });
 
   it("reports a refused Rome once on start, also when Connections stops it on hearing so", async () => {
@@ -270,7 +277,7 @@ describe("Rome's Discord bot connection", () => {
     ]) {
       const { talker } = running({ ...options, onFault: (fault) => faults.push(fault) });
       await settled();
-      expect(talker.neededSettings?.()).toEqual([ADD_TO_SERVER]);
+      expect(talker.status?.neededSettings?.()).toEqual([ADD_TO_SERVER]);
       await talker.stop();
     }
     expect(faults).toEqual([]);
@@ -287,13 +294,13 @@ describe("Rome's Discord bot connection", () => {
     const recheck = async (expected: unknown) => {
       await advance(clock, SERVERS_RECHECK_MS + 1);
       const before = bindings.mock.calls.length;
-      talker.neededSettings?.();
+      talker.status?.neededSettings?.();
       await settled();
       expect(bindings).toHaveBeenCalledTimes(before + 1);
-      expect(talker.neededSettings?.()).toEqual(expected);
+      expect(talker.status?.neededSettings?.()).toEqual(expected);
     };
     await settled();
-    expect(talker.neededSettings?.()).toEqual([ADD_TO_SERVER]);
+    expect(talker.status?.neededSettings?.()).toEqual([ADD_TO_SERVER]);
     // Within the recheck window a status read asks the Worker nothing more.
     expect(bindings).toHaveBeenCalledTimes(1);
     // A person's direct messages are enough to hear something.
@@ -342,9 +349,9 @@ describe("Rome's Discord bot connection", () => {
         servers: () => Effect.succeed([{ id: "5", name: "Wall Street", icon: null }]),
       },
     });
-    expect(named.talker.communities?.()).toEqual([]);
+    expect(named.talker.status?.communities?.()).toEqual([]);
     await settled();
-    expect(named.talker.communities?.()).toEqual([
+    expect(named.talker.status?.communities?.()).toEqual([
       { id: "5", name: "Wall Street" },
       { id: "6", name: "Rome Lab" },
       { id: "7", name: "7" },
@@ -355,9 +362,44 @@ describe("Rome's Discord bot connection", () => {
       cloud: { bindings, servers: () => Effect.fail(refusal("discord_unavailable", 503)) },
     });
     await settled();
-    expect(unnamed.talker.communities?.()[0]).toEqual({ id: "5", name: "Old name" });
-    expect(unnamed.talker.neededSettings?.()).toEqual([]);
+    expect(unnamed.talker.status?.communities?.()[0]).toEqual({ id: "5", name: "Old name" });
+    expect(unnamed.talker.status?.neededSettings?.()).toEqual([]);
     await unnamed.talker.stop();
+  });
+
+  it("says its spaces are each server, by the name Discord shows, and the direct messages", async () => {
+    const { talker } = running({
+      cloud: {
+        bindings: () =>
+          Effect.succeed({
+            servers: [
+              { serverId: "5", serverName: "Old name", createdAt: 1 },
+              { serverId: "6", serverName: "Rome Lab", createdAt: 2 },
+            ],
+            users: [],
+          }),
+        servers: () => Effect.succeed([{ id: "5", name: "Wall Street", icon: null }]),
+      },
+    });
+    expect(await talker.spaces!.list()).toEqual([
+      { id: "5", name: "Wall Street" },
+      { id: "6", name: "Rome Lab" },
+      { id: "direct", name: "Direct messages" },
+    ]);
+    await talker.stop();
+  });
+
+  it("cannot say its spaces while the Worker does not answer, and says a refused token is refused", async () => {
+    const failing = async (error: ReturnType<typeof refusal>) => {
+      const { talker } = running({ cloud: { bindings: () => Effect.fail(error) } });
+      const failure = await talker.spaces!.list().catch((error: unknown) => error);
+      await talker.stop();
+      return failure;
+    };
+    expect(await failing(refusal("discord_unavailable", 503))).toMatchObject({
+      message: expect.stringContaining("unavailable"),
+    });
+    expect(await failing(refusal("invalid_token", 401))).toBeInstanceOf(CredentialRejected);
   });
 
   it("settles its status without waiting for Discord to name the servers", async () => {
@@ -365,9 +407,9 @@ describe("Rome's Discord bot connection", () => {
       cloud: { bindings: () => Effect.succeed(WALL_STREET), servers: () => Effect.never },
     });
     await settled();
-    expect(talker.communities?.()).toEqual([{ id: "5", name: "Wall Street" }]);
-    expect(talker.neededSettings?.()).toEqual([]);
-    expect(talker.checking?.()).toBe(false);
+    expect(talker.status?.communities?.()).toEqual([{ id: "5", name: "Wall Street" }]);
+    expect(talker.status?.neededSettings?.()).toEqual([]);
+    expect(talker.status?.checking?.()).toBe(false);
     await talker.stop();
   });
 
@@ -385,13 +427,13 @@ describe("Rome's Discord bot connection", () => {
       clock,
     });
     await advance(clock, SERVERS_RECHECK_MS + 1);
-    expect(talker.communities?.()).toEqual([{ id: "5", name: "Main Street" }]);
-    talker.neededSettings?.();
+    expect(talker.status?.communities?.()).toEqual([{ id: "5", name: "Main Street" }]);
+    talker.status?.neededSettings?.();
     await settled();
     expect(lookups).toBe(2);
-    expect(talker.communities?.()).toEqual([{ id: "5", name: "Main Street" }]);
+    expect(talker.status?.communities?.()).toEqual([{ id: "5", name: "Main Street" }]);
     await advance(clock, SERVER_NAMES_TIMEOUT_MS);
-    expect(talker.communities?.()).toEqual([{ id: "5", name: "Wall Street" }]);
+    expect(talker.status?.communities?.()).toEqual([{ id: "5", name: "Wall Street" }]);
     await talker.stop();
   });
 
@@ -399,13 +441,13 @@ describe("Rome's Discord bot connection", () => {
     const clock = testClock();
     const answer = Deferred.makeUnsafe<Bindings>();
     const { talker } = running({ cloud: { bindings: () => Deferred.await(answer) }, clock });
-    expect(talker.checking?.()).toBe(false);
+    expect(talker.status?.checking?.()).toBe(false);
     await settled();
-    expect(talker.checking?.()).toBe(true);
+    expect(talker.status?.checking?.()).toBe(true);
     Effect.runSync(Deferred.succeed(answer, { servers: [], users: [] }));
     await settled();
-    expect(talker.checking?.()).toBe(false);
-    expect(talker.neededSettings?.()).toEqual([ADD_TO_SERVER]);
+    expect(talker.status?.checking?.()).toBe(false);
+    expect(talker.status?.neededSettings?.()).toEqual([ADD_TO_SERVER]);
     await talker.stop();
   });
 
@@ -416,9 +458,9 @@ describe("Rome's Discord bot connection", () => {
       clock,
     });
     await advance(clock, SERVERS_RECHECK_MS + 2);
-    expect(talker.checking?.()).toBe(false);
-    talker.neededSettings?.();
-    expect(talker.checking?.()).toBe(true);
+    expect(talker.status?.checking?.()).toBe(false);
+    talker.status?.neededSettings?.();
+    expect(talker.status?.checking?.()).toBe(true);
     await talker.stop();
   });
 
@@ -433,7 +475,50 @@ describe("Rome's Discord bot connection", () => {
     await settled();
     expect(bindings).toHaveBeenCalledTimes(1);
     expect(faults).toEqual([]);
-    expect(talker.neededSettings?.()).toEqual([]);
+    expect(talker.status?.neededSettings?.()).toEqual([]);
     await talker.stop();
   });
+});
+
+describeMessagingAdapter("discord_app", () => {
+  const sent: { to: string; text: string }[] = [];
+  let id = 0;
+  return {
+    descriptor: createDiscordAppDescriptor({
+      cloud: cloud({
+        send: (input) =>
+          Effect.sync(() => {
+            sent.push({ to: input.channelId, text: input.content });
+            return { id: "9" };
+          }),
+      }),
+      depositUrl: async () => null,
+      ...people,
+    }),
+    credential: {
+      material: { depositKey: "key-1", botId: "1", botUsername: "Rome" },
+      expiresAt: "never",
+    },
+    profile: { botId: "1", botUsername: "Rome" },
+    chatId: "444444444444444444" as ChatId,
+    heardIn: { chatId: "444444444444444444", accountId: "222222222222222222" },
+    say: (text, { registry, connectionId }) => {
+      const deposit = {
+        id: `${++id}`,
+        channelId: "444444444444444444",
+        serverName: "",
+        channelName: "Direct message",
+        sender: { id: "222222222222222222", username: "ray", globalName: "Ray" },
+        content: text,
+        ts: "2026-11-20T10:00:00.000Z",
+      };
+      const body = new TextEncoder().encode(JSON.stringify(deposit));
+      const signature = createHmac("sha256", "key-1").update(body).digest("hex");
+      return registry.receive(connectionId, {
+        headers: { "x-rome-discord-signature": signature },
+        body,
+      });
+    },
+    sent: () => sent,
+  };
 });

@@ -22,6 +22,7 @@ const NAMES = [
   "system:read_telemetry",
   "system:trust_community",
   "system:stop_trusting_community",
+  "system:change_listening",
 ];
 
 // The verbs a tool's name opens with. A new verb joins the list with the first

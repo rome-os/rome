@@ -20,6 +20,7 @@ import {
 } from "./test-fixtures.js";
 import type { ConnectionsRepository } from "./repository.js";
 import type { Connection } from "./types.js";
+import { hearAll } from "../test/fake-connections.js";
 
 // Ledger factory — a fresh drizzle-backed ledger per test
 
@@ -90,7 +91,7 @@ describe("scenario 1: chat unlocked by its grant", () => {
     const conn = await reg.connect("fake-telegram");
     await reg.giveGrant(conn.connectionKind, conn.id, "bot", validCredential());
     const received: unknown[] = [];
-    conn.hearTalker(async (msg) => {
+    hearAll(reg, async (msg) => {
       received.push(msg);
     });
 
@@ -239,20 +240,20 @@ describe("scenario 4: every grant is a fresh grant", () => {
   it("fixing the same material activates a capability whose build failed", async () => {
     const reg = makeRegistry(makeLedger());
     const fx = makePasteTalk();
-    const talker = fx.descriptor.capabilities.talker!;
+    const talker = fx.descriptor.capabilities.messaging!;
     let failNext = true;
     reg.register({
       ...fx.descriptor,
       capabilities: {
         ...fx.descriptor.capabilities,
-        talker: {
+        messaging: {
           ...talker,
-          build(...args: Parameters<typeof talker.build>) {
+          createClient(...args: Parameters<typeof talker.createClient>) {
             if (failNext) {
               failNext = false;
               throw new Error("build failed");
             }
-            return talker.build(...args);
+            return talker.createClient(...args);
           },
         },
       },

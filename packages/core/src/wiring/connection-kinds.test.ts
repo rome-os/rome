@@ -193,7 +193,7 @@ describe("registerBuiltinConnections", () => {
     });
     // Only a kind with a Talk can be a connected account.
     for (const kind of Object.keys(links)) {
-      expect(registered.get(kind)?.capabilities.talker).toBeDefined();
+      expect(registered.get(kind)?.capabilities.messaging).toBeDefined();
     }
     expect(links).toEqual(BUILTIN_ACCOUNT_LINKS);
     expect(
@@ -364,7 +364,7 @@ function storedCombinations(rules: readonly ChatRuleName[]): ChatSettingsOverrid
 }
 
 const HEARS_MESSAGES = (descriptor: ConnectionDescriptor) =>
-  descriptor.capabilities.talker !== undefined;
+  descriptor.capabilities.messaging !== undefined;
 
 describe("chat rules", () => {
   it("each kind that hears messages declares its chat rules", () => {

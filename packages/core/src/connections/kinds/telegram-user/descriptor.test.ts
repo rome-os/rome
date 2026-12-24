@@ -25,8 +25,11 @@ import { installTestClock } from "../../../test/kit/index.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import type { Credential, ProfileRecord, SecretRecord, StreamFault } from "../../types.js";
+import type { Credential, ProfileRecord, SecretRecord } from "../../types.js";
 import * as telegramUserModule from "./telegram-user.js" with { rstest: "importActual" };
+import { type ReceiveFault } from "../../messaging/adapter.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
+import type { Message } from "../../messaging/message.js";
 
 const fakeState: {
   startError: Error | null;
@@ -122,12 +125,12 @@ function rpcError(code: number | undefined, errorMessage: string): Error {
 
 function buildTalker(deps: Parameters<typeof makeTelegramUserDescriptor>[0] = {}): {
   talker: DrivenTalker;
-  faults: StreamFault[];
+  faults: ReceiveFault[];
   start: () => void;
 } {
   const desc = makeTelegramUserDescriptor(deps);
-  const talker = driven(desc.capabilities.talker!.build(validCred(), fakeKit().kit));
-  const faults: StreamFault[] = [];
+  const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
+  const faults: ReceiveFault[] = [];
   return {
     talker,
     faults,
@@ -187,7 +190,7 @@ describe("telegram_user descriptor shape", () => {
       attachments: [],
       timestamp: new Date(),
     } satisfies ChannelMessage;
-    await expect(h.talker.inboundMedia?.materialize(message)).resolves.toEqual([]);
+    await expect(h.talker.attachments?.save(message)).resolves.toEqual([]);
     // The ChannelMessage reaches the transport as it is, with no `raw` to unwrap.
     expect(fakeState.materialized).toStrictEqual([message]);
     const stopped = h.talker.stop();
@@ -200,7 +203,7 @@ describe("telegram_user descriptor shape", () => {
 describe("telegram_user inbound delivery", () => {
   it("delivers the transport's ChannelMessage as it is, field for field", async () => {
     const desc = makeTelegramUserDescriptor();
-    const talker = driven(desc.capabilities.talker!.build(validCred(), fakeKit().kit));
+    const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
     const delivered: unknown[] = [];
     talker.start(
       (msg) => void delivered.push(msg),
@@ -492,4 +495,33 @@ describe("telegram_user probe → grant degradation (registry)", () => {
       clock.uninstall();
     }
   });
+});
+
+describeMessagingAdapter("telegram_user", () => {
+  let id = 0;
+  return {
+    descriptor: makeTelegramUserDescriptor(),
+    credential: validCred(),
+    profile: { ...telegramUserProfileFromSettings(SETTINGS) },
+    chatId: "dialog-1" as ChatId,
+    heardIn: { chatId: "dialog-1", accountId: "111" },
+    say: async (text) => {
+      await rs.waitFor(() => expect(fakeState.inbound).not.toBeNull());
+      if (fakeState.stopped) return;
+      const message: Message = {
+        id: `said-${++id}`,
+        where: { chatId: "dialog-1" as ChatId, kind: "direct" },
+        sender: { accountId: "111", name: "Alice" },
+        content: { text, attachments: [] },
+        receivedBy: "u-1",
+        mentions: [],
+        saidAt: new Date(),
+        raw: {},
+      };
+      (fakeState.inbound as unknown as (message: Message) => void)(message);
+    },
+    sent: () =>
+      fakeState.sent.map(({ chatId, message }) => ({ to: chatId, text: message.text ?? "" })),
+    closed: () => fakeState.stopped,
+  };
 });

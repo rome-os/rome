@@ -26,7 +26,7 @@ import type {
 import type { AddressBooks } from "../accounts/account-fold.js";
 import type { Accounts } from "../accounts/accounts.js";
 import type { AccountMessages, Messages } from "../history/messages.js";
-import type { PrivateMessageOptions } from "../../connections/types.js";
+import type { PrivateReply } from "../../connections/messaging/adapter.js";
 
 /** Sending on a channel, as core's channels do it: the SDK's send port, typing
  *  indicator included, and a way to reach one account directly. */
@@ -36,25 +36,25 @@ export interface ChannelSend extends AppChannelSend {
    * exists, or null where the channel cannot. When no Connection
    * exists for the channel, `chatFor` rejects with
    * {@link AccountNotConnected}, as `send` does, and so does it while the
-   * Connection has no live talker (locked, awaiting re-authorization).
+   * Connection has no live client (locked, awaiting re-authorization).
    */
   readonly direct: ChannelDirectMessaging | null;
   /**
    * Messages to one account in a chat that no other account reads, which
    * Chats does not record. Null or absent where the channel cannot send them.
-   * It rejects as `direct` does when no Connection or live talker backs it,
+   * It rejects as `direct` does when no Connection or live client backs it,
    * and refuses blank text as `SendRefused` with reason `empty`.
    */
   readonly privately?: PrivateSend | null;
 }
 
-/** Contract: `TalkPrivateMessaging` (connections/types.ts), as promises. */
+/** Contract: `MessagingFeatures.privateReplies` (connections/messaging/adapter.ts), as promises. */
 export interface PrivateSend {
   sendOnlyTo(
     chatId: ChatId,
     accountId: string,
     text: string,
-    options?: PrivateMessageOptions,
+    options?: Omit<PrivateReply, "text">,
   ): Promise<void>;
 }
 
@@ -75,15 +75,6 @@ export interface AccountChats {
     includeTopics?: boolean;
     connectionId?: string;
   }): Promise<ChatDescriptor[]>;
-}
-
-/** A send, or a direct-message lookup, through one of Rome's accounts that
- *  no connection reaches now. */
-export class AccountNotConnected extends Error {
-  constructor(readonly channel: string) {
-    super(`No connection backs channel "${channel}"`);
-    this.name = "AccountNotConnected";
-  }
 }
 
 /**

@@ -11,7 +11,12 @@
  */
 
 import type { ChannelMessage } from "@rome-os/app-runtime";
-import type { ConnectionRegistry } from "../../connections/index.js";
+import {
+  type ConnectionMessaging,
+  type ConnectionRegistry,
+  sendOn,
+  settled,
+} from "../../connections/index.js";
 import {
   AccountCodeExpiredError,
   type AccountCodeContext,
@@ -27,7 +32,6 @@ import { accountCodesIn, normalizedAccountCode } from "../../identity/account-co
 import { createLogger } from "../../logger.js";
 import type { AccountLinkOf } from "./account-links.js";
 import type { Admission, ReadBack } from "./admission.js";
-import { sendThrough } from "./connection-ports.js";
 
 const log = createLogger("account-code-admission");
 
@@ -47,6 +51,7 @@ export interface AccountCodeAdmissionDeps {
   linkOf: AccountLinkOf;
   /** The connection each answer goes out on. */
   registry: Pick<ConnectionRegistry, "get">;
+  messaging: Pick<ConnectionMessaging, "send" | "accountOf">;
   /** The platform of the account that sent `message` on Connection
    *  `connectionId`, as Identity stores it. */
   platformOf: (connectionId: string, message: ChannelMessage) => string;
@@ -57,17 +62,18 @@ export interface AccountCodeAdmissionDeps {
  * for the sender's account, answers, and keeps the message from the chat. It
  * voids every other code the message carries, and in every other message
  * every code, and admits the message unless its text is a code alone in a
- * shared chat on an own account. Admits every message that carries no code
- * without a database read.
+ * shared chat on an own account. Where Rome does not listen, it only voids, and
+ * answers nothing. Admits every message that carries no code without a database
+ * read.
  */
 export function accountCodeAdmission(deps: AccountCodeAdmissionDeps): Admission {
-  return async (connectionId, connectionKind, message) => {
+  return async (connectionId, connectionKind, message, listening) => {
     const codes = accountCodesSeenIn(message);
     if (codes.length === 0) return true;
     const ownAccount = deps.linkOf(connectionKind) === "own_account";
     const direct = message.thread?.kind === "dm";
     const wholeText = looksLikeAccountCode(message.text);
-    if (!ownAccount || !direct || !wholeText) {
+    if (!listening || !ownAccount || !direct || !wholeText) {
       for (const code of codes) await accountCodeVoided(deps.codes, code);
       log.info("account code voided", { connectionId, codes: codes.length });
       return !(ownAccount && wholeText);
@@ -88,7 +94,10 @@ export function accountCodeAdmission(deps: AccountCodeAdmissionDeps): Admission 
     // removed since the message arrived fails the answer, not admission.
     const text = ACCOUNT_CODE_ANSWERS[outcome];
     Promise.resolve()
-      .then(() => sendThrough(deps.registry.get(connectionId), message.chatId, { text }))
+      .then(() => {
+        const connection = deps.registry.get(connectionId);
+        return settled(sendOn(deps.messaging, connection, message.chatId, { text }));
+      })
       .catch(() => {
         // Provider errors may include the rejected request body. Do not log them.
         log.error("account code answer failed", { connectionId });

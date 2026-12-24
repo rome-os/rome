@@ -7,6 +7,7 @@ import { connectionLayerRules } from "./rules/connection-layer.js";
 import { contextEntryRules, contextRules } from "./rules/contexts.js";
 import { deviceRules } from "./rules/devices.js";
 import { featureRulesFor } from "./rules/features.js";
+import { messagingRules } from "./rules/messaging.js";
 import { kindRulesFor } from "./rules/kinds.js";
 import { layerRules, layerRulesFor } from "./rules/layers.js";
 import { libraryRules } from "./rules/library.js";
@@ -538,6 +539,48 @@ describe("checkImports with the device rules", () => {
       "devices/devices.ts:3 → ./store.js [devices-interface-stands-alone]",
       "devices/store.ts:4 → ../api/probe.js [devices-import-nothing-above]",
       "wiring/probe.ts:2 → ../devices/store.js [devices-used-by-interface]",
+    ]);
+  });
+});
+
+describe("checkImports with the Messaging rules", () => {
+  const at = mkdtempSync(join(tmpdir(), "import-rules-messaging-"));
+  afterAll(() => rmSync(at, { recursive: true, force: true }));
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(at, path)), { recursive: true });
+    writeFileSync(join(at, path), text);
+  };
+  put("package.json", JSON.stringify({ type: "module" }));
+  put(
+    "tsconfig.json",
+    JSON.stringify({ compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext" } }),
+  );
+  put("src/connections/errors.ts", "export const errors = 1;\n");
+  put("src/connections/registry.ts", "export type Registry = { id: string };\n");
+  put("src/connections/kinds/telegram/client.ts", "export const telegram = 1;\n");
+  put("src/connections/messaging/adapter.ts", "export const adapter = 1;\n");
+  put("src/chats/chats.ts", "export type Chats = { id: string };\n");
+  put("src/participation/listen.ts", "export const listen = 1;\n");
+  const text = [
+    'import "./adapter.js";',
+    'import "../errors.js";',
+    'import type { Registry } from "../registry.js";',
+    'import "../kinds/telegram/client.js";',
+    'import type { Chats } from "../../chats/chats.js";',
+    'import "../../participation/listen.js";',
+  ].join("\n");
+  put("src/connections/messaging/messaging.ts", text);
+  put("src/connections/messaging/messaging.test.ts", text);
+
+  it("keeps kinds, the registry, Chats and Participation out of Messaging, tests excepted", () => {
+    const lines = checkImports(join(at, "src"), join(at, "tsconfig.json"), messagingRules)
+      .map(formatImportViolation)
+      .map((line) => line.replace(/: .*$/, ""));
+    expect(lines).toEqual([
+      "connections/messaging/messaging.ts:3 → ../registry.js (connections/registry.ts) [messaging-knows-apps-by-interface]",
+      "connections/messaging/messaging.ts:4 → ../kinds/telegram/client.js (connections/kinds/telegram/client.ts) [messaging-knows-apps-by-interface]",
+      "connections/messaging/messaging.ts:5 → ../../chats/chats.js (chats/chats.ts) [messaging-below-chats]",
+      "connections/messaging/messaging.ts:6 → ../../participation/listen.js (participation/listen.ts) [messaging-below-chats]",
     ]);
   });
 });

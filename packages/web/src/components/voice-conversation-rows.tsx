@@ -25,7 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { FormRowSkeleton } from "@/components/form-row-skeleton";
+import { TextSkeleton } from "@/components/inline-skeleton";
 import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { useVoiceConversationInfo } from "@/hooks/use-voice-conversation-info";
 import { fetchJson } from "@/lib/fetch-json";
@@ -79,10 +79,9 @@ export function VoiceConversationRows({
     info.data && (info.data.available ? 2 : 0),
     0,
   );
-  if (awaitsFirstRead(info)) {
-    return Array.from({ length: rows }, (_, index) => <FormRowSkeleton key={index} description />);
-  }
-  if (!info.data?.available) return null;
+  // While the check runs, the rows stand in for themselves: without settings
+  // every control is disabled, and the words wrap as they will.
+  if (awaitsFirstRead(info) ? rows === 0 : !info.data?.available) return null;
 
   const settings = mutation.isPending ? mutation.variables : query.data;
   const update = (patch: Partial<VoiceConversationSettings>, hear: boolean) => {
@@ -142,7 +141,11 @@ export function VoiceConversationRows({
               aria-label={t("system.voiceConversation.voice.title")}
             >
               {/* The name only: the list says what each voice sounds like. */}
-              <SelectValue>{settings?.voice}</SelectValue>
+              <SelectValue
+                placeholder={<TextSkeleton>{VOICE_CONVERSATION_VOICES[0].id}</TextSkeleton>}
+              >
+                {settings?.voice}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent position="popper" align="end">
               {VOICE_CONVERSATION_VOICES.map((voice) => (
@@ -176,7 +179,7 @@ export function VoiceConversationRows({
               id={`${uid}-speed`}
               aria-label={t("system.voiceConversation.speed.title")}
             >
-              <SelectValue />
+              <SelectValue placeholder={<TextSkeleton>1.1×</TextSkeleton>} />
             </SelectTrigger>
             <SelectContent position="popper" align="end">
               {VOICE_CONVERSATION_SPEEDS.map((speed) => (

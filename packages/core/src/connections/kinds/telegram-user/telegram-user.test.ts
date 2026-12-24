@@ -3,8 +3,8 @@ import { channelMessageOf } from "../../../chats/connected-accounts/channel-mess
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { settled } from "../../actor/talker.js";
-import type { Message } from "../../message.js";
+import { settled } from "../../actor/messaging-client.js";
+import type { Message } from "../../messaging/message.js";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import { Api, type TelegramClient } from "telegram";

@@ -228,6 +228,10 @@ final class VoiceInputController {
     @ObservationIgnored var holding = false {
         didSet { revealer?.holding = holding }
     }
+    /// Whether the finger is on Cancel: see `SpokenTextRevealer.cancelling`.
+    @ObservationIgnored var cancelling = false {
+        didSet { revealer?.cancelling = cancelling }
+    }
 
     var active: Bool { state != .idle }
 
@@ -249,6 +253,7 @@ final class VoiceInputController {
         if let chat { service.listening(in: chat) }
         meter = VoiceLevelMeter()
         holding = false
+        cancelling = false
         state = .listening
         // The screen locking would send the app to the background and end listening.
         UIApplication.shared.isIdleTimerDisabled = true
@@ -310,6 +315,7 @@ final class VoiceInputController {
         dictation.cancel()
         finishListening()
         self.anchor = nil
+        handle.view?.crossfade()
         handle.view?.text = anchor.original
         handle.view?.selectedRange = anchor.range
         handle.caret = anchor.range
@@ -421,6 +427,7 @@ final class VoiceInputController {
             self?.draftSync.offer(words, to: text)
         }
         revealer.holding = holding
+        revealer.cancelling = cancelling
         self.revealer = revealer
         revealer.show(insertion)
     }

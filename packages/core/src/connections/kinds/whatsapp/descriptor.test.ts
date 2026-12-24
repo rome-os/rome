@@ -5,7 +5,6 @@ import { accessOf } from "../../access.js";
 import { promised } from "../../promised.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
-import { sendThrough } from "../../../chats/connected-accounts/connection-ports.js";
 import { fakeKit, driven } from "../../test-fixtures.js";
 import type { ChatId, ChannelMessage } from "@rome-os/app-runtime";
 import type { AuthenticationState } from "@whiskeysockets/baileys";
@@ -14,13 +13,16 @@ import { createTestDb } from "../../../test/db.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
-import type { Message } from "../../message.js";
-import type { Credential, RuntimeKit, SecretRecord, StreamFault } from "../../types.js";
+import type { Message } from "../../messaging/message.js";
+import type { Credential, RuntimeKit, SecretRecord } from "../../types.js";
 import { createWhatsAppDescriptor } from "./descriptor.js";
 import { createWhatsAppAuthState } from "./auth-state.js";
 import { WhatsAppUnavailable } from "./errors.js";
 import type { OpenWhatsAppSocket } from "./socket.js";
 import { fakeWhatsApp, noSync } from "./test-fakes.js";
+import { type ReceiveFault } from "../../messaging/adapter.js";
+import { sendTo } from "../../../test/fake-connections.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -67,10 +69,10 @@ function startTalker(kit = runtimeKit(), openSocket?: OpenWhatsAppSocket) {
         auths.push(auth);
         return (openSocket ?? open)(auth);
       },
-    }).capabilities.talker!.build(sessionCred(), kit),
+    }).capabilities.messaging!.createClient(sessionCred(), kit),
   );
   const delivered: Message[] = [];
-  const faults: StreamFault[] = [];
+  const faults: ReceiveFault[] = [];
   talker.start(
     (msg) => void delivered.push(msg),
     (err) => faults.push(err),
@@ -102,7 +104,7 @@ describe("whatsapp descriptor shape", () => {
       createWhatsAppDescriptor({
         syncSink: { ...noSync, upsertContacts },
         openSocket: whatsapp.openSocket,
-      }).capabilities.talker!.build(sessionCred(), runtimeKit()),
+      }).capabilities.messaging!.createClient(sessionCred(), runtimeKit()),
     );
     talker.start(
       () => {},
@@ -239,7 +241,7 @@ describe("whatsapp Talker fault mapping", () => {
       createWhatsAppDescriptor({
         syncSink: noSync,
         openSocket: whatsapp.openSocket,
-      }).capabilities.talker!.build(sessionCred(), runtimeKit()),
+      }).capabilities.messaging!.createClient(sessionCred(), runtimeKit()),
     );
     const stopped = new Promise<void>((resolve) => {
       talker.start(
@@ -316,7 +318,7 @@ describe("whatsapp descriptor over a real registry", () => {
     await rs.waitFor(() => expect(sockets).toHaveLength(1));
     // A send addresses the conversation (the chat JID), and
     // its receipt is the Talk's as it is.
-    const receipt = await sendThrough(conn, "120@g.us" as ChatId, { text: "hi" });
+    const receipt = await sendTo(conn, "120@g.us" as ChatId, { text: "hi" });
     expect(sockets[0]!.sent).toEqual([{ jid: "120@g.us", content: { text: "hi" } }]);
     expect(receipt).toStrictEqual({ chatId: "120@g.us", messageId: "sent-1" });
   });
@@ -386,7 +388,37 @@ describe("whatsapp inbound delivery", () => {
       timestamp: new Date(),
     } satisfies ChannelMessage;
 
-    await expect(talker.inboundMedia?.materialize(message)).resolves.toBe(message.attachments);
+    await expect(talker.attachments?.save(message)).resolves.toBe(message.attachments);
     await talker.stop();
   });
+});
+
+describeMessagingAdapter("whatsapp", () => {
+  const { openSocket, sockets } = fakeWhatsApp({ id: "15550002222:1@s.whatsapp.net" });
+  let id = 0;
+  return {
+    descriptor: createWhatsAppDescriptor({ syncSink: noSync, openSocket }),
+    credential: sessionCred(),
+    profile: { jid: "15550002222@s.whatsapp.net" },
+    chatId: "15550001111@s.whatsapp.net" as ChatId,
+    heardIn: { chatId: "15550001111@s.whatsapp.net", accountId: "15550001111@s.whatsapp.net" },
+    say: async (text) => {
+      await rs.waitFor(() => expect(sockets.length).toBeGreaterThan(0));
+      sockets.at(-1)!.emit("messages.upsert", {
+        messages: [
+          {
+            key: { remoteJid: "15550001111@s.whatsapp.net", id: `said-${++id}`, fromMe: false },
+            pushName: "Alice",
+            messageTimestamp: 1700000000,
+            message: { conversation: text },
+          },
+        ],
+      });
+    },
+    sent: () =>
+      sockets.flatMap(({ sent }) =>
+        sent.map(({ jid, content }) => ({ to: jid, text: String(content.text) })),
+      ),
+    closed: () => sockets.every(({ ended }) => ended),
+  };
 });

@@ -330,7 +330,7 @@ final class ComposerAttachments {
     private(set) var copying = 0
     /// False while the chat's saved draft, or a share, may still come into the
     /// composer. Voice input waits for it.
-    @ObservationIgnored var draftSettled = true
+    var draftSettled = true
 
     var remaining: Int { max(0, Self.limit - images.count { $0.file == nil } - preparing) }
     var isFull: Bool { remaining == 0 }

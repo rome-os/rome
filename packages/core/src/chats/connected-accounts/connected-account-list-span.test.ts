@@ -19,6 +19,7 @@ import {
   type TestDb,
 } from "../../test/helpers.js";
 import { channelList } from "./connected-account-list.js";
+import { portsOver } from "../../test/fake-connections.js";
 
 // The inbound instrumentation the channel-message hook hears every channel
 // through, over the production channel list and fake transports.
@@ -40,10 +41,7 @@ function hear(
       db: testDb.db,
       whatsAppAccounts: noAccounts,
       linkedInAccounts: noAccounts,
-      connections: {
-        registry: createTestConnections(new Map([[channel, transport]])),
-        channelOf: kindChannelOf,
-      },
+      connections: portsOver(createTestConnections(new Map([[channel, transport]]))),
     }),
     "channel-message",
   );
@@ -168,10 +166,7 @@ describe("channel:{name}.handle span", () => {
         db: testDb.db,
         whatsAppAccounts: noAccounts,
         linkedInAccounts: noAccounts,
-        connections: {
-          registry: createTestConnections(new Map([["telegram", transport]])),
-          channelOf: kindChannelOf,
-        },
+        connections: portsOver(createTestConnections(new Map([["telegram", transport]]))),
       }),
       "channel-message",
     );

@@ -5,11 +5,13 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
-import type { Credential, StreamFault } from "../../types.js";
+import type { Credential } from "../../types.js";
 import { createLinkedInDescriptor } from "./descriptor.js";
 import type { OpencliResult, RunOpencli } from "./linkedin-cli.js";
 import type { LinkedInMessageInput, LinkedInSyncSink } from "./linkedin-sync.js";
 import { fakeOpencli, settled } from "./test-fakes.js";
+import { type ReceiveFault } from "../../messaging/adapter.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
 const ok = (payload: unknown): OpencliResult => ({
   code: 0,
@@ -155,7 +157,7 @@ describe("the LinkedIn talker", () => {
 
   function talkerOn(run: RunOpencli, sink: Partial<LinkedInSyncSink> = {}) {
     const time = clock();
-    const faults: StreamFault[] = [];
+    const faults: ReceiveFault[] = [];
     const talker = driven(
       createLinkedInDescriptor({
         syncSink: sink as LinkedInSyncSink,
@@ -163,7 +165,7 @@ describe("the LinkedIn talker", () => {
         maxIntervalMs: 60_000,
         run,
         clock: time,
-      }).capabilities.talker!.build(cred, {} as never),
+      }).capabilities.messaging!.createClient(cred, {} as never),
     );
     const start = () => {
       started.push(talker);
@@ -302,4 +304,44 @@ describe("the LinkedIn talker", () => {
       await expect(talker.send(chatId, { text: "hi" })).rejects.toThrow("Send outcome is unknown");
     });
   });
+});
+
+describeMessagingAdapter("linkedin", () => {
+  const sent: { to: string; text: string }[] = [];
+  const syncSink = {
+    findReplyTarget: async () => ({
+      threadId: "t1",
+      threadUrl: "https://www.linkedin.com/messaging/thread/t1/",
+      participantId: "ACoAAda",
+      selfParticipantId: "ACoAAme",
+    }),
+    getThreadCursors: async () => new Map(),
+    upsertThreads: async () => {},
+    upsertMessages: async () => {},
+  } as unknown as LinkedInSyncSink;
+  return {
+    descriptor: createLinkedInDescriptor({
+      syncSink,
+      minIntervalMs: 60_000,
+      maxIntervalMs: 60_000,
+      run: fakeOpencli(async (args) => {
+        if (args[1] === "inbox") return ok([]);
+        const text = args.find((arg) => arg === "hello");
+        if (text) sent.push({ to: "t1", text });
+        return ok([
+          {
+            status: "sent",
+            thread_id: "t1",
+            message_id: "m1",
+            sender_is_self: true,
+            sent_at: "2026-09-09T12:00:00Z",
+          },
+        ]);
+      }),
+    }),
+    credential: cred,
+    profile: { plainId: "12345", publicId: "ada" },
+    chatId: "t1" as ChatId,
+    sent: () => sent,
+  };
 });

@@ -29,6 +29,7 @@ import { accountLinkOf } from "../chats/connected-accounts/account-links.js";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import type { Logger } from "../logger.js";
 import { createTestDbFile, type TestDb } from "./db.js";
+import { messagingOver } from "./fake-connections.js";
 
 /** The old kinds, each with the platform and account its stored grant
  *  reached. The Slack bot and the WeChat bot were chat connections, with a
@@ -190,6 +191,7 @@ describe("a stored Connection of a kind Rome no longer offers", () => {
     const channels = createChannelsService({
       channels: () => undefined,
       registry,
+      messaging: messagingOver(registry, romeAccounts(repository).accountOf),
       channelOf: (connection) => connection.connectionKind,
       accounts: romeAccounts(repository),
     });

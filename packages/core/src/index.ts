@@ -189,12 +189,14 @@ import { backfillDirectMessageOwners } from "./sessions/direct-message-owners.js
 import { accountEntry } from "./access/application/account-entry.js";
 import { domainOf, domainOfGrant } from "./connections/platform.js";
 import { runningSendersOn } from "./connections/send.js";
+import type { MessagingFeature } from "./connections/messaging/adapter.js";
+import { UnheardSpaces } from "./connections/messaging/unheard-spaces.js";
 import {
-  AccountListening,
   accountAgentResolver,
   byAccount,
   byChannel,
 } from "./chats/connected-accounts/account-agents.js";
+import { arrivals } from "./chats/connected-accounts/arrivals.js";
 import { romeAccounts } from "./chats/connected-accounts/rome-accounts.js";
 import {
   type ConnectionPortsDeps,
@@ -286,8 +288,8 @@ import { createConversationTitleGenerator } from "./core/conversation-title.js";
 import { createSessions, drizzleTurnTiers } from "./agent/index.js";
 import {
   type ChannelSurfaces,
+  MESSAGING_CHANNEL_SURFACE,
   sessionOpeningFor,
-  talkerChannelSurface,
 } from "./core/session-opening.js";
 import { chatPromptFacts } from "./core/chat-prompt-facts.js";
 import { ROME_AGENT_TRAITS } from "./concierge/agent-traits.js";
@@ -310,6 +312,7 @@ import {
 import { ConnectionActions } from "./connections/connection-actions.js";
 import { RomeAddedServices } from "./connections/added-services.js";
 import { RomeConnections } from "./connections/connection-layer/connections.js";
+import { eventAccountFor } from "./connections/connection-layer/event-account.js";
 import { remoteMcp } from "./connections/mcp/adapter.js";
 import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
 import { hashArgs } from "./apps/actions/replay.js";
@@ -371,11 +374,14 @@ import { createWatchSources } from "./concierge/watch-sources.js";
 import { ConnectionIntros } from "./concierge/connection-intros.js";
 import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
 import {
+  connectionMessaging,
   type GrantAccount,
   ConnectionRegistry,
   DrizzleConnectionsRepository,
+  settled,
   startExpiringCredentialRenewal,
   SetupManager,
+  workingFeature,
 } from "./connections/index.js";
 import { listConnectionViews } from "./api/routes/connections.js";
 import { communities } from "./api/routes/trusted-installations.js";
@@ -659,8 +665,6 @@ async function main() {
     kindOf: (connectionId: string) => connectionKindOf(connectionRegistry)(connectionId),
     agentOfKind: (kind: string) => agentOfKindIn(connectionRegistry)(kind),
   };
-  // Rome listens to every account, since each one has its kind's agent.
-  const accountListening = new AccountListening();
   // The connection kind a channel name belongs to. Whatever is keyed by connection kind, such
   // as a descriptor or a channel policy, reads it.
   const connectionKindOfChannel = (name: string) => channelRecords.connectionKindOf(name);
@@ -830,7 +834,7 @@ async function main() {
   // account of a linkable connection kind gets an opaque id, so it never shares an id
   // with an account that came before it.
   const talks = (connectionKind: string) =>
-    connectionRegistry.getDescriptor(connectionKind)?.capabilities.talker !== undefined;
+    connectionRegistry.getDescriptor(connectionKind)?.capabilities.messaging !== undefined;
   const connectionsRepository = new DrizzleConnectionsRepository(db);
   // Where each connect started, and what Rome posts once its account is
   // connected; the posting starts once the Concierge runs, below.
@@ -967,10 +971,18 @@ async function main() {
   const senderPlatformOf = (connectionId: string, message: ChannelMessage): string =>
     accounts.accountOf(connectionId)?.platform ?? platformOfChannel(message.channel);
   const accountCodes = accountCodeContext(db);
+  const unheardSpaces = new UnheardSpaces(db);
+  // Sending and receiving on every account, and what each one's app can do.
+  const messaging = connectionMessaging(
+    connectionRegistry,
+    (id) => accounts.accountOf(id),
+    unheardSpaces,
+  );
   const heardAccountCode = accountCodeAdmission({
     codes: accountCodes,
     linkOf: accountLinkOf(connectionRegistry),
     registry: connectionRegistry,
+    messaging,
     platformOf: senderPlatformOf,
   });
   // A code any channel's history read finds, from the platform or from a copy
@@ -983,17 +995,17 @@ async function main() {
     rulesOf: (connectionKind) => connectionRegistry.getDescriptor(connectionKind)?.chatRules,
   });
   // Every sender is admitted: Rome never asks a sender to pair. Only an account code is taken out of
-  // the chat, and every message said in a chat switched off but a stop said to
-  // Rome.
-  const admit: Admission = async (connectionId, connectionKind, message) => {
+  // the chat, and every message said in a chat switched off, or in a space
+  // where Rome does not listen, but a stop said to Rome.
+  const admit: Admission = async (connectionId, connectionKind, message, listening) => {
     // Before the inbox resolves the sender, so the first message already
     // reads as the guardian's.
     const ownAgent = connectionKind === AGENTS_KIND ? ownAccountAgentOf(message) : null;
     if (ownAgent) giveOwnAgent(ownAgent);
     await readBotsOfPersons(senderPlatformOf(connectionId, message), message);
-    // A code said in a chat switched off is still voided.
-    if (!(await heardAccountCode(connectionId, connectionKind, message))) return false;
-    return heardInChat(connectionId, connectionKind, message);
+    // A code said where Rome does not hear is still voided.
+    if (!(await heardAccountCode(connectionId, connectionKind, message, listening))) return false;
+    return heardInChat(connectionId, connectionKind, message, listening);
   };
   const entryOf: MessageEntry = (connectionId, message, installation) =>
     entrance.message({
@@ -1015,6 +1027,7 @@ async function main() {
     channels: () => builtChannels,
     own: [webchat],
     registry: connectionRegistry,
+    messaging,
     channelOf,
     platformOf: (name: string) => channelRecords.platformOf(name),
     accounts,
@@ -1235,7 +1248,7 @@ async function main() {
   // Set once the email adapter is created (further down). Lets the main-agent
   // runtime context surface Rome's own provisioned inbox address, which is read
   // live when the prefix is cached on the first turn (after boot/provision).
-  let emailAdapterRef: EmailAdapter | null = null;
+  let emailAdapterRef: Pick<EmailAdapter, "getAddress"> | null = null;
   const systemPrompts = createSystemPrompts({
     sources: createPromptSources({
       apps: appCatalog,
@@ -1276,6 +1289,8 @@ async function main() {
       publish: (event) => eventService.publishNow(event),
     },
   });
+  const accountOfEvents = (eventName: string, account?: string) =>
+    eventAccountFor(connections, eventName, account);
   const connectionActions = new ConnectionActions(connections);
   actionRegistry.provide(connectionActions);
   // Whether a turn reaches the devices: the team's, as on the Devices page.
@@ -1491,6 +1506,7 @@ async function main() {
         ),
     ],
     isKnownEventType: (eventName) => eventCatalog.get(eventName) !== undefined,
+    eventAccountFor: accountOfEvents,
   });
   const mailSubscriptions = new MailSubscriptions(events);
   const eventService = new EventService(events, eventCatalog, {
@@ -1622,11 +1638,15 @@ async function main() {
     ownerOf: async (taskId) => (await conciergeTasksRepo.getWithChat(taskId))?.owner ?? null,
   });
   const conciergeTasksRepo = new ConciergeTasksRepository(db);
-  // The connection behind a channel, for what its talker offers that no
+  // The connection behind a channel, for what its app offers that no
   // channel port carries: typing by the dashboard's rule, and reactions.
   const connectionOfChannel = (channel: string) => {
     const id = channelRecords.byId(channel)?.connectionId;
     return id ? connectionRegistry.all().find((connection) => connection.id === id) : undefined;
+  };
+  const workingFeatureOf = <F extends MessagingFeature>(channel: string, feature: F) => {
+    const connection = connectionOfChannel(channel);
+    return connection ? workingFeature(messaging, connection, feature) : null;
   };
   // What the Concierge says in a chat on a connection goes to the platform
   // through the chat's speaker, which records it.
@@ -1666,17 +1686,18 @@ async function main() {
     // What an app chat tells the Concierge about its app.
     describeApp: (appId) => describeApp(appCatalog, appId),
     reactInChat: async (chat, messageId, emoji) => {
-      const added = connectionOfChannel(chat.channel)?.withTalker((talker) =>
-        talker.reactions?.add(chat.threadId as ChatId, messageId, emoji),
-      );
-      if (!added) throw new Error("This chat's account takes no reaction.");
-      await added;
+      const reactions = workingFeatureOf(chat.channel, "reactions");
+      if (!reactions) throw new Error("This chat's account takes no reaction.");
+      await settled(reactions.add(chat.threadId as ChatId, messageId, emoji));
     },
-    // An account whose talker offers no reactions takes none. One whose
-    // connection is not running counts as taking one: the Concierge's tools
-    // are its session's setup, which an outage must not change.
-    takesReaction: (channel) =>
-      connectionOfChannel(channel)?.withTalker((talker) => talker.reactions !== undefined) ?? true,
+    // The Concierge's tools are its session's setup, which an outage must not
+    // change: an account that is down answers as it does while it works, and a
+    // channel with no account counts as taking a reaction.
+    takesReaction: (channel) => {
+      const connection = connectionOfChannel(channel);
+      if (!connection) return true;
+      return messaging.feature(messaging.accountOf(connection), "reactions") !== null;
+    },
     // A status names a message by the platform's id; a reply quotes it by its
     // key where the chat's speaker stands.
     replyKeyOf: (chatId, platformMessageId) =>
@@ -1746,18 +1767,14 @@ async function main() {
   const connectionStatus = new ConnectionStatusMarks({
     chatOf: (chatId) => concierge.connectionChat(chatId),
     add: async (chat, messageKey, emoji) => {
-      const added = connectionOfChannel(chat.channel)?.withTalker((talker) =>
-        talker.reactions?.add(chat.threadId as ChatId, messageKey, emoji),
-      );
-      if (!added) return false;
-      await added;
+      const reactions = workingFeatureOf(chat.channel, "reactions");
+      if (!reactions) return false;
+      await settled(reactions.add(chat.threadId as ChatId, messageKey, emoji));
       return true;
     },
     remove: async (chat, messageKey, emoji) => {
-      const removed = connectionOfChannel(chat.channel)?.withTalker((talker) =>
-        talker.reactions?.remove(chat.threadId as ChatId, messageKey, emoji),
-      );
-      if (removed) await removed;
+      const reactions = workingFeatureOf(chat.channel, "reactions");
+      if (reactions) await settled(reactions.remove(chat.threadId as ChatId, messageKey, emoji));
     },
     // The status names the message by the platform's id; a reply quotes it
     // by its key where the chat's speaker stands.
@@ -1771,9 +1788,7 @@ async function main() {
   });
   const channelSurface: ChannelSurfaces = (channel) => {
     if (channel === WEBCHAT_CHANNEL) return WEBCHAT_SURFACE;
-    const talker = connectionRegistry.getDescriptor(connectionKindOfChannel(channel))?.capabilities
-      .talker;
-    return talker ? talkerChannelSurface(talker) : null;
+    return talks(connectionKindOfChannel(channel)) ? MESSAGING_CHANNEL_SURFACE : null;
   };
   // Who the commits each turn makes name: the member who asked, when they
   // showed their GitHub account, else Rome; the guardian keeps this Rome's own
@@ -1899,6 +1914,7 @@ async function main() {
           deviceActions.connectedServiceOf(name, thread),
         webchatRepo,
         eventSources,
+        eventAccountFor: accountOfEvents,
         sessionTools: (context) => buildConciergeTools(concierge, context),
         commitCreditTools: (context) => commitCreditWired.tools(context),
         taskOwner: async (taskId) =>
@@ -2070,11 +2086,8 @@ async function main() {
       // A connected chat's typing indicator, by the dashboard's typing-dots rule.
       connectionTyping({
         typingOf: (channel) => {
-          const connection = connectionOfChannel(channel);
-          if (!connection?.withTalker((talker) => talker.typing !== undefined)) return null;
-          return (chatId) =>
-            connection.withTalker((talker) => talker.typing?.show(chatId as ChatId)) ??
-            Promise.resolve();
+          const typing = workingFeatureOf(channel, "typing");
+          return typing && ((chatId) => settled(typing.show(chatId as ChatId)));
         },
       }),
       // The status of the message a Concierge turn there works on.
@@ -2341,6 +2354,7 @@ async function main() {
       resolveOneOffDate: (trigger: Trigger) =>
         resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
       hasTriggerType: (type) => routineEngine.hasProvider(type),
+      eventAccountFor: accountOfEvents,
       isTaskChat: async (chatId) => isTaskChat(await webchatRepo.getSession(chatId)),
     },
     devices: deviceToolDeps,
@@ -2353,6 +2367,7 @@ async function main() {
           db,
           githubAppInstall: readGithubAppInstall,
         }),
+      messaging,
       registry: connectionRegistry,
       setups: setupManager,
       // connectionKinds is made later in main, before any turn calls a tool.
@@ -2549,6 +2564,7 @@ async function main() {
     resolveOneOffDate: (trigger: Trigger) =>
       resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
     hasTriggerType: (type) => routineEngine.hasProvider(type),
+    eventAccountFor: accountOfEvents,
     isTaskChat: isTaskChatId,
   });
   const appActionDeps = {
@@ -2703,7 +2719,7 @@ async function main() {
   // Rome's Slack app deposits into this mailbox too, so while it runs the
   // mailbox is drained even when no installed app takes its webhooks; a
   // webhook drained with no app to take it is then dropped
-  // (relay/mailbox-claims.ts). Claims come once talkers start, which is after
+  // (relay/mailbox-claims.ts). Claims come once receiving starts, which is after
   // the drainer exists, so the reload is bound below.
   let refreshRelayDrains: () => void = () => {};
   const mailboxClaims = new MailboxClaims(() => refreshRelayDrains());
@@ -3001,6 +3017,11 @@ async function main() {
           .all()
           .some((connection) => connection.connectionKind === DISCORD_APP_KIND),
       isTrusted: (installationId) => createAccess(db).isTrusted(installationId),
+      // A server Rome is removed from here is listened to again if it comes back.
+      serverRemoved: async (serverId) => {
+        for (const connection of connectionRegistry.find(DISCORD_APP_KIND))
+          unheardSpaces.remove({ account: messaging.accountOf(connection), id: serverId });
+      },
       person: async () => ownBrowserPerson(db, await currentSessionActor()),
       accountLinked: (link) => teamDiscordAccounts.linked(link),
       accounts: {
@@ -3054,29 +3075,31 @@ async function main() {
     if (kind.descriptor) connectionRegistry.register(kind.descriptor);
   }
   addedServices.registerAll();
-  // A delivery settles once Chats has the message on record (Talker.start).
+  // A delivery settles once Chats has the message on record (MessagingClient.receive).
   // The recorder is built from the channels below, so the ports reach it
   // through this late binding; before it exists, nothing is recorded, and a
   // delivery counts as accepted once handed over.
   let recorderOfDeliveries: Pick<InboundRecording, "accepted"> | undefined;
   const accepted: ConnectionPortsDeps["accepted"] = (channel, ref) =>
     recorderOfDeliveries?.accepted(channel, ref) ?? Promise.resolve();
+  const portsDeps: ConnectionPortsDeps = {
+    registry: connectionRegistry,
+    messaging,
+    arrivals: arrivals(messaging, channelOf),
+    admit,
+    entry: entryOf,
+    channelOf,
+    accountOf: (connectionId) => accounts.accountOf(connectionId),
+    heard: (message) => accountProfiles.heard(message),
+    accepted,
+  };
   // Built after every descriptor is registered: each connection kind with a Talk backs
   // its channel's send and inbound ports.
   const channels = channelList({
     db,
     whatsAppAccounts,
     linkedInAccounts,
-    connections: {
-      registry: connectionRegistry,
-      admit,
-      entry: entryOf,
-      channelOf,
-      listening: accountListening,
-      accountOf: (connectionId) => accounts.accountOf(connectionId),
-      heard: (message) => accountProfiles.heard(message),
-      accepted,
-    },
+    connections: portsDeps,
     connectionAccounts: {
       [AGENTS_KIND]: agentsAccounts(listedAgents),
     },
@@ -3120,7 +3143,6 @@ async function main() {
       messages: chatsWired.messages,
       events: chatsEvents,
       adapters: chatsWired.adapters,
-      listens: (connectionId) => accountListening.listens(connectionId),
       // Recorded before its MessageSaid is raised, so held out of catch-up
       // from its record until Agents, MessageSaid's first listener, has
       // taken its own hold, which it does synchronously.
@@ -3132,6 +3154,7 @@ async function main() {
         heardForMs: HEARD_FOR_MS,
         tell: answerUnknownSenders({
           registry: connectionRegistry,
+          messaging,
           publicOrigin: () => getConfiguredInstanceOrigin(),
           connectsOnTeam: (connectionKind) =>
             connectionKind === DISCORD_APP_KIND
@@ -3239,28 +3262,14 @@ async function main() {
   // list when its Connection first unlocks Talk, before its stream starts, and
   // a hook that takes added channels subscribes to it.
   connectionRegistry.onUnlocked("chat", (connection) => {
-    const channel = joinLaterChannel(
-      {
-        registry: connectionRegistry,
-        admit,
-        entry: entryOf,
-        readBack,
-        channelOf,
-        listening: accountListening,
-        accountOf: (connectionId) => accounts.accountOf(connectionId),
-        heard: (message) => accountProfiles.heard(message),
-        accepted,
-        channels,
-      },
-      connection,
-    );
+    const channel = joinLaterChannel({ ...portsDeps, readBack, channels }, connection);
     if (!channel) return;
     recordedChannels.push(...chatsWired.recordedSends([channel]));
     const added = legacyChatIdChannels(
       chatsWired.recordedSends(withInboundSpans([channel], "channel-message")),
     );
     inboundRecorder.addChannels(added);
-    // Subscribe before the new talker starts.
+    // Subscribe before the new account receives.
     const heard = enteredChannels(added);
     hookHeardChannels.push(...heard);
     void connectionMessages.addChannels(heard);
@@ -3368,7 +3377,7 @@ async function main() {
   }
 
   // The transport lifecycle is entirely registry-owned: every channel is a
-  // ConnectionDescriptor whose Talker the registry starts on unlock. No
+  // ConnectionDescriptor whose messaging client the registry starts on unlock. No
   // adapter-level start() loop exists.
 
   if (relayDrains.length > 0) {
@@ -3581,6 +3590,7 @@ async function main() {
       romeNode,
       channelsService,
       chatSettings,
+      messaging,
       actionEngine,
       actionLoader,
       guardianPerson: async () => (await guardianWithAccounts(memberContext(db)))?.person ?? null,
@@ -3606,6 +3616,7 @@ async function main() {
       approvalHandler,
       backendTurnRunner,
       routineEngine,
+      eventAccountFor: accountOfEvents,
       eventCatalog,
       routinesRepo,
       routineRunsRepo,

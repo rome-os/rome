@@ -21,7 +21,7 @@
 import { Clock, Effect, Schedule } from "effect";
 import { z } from "zod";
 import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
-import type { TalkFeatures } from "../../types.js";
+import { messagingAdapter } from "../../messaging/adapter.js";
 import {
   askOpencli,
   OpencliAuthError,
@@ -46,7 +46,6 @@ import type {
   Credential,
   ProfileDisplay,
   ProfileRecord,
-  Talker,
 } from "../../types.js";
 import { createLogger } from "../../../logger.js";
 import { refuseAttachments, refuseReplies, textToSend } from "../../outbound/send-refusals.js";
@@ -247,10 +246,6 @@ export interface LinkedInDescriptorDeps {
   clock?: Clock.Clock;
 }
 
-interface LinkedInTalker extends Talker {
-  getRuntimeDegradation(): CapabilityDegradation | null;
-}
-
 export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): ConnectionDescriptor {
   const run = deps.run ?? runOpencli;
   const sessionScheme = linkedinSessionScheme(run);
@@ -273,11 +268,12 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
     chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: sessionScheme,
     capabilities: {
-      talker: {
+      messaging: messagingAdapter({
+        features: ["directChats"],
         // The inbox is mirrored into the store by the poller; nothing is
         // delivered as an inbound turn.
         receives: false,
-        build(): Talker {
+        createClient() {
           const poller = new LinkedInInboxPoller({
             sink: deps.syncSink,
             run,
@@ -286,24 +282,13 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
           });
 
           const sink = deps.syncSink;
-          const features: TalkFeatures = {};
-          if (sink.findReplyTarget) {
-            features.directMessaging = {
-              chatFor: (address) =>
-                promised(async () => {
-                  const participantId = linkedInMemberIdFromProfileUrl(address) ?? address.trim();
-                  const target = await sink.findReplyTarget?.({ participantId });
-                  return target ? (target.threadId as ChatId) : null;
-                }),
-            };
-          }
           /** The conversation and text of a reply, or a refusal of it. */
           const replyOf = async (chatId: ChatId, msg: OutgoingMessage) => {
             if (msg.kind === "email") throw new Error("LinkedIn replies support plain text only");
             refuseAttachments("linkedin", msg);
             refuseReplies("linkedin", msg);
             const text = textToSend("linkedin", msg);
-            const target = await sink.findReplyTarget?.({ threadId: chatId });
+            const target = await sink.findReplyTarget({ threadId: chatId });
             if (!target) throw new Error("No verified LinkedIn direct conversation for this reply");
             if (
               target.threadId !== chatId ||
@@ -313,11 +298,19 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
             }
             return { target, text };
           };
-          const talker: LinkedInTalker = {
+          return {
+            directChats: {
+              find: (address) =>
+                promised(async () => {
+                  const participantId = linkedInMemberIdFromProfileUrl(address) ?? address.trim();
+                  const target = await sink.findReplyTarget({ participantId });
+                  return target ? (target.threadId as ChatId) : null;
+                }),
+            },
             // v1 is a mirror: nothing is delivered into the agent pipeline, so
             // `deliver` stays unused until LinkedIn messages join the routed
             // inbound path.
-            run: ({ rejected }) =>
+            receive: (_deliver, rejected) =>
               onClock(
                 poller.run((cause) =>
                   rejected(new CredentialRejected({ grant: "session", cause })),
@@ -369,17 +362,10 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
                 );
                 return { chatId, messageId: message.messageId };
               }).pipe((reply) => refusing(reply)),
-            ...features,
-            getRuntimeDegradation(): CapabilityDegradation | null {
-              return poller.getRuntimeDegradation();
-            },
+            status: { degradation: () => poller.getRuntimeDegradation() },
           };
-          return talker;
         },
-        degradation(instance: Talker): CapabilityDegradation | null {
-          return (instance as LinkedInTalker).getRuntimeDegradation();
-        },
-      },
+      }),
     },
   };
 }

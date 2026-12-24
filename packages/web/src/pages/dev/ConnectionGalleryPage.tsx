@@ -1,9 +1,8 @@
 /**
- * Dev-only gallery of every service's Connection detail, for reviewing the
- * credential-slot card layout/copy across ALL services and auth states at
- * once. Renders the card the real `accountCard` presentation adapter makes of
- * each mock `/api/connections` connection through the shared
- * `ConnectionDetailBody`, in a static frame tiled per state section.
+ * Dev-only gallery of every service's page, for reviewing its layout and copy
+ * across all services and states at once. Renders each kind core would list for
+ * the mock `/api/connections` connections through the real `ServicePane`, in a
+ * static frame tiled per state section.
  *
  * Served at `/dev/connections`, gated on `import.meta.env.DEV` in App.tsx like
  * every page in `pages/dev/` — the route and this chunk are dropped from
@@ -30,15 +29,11 @@
  */
 
 import { useEffect } from "react";
-import { ConnectionDetailBody } from "@/components/ConnectionDetail";
-import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
-import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
-import { accountCard, type ConnectionCard, type ConnectionSlot } from "@/lib/connection-cards";
-import type { ApiConnection, GrantDisplay, GrantState } from "@/lib/connections-api";
+import { ServicePane } from "@/components/connections/service-page";
+import type { ApiConnection, GrantDisplay, GrantState, Kind } from "@/lib/connections-api";
 import { statusOfState } from "@/test/connection-state";
 import { KIND_LABELS } from "@/test/kind-labels";
-import { aboutLanguageOf, accountAbout, kindAbout } from "@rome/api-types/connection-about";
-import { getActiveLocale } from "@/i18n";
+import { kindsOf } from "@/test/kinds";
 
 const noop = () => {};
 
@@ -128,8 +123,7 @@ function apiConnection(
     status: statusOfState(connectionState(Object.values(grantStates))),
     grants: grantStates,
     display,
-    // Capability statuses don't drive the card presentation (copy is
-    // hand-written per service), so a neutral projection suffices.
+    // Capability statuses do not show on the page.
     capabilities: {
       chat: { state: "unsupported" },
       act: { state: "unsupported" },
@@ -296,10 +290,9 @@ export default function ConnectionGalleryPrototypePage() {
             </span>
           </h1>
           <p className="text-ui text-muted-foreground">
-            Every service&apos;s connection detail dialog, rendered from mock{" "}
-            <code>/api/connections</code> payloads through the real <code>accountCard</code>{" "}
-            presentation adapter. Every tile is <code>inert</code> and all connection API calls are
-            blocked while this page is mounted, so nothing here can touch your profile.
+            Every service&apos;s connection page, rendered from mock <code>/api/connections</code>{" "}
+            payloads. Every tile is <code>inert</code> and all connection API calls are blocked
+            while this page is mounted, so nothing here can touch your profile.
           </p>
         </header>
 
@@ -311,78 +304,43 @@ export default function ConnectionGalleryPrototypePage() {
   );
 }
 
-/** What a connection lets the agent do, as core writes it on the kinds it
- *  lists; the gallery reads no kinds, so it writes the same words here. */
-function aboutOf(connection: ApiConnection) {
-  const language = aboutLanguageOf(getActiveLocale()) ?? "en";
-  const display = Object.values(connection.display).find((entry) => entry) ?? null;
-  const account = { name: display?.displayName ?? null, handle: display?.handle ?? null };
-  return (
-    (connection.id ? accountAbout(connection.connectionKind, account, language) : undefined) ??
-    kindAbout(connection.connectionKind, language)
-  );
-}
-
 function GallerySection({ scenario }: { scenario: GalleryScenario }) {
-  // One dialog per connection, as an account's detail shows it.
-  const cards = scenario.connections
-    .map((connection) =>
-      accountCard(connection, connection.id ?? connection.connectionKind, aboutOf(connection)),
-    )
-    .filter((card) => !scenario.only || scenario.only.includes(card.service));
-
+  const kinds = kindsOf(scenario.connections).filter(
+    (kind) => !scenario.only || scenario.only.includes(kind.kind),
+  );
   return (
     <section className="space-y-4">
       <div>
         <h2 className="text-section text-foreground">{scenario.title}</h2>
         {scenario.note && <p className="text-ui text-muted-foreground">{scenario.note}</p>}
       </div>
-      {/* `inert` makes every ceremony inside unclickable/unfocusable — the
-          interaction half of the read-only guarantee (the fetch guard covers
+      {/* `inert` makes every control inside unclickable and unfocusable, which is
+          the interaction half of the read-only guarantee (the fetch guard covers
           mount-time effects). */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-2" inert>
-        {cards.map((card) => (
-          <DialogFrame key={card.route} card={card} />
+        {kinds.map((kind) => (
+          <PageFrame key={kind.kind} kind={kind} connections={scenario.connections} />
         ))}
       </div>
     </section>
   );
 }
 
-/** The status core would give the card's account, from its fixture state. */
-function cardStatus(card: ConnectionCard) {
-  const state = card.slots[0]?.state ?? null;
-  if (state === "working") return connectionStatus({ state: "working" });
-  if (state === "broken") return connectionStatus({ state: "broken", reason: "access-refused" });
-  return connectionStatus(
-    null,
-    card.connect && !card.connect.available
-      ? { unavailable: card.connect.unavailableReason ?? "" }
-      : null,
-  );
-}
-
-/**
- * A static dialog chrome (Dialog size="lg" + DialogHeader + DialogBody class
- * stacks) so many details can tile on one page instead of portaling a modal.
- */
-function DialogFrame({ card }: { card: ConnectionCard }) {
+/** A static frame, so many pages can tile on one. */
+function PageFrame({ kind, connections }: { kind: Kind; connections: ApiConnection[] }) {
   return (
     <div className="space-y-2">
-      <p className="font-mono text-aux text-muted-foreground">{card.service}</p>
-      <div className="w-full max-w-2xl rounded-16 border border-border bg-surface text-foreground shadow-25 ring-1 ring-black/5">
-        <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
-            <ConnectionBrandBadge connection={card.service} />
-            <div className="min-w-0 flex-1">
-              <p className="text-ui">{card.label}</p>
-              <StatusIndicator status={cardStatus(card)} className="mt-1" />
-            </div>
-          </div>
-        </div>
-        <div className="px-6 py-4">
-          <ConnectionDetailBody card={card} onRefresh={noop} onFlash={noop} />
-        </div>
+      <p className="font-mono text-aux text-muted-foreground">{kind.kind}</p>
+      <div className="w-full max-w-2xl rounded-16 border border-border bg-app-canvas p-6">
+        <ServicePane
+          view={{ kind, account: null }}
+          connections={connections}
+          onClose={noop}
+          onOpen={noop}
+          onOpenAccount={noop}
+          onRefresh={noop}
+          onFlash={noop}
+        />
       </div>
     </div>
   );

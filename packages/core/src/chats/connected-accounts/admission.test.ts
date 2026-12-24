@@ -1,16 +1,18 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
-import type * as connections from "../../connections/message.js";
-import { legacyMessage } from "../../connections/test-fixtures.js";
+import type * as connections from "../../connections/messaging/message.js";
+import { uncheckedAdapter, legacyMessage } from "../../connections/test-fixtures.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { pasted } from "../../connections/schemes.js";
-import type { ConnectionDescriptor, Talker } from "../../connections/types.js";
+import type { ConnectionDescriptor } from "../../connections/types.js";
 import { AdmissionTimedOut, OrderedAdmission } from "./admission.js";
 import { connectionPorts } from "./connection-ports.js";
 import type { Entry } from "../../participation/entry.js";
+import { type AnyMessagingClient } from "../../connections/messaging/adapter.js";
+import { portsOver } from "../../test/fake-connections.js";
 
 describe("a channel's Connection across epochs", () => {
   let testDb: TestDb | undefined;
@@ -31,15 +33,16 @@ describe("a channel's Connection across epochs", () => {
       grant: "bot",
       auth: pasted(),
       capabilities: {
-        talker: {
-          build(): Talker {
+        messaging: uncheckedAdapter({
+          features: [],
+          createClient(): AnyMessagingClient {
             const state: (typeof instances)[number] = {
               sends: [],
               epoch: instances.length + 1,
             };
             instances.push(state);
             return {
-              run: ({ deliver }) =>
+              receive: (deliver) =>
                 Effect.suspend(() => {
                   state.deliver = deliver;
                   return Effect.never;
@@ -51,7 +54,7 @@ describe("a channel's Connection across epochs", () => {
                 }),
             };
           },
-        },
+        }),
       },
     };
     const registry = new ConnectionRegistry({
@@ -64,7 +67,7 @@ describe("a channel's Connection across epochs", () => {
         message.senderId === "guardian",
     );
     const ports = connectionPorts(
-      { registry, channelOf: kindChannelOf, ...(gated ? { admit } : {}) },
+      { ...portsOver(registry), ...(gated ? { admit } : {}) },
       "discord",
     )!;
     const sibling: string[] = [];
@@ -148,20 +151,21 @@ describe("a channel's Connection across epochs", () => {
       grant: "bot",
       auth: pasted(),
       capabilities: {
-        talker: {
-          build: (): Talker => ({
-            run: (events) =>
+        messaging: uncheckedAdapter({
+          features: [],
+          createClient: (): AnyMessagingClient => ({
+            receive: (hand) =>
               Effect.suspend(() => {
-                deliver = events.deliver;
+                deliver = hand;
                 return Effect.never;
               }),
             send: (chatId) => Effect.succeed({ chatId }),
           }),
-        },
+        }),
       },
     });
     const admit = rs.fn(async () => false);
-    connectionPorts({ registry, admit, channelOf: kindChannelOf }, "telegram");
+    connectionPorts({ ...portsOver(registry), admit }, "telegram");
     const connection = await registry.connect("telegram");
     await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
       material: { token: "t" },
@@ -197,8 +201,14 @@ describe("OrderedAdmission", () => {
     const hear = async (message: ChannelMessage) => {
       heard.push(message.messageId);
     };
-    const stuck = admission.deliver(connection, inbound("stuck"), hear, undefined);
-    const next = admission.deliver(connection, inbound("next"), hear, undefined);
+    const stuck = admission.deliver(connection, inbound("stuck"), hear, {
+      listening: true,
+      installation: undefined,
+    });
+    const next = admission.deliver(connection, inbound("next"), hear, {
+      listening: true,
+      installation: undefined,
+    });
     await expect(stuck).rejects.toBeInstanceOf(AdmissionTimedOut);
     await expect(next).resolves.toBeUndefined();
     expect(heard).toEqual(["next"]);
@@ -227,7 +237,7 @@ describe("OrderedAdmission", () => {
         async (message, entry) => {
           heard.push([message.messageId, entry]);
         },
-        installation,
+        { listening: true, installation },
       );
     }
     // The entry hears the sender's installation as given, and none when absent.
@@ -248,7 +258,7 @@ describe("OrderedAdmission", () => {
         async (message) => {
           heard.push(message.messageId);
         },
-        undefined,
+        { listening: true, installation: undefined },
       ),
     ).resolves.toBeUndefined();
     expect(heard).toEqual([]);

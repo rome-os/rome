@@ -12,6 +12,8 @@ import { recordedChannelOf } from "../chats/connected-accounts/connection-ports.
 import type { RomeAccounts } from "../chats/connected-accounts/rome-accounts.js";
 import type { Connection } from "../connections/types.js";
 import { kindChannelOf } from "../test/db.js";
+import { portsOver, fakeRegistry, messagingOver } from "../test/fake-connections.js";
+import { connectionMessaging } from "../connections/index.js";
 
 // The name-keyed service app actions send and read through, in the main
 // process and, over RPC, in a worker. It finds the Connection itself.
@@ -41,26 +43,21 @@ const RECEIPT: MessageReceipt = { messageId: "m1", chatId: "c1" as ChatId };
 function registryOf(
   connections: Array<{ connectionId: string; service: string }>,
   send: (...args: never[]) => unknown,
-): ChannelsServiceDeps["registry"] {
-  const all = connections.map(({ connectionId, service }) => {
+): Pick<ChannelsServiceDeps, "registry" | "messaging"> {
+  const held = connections.map(({ connectionId, service }) => {
     const talker = {
       send: (...args: unknown[]) => (send as (...a: unknown[]) => unknown)(connectionId, ...args),
     };
-    return {
-      id: connectionId,
-      connectionKind: service,
-      withTalker: (call: (live: typeof talker) => unknown) => call(talker),
-      status: () => ({ chat: { state: "unlocked" } }),
-    } as unknown as Connection;
+    return { id: connectionId, connectionKind: service, client: talker };
   });
-  return { all: () => all };
+  return portsOver(fakeRegistry(held)) as never;
 }
 
 function service(channels: unknown[] = []) {
   const send = rs.fn<ChannelsService["send"]>(async () => RECEIPT);
   const channelsService = createChannelsService({
     channels: () => channels as Channels,
-    registry: registryOf(CONNECTIONS, send),
+    ...registryOf(CONNECTIONS, send),
     channelOf: kindChannelOf,
     platformOf: (channel) => (channel === "whatsapp" ? "whatsapp" : null),
   });
@@ -88,7 +85,7 @@ describe("createChannelsService", () => {
     const send = rs.fn<ChannelsService["send"]>(async () => RECEIPT);
     const channelsService = createChannelsService({
       channels: () => undefined,
-      registry: registryOf([{ connectionId: "tg-b", service: "telegram" }], send),
+      ...registryOf([{ connectionId: "tg-b", service: "telegram" }], send),
       channelOf: () => "b1f0c3d2-0000-4000-8000-000000000001",
     });
 
@@ -103,7 +100,7 @@ describe("createChannelsService", () => {
     const send = rs.fn<ChannelsService["send"]>(async () => RECEIPT);
     const channelsService = createChannelsService({
       channels: () => undefined,
-      registry: registryOf([{ connectionId: "fs-a", service: "feishu" }], send),
+      ...registryOf([{ connectionId: "fs-a", service: "feishu" }], send),
       channelOf: () => "feishu",
       platformOf: () => "lark",
     });
@@ -119,7 +116,7 @@ describe("createChannelsService", () => {
     const send = rs.fn<ChannelsService["send"]>(async () => RECEIPT);
     const early = createChannelsService({
       channels: () => undefined,
-      registry: registryOf(CONNECTIONS, send),
+      ...registryOf(CONNECTIONS, send),
       channelOf: kindChannelOf,
     });
 
@@ -154,7 +151,7 @@ describe("createChannelsService", () => {
 
   it("neither lists nor sends through a Connection with no channel record", async () => {
     const send = rs.fn<ChannelsService["send"]>(async () => RECEIPT);
-    const registry = registryOf(CONNECTIONS, send);
+    const { registry, messaging } = registryOf(CONNECTIONS, send);
     // discord-1 has lost its record, as while `registry.remove` evicts it.
     const channelOf = recordedChannelOf(
       { idOf: (id) => (id === "tg-a" ? "telegram_user" : null) },
@@ -163,6 +160,7 @@ describe("createChannelsService", () => {
     const channelsService = createChannelsService({
       channels: () => undefined,
       registry,
+      messaging,
       channelOf,
     });
 
@@ -285,7 +283,7 @@ describe("ChannelsService — by account", () => {
     const send = rs.fn<ChannelsService["send"]>(async () => RECEIPT);
     const channelsService = createChannelsService({
       channels: () => channels as Channels,
-      registry: registryOf(CONNECTIONS, send),
+      ...registryOf(CONNECTIONS, send),
       channelOf: kindChannelOf,
       accounts,
     });
@@ -346,21 +344,20 @@ describe("ChannelsService — chats", () => {
 
   function listing(listConversations: (input: object) => Promise<unknown>) {
     const talkers: Record<string, object> = {
-      "slack-1": { send: async () => RECEIPT, directory: { listConversations } },
+      "slack-1": { send: async () => RECEIPT, chats: { list: listConversations } },
       "discord-1": { send: async () => RECEIPT },
     };
-    const all = Object.entries({ "slack-1": "slack_app", "discord-1": "discord" }).map(
-      ([id, kind]) =>
-        ({
-          id,
-          connectionKind: kind,
-          withTalker: (call: (live: object) => unknown) => call(talkers[id] as object),
-          status: () => ({ chat: { state: "unlocked" } }),
-        }) as unknown as Connection,
+    const registry = fakeRegistry(
+      Object.entries({ "slack-1": "slack_app", "discord-1": "discord" }).map(([id, kind]) => ({
+        id,
+        connectionKind: kind,
+        client: talkers[id]!,
+      })),
     );
     return createChannelsService({
       channels: () => [] as unknown as Channels,
-      registry: { all: () => all },
+      registry,
+      messaging: messagingOver(registry, accounts.accountOf),
       channelOf: kindChannelOf,
       accounts,
     });
@@ -461,7 +458,7 @@ describe("ChannelsService — a channel Rome serves itself", () => {
     };
     const channelsService = createChannelsService({
       channels: () => undefined,
-      registry: { all: () => [] },
+      ...registryOf([], () => RECEIPT),
       channelOf: () => null,
       own: [webchat as unknown as Channels[number]],
     });
@@ -476,7 +473,7 @@ describe("ChannelsService — a channel Rome serves itself", () => {
   });
 
   it("sends inbound mail to the email account, whatever its record is called", () => {
-    const registry = registryOf(
+    const { registry } = registryOf(
       [
         { connectionId: "discord-1", service: "discord" },
         { connectionId: "mail-b", service: "email" },
@@ -490,7 +487,7 @@ describe("ChannelsService — a channel Rome serves itself", () => {
     );
     expect(emailConnection(registry, opaque)?.id).toBe("mail-b");
 
-    const both = registryOf(
+    const { registry: both } = registryOf(
       [
         { connectionId: "mail-b", service: "email" },
         { connectionId: "mail-a", service: "email" },
@@ -502,11 +499,6 @@ describe("ChannelsService — a channel Rome serves itself", () => {
       () => true,
     );
     expect(emailConnection(both, named)?.id).toBe("mail-a");
-    expect(
-      emailConnection(
-        registryOf(CONNECTIONS, () => RECEIPT),
-        named,
-      ),
-    ).toBeUndefined();
+    expect(emailConnection(registryOf(CONNECTIONS, () => RECEIPT).registry, named)).toBeUndefined();
   });
 });

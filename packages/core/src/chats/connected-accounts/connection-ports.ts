@@ -20,14 +20,16 @@ import type {
   OutgoingMessage,
 } from "@rome-os/app-runtime";
 import { SendRefused } from "@rome-os/app-runtime";
-import type { Effect } from "effect";
-import type {
-  Connection,
-  LiveTalker,
-  TalkFeatureName,
-  TalkHistoryRead,
-} from "../../connections/types.js";
-import { type ConnectionRegistry, settled } from "../../connections/index.js";
+import type { HistoryRange } from "../../connections/messaging/adapter.js";
+import type { Connection } from "../../connections/types.js";
+import {
+  AccountNotConnected,
+  type ConnectionMessaging,
+  type ConnectionRegistry,
+  sendOn,
+  settled,
+  workingFeature,
+} from "../../connections/index.js";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { createLogger } from "../../logger.js";
 import {
@@ -36,13 +38,9 @@ import {
   OrderedAdmission,
   type OrderedAdmissionOptions,
 } from "./admission.js";
+import type { Arrivals } from "./arrivals.js";
 import { channelMessageOf } from "./channel-message.js";
-import {
-  AccountNotConnected,
-  type AccountChats,
-  type ChannelSend,
-  type PrivateSend,
-} from "./connected-account.js";
+import { type AccountChats, type ChannelSend, type PrivateSend } from "./connected-account.js";
 import { ChatBuffers } from "../../participation/conversation-buffer.js";
 import { markArrival } from "../../participation/entrance.js";
 import type { Entry } from "../../participation/entry.js";
@@ -50,12 +48,12 @@ import { type Messages, queryLimit } from "../history/messages.js";
 
 const log = createLogger("channel-ports");
 
-/** Talk Connections already reported as unlocking with no channel record, so
- *  each is reported once, not once per port of its connection kind. */
-const reportedUnrecorded = new Set<string>();
-
 export interface ConnectionPortsDeps {
-  registry: Pick<ConnectionRegistry, "find" | "getDescriptor" | "onUnlocked" | "registeredKinds">;
+  registry: Pick<ConnectionRegistry, "find" | "getDescriptor" | "registeredKinds">;
+  /** Sends, and calls a feature, as the account a Connection reaches. */
+  messaging: Pick<ConnectionMessaging, "send" | "feature" | "accountOf">;
+  /** Gives each inbound port what reaches its channel. */
+  arrivals: Arrivals;
   /** The channel's admission, run before a subscriber hears a
    *  message, which is what gives these ports rule R1. Absent, every message
    *  is admitted. */
@@ -68,8 +66,6 @@ export interface ConnectionPortsDeps {
   /** Names the channel each Connection backs. A Connection it answers null
    *  for backs no port. */
   channelOf: ChannelOf;
-  /** Which Connections the inbound port hears. Absent, every one is heard. */
-  listening?: InboundListening;
   /** The account each Connection reaches, which an inbound message names as
    *  the one it arrived on. Absent, or null for a Connection, a message names
    *  none. */
@@ -80,24 +76,13 @@ export interface ConnectionPortsDeps {
   heard?: (message: ChannelMessage) => void;
   /** Settles once the consumer that accepts inbound messages, Chats, has
    *  accepted message `messageId` said in `chatId` on `channel` through
-   *  Connection `connectionId` (Talker.run). Called before the message is
+   *  Connection `connectionId` (MessagingClient.receive). Called before the message is
    *  handed to any subscriber. Absent, a message counts as accepted once it
    *  is handed over. */
   accepted?: (
     channel: string,
     ref: { connectionId: string; chatId: string; messageId: string },
   ) => Promise<void>;
-}
-
-/**
- * Whether an inbound port hears a Connection now, by its id. `onChange` tells
- * each port the id of a Connection whose answer may have changed, and the port
- * reads `listens` again. A port reads `listens` when a Connection unlocks and
- * on each change, never per message.
- */
-export interface InboundListening {
-  listens(connectionId: string): boolean;
-  onChange(listener: (connectionId: string) => void): void;
 }
 
 /** The name of the channel a Connection backs, or null when it backs none.
@@ -122,11 +107,11 @@ export function recordedChannelOf(
 }
 
 export interface ConnectionPorts {
-  send: ChannelSend | null;
+  send: ChannelSend;
   inbound: ChannelInbound | null;
   directory: AccountChats;
-  /** The chat history the platform keeps, read live, where the Talk reads
-   *  it (`reads`). Null otherwise. */
+  /** The chat history the platform keeps, read live, for an app with the
+   *  feature `history`. Null otherwise. */
   messages: Messages | null;
 }
 
@@ -135,25 +120,23 @@ export interface ConnectionPorts {
  * when the connection kind has no Talk. `channel` defaults to the connection kind's own name,
  * its first channel.
  *
- * Building the ports subscribes the inbound port to the channel's talkers for
- * the registry's lifetime, while `deps.listening` hears each Connection, and
- * admission runs once per message for each subscription. So build one set per
- * registry and channel, as `channelList` does: a second set would run
- * admission twice.
+ * Building the ports subscribes the inbound port to the channel's messages for
+ * the registry's lifetime. So build one set per registry and channel, as
+ * `channelList` does: a second set takes the messages from the first.
  */
 export function connectionPorts(
   deps: ConnectionPortsDeps,
   connectionKind: string,
   channel: string = connectionKind,
 ): ConnectionPorts | null {
-  const talker = deps.registry.getDescriptor(connectionKind)?.capabilities.talker;
-  if (!talker) return null;
+  const adapter = deps.registry.getDescriptor(connectionKind)?.capabilities.messaging;
+  if (!adapter) return null;
   const backing: Backing = { deps, connectionKind, channel };
   return {
-    send: talker.sends === false ? null : connectionSend(backing),
-    inbound: talker.receives === false ? null : connectionInbound(backing),
+    send: connectionSend(backing),
+    inbound: adapter.receives === false ? null : connectionInbound(backing),
     directory: connectionDirectory(backing),
-    messages: talker.reads === true ? connectionMessages(backing) : null,
+    messages: adapter.features.includes("history") ? connectionMessages(backing) : null,
   };
 }
 
@@ -174,12 +157,11 @@ function connectionsOf(backing: Backing): Connection[] {
 }
 
 /**
- * The conversations a channel's Connection can see. A talker says at runtime
- * whether it lists conversations, so the port is present for every channel a
+ * The conversations a channel's Connection can see. An app may not list them, so the port is present for every channel a
  * Talk backs, and one whose Connection lists none answers empty.
  */
 function connectionDirectory(backing: Backing): AccountChats {
-  const { connectionKind } = backing;
+  const { connectionKind, deps } = backing;
   return {
     async listConversations({ connectionId, ...input }) {
       const connections = connectionsOf(backing).filter(
@@ -188,10 +170,8 @@ function connectionDirectory(backing: Backing): AccountChats {
       const listed = await Promise.all(
         connections.map(async (connection) => {
           try {
-            const result = await connection.withTalker((talker) =>
-              talker.directory?.listConversations(input),
-            );
-            return result?.conversations ?? [];
+            const chats = workingFeature(deps.messaging, connection, "chats");
+            return chats ? (await settled(chats.list(input))).conversations : [];
           } catch (err) {
             log.warn("channel_directory.failed", {
               connectionId: connection.id,
@@ -214,7 +194,7 @@ function connectionDirectory(backing: Backing): AccountChats {
  * that message. With no bound, it reads back as far as `limit` reaches.
  */
 function connectionMessages(backing: Backing): Messages {
-  const { channel } = backing;
+  const { channel, deps } = backing;
   return {
     live: true,
     byAccount: null,
@@ -224,11 +204,12 @@ function connectionMessages(backing: Backing): Messages {
       }
       const connection = connectionFor(backing);
       if (!connection) throw new AccountNotConnected(channel);
-      if (!offers(connection, "history")) {
+      const history = workingFeature(deps.messaging, connection, "history");
+      if (!history) {
         throw new Error(`Channel "${channel}" reads no messages while its connection is locked`);
       }
       const cursorId = after ? messageIdOf(after.ref) : undefined;
-      const read: TalkHistoryRead = {
+      const read: HistoryRange = {
         // A live read keeps the platform's own precision, so `since` is not rounded.
         ...(since ? { since } : {}),
         ...(until ? { until } : {}),
@@ -236,7 +217,7 @@ function connectionMessages(backing: Backing): Messages {
         ...(newerThan ? { newerThan } : {}),
         limit: queryLimit(limit),
       };
-      const messages = await callTalker(connection, (talker) => talker.history?.read(chatId, read));
+      const messages = await settled(history.read(chatId, read));
       // A later channel of the kind names itself, not the kind's first one.
       return messages.map((message) => ({ ...message, channel }));
     },
@@ -257,39 +238,8 @@ function connectionFor(backing: Backing): Connection | null {
   return connectionsOf(backing)[0] ?? null;
 }
 
-/**
- * Sends on `connection`'s live talker. A Connection whose credentials are
- * locked or degraded has none, and sending on it refuses with
- * {@link AccountNotConnected}, as a channel no Connection backs does.
- */
-export async function sendThrough(
-  connection: Connection,
-  chatId: ChatId,
-  message: OutgoingMessage,
-): Promise<MessageReceipt> {
-  const sent = connection.withTalker((talker) => talker.send(chatId, message));
-  if (!sent) throw new AccountNotConnected(connection.connectionKind);
-  return sent;
-}
-
-/** Whether `connection`'s live talker offers `feature` now. */
-function offers(connection: Connection, feature: TalkFeatureName): boolean {
-  return connection.withTalker((talker) => talker[feature] !== undefined) ?? false;
-}
-
-/** Calls one of `connection`'s talker features as it is when called, which
- *  rejects once the talker no longer offers it. */
-async function callTalker<T>(
-  connection: Connection,
-  call: (talker: LiveTalker) => Effect.Effect<T, Error> | undefined,
-): Promise<T> {
-  const called = connection.withTalker(call);
-  if (!called) throw new AccountNotConnected(connection.connectionKind);
-  return called;
-}
-
 function connectionSend(backing: Backing): ChannelSend {
-  const { channel } = backing;
+  const { channel, deps } = backing;
   // What `direct` answers while no Connection exists for the channel: the
   // lookup itself says so, the way `send` does, rather than passing for a
   // channel that cannot reach an account directly.
@@ -300,27 +250,25 @@ function connectionSend(backing: Backing): ChannelSend {
     async send(chatId, message) {
       const connection = connectionFor(backing);
       if (!connection) throw new AccountNotConnected(channel);
-      return sendThrough(connection, chatId, message);
+      return settled(sendOn(deps.messaging, connection, chatId, message));
     },
     get direct() {
       const connection = connectionFor(backing);
       if (!connection) return unbacked;
-      // While talk is locked, nothing says direct messaging is missing, so the
-      // lookup stands and asks whichever talker is live when it is called.
-      const offered = connection.withTalker((talker) => talker.directMessaging !== undefined);
-      if (offered === false) return null;
-      const chatFor = (channelUserId: string) =>
-        callTalker(connection, (talker) => talker.directMessaging?.chatFor(channelUserId));
+      const chats = deps.messaging.feature(deps.messaging.accountOf(connection), "directChats");
+      if (!chats) return connection.isUnlocked("chat") ? null : unbacked;
+      const chatFor = (channelUserId: string) => settled(chats.find(channelUserId));
       const direct: ChannelDirectMessaging = { chatFor, conversationFor: chatFor };
       return direct;
     },
     get privately() {
       const connection = connectionFor(backing);
       if (!connection) return unbackedPrivately;
-      // As `direct`: while talk is locked, the port stands and asks whichever
-      // talker is live when it is called.
-      const offered = connection.withTalker((talker) => talker.privateMessaging !== undefined);
-      if (offered === false) return null;
+      const replies = deps.messaging.feature(
+        deps.messaging.accountOf(connection),
+        "privateReplies",
+      );
+      if (!replies) return connection.isUnlocked("chat") ? null : unbackedPrivately;
       const privately: PrivateSend = {
         async sendOnlyTo(chatId, accountId, text, options) {
           // Every kind would send a blank text as an empty message, which its
@@ -328,25 +276,20 @@ function connectionSend(backing: Backing): ChannelSend {
           if (!text.trim()) {
             throw new SendRefused("empty", `A private message to ${accountId} needs text`);
           }
-          return callTalker(connection, (talker) =>
-            talker.privateMessaging?.sendOnlyTo(chatId, accountId, text, options),
-          );
+          return settled(replies.send(chatId, accountId, { text, ...options }));
         },
       };
       return privately;
     },
     get activity() {
       const connection = connectionFor(backing);
-      if (!connection || !offers(connection, "activity")) return null;
+      const working = connection && workingFeature(deps.messaging, connection, "working");
+      if (!working) return null;
       const activity: ChannelActivity = {
-        async begin(input) {
-          const session = await callTalker(connection, (talker) => talker.activity?.begin(input));
-          return (
-            session && {
-              update: (state) => settled(session.update(state)),
-              finish: (result) => settled(session.finish(result)),
-            }
-          );
+        async begin({ chatId, messageId }) {
+          if (!messageId) return null;
+          const stop = await settled(working.show(chatId, messageId));
+          return { update: async () => {}, finish: () => settled(stop) };
         },
       };
       return activity;
@@ -364,9 +307,6 @@ function connectionInbound(backing: Backing): ChannelInbound {
   // One buffer set per subscription, so two subscriptions of one handler stay
   // two, and each subscription's conversations wait only on themselves (R4).
   const subscriptions = new Set<ChatBuffers<InboundEvent>>();
-  // One talker subscription per Connection, fanned out to every handler. A new
-  // epoch starts with no handlers, so each unlock subscribes again (R5).
-  const attached = new Map<string, () => void>();
   const admission = new OrderedAdmission(deps.admit, deps.admission, deps.entry);
 
   // Each subscription's buffer hears one conversation's events one at a time,
@@ -374,7 +314,7 @@ function connectionInbound(backing: Backing): ChannelInbound {
   // order (R4). A conversation is keyed by the Connection it arrived on as
   // well, so two Connections' conversations sharing an id never share a queue.
   // Dispatch returns once every event is buffered and Chats has accepted the
-  // message (Talker.run), so a Talker can await its delivery before it
+  // message (MessagingClient.receive), so a client can await its delivery before it
   // tells its platform. A subscription's waiting events are dropped when it ends
   // (R3); a handler already running keeps running, and its subscriber owns
   // stopping it.
@@ -385,7 +325,7 @@ function connectionInbound(backing: Backing): ChannelInbound {
       entry: Entry | undefined,
       automated: boolean,
     ): Promise<void> => {
-      // A talker delivers the channel's own record, inbound, named after its
+      // A client delivers the channel's own record, inbound, named after its
       // connection kind. The event names the channel and the account it
       // arrived on.
       const account = deps.accountOf?.(connectionId) ?? null;
@@ -412,65 +352,17 @@ function connectionInbound(backing: Backing): ChannelInbound {
       await accepted;
     };
 
-  const listens = (connection: Connection): boolean =>
-    deps.listening?.listens(connection.id) ?? true;
-
   // Admission runs whether or not anyone subscribes yet: the Agents channel
-  // links an agent to the guardian even before Rome listens to it. A channel that is
-  // not listened to hears nothing, so not even admission runs: its talker
-  // stays up for sending, and what it delivers reaches no handler.
-  const attach = (connection: Connection): void => {
-    attached.get(connection.id)?.();
-    attached.delete(connection.id);
-    // A removed Connection's subscription goes when its successor attaches.
-    const live = new Set(connectionsOf(backing).map((each) => each.id));
-    for (const [id, detach] of attached) {
-      if (live.has(id)) continue;
-      detach();
-      attached.delete(id);
-    }
-    if (!listens(connection)) return;
+  // links an agent to the guardian even before Rome listens to it.
+  deps.arrivals.onChannel(channel, (connection, message, listening) => {
     const dispatch = dispatchFrom(connection.id);
-    const detach = connection.hearTalker((message) =>
-      admission.deliver(
-        connection,
-        channelMessageOf(message, channel),
-        (heard, entry) =>
-          dispatch(heard, entry, message.sender.isBot === true || message.sender.viaApp === true),
-        message.sender.installation,
-      ),
+    return admission.deliver(
+      connection,
+      channelMessageOf(message, channel),
+      (heard, entry) =>
+        dispatch(heard, entry, message.sender.isBot === true || message.sender.viaApp === true),
+      { listening, installation: message.sender.installation },
     );
-    if (detach) attached.set(connection.id, detach);
-  };
-
-  // Fires now for each Connection already unlocked, then at every unlock.
-  deps.registry.onUnlocked("chat", (connection) => {
-    if (connection.connectionKind !== backing.connectionKind) return;
-    const named = deps.channelOf(connection);
-    if (named === channel) attach(connection);
-    // A record is claimed before a Talk Connection first unlocks, so a missing
-    // one is a wiring fault, and this Connection's messages go unheard.
-    if (named === null && !reportedUnrecorded.has(connection.id)) {
-      reportedUnrecorded.add(connection.id);
-      log.warn("channel_ports.unrecorded_connection", {
-        connectionId: connection.id,
-        connectionKind: connection.connectionKind,
-      });
-    }
-  });
-
-  // A Connection starts being heard once unlocked, and stops by dropping its
-  // talker subscription. The subscribers stay, so a Connection heard again
-  // reaches the same handlers.
-  deps.listening?.onChange((changed) => {
-    const connection = connectionsOf(backing).find((each) => each.id === changed);
-    if (!connection) return;
-    if (!listens(connection)) {
-      attached.get(connection.id)?.();
-      attached.delete(connection.id);
-      return;
-    }
-    if (!attached.has(connection.id)) attach(connection);
   });
 
   return {
@@ -487,10 +379,10 @@ function connectionInbound(backing: Backing): ChannelInbound {
     },
     get media() {
       const connection = connectionFor(backing);
-      if (!connection || !offers(connection, "inboundMedia")) return null;
+      const attachments = connection && workingFeature(deps.messaging, connection, "attachments");
+      if (!attachments) return null;
       const media: ChannelInboundMedia = {
-        materialize: (message) =>
-          callTalker(connection, (talker) => talker.inboundMedia?.materialize(message)),
+        materialize: (message) => settled(attachments.save(message)),
       };
       return media;
     },

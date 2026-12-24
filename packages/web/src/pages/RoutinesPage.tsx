@@ -1458,6 +1458,8 @@ function CreateRoutineModal({
   // Server/network failures are not field validation, so they render in a
   // dedicated banner rather than against any single field.
   const [serverError, setServerError] = useState("");
+  // The accounts the event can be about, once the server says one must be chosen.
+  const [eventAccounts, setEventAccounts] = useState<string[]>([]);
 
   // Live action catalog — fetched fresh on every modal open (the hook mounts
   // with the modal and uses staleTime 0) so mid-session app installs show up.
@@ -1509,6 +1511,7 @@ function CreateRoutineModal({
           selectedDays: z.array(z.string()),
           dayOfMonth: z.string(),
           eventName: z.string(),
+          eventAccount: z.string(),
           sourcePattern: z.string(),
           actionName: z.string(),
           argsText: z.string(),
@@ -1631,6 +1634,7 @@ function CreateRoutineModal({
       selectedDays: [] as string[],
       dayOfMonth: "1",
       eventName: "",
+      eventAccount: "",
       sourcePattern: "",
       actionName: "",
       argsText: "{}",
@@ -1670,6 +1674,7 @@ function CreateRoutineModal({
         trigger = {
           type: "event-bus",
           eventName: value.eventName.trim(),
+          ...(value.eventAccount ? { account: value.eventAccount } : {}),
           ...(value.sourcePattern.trim() ? { sourcePattern: value.sourcePattern.trim() } : {}),
         };
       } else {
@@ -1692,6 +1697,11 @@ function CreateRoutineModal({
         });
         if (!res.ok) {
           const data = await res.json().catch(() => ({}));
+          if (Array.isArray(data.eventAccounts)) {
+            setEventAccounts(data.eventAccounts);
+            setServerError(t("modal.errors.eventAccountRequired"));
+            return;
+          }
           setServerError(data.error || t("modal.errors.createFailed"));
           return;
         }
@@ -1961,7 +1971,11 @@ function CreateRoutineModal({
                             <Input
                               id="routine-eventname"
                               value={field.state.value}
-                              onChange={(e) => field.handleChange(e.target.value)}
+                              onChange={(e) => {
+                                field.handleChange(e.target.value);
+                                form.setFieldValue("eventAccount", "");
+                                setEventAccounts([]);
+                              }}
                               onBlur={field.handleBlur}
                               placeholder={t("modal.placeholders.eventName")}
                               className="font-mono"
@@ -1975,6 +1989,29 @@ function CreateRoutineModal({
                         );
                       }}
                     </form.Field>
+                    {eventAccounts.length > 0 && (
+                      <form.Field name="eventAccount">
+                        {(field) => (
+                          <Field>
+                            <FieldLabel htmlFor="routine-eventaccount">
+                              {t("modal.fields.eventAccount")}
+                            </FieldLabel>
+                            <Select value={field.state.value} onValueChange={field.handleChange}>
+                              <SelectTrigger id="routine-eventaccount">
+                                <SelectValue placeholder={t("modal.placeholders.eventAccount")} />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {eventAccounts.map((account) => (
+                                  <SelectItem key={account} value={account}>
+                                    {account}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </Field>
+                        )}
+                      </form.Field>
+                    )}
                     <form.Field name="sourcePattern">
                       {(field) => (
                         <Field>

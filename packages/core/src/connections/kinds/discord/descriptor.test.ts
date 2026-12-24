@@ -14,10 +14,11 @@ import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { DiscordjsError, DiscordjsErrorCodes } from "discord.js";
 import { fakeKit, acting, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
-import type * as connections from "../../message.js";
+import type * as connections from "../../messaging/message.js";
 import type { ConnectionApiRequest, ConnectionApiResult } from "../../../apps/platform-requests.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import type { StreamFault } from "../../types.js";
+import { type ReceiveFault } from "../../messaging/adapter.js";
+import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
 // ── Fake DiscordAdapter (module mock) ──────────────────────────────────────
 // Captures the config the descriptor passes (so we can drive onGatewayFault)
@@ -133,15 +134,18 @@ function discordError(code: DiscordjsErrorCodes): DiscordjsError {
 
 function buildTalker(startError: unknown = null): {
   talker: DrivenTalker;
-  faults: StreamFault[];
+  faults: ReceiveFault[];
   start: () => void;
 } {
   fakeState.startError = startError;
   const desc = makeDiscordDescriptor(deps);
   const talker = driven(
-    desc.capabilities.talker!.build(validCred(), fakeKit({ connectionId: "discord-test" }).kit),
+    desc.capabilities.messaging!.createClient(
+      validCred(),
+      fakeKit({ connectionId: "discord-test" }).kit,
+    ),
   );
-  const faults: StreamFault[] = [];
+  const faults: ReceiveFault[] = [];
   return {
     talker,
     faults,
@@ -172,9 +176,9 @@ beforeEach(() => {
 describe("discord descriptor shape", () => {
   it("exposes inbound media and returns an awaitable stop()", async () => {
     const h = buildTalker();
-    await expect(h.talker.directMessaging?.chatFor("alice")).resolves.toBe("dm-alice");
+    await expect(h.talker.directChats?.find("alice")).resolves.toBe("dm-alice");
     h.start();
-    const inboundMedia = h.talker.inboundMedia;
+    const attachments = h.talker.attachments;
     const message = {
       channel: "discord",
       direction: "inbound",
@@ -185,7 +189,7 @@ describe("discord descriptor shape", () => {
       attachments: [],
       timestamp: new Date(),
     } satisfies ChannelMessage;
-    await expect(inboundMedia?.materialize(message)).resolves.toEqual([]);
+    await expect(attachments?.save(message)).resolves.toEqual([]);
     const stopped = h.talker.stop();
     expect(stopped).toBeInstanceOf(Promise);
     await stopped;
@@ -195,7 +199,10 @@ describe("discord descriptor shape", () => {
     const commands = { list: [], ran: async () => "", suggest: async () => [] };
     const commandsOf = rs.fn(() => commands);
     const desc = makeDiscordDescriptor({ ...deps, commandsOf });
-    desc.capabilities.talker!.build(validCred(), fakeKit({ connectionId: "discord-test" }).kit);
+    desc.capabilities.messaging!.createClient(
+      validCred(),
+      fakeKit({ connectionId: "discord-test" }).kit,
+    );
 
     expect(commandsOf).toHaveBeenCalledWith("discord-test");
     expect(fakeState.lastConfig?.commands).toBe(commands);
@@ -211,11 +218,10 @@ describe("discord descriptor shape", () => {
     expect(fakeState.sent).toEqual([{ chatId: "chan-1", message: { text: "hi" } }]);
   });
 
-  it("exposes provider-neutral activity", async () => {
+  it("shows typing while Rome works on a message", async () => {
     const h = buildTalker();
     h.start();
-    const session = await h.talker.activity?.begin({ chatId: "chan-2" as ChatId });
-    await session?.update("working");
+    await h.talker.working?.show("chan-2" as ChatId, "msg-1");
     expect(fakeState.typedThread).toBe("chan-2");
   });
 
@@ -227,16 +233,16 @@ describe("discord descriptor shape", () => {
       guildName: "Rome",
       type: "text" as const,
     }));
-    const directory = buildTalker().talker.directory;
+    const chats = buildTalker().talker.chats;
 
-    const first = await directory?.listConversations({ limit: 2 });
+    const first = await chats?.list({ limit: 2 });
     expect(first?.conversations.map((entry) => entry.ref)).toEqual([
       { connectionId: "discord-test", chatId: "channel-0" },
       { connectionId: "discord-test", chatId: "channel-1" },
     ]);
     expect(first?.nextCursor).toBeTruthy();
 
-    const second = await directory?.listConversations({
+    const second = await chats?.list({
       limit: 2,
       cursor: first?.nextCursor,
     });
@@ -279,9 +285,9 @@ describe("discord descriptor shape", () => {
         parentId: "text-1",
       },
     ];
-    const directory = buildTalker().talker.directory;
+    const chats = buildTalker().talker.chats;
 
-    const settingsOwners = await directory?.listConversations({ limit: 10 });
+    const settingsOwners = await chats?.list({ limit: 10 });
     expect(settingsOwners?.conversations).toEqual([
       expect.objectContaining({
         ref: { connectionId: "discord-test", chatId: "news-1" },
@@ -300,7 +306,7 @@ describe("discord descriptor shape", () => {
       expect(conversation).not.toHaveProperty("parent");
     }
 
-    const withThreads = await directory?.listConversations({ limit: 10, includeTopics: true });
+    const withThreads = await chats?.list({ limit: 10, includeTopics: true });
     expect(withThreads?.conversations.find(({ ref }) => ref.chatId === "thread-1")).toEqual(
       expect.objectContaining({
         kind: "topic",
@@ -321,9 +327,9 @@ describe("discord descriptor shape", () => {
       { ...chat, id: "thread-2", name: "seen", type: "thread", parentId: "text-1", archived: true },
       { ...chat, id: "thread-3", name: "old", type: "thread", parentId: "text-1", archived: true },
     ];
-    const directory = buildTalker().talker.directory;
+    const chats = buildTalker().talker.chats;
 
-    const listed = await directory?.listConversations({ limit: 10, includeArchived: true });
+    const listed = await chats?.list({ limit: 10, includeArchived: true });
 
     expect(
       listed?.conversations.map(({ ref, archived }) => [ref.chatId, archived ?? false]),
@@ -334,7 +340,7 @@ describe("discord descriptor shape", () => {
       ["thread-2", true],
     ]);
 
-    const withoutArchived = await directory?.listConversations({ limit: 10, includeTopics: true });
+    const withoutArchived = await chats?.list({ limit: 10, includeTopics: true });
     expect(withoutArchived?.conversations.map(({ ref }) => ref.chatId)).toEqual([
       "text-1",
       "thread-1",
@@ -342,13 +348,11 @@ describe("discord descriptor shape", () => {
 
     // A chat the bot may not see is not listed.
     fakeState.hidden = ["thread-1"];
-    const seen = await directory?.listConversations({ limit: 10, includeTopics: true });
+    const seen = await chats?.list({ limit: 10, includeTopics: true });
     expect(seen?.conversations.map(({ ref }) => ref.chatId)).toEqual(["text-1"]);
 
     fakeState.ready = false;
-    await expect(directory?.listConversations({ limit: 10 })).rejects.toThrow(
-      "Discord is not connected yet",
-    );
+    await expect(chats?.list({ limit: 10 })).rejects.toThrow("Discord is not connected yet");
   });
 
   it("pages a listing of archived threads from one read of the archives", async () => {
@@ -363,12 +367,12 @@ describe("discord descriptor shape", () => {
       archived: true,
     });
     fakeState.archivedThreads = [old("thread-1", "a"), old("thread-2", "b")];
-    const directory = buildTalker().talker.directory;
+    const chats = buildTalker().talker.chats;
 
-    const first = await directory?.listConversations({ limit: 2, includeArchived: true });
+    const first = await chats?.list({ limit: 2, includeArchived: true });
     // A rename between pages would shift a fresh read's offsets.
     fakeState.archivedThreads = [old("thread-1", "a"), old("thread-2", "z")];
-    const second = await directory?.listConversations({
+    const second = await chats?.list({
       limit: 2,
       includeArchived: true,
       cursor: first?.nextCursor,
@@ -382,15 +386,15 @@ describe("discord descriptor shape", () => {
     expect(second?.nextCursor).toBeUndefined();
     expect(fakeState.archiveReads).toBe(1);
     // Another listing running alongside keeps its own snapshot.
-    const other = await directory?.listConversations({ limit: 2, includeArchived: true });
-    const again = await directory?.listConversations({ limit: 2, includeArchived: true });
+    const other = await chats?.list({ limit: 2, includeArchived: true });
+    const again = await chats?.list({ limit: 2, includeArchived: true });
     await expect(
-      directory?.listConversations({ limit: 2, includeArchived: true, cursor: other?.nextCursor }),
+      chats?.list({ limit: 2, includeArchived: true, cursor: other?.nextCursor }),
     ).resolves.toBeDefined();
     expect(again?.nextCursor).toBeDefined();
     // The snapshot ends with its last page.
     await expect(
-      directory?.listConversations({ limit: 2, includeArchived: true, cursor: first?.nextCursor }),
+      chats?.list({ limit: 2, includeArchived: true, cursor: first?.nextCursor }),
     ).rejects.toThrow("This Discord listing has expired");
   });
 
@@ -448,7 +452,10 @@ describe("discord inbound delivery", () => {
   it("delivers the transport's message as it is, field for field", async () => {
     const desc = makeDiscordDescriptor(deps);
     const talker = driven(
-      desc.capabilities.talker!.build(validCred(), fakeKit({ connectionId: "discord-test" }).kit),
+      desc.capabilities.messaging!.createClient(
+        validCred(),
+        fakeKit({ connectionId: "discord-test" }).kit,
+      ),
     );
     const delivered: connections.Message[] = [];
     talker.start(
@@ -544,4 +551,32 @@ describe("discord Talker fault mapping", () => {
     expect(h.faults[0]).toBeInstanceOf(Disconnected);
     expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
   });
+});
+
+describeMessagingAdapter("discord", () => {
+  let id = 0;
+  return {
+    descriptor: makeDiscordDescriptor(deps),
+    credential: validCred(),
+    profile: { botId: "bot-1", botUsername: "rome" },
+    chatId: "channel-1" as ChatId,
+    heardIn: { chatId: "channel-1", accountId: "user-1" },
+    say: (text) =>
+      fakeState.inbound?.({
+        id: `said-${++id}`,
+        where: { chatId: "channel-1" as ChatId, kind: "group" },
+        sender: { accountId: "user-1", name: "Alice" },
+        content: { text, attachments: [] },
+        receivedBy: "bot-1",
+        mentions: [],
+        saidAt: new Date(),
+        raw: {},
+      }),
+    sent: () =>
+      fakeState.sent.map(({ chatId, message }) => ({
+        to: chatId,
+        text: (message as { text: string }).text,
+      })),
+    closed: () => fakeState.stopCalls > 0,
+  };
 });

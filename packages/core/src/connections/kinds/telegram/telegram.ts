@@ -10,7 +10,7 @@ import {
   saveIncomingAttachmentPayloads,
 } from "../../inbound/attachment-files.js";
 import { createLogger } from "../../../logger.js";
-import type * as connections from "../../message.js";
+import type * as connections from "../../messaging/message.js";
 import { promised } from "../../promised.js";
 import {
   ALL_ATTACHMENT_TYPES,

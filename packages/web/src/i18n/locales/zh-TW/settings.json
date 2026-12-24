@@ -176,15 +176,15 @@
       "signInBlocked": "請先登入 {{host}}。瀏覽器沒有自動開啟登入頁。",
       "openPage": "開啟登入頁",
       "openPageAgain": "重新開啟登入頁",
-      "broken": "{{name}} 不再接受 Rome 的存取。重新連線後才能繼續使用。",
       "askInChat": "在聊天裡直接讓 Rome 做這些事。",
       "showAll": "顯示全部 {{count}} 項",
       "nothing": "這個服務沒有告訴 Rome 它能做什麼。",
-      "disconnectBody": "Rome 將無法再使用它，也會忘記它的網址。重新連線時需要再次填寫網址。"
+      "disconnectBody": "Rome 將無法再使用它，也會忘記它的網址。重新連線時需要再次填寫網址。",
+      "can": "Rome 可以"
     },
     "loadFailedFallback": "載入連線失敗。",
     "accounts": {
-      "add": "新增另一個帳號",
+      "add": "新增帳號",
       "addedNotShown": "帳號已連線，可在連線清單中找到。",
       "noAgent": "無。Rome 不監聽此帳號。",
       "agentSpeaksAs": "以此帳號的身分發言",
@@ -192,35 +192,27 @@
       "noAgentTitle": "無代理",
       "agentNone": "Rome 不監聽此帳號",
       "open": "開啟 {{name}}",
-      "finishSetup": "完成設定",
-      "finishSetupOf": "完成設定 {{name}}",
-      "openShort": "開啟",
       "disconnectConfirm": "中斷連線：{{name}}",
       "disconnected": "已斷開 {{name}}。",
-      "disconnectedUnnamed": "已斷開這個帳號。"
+      "disconnectedUnnamed": "已斷開這個帳號。",
+      "heading": "帳號",
+      "signInExpired": "登入已過期",
+      "accountUnknown": "Rome 無法確認這是哪個帳號",
+      "needsSetup": "需要設定",
+      "search": "搜尋帳號",
+      "searchWithServers": "搜尋帳號和伺服器"
     },
     "tile": {
       "connected": "已連線",
       "attention": "需要處理",
       "fix": "處理",
-      "fixOf": "處理 {{name}}"
+      "fixOf": "處理 {{name}}",
+      "accounts": "{{n}} 個帳號"
     },
     "advanced": {
       "github_app": "進階"
     },
-    "headings": {
-      "connected": "這個連線讓你的 agent 能",
-      "primary": "連線後，你的 agent 將能",
-      "secondary": "新增後，你的 agent 還能",
-      "availableToAdd": "可新增"
-    },
     "oauth": {
-      "unavailable": "此主機上無法使用該整合。",
-      "accessActive": "存取有效",
-      "accessExpired": "存取已過期 — 重新連線以繼續使用",
-      "reconnect": "重新連線",
-      "reconnecting": "正在重新連線帳號…",
-      "resumePending": "你已開始連線 {{label}} 但尚未完成。請在 {{label}} 上繼續，或取消。",
       "advanced": {
         "github": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"
       },
@@ -229,121 +221,11 @@
           "install": "在儲存庫上安裝 Rome 的 GitHub App",
           "personal": "核准 {{login}} 的新權限",
           "organization": "{{login}} 的組織所有者核准新權限後才能用"
-        },
-        "install": "去 GitHub 安裝 / 選儲存庫",
-        "newPermissions": {
-          "review": "去 GitHub 核准 {{login}} 的權限"
-        },
-        "repositories": {
-          "all": "{{login}}：全部",
-          "picked": "{{login}}：{{names}}",
-          "pickedMore": "{{login}}：{{names}}，還有 {{more}} 個",
-          "unlisted": "{{login}}：部分儲存庫",
-          "separator": "、"
-        }
-      },
-      "notion": {
-        "pages": {
-          "listed": "頁面：{{names}}",
-          "listedMore": "頁面：{{names}}，還有 {{more}} 個",
-          "listedUncounted": "頁面：{{names}} 等",
-          "none": "Rome 沒找到分享的頁面",
-          "untitled": "未命名",
-          "separator": "、"
         }
       },
       "shopify": {
-        "connect": "在 Shopify 中連線",
         "ownApp": "使用你自己的 Shopify 應用程式",
         "installNote": "Shopify 會在新分頁中開啟，你在那裡選擇商店並授權 Rome OS。"
-      }
-    },
-    "cards": {
-      "telegram": {
-        "bot": {
-          "titleFallback": "代理的 Telegram 帳號",
-          "subtitle": "透過 @BotFather 建立帳號。"
-        }
-      },
-      "telegram_user": {
-        "bot": {
-          "title": "你的帳號"
-        }
-      },
-      "line": {
-        "bot": {
-          "titleFallback": "代理的 LINE 帳號"
-        }
-      },
-      "whatsapp": {
-        "bot": {
-          "title": "你的 WhatsApp"
-        }
-      },
-      "linkedin": {
-        "bot": {
-          "title": "你的LinkedIn"
-        }
-      },
-      "discord": {
-        "bot": {
-          "titleFallback": "代理的 Discord 帳號"
-        }
-      },
-      "slack_app": {
-        "bot": {
-          "title": "Slack 裡的 Rome"
-        }
-      },
-      "discord_app": {
-        "bot": {
-          "title": "Discord 裡的 Rome"
-        }
-      },
-      "feishu": {
-        "bot": {
-          "title": "代理的飛書帳號"
-        }
-      },
-      "email": {
-        "bot": {
-          "title": "你 agent 的電子郵件地址"
-        }
-      },
-      "agents": {
-        "bot": {
-          "title": "與你的其他 agent 互發訊息"
-        }
-      },
-      "github": {
-        "user": {
-          "title": "你的 GitHub 帳號"
-        }
-      },
-      "github_app": {
-        "user": {
-          "title": "你的 GitHub 帳號（依儲存庫授權）"
-        }
-      },
-      "google": {
-        "user": {
-          "title": "你的 Gmail 帳號"
-        }
-      },
-      "microsoft": {
-        "user": {
-          "title": "你的 Outlook 帳號"
-        }
-      },
-      "notion": {
-        "user": {
-          "title": "你的 Notion 工作區"
-        }
-      },
-      "shopify": {
-        "user": {
-          "title": "你的 Shopify 商店"
-        }
       }
     },
     "connectService": "連線 {{name}}",
@@ -458,6 +340,44 @@
       "chatLinkScan": "掃描 QR 碼開啟和這個帳號的對話，試一試",
       "rechecking": "Rome 會自己再檢查",
       "chatLinkOpen": "開啟和這個帳號的對話"
+    },
+    "reach": {
+      "repositories": {
+        "title": "儲存庫",
+        "change": "變更儲存庫",
+        "all": "所有儲存庫",
+        "unlisted": "選定的儲存庫"
+      },
+      "pages": {
+        "title": "頁面",
+        "change": "變更頁面",
+        "unlisted": "選定的頁面",
+        "none": "沒有共享給 Rome 的頁面"
+      },
+      "untitled": "無標題",
+      "separator": "、",
+      "more": "{{names}}，另有 {{more}} 個",
+      "moreUncounted": "{{names}} 等"
+    },
+    "spaces": {
+      "heading": "Rome 在哪裡回答",
+      "direct": "私訊",
+      "unknownName": "名稱未知",
+      "on": "已開啟",
+      "off": "已關閉",
+      "repliesHere": "Rome 在這裡回答",
+      "offMeans": "關閉時，Rome 不記錄也不回答這裡的新訊息。",
+      "changeFailed": "更改沒有成功，請重試。",
+      "loadFailed": "無法載入 Rome 在哪裡回答。",
+      "retry": "重試",
+      "searchServers": "搜尋伺服器",
+      "noMatch": "沒有與「{{query}}」匹配的結果。",
+      "partialExpired": "重新連線後才能列出全部，現在只有已關閉的。",
+      "partialSilent": "{{service}} 暫時沒有回應，現在只能列出已關閉的。",
+      "silent": "暫時沒有回應",
+      "servers_one": "{{count}} 個伺服器",
+      "servers_other": "{{count}} 個伺服器",
+      "someOff": "{{servers}}，{{off}} 處已關閉"
     }
   },
   "appKeys": {
@@ -697,11 +617,7 @@
       "disconnectConfirmBody": "Rome 不再在這個工作區裡回覆，私訊也一樣。把 Rome 再次新增到同一個工作區時，之前的聊天紀錄都還在。"
     },
     "discordApp": {
-      "link": "連結 Discord",
-      "blurb": "在 Discord 裡找 Rome",
-      "blurbDetail": "新增到伺服器後，即可 @Rome。",
-      "add": "新增伺服器",
-      "addAnother": "再新增一個伺服器",
+      "add": "新增到伺服器",
       "remove": "移除",
       "removing": "正在移除…",
       "retry": "重試",
@@ -709,11 +625,10 @@
       "addFailed": "無法開啟 Discord，請重試。",
       "removeFailed": "無法移除 {{name}}，請重試。",
       "empty": "加到伺服器後，就能在頻道裡 @Rome。",
-      "removeNamed": "移除 {{name}}",
       "removeTitle": "從 {{name}} 移除 Rome？",
       "removeBody": "Rome 將不再在這個伺服器裡回覆，那裡的人也無法再 @它。要恢復，需要重新把它新增到伺服器。",
-      "disconnectConfirmTitle": "要中斷 Discord 連線嗎？",
-      "disconnectConfirmBody": "這個 Rome 會退出它的全部 Discord 伺服器，不再在那裡回覆，Discord 上的私訊也會中斷。再次連線同一個機器人時，之前的聊天紀錄都還在。"
+      "disconnectConfirmBody": "這個 Rome 會退出它的全部 Discord 伺服器，不再在那裡回覆，Discord 上的私訊也會中斷。再次連線同一個機器人時，之前的聊天紀錄都還在。",
+      "leave": "讓 Rome 退出伺服器"
     },
     "community": {
       "trust": {
@@ -724,10 +639,6 @@
         "workspace": "無法更改這個工作區裡誰可以使用 Rome",
         "server": "無法更改這個伺服器裡誰可以使用 Rome"
       }
-    },
-    "telegramUser": {
-      "fallbackName": "Telegram 使用者",
-      "disconnectFailedFallback": "無法中斷 Telegram 使用者帳號的連線。"
     },
     "discord": {
       "title": "Discord",

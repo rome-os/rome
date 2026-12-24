@@ -163,6 +163,7 @@ export class EventBusTriggerProvider implements TriggerProvider {
     const { routine, fire } = registration;
     const trigger = routine.trigger as EventBusTrigger;
     if (trigger.eventName !== event.topic) return;
+    if (trigger.account !== undefined && !isOf(event, trigger.account)) return;
     if (trigger.sourcePattern && !matchesSource(trigger.sourcePattern, event.publisher)) return;
     if (trigger.filter && !matchesFilter(trigger.filter, event.data)) return;
     if (trigger.once) {
@@ -200,6 +201,12 @@ export class EventBusTriggerProvider implements TriggerProvider {
       });
     });
   }
+}
+
+/** Whether the event happened in `account`. Connections adds the account to the data of
+ * each event it publishes, and compares names in any case. */
+function isOf({ data }: Event, account: string): boolean {
+  return typeof data.account === "string" && data.account.toLowerCase() === account.toLowerCase();
 }
 
 /** Exact match, or a single `*` wildcard standing for any run of characters

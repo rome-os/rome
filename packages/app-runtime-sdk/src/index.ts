@@ -2103,7 +2103,7 @@ export interface ChannelActivity {
  * does not do direct messaging at all is a different thing from one that does
  * but has no thread with this person yet.
  *
- * A talker offering this must return a `messageId` from `send`. Rome recognizes
+ * An app offering this must return a `messageId` from `send`. Rome recognizes
  * a sent message when it comes back — from the provider's own mirror, or from
  * Rome's transcript of the exchange — and the provider's id is the only thing
  * both spellings of that entry share. A send accepted anonymously cannot be
@@ -3159,6 +3159,9 @@ export interface EventFilterCondition {
 export interface EventBusTrigger {
   type: "event-bus";
   eventName: string;
+  /** Whose events, for an event of a connected service. May be left out while the
+   * service has one account. */
+  account?: string;
   sourcePattern?: string;
   /** Payload conditions, AND-ed together. Absent or empty means fire on every
    * event of this name. */

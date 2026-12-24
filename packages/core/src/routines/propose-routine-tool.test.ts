@@ -216,6 +216,7 @@ describe("normalizeRoutineDraftForCard", () => {
     canCallAction: () => "permitted",
     validateArgs: () => null,
     accountToName: () => null,
+    eventAccountError: () => null,
     routineKeyFor: () => undefined,
   };
   const runAction = async (): Promise<ActionResult> => ({ status: "ok" });
@@ -270,6 +271,24 @@ describe("normalizeRoutineDraftForCard", () => {
     expect(named.isError).toBeUndefined();
   });
 
+  it("refuses an event draft whose account is wrong or missing, and keeps the one it names", async () => {
+    const event = { ...validInput, kind: "event", eventName: "mail" };
+    const [tool] = proposeRoutineTools({
+      widgets: "card",
+      hasSpeaker: true,
+      gate: { ...gate, eventAccountError: (_event, account) => (account ? null : "Say whose.") },
+      runAction,
+    });
+    const refused = await tool.handler(event);
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0].text).toContain("Say whose.");
+    const named = { ...event, eventAccount: "yu@acme.com" };
+    expect((await tool.handler(named)).isError).toBeUndefined();
+    expect(normalizeRoutineDraftForCard(named)).toMatchObject({
+      draft: { trigger: { account: "yu@acme.com" } },
+    });
+  });
+
   // `activate: true` creates the routine on the guardian's explicit
   // instruction, but only through the agent's own create_routine and only for
   // a target the agent may call — otherwise the click stays the gate.
@@ -291,6 +310,7 @@ describe("normalizeRoutineDraftForCard", () => {
           canCallAction: (name) => permissions[name] ?? "permitted",
           validateArgs: () => opts.argsError ?? null,
           accountToName: () => null,
+          eventAccountError: () => null,
           routineKeyFor: (toolUseId) => `chat-routine:turn-1:${toolUseId}`,
         },
         runAction: async (name, input) => {
@@ -447,6 +467,7 @@ describe("propose_routine's input schema", () => {
       canCallAction: () => "permitted",
       validateArgs: () => null,
       accountToName: () => null,
+      eventAccountError: () => null,
       routineKeyFor: () => undefined,
     },
     runAction: async (): Promise<ActionResult> => ({ status: "ok" }),

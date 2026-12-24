@@ -103,7 +103,6 @@ import {
 } from "@/lib/advanced-easter-egg";
 import { InlineSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
-import { FormRowSkeleton } from "@/components/form-row-skeleton";
 import { AppKeysRow, VaultRow } from "@/components/app-keys-section";
 import { ConnectionsSection } from "@/components/ConnectionsSection";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
@@ -1369,11 +1368,11 @@ function VoiceSection() {
   return (
     <SettingsGroup title={t("voice.title")}>
       <FormRows>
-        {checking ? (
-          <FormRowSkeleton description />
-        ) : (
-          <VoiceInputRow info={info.data} failed={!info.data || info.isError} />
-        )}
+        <VoiceInputRow
+          info={info.data}
+          failed={!checking && (!info.data || info.isError)}
+          checking={checking}
+        />
         {/* The group can still turn out not to be offered, so nothing in it acts before that. */}
         <VoiceConversationRows ready={!checking} />
         <VoiceTermsRow ready={!checking} />

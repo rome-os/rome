@@ -43,6 +43,7 @@ import type { WebhookInvocationsRepository } from "../apps/repositories/webhook-
 import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import type { ApprovalHandler } from "../apps/actions/approval-handler.js";
 import type { MainBackendTurnRunner } from "../app-host/backend-turn.js";
+import type { CreateRoutineDeps } from "../routines/create.js";
 import type { RoutineEngine } from "../routines/engine.js";
 import type { EventCatalog } from "../event-catalog.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
@@ -97,6 +98,7 @@ import type {
 } from "@rome-os/app-runtime";
 import type { FavorService } from "../favors/index.js";
 import type { Act, ConnectionRegistry, SetupManager } from "../connections/index.js";
+import type { Messaging } from "../connections/messaging/messaging.js";
 import type { AgentRunnerInterface } from "../core/types.js";
 import type { ConversationTitleGenerator } from "../core/conversation-title.js";
 import type { ComputerUseService } from "../desktops/computer-use.js";
@@ -134,6 +136,8 @@ export interface ApiDeps {
   /** The channels this Rome has, by name. */
   channelsService: ChannelsService;
   chatSettings: DashboardChatSettings;
+  /** The spaces of Rome's own accounts, and in which of them it listens. */
+  messaging: Pick<Messaging, "spaces" | "setListening">;
   actionEngine: ActionEngine;
   actionLoader: Pick<ActionLoader, "get" | "getRegistryLoadFailures">;
   db: DrizzleDb;
@@ -184,6 +188,7 @@ export interface ApiDeps {
    * has produced it. */
   backendTurnRunner: MainBackendTurnRunner;
   routineEngine: RoutineEngine;
+  eventAccountFor?: CreateRoutineDeps["eventAccountFor"];
   /** Registry of event types producer apps can currently emit.
    * Read by routine creation to populate the event-bus trigger picker. */
   eventCatalog: EventCatalog;

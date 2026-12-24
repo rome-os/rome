@@ -11,6 +11,7 @@ import { CredentialRejected } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
 import { guardianOnly } from "../../schemes.js";
 import { accountUrlOf, headerOf } from "../../mailbox.js";
+import { messagingAdapter } from "../../messaging/adapter.js";
 import { promised } from "../../promised.js";
 import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
@@ -24,7 +25,6 @@ import type {
   ProfileDisplay,
   ProfileRecord,
   SecretRecord,
-  Talker,
 } from "../../types.js";
 import { LineAdapter } from "./adapter.js";
 import { type LineApi, type LineCredentials, lineApi } from "./api.js";
@@ -334,8 +334,9 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
     chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: scheme,
     capabilities: {
-      talker: {
-        build(cred, kit): Talker {
+      messaging: messagingAdapter({
+        features: ["typing", "attachments", "directChats"],
+        createClient(cred, kit) {
           const material = materialOf(cred.material);
           const api = apiOf(material);
           const adapter = new LineAdapter({
@@ -343,8 +344,8 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
             channelSecret: material.channelSecret,
             botUserId: material.botUserId,
           });
-          let rejected: ((fault: CredentialRejected) => void) | null = null;
-          /** The running talker's, null while it is stopped. */
+          let tellRejected: ((fault: CredentialRejected) => void) | null = null;
+          /** The receiving's, null while it is stopped. */
           let scope: Scope.Scope | null = null;
 
           let webhookOff = false;
@@ -383,7 +384,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
               catchFailure((error) =>
                 Effect.sync(() => {
                   if (error instanceof LineCredentialRefused) {
-                    rejected?.(new CredentialRejected({ grant: "bot", cause: error }));
+                    tellRejected?.(new CredentialRejected({ grant: "bot", cause: error }));
                     return;
                   }
                   log.warn("line webhook check failed", { error: describe(error) });
@@ -396,10 +397,10 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
             // Every message comes through the mailbox, read here and
             // delivered by Connections, which tells the mailbox only once
             // Chats has it on record (connections/mailbox.ts).
-            run: (events) =>
+            receive: (_deliver, rejected) =>
               call(
                 Effect.gen(function* () {
-                  rejected = events.rejected;
+                  tellRejected = rejected;
                   yield* Effect.acquireRelease(
                     Effect.sync(() => deps.claimMailbox?.()),
                     (release) => Effect.sync(() => release?.()),
@@ -421,32 +422,34 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
                   );
                 }),
               ),
-            neededSettings(): NeededSetting[] {
-              if (!webhookOff) return [];
-              // While it is off, someone may be turning it on: read it again
-              // soon, so the fix shows within about the dashboard's refresh.
-              if (scope && now() - lastRead > WEBHOOK_RECHECK_MS) {
-                void run(Effect.asVoid(Effect.forkIn(readWebhook(false), scope)));
-              }
-              return [
-                {
-                  id: "line.webhook",
-                  params: {},
-                  text: "In Response settings, turn on Webhook",
-                  page: "Response settings",
-                  url: managerPage(basicId, "response"),
-                },
-              ];
+            status: {
+              neededSettings(): NeededSetting[] {
+                if (!webhookOff) return [];
+                // While it is off, someone may be turning it on: read it again
+                // soon, so the fix shows within about the dashboard's refresh.
+                if (scope && now() - lastRead > WEBHOOK_RECHECK_MS) {
+                  void run(Effect.asVoid(Effect.forkIn(readWebhook(false), scope)));
+                }
+                return [
+                  {
+                    id: "line.webhook",
+                    params: {},
+                    text: "In Response settings, turn on Webhook",
+                    page: "Response settings",
+                    url: managerPage(basicId, "response"),
+                  },
+                ];
+              },
             },
             typing: { show: (chatId) => call(adapter.showTyping(chatId)) },
-            inboundMedia: {
-              materialize: (message) => call(adapter.saveIncomingAttachments(message)),
+            attachments: {
+              save: (message) => call(adapter.saveIncomingAttachments(message)),
             },
-            directMessaging: { chatFor: (userId) => Effect.succeed(directChatOf(userId)) },
+            directChats: { find: (userId) => Effect.succeed(directChatOf(userId)) },
             send: (chatId, message) => call(adapter.send(chatId, message)),
           };
         },
-      },
+      }),
     },
   };
 }

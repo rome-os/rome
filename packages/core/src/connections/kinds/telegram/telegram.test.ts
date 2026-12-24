@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, basename } from "node:path";
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { InputFile } from "grammy";
-import { settled } from "../../actor/talker.js";
+import { settled } from "../../actor/messaging-client.js";
 import { ran } from "../../test-fixtures.js";
 import { TelegramAdapter, telegramMentions } from "./telegram.js";
 import { FakeTelegramApi } from "../../../test/kit/fake-telegram.js";

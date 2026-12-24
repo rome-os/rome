@@ -176,15 +176,15 @@
       "signInBlocked": "Sign in to {{host}} to go on. Your browser did not open the page by itself.",
       "openPage": "Open sign-in page",
       "openPageAgain": "Open sign-in page again",
-      "broken": "{{name}} stopped accepting Rome's access. Connect it again to keep using it.",
       "askInChat": "Ask for any of this in a chat.",
       "showAll": "Show all {{count}}",
       "nothing": "This service has not told Rome what it can do.",
-      "disconnectBody": "Rome can no longer use it and forgets its URL. To connect it again, you need the URL."
+      "disconnectBody": "Rome can no longer use it and forgets its URL. To connect it again, you need the URL.",
+      "can": "Rome can"
     },
     "loadFailedFallback": "Failed to load connections.",
     "accounts": {
-      "add": "Add another account",
+      "add": "Add account",
       "addedNotShown": "Account connected. Find it in the Connections list.",
       "noAgent": "None. Rome does not listen to this account.",
       "agentSpeaksAs": "Speaks as this account",
@@ -192,35 +192,27 @@
       "noAgentTitle": "No agent",
       "agentNone": "Rome does not listen to this account",
       "open": "Open {{name}}",
-      "finishSetup": "Finish setup",
-      "finishSetupOf": "Finish setting up {{name}}",
-      "openShort": "Open",
       "disconnectConfirm": "Disconnect {{name}}",
       "disconnected": "Disconnected {{name}}.",
-      "disconnectedUnnamed": "Disconnected the account."
+      "disconnectedUnnamed": "Disconnected the account.",
+      "heading": "Accounts",
+      "signInExpired": "Sign-in expired",
+      "accountUnknown": "Rome can't tell which account this is",
+      "needsSetup": "Needs setup",
+      "search": "Search accounts",
+      "searchWithServers": "Search accounts and servers"
     },
     "tile": {
       "connected": "Connected",
       "attention": "Needs attention",
       "fix": "Resolve",
-      "fixOf": "Resolve {{name}}"
+      "fixOf": "Resolve {{name}}",
+      "accounts": "{{n}} accounts"
     },
     "advanced": {
       "github_app": "Advanced"
     },
-    "headings": {
-      "connected": "This connection lets your agent",
-      "primary": "This connection will let your agent",
-      "secondary": "Adding it lets your agent also",
-      "availableToAdd": "Available to add"
-    },
     "oauth": {
-      "unavailable": "This integration is unavailable on this host.",
-      "accessActive": "Access active",
-      "accessExpired": "Access expired — reconnect to keep it working",
-      "reconnect": "Reconnect",
-      "reconnecting": "Reconnecting account…",
-      "resumePending": "You started connecting {{label}} but didn't finish. Continue on {{label}}, or cancel.",
       "advanced": {
         "github": "Connect your whole account with OAuth instead. Use it for repositories where you can't install the app, such as someone else's open-source project. Only one of the two ways can be connected at a time."
       },
@@ -229,121 +221,11 @@
           "install": "Install Rome's GitHub App on a repository",
           "personal": "Approve the new permissions for {{login}}",
           "organization": "An owner of {{login}} approves its new permissions"
-        },
-        "install": "Pick repositories on GitHub",
-        "newPermissions": {
-          "review": "Approve permissions for {{login}} on GitHub"
-        },
-        "repositories": {
-          "all": "{{login}}: all repositories",
-          "picked": "{{login}}: {{names}}",
-          "pickedMore": "{{login}}: {{names}}, and {{more}} more",
-          "unlisted": "{{login}}: picked repositories",
-          "separator": ", "
-        }
-      },
-      "notion": {
-        "pages": {
-          "listed": "Pages: {{names}}",
-          "listedMore": "Pages: {{names}}, and {{more}} more",
-          "listedUncounted": "Pages: {{names}}, and more",
-          "none": "Rome found no shared pages",
-          "untitled": "Untitled",
-          "separator": ", "
         }
       },
       "shopify": {
-        "connect": "Connect in Shopify",
         "ownApp": "Use your own Shopify app",
         "installNote": "Shopify opens in a new tab, where you pick the store and approve Rome OS."
-      }
-    },
-    "cards": {
-      "telegram": {
-        "bot": {
-          "titleFallback": "Your agent's Telegram account",
-          "subtitle": "Create the account with @BotFather."
-        }
-      },
-      "telegram_user": {
-        "bot": {
-          "title": "Your account"
-        }
-      },
-      "line": {
-        "bot": {
-          "titleFallback": "Your agent's LINE account"
-        }
-      },
-      "whatsapp": {
-        "bot": {
-          "title": "Your WhatsApp"
-        }
-      },
-      "linkedin": {
-        "bot": {
-          "title": "Your LinkedIn"
-        }
-      },
-      "discord": {
-        "bot": {
-          "titleFallback": "Your agent's Discord account"
-        }
-      },
-      "slack_app": {
-        "bot": {
-          "title": "Rome in your Slack"
-        }
-      },
-      "discord_app": {
-        "bot": {
-          "title": "Rome in your Discord"
-        }
-      },
-      "feishu": {
-        "bot": {
-          "title": "Your agent's Feishu account"
-        }
-      },
-      "email": {
-        "bot": {
-          "title": "Your agent's email address"
-        }
-      },
-      "agents": {
-        "bot": {
-          "title": "Messages with your other agents"
-        }
-      },
-      "github": {
-        "user": {
-          "title": "Your GitHub account"
-        }
-      },
-      "github_app": {
-        "user": {
-          "title": "Your GitHub account, by repository"
-        }
-      },
-      "google": {
-        "user": {
-          "title": "Your Gmail account"
-        }
-      },
-      "microsoft": {
-        "user": {
-          "title": "Your Outlook account"
-        }
-      },
-      "notion": {
-        "user": {
-          "title": "Your Notion workspace"
-        }
-      },
-      "shopify": {
-        "user": {
-          "title": "Your Shopify store"
-        }
       }
     },
     "connectService": "Connect {{name}}",
@@ -458,6 +340,44 @@
       "chatLinkScan": "Scan to open a chat with the account and try it",
       "rechecking": "Rome checks this again by itself",
       "chatLinkOpen": "Open a chat with the account"
+    },
+    "reach": {
+      "repositories": {
+        "title": "Repositories",
+        "change": "Change repositories",
+        "all": "All repositories",
+        "unlisted": "Selected repositories"
+      },
+      "pages": {
+        "title": "Pages",
+        "change": "Change pages",
+        "unlisted": "Selected pages",
+        "none": "No pages shared with Rome"
+      },
+      "untitled": "Untitled",
+      "separator": ", ",
+      "more": "{{names}} and {{more}} more",
+      "moreUncounted": "{{names}} and more"
+    },
+    "spaces": {
+      "heading": "Where Rome replies",
+      "direct": "Direct messages",
+      "unknownName": "Unknown name",
+      "on": "On",
+      "off": "Off",
+      "repliesHere": "Rome replies here",
+      "offMeans": "While off, Rome does not record or answer new messages here.",
+      "changeFailed": "Could not change it. Try again.",
+      "loadFailed": "Could not load where Rome replies.",
+      "retry": "Retry",
+      "searchServers": "Search servers",
+      "noMatch": "No results for “{{query}}”.",
+      "partialExpired": "Reconnect to list every place. Only places that are off are shown.",
+      "partialSilent": "{{service}} is not answering. Only places that are off are shown.",
+      "silent": "Not answering",
+      "servers_one": "{{count}} server",
+      "servers_other": "{{count}} servers",
+      "someOff": "{{servers}}, {{off}} off"
     }
   },
   "appKeys": {
@@ -697,11 +617,7 @@
       "disconnectConfirmBody": "Rome stops answering in this workspace, direct messages included. If you add Rome to the same workspace again, its chats keep their history."
     },
     "discordApp": {
-      "link": "Link Discord",
-      "blurb": "Talk to Rome on Discord",
-      "blurbDetail": "Add it to a server, then @mention it.",
-      "add": "Add server",
-      "addAnother": "Add another server",
+      "add": "Add to server",
       "remove": "Remove",
       "removing": "Removing…",
       "retry": "Retry",
@@ -709,11 +625,10 @@
       "addFailed": "Couldn't open Discord. Try again.",
       "removeFailed": "Couldn't remove {{name}}. Try again.",
       "empty": "Add Rome to a server to @mention it in channels.",
-      "removeNamed": "Remove {{name}}",
       "removeTitle": "Remove Rome from {{name}}?",
       "removeBody": "Rome stops answering in this server, and people there can no longer @mention it. To bring it back, add it to the server again.",
-      "disconnectConfirmTitle": "Disconnect Discord?",
-      "disconnectConfirmBody": "This Rome leaves all of its Discord servers and stops answering there, and direct messages to it on Discord stop too. If you connect the same bot again, its chats keep their history."
+      "disconnectConfirmBody": "This Rome leaves all of its Discord servers and stops answering there, and direct messages to it on Discord stop too. If you connect the same bot again, its chats keep their history.",
+      "leave": "Remove Rome from server"
     },
     "community": {
       "trust": {
@@ -724,10 +639,6 @@
         "workspace": "Could not change who can use Rome in this workspace",
         "server": "Could not change who can use Rome in this server"
       }
-    },
-    "telegramUser": {
-      "fallbackName": "Telegram user",
-      "disconnectFailedFallback": "Failed to disconnect Telegram user account."
     },
     "discord": {
       "title": "Discord",

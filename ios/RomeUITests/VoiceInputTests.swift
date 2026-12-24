@@ -105,6 +105,67 @@ final class VoiceInputTests: XCTestCase {
         XCTAssertNotEqual(fieldText(field), empty, "the words were gone after listening stopped")
     }
 
+    // MARK: Hold to talk
+
+    /// Holding the empty field or the microphone talks, and letting go sends,
+    /// moves to typing or takes it back, by where the finger is. The field sits right above the
+    /// home indicator, so its middle is the screen's, and Cancel and Edit are
+    /// the halves above it.
+    @MainActor
+    func testHoldingTheEmptyFieldTalks() throws {
+        let app = try launch()
+        try requireControl(app, onScreen(app.buttons, "voice-input"), "the Chat has no voice control")
+        let field = onScreen(app.textViews, "message-field")
+        emptyTheField(app, "holding the field")
+        try standIn(["transcript": "Call the dentist."])
+        let sent = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Call the dentist"))
+        let before = sent.count
+        let finger = field.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let empty = fieldText(field)
+
+        // Up and to the left: Cancel.
+        finger.press(forDuration: 3, thenDragTo: finger.withOffset(CGVector(dx: -80, dy: -95)), withVelocity: 200, thenHoldForDuration: 0.6)
+        XCTAssertTrue(waitForLabel(onScreen(app.buttons, "voice-input"), "Start voice input", timeout: 30))
+        XCTAssertEqual(fieldText(field), empty, "Cancel left words in the field")
+        XCTAssertEqual(sent.count, before, "Cancel sent the words")
+        XCTAssertEqual(app.keyboards.count, 0, "a hold opened the keyboard")
+        XCTAssertEqual(app.menuItems.count, 0, "a hold opened the edit menu")
+
+        // In place: sent, from the microphone as from the field.
+        let microphone = onScreen(app.buttons, "voice-input").coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        for (index, start) in [finger, microphone].enumerated() {
+            start.press(forDuration: 3)
+            if !sent.element(boundBy: before + index).waitForExistence(timeout: 30) {
+                printScreen(app, "hold \(index + 1) sent nothing")
+                XCTFail("hold \(index + 1) sent nothing")
+            }
+            XCTAssertEqual(app.keyboards.count, 0, "a hold opened the keyboard")
+        }
+
+        // Up and to the right: Edit, with the words and the keyboard.
+        finger.press(forDuration: 3, thenDragTo: finger.withOffset(CGVector(dx: 80, dy: -95)), withVelocity: 200, thenHoldForDuration: 0.6)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "Edit did not open the keyboard")
+        XCTAssertTrue(waitForLabel(onScreen(app.buttons, "voice-input"), "Start voice input", timeout: 30))
+        XCTAssertTrue(fieldText(field).contains("Call the dentist"), "Edit lost the words: \(fieldText(field))")
+    }
+
+    /// A tap on the field still types, and a long press where there is text is
+    /// still the system's: its menu, and no listening.
+    @MainActor
+    func testTheFieldStaysATextField() throws {
+        let app = try launch()
+        try requireControl(app, onScreen(app.buttons, "voice-input"), "the Chat has no voice control")
+        let field = onScreen(app.textViews, "message-field")
+        emptyTheField(app, "the field as a text field")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "a tap did not open the keyboard")
+        field.typeText("dentist")
+        field.press(forDuration: 1.5)
+        XCTAssertTrue(app.menuItems.firstMatch.waitForExistence(timeout: 10), "a long press on text did not open the edit menu")
+        XCTAssertEqual(onScreen(app.buttons, "voice-input").label, "Start voice input")
+        XCTAssertTrue(fieldText(field).contains("dentist"))
+    }
+
     // MARK: Rule 8
 
     /// Rule 8 with the microphone refused, in English and Chinese: the control stays, a tap

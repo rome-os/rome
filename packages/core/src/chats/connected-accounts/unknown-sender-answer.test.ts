@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
-import { type Connection, PrivateMessageRefused } from "../../connections/types.js";
+import { connectionMessaging } from "../../connections/index.js";
+import { fakeRegistry, messagingOver } from "../../test/fake-connections.js";
 import type { UnknownSenderMessage } from "../../participation/unknown-senders.js";
 import {
   ANSWERED_KEPT,
@@ -8,6 +9,7 @@ import {
   unknownTeamSenderAnswer,
   unknownSenderAnswer,
 } from "./unknown-sender-answer.js";
+import { PrivateMessageRefused, type PrivateReply } from "../../connections/messaging/adapter.js";
 
 const ORIGIN = "https://sam.romeos.io";
 const LINK = `${ORIGIN}/connect-account`;
@@ -48,37 +50,25 @@ function harness(
     },
     ...(options.privately
       ? {
-          privateMessaging: {
-            async sendOnlyTo(
-              chatId: ChatId,
-              accountId: string,
-              text: string,
-              opts?: { replyToMessageId?: string },
-            ) {
+          privateReplies: {
+            async send(chatId: ChatId, accountId: string, reply: PrivateReply) {
               if (options.refuses) throw options.refuses;
               sent.push({
                 chatId,
-                text,
+                ...reply,
                 onlyTo: accountId,
-                ...(opts?.replyToMessageId ? { replyToMessageId: opts.replyToMessageId } : {}),
               });
             },
           },
         }
       : {}),
   };
-  const connection = {
-    id: "conn-1",
-    connectionKind: options.kind ?? "slack_app",
-    withTalker: (call: (live: typeof talker) => unknown) => call(talker),
-  } as unknown as Connection;
+  const registry = fakeRegistry([
+    { id: "conn-1", connectionKind: options.kind ?? "slack_app", client: talker },
+  ]);
   const tell = answerUnknownSenders({
-    registry: {
-      get: (id) => {
-        if (id !== connection.id) throw new Error(`unknown connection "${id}"`);
-        return connection;
-      },
-    },
+    registry,
+    messaging: messagingOver(registry),
     publicOrigin: () => (options.origin === undefined ? ORIGIN : options.origin),
     now: () => clock,
     ...(options.connectsOnTeam

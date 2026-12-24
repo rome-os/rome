@@ -9,7 +9,7 @@
 // does not look like a metronome to LinkedIn.
 //
 // Fault taxonomy (mirrors the whatsapp/telegram-user split):
-//   - an auth wall / signed-out session → `onSignedOut` (the Talker maps it
+//   - an auth wall / signed-out session → `onSignedOut` (the client maps it
 //     to CredentialRejected{ grant: "session" } → renew-probe → degrade);
 //   - anything else (CDP down, timeout, shape drift) is transient: it never
 //     touches grant state. After two consecutive failed ticks the poller
@@ -139,7 +139,7 @@ export class LinkedInInboxPoller {
    * Polls at once, since a fresh connect should mirror right away, then again
    * after each wait, until interrupted. `onSignedOut` hears each poll that found
    * the session behind the browser signed out. Polling goes on after it: the
-   * registry stops the Talker only once it has decided the grant is broken.
+   * registry stops the client only once it has decided the grant is broken.
    */
   run(onSignedOut: (cause: OpencliAuthError) => void): Effect.Effect<never> {
     return Effect.gen({ self: this }, function* () {

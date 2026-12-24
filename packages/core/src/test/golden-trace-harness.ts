@@ -42,6 +42,7 @@ import {
 } from "./helpers.js";
 import { createEmptyLegacyArtifactBindings } from "../apps/artifact-id.js";
 import { testChannelSurface } from "./channel-surface.js";
+import { portsOver } from "./fake-connections.js";
 
 export const FIXTURES_DIR = join(import.meta.dirname, "fixtures", "agents");
 
@@ -144,7 +145,7 @@ export async function buildGoldenTraceRig(options: GoldenTraceOptions): Promise<
       db: testDb.db,
       whatsAppAccounts: noAccounts,
       linkedInAccounts: noAccounts,
-      connections: { registry: createTestConnections(transports), channelOf: kindChannelOf },
+      connections: portsOver(createTestConnections(transports)),
     }),
     "channel-message",
   );

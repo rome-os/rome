@@ -10,6 +10,7 @@ import { catchFailure } from "../../catch-failure.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { headerOf } from "../../mailbox.js";
+import { type MessagingClient, messagingAdapter } from "../../messaging/adapter.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type {
@@ -18,10 +19,9 @@ import type {
   ProfileDisplay,
   ProfileRecord,
   SecretRecord,
-  Talker,
-  TalkerEvents,
 } from "../../types.js";
 import {
+  DIRECT_MESSAGES_SPACE,
   DISCORD_SIGNATURE_HEADER,
   DiscordAppAdapter,
   type DiscordAppAccountLink,
@@ -113,6 +113,25 @@ export interface DiscordAppDescriptorDeps {
   clock?: Clock.Clock;
 }
 
+type Servers = Effect.Success<ReturnType<DiscordAppCloud["bindings"]>>["servers"];
+
+/** The servers in `bindings` by the names in `named`, else as the Worker stored
+ *  them, else by id. */
+function namedServers(bindings: Servers, named: ReadonlyArray<Community>): Community[] {
+  const names = new Map(named.map((server) => [server.id, server.name]));
+  return bindings.map((server) => ({
+    id: server.serverId,
+    name: names.get(server.serverId) || server.serverName || server.serverId,
+  }));
+}
+
+/** The names Discord shows now, or none when it does not say in time. */
+const shownNames = (cloud: DiscordAppCloud) =>
+  cloud.servers().pipe(
+    Effect.timeout(SERVER_NAMES_TIMEOUT_MS),
+    Effect.orElseSucceed((): Community[] => []),
+  );
+
 const refusedCredential = (cause: unknown) => new CredentialRejected({ grant: "bot", cause });
 
 /** A call made with the grant: a refusal of this Rome's token is a refused
@@ -193,11 +212,9 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
       deps.cloud,
     ),
     capabilities: {
-      talker: {
-        // Discord keeps every message of a chat, so a read finds the ones
-        // that never mentioned the bot, which the Worker does not forward.
-        reads: true,
-        build(cred, kit): Talker {
+      messaging: messagingAdapter({
+        features: ["spaces", "typing", "reactions", "history"],
+        createClient(cred, kit) {
           let { depositKey, botId, botUsername } = materialOf(cred.material);
           let adapter = makeAdapter();
           let running = false;
@@ -249,7 +266,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           // must be read until Connections, on hearing the fault, stops it.
           // The stop may come before `rejected` returns, and interrupts only
           // the read of the servers that would follow.
-          const refresh = (rejected: TalkerEvents["rejected"]) =>
+          const refresh = (rejected: Parameters<MessagingClient["receive"]>[1]) =>
             Effect.gen(function* () {
               const depositUrl = yield* Effect.promise(() => deps.depositUrl());
               if (!depositUrl) return;
@@ -279,16 +296,6 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
               ),
             );
 
-          const show = (
-            bindings: Effect.Success<ReturnType<DiscordAppCloud["bindings"]>>["servers"],
-            named: ReadonlyArray<Community>,
-          ) => {
-            const names = new Map(named.map((server) => [server.id, server.name]));
-            servers = bindings.map((server) => ({
-              id: server.serverId,
-              name: names.get(server.serverId) || server.serverName || server.serverId,
-            }));
-          };
           const readBindings = Effect.gen(function* () {
             checking = true;
             wake.closeUnsafe();
@@ -296,7 +303,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             const bindings = yield* deps.cloud.bindings();
             bound = bindings.servers.length > 0 || bindings.users.length > 0;
             // A name Discord gave before stands until it gives another.
-            show(bindings.servers, servers);
+            servers = namedServers(bindings.servers, servers);
             return bindings.servers;
           }).pipe(Effect.ensuring(Effect.sync(() => (checking = false))));
           // A failed read keeps the last answer, refused or not: the status
@@ -307,13 +314,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             // Names as Discord shows them now, after the status is settled, so
             // a slow answer never holds it back. Without them the servers keep
             // the names the Worker stored.
-            show(
-              read,
-              yield* deps.cloud.servers().pipe(
-                Effect.timeout(SERVER_NAMES_TIMEOUT_MS),
-                Effect.orElseSucceed(() => []),
-              ),
-            );
+            servers = namedServers(read, yield* shownNames(deps.cloud));
           }).pipe(
             catchFailure((error) =>
               Effect.sync(() =>
@@ -326,7 +327,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           // The whole connection while it runs: interrupting it lets the
           // mailbox go and ends the request in flight, its answer dropped.
           // One loop makes every read of the servers, so no two overlap.
-          const connection = ({ rejected }: TalkerEvents) =>
+          const connection = (rejected: Parameters<MessagingClient["receive"]>[1]) =>
             Effect.gen(function* () {
               yield* Effect.acquireRelease(
                 Effect.sync(() => (running = true)),
@@ -354,32 +355,51 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
           return {
             // Every message comes through the mailbox, read here and
             // delivered by Connections (connections/mailbox.ts).
-            run: (events) =>
+            receive: (_deliver, rejected) =>
               deps.clock
-                ? Effect.provideService(connection(events), Clock.Clock, deps.clock)
-                : connection(events),
-            // A bot bound nowhere hears nothing, so it needs adding to a
-            // server before it is of use (docs/design/connections.md). Each
-            // status read past the recheck asks again, so the last server
-            // removed shows too.
-            neededSettings(): NeededSetting[] {
-              const now = deps.clock?.currentTimeMillisUnsafe() ?? Date.now();
-              if (running && !checking && now - lastRead > SERVERS_RECHECK_MS) {
-                checking = true;
-                wake.openUnsafe();
-              }
-              return bound === false ? [ADD_TO_SERVER] : [];
+                ? Effect.provideService(connection(rejected), Clock.Clock, deps.clock)
+                : connection(rejected),
+            status: {
+              // A bot bound nowhere hears nothing, so it needs adding to a
+              // server before it is of use (docs/design/connections.md). Each
+              // status read past the recheck asks again, so the last server
+              // removed shows too.
+              neededSettings(): NeededSetting[] {
+                const now = deps.clock?.currentTimeMillisUnsafe() ?? Date.now();
+                if (running && !checking && now - lastRead > SERVERS_RECHECK_MS) {
+                  checking = true;
+                  wake.openUnsafe();
+                }
+                return bound === false ? [ADD_TO_SERVER] : [];
+              },
+              // While the Worker has not yet answered where the bot is bound,
+              // as right after connecting or after the last server went, so
+              // clients read again soon rather than wait a whole refresh.
+              checking: () => checking,
+              // Rome's bot is the same bot on every Rome, so the servers it is
+              // in tell this connection apart, not the bot's name.
+              communities: () => servers,
             },
-            // While the Worker has not yet answered where the bot is bound,
-            // as right after connecting or after the last server went, so
-            // clients read again soon rather than wait a whole refresh.
-            checking: () => checking,
-            // Rome's bot is the same bot on every Rome, so the servers it is
-            // in tell this connection apart, not the bot's name.
-            communities: () => servers,
+            spaces: {
+              list: () =>
+                withGrant(
+                  Effect.gen(function* () {
+                    const [bindings, named] = yield* Effect.all(
+                      [deps.cloud.bindings(), shownNames(deps.cloud)],
+                      { concurrency: 2 },
+                    );
+                    return [
+                      ...namedServers(bindings.servers, named),
+                      { id: DIRECT_MESSAGES_SPACE, name: "Direct messages" },
+                    ];
+                  }),
+                ),
+            },
             // Shown while a message is being written, by the dashboard's rule
             // for its typing dots (core/connection-typing.ts).
             typing: { show: (chatId) => adapter.showTyping(chatId) },
+            // Discord keeps every message of a chat, so a read finds the ones
+            // that never mentioned the bot, which the Worker does not forward.
             history: {
               read: (chatId, read) => withGrant(adapter.readHistory(chatId, read)),
             },
@@ -390,7 +410,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
             send: (chatId, message) => withGrant(adapter.send(chatId, message)),
           };
         },
-      },
+      }),
     },
   };
 }

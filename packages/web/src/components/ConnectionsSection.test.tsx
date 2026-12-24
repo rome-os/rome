@@ -25,6 +25,15 @@ beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
 
+/** What the chat rules on an account's page read when they mount. */
+const QUIET = JSON.stringify({
+  connections: [],
+  agents: [],
+  items: [],
+  spaces: [],
+  complete: true,
+});
+
 /** Every request the section made, as `METHOD url`. */
 let requests: string[];
 
@@ -35,7 +44,7 @@ beforeEach(() => {
   // quiet.
   rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     requests.push(`${init?.method ?? "GET"} ${String(input)}`);
-    return new Response(String(input) === "/api/approvals" ? "[]" : "{}", { status: 200 });
+    return new Response(String(input) === "/api/approvals" ? "[]" : QUIET, { status: 200 });
   });
 });
 
@@ -83,6 +92,7 @@ function telegramBot(
     severalAccounts: true,
     id: state === "unauthorized" ? null : id,
     grants: { bot: state },
+    chatRules: ["session.reset"],
     display: { bot: handle ? grantDisplay({ displayName: "Rome", handle }) : null },
   });
 }
@@ -269,7 +279,7 @@ describe("ConnectionsSection — one account", () => {
     fireEvent.click(screen.getByRole("button", { name: /^Reconnect/ }));
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
-    expect(requests).toContain("POST /api/connections/conn-github/grants/user/setup");
+    expect(requests).toContain("POST /api/connections/conn-github/start");
   });
 
   it("says why a broken account cannot be given access again in its detail, not on its tile", () => {
@@ -318,7 +328,7 @@ describe("ConnectionsSection — one account", () => {
     fireEvent.click(
       within(tile("github_app")).getByRole("button", { name: "Resolve GitHub (by repository)" }),
     );
-    const link = screen.getByRole("link", { name: "Install Rome's GitHub App on a repository." });
+    const link = screen.getByRole("link", { name: /^Open GitHub/ });
     expect(link.getAttribute("href")).toBe("https://github.com/apps/rome-os/installations/new");
   });
 
@@ -334,40 +344,53 @@ describe("ConnectionsSection — one account", () => {
 describe("ConnectionsSection — several accounts", () => {
   const second = () => telegramBot("degraded", "@ops_bot", "conn-telegram-2");
 
-  it("shows only the kind's name and Resolve while one of them needs the guardian", () => {
+  it("says Needs attention and offers Resolve while one of them needs the guardian", () => {
     renderSection([telegramBot("authorized", "@rome_bot"), second()]);
 
     const card = within(list()).getByRole("button", { name: "Open Telegram bot" });
-    // No account count, and no account on the tile.
-    expect(card.textContent).not.toMatch(/\d|rome_bot|ops_bot/);
+    // Which accounts they are is the page's to say.
+    expect(card.textContent).toBe("Telegram botNeeds attention");
     const resolve = within(tile("telegram")).getByRole("button", { name: "Resolve Telegram bot" });
     expect(within(tile("telegram")).getAllByRole("button")).toEqual([card, resolve]);
   });
 
-  it("says Connected once while every account works", () => {
+  it("counts the accounts while every account works", () => {
     renderSection([
       telegramBot("authorized", "@rome_bot"),
       telegramBot("authorized", "@ops_bot", "conn-telegram-2"),
     ]);
     const card = within(list()).getByRole("button", { name: "Open Telegram bot" });
-    expect(card.textContent).toBe("Telegram bot");
+    expect(card.textContent).toBe("Telegram bot2 accounts");
     expect(within(tile("telegram")).getAllByText("Connected")).toHaveLength(1);
     expect(card.querySelector(".bg-warning")).toBeNull();
   });
 
-  it("lists each account in the detail, with its status, fix and Disconnect", async () => {
-    const onRefresh = rs.fn(async () => null);
-    renderSection([telegramBot("authorized", "@rome_bot"), second()], { onRefresh });
+  /** Opens the page of the Telegram bot named @ops_bot from the list. */
+  function openOpsBot() {
+    fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Rome \(@ops_bot\)/ }));
+    return screen.getByRole("dialog", { name: "Rome (@ops_bot)" });
+  }
+
+  it("lists each account on the kind's page, what needs the guardian first", () => {
+    renderSection([telegramBot("authorized", "@rome_bot"), second()]);
     fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
 
     const pane = screen.getByRole("dialog", { name: "Telegram bot" });
-    const rows = within(pane).getAllByRole("button", { name: /^Open Rome/ });
-    expect(rows).toHaveLength(2);
-    expect(within(pane).getByText("@ops_bot")).toBeTruthy();
-    expect(within(pane).getByRole("button", { name: "Reconnect Telegram bot" })).toBeTruthy();
-    expect(within(pane).getByRole("button", { name: "Add another account" })).toBeTruthy();
+    const rows = within(pane).getAllByRole("group", { name: /^Rome/ });
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
+      "Rome (@ops_bot)",
+      "Rome (@rome_bot)",
+    ]);
+    expect(within(rows[0]!).getByRole("button", { name: "Reconnect Telegram bot" })).toBeTruthy();
+    expect(within(pane).getByRole("button", { name: "Add account" })).toBeTruthy();
+  });
 
-    fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
+  it("disconnects one account from its own page", async () => {
+    const onRefresh = rs.fn(async () => null);
+    renderSection([telegramBot("authorized", "@rome_bot"), second()], { onRefresh });
+    const pane = openOpsBot();
+    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect Rome (@ops_bot)" }));
     const confirm = screen.getByRole("dialog", { name: "Disconnect Rome (@ops_bot)?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Disconnect" }));
 
@@ -375,12 +398,10 @@ describe("ConnectionsSection — several accounts", () => {
     expect(requests).toContain("DELETE /api/connections/conn-telegram-2");
   });
 
-  it("says in a row's confirm that Rome stops answering in a linked account's chats, which keep their history", () => {
+  it("says in the confirm that Rome stops answering in a linked account's chats, which keep their history", () => {
     renderSection([telegramBot("authorized", "@rome_bot"), { ...second(), link: "own_account" }]);
-    fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
-    const pane = screen.getByRole("dialog", { name: "Telegram bot" });
-
-    fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
+    const pane = openOpsBot();
+    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect Rome (@ops_bot)" }));
     const confirm = screen.getByRole("dialog", { name: "Disconnect Rome (@ops_bot)?" });
     expect(within(confirm).getByText(/stops answering in its chats/)).toBeTruthy();
     expect(within(confirm).getByText(/chats keep their history/)).toBeTruthy();
@@ -403,7 +424,7 @@ describe("ConnectionsSection — several accounts", () => {
     fireEvent.click(screen.getByRole("button", { name: `Open ${KIND_LABELS[kind] ?? kind}` }));
     const pane = screen.getAllByRole("dialog").at(-1)!;
 
-    fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
+    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect b@example.com" }));
     const confirm = screen.getAllByRole("dialog").at(-1)!;
     expect(within(confirm).getByText(/mail itself stays in your mailbox/)).toBeTruthy();
     expect(within(confirm).queryByText(/deleted/)).toBeNull();
@@ -413,34 +434,23 @@ describe("ConnectionsSection — several accounts", () => {
     const onFlash = rs.fn();
     renderSection([telegramBot("authorized", "@rome_bot"), second()], { onFlash });
     rs.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
-    fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
-    const pane = screen.getByRole("dialog", { name: "Telegram bot" });
-
-    fireEvent.click(within(pane).getAllByRole("button", { name: "Disconnect" })[1]!);
+    const pane = openOpsBot();
+    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect Rome (@ops_bot)" }));
     const confirm = screen.getByRole("dialog", { name: "Disconnect Rome (@ops_bot)?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Disconnect" }));
 
     await waitFor(() => expect(onFlash).toHaveBeenCalledWith("Failed to disconnect."));
-    const again = within(pane).getAllByRole("button", {
-      name: "Disconnect",
-    })[1] as HTMLButtonElement;
+    const again = within(pane).getByRole<HTMLButtonElement>("button", {
+      name: "Disconnect Rome (@ops_bot)",
+    });
     expect(again.disabled).toBe(false);
-  });
-
-  it("opens one account's own detail from its row", () => {
-    renderSection([telegramBot("authorized", "@rome_bot"), second()]);
-    fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
-    fireEvent.click(
-      within(screen.getByRole("dialog")).getAllByRole("button", { name: "Open Rome" })[0]!,
-    );
-    expect(screen.getByRole("dialog", { name: "Telegram bot · Rome" })).toBeTruthy();
   });
 
   it("offers no other account where core says none can be added", () => {
     const connections = [telegramBot("authorized", "@rome_bot"), second()];
     renderSection(connections, { kinds: kindsOf(connections, { closed: ["telegram"] }) });
     fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
-    expect(screen.queryByRole("button", { name: "Add another account" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add account" })).toBeNull();
   });
 });
 
@@ -452,6 +462,7 @@ describe("ConnectionsSection — adding an account", () => {
       id,
       channel: id,
       grants: { app: "authorized" },
+      chatRules: ["session.reset"],
       display: { app: grantDisplay({ displayName: name }) },
     });
   }
@@ -471,7 +482,7 @@ describe("ConnectionsSection — adding an account", () => {
           { status: 200 },
         );
       }
-      return new Response(String(input) === "/api/approvals" ? "[]" : "{}", { status: 200 });
+      return new Response(String(input) === "/api/approvals" ? "[]" : QUIET, { status: 200 });
     });
   });
 
@@ -479,21 +490,19 @@ describe("ConnectionsSection — adding an account", () => {
     const onRefresh = rs.fn(async () => view([first, added]));
     const shown = renderSection([first], { onRefresh });
     fireEvent.click(screen.getByRole("button", { name: "Open Feishu" }));
-    fireEvent.click(screen.getByRole("button", { name: "Add another account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add account" }));
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
     // The parent re-renders with the refreshed lists, as SettingsTabPage does.
     shown.rerender(section([first, added], { onRefresh }));
-    await waitFor(() =>
-      expect(screen.getByRole("dialog", { name: "Feishu · Sales Bot" })).toBeTruthy(),
-    );
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Sales Bot" })).toBeTruthy());
   });
 
   it("keeps the pane where it is when the new account is not listed yet", async () => {
     const onRefresh = rs.fn(async () => view([first]));
     renderSection([first], { onRefresh });
     fireEvent.click(screen.getByRole("button", { name: "Open Feishu" }));
-    fireEvent.click(screen.getByRole("button", { name: "Add another account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add account" }));
 
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
     expect(screen.getByRole("dialog", { name: "Feishu" })).toBeTruthy();
@@ -514,7 +523,7 @@ describe("ConnectionsSection — adding an account", () => {
     );
     const shown = render(inSettings([first]));
     fireEvent.click(screen.getByRole("button", { name: "Open Feishu" }));
-    fireEvent.click(screen.getByRole("button", { name: "Add another account" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add account" }));
     await waitFor(() => expect(onRefresh).toHaveBeenCalledWith(true));
 
     fireEvent.click(screen.getByRole("button", { name: "Connections" }));
@@ -600,7 +609,7 @@ describe("ConnectionsSection — Composio", () => {
     const pane = screen.getByRole("dialog", { name: "Calendar" });
     expect(within(pane).queryByRole("button", { name: /^Open/ })).toBeNull();
 
-    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect" }));
+    fireEvent.click(within(pane).getByRole("button", { name: "Disconnect Calendar" }));
     const confirm = screen.getByRole("dialog", { name: "Disconnect Calendar?" });
     fireEvent.click(within(confirm).getByRole("button", { name: "Disconnect" }));
 
@@ -613,7 +622,7 @@ describe("ConnectionsSection — Composio", () => {
     fireEvent.click(within(list()).getByRole("button", { name: "Open Notion" }));
     const pane = screen.getByRole("dialog", { name: "Notion" });
     expect(within(pane).getByRole("button", { name: "Connect Notion" })).toBeTruthy();
-    expect(within(pane).queryByRole("button", { name: "Add another account" })).toBeNull();
+    expect(within(pane).queryByRole("button", { name: "Add account" })).toBeNull();
   });
 });
 
@@ -647,7 +656,7 @@ describe("ConnectionsSection — inside Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open GitHub" }));
 
     const pane = within(settings).getByRole("dialog", { name: "GitHub" });
-    expect(within(pane).getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(within(pane).getByRole("button", { name: /^Disconnect/ })).toBeTruthy();
     expect(within(settings).queryByRole("region", { name: "Connections" })).toBeNull();
 
     fireEvent.keyDown(document.activeElement ?? document, { key: "Escape" });
@@ -656,6 +665,32 @@ describe("ConnectionsSection — inside Settings", () => {
     expect(document.activeElement).toBe(
       within(list()).getByRole("button", { name: "Open GitHub" }),
     );
+  });
+
+  it("leaves the guardian where they went when a disconnect ends after they left", async () => {
+    let end: () => void = () => {};
+    rs.spyOn(globalThis, "fetch").mockImplementation((_input, init) =>
+      init?.method === "DELETE"
+        ? new Promise((resolve) => (end = () => resolve(new Response("{}"))))
+        : Promise.resolve(new Response(QUIET)),
+    );
+    renderInSettings([
+      telegramBot("authorized", "@rome_bot"),
+      telegramBot("authorized", "@ops_bot", "conn-telegram-2"),
+      oauth("google"),
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Open Telegram bot" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rome (@ops_bot)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect Rome (@ops_bot)" }));
+    const confirm = screen.getByRole("dialog", { name: "Disconnect Rome (@ops_bot)?" });
+    fireEvent.click(within(confirm).getByRole("button", { name: "Disconnect" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Telegram bot" }));
+    fireEvent.click(screen.getByRole("button", { name: "Connections" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open Gmail" }));
+
+    end();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.getByRole("dialog", { name: "Gmail" })).toBeTruthy();
   });
 });
 
@@ -746,8 +781,7 @@ describe("Services added by URL", () => {
     fireEvent.click(tile);
     const page = screen.getByRole("dialog", { name: "Company docs" });
     expect(within(page).getByText("mcp.example.com")).toBeTruthy();
-    expect(within(page).getAllByText("Connected")).toHaveLength(1);
-    expect(within(page).getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(within(page).getByRole("button", { name: /^Disconnect/ })).toBeTruthy();
     // The account has no page of its own.
     expect(within(page).queryByRole("button", { name: /^Open/ })).toBeNull();
   });
@@ -815,7 +849,7 @@ describe("Services added by URL", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
     const page = screen.getByRole("dialog", { name: "Company docs" });
     expect(within(page).getAllByText("Company docs")).toHaveLength(1);
-    expect(within(page).getByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(within(page).getByRole("button", { name: "Disconnect Company docs" })).toBeTruthy();
   });
 
   it("says which service it waits for at a reconnect", () => {

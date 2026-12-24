@@ -21,7 +21,7 @@ import type { OutgoingMessage } from "../../../types.js";
 import { createLogger } from "../../../logger.js";
 import { KeyedMutex } from "../../../lib/keyed-mutex.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import type * as connections from "../../message.js";
+import type * as connections from "../../messaging/message.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
 import type {
   ChatDescriptor,
@@ -287,7 +287,7 @@ export class FeishuAdapter {
       yield* this.hear("message", (msg) =>
         // Handling a message waits on its chat's settings and name, so each
         // chat's messages are handled one after another and delivered in the
-        // order they arrived (the Talker order contract, connections/types.ts).
+        // order they arrived (the order contract of MessagingClient.receive).
         this.hearing.runExclusive(msg.chatId, () => this.handleMessage(msg)),
       );
       yield* this.hear("cardAction", (evt) => this.handleCardAction(evt));

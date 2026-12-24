@@ -3,7 +3,7 @@
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Attachment, ChatId } from "@rome-os/app-runtime";
-import type { Message } from "../../message.js";
+import type { Message } from "../../messaging/message.js";
 
 export const LINE_KIND = "line";
 

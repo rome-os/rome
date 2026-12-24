@@ -154,7 +154,7 @@ export interface LinkedInReplyTarget {
 
 export interface LinkedInSyncSink {
   /** Returns one verified direct thread, or null for absent or ambiguous membership. */
-  findReplyTarget?(
+  findReplyTarget(
     by: { participantId: string } | { threadId: string },
   ): Promise<LinkedInReplyTarget | null>;
   upsertThreads(threads: LinkedInThreadInput[]): Promise<void>;

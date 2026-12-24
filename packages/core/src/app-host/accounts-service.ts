@@ -22,15 +22,18 @@ import type {
   MessageReceipt,
   OutgoingMessage,
 } from "@rome-os/app-runtime";
-import type { ConnectionRegistry } from "../connections/index.js";
-import { platformOf } from "../connections/platform.js";
-import type { Connection } from "../connections/types.js";
 import {
   AccountNotConnected,
-  type Channel,
-  type Channels,
-} from "../chats/connected-accounts/connected-account.js";
-import { sendThrough, type ChannelOf } from "../chats/connected-accounts/connection-ports.js";
+  type ConnectionMessaging,
+  type ConnectionRegistry,
+  sendOn,
+  settled,
+  workingFeature,
+} from "../connections/index.js";
+import { platformOf } from "../connections/platform.js";
+import type { Connection } from "../connections/types.js";
+import type { Channel, Channels } from "../chats/connected-accounts/connected-account.js";
+import type { ChannelOf } from "../chats/connected-accounts/connection-ports.js";
 import { withRemovedMembers } from "../lib/removed-members.js";
 import { parseMessageCursor } from "@rome/api-types/message";
 import { channelMessageCursor } from "../chats/history/messages.js";
@@ -58,6 +61,8 @@ export interface ChannelsServiceDeps {
   channels: () => Channels | undefined;
   /** The Connections that back sending. */
   registry: Pick<ConnectionRegistry, "all">;
+  /** Sends, and lists chats, as the account a Connection reaches. */
+  messaging: Pick<ConnectionMessaging, "send" | "feature" | "accountOf">;
   /** Names the channel each Connection backs. A Connection it answers null
    *  for backs no channel and is skipped. */
   channelOf: ChannelOf;
@@ -195,16 +200,8 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
     const capped = Math.min(Math.max(1, Math.floor(limit ?? CHATS_LIMIT)), CHATS_LIMIT_MAX);
     // The connection's own listing, so its paging holds and a refusal from the
     // platform comes back as one.
-    const listed = connection.withTalker((talker) =>
-      talker.directory?.listConversations({
-        limit: capped,
-        includeTopics: includeThreads === true || includeArchivedThreads === true,
-        ...(includeArchivedThreads ? { includeArchived: true } : {}),
-        ...(query ? { query } : {}),
-        ...(cursor ? { cursor } : {}),
-      }),
-    );
-    if (!listed) {
+    const listing = workingFeature(deps.messaging, connection, "chats");
+    if (!listing) {
       const state = connection.status().chat.state;
       throw new Error(
         state === "unlocked"
@@ -212,7 +209,15 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
           : `Channel "${channel}" cannot list chats now: its connection is ${state}`,
       );
     }
-    const page = await listed;
+    const page = await settled(
+      listing.list({
+        limit: capped,
+        includeTopics: includeThreads === true || includeArchivedThreads === true,
+        ...(includeArchivedThreads ? { includeArchived: true } : {}),
+        ...(query ? { query } : {}),
+        ...(cursor ? { cursor } : {}),
+      }),
+    );
     return {
       chats: page.conversations.map((chat) => ({
         chatId: chat.ref.chatId,
@@ -266,14 +271,14 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
         message: OutgoingMessage,
       ): Promise<MessageReceipt> {
         if (isAccount(target)) {
-          return sendThrough(holding(target), chatId, message);
+          return settled(sendOn(deps.messaging, holding(target), chatId, message));
         }
         const channel = target;
         const own = deps.own?.find((candidate) => candidate.name === channel)?.send;
         if (own) return own.send(chatId, message);
         const backing = backingConnection(deps.registry, channel, deps.channelOf);
         if (!backing) throw new Error(`No Talk connection registered for "${channel}"`);
-        return sendThrough(backing, chatId, message);
+        return settled(sendOn(deps.messaging, backing, chatId, message));
       },
 
       query,

@@ -54,11 +54,11 @@ import {
   normalizeDiscordEndpoint,
 } from "@rome/api-types/discord-broker";
 import { archivedDiscordThreads } from "./discord-threads.js";
-import { PrivateMessageRefused, type TalkHistoryRead } from "../../types.js";
+import { type HistoryRange, PrivateMessageRefused } from "../../messaging/adapter.js";
 import { type DiscordGet, readDiscordHistory, type WireChannel } from "./discord-history.js";
 import { botReadsHistory } from "./discord-permissions.js";
 import { discordAttachment } from "./discord-attachment.js";
-import type * as connections from "../../message.js";
+import type * as connections from "../../messaging/message.js";
 import type { Command, CommandSpec, Commands } from "../../command.js";
 
 // discord.js loads when a Discord connection first needs it, not with every boot.
@@ -994,7 +994,7 @@ export class DiscordAdapter {
   /** `chatId`'s history as Discord keeps it, read live through REST
    *  (discord-history.ts). A DM is read by its own chat id, the one its
    *  messages carry. */
-  async readHistory(chatId: ChatId, read: TalkHistoryRead): Promise<ChannelMessage[]> {
+  async readHistory(chatId: ChatId, read: HistoryRange): Promise<ChannelMessage[]> {
     // A read must not outlive this credential's epoch: `stop` aborts it, and
     // no request is sent once it has.
     const { get, signal, done } = this.epochGet("Discord connection stopped during the read");
@@ -1046,7 +1046,7 @@ export class DiscordAdapter {
   private async readHistoryWith(
     get: DiscordGet,
     chatId: ChatId,
-    read: TalkHistoryRead,
+    read: HistoryRange,
     signal: AbortSignal,
   ): Promise<ChannelMessage[]> {
     const botUser = this.client.user;

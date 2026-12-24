@@ -35,6 +35,7 @@
     "lint:agent-tools": "tsx lint/agent-tools.ts",
     "lint:imports": "tsx lint/import-rules.ts",
     "lint:devices": "tsx lint/device-platforms.ts && tsx lint/device-prompts.ts",
+    "lint:messaging": "tsx lint/messaging-apps.ts && tsx lint/messaging-only-way.ts",
     "imports-of": "tsx scripts/imports-of.ts",
     "concierge:eval": "tsx scripts/concierge-eval/main.ts",
     "concierge:baseline": "tsx scripts/concierge-eval/baseline.ts",

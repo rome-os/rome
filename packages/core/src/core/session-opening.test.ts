@@ -1,18 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { sessionOpeningFor, talkerChannelSurface } from "./session-opening.js";
-
-describe("talkerChannelSurface", () => {
-  it("reads an omitted fact as a messaging channel's", () => {
-    expect(talkerChannelSurface({})).toEqual({ interactiveCards: false, promptContext: true });
-  });
-
-  it("keeps the facts a talker declares", () => {
-    expect(talkerChannelSurface({ interactiveCards: true, promptContext: false })).toEqual({
-      interactiveCards: true,
-      promptContext: false,
-    });
-  });
-});
+import { sessionOpeningFor } from "./session-opening.js";
 
 describe("sessionOpeningFor", () => {
   const surfaces = (channel: string) =>

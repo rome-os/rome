@@ -15,7 +15,10 @@ import {
 import { delay, http, HttpResponse } from "msw";
 import type { ComputerUseStatus } from "@rome/api-types/computer-use";
 import type { VoiceInputInfo } from "@rome/api-types/voice-input";
-import type { VoiceConversationInfo } from "@rome/api-types/voice-conversation";
+import {
+  VOICE_CONVERSATION_VOICES,
+  type VoiceConversationInfo,
+} from "@rome/api-types/voice-conversation";
 import {
   DEFAULT_RECAP_SETTINGS,
   type RecapSettings,
@@ -232,6 +235,11 @@ const aiToolsMockState =
       ? ""
       : (new URLSearchParams(window.location.search).get("aiTools") ?? "")
   ] ?? AI_TOOLS_MOCK_STATES.claude;
+
+/** `?voice=on` on the mock dashboard's URL offers voice in Settings. Nothing listens or speaks. */
+const offersVoice =
+  typeof window !== "undefined" &&
+  new URLSearchParams(window.location.search).get("voice") === "on";
 
 const aiToolStatus: Record<string, AIToolStatus> = {
   claude: aiToolsMockState.claude,
@@ -678,11 +686,18 @@ export const settingsHandlers = [
   ),
   // Mock mode has no voice conversation socket either.
   http.get("/api/voice-conversation", () =>
-    HttpResponse.json({ available: false } satisfies VoiceConversationInfo),
+    HttpResponse.json({ available: offersVoice } satisfies VoiceConversationInfo),
   ),
+  http.get("/api/voice-conversation/settings", () =>
+    HttpResponse.json({ voice: VOICE_CONVERSATION_VOICES[0].id, speed: 1 }),
+  ),
+  http.get("/api/voice-input/terms", () => HttpResponse.json({ send: true, exists: true })),
   // Mock mode has no dictation socket, so it reports no transcription provider.
   http.get("/api/voice-input", () =>
-    HttpResponse.json({ available: false, place: null } satisfies VoiceInputInfo),
+    HttpResponse.json({
+      available: offersVoice,
+      place: offersVoice ? { provider: "Soniox", host: "stt-rt.soniox.com" } : null,
+    } satisfies VoiceInputInfo),
   ),
   http.get("/api/integrations/relay", () => {
     const now = Date.now();

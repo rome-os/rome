@@ -7,7 +7,7 @@ import { z } from "zod";
 import { defineTool, toolData, toolError } from "../../built-in-tool.js";
 import { CredentialRejected } from "../../errors.js";
 import { NoAnswer, type ToolResult } from "../../service-adapter.js";
-import type { TalkHistoryRead } from "../../types.js";
+import type { HistoryRange } from "../../messaging/adapter.js";
 import type { SlackChats } from "./chats.js";
 import { cannot, mayHaveRun, type SlackCredentialRefused } from "./errors.js";
 import type { SlackWorkspace } from "./web-api.js";
@@ -98,7 +98,7 @@ const whileOpen = <A, E, R>({ closed }: OpenSlack, read: Effect.Effect<A, E, R>)
   );
 
 /** A page of `chat`, read back before it is handed on. */
-const pageOf = (slack: OpenSlack, chat: string, read: TalkHistoryRead) =>
+const pageOf = (slack: OpenSlack, chat: string, read: HistoryRange) =>
   whileOpen(slack, slack.chats.read(chat as ChatId, read)).pipe(
     Effect.tap((page) =>
       Effect.tryPromise({

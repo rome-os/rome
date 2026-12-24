@@ -342,45 +342,17 @@ describe("ConnectionDetailPage — Escape inside Settings", () => {
 });
 
 describe("ConnectionDetailPage — OAuth service (github)", () => {
-  it("renders the Connect button when github is not connected", async () => {
+  it("offers Connect when github is not connected", async () => {
     mockApi([...minimalConnections(), oauth("github", "unauthorized")]);
     renderDetail("github");
-
-    expect(await screen.findByText("Connect")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Connect GitHub" })).toBeTruthy();
   });
 
-  it("renders the outcome bullets for github incl. the watch bullet", async () => {
+  it("offers Disconnect, and no Reconnect, while the account works", async () => {
     mockApi([...minimalConnections(), oauth("github", "authorized")]);
     renderDetail("github");
-
-    // github has the work bullet and the allowlisted watch bullet.
-    expect(
-      await screen.findByText(
-        "Work with your repositories, issues, pull requests, and project boards as you",
-      ),
-    ).toBeTruthy();
-    expect(screen.getByText("React when something happens in your repositories")).toBeTruthy();
-  });
-
-  it("renders Reconnect + Disconnect when the grant is granted", async () => {
-    mockApi([...minimalConnections(), oauth("github", "authorized")]);
-    renderDetail("github");
-
-    expect(await screen.findByRole("button", { name: "Reconnect GitHub" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Disconnect" })).toBeTruthy();
-  });
-});
-
-describe("ConnectionDetailPage — enablement bullets", () => {
-  it("google: the outcome bullet phrased for the service", async () => {
-    mockApi([...minimalConnections(), oauth("google", "authorized")]);
-    renderDetail("google");
-
-    expect(
-      await screen.findByText(
-        "Send new mail and replies, with Cc, Bcc and attachments, only after you approve each exact message",
-      ),
-    ).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /^Disconnect/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Reconnect/ })).toBeNull();
   });
 });
 
@@ -390,6 +362,7 @@ describe("ConnectionDetailPage — several accounts", () => {
       connectionKind: "feishu",
       severalAccounts: true,
       channel: "feishu",
+      chatRules: ["session.reset"],
       grants: { app: "authorized" },
       capabilities: {
         chat: { state: "unlocked" },
@@ -442,7 +415,7 @@ describe("ConnectionDetailPage — several accounts", () => {
     mockApi([feishu(), secondFeishu()]);
     renderDetail(SECOND_FEISHU);
 
-    expect(await screen.findByText("Feishu · Sales Bot")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Sales Bot" })).toBeTruthy();
   });
 
   it("lists the kind's accounts at the kind's route", async () => {
@@ -482,7 +455,7 @@ describe("ConnectionDetailPage — several accounts", () => {
     });
     const { locations } = renderWithLocation("/settings/connections/feishu");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Add another account" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
 
     await waitFor(() => {
       expect(locations).toContain("/settings/connections/conn-feishu-2");
@@ -493,7 +466,7 @@ describe("ConnectionDetailPage — several accounts", () => {
         body: { returnOrigin: window.location.origin },
       },
     ]);
-    expect(await screen.findByText("Feishu · Sales Bot")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Sales Bot" })).toBeTruthy();
   });
 
   it("stays on the account when the refetched list lacks the new one", async () => {
@@ -514,11 +487,11 @@ describe("ConnectionDetailPage — several accounts", () => {
     });
     const { locations } = renderWithLocation("/settings/connections/feishu");
 
-    fireEvent.click(await screen.findByRole("button", { name: "Add another account" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add account" }));
 
     await waitFor(() => {
       expect(started).toBe(true);
-      expect(screen.getByRole("button", { name: "Add another account" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Add account" })).toBeTruthy();
     });
     expect(locations).not.toContain("/settings/connections/conn-feishu-2");
     expect(locations).not.toContain("/settings/connections");
@@ -591,7 +564,7 @@ describe("ConnectionDetailPage — chat rules", () => {
   it("shows no chat rules where the kind offers none, as an official app", async () => {
     mockApi([chatting([])]);
     renderDetail("discord");
-    expect(await screen.findByRole("button", { name: "Disconnect" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /^Disconnect/ })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Chat rules" })).toBeNull();
   });
 });

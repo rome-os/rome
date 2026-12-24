@@ -50,7 +50,7 @@ export interface BuiltinConnectionDeps {
   emailOwnerEmailResolver?: () => Promise<string | undefined>;
   /** Keeps index.ts's system prompt "our own inbox address" ref pointed at the
    *  CURRENT email epoch (birth/relock/backoff rebuild). */
-  onEmailAdapterBuilt?: (adapter: EmailAdapter) => void;
+  onEmailAdapterBuilt?: (adapter: Pick<EmailAdapter, "getAddress">) => void;
   /** DB handle for the Rome Cloud-OAuth grant setups (github/slack/google):
    *  the begin-redirect (mints the PKCE attempt) and the return-leg redeem both
    *  read/write the `oauth_pending_attempts` table. */

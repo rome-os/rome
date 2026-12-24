@@ -1,9 +1,10 @@
 // A chat switched off is not heard: none of its messages are recorded, and
 // none wakes an agent. A stop said to Rome's account there is still heard, so
-// a turn started before the chat was switched off can be stopped.
+// a turn started before the chat was switched off can be stopped. Every chat of
+// a space where Rome does not listen counts as switched off.
 // Vocabulary: docs/domains/participation.md#wake-gate, docs/domains/chats.md#chat-rule.
 //
-// Connections hand over every message, in a chat switched off too. Rome drops
+// Connections hand over every message, one said there too. Rome drops
 // them here, before Chats records them.
 
 import { type ChannelMessage, isStopCommand } from "@rome-os/app-runtime";
@@ -19,14 +20,21 @@ export interface SwitchedOffChatsDeps {
 
 /**
  * Whether Rome hears `message`, which arrived on Connection `connectionId`:
- * false when it was said in a chat switched off, unless it is a stop said to
- * Rome's account. A kind whose chats cannot be switched off is always heard,
- * without reading its chats' settings.
+ * false when it was said in a chat switched off or where Rome is not
+ * `listening`, unless it is a stop said to Rome's account. A kind whose chats
+ * cannot be switched off is heard wherever Rome listens, without reading its
+ * chats' settings.
  */
 export function heardUnlessSwitchedOff(
   deps: SwitchedOffChatsDeps,
-): (connectionId: string, connectionKind: string, message: ChannelMessage) => Promise<boolean> {
-  return async (connectionId, connectionKind, message) => {
+): (
+  connectionId: string,
+  connectionKind: string,
+  message: ChannelMessage,
+  listening: boolean,
+) => Promise<boolean> {
+  return async (connectionId, connectionKind, message, listening) => {
+    if (!listening) return isStopSaidToRome(message);
     if (!deps.rulesOf(connectionKind)?.offers.includes("enabled")) return true;
     const snapshot = await deps.settings.get({ connectionId, chatId: message.chatId });
     if (!snapshot.supportedFields.includes("enabled") || snapshot.effective.enabled) return true;

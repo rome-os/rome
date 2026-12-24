@@ -135,6 +135,11 @@ function deferTool(defer: DeferTool, turn: TurnFacts, run: RomeToolRunner): Rome
               description:
                 "The exact event type, from system:search_event_catalog, e.g. provider:event:github.workflow_run.",
             },
+            account: {
+              type: "string",
+              description:
+                "Only for an event of a connected account, such as new mail: the account to wait on. May be left out while the service has one account.",
+            },
             sourcePattern: {
               type: "string",
               description:

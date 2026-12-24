@@ -4,11 +4,11 @@
  * Discord, read by its own id, and a message a thread was opened from names
  * that thread. A message read here is described as the same message heard
  * live is (`DiscordAdapter.dispatchMessage`), so a reader can tell the two
- * are one. Contract: `TalkHistory` (connections/types.ts).
+ * are one. Contract: `history` (connections/messaging/adapter.ts).
  */
 
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
-import type { TalkHistoryRead } from "../../types.js";
+import type { HistoryRange } from "../../messaging/adapter.js";
 import { discordAttachment } from "./discord-attachment.js";
 
 /** The first millisecond of 2015, from which Discord's ids count time. */
@@ -158,7 +158,7 @@ async function channelOf(deps: DiscordHistoryDeps, chatId: string): Promise<Wire
 export async function readDiscordHistory(
   deps: DiscordHistoryDeps,
   chatId: string,
-  read: TalkHistoryRead,
+  read: HistoryRange,
 ): Promise<ChannelMessage[]> {
   for (const [field, id] of [
     ["chatId", chatId],

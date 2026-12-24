@@ -24,6 +24,7 @@ import {
   type MicrophoneOption,
   revealMicrophones,
 } from "@/lib/voice-input/microphone-choice";
+import { TextSkeleton } from "@/components/inline-skeleton";
 
 /**
  * Voice input's settings: which microphone it records from, and, while Rome
@@ -32,7 +33,16 @@ import {
  * Voice group read, so the row never asks again on its own: a second reader
  * mounting under a failed read would retry it, hide itself, and loop.
  */
-export function VoiceInputRow({ info, failed }: { info?: VoiceInputInfo; failed: boolean }) {
+export function VoiceInputRow({
+  info,
+  failed,
+  checking = false,
+}: {
+  info?: VoiceInputInfo;
+  failed: boolean;
+  /** While it is not known whether voice is offered here, the row holds its place, disabled. */
+  checking?: boolean;
+}) {
   const { t } = useTranslation("settings");
   if (failed) {
     return (
@@ -44,8 +54,8 @@ export function VoiceInputRow({ info, failed }: { info?: VoiceInputInfo; failed:
       </FormRow>
     );
   }
-  if (!info?.available) return null;
-  const problem = describeProblem(info, t);
+  if (!checking && !info?.available) return null;
+  const problem = info ? describeProblem(info, t) : null;
   return (
     <>
       {problem && (
@@ -56,7 +66,7 @@ export function VoiceInputRow({ info, failed }: { info?: VoiceInputInfo; failed:
           </FormRowHeading>
         </FormRow>
       )}
-      <MicrophoneRow />
+      <MicrophoneRow disabled={checking} />
     </>
   );
 }
@@ -69,18 +79,21 @@ const SYSTEM_DEFAULT = "system-default";
  * browser names its microphones only once the microphone has been allowed,
  * so until then the row offers to ask.
  */
-function MicrophoneRow() {
+function MicrophoneRow({ disabled }: { disabled: boolean }) {
   const { t } = useTranslation("settings");
   const uid = useId();
   // Undefined while loading; null while the browser hides the names.
   const [options, setOptions] = useState<MicrophoneOption[] | null | undefined>(undefined);
   const [chosen, setChosen] = useState(chosenMicrophone);
   const [refused, setRefused] = useState(false);
+  const [listing, setListing] = useState(true);
 
   // A failed listing keeps the last list. Before any list, the select stays
   // disabled and shows no choice.
   const refresh = useCallback(() => {
-    listMicrophones().then(setOptions, () => {});
+    listMicrophones()
+      .then(setOptions, () => {})
+      .finally(() => setListing(false));
   }, []);
 
   useEffect(() => {
@@ -130,13 +143,13 @@ function MicrophoneRow() {
       </FormRowHeading>
       <FormRowControl>
         {options === null ? (
-          <Button variant="outline" size="sm" onClick={reveal}>
+          <Button variant="outline" size="sm" disabled={disabled} onClick={reveal}>
             {t("system.voiceInput.microphone.show")}
           </Button>
         ) : (
           <Select
             value={options === undefined ? "" : (found?.id ?? SYSTEM_DEFAULT)}
-            disabled={options === undefined}
+            disabled={disabled || options === undefined}
             onValueChange={(value) =>
               setChosen(chooseMicrophone(options?.find((option) => option.id === value) ?? null))
             }
@@ -145,7 +158,14 @@ function MicrophoneRow() {
               id={`${uid}-microphone`}
               aria-label={t("system.voiceInput.microphone.title")}
             >
-              <SelectValue />
+              {/* As wide as the usual choice, so the words beside it wrap as they will. */}
+              <SelectValue
+                placeholder={
+                  listing ? (
+                    <TextSkeleton>{t("system.voiceInput.microphone.systemDefault")}</TextSkeleton>
+                  ) : undefined
+                }
+              />
             </SelectTrigger>
             <SelectContent position="popper" align="end">
               <SelectItem value={SYSTEM_DEFAULT}>

@@ -5,9 +5,10 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import type { ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
 import { Cause, Effect } from "effect";
 import { createLogger } from "../../../logger.js";
-import type { Message } from "../../message.js";
+import type { Message } from "../../messaging/message.js";
 import { refuseAttachments, replyToShaped, textToSend } from "../../outbound/send-refusals.js";
-import type { MailboxRead, TalkHistoryRead } from "../../types.js";
+import type { HistoryRange } from "../../messaging/adapter.js";
+import type { MailboxRead } from "../../types.js";
 import { discordAttachment } from "../discord/discord-attachment.js";
 import { type DiscordGet, readDiscordHistory } from "../discord/discord-history.js";
 import { botReadsHistory } from "../discord/discord-permissions.js";
@@ -28,6 +29,10 @@ export function isDiscordFrame(headers: Record<string, string>): boolean {
     ([name, value]) => name.toLowerCase() === DISCORD_DEPOSIT_HEADER && value === "1",
   );
 }
+
+/** The space of all the bot's direct messages. Every other space is a server, by
+ *  its Discord id. */
+export const DIRECT_MESSAGES_SPACE = "direct";
 
 const SNOWFLAKE = /^\d{1,20}$/;
 
@@ -135,6 +140,7 @@ export function messageOf(deposit: DiscordAppDeposit, botId: string, botName: st
     where: {
       chatId: deposit.channelId as ChatId,
       kind: direct ? "direct" : "group",
+      space: deposit.serverId ?? DIRECT_MESSAGES_SPACE,
       ...(!direct && deposit.channelName ? { name: deposit.channelName } : {}),
       // A Discord thread is a chat of its own, opened under a channel.
       ...(deposit.parentId ? { thread: { parentChatId: deposit.parentId as ChatId } } : {}),
@@ -238,7 +244,7 @@ export class DiscordAppAdapter {
   /** `chatId`'s history as Discord keeps it, read live as the bot through
    *  the Worker's proxy (discord-history.ts), so it holds the messages that
    *  never mentioned the bot and so never reached Rome. */
-  readHistory(chatId: ChatId, read: TalkHistoryRead) {
+  readHistory(chatId: ChatId, read: HistoryRange) {
     const { botId, cloud } = this.config;
     return Effect.tryPromise({
       try: (signal) => {

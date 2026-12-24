@@ -2,7 +2,7 @@ import { Lexer, type Token, type Tokens } from "marked";
 
 // How long Markdown reaches Telegram: tables as lists, since Telegram draws
 // no table, and long text in messages Telegram takes, cut between blocks.
-// Both Telegram talkers send through these (Talker.send splits text of any
+// Both Telegram clients send through these (MessagingClient.send splits text of any
 // length).
 
 /** The longest text one Telegram message holds, in UTF-16 code units. */

@@ -83,14 +83,13 @@ for (const width of [320, 390]) {
   test.describe(`Connections on a ${width}px touch viewport`, () => {
     test.use({ viewport: { width, height: 844 }, hasTouch: true });
 
-    test("connected account actions fit the summary", async ({ page }) => {
+    test("an account's action fits its card", async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem("i18nextLng", "en"));
       await page.goto("/settings/connections/github_app");
       const dialog = page.getByRole("dialog", { name: "Settings" });
-      const summary = dialog.locator('[data-slot="card"]').filter({ hasText: "Rome Demo" });
+      const summary = dialog.locator('[data-slot="list"]').filter({ hasText: "Rome Demo" });
       await expect(summary).toBeVisible({ timeout: 30_000 });
-      await expect(summary.getByRole("button", { name: /^Reconnect/ })).toBeVisible();
-      await expect(summary.getByRole("button", { name: "Disconnect", exact: true })).toBeVisible();
+      await expect(summary.getByRole("button", { name: /^Disconnect/ })).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
       expect(
         await summary.evaluate((card) => card.scrollWidth - card.clientWidth),
