@@ -1940,6 +1940,10 @@ export interface ChannelSummary {
    *  its platform is only one of them. Absent where Rome does not know the
    *  platform. */
   platform?: string;
+  /** The service and the account in words a person knows, such as "WhatsApp"
+   *  and "+15551234567". `account` is null where the service names none. Absent
+   *  for a channel no Connection backs, and from a host that predates it. */
+  shownAs?: { service: string; account: string | null };
   /** Whether a Connection backs the channel, so `send` has something to send
    *  through. A send can still fail while that Connection is locked or
    *  offline. */
