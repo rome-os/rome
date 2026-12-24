@@ -61,7 +61,7 @@ describe("recordGrantAccounts", () => {
     }
   });
 
-  it("keeps refusing an account the newer connection still reaches once the older one goes", async () => {
+  it("fixes the newer connection once the older one of its account goes", async () => {
     const { registry, ids, close } = await earlierGrants(["100", "100"]);
     try {
       await recordGrantAccounts(registry);
@@ -69,7 +69,7 @@ describe("recordGrantAccounts", () => {
       await registry.disconnect(ids[0]!);
       const third = await registry.connectAnother(SERVICE);
 
-      const refused = registry.giveGrant(
+      const fixed = await registry.giveGrant(
         SERVICE,
         third.id,
         "bot",
@@ -77,10 +77,7 @@ describe("recordGrantAccounts", () => {
         { botId: "100" },
       );
 
-      await expect(refused).rejects.toMatchObject({
-        name: "AccountAlreadyConnectedError",
-        connectionId: ids[1],
-      });
+      expect(fixed.id).toBe(ids[1]);
     } finally {
       close();
     }

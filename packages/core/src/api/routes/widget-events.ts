@@ -98,6 +98,10 @@ interface ConnectionStatus {
   connect: { url: string | null; available: boolean; unavailableReason: string | null } | null;
 }
 
+/** Whether a kind is connected, with no account that needs reconnecting. */
+const allWork = (ofKind: readonly ConnectionStatus[]) =>
+  ofKind.some((c) => c.state === "working") && !ofKind.some((c) => c.state === "broken");
+
 /**
  * The setup the Connections page's button starts for a kind that does not
  * work: Reconnect on a broken connection, which starts afresh, else Connect on
@@ -139,9 +143,7 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
         return { open: deviceConnectPath(kind) };
       }
       const ofKind = (await io.connections()).filter((c) => c.connectionKind === kind);
-      if (ofKind.some((c) => c.state === "working")) {
-        return { answer: { kind, status: "connected" } };
-      }
+      if (allWork(ofKind)) return { answer: { kind, status: "connected" } };
       // A kind can list more than one connection; any one with a link starts it.
       const connect = ofKind.find((c) => c.connect?.available && c.connect.url)?.connect;
       if (!connect?.url) {
@@ -193,13 +195,15 @@ const CORE_WIDGETS: Record<string, Record<string, CoreHandler>> = {
         );
       }
       const connections = (await io.connections()).filter((c) => c.connectionKind === kind);
-      if (connections.some((c) => c.state === "working")) {
-        return { answer: { kind, status: "connected" } };
-      }
+      if (allWork(connections)) return { answer: { kind, status: "connected" } };
       // Pressed before the authorization landed: say so, so the press shows.
       const label = connections[0]?.kindLabel ?? kind;
       return refusal(
-        { error: `${label} isn't connected yet. Finish authorizing, then try again.` },
+        {
+          error: connections.some((c) => c.state === "working")
+            ? `One ${label} account still needs reconnecting. Sign in to that account, then try again.`
+            : `${label} isn't connected yet. Finish authorizing, then try again.`,
+        },
         { status: 409 },
       );
     },

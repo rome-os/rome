@@ -90,7 +90,7 @@ export interface RomeToolPortsDeps {
   guardianLanguage?: () => Promise<string | null>;
   /** Whether a connection of `kind` gives Rome access, working or broken. */
   connected?: (kind: string) => boolean;
-  /** How the connections of `kind` stand: `working` when one works, else `broken` when one is, else null. */
+  /** How the connections of `kind` stand: `broken` when one is, else `working` when one works, else null. */
   kindState?: (kind: string) => "working" | "broken" | null;
   /** `commit_credit`, for a session whose turns may commit for a team member.
    *  When absent, no session carries it. */

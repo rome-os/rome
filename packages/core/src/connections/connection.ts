@@ -84,16 +84,3 @@ export function disconnectingGrant(current: GrantValue): GrantValue {
 export function sameAccount(a: GrantAccount, b: GrantAccount): boolean {
   return a.platform === b.platform && a.accountId === b.accountId;
 }
-
-/** Whether `held`, the grant a connection holds, reaches an account and
- *  `account`, the one a fix reaches, is another. A connection's account never
- *  changes, so such a fix is refused. A revoked
- *  grant reaches none, so it never does. */
-export function reachesAnotherAccount(
-  descriptor: ConnectionDescriptor,
-  held: GrantValue,
-  account: GrantAccount,
-): boolean {
-  const reached = reachedAccount(descriptor, held);
-  return reached !== undefined && !sameAccount(reached, account);
-}
