@@ -8,6 +8,7 @@ import { DrizzleConnectionsRepository } from "../../connections/repository-db.js
 import { pasted } from "../../connections/schemes.js";
 import type { Connection, ConnectionDescriptor } from "../../connections/types.js";
 import { channels as channelRecords } from "../../db/schema.js";
+import { LinkedInStoreRepository } from "../../db/repositories/linkedin-store.js";
 import { WhatsAppStoreRepository } from "../../db/repositories/whatsapp-store.js";
 import { createTestDb, kindChannelOf, type TestDb } from "../../test/db.js";
 import type { Accounts } from "../accounts/accounts.js";
@@ -544,34 +545,44 @@ describe("joinLaterChannel", () => {
   });
 });
 
-describe("channelList's WhatsApp history", () => {
+describe("channelList's mirrored history", () => {
   let testDb: TestDb;
 
   afterEach(() => {
     testDb.close();
   });
 
-  it("is what the channel's own account synced", async () => {
+  it.each(["whatsapp", "linkedin"])("is what %s's own account synced", async (name) => {
     testDb = createTestDb();
     const { db } = testDb;
-    const store = new WhatsAppStoreRepository(db);
-    const said = (id: string) => ({
-      id,
-      chatJid: "1555@s.whatsapp.net",
-      fromMe: false,
-      timestamp: new Date(1_000_000),
-      type: "text",
-      text: id,
-      hasMedia: false,
-    });
-    await store.mirrorOf("me@s.whatsapp.net").upsertMessages([said("to me")]);
-    await store.mirrorOf("other@s.whatsapp.net").upsertMessages([said("to the other")]);
+    const at = new Date(1_000_000);
+    for (const [account, text] of [
+      ["me", "to me"],
+      ["other", "to the other"],
+    ] as const) {
+      await new WhatsAppStoreRepository(db).mirrorOf(account).upsertMessages([
+        {
+          id: text,
+          chatJid: "1555@s.whatsapp.net",
+          fromMe: false,
+          timestamp: at,
+          type: "text",
+          text,
+          hasMedia: false,
+        },
+      ]);
+      await new LinkedInStoreRepository(db)
+        .mirrorOf(account)
+        .upsertMessages([
+          { messageId: text, threadId: "t", senderIsSelf: false, sentAt: at, text },
+        ]);
+    }
     db.insert(channelRecords)
       .values({
-        id: "whatsapp",
-        connectionKind: "whatsapp",
-        platform: "whatsapp",
-        platformAccountId: "me@s.whatsapp.net",
+        id: name,
+        connectionKind: name,
+        platform: name,
+        platformAccountId: "me",
         createdAt: new Date(0),
       })
       .run();
@@ -581,8 +592,8 @@ describe("channelList's WhatsApp history", () => {
       whatsAppAccounts: noAccounts,
       linkedInAccounts: noAccounts,
     });
-    const whatsapp = channels.find((channel) => channel.name === "whatsapp")!;
-    const messages = await whatsapp.messages!.query({ since: new Date(0) });
+    const channel = channels.find((each) => each.name === name)!;
+    const messages = await channel.messages!.query({ since: new Date(0) });
 
     expect(messages.map((message) => message.text)).toEqual(["to me"]);
   });

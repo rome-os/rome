@@ -1,6 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import { waContacts, waChats, waMessages } from "../schema.js";
 import type { DrizzleDb } from "../index.js";
+import { latest } from "../latest.js";
 import type {
   WaContactInput,
   WaChatInput,
@@ -275,12 +276,6 @@ export class WhatsAppMirror implements WhatsAppSyncSink {
 
     return rows.map(waHistoryRow).reverse();
   }
-}
-
-/** The value of text `column` in the most recently updated row of a group that
- *  has one. The time is padded so that it sorts as text. */
-function latest(column: SQL): SQL {
-  return sql`substr(max(printf('%012d', updated_at) || nullif(${column}, '')), 13)`;
 }
 
 /** The WhatsApp mirrors of all of Rome's accounts. */

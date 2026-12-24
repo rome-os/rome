@@ -1,4 +1,5 @@
 import { and, eq, inArray, notInArray, sql, type SQL } from "drizzle-orm";
+import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
   linkedinMessages,
   linkedinParticipants,
@@ -6,6 +7,7 @@ import {
   linkedinThreads,
 } from "../schema.js";
 import type { DrizzleDb } from "../index.js";
+import { latest } from "../latest.js";
 import { linkedInMemberIdFromProfileUrl } from "../../connections/kinds/linkedin/index.js";
 import type {
   LinkedInHistoryMessage,
@@ -90,16 +92,19 @@ export interface LinkedInParticipantBackfillResult {
  */
 const DIRECT_THREADS = sql`
   direct_threads AS (
-    SELECT tp.thread_id AS threadId, tp.participant_id AS participantId
+    SELECT tp.account AS account, tp.thread_id AS threadId, tp.participant_id AS participantId
     FROM linkedin_thread_participants tp
-    LEFT JOIN linkedin_threads t ON t.thread_id = tp.thread_id
-    LEFT JOIN linkedin_participants p ON p.participant_id = tp.participant_id
+    LEFT JOIN linkedin_threads t ON t.account = tp.account AND t.thread_id = tp.thread_id
+    LEFT JOIN linkedin_participants p
+      ON p.account = tp.account AND p.participant_id = tp.participant_id
     WHERE coalesce(p.is_self, 0) = 0
       AND coalesce(t.is_group, 0) = 0
       AND NOT EXISTS (
         SELECT 1 FROM linkedin_thread_participants other
-        LEFT JOIN linkedin_participants op ON op.participant_id = other.participant_id
-        WHERE other.thread_id = tp.thread_id
+        LEFT JOIN linkedin_participants op
+          ON op.account = other.account AND op.participant_id = other.participant_id
+        WHERE other.account = tp.account
+          AND other.thread_id = tp.thread_id
           AND other.participant_id <> tp.participant_id
           AND coalesce(op.is_self, 0) = 0
       )
@@ -113,15 +118,19 @@ function chunked<T>(items: T[], size: number): T[][] {
 }
 
 /**
- * Durable store for the LinkedIn inbox mirror (threads + recent message
- * history). Writes are fed by the inbox poller as a {@link LinkedInSyncSink};
- * reads serve the poller's watermarks, the address book's fold over mirrored
- * accounts, and the history talk feature.
+ * What one of Rome's LinkedIn accounts has synced: its threads and recent
+ * message history. Writes are fed by the inbox poller as a
+ * {@link LinkedInSyncSink}; reads serve the poller's watermarks and the history
+ * talk feature. `account` is LinkedIn's own id for the account, or empty for
+ * the rows Rome knows no account of.
  *
  * Reply targets require complete membership and an explicit direct-conversation verdict.
  */
-export class LinkedInStoreRepository implements LinkedInSyncSink {
-  constructor(private db: DrizzleDb) {}
+export class LinkedInMirror implements LinkedInSyncSink {
+  constructor(
+    private readonly db: DrizzleDb,
+    private readonly account: string,
+  ) {}
 
   async findReplyTarget(
     by: { participantId: string } | { threadId: string },
@@ -134,13 +143,18 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
       SELECT t.thread_id AS threadId, t.thread_url AS threadUrl,
         p.participant_id AS participantId, owner.participant_id AS selfParticipantId
       FROM linkedin_threads t
-      JOIN linkedin_thread_participants tp ON tp.thread_id = t.thread_id
-      JOIN linkedin_participants p ON p.participant_id = tp.participant_id AND p.is_self = 0
-      JOIN linkedin_thread_participants self ON self.thread_id = t.thread_id
-      JOIN linkedin_participants owner ON owner.participant_id = self.participant_id AND owner.is_self = 1
-      WHERE ${scope} AND t.is_group = 0 AND t.participants_last_read_at IS NOT NULL
+      JOIN linkedin_thread_participants tp ON tp.account = t.account AND tp.thread_id = t.thread_id
+      JOIN linkedin_participants p
+        ON p.account = t.account AND p.participant_id = tp.participant_id AND p.is_self = 0
+      JOIN linkedin_thread_participants self
+        ON self.account = t.account AND self.thread_id = t.thread_id
+      JOIN linkedin_participants owner
+        ON owner.account = t.account AND owner.participant_id = self.participant_id
+          AND owner.is_self = 1
+      WHERE t.account = ${this.account} AND ${scope} AND t.is_group = 0 AND t.participants_last_read_at IS NOT NULL
         AND p.type = 'member' AND owner.type = 'member'
-        AND (SELECT count(*) FROM linkedin_thread_participants members WHERE members.thread_id = t.thread_id) = 2
+        AND (SELECT count(*) FROM linkedin_thread_participants members
+          WHERE members.account = t.account AND members.thread_id = t.thread_id) = 2
       LIMIT 2`);
     return rows.length === 1 ? rows[0]! : null;
   }
@@ -153,6 +167,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
         .insert(linkedinThreads)
         .values(
           chunk.map((t) => ({
+            account: this.account,
             threadId: t.threadId,
             threadUrl: t.threadUrl,
             personName: t.personName ?? null,
@@ -169,7 +184,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
         // (LinkedIn omits previews for some thread types) never wipes one we
         // already learned. `unread` is a point-in-time flag and always wins.
         .onConflictDoUpdate({
-          target: linkedinThreads.threadId,
+          target: [linkedinThreads.threadId, linkedinThreads.account],
           set: {
             threadUrl: sql`excluded.thread_url`,
             personName: sql`coalesce(excluded.person_name, person_name)`,
@@ -195,6 +210,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
         .insert(linkedinMessages)
         .values(
           chunk.map((m) => ({
+            account: this.account,
             messageId: m.messageId,
             threadId: m.threadId,
             sentAt: m.sentAt ?? null,
@@ -210,7 +226,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
           })),
         )
         .onConflictDoUpdate({
-          target: [linkedinMessages.threadId, linkedinMessages.messageId],
+          target: [linkedinMessages.threadId, linkedinMessages.messageId, linkedinMessages.account],
           set: {
             text: sql`coalesce(excluded.text, text)`,
             reactionCount: sql`coalesce(excluded.reaction_count, reaction_count)`,
@@ -233,7 +249,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
           participantsLastReadAt: linkedinThreads.participantsLastReadAt,
         })
         .from(linkedinThreads)
-        .where(inArray(linkedinThreads.threadId, chunk));
+        .where(and(this.owns(linkedinThreads), inArray(linkedinThreads.threadId, chunk)));
       for (const row of rows) cursors.set(row.threadId, row);
     }
     return cursors;
@@ -261,7 +277,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
         ...(opts.conversationTitle ? { conversationName: opts.conversationTitle } : {}),
         ...(opts.isGroup != null ? { isGroup: opts.isGroup } : {}),
       })
-      .where(sql`${linkedinThreads.threadId} = ${threadId}`);
+      .where(and(this.owns(linkedinThreads), eq(linkedinThreads.threadId, threadId)));
   }
 
   /**
@@ -319,6 +335,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
           tx.insert(linkedinParticipants)
             .values(
               profiles.map((participant) => ({
+                account: this.account,
                 participantId: participant.participantId,
                 name: participant.name ?? null,
                 headline: participant.headline ?? null,
@@ -333,7 +350,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
               })),
             )
             .onConflictDoUpdate({
-              target: linkedinParticipants.participantId,
+              target: [linkedinParticipants.participantId, linkedinParticipants.account],
               set: {
                 name: sql`coalesce(excluded.name, name)`,
                 headline: sql`coalesce(excluded.headline, headline)`,
@@ -351,6 +368,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
           tx.insert(linkedinParticipants)
             .values(
               chunk.map((participant) => ({
+                account: this.account,
                 participantId: participant.participantId,
                 isSelf: participant.isSelf,
                 firstSyncedAt: now,
@@ -358,7 +376,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
               })),
             )
             .onConflictDoUpdate({
-              target: linkedinParticipants.participantId,
+              target: [linkedinParticipants.participantId, linkedinParticipants.account],
               set: {
                 isSelf: sql`excluded.is_self`,
                 updatedAt: sql`excluded.updated_at`,
@@ -370,6 +388,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
         tx.insert(linkedinThreadParticipants)
           .values(
             chunk.map((participant) => ({
+              account: this.account,
               threadId,
               participantId: participant.participantId,
               firstSyncedAt: now,
@@ -381,18 +400,19 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
 
       tx.delete(linkedinThreadParticipants)
         .where(
-          ids.length === 0
-            ? eq(linkedinThreadParticipants.threadId, threadId)
-            : and(
-                eq(linkedinThreadParticipants.threadId, threadId),
-                notInArray(linkedinThreadParticipants.participantId, ids),
-              ),
+          and(
+            this.owns(linkedinThreadParticipants),
+            eq(linkedinThreadParticipants.threadId, threadId),
+            ids.length === 0
+              ? undefined
+              : notInArray(linkedinThreadParticipants.participantId, ids),
+          ),
         )
         .run();
 
       tx.update(linkedinThreads)
         .set({ participantsLastReadAt: now, updatedAt: now })
-        .where(eq(linkedinThreads.threadId, threadId))
+        .where(and(this.owns(linkedinThreads), eq(linkedinThreads.threadId, threadId)))
         .run();
     });
   }
@@ -410,7 +430,9 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
           profileSyncRetryAt: linkedinParticipants.profileSyncRetryAt,
         })
         .from(linkedinParticipants)
-        .where(inArray(linkedinParticipants.participantId, chunk));
+        .where(
+          and(this.owns(linkedinParticipants), inArray(linkedinParticipants.participantId, chunk)),
+        );
       for (const row of rows) states.set(row.participantId, row);
     }
     return states;
@@ -422,6 +444,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
     await this.db
       .insert(linkedinParticipants)
       .values({
+        account: this.account,
         participantId: participant.participantId,
         name: participant.name ?? null,
         headline: participant.headline ?? null,
@@ -435,7 +458,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
         updatedAt: now,
       })
       .onConflictDoUpdate({
-        target: linkedinParticipants.participantId,
+        target: [linkedinParticipants.participantId, linkedinParticipants.account],
         set: {
           name: sql`coalesce(excluded.name, name)`,
           headline: sql`coalesce(excluded.headline, headline)`,
@@ -460,6 +483,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
     await this.db
       .insert(linkedinParticipants)
       .values({
+        account: this.account,
         participantId: participant.participantId,
         isSelf: participant.isSelf,
         profileSyncFailureCount: failureCount,
@@ -468,7 +492,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
         updatedAt: now,
       })
       .onConflictDoUpdate({
-        target: linkedinParticipants.participantId,
+        target: [linkedinParticipants.participantId, linkedinParticipants.account],
         set: {
           isSelf: sql`excluded.is_self`,
           profileSyncFailureCount: failureCount,
@@ -490,7 +514,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
       this.db
         .select({ participantsLastReadAt: linkedinThreads.participantsLastReadAt })
         .from(linkedinThreads)
-        .where(eq(linkedinThreads.threadId, threadId))
+        .where(and(this.owns(linkedinThreads), eq(linkedinThreads.threadId, threadId)))
         .limit(1),
     ]);
     return { participants, lastReadAt: rows[0]?.participantsLastReadAt ?? null };
@@ -521,8 +545,8 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
         m.sender_type AS senderType,
         m.sender_is_self AS senderIsSelf
       FROM linkedin_messages m
-      JOIN linkedin_threads t ON t.thread_id = m.thread_id
-      WHERE t.participants_last_read_at IS NULL
+      JOIN linkedin_threads t ON t.account = m.account AND t.thread_id = m.thread_id
+      WHERE m.account = ${this.account} AND t.participants_last_read_at IS NULL
         AND m.sender_profile_url IS NOT NULL
       ORDER BY coalesce(m.sent_at, m.created_at) ASC, m.rowid ASC
     `)) as Array<Record<string, unknown>>;
@@ -550,6 +574,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
         tx.insert(linkedinParticipants)
           .values(
             chunk.map((p) => ({
+              account: this.account,
               participantId: p.participantId,
               name: p.name ?? null,
               headline: p.headline ?? null,
@@ -569,7 +594,7 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
 
       for (const chunk of chunked([...memberships.values()], UPSERT_CHUNK)) {
         tx.insert(linkedinThreadParticipants)
-          .values(chunk.map((m) => ({ ...m, firstSyncedAt: now })))
+          .values(chunk.map((m) => ({ ...m, account: this.account, firstSyncedAt: now })))
           .onConflictDoNothing()
           .run();
       }
@@ -579,61 +604,6 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
       threads: new Set([...memberships.values()].map((m) => m.threadId)).size,
       participants: accounts.size,
     };
-  }
-
-  /**
-   * Every stored LinkedIn account, each row saying what its direct threads
-   * last carried.
-   *
-   * `limit` defaults to a generous cap that suits a single-payload endpoint.
-   * Pass `null` to read the table whole, which is what a caller that paginates
-   * the result itself wants.
-   */
-  async listParticipants(
-    opts: { limit?: number | null } = {},
-  ): Promise<LinkedInParticipantContactRow[]> {
-    const limitClause =
-      opts.limit === null ? sql`` : sql`LIMIT ${opts.limit ?? PARTICIPANTS_READ_LIMIT}`;
-    const rows = (await this.db.all(sql`
-      WITH ${DIRECT_THREADS}
-      SELECT
-        p.participant_id AS participantId,
-        p.name AS name,
-        p.headline AS headline,
-        p.type AS type,
-        p.is_self AS isSelf,
-        (SELECT COUNT(*) FROM linkedin_thread_participants tp
-           WHERE tp.participant_id = p.participant_id) AS threadCount,
-        (SELECT MAX(coalesce(m.sent_at, m.created_at))
-           FROM linkedin_messages m
-           JOIN direct_threads d ON d.threadId = m.thread_id
-           WHERE d.participantId = p.participant_id) AS lastMessageAt,
-        (SELECT coalesce(nullif(m.text, ''), m.subject)
-           FROM linkedin_messages m
-           JOIN direct_threads d ON d.threadId = m.thread_id
-           WHERE d.participantId = p.participant_id
-           ORDER BY coalesce(m.sent_at, m.created_at) DESC, m.rowid DESC
-           LIMIT 1) AS lastMessagePreview,
-        (SELECT COUNT(*)
-           FROM linkedin_messages m
-           JOIN direct_threads d ON d.threadId = m.thread_id
-           WHERE d.participantId = p.participant_id) AS messageCount
-      FROM linkedin_participants p
-      ORDER BY lower(coalesce(p.name, p.participant_id)) ASC, p.participant_id ASC
-      ${limitClause}
-    `)) as Array<Record<string, unknown>>;
-
-    return rows.map((r) => ({
-      participantId: String(r.participantId),
-      name: (r.name as string | null) ?? null,
-      headline: (r.headline as string | null) ?? null,
-      type: (r.type as string | null) ?? null,
-      isSelf: Boolean(r.isSelf),
-      threadCount: Number(r.threadCount ?? 0),
-      lastMessageAt: r.lastMessageAt == null ? null : Number(r.lastMessageAt),
-      lastMessagePreview: (r.lastMessagePreview as string | null) ?? null,
-      messageCount: Number(r.messageCount ?? 0),
-    }));
   }
 
   /** One thread's participants with their person-level facts, by member id. */
@@ -646,8 +616,9 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
         p.type AS type,
         p.is_self AS isSelf
       FROM linkedin_thread_participants tp
-      LEFT JOIN linkedin_participants p ON p.participant_id = tp.participant_id
-      WHERE tp.thread_id = ${threadId}
+      LEFT JOIN linkedin_participants p
+        ON p.account = tp.account AND p.participant_id = tp.participant_id
+      WHERE tp.account = ${this.account} AND tp.thread_id = ${threadId}
       ORDER BY tp.participant_id ASC
     `)) as Array<Record<string, unknown>>;
 
@@ -665,7 +636,12 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
     const rows = await this.db
       .select({ threadId: linkedinThreadParticipants.threadId })
       .from(linkedinThreadParticipants)
-      .where(eq(linkedinThreadParticipants.participantId, participantId))
+      .where(
+        and(
+          this.owns(linkedinThreadParticipants),
+          eq(linkedinThreadParticipants.participantId, participantId),
+        ),
+      )
       .orderBy(linkedinThreadParticipants.threadId);
     return rows.map((r) => r.threadId);
   }
@@ -691,13 +667,92 @@ export class LinkedInStoreRepository implements LinkedInSyncSink {
     const rows = (await this.db.all(sql`
       SELECT ${linkedInHistoryColumns()}
       FROM linkedin_messages m
-      LEFT JOIN linkedin_threads t ON t.thread_id = m.thread_id
-      WHERE coalesce(m.sent_at, m.created_at) >= ${sinceSeconds} ${threadClause} ${untilClause}
+      LEFT JOIN linkedin_threads t ON t.account = m.account AND t.thread_id = m.thread_id
+      WHERE m.account = ${this.account} AND coalesce(m.sent_at, m.created_at) >= ${sinceSeconds} ${threadClause} ${untilClause}
       ORDER BY coalesce(m.sent_at, m.created_at) DESC, m.rowid DESC
       LIMIT ${Math.min(limit, HISTORY_READ_LIMIT)}
     `)) as Array<Record<string, unknown>>;
 
     return rows.map(linkedInHistoryRow).reverse();
+  }
+
+  /** Whether a row of `table` is this account's. */
+  private owns(table: { account: AnySQLiteColumn }): SQL {
+    return eq(table.account, this.account);
+  }
+}
+
+/** The LinkedIn mirrors of all of Rome's accounts. */
+export class LinkedInStoreRepository {
+  constructor(private readonly db: DrizzleDb) {}
+
+  /** The mirror of the account LinkedIn knows as `account`. */
+  mirrorOf(account: string): LinkedInMirror {
+    return new LinkedInMirror(this.db, account);
+  }
+
+  /**
+   * Everyone in the mirrors, each row saying what their direct threads last
+   * carried. Someone two accounts hold is listed once, and is `isSelf` only when
+   * no account has them as someone else.
+   *
+   * `limit` defaults to a generous cap that suits a single-payload endpoint.
+   * Pass `null` to read the table whole, which is what a caller that paginates
+   * the result itself wants.
+   */
+  async listParticipants(
+    opts: { limit?: number | null } = {},
+  ): Promise<LinkedInParticipantContactRow[]> {
+    const limitClause =
+      opts.limit === null ? sql`` : sql`LIMIT ${opts.limit ?? PARTICIPANTS_READ_LIMIT}`;
+    const rows = (await this.db.all(sql`
+      WITH ${DIRECT_THREADS},
+      people AS (
+        SELECT participant_id,
+          ${latest(sql`name`)} AS name,
+          ${latest(sql`headline`)} AS headline,
+          ${latest(sql`type`)} AS type,
+          min(is_self) AS is_self
+        FROM linkedin_participants GROUP BY participant_id
+      )
+      SELECT
+        p.participant_id AS participantId,
+        p.name AS name,
+        p.headline AS headline,
+        p.type AS type,
+        p.is_self AS isSelf,
+        (SELECT COUNT(DISTINCT tp.thread_id) FROM linkedin_thread_participants tp
+           WHERE tp.participant_id = p.participant_id) AS threadCount,
+        (SELECT MAX(coalesce(m.sent_at, m.created_at))
+           FROM linkedin_messages m
+           JOIN direct_threads d ON d.account = m.account AND d.threadId = m.thread_id
+           WHERE d.participantId = p.participant_id) AS lastMessageAt,
+        (SELECT coalesce(nullif(m.text, ''), m.subject)
+           FROM linkedin_messages m
+           JOIN direct_threads d ON d.account = m.account AND d.threadId = m.thread_id
+           WHERE d.participantId = p.participant_id
+           ORDER BY coalesce(m.sent_at, m.created_at) DESC, m.rowid DESC
+           LIMIT 1) AS lastMessagePreview,
+        (SELECT COUNT(DISTINCT m.thread_id || ':' || m.message_id)
+           FROM linkedin_messages m
+           JOIN direct_threads d ON d.account = m.account AND d.threadId = m.thread_id
+           WHERE d.participantId = p.participant_id) AS messageCount
+      FROM people p
+      ORDER BY lower(coalesce(p.name, p.participant_id)) ASC, p.participant_id ASC
+      ${limitClause}
+    `)) as Array<Record<string, unknown>>;
+
+    return rows.map((r) => ({
+      participantId: String(r.participantId),
+      name: (r.name as string | null) ?? null,
+      headline: (r.headline as string | null) ?? null,
+      type: (r.type as string | null) ?? null,
+      isSelf: Boolean(r.isSelf),
+      threadCount: Number(r.threadCount ?? 0),
+      lastMessageAt: r.lastMessageAt == null ? null : Number(r.lastMessageAt),
+      lastMessagePreview: (r.lastMessagePreview as string | null) ?? null,
+      messageCount: Number(r.messageCount ?? 0),
+    }));
   }
 }
 

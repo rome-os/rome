@@ -3065,15 +3065,16 @@ async function main() {
       apiUrl: config.lineApiUrl,
     }),
     linkedin({
-      syncSink: refreshingAfter(
-        linkedInStoreRepo,
-        [
-          "replaceThreadParticipantMembership",
-          "upsertParticipantProfile",
-          "backfillParticipantsFromMessages",
-        ],
-        refreshLinkedInProfiles,
-      ),
+      syncSinkOf: (accountId) =>
+        refreshingAfter(
+          linkedInStoreRepo.mirrorOf(accountId),
+          [
+            "replaceThreadParticipantMembership",
+            "upsertParticipantProfile",
+            "backfillParticipantsFromMessages",
+          ],
+          refreshLinkedInProfiles,
+        ),
       minIntervalMs: config.linkedinPollMinMinutes * 60_000,
       maxIntervalMs: config.linkedinPollMaxMinutes * 60_000,
     }),
