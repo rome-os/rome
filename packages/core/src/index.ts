@@ -970,11 +970,12 @@ async function main() {
   const senderPlatformOf = (connectionId: string, message: ChannelMessage): string =>
     accounts.accountOf(connectionId)?.platform ?? platformOfChannel(message.channel);
   const accountCodes = accountCodeContext(db);
+  const unheardSpaces = new UnheardSpaces(db);
   // Sending and receiving on every account, and what each one's app can do.
   const messaging = connectionMessaging(
     connectionRegistry,
     (id) => accounts.accountOf(id),
-    new UnheardSpaces(db),
+    unheardSpaces,
   );
   const heardAccountCode = accountCodeAdmission({
     codes: accountCodes,
@@ -3010,10 +3011,8 @@ async function main() {
       isTrusted: (installationId) => createAccess(db).isTrusted(installationId),
       // A server Rome is removed from here is listened to again if it comes back.
       serverRemoved: async (serverId) => {
-        const [connection] = connectionRegistry.find(DISCORD_APP_KIND);
-        if (!connection) return;
-        const account = messaging.accountOf(connection);
-        await settled(messaging.setListening({ account, id: serverId }, true));
+        for (const connection of connectionRegistry.find(DISCORD_APP_KIND))
+          unheardSpaces.remove({ account: messaging.accountOf(connection), id: serverId });
       },
       person: async () => ownBrowserPerson(db, await currentSessionActor()),
       accountLinked: (link) => teamDiscordAccounts.linked(link),
