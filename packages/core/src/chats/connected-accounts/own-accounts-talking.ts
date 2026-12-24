@@ -1,24 +1,23 @@
-// Messages between two accounts on which Rome answers for the person who holds them, such
-// as someone's private and work accounts on one platform.
+// Messages between two accounts a person signed in to Rome with, such as their private
+// and work accounts on one platform. Rome speaks on both as that person.
 
 import type { ChannelMessage } from "@rome-os/app-runtime";
 import type { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 
-/** Whether `message` reached an account Rome answers on for a person, from another such
- *  account connected now. */
+/** Whether `message` reached a person's own account from another one connected now.
+ *  `speaksAsRomesOwnAccount` tells the channels of accounts made for Rome, such as bots,
+ *  which count as neither. */
 export function saidByOwnOtherAccount(
-  channels: Pick<ChannelRecordsRepository, "byId" | "linkOf" | "sendersOn">,
+  channels: Pick<ChannelRecordsRepository, "accountOf" | "platformOf" | "sendersOn">,
+  speaksAsRomesOwnAccount: (channel: string) => boolean,
   message: Pick<ChannelMessage, "channel" | "senderId">,
 ): boolean {
-  const answeredForPerson = (channel: string) => {
-    const record = channels.byId(channel);
-    return record && channels.linkOf(record.connectionKind) === "delegate" ? record : null;
-  };
-  const heardOn = answeredForPerson(message.channel);
-  if (!heardOn) return false;
-  return (channels.sendersOn(heardOn.platform) ?? []).some(
+  const platform = channels.platformOf(message.channel);
+  if (platform === null || speaksAsRomesOwnAccount(message.channel)) return false;
+  return (channels.sendersOn(platform) ?? []).some(
     (channel) =>
       channel !== message.channel &&
-      answeredForPerson(channel)?.platformAccountId === message.senderId,
+      channels.accountOf(channel)?.id === message.senderId &&
+      !speaksAsRomesOwnAccount(channel),
   );
 }

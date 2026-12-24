@@ -19,7 +19,8 @@ export interface WakeMessage {
   addressing?: MessageAddressing;
   /** Another bot sent it. A webhook linked to a person speaks for that person. */
   fromBot?: boolean;
-  /** Another account on which Rome answers for the same person sent it. */
+  /** It reached a person's own account from another own account of theirs that Rome
+   *  speaks on too. */
   fromOwnOtherAccount?: boolean;
   /** It mentions someone, and none of them is Rome's account. */
   mentionsOthers?: boolean;

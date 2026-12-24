@@ -47,8 +47,8 @@ export interface ConnectionMessagesDeps {
   /** Whether the agent's own app runs its turns, so Rome answers nothing. */
   runsOwnTurns?: (agent: string) => boolean;
   wakeGateFor?: WakeGateFor;
-  /** Whether another account on which Rome answers for the same person sent `message`.
-   *  Absent, none did. */
+  /** Whether `message` reached a person's own account from another one Rome speaks on
+   *  too. Absent, none did. */
   fromOwnOtherAccount?: (message: ChannelMessage) => boolean;
   slowTurnMs?: number;
   log?: Pick<typeof log, "warn">;

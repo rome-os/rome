@@ -3235,7 +3235,8 @@ async function main() {
     accountAgentOf: hookAgentOf,
     runsOwnTurns: (agent) => deprecatedRunsOwnTurns(agentLoader.find(agent)),
     wakeGateFor,
-    fromOwnOtherAccount: (message) => saidByOwnOtherAccount(channelRecords, message),
+    fromOwnOtherAccount: (message) =>
+      saidByOwnOtherAccount(channelRecords, speaksAsRomesOwnAccount, message),
   });
   await connectionMessages.register();
   // Every app that declares a channel-message hook hears through its own,

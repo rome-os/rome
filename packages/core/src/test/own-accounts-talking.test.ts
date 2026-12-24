@@ -206,7 +206,7 @@ beforeEach(async () => {
       policies: async () => [],
       connectionKindOf: () => KIND,
     }),
-    fromOwnOtherAccount: (message) => saidByOwnOtherAccount(records, message),
+    fromOwnOtherAccount: (message) => saidByOwnOtherAccount(records, () => false, message),
   });
   await listener.register();
   await rs.waitFor(() => expect([...network.keys()].sort()).toEqual([PERSONAL, WORK]));
