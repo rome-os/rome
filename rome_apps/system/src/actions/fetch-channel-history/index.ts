@@ -54,23 +54,23 @@ interface StructuredMessage {
 /**
  * The name a line is shown under. A message names its sender only as the
  * channel recorded them, so the fallbacks for an unnamed one are this tool's,
- * and each channel keeps the ones it has always shown: the guardian's own
+ * and each platform keeps the ones it has always shown: the guardian's own
  * WhatsApp lines as "You", a WhatsApp group line with no recorded sender as
  * "Unknown", and an unnamed LinkedIn sender as no name at all.
  */
-function senderLabel(channel: string, m: ChannelMessage): string {
-  if (channel === "whatsapp") {
+function senderLabel(platform: string, m: ChannelMessage): string {
+  if (platform === "whatsapp") {
     if (m.direction === "outbound") return "You";
     return m.senderDisplayName ?? (m.senderId === "" ? "Unknown" : m.senderId);
   }
-  if (channel === "linkedin") return m.senderDisplayName ?? "";
+  if (platform === "linkedin") return m.senderDisplayName ?? "";
   return m.senderDisplayName ?? m.senderId;
 }
 
-function toStructuredMessages(channel: string, messages: ChannelMessage[]): StructuredMessage[] {
+function toStructuredMessages(platform: string, messages: ChannelMessage[]): StructuredMessage[] {
   return messages.map((m) => ({
     id: m.messageId,
-    displayName: senderLabel(channel, m),
+    displayName: senderLabel(platform, m),
     timestamp: m.timestamp.toISOString(),
     threadId: m.chatId,
     threadName: m.thread?.name,
@@ -88,7 +88,7 @@ function toStructuredMessages(channel: string, messages: ChannelMessage[]): Stru
 }
 
 function formatMessages(
-  channel: string,
+  platform: string,
   messages: ChannelMessage[],
   since: Date | undefined,
   byMessageId: boolean,
@@ -135,7 +135,7 @@ function formatMessages(
           : byMessageId
             ? ` (message ${m.messageId}${opened})`
             : "";
-        return `[${time}] **${senderLabel(channel, m)}**${placed}: ${text}`;
+        return `[${time}] **${senderLabel(platform, m)}**${placed}: ${text}`;
       })
       .filter(Boolean);
 
@@ -284,6 +284,8 @@ export function createAction(
       }
       if (!target) return notConfigured;
       const channel = target.name;
+      // An app's own channel can come without a platform.
+      const platform = target.platform ?? channel;
 
       log.info("fetching channel history", { channel, threadId, windowHours, limit, paging });
 
@@ -365,7 +367,7 @@ export function createAction(
             ? { nextCursor }
             : {}),
         content: formatMessages(
-          channel,
+          platform,
           messages,
           since,
           READ_BY_MESSAGE_ID.has(target.platform ?? ""),
@@ -376,7 +378,7 @@ export function createAction(
       // existing callers (LLM agents, the `dream:dream` action) keep the exact same
       // payload and token footprint they have today.
       if (includeMessages) {
-        data.messages = toStructuredMessages(channel, messages);
+        data.messages = toStructuredMessages(platform, messages);
       }
 
       return { status: "ok", data };

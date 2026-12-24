@@ -3270,7 +3270,7 @@ async function main() {
   // list when its Connection first unlocks Talk, before its stream starts, and
   // a hook that takes added channels subscribes to it.
   connectionRegistry.onUnlocked("chat", (connection) => {
-    const channel = joinLaterChannel({ ...portsDeps, readBack, channels }, connection);
+    const channel = joinLaterChannel({ ...portsDeps, db, readBack, channels }, connection);
     if (!channel) return;
     recordedChannels.push(...chatsWired.recordedSends([channel]));
     const added = legacyChatIdChannels(

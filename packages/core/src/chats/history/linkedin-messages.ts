@@ -5,6 +5,7 @@ import {
   linkedInHistoryJson,
   linkedInHistoryRow,
 } from "../../db/repositories/linkedin-store.js";
+import { accountOfChannel } from "../../db/repositories/channel-records.js";
 import { linkedInHistoryMessage } from "./linkedin-history.js";
 import { channelMessageDetail, queryPage, readQueryWindow, type Messages } from "./messages.js";
 import { inList, keysIn, sqlMessages } from "./messages-sql.js";
@@ -29,30 +30,27 @@ import { inList, keysIn, sqlMessages } from "./messages-sql.js";
  * holds however many members of however many people the scope names at once,
  * which a read grouping a whole directory into one pass depends on.
  *
- * `query` reads what the channel's account synced, which `accountIdOf` names,
- * or, while it answers null, the rows Rome knows no account of. The account
- * reads are of a contact, whichever of Rome's accounts talked with them. A
- * message that two accounts' mirrors hold is one message there, as the later
- * mirror has it.
+ * `query` reads what the account of `channel` synced, or, while its record
+ * knows none, the rows Rome knows no account of. The account reads are of a
+ * contact, whichever of Rome's accounts talked with them. A message that two
+ * accounts' mirrors hold is one message there, as the later mirror has it.
  *
  * Both reads describe a message through the same row mapper, so a line reads
  * the same sender and thread through either. The sender's id is the member id
  * in the profile URL the mirror keeps.
  */
-export function linkedInMessages(
-  db: DrizzleDb,
-  accountIdOf: () => string | null = () => null,
-): Messages {
+export function linkedInMessages(db: DrizzleDb, channel = "linkedin"): Messages {
   const store = new LinkedInStoreRepository(db);
   return {
     async query({ chatId, since, after, limit }) {
-      const mirror = store.mirrorOf(accountIdOf() ?? "");
+      const mirror = store.mirrorOf(accountOfChannel(db, channel)?.id ?? "");
       const chat = chatId ?? null;
       const rows = await readQueryWindow(
         (from, count, until) => mirror.fetchHistory(chat, from, count, until),
         { since, after, limit },
       );
-      return queryPage(rows.map(linkedInHistoryMessage), { after, limit });
+      const messages = rows.map((row) => ({ ...linkedInHistoryMessage(row), channel }));
+      return queryPage(messages, { after, limit });
     },
     byAccount: sqlMessages({
       channel: "linkedin",
