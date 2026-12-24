@@ -243,6 +243,9 @@ export interface PrivateState {
 /** The runtime services builders need, handed to build(). */
 export interface RuntimeKit {
   readonly connectionId: ConnectionId;
+  /** The platform's own id for the account the grant reaches, or null when its
+   *  profile names none (`accountIdOf`). */
+  readonly accountId: string | null;
   /** What the capabilities keep for themselves while they run, such as
    *  WhatsApp's session keys or a cached key: the grant never changes with
    *  it. It belongs to the grant they were built on, so a new grant starts

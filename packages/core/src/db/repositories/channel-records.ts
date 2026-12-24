@@ -123,6 +123,13 @@ function reached(exec: Exec) {
     );
 }
 
+/** Rome's own account that channel `id` is, or was last, or null while its
+ *  record knows none. */
+export function accountOfChannel(exec: Exec, id: string): Account | null {
+  const row = exec.select().from(channels).where(eq(channels.id, id)).get();
+  return row?.platformAccountId ? { platform: row.platform, id: row.platformAccountId } : null;
+}
+
 /**
  * The channels the Connections back.
  *
@@ -222,10 +229,7 @@ export class ChannelRecordsRepository {
 
   /** Rome's own account on channel `id`, or null while its record knows none. */
   accountOf(id: string): Account | null {
-    const record = this.byId(id);
-    return record?.platformAccountId
-      ? { platform: record.platform, id: record.platformAccountId }
-      : null;
+    return accountOfChannel(this.db, id);
   }
 
   /** The id of the channel `connectionId` backs, or null for none. */

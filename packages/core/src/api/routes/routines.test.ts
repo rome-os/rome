@@ -150,6 +150,52 @@ describe("Routines API", () => {
     expect(body.trigger).toEqual(trigger);
   });
 
+  it("turns on a card made with one account for that one, once there are several", async () => {
+    const deps = await buildTestDeps(testDb.db);
+    registerStubAction(deps.actionRegistry, "send_message");
+    routineEngine.registerProvider("event-bus", new ManualTriggerProvider());
+    let accounts = ["yu@acme.com"];
+    const routes = new Hono().use("*", entryStep([])).route(
+      "/",
+      routinesRoutes({
+        ...deps,
+        routineEngine,
+        eventAccountFor: (_eventName, account) =>
+          account ? { account } : accounts.length > 1 ? { error: "Two.", accounts } : { accounts },
+      }),
+    );
+    const trigger = { type: "event-bus", eventName: "provider:event:gmail.new_message" };
+    await deps.webchatRepo.createSession("chat-a", "Topic A");
+    const turnOn = async (routineKey: string) => {
+      const part = {
+        type: "routine_draft_card",
+        toolUseId: "t",
+        draft: { trigger },
+        routineKey,
+        eventAccount: "yu@acme.com",
+      };
+      const content = JSON.stringify([part]);
+      await deps.webchatRepo.addMessage(`m-${routineKey}`, "chat-a", "assistant", content, "t-1");
+      const res = await runWithSessionActor({ kind: "guardian", userId: "g", via: "cookie" }, () =>
+        routes.request("/routines", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: "New mail",
+            trigger,
+            actionName: "send_message",
+            chatId: "chat-a",
+            key: routineKey,
+          }),
+        }),
+      );
+      return ((await res.json()) as { trigger: Trigger }).trigger;
+    };
+    expect(await turnOn("chat-routine:one")).toEqual(trigger);
+    accounts = ["yu@acme.com", "yu@home.com"];
+    expect(await turnOn("chat-routine:two")).toEqual({ ...trigger, account: "yu@acme.com" });
+  });
+
   it("lists the accounts to choose from when an event routine must name one", async () => {
     const deps = await buildTestDeps(testDb.db);
     registerStubAction(deps.actionRegistry, "send_message");

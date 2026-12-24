@@ -9,7 +9,7 @@ const TOPIC_PREFIX = "provider:event:";
 
 /** The account that `asked` names for the events of topic `eventName`, spelled as
  *  Connections does, or why there is no such account. Neither when none is named and none
- *  has to be. With several accounts and none named, `accounts` lists them. */
+ *  has to be. With none named, `accounts` lists those there are. */
 export function eventAccountFor(
   connections: Pick<Connections, "events" | "services">,
   eventName: string,
@@ -31,7 +31,7 @@ export function eventAccountFor(
           error: `${label} has more than one account, so set the event's account to the one it is about: ${accounts.join(", ")}.`,
           accounts,
         }
-      : {};
+      : { accounts };
   const meant = accounts.filter((each) => sameAccount(each, asked));
   if (meant.length === 1) return { account: meant[0] };
   if (meant.length > 1)

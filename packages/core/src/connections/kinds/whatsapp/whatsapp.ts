@@ -62,8 +62,11 @@ const FIRST_RECONNECT_DELAY_MS = 1_000;
 const MAX_RECONNECT_DELAY_MS = 60_000;
 
 export interface WhatsAppAdapterConfig {
-  /** Where synced contacts, chats and messages go. */
-  syncSink: WhatsAppSyncSink;
+  /** Where the contacts, chats and messages that `accountId` syncs go. */
+  syncSinkOf: (accountId: string) => WhatsAppSyncSink;
+  /** The account the link is known to reach. Absent, as while pairing, it is
+   *  the one the socket is signed in as. */
+  accountId?: string | null;
   openSocket?: OpenWhatsAppSocket;
 }
 
@@ -221,7 +224,7 @@ export class WhatsAppAdapter {
 
     // The initial history sync delivers contacts, chats, and recent messages in
     // reverse-chronological batches; the `contacts.*` / `chats.upsert` events
-    // keep the mirror current afterwards. All of it flows into `syncSink`.
+    // keep the mirror current afterwards. All of it flows into the account's sink.
     yield* hear(sock, "messaging-history.set", ({ contacts, chats, messages, progress }) => {
       log.info("history sync batch", {
         contacts: contacts?.length ?? 0,
@@ -282,7 +285,7 @@ export class WhatsAppAdapter {
       .map(mapWaContact)
       .filter((c): c is WaContactInput => c !== null)
       .map((c) => ({ ...c, jid: this.canonicalJid(c.jid) }));
-    this.persist("contacts", inputs, () => this.config.syncSink.upsertContacts(inputs));
+    this.persist("contacts", inputs, (sink) => sink.upsertContacts(inputs));
   }
 
   private persistChats(chats: Chat[]): void {
@@ -290,7 +293,7 @@ export class WhatsAppAdapter {
       .map(mapWaChat)
       .filter((c): c is WaChatInput => c !== null)
       .map((c) => ({ ...c, jid: this.canonicalJid(c.jid) }));
-    this.persist("chats", inputs, () => this.config.syncSink.upsertChats(inputs));
+    this.persist("chats", inputs, (sink) => sink.upsertChats(inputs));
   }
 
   private persistMessages(messages: WAMessage[]): void {
@@ -302,15 +305,21 @@ export class WhatsAppAdapter {
         chatJid: this.canonicalJid(m.chatJid),
         senderJid: m.senderJid ? this.canonicalJid(m.senderJid) : null,
       }));
-    this.persist("messages", inputs, () => this.config.syncSink.upsertMessages(inputs));
+    this.persist("messages", inputs, (sink) => sink.upsertMessages(inputs));
   }
 
   /** Writes `inputs` to the store in the background. Outside the link's scope:
    *  WhatsApp does not send again what a stop would cut short. */
-  private persist(what: string, inputs: readonly unknown[], write: () => Promise<void>): void {
+  private persist(
+    what: string,
+    inputs: readonly unknown[],
+    write: (sink: WhatsAppSyncSink) => Promise<void>,
+  ): void {
     if (inputs.length === 0) return;
+    // Read now: the socket may be gone when the write runs.
+    const sink = this.config.syncSinkOf(this.config.accountId ?? this.selfPnJid() ?? "");
     whatsappRuntime.runFork(
-      Effect.tryPromise({ try: write, catch: describeCause }).pipe(
+      Effect.tryPromise({ try: () => write(sink), catch: describeCause }).pipe(
         Effect.catch((error) =>
           Effect.sync(() => log.error(`failed to persist whatsapp ${what}`, { error })),
         ),

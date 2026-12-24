@@ -7,6 +7,7 @@
 
 import type { Connection } from "../../connections/types.js";
 import type { DrizzleDb } from "../../db/index.js";
+import { accountOfChannel } from "../../db/repositories/channel-records.js";
 import type { Accounts } from "../accounts/accounts.js";
 import type { Channel, Channels } from "./connected-account.js";
 import { type ReadBack, readingBack } from "./admission.js";
@@ -61,8 +62,14 @@ export function channelList(deps: {
    *  handed on. */
   readBack?: ReadBack;
 }): Channel[] {
+  // A mirror's channel reads what its own account synced.
+  const accountIdOf = (name: string) => accountOfChannel(deps.db, name)?.id ?? null;
   const reads: Array<Pick<Channel, "name" | "accounts" | "messages">> = [
-    { name: "whatsapp", accounts: deps.whatsAppAccounts, messages: whatsAppMessages(deps.db) },
+    {
+      name: "whatsapp",
+      accounts: deps.whatsAppAccounts,
+      messages: whatsAppMessages(deps.db, () => accountIdOf("whatsapp")),
+    },
     { name: "linkedin", accounts: deps.linkedInAccounts, messages: linkedInMessages(deps.db) },
   ];
   const connections = deps.connections;

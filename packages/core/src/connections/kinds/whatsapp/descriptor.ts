@@ -66,9 +66,9 @@ const log = createLogger("whatsapp");
  *  registration time from index.ts, where the repos exist — the descriptor is
  *  otherwise pure. */
 export interface WhatsAppDescriptorDeps {
-  /** The address-book store mirror (waContacts/waChats/history), fed every
-   *  Baileys sync event. `WhatsAppStoreRepository` is the production sink. */
-  syncSink: WhatsAppSyncSink;
+  /** The mirror (waContacts/waChats/history) of the account `accountId`, fed
+   *  every Baileys sync event. `WhatsAppMirror` is the production sink. */
+  syncSinkOf: (accountId: string) => WhatsAppSyncSink;
   /** Opens the sockets (tests). Defaults to WhatsApp's own. */
   openSocket?: OpenWhatsAppSocket;
   /** Injectable QR renderer (content → `data:` image URL); production uses the
@@ -278,7 +278,7 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
         features: ["attachments", "directChats"],
         createClient(cred, kit: RuntimeKit) {
           const material = asSessionMaterial(cred.material as SecretRecord);
-          const adapter = new WhatsAppAdapter(deps);
+          const adapter = new WhatsAppAdapter({ ...deps, accountId: kit.accountId });
           // One auth state for the whole link: every socket (initial + each
           // reconnect) reads the SAME live record. It starts from the session
           // this grant's capability last saved as its own state, else from the

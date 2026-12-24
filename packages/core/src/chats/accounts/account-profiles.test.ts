@@ -125,7 +125,7 @@ describe("AccountProfiles", () => {
 
   it("copies an address book in, under its platform and the book's own ids", async () => {
     const store = new WhatsAppStoreRepository(testDb.db);
-    await store.upsertContacts([
+    await store.mirrorOf("me@s.whatsapp.net").upsertContacts([
       { jid: "15550007777@s.whatsapp.net", phoneNumber: "15550007777", name: "Ada Lovelace" },
       { jid: "88817260077@lid", phoneNumber: "15550007777" },
     ]);
@@ -140,7 +140,7 @@ describe("AccountProfiles", () => {
 
   it("learns nothing from a message on a platform an address book fills", async () => {
     const store = new WhatsAppStoreRepository(testDb.db);
-    await store.upsertContacts([
+    await store.mirrorOf("me@s.whatsapp.net").upsertContacts([
       { jid: "15550007777@s.whatsapp.net", phoneNumber: "15550007777", name: "Ada Lovelace" },
       { jid: "88817260077@lid", phoneNumber: "15550007777" },
     ]);
