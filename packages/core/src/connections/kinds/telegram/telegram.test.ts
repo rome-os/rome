@@ -496,6 +496,33 @@ describe("TelegramAdapter", () => {
       expect(attachments[0].mimeType).toBe("image/jpeg");
       await expect(readFile(attachments[0].localPath!)).resolves.toEqual(body);
     });
+
+    it("keeps the files of the same message id and chat apart on two bots", async () => {
+      telegram.addFile("file-id", "photos/photo.jpg");
+      const save = async (channel: string, body: string) => {
+        rs.stubGlobal(
+          "fetch",
+          rs.fn(async () => new Response(body, { headers: { "content-type": "image/jpeg" } })),
+        );
+        const [saved] = await adapter.saveIncomingAttachments({
+          channel,
+          direction: "inbound",
+          messageId: "42",
+          chatId: "999" as ChatId,
+          senderId: "111",
+          timestamp: new Date("2026-05-10T00:00:00Z"),
+          text: "",
+          attachments: [{ type: "image", url: "file-id" }],
+        });
+        return saved?.localPath ?? "";
+      };
+
+      const first = await save("bot-one", "first");
+      const second = await save("bot-two", "second");
+
+      await expect(readFile(first, "utf8")).resolves.toBe("first");
+      await expect(readFile(second, "utf8")).resolves.toBe("second");
+    });
   });
 
   describe("lifecycle", () => {

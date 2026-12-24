@@ -173,8 +173,7 @@ export class LineAdapter {
       });
     }
     return yield* Effect.promise(
-      (): Promise<Attachment[]> =>
-        saveIncomingAttachmentPayloads({ ...message, channel: "line" }, payloads),
+      (): Promise<Attachment[]> => saveIncomingAttachmentPayloads(message, payloads),
     );
   });
 
