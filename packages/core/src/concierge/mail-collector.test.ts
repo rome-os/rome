@@ -221,7 +221,10 @@ describe("mail collection", () => {
             connectionKind: "google",
             createdAt: MADE,
             state,
-            act: { pull: { read, address } },
+            // Made anew each time, as the registry does.
+            get act() {
+              return { pull: { read, address } };
+            },
           },
         };
       };
@@ -280,13 +283,19 @@ describe("mail collection", () => {
 
     it("does not wait for another that is slow to say its address", async () => {
       const s = two();
-      s.home.address.mockReturnValue(new Promise(() => {}));
+      let answer = (_address: string) => {};
+      s.home.address.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
       await s.collect(s.of(WORK));
       expect(s.office.read).toHaveBeenCalledTimes(1);
       // Nor does the next mail ask it once more.
       await s.collect(s.of(WORK, "m2"));
       expect(s.office.read).toHaveBeenCalledTimes(2);
       expect(s.home.address).toHaveBeenCalledTimes(1);
+      answer(ME);
+      await rs.waitFor(async () => {
+        await s.collect(s.of(ME, "h1"));
+        expect(s.home.address).toHaveBeenCalledTimes(2);
+      });
     });
 
     it("reads no mail of one that is disconnected in the other", async () => {

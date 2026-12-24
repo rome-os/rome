@@ -26,14 +26,15 @@ export interface MailCollectorDeps {
   following: Pick<Following, "followed" | "send">;
 }
 
-const asked = new WeakMap<Pull, Promise<string>>();
+/** The mailboxes being asked for their address now, by connection. */
+const asked = new Map<string, Promise<string>>();
 
 /** The mailbox's own address. Mails that come while it is being asked share the answer. */
-function addressOf(pull: Pull): Promise<string> {
-  const open = asked.get(pull);
+function addressOf(id: string, pull: Pull): Promise<string> {
+  const open = asked.get(id);
   if (open) return open;
-  const answer = pull.address(AbortSignal.timeout(READ_MS)).finally(() => void asked.delete(pull));
-  asked.set(pull, answer);
+  const answer = pull.address(AbortSignal.timeout(READ_MS)).finally(() => void asked.delete(id));
+  asked.set(id, answer);
   return answer;
 }
 
@@ -71,7 +72,7 @@ export async function collectMail(
     possible.map(async (connection) => {
       const pull = await pullOf(connections, connection.id);
       if (!pull) throw WAITS;
-      const address = await addressOf(pull).catch((error: unknown) => {
+      const address = await addressOf(connection.id, pull).catch((error: unknown) => {
         throw connection.state() === "working" ? error : WAITS;
       });
       if (address !== account) throw ANOTHER;
