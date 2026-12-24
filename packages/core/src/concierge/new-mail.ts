@@ -164,16 +164,16 @@ export class NewMail {
         ok: false,
         error: `${label} has more than one account, so name the one it is about: ${meant.map((each) => each.account).join(", ")}.`,
       };
-    const broken = meant.find(({ state }) => state !== "working");
     // One that is broken does not decide for the others when all are asked about.
-    if (broken && !meant.some(({ state }) => state === "working")) {
-      const name = nameIn(all, label)(broken.account);
+    const working = meant.filter(({ state }) => state === "working");
+    if (working.length === 0) {
+      const name = nameIn(all, label)(connection.account);
       return {
         ok: false,
         error: `${service}_connection_broken: ${name} needs reconnecting. Ask the guardian to reconnect ${name} in Settings → Connections.`,
       };
     }
-    const there = meant.every((each) => this.deps.subscribed(newMailOf(each).id));
+    const there = working.every((each) => this.deps.subscribed(newMailOf(each).id));
     if (dryRun) return { ok: true, subscription: there ? "active" : "inactive" };
     const answer = await Effect.runPromise(Effect.result(this.#subscribe(connection)));
     // A pass during this call took the mailbox for subscribed to.

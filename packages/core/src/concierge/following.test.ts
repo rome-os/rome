@@ -1270,11 +1270,14 @@ describe("the follows of an older version", () => {
     s.stop();
   });
 
-  it("keeps the Gmail follow its owner has, and drops Composio's", async () => {
+  it.each([
+    "google",
+    `google:${ME}`,
+  ])("keeps the Gmail follow its owner has at %s, and drops Composio's", async (key) => {
     const s = setup();
     await s.following().follow({ source: "google", preference: "New wish." });
     const { guardian } = s.settings.get(FOLLOW_SETTINGS_KEY) as FollowSettings;
-    seed(s, { guardian: { ...guardian, gmail: older({ preference: "Old wish." }) } });
+    seed(s, { guardian: { [key]: guardian!.google!, gmail: older({ preference: "Old wish." }) } });
     await s.refresh();
     expect(guardianFollows(s).map((f) => [f.source, f.preference])).toEqual([
       ["google", "New wish."],
@@ -1487,6 +1490,8 @@ describe("two mailboxes of one service", () => {
       [ME, "Invoices."],
       [HOME, "My landlord."],
     ]);
+    // Nor does the default line come back, which its own words had replaced.
+    expect(guardianFollows(s).find(({ target }) => target === ME)).not.toHaveProperty("guidance");
     // A third beside them starts with nothing of theirs, also once one is gone.
     second.current = ready("third@example.com");
     await s.following().follow({ source: "google", target: "third@example.com" });
@@ -1508,6 +1513,25 @@ describe("two mailboxes of one service", () => {
       ["c1", `${ME} unavailable`],
       ["c3", `${HOME} active`],
     ]);
+    s.stop();
+  });
+
+  it("asks which one is meant also when the second was connected just now", async () => {
+    const second: { current?: MailStatus } = {};
+    const s = setup({ second });
+    await s.following().follow({ source: "google" });
+    second.current = ready(HOME);
+    await expect(
+      s.following().configure({ source: "google", preference: "Work." }),
+    ).rejects.toThrow("more than one mailbox");
+    await expect(s.following().unfollow("google", "")).rejects.toThrow("more than one mailbox");
+    expect(live(s)).toEqual([[ME, null]]);
+    // An address is one however it is written.
+    await s
+      .following()
+      .configure({ source: "google", target: ME.toUpperCase(), preference: "Work." });
+    expect(live(s)).toEqual([[ME, "Work."]]);
+    expect(await s.following().unfollow("google", ME.toUpperCase())).toEqual({ removed: true });
     s.stop();
   });
 
@@ -1550,10 +1574,12 @@ describe("two mailboxes of one service", () => {
       ["c1", `${ME} active`],
       ["c3", `${HOME} active`],
     ]);
-    // The first is disconnected: its follow is not shown as the other's.
+    // The first is disconnected: its follow is still there to end, and not on.
     mailbox.current = ready(HOME);
     second.current = undefined;
-    expect(await listed(s)).toEqual([["c1", `${HOME} active`]]);
+    expect(await listed(s)).toEqual([["c1", `${ME} unavailable`, `${HOME} active`]]);
+    await s.following().unfollow("google", HOME);
+    expect(await listed(s)).toEqual([["c1", `${ME} unavailable`]]);
     s.stop();
   });
 
