@@ -694,7 +694,7 @@ A participant's identity on a platform. A colleague's Feishu identity is an acco
 - Most accounts in a chat are other people's. Rome has no connection to them and no agent speaks through them.
 - An account Rome holds a connection to has one agent speaking through it, in every chat and DM that account is in: as its [own account](#own-account) if the account is a bot, as a [delegate](#delegate) if it is the guardian's. There is no per-chat choice of agent.
 - The kind of connection decides the agent, and nobody picks it: the Concierge on Rome's Slack app, main on every other account. So an account answers from its first message (Ouou, 2026-11-21).
-- Rome listens to every account it holds a connection to, except in a [space](../design/connections.md) where the guardian turned it off. An account that takes no agent, such as email or WhatsApp, is listened to and never answered.
+- Rome listens to every account it holds a connection to, except in a [space](../design/connections.md) where listening is turned off. An account that takes no agent, such as email or WhatsApp, is listened to and never answered.
 - An account named "Sales agent" is the sales agent, wherever it appears. That is the intuition the rules protect.
 
 ## Connected account
