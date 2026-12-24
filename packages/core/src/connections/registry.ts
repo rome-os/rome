@@ -1652,6 +1652,7 @@ class ConnectionImpl implements Connection {
   private makeKit(grantEpoch: string | null): RuntimeKit {
     return {
       connectionId: this.id,
+      accountId: this.descriptor.accountIdOf?.(this.profile) ?? null,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
       privateState: {

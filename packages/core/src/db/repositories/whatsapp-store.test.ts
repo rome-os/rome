@@ -1,24 +1,26 @@
 import { describe, it, expect, beforeEach, afterEach } from "@rstest/core";
 import { createTestDb, identityConnectionKindOf } from "../../test/db.js";
 import type { DrizzleDb } from "../index.js";
-import { WhatsAppStoreRepository } from "./whatsapp-store.js";
+import { type WhatsAppMirror, WhatsAppStoreRepository } from "./whatsapp-store.js";
 
 describe("WhatsAppStoreRepository", () => {
   let db: DrizzleDb;
   let close: () => void;
   let repo: WhatsAppStoreRepository;
+  let mirror: WhatsAppMirror;
 
   beforeEach(() => {
     const t = createTestDb();
     db = t.db;
     close = t.close;
     repo = new WhatsAppStoreRepository(db);
+    mirror = repo.mirrorOf("me@s.whatsapp.net");
   });
 
   afterEach(() => close());
 
   it("upserts contacts and lists them", async () => {
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: "111@s.whatsapp.net", phoneNumber: "111", name: "Alice", notify: "Ali" },
       { jid: "222@s.whatsapp.net", phoneNumber: "222", notify: "Bob" },
     ]);
@@ -31,7 +33,7 @@ describe("WhatsAppStoreRepository", () => {
   });
 
   it("hides nameless LID-only contacts but keeps LIDs with a phone number", async () => {
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: "raw-lid@lid" },
       { jid: "phone-backed@lid", phoneNumber: "15551234567" },
       { jid: "named-lid@lid", name: "Lia" },
@@ -49,11 +51,11 @@ describe("WhatsAppStoreRepository", () => {
     // resolved phone number) while the saved name lives on the @s.whatsapp.net
     // row — two threads for one person. They must collapse into a single card
     // that keeps the name AND the conversation.
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: "lid-may@lid", phoneNumber: "15555550148" }, // conversation side, no name
       { jid: "15555550148@s.whatsapp.net", phoneNumber: "15555550148", name: "may" },
     ]);
-    await repo.upsertMessages([
+    await mirror.upsertMessages([
       {
         id: "m1",
         chatJid: "lid-may@lid",
@@ -76,7 +78,7 @@ describe("WhatsAppStoreRepository", () => {
 
   it("keeps distinct phone numbers and nameless phone-less LIDs as separate cards", async () => {
     // Guards against over-merging: only a shared phone number folds two threads.
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: "111@s.whatsapp.net", phoneNumber: "111", name: "Alice" },
       { jid: "222@s.whatsapp.net", phoneNumber: "222", name: "Bob" },
       { jid: "named-lid@lid", name: "Lia" }, // no phone → keys on its own jid
@@ -90,11 +92,11 @@ describe("WhatsAppStoreRepository", () => {
   });
 
   it("surfaces group chats without contact rows, but not private chat-only rows", async () => {
-    await repo.upsertChats([
+    await mirror.upsertChats([
       { jid: "120@g.us", name: "Launch crew", isGroup: true },
       { jid: "15551234567@s.whatsapp.net", name: "Private thread", isGroup: false },
     ]);
-    await repo.upsertMessages([
+    await mirror.upsertMessages([
       {
         id: "g1",
         chatJid: "120@g.us",
@@ -127,11 +129,11 @@ describe("WhatsAppStoreRepository", () => {
   });
 
   it("does not clobber existing fields with a partial update", async () => {
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: "111@s.whatsapp.net", phoneNumber: "111", name: "Alice", notify: "Ali" },
     ]);
     // A partial `contacts.update`-style payload with only a new notify.
-    await repo.upsertContacts([{ jid: "111@s.whatsapp.net", notify: "Alice 🌸" }]);
+    await mirror.upsertContacts([{ jid: "111@s.whatsapp.net", notify: "Alice 🌸" }]);
 
     const rows = await repo.listContacts();
     const alice = rows.find((r) => r.jid === "111@s.whatsapp.net");
@@ -141,8 +143,8 @@ describe("WhatsAppStoreRepository", () => {
   });
 
   it("stores messages and surfaces the latest preview + count on the contact", async () => {
-    await repo.upsertContacts([{ jid: "111@s.whatsapp.net", name: "Alice" }]);
-    await repo.upsertMessages([
+    await mirror.upsertContacts([{ jid: "111@s.whatsapp.net", name: "Alice" }]);
+    await mirror.upsertMessages([
       {
         id: "m1",
         chatJid: "111@s.whatsapp.net",
@@ -171,8 +173,8 @@ describe("WhatsAppStoreRepository", () => {
   });
 
   it("returns messages oldest→newest and ignores duplicate ids", async () => {
-    await repo.upsertContacts([{ jid: "222@s.whatsapp.net", phoneNumber: "222", name: "Bob" }]);
-    await repo.upsertMessages([
+    await mirror.upsertContacts([{ jid: "222@s.whatsapp.net", phoneNumber: "222", name: "Bob" }]);
+    await mirror.upsertMessages([
       {
         id: "m2",
         chatJid: "111@s.whatsapp.net",
@@ -192,7 +194,7 @@ describe("WhatsAppStoreRepository", () => {
       },
     ]);
     // Duplicate id is ignored (messages are immutable).
-    await repo.upsertMessages([
+    await mirror.upsertMessages([
       {
         id: "m1",
         chatJid: "111@s.whatsapp.net",
@@ -203,7 +205,7 @@ describe("WhatsAppStoreRepository", () => {
       },
     ]);
 
-    const msgs = await repo.fetchHistory("111@s.whatsapp.net", new Date(0));
+    const msgs = await mirror.fetchHistory("111@s.whatsapp.net", new Date(0));
     expect(msgs.map((m) => m.text)).toEqual(["first", "second"]);
     expect(msgs[0].fromMe).toBe(false);
     expect(msgs[0].senderName).toBe("Bob");
@@ -212,12 +214,12 @@ describe("WhatsAppStoreRepository", () => {
   });
 
   it("fetches recent history across chats in chronological order", async () => {
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: "111@s.whatsapp.net", phoneNumber: "111", name: "Alice" },
       { jid: "222@s.whatsapp.net", phoneNumber: "222", notify: "Bob" },
     ]);
-    await repo.upsertChats([{ jid: "120@g.us", name: "Launch crew", isGroup: true }]);
-    await repo.upsertMessages([
+    await mirror.upsertChats([{ jid: "120@g.us", name: "Launch crew", isGroup: true }]);
+    await mirror.upsertMessages([
       {
         id: "old",
         chatJid: "111@s.whatsapp.net",
@@ -251,7 +253,7 @@ describe("WhatsAppStoreRepository", () => {
       },
     ]);
 
-    const rows = await repo.fetchHistory(null, new Date(1_700_000_050_000));
+    const rows = await mirror.fetchHistory(null, new Date(1_700_000_050_000));
 
     expect(rows.map((r) => r.id)).toEqual(["m1", "m2"]);
     expect(rows[0]).toMatchObject({
@@ -276,7 +278,7 @@ describe("WhatsAppStoreRepository", () => {
   });
 
   it("fetches history for a single chat only", async () => {
-    await repo.upsertMessages([
+    await mirror.upsertMessages([
       {
         id: "a",
         chatJid: "111@s.whatsapp.net",
@@ -295,7 +297,7 @@ describe("WhatsAppStoreRepository", () => {
       },
     ]);
 
-    const rows = await repo.fetchHistory("111@s.whatsapp.net", new Date(1_700_000_000_000));
+    const rows = await mirror.fetchHistory("111@s.whatsapp.net", new Date(1_700_000_000_000));
 
     expect(rows.map((r) => r.id)).toEqual(["a"]);
   });
@@ -303,7 +305,7 @@ describe("WhatsAppStoreRepository", () => {
   it("heals a reaction an older sync stored as a contentless row, but leaves other types immutable", async () => {
     // Pre-fix state: the reaction landed as an empty 'other' row; a normal text
     // message is also present.
-    await repo.upsertMessages([
+    await mirror.upsertMessages([
       {
         id: "r1",
         chatJid: "111@s.whatsapp.net",
@@ -325,7 +327,7 @@ describe("WhatsAppStoreRepository", () => {
     ]);
 
     // Re-sync now classifies the same frames correctly.
-    await repo.upsertMessages([
+    await mirror.upsertMessages([
       {
         id: "r1",
         chatJid: "111@s.whatsapp.net",
@@ -347,7 +349,7 @@ describe("WhatsAppStoreRepository", () => {
       },
     ]);
 
-    const msgs = await repo.fetchHistory("111@s.whatsapp.net", new Date(0));
+    const msgs = await mirror.fetchHistory("111@s.whatsapp.net", new Date(0));
     const reaction = msgs.find((m) => m.id === "r1");
     const text = msgs.find((m) => m.id === "m1");
     expect(reaction).toMatchObject({ type: "reaction", text: "❤️", reactsToId: "m1" });
@@ -355,8 +357,8 @@ describe("WhatsAppStoreRepository", () => {
   });
 
   it("keeps a reaction off the contact preview but returns it with its target", async () => {
-    await repo.upsertContacts([{ jid: "111@s.whatsapp.net", name: "Alice" }]);
-    await repo.upsertMessages([
+    await mirror.upsertContacts([{ jid: "111@s.whatsapp.net", name: "Alice" }]);
+    await mirror.upsertMessages([
       {
         id: "m1",
         chatJid: "111@s.whatsapp.net",
@@ -385,17 +387,17 @@ describe("WhatsAppStoreRepository", () => {
     expect(alice?.lastMessageAt).toBe(Math.floor(1_700_000_000_000 / 1000));
 
     // ...but the chat view still gets it, carrying its emoji + target id.
-    const msgs = await repo.fetchHistory("111@s.whatsapp.net", new Date(0));
+    const msgs = await mirror.fetchHistory("111@s.whatsapp.net", new Date(0));
     const reaction = msgs.find((m) => m.id === "r1");
     expect(reaction).toMatchObject({ type: "reaction", text: "❤️", reactsToId: "m1" });
   });
 
   it("orders contacts with conversations before silent ones", async () => {
-    await repo.upsertContacts([
+    await mirror.upsertContacts([
       { jid: "zzz@s.whatsapp.net", name: "Zeb" }, // silent
       { jid: "aaa@s.whatsapp.net", name: "Aaron" }, // has a message
     ]);
-    await repo.upsertMessages([
+    await mirror.upsertMessages([
       {
         id: "x",
         chatJid: "aaa@s.whatsapp.net",
@@ -409,5 +411,43 @@ describe("WhatsAppStoreRepository", () => {
     const rows = await repo.listContacts();
     expect(rows[0].jid).toBe("aaa@s.whatsapp.net"); // conversation first
     expect(rows[1].jid).toBe("zzz@s.whatsapp.net");
+  });
+
+  describe("with two of Rome's accounts", () => {
+    const ADA = "111@s.whatsapp.net";
+    const said = (id: string, text: string, at: number) => ({
+      id,
+      chatJid: ADA,
+      senderJid: ADA,
+      fromMe: false,
+      timestamp: new Date(at * 1000),
+      type: "text",
+      text,
+      hasMedia: false,
+    });
+
+    it("keeps each account's chat with the same person apart", async () => {
+      const home = repo.mirrorOf("home@s.whatsapp.net");
+      // The same message id in both, which WhatsApp promises only within a chat.
+      await mirror.upsertMessages([said("m1", "to work", 100)]);
+      await home.upsertMessages([said("m1", "to home", 200)]);
+      await mirror.upsertContacts([{ jid: ADA, phoneNumber: "111", name: "Ada (client)" }]);
+      await home.upsertContacts([{ jid: ADA, phoneNumber: "111", name: "Ada" }]);
+
+      const read = async (from: WhatsAppMirror) =>
+        (await from.fetchHistory(ADA, new Date(0))).map((m) => [m.text, m.senderName]);
+      expect(await read(mirror)).toEqual([["to work", "Ada (client)"]]);
+      expect(await read(home)).toEqual([["to home", "Ada"]]);
+    });
+
+    it("lists a contact once, by what either account knows of it", async () => {
+      const home = repo.mirrorOf("home@s.whatsapp.net");
+      await mirror.upsertContacts([{ jid: "77@lid", name: "Ada" }]);
+      await home.upsertContacts([{ jid: "77@lid", phoneNumber: "111" }]);
+
+      expect(await repo.listContacts()).toEqual([
+        expect.objectContaining({ jid: "77@lid", name: "Ada", phoneNumber: "111" }),
+      ]);
+    });
   });
 });

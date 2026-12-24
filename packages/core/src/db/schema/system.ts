@@ -279,35 +279,50 @@ export const accountProfiles = sqliteTable(
 // bridge key is the JID: a private contact's `jid` equals the `channelUserId`
 // inbound messages map to, so a promoted contact is recognized on its next
 // message with no extra wiring.
-export const waContacts = sqliteTable("wa_contacts", {
-  // Contact JID — `@s.whatsapp.net` (phone) or `@lid` form, as Baileys reports it.
-  jid: text("jid").primaryKey(),
-  phoneNumber: text("phone_number"),
-  // Name saved in the guardian's WhatsApp address book.
-  name: text("name"),
-  // Name the contact set for themselves (push name).
-  notify: text("notify"),
-  verifiedName: text("verified_name"),
-  imgUrl: text("img_url"),
-  firstSyncedAt: integer("first_synced_at", { mode: "timestamp" }).notNull(),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
-});
+//
+// `account` in each table is the one of Rome's WhatsApp accounts the row was
+// synced from, by WhatsApp's own id for it, or empty when Rome never learned
+// which. Rows outlive the account's connection.
+export const waContacts = sqliteTable(
+  "wa_contacts",
+  {
+    account: text("account").notNull().default(""),
+    // Contact JID — `@s.whatsapp.net` (phone) or `@lid` form, as Baileys reports it.
+    jid: text("jid").notNull(),
+    phoneNumber: text("phone_number"),
+    // Name saved in the guardian's WhatsApp address book.
+    name: text("name"),
+    // Name the contact set for themselves (push name).
+    notify: text("notify"),
+    verifiedName: text("verified_name"),
+    imgUrl: text("img_url"),
+    firstSyncedAt: integer("first_synced_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.account, table.jid] })],
+);
 
-export const waChats = sqliteTable("wa_chats", {
-  jid: text("jid").primaryKey(),
-  name: text("name"),
-  isGroup: integer("is_group", { mode: "boolean" }).notNull().default(false),
-  lastMessageAt: integer("last_message_at", { mode: "timestamp" }),
-  unreadCount: integer("unread_count"),
-  archived: integer("archived", { mode: "boolean" }).notNull().default(false),
-  updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
-});
+export const waChats = sqliteTable(
+  "wa_chats",
+  {
+    account: text("account").notNull().default(""),
+    jid: text("jid").notNull(),
+    name: text("name"),
+    isGroup: integer("is_group", { mode: "boolean" }).notNull().default(false),
+    lastMessageAt: integer("last_message_at", { mode: "timestamp" }),
+    unreadCount: integer("unread_count"),
+    archived: integer("archived", { mode: "boolean" }).notNull().default(false),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.account, table.jid] })],
+);
 
 export const waMessages = sqliteTable(
   "wa_messages",
   {
-    // WhatsApp message id (key.id). Unique only within a chat, hence the
-    // composite primary key with chatJid.
+    account: text("account").notNull().default(""),
+    // WhatsApp message id (key.id). Unique only within one account's chat,
+    // hence the composite primary key.
     id: text("id").notNull(),
     chatJid: text("chat_jid").notNull(),
     // Author JID. For groups this is the participant; for private chats it is
@@ -326,7 +341,9 @@ export const waMessages = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
   },
   (table) => [
-    primaryKey({ columns: [table.chatJid, table.id] }),
+    // The account last in the key, and not in the index: a contact's history
+    // spans Rome's accounts.
+    primaryKey({ columns: [table.chatJid, table.id, table.account] }),
     index("idx_wa_messages_chat_ts").on(table.chatJid, table.timestamp),
   ],
 );

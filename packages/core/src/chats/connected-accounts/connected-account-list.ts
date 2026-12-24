@@ -5,6 +5,7 @@
  * taking an entry here. Vocabulary: docs/domains/chats.md.
  */
 
+import type { Account } from "@rome-os/app-runtime";
 import type { Connection } from "../../connections/types.js";
 import type { DrizzleDb } from "../../db/index.js";
 import type { Accounts } from "../accounts/accounts.js";
@@ -44,6 +45,9 @@ export function channelList(deps: {
   db: DrizzleDb;
   whatsAppAccounts: Accounts;
   linkedInAccounts: Accounts;
+  /** The account of Rome's that a channel is, or was last. A mirror's channel
+   *  reads what that account synced. Absent, no channel knows its account. */
+  accountOfChannel?: (name: string) => Account | null;
   /** The Connections that back `send`, `inbound` and `directory`. Every
    *  registered connection kind with a Talk contributes a channel; absent, no
    *  channel has those ports. */
@@ -61,8 +65,13 @@ export function channelList(deps: {
    *  handed on. */
   readBack?: ReadBack;
 }): Channel[] {
+  const accountIdOf = (name: string) => deps.accountOfChannel?.(name)?.id ?? null;
   const reads: Array<Pick<Channel, "name" | "accounts" | "messages">> = [
-    { name: "whatsapp", accounts: deps.whatsAppAccounts, messages: whatsAppMessages(deps.db) },
+    {
+      name: "whatsapp",
+      accounts: deps.whatsAppAccounts,
+      messages: whatsAppMessages(deps.db, () => accountIdOf("whatsapp")),
+    },
     { name: "linkedin", accounts: deps.linkedInAccounts, messages: linkedInMessages(deps.db) },
   ];
   const connections = deps.connections;

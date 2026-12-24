@@ -254,6 +254,56 @@ describe("whatsAppMessages", () => {
     expect(await messages.latest(scope)).toEqual(page[0] ?? null);
   });
 
+  it("queries what the channel's account synced, and nothing of another account", async () => {
+    const said = (id: string, account: string) => ({
+      id,
+      account,
+      chatJid: PHONE,
+      fromMe: false,
+      timestamp: new Date(900_000),
+      type: "text",
+      text: id,
+      createdAt: new Date(),
+    });
+    testDb.db
+      .insert(waMessages)
+      .values([said("w", "work"), said("h", "home")])
+      .run();
+    const ids = async (account: string) =>
+      (await whatsAppMessages(testDb.db, () => account).query({})).map((m) => m.messageId);
+
+    expect(await ids("work")).toEqual(["w"]);
+    expect(await ids("home")).toEqual(["h"]);
+  });
+
+  it("reads a contact's history over every account, a message two mirrors hold once", async () => {
+    const again = (account: string, id: string, at: number) => ({
+      id,
+      account,
+      chatJid: PHONE,
+      fromMe: false,
+      timestamp: new Date(at * 1000),
+      type: "text",
+      text: id,
+      createdAt: new Date(),
+    });
+    testDb.db
+      .insert(waMessages)
+      .values([again("home", "e", 500), again("home", "h", 900)])
+      .run();
+    const reads = accountReads(testDb.db);
+
+    const page = await reads.read({ accounts, limit: WHOLE_HISTORY });
+    expect(refs(page)).toEqual([
+      `${PHONE}:h`,
+      `${PHONE}:e`,
+      `${PHONE}:c`,
+      `${LID}:d`,
+      `${PHONE}:a`,
+    ]);
+    expect(await reads.count(accounts)).toBe(5);
+  });
+
   it("serves concurrent latest and read calls from one store pass", async () => {
     const cursor = await accountReads(testDb.db).latest(accounts);
     if (!cursor) throw new Error("the mirror answered nothing to resume from");
