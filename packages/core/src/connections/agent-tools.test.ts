@@ -11,6 +11,7 @@ import {
   stopTrustingCommunity,
   trustCommunity,
 } from "./agent-tools.js";
+import { notionKind } from "./notion/kind.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { makeCustodyGrant } from "./test-fixtures.js";
@@ -260,36 +261,50 @@ describe("disconnecting a connection", () => {
     });
   });
 
-  it("tells two accounts of one person apart on the card and in the list", async () => {
-    const gmail = (id: string, email: string) => ({
+  // The person's and the workspace's name are the same in both.
+  it("tells two accounts of one name apart on the card and in the list", async () => {
+    const emails = { work: "yu@acme.com", home: "yu@home.example" };
+    const listed = Object.entries(emails).map(([id, email]) => ({
       id,
-      connectionKind: "google",
-      label: "google",
-      kindLabel: "Gmail",
+      connectionKind: "notion",
+      label: "notion",
+      kindLabel: "Notion",
       state: "working" as const,
-      display: { user: { displayName: "Yu Zhang", handle: null, email } },
+      display: { user: { displayName: "Yu Zhang", handle: "Acme", email } },
       capabilities: {
         chat: { state: "unsupported" as const },
         act: { state: "unlocked" as const },
         watch: { state: "unsupported" as const },
       },
-    });
-    const both = [gmail("work", "yu@acme.com"), gmail("home", "yu@home.example")];
-    const { ops } = operations({ connections: async () => both });
+    }));
+    const registry = {
+      all: () =>
+        Object.entries(emails).map(
+          ([id, email]) =>
+            ({
+              id,
+              connectionKind: "notion",
+              profile: { subject: id, login: "Acme", email, displayName: "Yu Zhang" },
+            }) as unknown as Connection,
+        ),
+      getDescriptor: () => ({ label: "Notion", accountText: notionKind.accountText }) as never,
+      disconnect: async () => ({}),
+    };
+    const { ops } = operations({ connections: async () => listed, registry });
     expect(await ops.approval({ connectionId: "home" })).toMatchObject({
-      title: "Disconnect Gmail (Yu Zhang (yu@home.example))",
+      title: "Disconnect Notion (Acme (yu@home.example))",
     });
     expect(await ops.read({})).toMatchObject({
       data: {
         connections: [
-          { connectionId: "work", account: { name: "Yu Zhang (yu@acme.com)" } },
-          { connectionId: "home", account: { name: "Yu Zhang (yu@home.example)" } },
+          { connectionId: "work", account: { name: "Acme (yu@acme.com)" } },
+          { connectionId: "home", account: { name: "Acme (yu@home.example)" } },
         ],
       },
     });
-    const alone = operations({ connections: async () => [both[1]!] });
+    const alone = operations({ connections: async () => [listed[1]!], registry });
     expect(await alone.ops.approval({ connectionId: "home" })).toMatchObject({
-      title: "Disconnect Gmail (Yu Zhang)",
+      title: "Disconnect Notion (Yu Zhang)",
     });
   });
 

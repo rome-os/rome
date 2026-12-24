@@ -9,7 +9,6 @@
 // Vocabulary: docs/design/connections.md. How a tool is declared:
 // docs/concepts/actions.md#core-agent-tools.
 
-import { accountTitle } from "@rome/api-types/connection-kinds";
 import { Effect } from "effect";
 import { z } from "zod";
 import { agentToolsOf, type ToolTurn, toolError } from "../apps/actions/agent-tool.js";
@@ -17,6 +16,7 @@ import { disconnectConnection } from "./disconnect.js";
 import type { GithubAppInstall } from "./github-app/install.js";
 import type { ConnectionMessaging } from "./held-messaging.js";
 import { type CommunityListing, holdsInstallation } from "./kind-mount.js";
+import { accountNameOf } from "./held-connections.js";
 import type { ListedSpace } from "./messaging/spaces.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { SetupManager } from "./setup/manager.js";
@@ -83,7 +83,7 @@ export const readConnections = agentTool({
         .map((c) => {
           const spaces = heard.spaces.filter((space) => space.connectionId === c.id);
           return {
-            ...forAgent(c, listed),
+            ...forAgent(c, listed, deps.registry),
             ...(spaces.length ? { spaces: spaces.map(spaceForAgent) } : {}),
           };
         }),
@@ -108,7 +108,7 @@ export const disconnectService = agentTool({
     const listed = await deps.connections();
     const found = listed.find((c) => c.id !== null && c.id === id);
     if (!found) return { title: "Disconnect a connection", summary: notFound(id) };
-    const account = accountName(found, listed);
+    const account = accountName(found, listed, deps.registry);
     const what = `${found.kindLabel}${account ? ` (${account})` : ""}`;
     return {
       title: `Disconnect ${what}`,
@@ -243,7 +243,11 @@ function communityOf(named: string | undefined, turn: ToolTurn): string | null {
 
 /** What the agent needs of one connection: what it is, whether it works,
  *  the account it reaches and what it lets Rome do. No credential is listed. */
-function forAgent(c: ListedConnection, listed: readonly ListedConnection[]) {
+function forAgent(
+  c: ListedConnection,
+  listed: readonly ListedConnection[],
+  registry: ConnectionToolDeps["registry"],
+) {
   const capabilities: Partial<Record<"chat" | "act" | "watch", CapabilityStatus["state"]>> = {};
   for (const name of ["chat", "act", "watch"] as const) {
     const state = c.capabilities[name]?.state;
@@ -258,7 +262,7 @@ function forAgent(c: ListedConnection, listed: readonly ListedConnection[]) {
     // A connection a disconnect kept with no access has no state.
     state: c.state ?? "not_connected",
     account: {
-      name: accountName(c, listed),
+      name: accountName(c, listed, registry),
       ...(c.agent !== undefined ? { agent: c.agent } : {}),
     },
     capabilities,
@@ -286,17 +290,22 @@ function githubAppForAgent(install: GithubAppInstall) {
   };
 }
 
-/** The account's name, with its handle or address where the service has another one:
- *  a person's work and home mailbox often go by the same name. */
-function accountName(c: ListedConnection, listed: readonly ListedConnection[]): string | null {
+/** The account's name. Beside another account of its service it is the name that a
+ *  call gives it: a person's work and home mailbox often show the same one. */
+function accountName(
+  c: ListedConnection,
+  listed: readonly ListedConnection[],
+  registry: ConnectionToolDeps["registry"],
+): string | null {
   const several = listed.some(
     (other) => other.id !== null && other.id !== c.id && other.connectionKind === c.connectionKind,
   );
+  const connection = several && registry.all().find((each) => each.id === c.id);
+  const descriptor = registry.getDescriptor(c.connectionKind);
+  const called = connection && descriptor && accountNameOf(descriptor, connection.profile);
+  if (called) return called;
   for (const display of Object.values(c.display)) {
-    if (!display) continue;
-    const { displayName, handle, email } = display;
-    const title = several ? accountTitle({ name: displayName, handle: handle ?? email }) : null;
-    const name = title ?? displayName ?? handle ?? email;
+    const name = display?.displayName ?? display?.handle ?? display?.email;
     if (name) return name;
   }
   return null;

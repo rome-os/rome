@@ -144,7 +144,7 @@ export function kindCardRequest(named: OAuthProvider, sources: KindSources): Con
 
 /** For an agent whose person asked for one more account of a connected service. */
 export const ANOTHER_ACCOUNT =
-  "If they want to add another account of it, they do so in Settings › Connections.";
+  "If they want another account of it: Settings › Connections shows Add account where the service takes several.";
 
 /** The card's closing words for the agent: it waits for the guardian. */
 export function cardShown(label: string): string {

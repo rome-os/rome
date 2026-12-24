@@ -12,8 +12,12 @@ const log = createLogger("connections");
 
 const labelOf = (descriptor: ConnectionDescriptor) => descriptor.label ?? descriptor.connectionKind;
 
-/** The account as a person reads it, or its service where it has no name. */
-function accountOf(descriptor: ConnectionDescriptor, profile: ProfileRecord): string {
+/** The account as a person reads it and a call names it, or undefined where it has
+ *  no name. */
+export function accountNameOf(
+  descriptor: ConnectionDescriptor,
+  profile: ProfileRecord,
+): string | undefined {
   try {
     const text = descriptor.accountText?.(profile);
     if (text) return text;
@@ -23,12 +27,12 @@ function accountOf(descriptor: ConnectionDescriptor, profile: ProfileRecord): st
       shown?.handle ??
       shown?.email ??
       shown?.displayName;
-    if (name) return name;
+    return name || undefined;
   } catch (error) {
     // One account's record must not cost the others their tools.
     log.warn("an account's profile does not read", { kind: descriptor.connectionKind, error });
+    return undefined;
   }
-  return labelOf(descriptor);
 }
 
 const scopesOf = ({ scopes }: ProfileRecord): readonly unknown[] =>
@@ -60,7 +64,7 @@ export function heldConnections(
             kind: connection.connectionKind,
             service: descriptor.serviceId,
             label: labelOf(descriptor),
-            account: accountOf(descriptor, profile),
+            account: accountNameOf(descriptor, profile) ?? labelOf(descriptor),
             scopes: scopesOf(profile),
             tools: descriptor.adapter.tools(connection.id),
             callTool: connection.act?.callTool,
