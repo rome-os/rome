@@ -19,6 +19,14 @@ enum WindowServerRows {
         return String(bytes: bytes.prefix(Int(length)), encoding: .utf8)
     }
 
+    /// Window Server can list a window for a moment after its owner exits.
+    static func hasExited(_ pid: pid_t) -> Bool {
+        // kill(pid, 0) still finds a zombie. A short buffer fails with ENOMEM before the lookup.
+        var bytes = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        errno = 0
+        return proc_pidpath(pid, &bytes, UInt32(bytes.count)) <= 0 && errno == ESRCH
+    }
+
     static func bounds(_ row: [String: Any]) -> CGRect? {
         guard let dictionary = row[kCGWindowBounds as String] as? [String: Any],
               let bounds = CGRect(dictionaryRepresentation: dictionary as CFDictionary),

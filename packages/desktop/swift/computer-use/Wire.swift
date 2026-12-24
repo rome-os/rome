@@ -35,12 +35,11 @@ struct Request: Decodable {
     let owner: String?
     /// The serving helper copies these flags from the connection's hello.
     let promptCode: Bool
-    let coverCode: Bool
     let capturePromptCode: Bool
     let includeOccluder: Bool
 
     private enum CodingKeys: String, CodingKey {
-        case v, id, method, params, includeOccluder, owner, promptCode, coverCode, capturePromptCode, budgetMs, queueWaitMs
+        case v, id, method, params, includeOccluder, owner, promptCode, capturePromptCode, budgetMs, queueWaitMs
     }
 
     struct Field: CodingKey {
@@ -96,7 +95,6 @@ struct Request: Decodable {
         budgetMs = try fields.decodeIfPresent(Int.self, forKey: .budgetMs)
         owner = try fields.decodeIfPresent(String.self, forKey: .owner)
         promptCode = try fields.decodeIfPresent(Bool.self, forKey: .promptCode) ?? false
-        coverCode = try fields.decodeIfPresent(Bool.self, forKey: .coverCode) ?? false
         capturePromptCode = try fields.decodeIfPresent(Bool.self, forKey: .capturePromptCode) ?? false
         v = try fields.decode(Int.self, forKey: .v)
         id = try fields.decode(String.self, forKey: .id)
@@ -146,8 +144,6 @@ struct Hello {
     let locale: HelperLocale
     let includeAccess: Bool
     let promptCode: Bool
-    /// The host understands `screen_covered` and its occluder.
-    let coverCode: Bool
     /// The host understands `screen_capture_prompt_active`.
     let capturePromptCode: Bool
 
@@ -160,7 +156,6 @@ struct Hello {
         let locale: String?
         let includeAccess: Bool?
         let promptCode: Bool?
-        let coverCode: Bool?
         let capturePromptCode: Bool?
     }
 
@@ -172,7 +167,6 @@ struct Hello {
         locale = resolveLocale(requested: options.locale, preferred: preferred)
         includeAccess = options.includeAccess ?? false
         promptCode = options.promptCode ?? false
-        coverCode = options.coverCode ?? false
         capturePromptCode = options.capturePromptCode ?? false
     }
 }
@@ -230,24 +224,23 @@ enum Wire {
                          binary: image?.png ?? Data())
     }
 
-    static func failure(_ id: String?, _ code: String, promptCode: Bool = false, coverCode: Bool = false,
+    static func failure(_ id: String?, _ code: String, promptCode: Bool = false,
                         capturePromptCode: Bool = false,
                         occluder: WindowOccluder? = nil, completedSteps: Int? = nil) throws -> Data {
         let legacyPrompt = code == "security_prompt_active" && !promptCode
-        let legacyCover = code == "screen_covered" && !coverCode
         let legacyCapture = code == "screen_capture_prompt_active" && !capturePromptCode
         var error: [String: Any] = [
-            "code": legacyCapture ? "capture_failed" : legacyPrompt || legacyCover ? "console_unavailable" : code,
+            "code": legacyCapture ? "capture_failed" : legacyPrompt ? "console_unavailable" : code,
         ]
         error["completedSteps"] = completedSteps
-        error["occluder"] = legacyCover ? nil : occluder?.metadata
+        error["occluder"] = occluder?.metadata
         return try frame(["v": 1, "id": id as Any? ?? NSNull(), "ok": false, "error": error])
     }
 
     static func failure(_ request: Request, _ failure: Failure) throws -> Data {
         // Legacy hosts reject error fields they did not request.
-        let occluder = request.includeOccluder || failure.code == "screen_covered" ? failure.occluder : nil
-        return try Wire.failure(request.id, failure.code, promptCode: request.promptCode, coverCode: request.coverCode,
+        let occluder = request.includeOccluder ? failure.occluder : nil
+        return try Wire.failure(request.id, failure.code, promptCode: request.promptCode,
                                 capturePromptCode: request.capturePromptCode, occluder: occluder, completedSteps: failure.completedSteps)
     }
 

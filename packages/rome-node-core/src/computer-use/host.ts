@@ -688,11 +688,7 @@ export class ComputerUseHost {
         : undefined;
     if (code === "device_sessions_full")
       return failure(code, { hasOpenSessions: this.sessions.size > 0 });
-    if (
-      (code === "window_occluded" || code === "screen_covered") &&
-      cause instanceof ComputerUseError &&
-      cause.occluder
-    ) {
+    if (code === "window_occluded" && cause instanceof ComputerUseError && cause.occluder) {
       return failure(code, { occluder: cause.occluder, ...progress });
     }
     const helper = this.helper;
