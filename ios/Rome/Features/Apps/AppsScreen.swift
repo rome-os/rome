@@ -404,6 +404,60 @@ struct AppIcon: View {
     }
 }
 
+/// An app's glyph alone, without its icon's tile, in the foreground style, as
+/// a chat row shows it beside the other rows' `#`. The icon in gray where the
+/// instance gives no glyph.
+struct AppMark: View {
+    let app: InstalledApp
+    let backend: RomeBackend
+    var size: CGFloat = 18
+    /// The glyph as fetched last time, from disk, so it shows in the first frame.
+    @State private var image: UIImage?
+    @State private var failed = false
+
+    init(app: InstalledApp, backend: RomeBackend, size: CGFloat = 18) {
+        self.app = app
+        self.backend = backend
+        self.size = size
+        _image = State(initialValue: CachedImage.cached(instance: backend.displayOrigin, key: Self.cacheKey(app)))
+    }
+
+    static func cacheKey(_ app: InstalledApp) -> String { "app-mark-\(app.id)" }
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).renderingMode(.template).resizable().scaledToFit()
+            } else if app.markUrl != nil, !failed {
+                Color.clear
+            } else {
+                AppIcon(app: app, backend: backend, size: size).saturation(0)
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+        .task(id: "\(app.id)|\(app.markUrl ?? "")") {
+            let key = Self.cacheKey(app)
+            let instance = backend.displayOrigin
+            image = CachedImage.cached(instance: instance, key: key)
+            failed = false
+            guard let mark = app.markUrl, mark.hasPrefix("/api/"), let url = URLComponents(string: mark) else { return }
+            let side = size
+            if let fresh = await CachedImage.refresh(
+                instance: instance, key: key, version: app.version, account: backend.account,
+                fetch: { try await backend.apiFile(path: String(url.percentEncodedPath.dropFirst(4)), query: url.percentEncodedQuery) },
+                draw: { await AppIconImage.decode($0, side: side) }
+            ) {
+                image = fresh
+            } else if image == nil, !Task.isCancelled {
+                // Another row of the same app may have stored it meanwhile.
+                image = CachedImage.cached(instance: instance, key: key)
+                failed = image == nil
+            }
+        }
+    }
+}
+
 /// With no apps yet: what an app is here, a blank start, and three ideas.
 struct AppGuide: View {
     let onStart: (String) -> Void

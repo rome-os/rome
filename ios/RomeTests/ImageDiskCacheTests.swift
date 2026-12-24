@@ -22,6 +22,7 @@ import UIKit
         #expect(cache.entry(instance: "me.romeos.cc", key: "app-icon-habits") == nil)
         let stamp = ImageDiskCache.Stamp(version: "1.0.0", hash: "abc")
         cache.store(png(.red), stamp: stamp, instance: "me.romeos.cc", key: "app-icon-habits")
+        #expect(AppMark.cacheKey(InstalledApp(id: "habits")) == "app-mark-habits")
         #expect(cache.entry(instance: "me.romeos.cc", key: "app-icon-habits")?.stamp == stamp)
         // Another instance never sees it.
         #expect(cache.entry(instance: "team.romeos.cc", key: "app-icon-habits") == nil)
