@@ -39,7 +39,7 @@ describe("Feishu credential setup", () => {
         fetchBotName: () => Effect.succeed(null),
       }),
       commit,
-      renewing: "c1",
+      renewing: true,
     });
     await session.started();
     const form = session.state;
@@ -335,7 +335,7 @@ describe("Feishu credential setup", () => {
         fetchBotName: () => Effect.succeed(null),
       }),
       commit: async () => {},
-      renewing: "c1",
+      renewing: true,
     });
     await renewSession.started();
     expect(renewSession.state.status).toBe("awaiting-input");

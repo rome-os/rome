@@ -75,6 +75,8 @@ export interface ChannelsServiceDeps {
   /** Rome's accounts and the Connections that reach them. Absent, the service
    *  names no account and takes only a channel's name. */
   accounts?: RomeAccounts;
+  /** What a person calls a Connection's service and account. */
+  shownAs?: (connectionId: string) => Promise<ChannelSummary["shownAs"]>;
 }
 
 /** How many chats a listing answers when it names no limit, and at most. */
@@ -239,9 +241,11 @@ export function createChannelsService(deps: ChannelsServiceDeps): ChannelsServic
           if (name === null) continue;
           const platform = deps.platformOf?.(name) ?? platformOf(connection.connectionKind);
           const account = accountOf(connection);
+          const shownAs = await deps.shownAs?.(connection.id);
           summaries.set(name, {
             name,
             ...(account ? { account } : {}),
+            ...(shownAs ? { shownAs } : {}),
             platform,
             sendable: true,
           });

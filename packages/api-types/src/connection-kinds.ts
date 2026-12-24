@@ -124,6 +124,16 @@ export interface AccountEntry {
   communities?: Community[];
 }
 
+/** An account as its platform tells it apart, such as "Rome (@rome_bot)". Null
+ *  where the platform says neither. */
+export function accountTitle({
+  name,
+  handle,
+}: Pick<AccountEntry, "name" | "handle">): string | null {
+  if (name && handle && name !== handle) return `${name} (${handle})`;
+  return name ?? handle;
+}
+
 export interface KindEntry {
   kind: string;
   name: string;

@@ -98,8 +98,16 @@ const inputSchema = z.object({
     .string()
     .optional()
     .describe(
-      "Provider API host. Omit it for single-host toolkits — Rome fills in the toolkit's default host. Omit it for Shopify too — Rome uses the connected store's '<store>.myshopify.com'. Supply it only when the toolkit has no fixed host (Supabase's '<project-ref>.supabase.co', Freshdesk's '<domain>.freshdesk.com') or to target a non-default host (Dropbox content 'content.dropboxapi.com', GitHub uploads 'uploads.github.com').",
+      "Provider API host. Omit it for single-host toolkits — Rome fills in the toolkit's default host. Omit it for Shopify too — Rome uses the connected store's '<store>.myshopify.com', and with several stores `account` or this says which. Supply it only when the toolkit has no fixed host (Supabase's '<project-ref>.supabase.co', Freshdesk's '<domain>.freshdesk.com') or to target a non-default host (Dropbox content 'content.dropboxapi.com', GitHub uploads 'uploads.github.com').",
     ),
+  account: z
+    .string()
+    .min(1)
+    .optional()
+    .describe(
+      "Which account of the toolkit to use, as `<connections>` shows it. Needed only when the toolkit has more than one. Give it here, among the arguments.",
+    )
+    .meta({ "x-account-of": "toolkit" }),
   method: z
     .enum(["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD"])
     .describe("HTTP method for the request"),
@@ -125,8 +133,10 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
   return defineAction({
     config,
     schema: inputSchema,
-    execute: async ({ toolkit, path, host, method, body, query, headers }) => {
-      // Core holds the store's token and checks the call. A host names the store meant.
+    execute: async ({ toolkit, path, host, account, method, body, query, headers }) => {
+      const onAccount = account === undefined ? [] : ([{ account }] as const);
+      // Core holds the store's token and checks the call. A host names the store meant,
+      // over an account.
       if (toolkit.toLowerCase() === SHOPIFY_TOOLKIT) {
         return deps.appContext.runAction(
           `${SHOPIFY_TOOLKIT}:call`,
@@ -138,11 +148,12 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
             ...(headers ? { headers } : {}),
           },
           {
-            account: host
-              ?.trim()
-              .replace(/^https?:\/\//i, "")
-              .replace(/\/+$/, "")
-              .toLowerCase(),
+            account:
+              host
+                ?.trim()
+                .replace(/^https?:\/\//i, "")
+                .replace(/\/+$/, "")
+                .toLowerCase() ?? account,
           },
         );
       }
@@ -170,14 +181,18 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
       // Core calls GitHub with its own connection.
       if (toolkit.toLowerCase() === GITHUB_TOOLKIT) {
         const url = new URL(endpoint);
-        const result = await deps.appContext.runAction(`${GITHUB_TOOLKIT}:call`, {
-          path: `${url.pathname}${url.search}`,
-          method,
-          host: url.host,
-          ...(query ? { query } : {}),
-          ...(body !== undefined ? { body } : {}),
-          ...(headers ? { headers } : {}),
-        });
+        const result = await deps.appContext.runAction(
+          `${GITHUB_TOOLKIT}:call`,
+          {
+            path: `${url.pathname}${url.search}`,
+            method,
+            host: url.host,
+            ...(query ? { query } : {}),
+            ...(body !== undefined ? { body } : {}),
+            ...(headers ? { headers } : {}),
+          },
+          ...onAccount,
+        );
         // An answer of GitHub's own, a refusal included, is no failed call.
         if (result.status !== "ok") return result;
         return mapProxyResponse(toolkit, method, endpoint, result.data as ProxiedResponse);
@@ -196,7 +211,11 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
           query: { ...Object.fromEntries(url.searchParams), ...query },
         });
         if ("refused" in call) return { status: "error", error: call.refused };
-        const result = await deps.appContext.runAction(`${SLACK_TOOLKIT}:${call.tool}`, call.args);
+        const result = await deps.appContext.runAction(
+          `${SLACK_TOOLKIT}:${call.tool}`,
+          call.args,
+          ...onAccount,
+        );
         if (result.status !== "ok") return result;
         const data = { ok: true, ...(result.data as Record<string, unknown>) };
         return { status: "ok", data: { status: 200, data, headers: {} } };
@@ -210,13 +229,17 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         const url = new URL(endpoint);
         const merged = { ...Object.fromEntries(url.searchParams), ...query };
         const notionCallHeaders = notionHeaders(headers);
-        return await deps.appContext.runAction(`${NOTION_TOOLKIT}:call`, {
-          path: url.pathname,
-          method,
-          ...(Object.keys(merged).length > 0 ? { query: merged } : {}),
-          ...(body !== undefined ? { body } : {}),
-          ...(notionCallHeaders ? { headers: notionCallHeaders } : {}),
-        });
+        return await deps.appContext.runAction(
+          `${NOTION_TOOLKIT}:call`,
+          {
+            path: url.pathname,
+            method,
+            ...(Object.keys(merged).length > 0 ? { query: merged } : {}),
+            ...(body !== undefined ? { body } : {}),
+            ...(notionCallHeaders ? { headers: notionCallHeaders } : {}),
+          },
+          ...onAccount,
+        );
       }
 
       // Gmail runs only on Rome's Google connection, whose credential stays in
@@ -230,13 +253,17 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
           };
         }
         // The tool refuses what is no plain read, in its own words.
-        return await deps.appContext.runAction("gmail:read", {
-          path,
-          method,
-          ...(query ? { query } : {}),
-          ...(body !== undefined ? { body } : {}),
-          ...(headers !== undefined ? { headers } : {}),
-        });
+        return await deps.appContext.runAction(
+          "gmail:read",
+          {
+            path,
+            method,
+            ...(query ? { query } : {}),
+            ...(body !== undefined ? { body } : {}),
+            ...(headers !== undefined ? { headers } : {}),
+          },
+          ...onAccount,
+        );
       }
 
       // Outlook runs only on Rome's own Outlook connection, which reads mail.
@@ -256,13 +283,24 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
           };
         }
         // Core answers every outcome, not connected included, in its own words.
-        return deps.appContext.runAction("outlook:read", {
-          path,
-          method,
-          ...(query ? { query } : {}),
-          ...(body !== undefined ? { body } : {}),
-          ...(headers !== undefined ? { headers } : {}),
-        });
+        return deps.appContext.runAction(
+          "outlook:read",
+          {
+            path,
+            method,
+            ...(query ? { query } : {}),
+            ...(body !== undefined ? { body } : {}),
+            ...(headers !== undefined ? { headers } : {}),
+          },
+          ...onAccount,
+        );
+      }
+
+      if (account !== undefined) {
+        return {
+          status: "error",
+          error: `${toolkit} has one account in Rome, so it takes no \`account\`. Call it again without it.`,
+        };
       }
 
       try {

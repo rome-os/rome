@@ -4,5 +4,6 @@ import { PostedEvents } from "../connections/posted-events.js";
 export const NO_POSTED_EVENTS = new PostedEvents({
   mailboxUrl: async () => null,
   claimMailbox: () => () => {},
-  holds: () => false,
+  connectionsTo: () => [],
+  cloudSecret: () => "cloud",
 });

@@ -42,7 +42,8 @@ export function credentialFromBundle(bundle: OAuthTokenBundle): Credential | nul
 
 /**
  * What the grant records of the account: the raw identity Rome Cloud's redeem
- * hands over, read by the provider's own kind, and the bundle's scopes. The
+ * hands over, read by the provider's own kind, with the bundle's scopes and raw
+ * answer. The
  * redeem's `metadata` bag is dropped here and never reaches the ledger. A value
  * the kind refuses throws, and fails the grant before anything is saved.
  */
@@ -51,7 +52,7 @@ export function grantProfileFromBundle(
   bundle: OAuthTokenBundle,
   account: unknown,
 ): ProfileRecord {
-  return oauthKindOf(provider).profile.read(account, normalizeScopes(bundle.scope));
+  return oauthKindOf(provider).profile.read(account, normalizeScopes(bundle.scope), bundle.raw);
 }
 
 /**

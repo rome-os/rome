@@ -8,7 +8,7 @@ import type { ActionResult } from "../../apps/actions/types.js";
 import { createLogger } from "../../logger.js";
 import { actionResultOf } from "../connection-actions.js";
 import { type Connections, NotRun } from "../connection-layer/connections.js";
-import type { Subscription } from "../connection-layer/following.js";
+import { type Subscription, sameAccount } from "../connection-layer/following.js";
 import type { HttpResponse } from "../http-call.js";
 import type { NoAnswer } from "../service-adapter.js";
 import { EVERY_EVENT, type GithubTarget, keyOf, nameOf, targetOf } from "./events.js";
@@ -55,12 +55,14 @@ const wordsOf = (error: NotRun | NoAnswer) =>
     ? error.message
     : "GitHub did not answer. The outcome is unknown: check before retrying.";
 
-/** The ids of what `github_subscribe` made for `target` start with this. */
-const actionIds = (target: GithubTarget) => `github_subscribe:${keyOf(target)}:`;
+const ACTION_IDS = "github_subscribe:";
+
+const idIn = (account: string, target: GithubTarget, event: string) =>
+  `${account.toLowerCase()}:${keyOf(target)}:${event}`;
 
 /** The id `github_subscribe` gives a subscription. The same one asked for twice is one. */
-export const actionSubscriptionId = (target: GithubTarget, event: string) =>
-  actionIds(target) + event;
+export const actionSubscriptionId = (account: string, target: GithubTarget, event: string) =>
+  ACTION_IDS + idIn(account, target, event);
 
 /** The target a wait's filter names. A repository is the narrower one, so it wins when both
  *  are given. */
@@ -77,59 +79,76 @@ export function githubSubscriptions({
   subscriptions,
   mailboxUrl,
 }: GithubSubscriptionsDeps) {
-  const ask: AskGithub<NotReached> = (call) =>
-    connections.callTool({ service: SERVICE, tool: "call", args: { ...call } }).pipe(
-      Effect.mapError((error) => new NotReached({ message: wordsOf(error) })),
-      Effect.flatMap((answer) => {
-        const result = actionResultOf(answer);
-        return result.status === "ok"
-          ? Effect.succeed(result.data as HttpResponse)
-          : Effect.fail(
-              new NotReached({
-                message: result.status === "error" ? result.error : "GitHub did not answer.",
-              }),
-            );
-      }),
-    );
+  const askAs =
+    (account: string | undefined): AskGithub<NotReached> =>
+    (call) =>
+      connections.callTool({ service: SERVICE, account, tool: "call", args: { ...call } }).pipe(
+        Effect.mapError((error) => new NotReached({ message: wordsOf(error) })),
+        Effect.flatMap((answer) => {
+          const result = actionResultOf(answer);
+          return result.status === "ok"
+            ? Effect.succeed(result.data as HttpResponse)
+            : Effect.fail(
+                new NotReached({
+                  message: result.status === "error" ? result.error : "GitHub did not answer.",
+                }),
+              );
+        }),
+      );
 
-  const subscribeTo = (id: string, target: GithubTarget, event: string) =>
+  /** The account that is meant. Left out, it is the only one there is. */
+  const accountFor = (account: string | undefined) =>
+    connections.accountFor({ service: SERVICE, account, tool: "call" });
+
+  const subscribeTo = (id: string, account: string, target: GithubTarget, event: string) =>
     connections
-      .subscribe(id, { service: SERVICE, event, args: { ...target } })
+      .subscribe(id, { service: SERVICE, account, event, args: { ...target } })
       .pipe(Effect.mapError(wordsOf));
 
-  /** Whether someone subscribed to `event` of `target` for the account connected now. */
-  const isSubscribed = (target: GithubTarget, event: string) => {
-    const accounts = connections
-      .list()
-      .flatMap(({ service, account }) => (service === SERVICE ? account.toLowerCase() : []));
-    return subscriptions().some(
+  /** Whether someone subscribed to `event` of `target` for `account`. */
+  const isSubscribed = (account: string, target: GithubTarget, event: string) =>
+    subscriptions().some(
       (each) =>
-        accounts.includes(each.account.toLowerCase()) &&
+        sameAccount(each.account, account) &&
         keyOf(targetOf(each)) === keyOf(target) &&
         [event, EVERY_EVENT].includes(each.event),
     );
-  };
 
   /** What a wait would meet, without asking GitHub. */
-  const check = (target: GithubTarget, event: string): Effect.Effect<WaitAnswer> =>
-    connections.accountFor({ service: SERVICE, tool: "call" }).pipe(
-      Effect.map((): WaitAnswer => {
-        const { state } = connections.list().find(({ service }) => service === SERVICE) ?? {};
+  const check = (
+    named: string | undefined,
+    target: GithubTarget,
+    event: string,
+  ): Effect.Effect<WaitAnswer> =>
+    accountFor(named).pipe(
+      Effect.map((account): WaitAnswer => {
+        const { state } =
+          connections
+            .list()
+            .find((each) => each.service === SERVICE && sameAccount(each.account, account)) ?? {};
         return state === "needs_reconnect"
           ? {
               ok: false,
               error:
                 "github_connection_broken: GitHub needs reconnecting. Ask the guardian to reconnect it in Settings → Connections.",
             }
-          : { ok: true, subscription: isSubscribed(target, event) ? "active" : "inactive" };
+          : {
+              ok: true,
+              subscription: isSubscribed(account, target, event) ? "active" : "inactive",
+            };
       }),
       Effect.catch(({ message }) => Effect.succeed<WaitAnswer>({ ok: false, error: message })),
     );
 
-  const wait = (target: GithubTarget, event: string): Effect.Effect<WaitAnswer, string> =>
+  const wait = (
+    named: string | undefined,
+    target: GithubTarget,
+    event: string,
+  ): Effect.Effect<WaitAnswer, string> =>
     Effect.gen(function* () {
+      const account = yield* Effect.mapError(accountFor(named), wordsOf);
       const name = nameOf(target);
-      const canonical = yield* canonicalName(ask, target).pipe(
+      const canonical = yield* canonicalName(askAs(account), target).pipe(
         Effect.catch((error: NotReached | GithubRefused) => {
           if (error._tag === "NotReached") return Effect.fail(error.message);
           // It cannot be read, and the subscribe says why, such as Rome's GitHub App missing.
@@ -142,20 +161,29 @@ export function githubSubscriptions({
         return yield* Effect.fail(
           `GitHub spells ${name} as ${canonical}. Filter ${"repo" in target ? REPO_FIELD : ORG_FIELD} on "${canonical}"; events carry that exact value.`,
         );
-      const subscription = isSubscribed(target, event) ? "existing" : "created";
-      yield* subscribeTo(`wait:${keyOf(target)}:${event}`, target, event);
+      const subscription = isSubscribed(account, target, event) ? "existing" : "created";
+      yield* subscribeTo(`wait:${idIn(account, target, event)}`, account, target, event);
       return { ok: true, subscription };
     });
 
   return {
-    /** Has the target's `events` reach Rome's event bus. The first refused ends the call. What
-     *  was subscribed to until then stays: ending it could end a webhook with events that an
-     *  older Rome asked for. */
-    async subscribe(target: GithubTarget, events: readonly string[]): Promise<ActionResult> {
+    /** Has the target's `events` reach Rome's event bus through `named`, which may be left out
+     *  while GitHub has one account. The first refused ends the call. What was subscribed to
+     *  until then stays: ending it could end a webhook with events that an older Rome asked for. */
+    async subscribe(
+      target: GithubTarget,
+      events: readonly string[],
+      named?: string,
+    ): Promise<ActionResult> {
+      const meant = await Effect.runPromise(Effect.result(accountFor(named)));
+      if (Result.isFailure(meant)) return failure(meant.failure.message);
+      const account = meant.success;
       const names = [...new Set(events.map((event) => event.toLowerCase()))];
       for (const [index, event] of names.entries()) {
         const done = await Effect.runPromise(
-          Effect.result(subscribeTo(actionSubscriptionId(target, event), target, event)),
+          Effect.result(
+            subscribeTo(actionSubscriptionId(account, target, event), account, target, event),
+          ),
         );
         if (Result.isSuccess(done)) continue;
         const made = names.slice(0, index).join(", ");
@@ -180,16 +208,31 @@ export function githubSubscriptions({
     },
 
     /** Ends what `subscribe` made for the target, and deletes the webhooks an older Rome made
-     *  there, which are nobody's. Ending what is not subscribed is a success. */
-    async unsubscribe(target: GithubTarget): Promise<ActionResult> {
-      const mine = subscriptions().filter(({ id }) => id.startsWith(actionIds(target)));
+     *  there, which nobody recorded. Ending what is not subscribed is a success. `account` may be
+     *  left out while GitHub has at most one, and then what accounts that are gone left ends
+     *  too. */
+    async unsubscribe(target: GithubTarget, account?: string): Promise<ActionResult> {
+      if (account === undefined) {
+        const meant = await Effect.runPromise(Effect.result(accountFor(undefined)));
+        if (Result.isFailure(meant) && meant.failure.reason === "which_account")
+          return failure(meant.failure.message);
+      }
+      const mine = subscriptions().filter(
+        (each) =>
+          each.id.startsWith(ACTION_IDS) &&
+          keyOf(targetOf(each)) === keyOf(target) &&
+          (account === undefined || sameAccount(each.account, account)),
+      );
       for (const { id } of mine) await Effect.runPromise(connections.unsubscribe(id));
 
-      const mailbox = await mailboxUrl();
+      // What an older Rome made is the first account's.
+      const first = connections.list().find(({ service }) => service === SERVICE)?.account;
+      const others = account !== undefined && first !== undefined && !sameAccount(first, account);
+      const mailbox = others ? null : await mailboxUrl();
       const former = await Effect.runPromise(
         Effect.result(
           mailbox
-            ? removeHooks(ask, target, (url) => isFormerUrl(url, mailbox))
+            ? removeHooks(askAs(account), target, (url) => isFormerUrl(url, mailbox))
             : Effect.succeed(0),
         ),
       );
@@ -228,9 +271,12 @@ export function githubSubscriptions({
         ensure: async ({
           eventName,
           filter,
+          account,
           dryRun,
         }: {
           eventName: string;
+          /** Whose events. It may be left out while GitHub has one account. */
+          account?: string;
           filter: readonly EventFilterCondition[];
           dryRun: boolean;
         }): Promise<WaitAnswer> => {
@@ -241,8 +287,8 @@ export function githubSubscriptions({
               ok: false,
               error: `${eventName} needs a filter on ${REPO_FIELD} (owner/name) or ${ORG_FIELD}`,
             };
-          if (dryRun) return Effect.runPromise(check(target, event));
-          const done = await Effect.runPromise(Effect.result(wait(target, event)));
+          if (dryRun) return Effect.runPromise(check(account, target, event));
+          const done = await Effect.runPromise(Effect.result(wait(account, target, event)));
           if (Result.isSuccess(done)) return done.success;
           log.error("a wait on a GitHub event could not subscribe", {
             target: nameOf(target),

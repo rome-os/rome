@@ -1687,40 +1687,6 @@ it("names the occluding app in the device response and carries its metadata", as
   });
 });
 
-it("names the app whose window covers the screen instead of asking to unlock", async () => {
-  const helper = fakeHelper();
-  mock.launch.mockResolvedValue(helper);
-  const f = executor();
-  const code = "screen_covered";
-  const occluder = {
-    pid: 505,
-    bundleId: "com.example.cover",
-    app: "Cover",
-    layer: 2147483631,
-    window: 4754,
-    bounds: [0, 0, 1920, 1080],
-  } satisfies NonNullable<ComputerUseError["occluder"]>;
-  helper.windows.mockRejectedValueOnce(new ComputerUseError(code, { occluder }));
-  expect(await f.json("computer.getApps")).toEqual({
-    type: "response",
-    ok: false,
-    error: {
-      code,
-      kind: "blocked",
-      message: expect.stringMatching(/^A window from "Cover" covers .*The Mac is not locked\./),
-      details: { code, occluder },
-    },
-  });
-  helper.windows.mockRejectedValueOnce(new ComputerUseError(code));
-  expect(await f.json("computer.getApps")).toMatchObject({
-    error: {
-      code,
-      kind: "blocked",
-      message: expect.stringMatching(/^Another app's window covers/),
-    },
-  });
-});
-
 it("ends a session after 3 idle minutes and closes the helper with the last one", async () => {
   rs.useFakeTimers();
   try {

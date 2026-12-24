@@ -293,6 +293,72 @@ describe("importProviderBundle records the grant profile", () => {
   });
 });
 
+describe("which Notion account signed in", () => {
+  const PERSON = { email: "yu@acme.com", displayName: "Yu" };
+  /** What Rome Cloud hands over once `user` lets Rome into `workspace`, as the bot `bot`. */
+  const answer = (workspace: string, user: string, bot: string) => ({
+    accessToken: `token-${bot}`,
+    raw: { bot_id: bot, workspace_id: workspace, owner: { type: "user", user: { id: user } } },
+  });
+  const before = (bot: string, login: string) => ({
+    bundle: { accessToken: `token-${bot}` },
+    account: { subject: bot, login, ...PERSON },
+  });
+  const reach = async (registry: ConnectionRegistry) =>
+    Promise.all(
+      registry.find("notion").map(async ({ id }) => (await registry.grantOf(id))?.account),
+    );
+
+  it("is the same one when the workspace is connected again as another bot", async () => {
+    const registry = makeRegistry(freshDb(), ["notion"]);
+    for (const [bot, login] of [
+      ["bot-1", "Acme"],
+      ["bot-2", "Acme Inc"],
+    ])
+      await importProviderBundle(registry, "notion", answer("w-1", "u-1", bot), {
+        subject: bot,
+        login,
+        ...PERSON,
+      });
+    expect(await reach(registry)).toEqual([{ platform: "notion", accountId: "w-1:u-1" }]);
+  });
+
+  it.each([
+    ["the bot", "bot-1", "Acme Inc"],
+    ["the name", "bot-2", "Acme"],
+  ])("knows a connection from before the lasting id by %s, and gives it that id", async (_by, bot, login) => {
+    const registry = makeRegistry(freshDb(), ["notion"]);
+    const old = before("bot-1", "Acme");
+    await importProviderBundle(registry, "notion", old.bundle, old.account);
+    expect(await reach(registry)).toEqual([{ platform: "notion", accountId: "bot-1" }]);
+
+    await importProviderBundle(registry, "notion", answer("w-1", "u-1", bot), {
+      subject: bot,
+      login,
+      ...PERSON,
+    });
+    expect(await reach(registry)).toEqual([{ platform: "notion", accountId: "w-1:u-1" }]);
+  });
+
+  it("adds another workspace beside the first, also one of the same name", async () => {
+    const registry = makeRegistry(freshDb(), ["notion"]);
+    const signIn = (workspace: string, bot: string) =>
+      importProviderBundle(registry, "notion", answer(workspace, "u-1", bot), {
+        subject: bot,
+        login: "Acme",
+        ...PERSON,
+      });
+    await signIn("w-1", "bot-1");
+    await signIn("w-2", "bot-2");
+    // Each is known again as itself.
+    await signIn("w-1", "bot-3");
+    expect(await reach(registry)).toEqual([
+      { platform: "notion", accountId: "w-1:u-1" },
+      { platform: "notion", accountId: "w-2:u-1" },
+    ]);
+  });
+});
+
 const BUNDLES: Array<[OAuthProvider, string, OAuthTokenBundle]> = [
   ["github", "user", { accessToken: "gho_a" }],
   ["google", "user", { accessToken: "ya29.a", refreshToken: "1//r" }],
@@ -330,6 +396,45 @@ describe.each(BUNDLES)("importProviderBundle [%s]", (provider, grant, bundle) =>
     const registry = makeRegistry(freshDb(), []);
     const imported = await importProviderBundle(registry, provider, bundle);
     expect(imported).toBe(false);
+  });
+});
+
+describe("Shopify stores", () => {
+  const store = (name: string, accessToken: string) =>
+    [
+      { accessToken, refreshToken: `refresh-${accessToken}` },
+      { login: `${name}.myshopify.com`, displayName: name },
+    ] as const;
+
+  it("refuses a second store, and leaves the first as it was", async () => {
+    const registry = makeRegistry(freshDb(), ["shopify"]);
+    await importProviderBundle(registry, "shopify", ...store("acme", "a-1"));
+    const [acme] = registry.find("shopify");
+    if (!acme) throw new Error("expected a store");
+    const before = await registry.grantOf(acme.id);
+    await expect(
+      importProviderBundle(registry, "shopify", ...store("globex", "g-1")),
+    ).rejects.toThrow("connected to another account");
+    expect(await registry.grantOf(acme.id)).toEqual(before);
+  });
+
+  it("are told apart once a kind may hold several", async () => {
+    const registry = makeRegistry(freshDb(), []);
+    registry.register({ ...oauthDescriptor("shopify"), severalAccounts: true });
+    await importProviderBundle(registry, "shopify", ...store("acme", "a-1"));
+    await importProviderBundle(registry, "shopify", ...store("globex", "g-1"));
+    const [acme, globex] = registry.find("shopify");
+    if (!acme || !globex) throw new Error("expected two stores");
+    const before = await registry.grantOf(acme.id);
+
+    await importProviderBundle(registry, "shopify", ...store("globex", "g-2"));
+
+    expect(registry.find("shopify")).toHaveLength(2);
+    expect(await registry.grantOf(acme.id)).toEqual(before);
+    expect(await registry.grantOf(globex.id)).toMatchObject({
+      account: { accountId: "globex.myshopify.com" },
+      credential: { material: { record: { accessToken: "g-2" } } },
+    });
   });
 });
 

@@ -6,13 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { RomeConnections } from "../connections/connection-layer/connections.js";
 import { fakeGithub, GATEWAY, type Post } from "../connections/github/fake-github.js";
-import { githubFormerUrls } from "../connections/github/former-urls.js";
+import { githubFormerUrls, githubReceiver } from "../connections/github/former-urls.js";
 import { githubSubscriptions } from "../connections/github/subscriptions.js";
 import { heldConnections } from "../connections/held-connections.js";
 import { makeOAuthProviderDescriptor } from "../connections/oauth/descriptor.js";
 import { PostedEvents } from "../connections/posted-events.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
+import { cloudSecretOf } from "../db/repositories/cloud-secret.js";
 import { EventSubscriptionsRepository } from "../db/repositories/event-subscriptions.js";
 import { adoptGithubAppWatches } from "../db/repositories/github-app-watches.js";
 import { GithubWebhooks } from "../db/repositories/github-webhooks.js";
@@ -101,8 +102,9 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
     const posted = new PostedEvents({
       mailboxUrl: async () => mailbox.url,
       claimMailbox: () => () => {},
-      holds: (service, id) =>
-        held.all().some((each) => each.service === service && each.connectionId === id),
+      connectionsTo: (service) =>
+        held.all().flatMap((each) => (each.service === service ? each.connectionId : [])),
+      cloudSecret: () => cloudSecretOf(db),
     });
     const notHere = () => Promise.reject(new Error("this test connects by giving a grant"));
     for (const each of ["github", "github_app"] as const)
@@ -115,6 +117,7 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
         ),
         // It would write the token to gh's files.
         custody: undefined,
+        severalAccounts: true,
       });
     const connections = new RomeConnections({
       held,
@@ -134,13 +137,7 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
         return { status: answer === "taken" ? 200 : answer === "rejected" ? 400 : 503 };
       },
       kinds: new Map<string, Receiver>([
-        [
-          "github",
-          {
-            receive: (request) =>
-              (request.path.length > 0 ? posted.receiver("github") : former).receive(request),
-          },
-        ],
+        ["github", githubReceiver(former, posted.receiver("github"))],
         ["github_app", former],
       ]),
       app: () => former,
@@ -199,16 +196,24 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
     store,
     heard,
     url: `${MAILBOX}/github/${connection.id}`,
+    cloudUrl: `${MAILBOX}/github`,
     old: () => db.select().from(watchState).all(),
     deliver,
     happens: (repo: string, event: string, id: string) => deliver(github.happens(repo, event, id)),
     ids: () => heard.map(({ id }) => id),
+    state: () => now.connections.list()[0]?.state,
     subscribe: (target: { repo: string } | { org: string }, ...events: string[]) =>
       ask(now.github.subscribe(target, events)),
-    unsubscribe: (target: { repo: string } | { org: string }) =>
-      ask(now.github.unsubscribe(target)),
-    wait: ({ eventName = RUN, filter = onRepo("Acme/Web"), dryRun = false } = {}) =>
-      ask(now.github.source().ensure({ eventName, filter, dryRun })),
+    subscribeAs: (account: string, ...events: string[]) =>
+      ask(now.github.subscribe(WEB, events, account)),
+    unsubscribe: (target: { repo: string } | { org: string }, account?: string) =>
+      ask(now.github.unsubscribe(target, account)),
+    wait: ({
+      eventName = RUN,
+      filter = onRepo("Acme/Web"),
+      dryRun = false,
+      account = undefined as string | undefined,
+    } = {}) => ask(now.github.source().ensure({ eventName, filter, dryRun, account })),
     /** Someone else in Rome. */
     other: (id: string, event: string, repo: string) =>
       ask(
@@ -222,12 +227,14 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
       await Effect.runPromise(now.connections.unsubscribe(id));
       await settle();
     },
-    disconnect: async () => {
-      await ask(now.registry.disconnect(connection.id));
+    disconnect: async (id = connection.id) => {
+      await ask(now.registry.disconnect(id));
       await settle();
     },
-    reboot: async () => {
+    connections: () => now.connections,
+    reboot: async (meanwhile = () => {}) => {
       await now.stop();
+      meanwhile();
       now = await boot();
       now.start();
       await settle();
@@ -239,7 +246,7 @@ const TWO_WAYS: Kind[] = ["github", "github_app"];
 
 describe.each(TWO_WAYS)("a repository, connected as %s", (kind) => {
   it("tells of what was subscribed to, once, with GitHub's body and the account", async () => {
-    const { subscribe, github, happens, heard, url } = await rome({ kind });
+    const { subscribe, github, happens, heard, url, cloudUrl } = await rome({ kind });
     expect(await subscribe(WEB, "Push")).toEqual({
       status: "ok",
       data: {
@@ -250,7 +257,7 @@ describe.each(TWO_WAYS)("a repository, connected as %s", (kind) => {
       },
     });
     const posts = github.happens("Acme/Web", "push", "g1", { ref: "main" });
-    expect(posts.map((post) => post.url)).toEqual([url]);
+    expect(posts.map((post) => post.url)).toEqual([kind === "github_app" ? cloudUrl : url]);
     expect(await happens("Acme/Web", "push", "g1")).toEqual([200]);
     expect(await happens("Acme/Web", "push", "g1")).toEqual([200]);
     expect(heard).toEqual([
@@ -350,6 +357,25 @@ describe.each(TWO_WAYS)("a repository, connected as %s", (kind) => {
     expect(github.calls.length).toBeGreaterThan(asked);
   });
 
+  it("tells of what happens while the sign-in is broken, also over a restart", async () => {
+    const { subscribe, github, happens, reboot, state, ids } = await rome({ kind });
+    await subscribe(WEB, "push");
+    github.instead = () => Response.json({ message: "Bad credentials" }, { status: 401 });
+    if (kind === "github_app")
+      github.instead = (call) =>
+        call.endsWith("/v1/watch")
+          ? Response.json({ error: "bad_user_token" }, { status: 401 })
+          : Response.json({ message: "Bad credentials" }, { status: 401 });
+    await pass(6 * HOUR);
+    expect(state()).toBe("needs_reconnect");
+    const asked = github.calls.length;
+    expect(await happens("Acme/Web", "push", "g1")).toEqual([200]);
+    await reboot();
+    expect(await happens("Acme/Web", "push", "g2")).toEqual([200]);
+    expect(ids()).toEqual(["github:octocat:g1", "github:octocat:g2"]);
+    expect(github.calls).toHaveLength(asked);
+  });
+
   it("ends what GitHub may have taken although its answer was lost", async () => {
     const { subscribe, github, store } = await rome({ kind });
     let lost = true;
@@ -375,7 +401,7 @@ describe.each(TWO_WAYS)("a repository, connected as %s", (kind) => {
     const again = await connect();
     await settle();
     expect(github.happens("Acme/Web", "push", "g2").map(({ url }) => url)).toEqual([
-      `${MAILBOX}/github/${again.id}`,
+      kind === "github_app" ? `${MAILBOX}/github` : `${MAILBOX}/github/${again.id}`,
     ]);
   });
 
@@ -390,6 +416,15 @@ describe.each(TWO_WAYS)("a repository, connected as %s", (kind) => {
 });
 
 describe("webhooks", () => {
+  it("go with their subscription although Rome's mailbox changed since", async () => {
+    const { subscribe, unsubscribe, mailbox, github } = await rome();
+    await subscribe(WEB, "push");
+    mailbox.url = "https://relay.test/h/new.sig";
+    await unsubscribe(WEB);
+    await settle();
+    expect(github.hooksOf(HOOKS)).toEqual([]);
+  });
+
   it("are one for each repository and organization, and leave others' alone", async () => {
     const { subscribe, unsubscribe, github, happens, ids } = await rome();
     github.addHook(HOOKS, "https://ci.example/hook", ["push"]);
@@ -574,6 +609,18 @@ describe("an older Rome's webhook", () => {
     expect(github.hooksOf(HOOKS).map(({ events }) => events)).toEqual([["issues", "push"]]);
   });
 
+  it("stays the first account's when a second one subscribes and unsubscribes there", async () => {
+    const { github, connect, subscribeAs, unsubscribe, happens, ids } = await rome({ older: true });
+    await connect("mona");
+    github.addHook(HOOKS, MAILBOX, ["push"], OLD_SECRET);
+    await subscribeAs("mona", "issues");
+    await unsubscribe(WEB, "mona");
+    await settle();
+    expect(github.hooksOf(HOOKS)).toMatchObject([{ events: ["push"], config: { url: MAILBOX } }]);
+    await happens("Acme/Web", "push", "g1");
+    expect(ids()).toEqual(["github:octocat:g1"]);
+  });
+
   it("goes with github_unsubscribe although nobody recorded it", async () => {
     const { github, unsubscribe } = await rome({ older: true });
     github.addHook(HOOKS, MAILBOX, ["push"], OLD_SECRET);
@@ -605,23 +652,283 @@ describe("Rome's GitHub App", () => {
   });
 
   it("goes on with what an older Rome followed, every event of it", async () => {
-    const { heard, github, deliver, happens, old, reboot, unsubscribe, store, url } = await rome({
-      kind: "github_app",
-      watched: ["Acme/Web", "Acme/Api"],
-    });
+    const { heard, github, deliver, happens, old, reboot, unsubscribe, store, cloudUrl } =
+      await rome({
+        kind: "github_app",
+        watched: ["Acme/Web", "Acme/Api"],
+      });
     expect(github.app.follows).toEqual(new Set(["acme/web", "acme/api"]));
-    expect(github.app.deposit.url).toBe(url);
+    expect(github.app.deposit.url).toBe(cloudUrl);
     await happens("Acme/Web", "star", "g1");
     // On its way since before the upgrade.
     github.app.deposit = { url: `${MAILBOX}/github_app`, secret: OLD_SECRET };
     expect(await deliver(github.happens("Acme/Web", "star", "g1"))).toEqual([200]);
     expect(heard.map(({ id }) => id)).toEqual(["github:octocat:g1"]);
 
-    expect(old().map(({ kind }) => kind)).toEqual(["github"]);
+    expect(old().map(({ kind }) => kind)).toEqual(["github", "rome_cloud"]);
     await unsubscribe({ repo: "acme/web" });
     await reboot();
     expect(store.subscriptionsTo("github")).toMatchObject([{ args: { repo: "Acme/Api" } }]);
     expect(github.app.follows).toEqual(new Set(["acme/api"]));
+  });
+});
+
+describe("Rome's GitHub App, by its one URL", () => {
+  const APP = { kind: "github_app" as Kind };
+
+  it("tells each account of the repositories it subscribed to, one of them renamed", async () => {
+    const { github, connect, connections, happens, deliver, ids } = await rome(APP);
+    await connect("mona");
+    const subscribe = (account: string, repo: string) =>
+      Effect.runPromise(
+        connections().subscribe(repo, {
+          service: "github",
+          account,
+          event: "push",
+          args: { repo },
+        }),
+      );
+    await subscribe("octocat", "Acme/Web");
+    await subscribe("mona", "Acme/Api");
+    await happens("Acme/Web", "push", "g1");
+    await happens("Acme/Api", "push", "g2");
+    expect(ids()).toEqual(["github:octocat:g1", "github:mona:g2"]);
+    const renamed = { repository: { id: 2, full_name: "Acme/Service" } };
+    expect(await deliver(github.happens("Acme/Api", "push", "g3", renamed))).toEqual([200]);
+    const strange = { repository: { id: 9, full_name: "Acme/Other" } };
+    await pass(2 * 60_000);
+    expect(await deliver(github.happens("Acme/Api", "push", "g4", strange))).toEqual([400]);
+    expect(ids().slice(2)).toEqual(["github:mona:g3"]);
+  });
+
+  it("has an event sent again that comes before a new subscription is saved", async () => {
+    const { subscribe, github, deliver, ids } = await rome(APP);
+    await subscribe({ repo: "Acme/Api" }, "push");
+    await pass(2 * 60_000);
+    let early: Promise<number[]> | undefined;
+    github.after = () => {
+      early = deliver(github.happens("Acme/Web", "push", "g1"));
+      return undefined;
+    };
+    await subscribe(WEB, "push");
+    expect(await early).toEqual([503]);
+    expect(await deliver(github.happens("Acme/Web", "push", "g1"))).toEqual([200]);
+    expect(ids()).toEqual(["github:octocat:g1"]);
+  });
+
+  /** Rome as the version left it that gave the gateway a URL and a secret for each connection. */
+  const before = async () => {
+    const s = await rome(APP);
+    await s.subscribe(WEB, "push");
+    const old = { url: s.url, secret: OLD_SECRET };
+    const keptNow = () => {
+      const state = s.store.syncStateOf(s.connection.id) as {
+        data: { targets: Record<string, object> };
+        [field: string]: unknown;
+      };
+      const targets = Object.fromEntries(
+        Object.entries(state.data.targets).map(([key, each]) => [
+          key,
+          { ...each, repositoryId: undefined },
+        ]),
+      );
+      return { ...state, url: old.url, data: { ...old, targets } };
+    };
+    let kept = keptNow();
+    return {
+      ...s,
+      old,
+      keepMore: () => {
+        kept = keptNow();
+      },
+      /** The next start finds what that version kept. */
+      restart: (told = old) =>
+        s.reboot(() => {
+          s.store.putSyncState(s.connection.id, kept);
+          s.github.app.deposit = told;
+        }),
+    };
+  };
+
+  it("tells the gateway at the first start, and still takes what is on its way", async () => {
+    const { github, old, cloudUrl, restart, deliver, happens, ids } = await before();
+    await restart();
+    expect(github.app.deposit.url).toBe(cloudUrl);
+    expect(github.app.deposit.secret).not.toBe(OLD_SECRET);
+    const now = github.app.deposit;
+    github.app.deposit = old;
+    const late = github.happens("Acme/Web", "push", "g1");
+    const renamed = { repository: { id: 1, full_name: "Acme/Site" } };
+    const lateRenamed = github.happens("Acme/Web", "push", "g2", renamed);
+    github.app.deposit = now;
+    expect(await happens("Acme/Web", "push", "g3")).toEqual([200]);
+    expect(await deliver([...late, ...lateRenamed])).toEqual([200, 200]);
+    expect(ids()).toEqual(["github:octocat:g3", "github:octocat:g1", "github:octocat:g2"]);
+  });
+
+  it("takes what comes under a new name when it was renamed before the upgrade", async () => {
+    const { github, subscribe, restart, deliver, ids, ...s } = await before();
+    await subscribe({ repo: "Acme/Api" }, "push");
+    const renamed = { repository: { id: 1, full_name: "Acme/Site" } };
+    s.keepMore();
+    github.app.installed.shift();
+    await restart();
+    expect(github.app.deposit.url).toBe(s.cloudUrl);
+    expect(await deliver(github.happens("Acme/Web", "push", "g1", renamed))).toEqual([200]);
+    expect(ids()).toEqual(["github:octocat:g1"]);
+    await pass(24 * HOUR);
+    expect(await deliver(github.happens("Acme/Web", "push", "g2", renamed))).toEqual([400]);
+  });
+
+  it("takes both while the gateway cannot be told, and after a stop in between", async () => {
+    const { cloudUrl, restart, deliver, ids, ...s } = await before();
+    const told = { ...s.github.app.deposit };
+    expect(told.url).toBe(cloudUrl);
+    s.github.instead = () => Response.json({}, { status: 503 });
+    await restart(told);
+    const isNew = s.github.happens("Acme/Web", "push", "g1");
+    s.github.app.deposit = s.old;
+    const isOld = s.github.happens("Acme/Web", "push", "g2");
+    expect(await deliver([...isNew, ...isOld])).toEqual([200, 200]);
+    expect(ids()).toEqual(["github:octocat:g1", "github:octocat:g2"]);
+    s.github.instead = () => undefined;
+    await pass(60_000);
+    expect(s.github.app.deposit.url).toBe(cloudUrl);
+  });
+
+  it("asks GitHub nothing for a connection that keeps webhooks", async () => {
+    const { subscribe, store, connection, url, reboot, happens, github, ids } = await rome();
+    await subscribe(WEB, "push");
+    const asked = github.calls.length;
+    await reboot(() => {
+      const state = store.syncStateOf(connection.id) as object;
+      store.putSyncState(connection.id, { ...state, url });
+    });
+    expect(github.calls).toHaveLength(asked);
+    expect(await happens("Acme/Web", "push", "g1")).toEqual([200]);
+    expect(ids()).toEqual(["github:octocat:g1"]);
+  });
+});
+
+describe("two accounts on one repository", () => {
+  it("each get its events, and go on when the other ends", async () => {
+    const { github, connection, connect, subscribeAs, unsubscribe, disconnect, ...to } =
+      await rome();
+    const mona = await connect("mona");
+    await subscribeAs("octocat", "push");
+    await subscribeAs("Mona", "push");
+    const urls = () => github.happens("Acme/Web", "push", "g0").map(({ url }) => url);
+    expect(urls()).toEqual([to.url, `${MAILBOX}/github/${mona.id}`]);
+    expect(await to.happens("Acme/Web", "push", "g1")).toEqual([200, 200]);
+    expect(to.ids()).toEqual(["github:octocat:g1", "github:mona:g1"]);
+
+    await pass(6 * HOUR);
+    expect(urls()).toHaveLength(2);
+    expect(await unsubscribe(WEB, "mona")).toMatchObject({ data: { deleted: 1 } });
+    await settle();
+    expect(urls()).toEqual([to.url]);
+
+    await subscribeAs("mona", "push");
+    await disconnect(connection.id);
+    expect(urls()).toEqual([`${MAILBOX}/github/${mona.id}`]);
+    await to.happens("Acme/Web", "push", "g2");
+    expect(to.ids().at(-1)).toBe("github:mona:g2");
+  });
+
+  it("have an event sent again that one of them could not take", async () => {
+    const { github, connect, subscribeAs, unsubscribe, deliver, ids, connections, endOther } =
+      await rome({ kind: "github_app" });
+    await connect("mona");
+    await subscribeAs("octocat", "push");
+    await subscribeAs("mona", "push");
+    await Effect.runPromise(
+      connections().subscribe("more", {
+        service: "github",
+        account: "mona",
+        event: "push",
+        args: { repo: "Acme/Api" },
+      }),
+    );
+    // Mona's connection compares with GitHub when the event comes, and starts over after it.
+    const real = github.fetch;
+    let goOn = () => {};
+    const gate = new Promise<void>((resolve) => {
+      goOn = resolve;
+    });
+    await unsubscribe(WEB, "octocat");
+    await pass(HOUR);
+    await subscribeAs("octocat", "push");
+    rs.stubGlobal("fetch", async (input: URL | string, init: RequestInit = {}) => {
+      await gate;
+      return real(input, init);
+    });
+    await pass(5 * HOUR);
+    const event = github.happens("Acme/Web", "push", "g1");
+    const first = deliver(event);
+    await settle();
+    void endOther("more");
+    await settle();
+    goOn();
+    expect(await first).toEqual([503]);
+    expect(await deliver(event)).toEqual([200]);
+    expect([...ids()].sort()).toEqual(["github:mona:g1", "github:octocat:g1"]);
+  });
+
+  it("lose nothing when one subscribes while the other is being disconnected", async () => {
+    const { github, connection, connect, subscribeAs, disconnect } = await rome();
+    const mona = await connect("mona");
+    await subscribeAs("octocat", "push");
+    let subscribed: Promise<unknown> | undefined;
+    const real = github.fetch;
+    rs.stubGlobal("fetch", async (input: URL | string, init: RequestInit = {}) => {
+      if (!subscribed && init.method === "DELETE") {
+        subscribed = subscribeAs("mona", "issues");
+        await subscribed;
+      }
+      return real(input, init);
+    });
+    await disconnect(connection.id);
+    expect(await subscribed).toMatchObject({ status: "ok" });
+    expect(github.hooksOf(HOOKS)).toMatchObject([
+      // None of the events the other had.
+      { events: ["issues"], config: { url: `${MAILBOX}/github/${mona.id}` } },
+    ]);
+  });
+
+  it("keep what was subscribed to before the ids named an account", async () => {
+    const { store, reboot, unsubscribe, github, happens, ids } = await rome();
+    const id = "github_subscribe:repo:acme/web:push";
+    store.putSubscription({ id, service: "github", account: "octocat", event: "push", args: WEB });
+    await reboot();
+    await happens("Acme/Web", "push", "g1");
+    expect(ids()).toEqual(["github:octocat:g1"]);
+    expect(await unsubscribe(WEB)).toMatchObject({ status: "ok", data: { deleted: 1 } });
+    await settle();
+    expect(github.hooksOf(HOOKS)).toEqual([]);
+  });
+
+  it("are asked which one is meant when none is named", async () => {
+    const { connect, subscribe, subscribeAs, unsubscribe, wait, store } = await rome();
+    await connect("mona");
+    await subscribeAs("mona", "push");
+    const which = expect.stringContaining("octocat, mona");
+    expect(await subscribe(WEB, "push")).toEqual({ status: "error", error: which });
+    expect(await unsubscribe(WEB)).toEqual({ status: "error", error: which });
+    expect(await wait()).toEqual({ ok: false, error: which });
+    expect(await wait({ dryRun: true })).toEqual({ ok: false, error: which });
+    expect(store.subscriptionsTo("github")).toHaveLength(1);
+  });
+
+  it("wait apart from each other", async () => {
+    const { connect, wait } = await rome();
+    await connect("mona");
+    expect(await wait({ account: "octocat" })).toEqual({ ok: true, subscription: "created" });
+    expect(await wait({ account: "mona", dryRun: true })).toEqual({
+      ok: true,
+      subscription: "inactive",
+    });
+    expect(await wait({ account: "mona" })).toEqual({ ok: true, subscription: "created" });
+    expect(await wait({ account: "octocat" })).toEqual({ ok: true, subscription: "existing" });
   });
 });
 

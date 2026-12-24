@@ -78,8 +78,7 @@ final class Admission: @unchecked Sendable {
     /** Why admission ended, or nil while it runs. */
     var stopReason: String? { lock.withLock { reason } }
     var locallyStopped: Bool {
-        // A covered screen stops the helper as a locked one does.
-        lock.withLock { reason == "local_stop" || reason == "console_unavailable" || reason == "screen_covered" }
+        lock.withLock { reason == "local_stop" || reason == "console_unavailable" }
     }
 
     func status() -> [String: Any] {

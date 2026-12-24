@@ -53,6 +53,7 @@ export function heldConnections(
             tools: descriptor.adapter.tools(connection.id),
             callTool: connection.act?.callTool,
             followEvents: connection.act?.followEvents,
+            followWhileBroken: descriptor.adapter.followWhileBroken?.(connection.id),
           },
         ];
       }),

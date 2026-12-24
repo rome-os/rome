@@ -108,6 +108,42 @@ describe("the connections header", () => {
     ]);
   });
 
+  it("names the channel of each account that shares its platform with another", async () => {
+    const channels: Record<string, { id: string; platform: string }> = {
+      work: { id: "whatsapp", platform: "whatsapp" },
+      home: { id: "ch-2", platform: "whatsapp" },
+      bot: { id: "ch-3", platform: "telegram" },
+    };
+    const listed = (ids: string[]) =>
+      registryServices(
+        {
+          all: () =>
+            ids.map((id) => ({
+              id,
+              connectionKind: channels[id].platform,
+              state: () => "working" as const,
+            })),
+          getDescriptor: () => ({
+            reviveProfile: ({ name }: { name: string }) => ({ handle: name }),
+          }),
+          grantOf: async (id) => ({ profile: { name: id } }),
+        },
+        undefined,
+        (id) => channels[id],
+      );
+
+    expect(
+      connectionsBlock(await listed(["bot", "work", "home"]))
+        .split("\n")
+        .slice(1, -1),
+    ).toEqual([
+      "- telegram · telegram · working · bot",
+      "- whatsapp · whatsapp · working · work · channel whatsapp",
+      "- whatsapp · whatsapp · working · home · channel ch-2",
+    ]);
+    expect(connectionsBlock(await listed(["bot", "work"]))).not.toContain("channel");
+  });
+
   it("keeps a connection whose stored profile its kind no longer reads, with no account", async () => {
     const registry = {
       all: () => [

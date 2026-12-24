@@ -198,6 +198,7 @@ export function createAction(
       properties: {
         channel: {
           type: "string",
+          "x-channel-of": "platform",
           description:
             'The account to read, by the channel a message arrived on, such as "whatsapp", "linkedin" or "webchat". Give this or `platform`.',
         },

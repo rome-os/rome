@@ -293,7 +293,7 @@ export class TelegramUserAdapter {
       });
     }
 
-    return saveIncomingAttachmentPayloads({ ...message, channel: "telegram_user" }, [
+    return saveIncomingAttachmentPayloads(message, [
       {
         attachment,
         data,

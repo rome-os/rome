@@ -257,7 +257,8 @@ export class SetupManager {
     const session = new SetupSession({
       fn,
       commit: (given, signal) => this.#commit(managed, given, signal),
-      ...(target.connectionId ? { renewing: target.connectionId } : {}),
+      renewing: target.connectionId !== undefined,
+      ...(target.connectionId ? { connectionId: target.connectionId } : {}),
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
       ...(opts.address ? { address: opts.address } : {}),
     });

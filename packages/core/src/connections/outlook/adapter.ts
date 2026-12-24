@@ -3,7 +3,7 @@ import { NEW_MESSAGE, newMail } from "../mail-events.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import { hasScope, Mailbox } from "./api.js";
-import { outlookMail } from "./events.js";
+import { outlookMail, readOutlookRequest } from "./events.js";
 import { outlookPull } from "./pull.js";
 import { outlookTools } from "./tools.js";
 
@@ -17,6 +17,7 @@ export const outlook = (
   tools: () => outlookTools,
   events: () => [NEW_MESSAGE],
   pulls: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
+  followWhileBroken: (connectionId) => posted.followWhileBroken(connectionId, readOutlookRequest),
   createClient(address, credential, connectionId) {
     const mailbox = new Mailbox(address, credential.material.accessToken?.trim() ?? "");
     return {

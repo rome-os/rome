@@ -499,7 +499,7 @@ export class RomeAddedServices implements AddedServices {
     const connect = Effect.fnUntraced(
       { self: this },
       function* (interact: SetupInteraction, ctx: SetupContext) {
-        const renewed = registry.find(id).find((each) => each.id === ctx.renewing);
+        const renewed = registry.find(id).find((each) => each.id === ctx.connectionId);
         const kept = renewed ? addressOf(renewed.profile) : firstAddress();
         const address = ctx.address ?? kept;
         yield* Effect.acquireRelease(

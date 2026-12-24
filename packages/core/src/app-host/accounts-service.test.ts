@@ -94,6 +94,21 @@ describe("createChannelsService", () => {
     ]);
   });
 
+  it("says what a person calls the service and account a Connection backs", async () => {
+    const shownAs = { service: "Telegram bot", account: "Rome (@rome_bot)" };
+    const channelsService = createChannelsService({
+      channels: () => [{ name: "whatsapp", messages: null }] as unknown as Channels,
+      ...registryOf([{ connectionId: "tg-b", service: "telegram" }], async () => RECEIPT),
+      channelOf: kindChannelOf,
+      shownAs: async (id) => (id === "tg-b" ? shownAs : undefined),
+    });
+
+    expect((await channelsService.list()).map((summary) => summary.shownAs)).toEqual([
+      shownAs,
+      undefined,
+    ]);
+  });
+
   // Feishu and Lark are one kind of connection but two platforms, told apart
   // by the app's domain, which the channel's record carries.
   it("reads a recorded channel's platform from its record", async () => {

@@ -23,6 +23,9 @@ export interface ListedService {
   /** Leads the name of each of its tools, as `gmail` in `gmail:send`. The account
    *  goes beside a call's arguments. */
   service?: string;
+  /** The channel the account is. Named only beside another account on its platform,
+   *  where the platform alone does not say which one a message goes out from. */
+  channel?: string;
 }
 
 /** What the header reads its services from. */
@@ -59,7 +62,7 @@ export function connectionsBlock(
   for (const service of ordered) {
     const account = service.account ? clean(service.account) : "";
     // Rome's own connection and a connector toolkit may share a kind (LinkedIn).
-    const key = `${service.kind}\u0000${service.state}\u0000${account}\u0000${service.connector === true}`;
+    const key = `${service.kind}\u0000${service.state}\u0000${account}\u0000${service.connector === true}\u0000${service.channel ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);
     lines.push(
@@ -69,6 +72,7 @@ export function connectionsBlock(
         service.state,
         ...(account ? [account] : []),
         ...(service.connector ? ["via connector"] : []),
+        ...(service.channel ? [`channel ${clean(service.channel)}`] : []),
         ...(service.service ? [`actions ${service.service}:*`] : []),
       ].join(" · "),
     );
@@ -114,16 +118,26 @@ export interface HeaderRegistry {
 
 /**
  * Rome's connections that give access, each with the account it reaches as
- * Settings names it. A connection a disconnect kept with no access, and a kind
- * Settings does not list, are left out.
+ * Settings names it, and its channel where several share a platform. A
+ * connection a disconnect kept with no access, and a kind Settings does not
+ * list, are left out.
  */
 export async function registryServices(
   registry: HeaderRegistry,
   heldAs: (connectionId: string) => { service: string; account: string } | undefined = () =>
     undefined,
+  channelOf: (connectionId: string) => { id: string; platform: string } | null = () => null,
 ): Promise<ListedService[]> {
+  const connections = registry.all().filter((connection) => connection.state() !== null);
+  const channels = new Map(connections.map(({ id }) => [id, channelOf(id)]));
+  /** The channel of a connection that shares its platform with another. */
+  const sharedChannel = (id: string) => {
+    const own = channels.get(id);
+    const onPlatform = [...channels.values()].filter((each) => each?.platform === own?.platform);
+    return own && onPlatform.length > 1 ? own.id : undefined;
+  };
   const listed = await Promise.all(
-    registry.all().map(async (connection): Promise<ListedService | null> => {
+    connections.map(async (connection): Promise<ListedService | null> => {
       const state = connection.state();
       if (state === null) return null;
       const descriptor = registry.getDescriptor(connection.connectionKind);
@@ -142,11 +156,13 @@ export async function registryServices(
         display = undefined;
       }
       const held = heldAs(connection.id);
+      const channel = sharedChannel(connection.id);
       return {
         kind: connection.connectionKind,
         label: descriptor?.label ?? connection.connectionKind,
         state,
         account: held?.account ?? display?.email ?? display?.handle ?? display?.displayName ?? null,
+        ...(channel ? { channel } : {}),
         ...(held ? { service: held.service } : {}),
       };
     }),

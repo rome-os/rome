@@ -2,12 +2,14 @@
 // registry, the routines, the engine and Events run for real; the service is made up.
 
 import { afterEach, beforeEach, expect, it } from "@rstest/core";
+import { defineAction, z } from "@rome-os/app-runtime";
 import { Effect } from "effect";
 import type { ActionEngine } from "../apps/actions/engine.js";
 import { heldConnections } from "../connections/held-connections.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import type { ConnectionDescriptor } from "../connections/types.js";
+import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
 import { Events } from "../events/events.js";
@@ -45,12 +47,42 @@ const forge: ConnectionDescriptor = {
   },
 };
 
+/** Calls whichever service its arguments name, and takes the account there too. */
+const request = defineAction({
+  config: {
+    name: "relay:request",
+    type: "custom",
+    description: "Calls a service.",
+    complexity: "simple",
+    speed: "fast",
+    reliability: "high",
+    sideEffects: "write",
+  },
+  schema: z.object({
+    toolkit: z.string(),
+    account: z.string().optional().meta({ "x-account-of": "toolkit" }),
+  }),
+  execute: async () => ({ status: "ok" }),
+});
+
+/** Sends on the channel its arguments name, or on the one its platform has. */
+const say = defineAction({
+  config: { ...request.config, name: "relay:say" },
+  schema: z.object({
+    channel: z.string().optional().meta({ "x-channel-of": "platform" }),
+    platform: z.string().optional(),
+  }),
+  execute: async () => ({ status: "ok" }),
+});
+const actions = new Map([request, say].map((action) => [action.config.name, action]));
+
 let testDb: TestDb;
 let routines: RoutinesRepository;
 let engine: RoutineEngine;
 let events: Events;
 let registry: ConnectionRegistry;
-/** Each call a routine made: the action, and the account beside it. */
+let channels: ChannelRecordsRepository;
+/** Each call a routine made: the action, the account beside it, and the one in its arguments. */
 let calls: string[];
 /** Runs after the routines are named, still in the connection's transaction. */
 let afterNaming: () => void;
@@ -58,6 +90,7 @@ let afterNaming: () => void;
 beforeEach(async () => {
   testDb = createTestDb();
   routines = new RoutinesRepository(testDb.db);
+  channels = new ChannelRecordsRepository(testDb.db, () => null);
   events = new Events(testDb.db);
   calls = [];
   afterNaming = () => {};
@@ -65,8 +98,8 @@ beforeEach(async () => {
     routines,
     new RoutineRunsRepository(testDb.db),
     {
-      run: async (action: string, _args: unknown, { account }: { account?: string }) => {
-        calls.push(`${action} ${account ?? "-"}`);
+      run: async (action: string, args: { account?: string }, on: { account?: string }) => {
+        calls.push(`${action} ${on.account ?? args.account ?? "-"}`);
         return { status: "ok" };
       },
     } as unknown as ActionEngine,
@@ -77,8 +110,20 @@ beforeEach(async () => {
   registry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(testDb.db),
     onEvent: (tx, event) => {
+      if (event.kind === "disconnected") channels.vacate(tx, event.connection.id);
       if (event.kind !== "connected") return;
-      nameOnlyAccount({ held: heldConnections(registry), routines, engine }, tx, event.connection);
+      nameOnlyAccount(
+        {
+          held: heldConnections(registry),
+          routines,
+          engine,
+          channels,
+          actions: { get: (name) => actions.get(name) },
+        },
+        tx,
+        { ...event.connection, platform: event.account?.platform },
+      );
+      channels.claim(tx, { ...event.connection, account: event.account }, new Date());
       afterNaming();
     },
   });
@@ -183,4 +228,81 @@ it("adds no second account when they cannot be saved", async () => {
   await expect(connect("li")).rejects.toThrow("the disk is full");
   expect(registry.all().map(({ profile }) => profile.login)).toEqual(["yu"]);
   expect((await saved()).tool).toEqual([undefined, undefined]);
+});
+
+it("keeps a call that names the service in its arguments on the only account", async () => {
+  await connect("yu");
+  const relay = { actionName: "relay:request" };
+  await save("call", { ...relay, args: { toolkit: "Forge", path: "/x" }, enabled: false });
+  await save("named", { ...relay, args: { toolkit: "forge", account: "mo" } });
+  await save("another service", { ...relay, args: { toolkit: "mill" } });
+  await save("another action", { actionName: "relay:other", args: { toolkit: "forge" } });
+  await save("live", {
+    ...relay,
+    args: { toolkit: "forge" },
+    trigger: { type: "event-bus", eventName: "clock.tick" },
+  });
+  await engine.start();
+
+  await connect("li");
+
+  const args = Object.fromEntries((await routines.listRoutines()).map((r) => [r.name, r.args]));
+  expect(args).toEqual({
+    call: { toolkit: "Forge", path: "/x", account: "yu" },
+    named: { toolkit: "forge", account: "mo" },
+    "another service": { toolkit: "mill" },
+    "another action": { toolkit: "forge" },
+    live: { toolkit: "forge", account: "yu" },
+  });
+  events.publish("clock.tick", { id: crypto.randomUUID(), publisher: "clock", data: {} });
+  for (let i = 0; i < 40; i++) await new Promise((resolve) => setImmediate(resolve));
+  expect(calls).toEqual(["relay:request yu"]);
+});
+
+it("keeps a call that names a platform on the channel of the only account there", async () => {
+  await connect("yu");
+  const [yu] = registry.all();
+  const channel = channels.idOf(yu.id);
+  const ways = { actionName: "relay:say" };
+  await save("platform", { ...ways, args: { platform: "forge", text: "hi" }, enabled: false });
+  await save("channel", { ...ways, args: { channel: "ops" } });
+  await save("another platform", { ...ways, args: { platform: "mill" } });
+
+  await connect("li");
+  const kept = {
+    platform: { channel, text: "hi" },
+    channel: { channel: "ops" },
+    "another platform": { platform: "mill" },
+  };
+  const args = async () =>
+    Object.fromEntries((await routines.listRoutines()).map((r) => [r.name, r.args]));
+  expect(channel).toEqual(expect.any(String));
+  expect(await args()).toEqual(kept);
+
+  // With two there is no only one, so a third names nothing.
+  await save("later", { ...ways, args: { platform: "forge" } });
+  await connect("mo");
+  expect(await args()).toEqual({ ...kept, later: { platform: "forge" } });
+});
+
+it("counts an account that comes back as the one being added", async () => {
+  const saved = { actionName: "relay:say", args: { platform: "forge" } };
+  const args = async () => (await routines.listRoutines()).map((r) => r.args);
+  await connect("yu");
+  await registry.remove(registry.all()[0].id);
+  await save("alone", saved);
+  await connect("yu");
+  expect(await args()).toEqual([saved.args]);
+
+  await connect("li");
+  const li = registry.all().find(({ profile }) => profile.login === "li");
+  const yu = registry.all().find(({ profile }) => profile.login === "yu");
+  if (!li || !yu) throw new Error("expected both accounts");
+  await registry.remove(yu.id);
+  await save("without yu", saved);
+  await connect("yu");
+  expect(await args()).toEqual([
+    { channel: expect.any(String) },
+    { channel: channels.idOf(li.id) },
+  ]);
 });

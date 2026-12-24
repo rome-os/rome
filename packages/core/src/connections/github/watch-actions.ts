@@ -16,6 +16,12 @@ const target = {
     .regex(/^[^/\s]+\/[^/\s]+$/, "repo must be 'owner/name'")
     .optional(),
   org: z.string().trim().min(1).optional(),
+  account: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe("The GitHub account, by its login. Needed once several are connected."),
 };
 const oneTarget = [
   (value: { repo?: string; org?: string }) => Boolean(value.repo) !== Boolean(value.org),
@@ -71,12 +77,12 @@ export function registerGithubWatchActions(
     GITHUB_SUBSCRIBE_ACTION,
     "Have a GitHub repository's or organization's events reach Rome's event bus.",
     subscribeSchema,
-    (github, input) => github.subscribe(targetOf(input), input.events),
+    (github, input) => github.subscribe(targetOf(input), input.events, input.account),
   );
   register(
     GITHUB_UNSUBSCRIBE_ACTION,
     "End what core:github_subscribe subscribed to of a GitHub repository or organization. What others in Rome subscribed to goes on.",
     unsubscribeSchema,
-    (github, input) => github.unsubscribe(targetOf(input)),
+    (github, input) => github.unsubscribe(targetOf(input), input.account),
   );
 }

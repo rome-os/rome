@@ -23,6 +23,12 @@ const inputSchema = z
       .min(1)
       .optional()
       .describe("Organization to subscribe to (org-wide hook). Pass either repo OR org."),
+    account: z
+      .string()
+      .trim()
+      .min(1)
+      .optional()
+      .describe("The GitHub account, by its login. Needed once several are connected."),
     events: z
       .array(z.string().trim().min(1))
       .min(1)

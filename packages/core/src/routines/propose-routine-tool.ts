@@ -25,8 +25,9 @@ export interface RoutineActivationGate {
    * call reaches an account when it needs one. Null when the args fit. */
   validateArgs(actionName: string, args: Record<string, unknown>, account?: string): string | null;
   /** Why a routine on the action must name an account, or a device, and which it
-   * can name. Null when it may leave the account out. */
-  accountToName(actionName: string): string | null;
+   * can name, or why the place it names one in is wrong. Null when the draft may
+   * stay as it is. */
+  accountToName(actionName: string, args: Record<string, unknown>, account?: string): string | null;
   /** Why an event routine cannot be about `account`, or must name one. Null when it can
    * fire as drafted. */
   eventAccountError(eventName: string, account?: string): string | null;
@@ -454,13 +455,14 @@ export function proposeRoutineTools(input: {
           };
         }
         // Turning such a card on is always refused, and it has no field for the account.
-        const unnamed = result.draft.account ? null : gate.accountToName(result.draft.actionName);
+        const { account, actionName, args } = result.draft;
+        const unnamed = gate.accountToName(actionName, args, account);
         if (unnamed) {
           return {
             content: [
               {
                 type: "text",
-                text: `No card was shown and no routine was created: ${unnamed} Call propose_routine again with account set.`,
+                text: `No card was shown and no routine was created: ${unnamed} Call propose_routine again with the account there.`,
               },
             ],
             isError: true,

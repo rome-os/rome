@@ -154,6 +154,7 @@ function connectionKinds(deps: TestDeps): KindMount[] {
     }),
     line({ webhookUrl: async () => null }),
     linkedin({
+      grants: async () => [],
       syncSinkOf: (accountId) => deps.linkedInStoreRepo.mirrorOf(accountId),
       minIntervalMs: 60_000,
       maxIntervalMs: 120_000,

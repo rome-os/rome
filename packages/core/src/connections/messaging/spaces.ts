@@ -9,6 +9,11 @@ import type { UnheardSpaces } from "./unheard-spaces.js";
 
 const log = createLogger("messaging");
 
+/** How long `spaces()` waits for one app, since every other app's spaces wait
+ *  with it. An app that can answer without part of what it looks up gives that
+ *  part up sooner. */
+export const SPACES_WAIT_MS = 6_000;
+
 /** One space of one of Rome's own accounts. An account whose app does not divide
  *  it is one space, whose id is the account's. */
 export interface AccountSpace {
@@ -25,8 +30,8 @@ export interface ListedSpace extends AccountSpace {
 
 export interface AccountSpaces {
   /** Every space of Rome's own accounts. Not `complete` when an app could not
-   *  say which spaces its account has; those where Rome does not listen are
-   *  listed all the same. */
+   *  say in time which spaces its account has; those where Rome does not listen
+   *  are listed all the same. */
   spaces(): Effect.Effect<{ spaces: ListedSpace[]; complete: boolean }>;
   /** Counts from the next message, and never asks the app. So an id that the app
    *  does not have is taken, for an app that divides an account. Fails when no own
@@ -47,6 +52,7 @@ export function accountSpaces(held: HeldAccounts, unheard: UnheardSpaces): Accou
       ? own
           .use((client) => client.spaces!.list())
           .pipe(
+            Effect.timeout(SPACES_WAIT_MS),
             Effect.tap((spaces) =>
               Effect.sync(() => spaces.forEach((space) => unheard.name(own.account, space))),
             ),

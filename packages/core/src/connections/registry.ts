@@ -65,6 +65,7 @@ import type {
   MailboxDelivery,
   ProfileRecord,
   RuntimeKit,
+  SecretRecord,
 } from "./types.js";
 import type { AccountStatus, AnyMessagingClient, ReceiveFault } from "./messaging/adapter.js";
 
@@ -80,6 +81,13 @@ const KIND_OF: Record<Capability, CapabilityKind> = {
 export type SetupAdmission =
   | { admitted: true }
   | { admitted: false; why: "gone" | "disconnecting" | "stuck" | "held" };
+
+/** What a connection holds of its account. */
+export interface HeldGrant {
+  readonly connectionId: ConnectionId;
+  readonly material: SecretRecord;
+  readonly profile: ProfileRecord;
+}
 
 /** How {@link ConnectionRegistry.giveGrant} writes. */
 export interface GiveGrantOptions {
@@ -417,6 +425,20 @@ export class ConnectionRegistry {
     return this.all().filter((c) => c.connectionKind === connectionKind);
   }
 
+  /** What each connection of a kind holds, broken ones and ones being
+   *  disconnected included, for a kind that shares something between its
+   *  accounts. */
+  async grantsOf(connectionKind: string): Promise<HeldGrant[]> {
+    const held: HeldGrant[] = [];
+    for (const { id } of this.find(connectionKind)) {
+      const grant = await this.store.grantOf(id);
+      if (!grant?.credential) continue;
+      const { material } = fromPersisted(grant.credential);
+      held.push({ connectionId: id, material, profile: grant.profile ?? {} });
+    }
+    return held;
+  }
+
   /** Stop every live capability instance across every connection WITHOUT
    *  deleting connections or touching grant state — the graceful-shutdown
    *  counterpart to the adapter `stop()` loop. Commands are refused from the
@@ -684,9 +706,10 @@ export class ConnectionRegistry {
       const held =
         conn && reachedAccount(descriptor, (await this.store.grantOf(conn.id)) ?? NO_GRANT);
       if (!held || !sameAccount(held, account)) {
-        const known = descriptor.severalAccounts
-          ? await this.ofKindReaching(connectionKind, account)
-          : undefined;
+        const known =
+          (descriptor.severalAccounts
+            ? await this.ofKindReaching(connectionKind, account)
+            : undefined) ?? (await this.knownAgain(descriptor, conn, profile));
         if (known) conn = known;
         else if (conn && held) {
           if (opts.signIn) return conn;
@@ -780,6 +803,23 @@ export class ConnectionRegistry {
     const id = await this.reaching(account);
     const conn = id === null ? undefined : this.connections.get(id);
     return conn?.connectionKind === connectionKind ? conn : undefined;
+  }
+
+  /** The connection whose account the kind knows again as the one `profile` names
+   *  (`knowsAgain`), `first` before any other. */
+  private async knownAgain(
+    { connectionKind, knowsAgain }: ConnectionDescriptor,
+    first: ConnectionImpl | undefined,
+    profile: ProfileRecord = {},
+  ): Promise<ConnectionImpl | undefined> {
+    if (!knowsAgain) return undefined;
+    const others = (this.find(connectionKind) as ConnectionImpl[]).filter((conn) => conn !== first);
+    for (const conn of first ? [first, ...others] : others) {
+      const grant = await this.store.grantOf(conn.id);
+      if (!grant?.profile || grant.state === "unauthorized") continue;
+      if (knowsAgain(grant.profile, profile)) return conn;
+    }
+    return undefined;
   }
 
   /** The Connection, of any kind and other than `exceptId`, that reaches `account`. */

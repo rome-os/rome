@@ -200,10 +200,13 @@ export interface SetupContext {
    * view. `label` is the future journal key.
    */
   step<A, E, R>(label: string, wait: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>;
-  /** The connection the setup renews, which already names its account. A flow that
+  /** The setup renews a connection that already names its account. Another
+   *  account would be refused, so a flow that
    *  always creates a new account offers only the existing one's credentials
    *  here. */
-  readonly renewing?: string;
+  readonly renewing?: boolean;
+  /** The connection the setup fixes. Absent when it connects a new one. */
+  readonly connectionId?: string;
   /** The Rome Cloud account of the person who started the setup, when they
    *  signed in through Rome Cloud. Absent for a setup no such person started. */
   readonly startedBy?: string;

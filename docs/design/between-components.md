@@ -31,7 +31,7 @@ True only of the whole:
 
 - A message sent while Rome is stopped reaches its connection once Rome runs again.
 - A request posted to one owner's URL never reaches another owner. Case: a request to `…/h/abc/line/U1` that carries the header of Rome's Slack app reaches the LINE kind of connection, which rejects it on LINE's signature.
-- A LINE account on its own path that waits, as while its connection starts, delays no other LINE account. On `…/h/abc/line`, an account whose connection starts holds the others until it has started. This is a rule of routing, not of how many accounts a guardian connects: LINE offers one account per Rome today, and the rule holds once it offers several. Not yet true: every LINE account shares one path.
+- A LINE account on its own path that waits, as while its connection starts, delays no other LINE account. On `…/h/abc/line`, an account whose connection starts holds the others until it has started. Not yet true: every LINE account shares one path.
 - A Slack workspace that waits for the guardian's approval delays no other workspace. Not yet true: one hold covers every workspace.
 - Rome's own email reaches the email kind of connection whether or not the Connector app is installed. Not yet true.
 

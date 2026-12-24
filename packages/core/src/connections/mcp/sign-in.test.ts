@@ -59,7 +59,7 @@ function person({
           },
           {
             step: (_label, wait) => wait,
-            ...(renewing ? { renewing: "c1" } : {}),
+            renewing,
             refused,
             adding,
           },
