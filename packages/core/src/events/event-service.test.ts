@@ -78,6 +78,24 @@ describe("EventService.search", () => {
     });
   });
 
+  it("with match and an account, asks about that account's events", async () => {
+    const ensure = rs.fn(async () => ({ ok: true as const, subscription: "active" }));
+    const sources = new EventSources({
+      listSources: () => [{ appId: "rome", events: "mail", types: ["mail"], keys: [], ensure }],
+      isKnownEventType: () => true,
+      eventAccountFor: (_eventName, account) => (account ? { account } : {}),
+    });
+    const service = new EventService(testEvents().events, new EventCatalog(), {
+      sources,
+      run: rs.fn<RunEnsureAction>(),
+    });
+    await service.publish({ name: "mail", source: "rome", payload: { id: "1" } });
+    await service.search("mail", 10, { match: { id: "1" }, account: "yu@acme.com" });
+    expect(ensure).toHaveBeenCalledWith(
+      expect.objectContaining({ account: "yu@acme.com", dryRun: true }),
+    );
+  });
+
   it("stops probing after the first failure", async () => {
     const run = rs.fn<RunEnsureAction>(async () => ({
       status: "error",
