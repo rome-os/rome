@@ -7,25 +7,74 @@ import UIKit
 @Suite struct HoldToTalkTests {
     // MARK: Where the finger is
 
-    @Test func theFingerPicksATargetWellBeforeItsCircle() {
-        #expect(ReleaseTarget.reached(by: .zero, from: .send) == .send)
-        #expect(ReleaseTarget.reached(by: CGSize(width: 0, height: -45), from: .send) == .send)
-        #expect(ReleaseTarget.reached(by: CGSize(width: 0, height: -53), from: .send) == .edit)
-        #expect(ReleaseTarget.reached(by: CGSize(width: -60, height: -55), from: .send) == .cancel)
-        #expect(ReleaseTarget.reached(by: CGSize(width: -70, height: 0), from: .send) == .cancel)
-        // Down and to the right is no target.
-        #expect(ReleaseTarget.reached(by: CGSize(width: 90, height: 40), from: .send) == .send)
+    @Test func theFingerSendsUntilItLeavesTheHoldArea() {
+        for (start, arc) in Self.starts {
+            // A finger that trembles, any way it goes.
+            for step in 0..<24 {
+                let angle = Double(step) / 24 * 2 * .pi
+                let travel = CGSize(width: 20 * cos(angle), height: 20 * sin(angle))
+                #expect(arc.target(of: travel, from: .send) == .send, "from \(start)")
+            }
+            #expect(arc.left(at: .zero) == 0, "from \(start)")
+        }
+    }
+
+    /// A finger that ends on Cancel or Edit gets the one it is on, wherever it
+    /// went down.
+    @Test func theHalfUnderTheFingerWins() {
+        for (start, arc) in Self.starts {
+            for across in stride(from: CGFloat(25), through: 165, by: 20) {
+                for side in [CGFloat(-1), 1] {
+                    let end = CGPoint(x: 195 + side * across, y: 844 - 157 + HoldArc.sag * across * across / 195 / 195)
+                    let slide = CGSize(width: end.x - start.x, height: end.y - start.y)
+                    // Closer, the finger went down on it over an attachment, and means to talk.
+                    guard hypot(slide.width, slide.height) > 45 else { continue }
+                    var target = ReleaseTarget.send
+                    for step in 0...30 {
+                        let part = CGFloat(step) / 30
+                        target = arc.target(of: CGSize(width: slide.width * part, height: slide.height * part), from: target)
+                    }
+                    #expect(target == (side < 0 ? .cancel : .edit), "from \(start) to \(end)")
+                    #expect(arc.target(of: .zero, from: target) == .send)
+                }
+            }
+        }
     }
 
     @Test func aFingerRestingOnAnEdgeKeepsItsTarget() {
-        let edge = CGSize(width: 0, height: -44)
-        #expect(ReleaseTarget.reached(by: edge, from: .send) == .send)
-        #expect(ReleaseTarget.reached(by: edge, from: .edit) == .edit)
-        let between = CGSize(width: -46, height: -80)
-        #expect(ReleaseTarget.reached(by: between, from: .edit) == .edit)
-        #expect(ReleaseTarget.reached(by: between, from: .cancel) == .cancel)
-        // Back to the microphone sends again.
-        #expect(ReleaseTarget.reached(by: CGSize(width: -10, height: -10), from: .cancel) == .send)
+        let arc = HoldArc()
+        let edge = CGSize(width: -110, height: -61)
+        #expect(arc.target(of: edge, from: .send) == .send)
+        #expect(arc.target(of: edge, from: .cancel) == .cancel)
+        let between = CGSize(width: -110, height: -108)
+        #expect(arc.target(of: between, from: .edit) == .edit)
+        #expect(arc.target(of: between, from: .cancel) == .cancel)
+    }
+
+    /// Above the keyboard there is no room under the field to use.
+    @Test func theHoldAreaStandsOnTheScreensEdgeOrTheKeyboard() {
+        let field = Self.field(rows: 0)
+        #expect(HoldArc(field: field, window: Self.window, safeBottom: 34, finger: field.origin).rest == 42)
+        let open = field.offsetBy(dx: 0, dy: -300)
+        #expect(HoldArc(field: open, window: Self.window, safeBottom: 34, finger: open.origin).rest == 8)
+    }
+
+    private static let window = CGSize(width: 390, height: 844)
+    private static func field(rows: CGFloat, text: CGFloat = 50) -> CGRect {
+        CGRect(x: 16, y: 802 - text - rows, width: 358, height: text + rows)
+    }
+
+    /// The microphone, and points all over the message field, with an
+    /// attachment's row under its text and without, and with the largest text.
+    private static var starts: [(CGPoint, HoldArc)] {
+        [(CGFloat(0), CGFloat(50)), (44, 50), (44, 86)].flatMap { rows, text -> [(CGPoint, HoldArc)] in
+            let field = field(rows: rows, text: text)
+            var points = [CGPoint(x: field.maxX - 25, y: field.maxY - 25)]
+            for x in stride(from: field.minX + 10, through: field.maxX - 10, by: 26) {
+                for y in stride(from: field.minY + 4, through: field.maxY - rows - 4, by: 14) { points.append(CGPoint(x: x, y: y)) }
+            }
+            return points.map { ($0, HoldArc(field: field, window: window, safeBottom: 34, finger: $0)) }
+        }
     }
 
     // MARK: A tap or a hold
@@ -56,9 +105,9 @@ import UIKit
         press.begin { true }
         await waitUntil { press.target != nil }
         #expect(press.target == .send)
-        press.move(to: CGSize(width: -98, height: -78))
+        press.move(to: Self.onCancel)
         #expect(press.target == .cancel)
-        press.move(to: CGSize(width: 0, height: -94))
+        press.move(to: Self.onEdit)
         #expect(press.end(at: .now + 1) == .hold(.edit))
         #expect(press.target == nil)
     }
@@ -84,13 +133,45 @@ import UIKit
         #expect(stop.end(at: down.addingTimeInterval(5)) == .tap)
     }
 
+    /// On the field, the touch comes once it has stayed, so there is no tap left.
+    @Test func aTouchThatHasStayedIsAHoldAtOnce() {
+        let press = HoldPress(delay: .seconds(60))
+        press.begin(stayed: true) { true }
+        #expect(press.target == .send)
+        #expect(press.end() == .hold(.send))
+        press.begin(stayed: true) { false }
+        #expect(press.target == nil)
+        #expect(press.end() == nil)
+    }
+
+    // MARK: Holding the field
+
+    /// Otherwise touches fall through to the text view: its tap, its long press.
+    @Test func theFieldTakesTouchesOnlyWhileAHoldMayStart() {
+        let surface = HoldField.Surface(frame: CGRect(x: 0, y: 0, width: 200, height: 50))
+        #expect(surface.hitTest(CGPoint(x: 100, y: 25), with: nil) == nil)
+        surface.holds = true
+        #expect(surface.hitTest(CGPoint(x: 100, y: 25), with: nil) === surface)
+        #expect(surface.hitTest(CGPoint(x: 100, y: 60), with: nil) == nil)
+    }
+
+    /// It would be sent with the words.
+    @Test func aDraftThatComesBackUnderTheFingerStartsNoHold() {
+        let surface = HoldField.Surface(frame: CGRect(x: 0, y: 0, width: 200, height: 50))
+        surface.holds = true
+        let finger = surface.hitTest(CGPoint(x: 100, y: 25), with: nil)
+        #expect(finger?.gestureRecognizerShouldBegin(UILongPressGestureRecognizer()) == true)
+        surface.holds = false
+        #expect(finger?.gestureRecognizerShouldBegin(UILongPressGestureRecognizer()) == false)
+    }
+
     /// Listening that stops by itself under the finger leaves nothing to send.
     @Test func aDroppedHoldEndsInNothing() async {
         let press = HoldPress(delay: .milliseconds(1))
         press.begin { true }
         await waitUntil { press.target != nil }
         press.drop()
-        press.move(to: CGSize(width: 0, height: -94))
+        press.move(to: Self.onEdit)
         #expect(press.target == nil)
         #expect(!press.isUp)
         #expect(press.end() == nil)
@@ -163,6 +244,31 @@ import UIKit
         #expect(voice.notice == nil)
     }
 
+    /// On Cancel the new words fade back; the draft around them, which stays, does not.
+    @Test func cancelFadesOnlyTheNewWords() async {
+        let view = PastingTextView()
+        view.textColor = .black
+        let revealer = SpokenTextRevealer(view: view, before: "Draft ", after: "", onDraw: { _ in })
+        revealer.holding = true
+        revealer.show("words")
+        let color = { (at: Int) -> UIColor? in
+            guard let text = view.attributedText, text.length > at else { return nil }
+            return text.attribute(.foregroundColor, at: at, effectiveRange: nil) as? UIColor
+        }
+        let strength = { (at: Int) in color(at)?.cgColor.alpha ?? -1 }
+        // The last letter has faded in.
+        await waitUntil { strength(10) == 1 }
+        let draft = color(0)
+        revealer.cancelling = true
+        await waitUntil { abs(strength(6) - SpokenTextRevealer.cancelled) < 0.01 }
+        #expect(abs(strength(6) - SpokenTextRevealer.cancelled) < 0.01)
+        #expect(color(0) == draft)
+        revealer.cancelling = false
+        await waitUntil { strength(6) == 1 }
+        #expect(strength(6) == 1)
+        revealer.stop()
+    }
+
     // MARK: The hint
 
     @Test func theHintShowsThreeTimesAtMost() {
@@ -177,65 +283,128 @@ import UIKit
         #expect(!hint.take())
     }
 
-    // MARK: The drop
+    // MARK: The movement
 
-    @Test func theDropStretchesFromItsPlaceAndLetsGoOnATarget() {
+    /// Up, turned around halfway and turned around again: no step of it jumps,
+    /// and nothing goes past its end.
+    @Test func aHoldChangedHalfwayNeverJumps() {
         let motion = HoldMotion()
-        motion.travel = CGSize(width: 0, height: -40)
-        settle(motion, .send)
-        #expect(abs(motion.head.y + 40) < 0.5)
-        #expect(HoldDrop.distance(motion.tail, .zero) < 0.5)
-        settle(motion, .edit)
-        #expect(HoldDrop.distance(motion.head, ReleaseTarget.editSpot) < 0.5)
-        #expect(HoldDrop.distance(motion.tail, ReleaseTarget.editSpot) < 0.5)
+        let frames = Frames(motion)
+        motion.rise()
+        var area = CGFloat.zero, ring = CGFloat.zero
+        for frame in 0..<240 {
+            if frame == 10 || frame == 50 { motion.fall() }
+            if frame == 16 { motion.rise() }
+            frames.advance(1, frame < 50 ? .send : nil)
+            #expect(abs(motion.springs.area.value - area) < 0.12 && abs(motion.springs.ring.value - ring) < 0.12, "frame \(frame)")
+            (area, ring) = (motion.springs.area.value, motion.springs.ring.value)
+            #expect((0...1).contains(area) && (0...1).contains(ring), "frame \(frame)")
+        }
+        #expect(area < 0.002 && ring < 0.002)
+    }
+
+    /// The same way at 60 and 120 frames a second.
+    @Test func theFrameRateDoesNotChangeTheMovement() {
+        var slow = HoldSpring(response: 0.48), quick = HoldSpring(response: 0.48)
+        slow.target = 1
+        quick.target = 1
+        for _ in 0..<12 { slow.step(1 / 60) }
+        for _ in 0..<24 { quick.step(1 / 120) }
+        #expect(abs(slow.value - quick.value) < 0.0001)
+        #expect(slow.value > 0.5)
+    }
+
+    @Test func theHalfUnderTheFingerBrightensAndGoesQuietAgain() {
+        let motion = HoldMotion()
+        let frames = Frames(motion)
+        motion.rise()
+        frames.advance(60, .send)
+        #expect(motion.cancelGlow < 0.01 && motion.editGlow < 0.01)
+        motion.travel = Self.onCancel
+        frames.advance(60, .cancel)
+        #expect(motion.cancelGlow > 0.95 && motion.editGlow < 0.05)
+        motion.travel = Self.onEdit
+        frames.advance(60, .edit)
+        #expect(motion.cancelGlow < 0.05 && motion.editGlow > 0.95)
         motion.travel = .zero
-        settle(motion, .send)
-        #expect(HoldDrop.distance(motion.head, .zero) < 0.5)
+        frames.advance(60, .send)
+        #expect(motion.cancelGlow < 0.01 && motion.editGlow < 0.01)
     }
 
-    @Test func reduceMotionMovesAtOnceAndNeverStretches() {
+    @Test func theArcIsDrawnUntilItIsGone() async {
         let motion = HoldMotion()
-        motion.travel = CGSize(width: 0, height: -40)
+        let frames = Frames(motion)
+        motion.rise()
+        #expect(motion.shows)
+        frames.advance(60, .send)
+        motion.fall()
+        frames.advance(5, nil)
+        await nextTurn()
+        #expect(motion.shows && motion.aloft)
+        frames.advance(15, nil)
+        await nextTurn()
+        // The field folds while the arc is still on its way down.
+        #expect(motion.shows && !motion.aloft)
+        frames.advance(90, nil)
+        await nextTurn()
+        #expect(!motion.shows)
+    }
+
+    /// With Reduce Motion a target lights up at once, however far the finger is.
+    @Test func reduceMotionFollowsTheTargetAndNotTheFinger() {
+        let motion = HoldMotion()
+        motion.rise()
+        motion.travel = CGSize(width: 0, height: -60)
         motion.advance(to: .now, target: .send, still: true)
-        #expect(motion.head == CGPoint(x: 0, y: -40))
-        #expect(motion.tail == motion.head)
+        #expect(motion.cancelGlow == 0 && motion.editGlow == 0)
         motion.advance(to: .now, target: .cancel, still: true)
-        #expect(motion.head == ReleaseTarget.cancelSpot)
+        #expect(motion.cancelGlow == 1 && motion.editGlow == 0)
     }
 
-    @Test func theNeckJoinsTheCirclesUntilTheyAreTooFarApart() throws {
-        func disc(_ x: CGFloat, _ radius: CGFloat) -> HoldDrop.Disc { .init(center: CGPoint(x: x, y: 0), radius: radius) }
-        let neck = try #require(HoldDrop.neck(disc(0, 32), disc(70, 16), reach: 96, pull: 0.8))
-        // Between the two circles, which neither covers.
-        #expect(neck.contains(CGPoint(x: 43, y: 0)))
-        #expect(HoldDrop.neck(disc(0, 32), disc(150, 16), reach: 96, pull: 0.8) == nil)
-        #expect(HoldDrop.neck(disc(0, 32), disc(4, 16), reach: 96, pull: 0.8) == nil)
-    }
-
-    /// The colors are flat: on Cancel the drop is the one red, with no ember mixed in.
-    @Test func aTargetsColorCoversTheWholeDrop() throws {
-        let motion = HoldMotion()
-        motion.advance(to: .now, target: .cancel, still: true)
-        let renderer = ImageRenderer(content: HoldDrop(motion: motion, target: .cancel).environment(\.colorScheme, .light))
-        let image = try #require(renderer.cgImage)
-        let center = CGPoint(x: HoldDrop.size.width - HoldDrop.inset + ReleaseTarget.cancelSpot.x, y: HoldDrop.size.height - HoldDrop.inset + ReleaseTarget.cancelSpot.y)
-        for offset in [CGPoint(x: -22, y: 0), CGPoint(x: 22, y: 0), CGPoint(x: 0, y: 22)] {
-            let color = try pixel(of: image, at: CGPoint(x: center.x + offset.x, y: center.y + offset.y))
-            #expect(zip(color, [0xCD, 0x48, 0x42]).allSatisfy { abs($0 - $1) < 8 }, "\(color)")
+    /// What letting go does is the bright part, and the only one.
+    @Test func onlyWhatLettingGoPicksIsBright() throws {
+        let area = CGPoint(x: 90, y: -20), cancel = CGPoint(x: -40, y: -155), edit = CGPoint(x: 40, y: -155)
+        for (target, bright) in [(ReleaseTarget.send, area), (.cancel, cancel), (.edit, edit)] {
+            let motion = HoldMotion()
+            motion.rise()
+            motion.travel = target == .send ? .zero : target == .cancel ? Self.onCancel : Self.onEdit
+            Frames(motion).advance(180, target)
+            let renderer = ImageRenderer(content: HoldArcView(motion: motion, target: target).environment(\.colorScheme, .dark))
+            let image = try #require(renderer.cgImage)
+            for spot in [area, cancel, edit] {
+                let color = try pixel(of: image, width: motion.arc.width, at: spot)
+                #expect(color.allSatisfy { spot == bright ? $0 > 50 : $0 < 40 }, "\(target) at \(spot): \(color)")
+            }
         }
     }
 
-    private func settle(_ motion: HoldMotion, _ target: ReleaseTarget) {
-        let start = Date.now
-        for frame in 0..<180 { motion.advance(to: start.addingTimeInterval(Double(frame) / 60), target: target, still: false) }
+    /// From where the default arc's finger goes down, onto Cancel and onto Edit.
+    private static let onCancel = CGSize(width: -190, height: -95)
+    private static let onEdit = CGSize(width: -40, height: -105)
+
+    /// Sixty frames a second, one after the other.
+    @MainActor
+    private final class Frames {
+        private let motion: HoldMotion
+        private var now = Date.now
+
+        init(_ motion: HoldMotion) { self.motion = motion }
+
+        func advance(_ count: Int, _ target: ReleaseTarget?) {
+            for _ in 0..<count {
+                now += 1 / 60
+                motion.advance(to: now, target: target, still: false)
+            }
+        }
     }
 
-    private func pixel(of image: CGImage, at point: CGPoint) throws -> [Int] {
+    /// The color at `point`, from the middle of the hold area's bottom edge.
+    private func pixel(of image: CGImage, width: CGFloat, at point: CGPoint) throws -> [Int] {
         var bytes = [UInt8](repeating: 0, count: 4)
         let context = try #require(CGContext(data: &bytes, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        let size = HoldDrop.size
-        context.draw(image, in: CGRect(x: -point.x, y: point.y - size.height, width: size.width, height: size.height))
+        let size = CGSize(width: width, height: HoldArcView.above + HoldArcView.below)
+        context.draw(image, in: CGRect(x: -(size.width / 2 + point.x), y: HoldArcView.above + point.y - size.height, width: size.width, height: size.height))
         return bytes.prefix(3).map(Int.init)
     }
 

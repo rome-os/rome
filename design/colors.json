@@ -91,9 +91,19 @@
   "viewerButton": { "light": "#242424", "dark": "#242424" },
   "viewerPill": { "light": "#2E2E2E", "dark": "#2E2E2E" },
   "holdPanel": { "light": "#FFFFFF", "dark": "#24201D" },
-  "holdSpot": { "light": "#F1F0EE", "dark": "#383431" },
-  "holdCancel": { "light": "#CD4842", "dark": "#CD4842" },
-  "holdEdit": { "light": "#3E332C", "dark": "#F4F3EF" },
+  "holdRest": { "light": "#E9E7E2", "dark": "#1E1B19" },
+  "holdHigh": { "light": "#F8F6F3", "dark": "#3B3734" },
+  "holdLow": { "light": "#FFFFFF", "dark": "#524D49" },
+  "holdRestEdge": {
+    "light": { "hex": "#FFFFFF", "alpha": 0.5 },
+    "dark": { "hex": "#FFFFFF", "alpha": 0.05 }
+  },
+  "holdEdge": {
+    "light": "#FFFFFF",
+    "dark": { "hex": "#FFFFFF", "alpha": 0.34 }
+  },
+  "holdMuted": { "light": "#6F655C", "dark": "#A89D93" },
+  "holdCancel": { "light": "#B8433D", "dark": "#FF8A73" },
   "healthPink": { "light": "#FF2D55", "dark": "#FF375F" },
   "stackAction": { "light": "#E2C79C", "dark": "#B39466" },
   "stackSkill": { "light": "#B9784F", "dark": "#95583A" },

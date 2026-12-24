@@ -82,11 +82,17 @@ enum Palette {
     /// The message field while the microphone is held: solid, and a step above
     /// the Agent's bubble in dark, so it stands apart from the chat behind it.
     static let holdPanel = color("holdPanel")
-    /// Cancel and Edit in it before the finger reaches them.
-    static let holdSpot = color("holdSpot")
-    /// The held microphone on Cancel, and on Edit.
+    /// The hold area and Cancel and Edit around it: at rest, and brighter where
+    /// the finger is, from the part's upper to its lower edge.
+    static let holdRest = color("holdRest")
+    static let holdHigh = color("holdHigh")
+    static let holdLow = color("holdLow")
+    /// The thin light along their upper edges, at rest and under the finger.
+    static let holdRestEdge = color("holdRestEdge")
+    static let holdEdge = color("holdEdge")
+    /// What they say, away from the finger, and Cancel under it.
+    static let holdMuted = color("holdMuted")
     static let holdCancel = color("holdCancel")
-    static let holdEdit = color("holdEdit")
     /// Apple's Health pink (system pink): only the heart on the Apple Health page wears it.
     static let healthPink = color("healthPink")
 
