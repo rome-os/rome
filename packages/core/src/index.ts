@@ -93,7 +93,7 @@ import {
   withoutSessionActor,
   sessionOwnerKey,
 } from "./access/session-actor.js";
-import type { TeamActor } from "./access/team.js";
+import { type TeamActor, worksForTeam } from "./access/team.js";
 import { reportBootVersion, commitBootVersion } from "./instance/boot-version-report.js";
 import { getBuildInfo } from "./build-info.js";
 import { containerUptimeMs } from "./instance/runtime.js";
@@ -1278,7 +1278,9 @@ async function main() {
   });
   const connectionActions = new ConnectionActions(connections);
   actionRegistry.provide(connectionActions);
-  const deviceActions = new DeviceActions(devices, (turn) => guardianOwn(turn), described.nameOf);
+  // Whether a turn reaches the devices: the team's, as on the Devices page.
+  const forTeam = (turn: ToolTurn) => worksForTeam(turn.actor, dashboardAccessState);
+  const deviceActions = new DeviceActions(devices, forTeam, described.nameOf);
   actionRegistry.provide(deviceActions);
   const mainTools: MainTools = {
     get: (name) => connectionActions.get(name) ?? deviceActions.get(name),
@@ -1598,7 +1600,7 @@ async function main() {
   // A chat private to one person rings them when a turn that acts for no one notifies.
   const privateOwnerOfChat = async (chatId: string) =>
     privateOwnerOf(await webchatRepo.getSession(chatId));
-  // Whether a turn reaches the guardian's personal data and devices.
+  // Whether a turn reaches the guardian's personal data.
   const guardianOwn = (turn: ToolTurn) => reachesGuardianOwn(turn, privateOwnerOfChat);
   // Concierge (rome-os/rome#1344). Its backend turns run through the runner
   // created below, by the time any turn finishes. The API layer attaches the
@@ -2324,7 +2326,7 @@ async function main() {
     guardianOwn,
   });
   const romeNode = createRomeNodeService();
-  const deviceToolDeps = { devices, romeNode, actions: deviceActions, guardianOwn };
+  const deviceToolDeps = { devices, romeNode, actions: deviceActions, forTeam };
   registerOlderDeviceActions(actionRegistry, deviceToolDeps);
   registerTaskRunAction(actionRegistry, concierge);
   registerAgentTools(actionRegistry, {
@@ -3750,8 +3752,8 @@ async function main() {
     devices,
     startRomeNode: provisionNodeCaller,
     ask: async (row, tool, names) => {
-      // Which devices there are is for the guardian alone: a routine that acts
-      // for anyone else is refused them, and its chat may have other readers.
+      // An older routine that acts for anyone else never ran on a device, so
+      // there is no choice to ask for.
       if ((await routineOwner(row)) !== GUARDIAN_OWNER) return;
       await concierge.sayAsRome(
         await concierge.ensureChatId(GUARDIAN_OWNER),

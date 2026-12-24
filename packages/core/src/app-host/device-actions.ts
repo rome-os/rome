@@ -1,7 +1,7 @@
 // The tools of the guardian's devices as actions, for agents, routines and
 // apps. An action is named `device:tool`, whatever devices have it, and the
 // device's id goes beside its arguments, where a connected service's tool has
-// its account. Here is checked that the guardian asks. The rest of an answer
+// its account. Here is checked that the turn is the team's. The rest of an answer
 // comes from Devices.
 
 import { fileURLToPath } from "node:url";
@@ -10,9 +10,9 @@ import { actionResultOf, ownArgs } from "../connections/connection-actions.js";
 import type { Devices, DeviceTool, NoAnswer, NotRun, ToolResult } from "../devices/devices.js";
 import { createLogger } from "../logger.js";
 import {
-  GUARDIAN_OWN_REFUSED,
-  type GuardianOwnGate,
   runningTurn,
+  TEAM_REFUSED,
+  type TeamGate,
   type ToolTurn,
 } from "../apps/actions/agent-tool.js";
 import { askingDeviceOf } from "../apps/actions/asking-device.js";
@@ -44,8 +44,8 @@ const NONE_HAS_IT =
 export class DeviceActions implements ActionSource {
   constructor(
     private readonly devices: Pick<Devices, "list" | "tools" | "callTool">,
-    /** Whether a turn may reach the guardian's devices. */
-    private readonly guardianOwn: GuardianOwnGate,
+    /** Whether a turn may reach the devices. */
+    private readonly forTeam: TeamGate,
     /** A device's name, when it is known without asking. */
     private readonly nameOf: (device: string) => string | undefined,
   ) {}
@@ -66,9 +66,9 @@ export class DeviceActions implements ActionSource {
   }
 
   /** Whether a turn is shown action `name`: which devices there are, and what
-   *  each lets Rome do, is for the guardian alone. */
-  async offeredTo(name: string, turn: ToolTurn): Promise<boolean> {
-    return !name.startsWith(PREFIX) || (await this.guardianOwn(turn));
+   *  each lets Rome do, is for the team alone. */
+  offeredTo(name: string, turn: ToolTurn): boolean {
+    return !name.startsWith(PREFIX) || this.forTeam(turn);
   }
 
   /** The devices that have the tool of action `name`, as an agent's list of
@@ -146,7 +146,7 @@ export class DeviceActions implements ActionSource {
     args: Record<string, unknown>,
   ): Promise<ActionResult> {
     const turn = runningTurn();
-    if (!(await this.guardianOwn(turn))) return failure(GUARDIAN_OWN_REFUSED);
+    if (!this.forTeam(turn)) return failure(TEAM_REFUSED);
     if (device === undefined)
       return failure(await this.#whichDevice(tool, askingDeviceOf(turn.channelContext)));
     try {

@@ -91,7 +91,7 @@ The ingest log keeps 90 days of rows with counts, ranges and codes, and never a 
 
 `core:personal_data_catalog` takes no input and lists each source and origin: its state, when it last synced, each type with its unit, range, count and `syncedThrough`, and its [live pointer](#live). `core:personal_data_query` aggregates or lists readings. Main reaches both through `actions: ["*"]`, and the Concierge lists both in `concierge.yaml`.
 
-Only the guardian's own turns, including their routines, and work no person started call both. A turn for a member, or for a session that names no one, gets a `guardian_only` error and reads nothing, because the data belongs to the guardian as a person ([access, requirement 5](product/access/between-concepts.md)). The device actions refuse such a turn too.
+Only the guardian's own turns, including their routines, and work no person started call both. A turn for a member, or for a session that names no one, gets a `guardian_only` error and reads nothing, because the data belongs to the guardian as a person ([access, requirement 5](product/access/between-concepts.md)). The device actions are the team's, so a member's turn can still read live from a device what the store refuses it ([decision](adrs/members-use-the-devices-through-an-agent.md)).
 
 ## Live
 
