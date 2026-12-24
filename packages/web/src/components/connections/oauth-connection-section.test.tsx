@@ -634,51 +634,13 @@ describe("OAuthConnectionSection", () => {
     expect(screen.queryByRole("button", { name: "Reconnect GitHub" })).toBeNull();
   });
 
-  it("links GitHub's install page in a new tab, leaving what is missing to the header", () => {
-    renderSection(githubAppCard("authorized", 0));
-    expect(screen.queryByText(/any repository/)).toBeNull();
-    const install = screen.getByRole("link", { name: "Pick repositories on GitHub" });
-    expect(install.getAttribute("href")).toBe(GITHUB_APP_INSTALL_URL);
-    expect(install.getAttribute("target")).toBe("_blank");
-    expect(install.getAttribute("data-variant")).toBe("default");
-  });
-
-  it("keeps the install page as a quiet link once the app is installed", () => {
+  it("shows the repositories and their button right below the account", () => {
     renderSection(githubAppCard("authorized", 1));
-    const install = screen.getByRole("link", { name: "Pick repositories on GitHub" });
-    expect(install.getAttribute("data-variant")).toBe("outline");
-  });
-
-  it("links each installation's page that approves the app's new permissions", () => {
-    const installed = (login: string, organization: boolean, newPermissions: string[]) => ({
-      login,
-      allRepositories: true,
-      repositories: null,
-      repositoryCount: null,
-      organization,
-      settingsUrl: `https://github.com/settings/installations/${login}`,
-      newPermissions,
-    });
-    renderSection(
-      githubAppCard("authorized", 3, [
-        installed("Jessie-QingYu", false, ["actions"]),
-        installed("rome-os", true, ["members"]),
-        installed("rome-test", true, []),
-      ]),
-    );
-    // The header says what each needs; the card only links where it is done.
-    expect(screen.queryByText(/new permissions/)).toBeNull();
-    expect(
-      screen
-        .getByRole("link", { name: "Approve permissions for Jessie-QingYu on GitHub" })
-        .getAttribute("href"),
-    ).toBe("https://github.com/settings/installations/Jessie-QingYu");
-    expect(
-      screen
-        .getByRole("link", { name: "Approve permissions for rome-os on GitHub" })
-        .getAttribute("href"),
-    ).toBe("https://github.com/settings/installations/rome-os");
-    expect(screen.queryByText(/rome-test/)).toBeNull();
+    const pick = screen.getByRole("link", { name: "Pick repositories on GitHub" });
+    const about = screen.getByText("This connection lets your agent");
+    const reconnect = screen.getByRole("button", { name: /^Reconnect/ });
+    expect(reconnect.compareDocumentPosition(pick)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(pick.compareDocumentPosition(about)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
   it.each([

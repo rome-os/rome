@@ -226,19 +226,16 @@
       },
       "githubApp": {
         "settings": {
-          "install": "Install Rome's GitHub App on a repository",
           "personal": "Approve the new permissions for {{login}}",
           "organization": "An owner of {{login}} approves its new permissions"
         },
         "install": "Pick repositories on GitHub",
-        "newPermissions": {
-          "review": "Approve permissions for {{login}} on GitHub"
-        },
         "repositories": {
-          "all": "{{login}}: all repositories",
-          "picked": "{{login}}: {{names}}",
-          "pickedMore": "{{login}}: {{names}}, and {{more}} more",
-          "unlisted": "{{login}}: picked repositories",
+          "title": "Repositories",
+          "all": "All repositories",
+          "pickedMore": "{{names}}, and {{more}} more",
+          "unlisted": "Picked repositories",
+          "none": "Rome reaches no repositories yet. On GitHub, pick the ones it works with.",
           "separator": ", "
         }
       },

@@ -3,31 +3,7 @@ import { Spinner } from "@rome-os/ui/spinner";
 import { SettingText } from "@/components/connections/account-guide";
 import type { TFunction } from "i18next";
 import { connectionStatus, StatusIndicator } from "@/lib/connection-status";
-import type {
-  Connect,
-  GithubAppInstall,
-  GithubAppInstallAccount,
-  NeededSetting,
-  NotionPages,
-  Status,
-} from "@/lib/connections-api";
-
-/** One line per installation of Rome's GitHub App: the account, and all its
- *  repositories or the first picked ones and how many more. */
-function githubAppRepositoriesLine(
-  account: GithubAppInstallAccount,
-  t: TFunction<"settings">,
-): string {
-  const key = "connections.oauth.githubApp.repositories";
-  const { login, repositories, repositoryCount } = account;
-  if (account.allRepositories) return t(`${key}.all`, { login });
-  if (!repositories?.length) return t(`${key}.unlisted`, { login });
-  const names = repositories.join(t(`${key}.separator`));
-  const more = (repositoryCount ?? repositories.length) - repositories.length;
-  return more > 0
-    ? t(`${key}.pickedMore`, { login, names, more })
-    : t(`${key}.picked`, { login, names });
-}
+import type { Connect, NeededSetting, NotionPages, Status } from "@/lib/connections-api";
 
 /** The pages shared with a Notion connection: the first few and how many
  *  more. Null when there is nothing to say. */
@@ -45,37 +21,29 @@ function notionPagesLine(pages: NotionPages, t: TFunction<"settings">): string |
 /**
  * A connection's status under its name in the detail header, as core gives
  * it. An account that needs setting up lists each setting, linked to where it
- * is done. Rome's GitHub App adds which repositories it reaches, one line per
- * installation, and Notion the pages shared with it.
+ * is done, except those of Rome's GitHub App, which its repositories list below
+ * shows (`GithubRepositories`). Notion adds the pages shared with it.
  */
 export function ConnectionHeaderStatus({
   status,
   connect = null,
-  install,
   notionPages,
 }: {
   status: Status | null;
   /** Words a kind with no account: unavailable, or not connected. */
   connect?: Connect | null;
-  install?: GithubAppInstall;
   notionPages?: NotionPages;
 }) {
   const { t } = useTranslation("settings");
-  const accounts = install?.accounts ?? [];
+  const settings =
+    status?.state === "needs-setup"
+      ? status.settings.filter(({ id }) => !id.startsWith("github-app."))
+      : [];
   const pagesLine = notionPages ? notionPagesLine(notionPages, t) : null;
   return (
     <div className="space-y-1">
       <StatusIndicator status={connectionStatus(status, connect)} />
-      {status?.state === "needs-setup" && <SettingsList settings={status.settings} />}
-      {accounts.length > 0 && (
-        <ul className="space-y-1 pl-4 text-ui text-muted-foreground">
-          {accounts.map((account) => (
-            <li key={account.login} className="wrap-anywhere">
-              {githubAppRepositoriesLine(account, t)}
-            </li>
-          ))}
-        </ul>
-      )}
+      {settings.length > 0 && <SettingsList settings={settings} />}
       {pagesLine && <p className="pl-4 text-ui text-muted-foreground wrap-anywhere">{pagesLine}</p>}
     </div>
   );
@@ -84,7 +52,6 @@ export function ConnectionHeaderStatus({
 /** The dashboard's words for settings it knows, by id; core's English
  *  `text` for the rest. */
 const SETTING_WORDS: Readonly<Record<string, string>> = {
-  "github-app.install": "connections.oauth.githubApp.settings.install",
   "github-app.permissions.personal": "connections.oauth.githubApp.settings.personal",
   "github-app.permissions.organization": "connections.oauth.githubApp.settings.organization",
 };

@@ -273,7 +273,6 @@ export function KindDetailPane({
           <ConnectionHeaderStatus
             status={account ? account.status : kind.status}
             connect={kind.connect}
-            install={card?.install}
             notionPages={card?.notionPages}
           />
         </div>

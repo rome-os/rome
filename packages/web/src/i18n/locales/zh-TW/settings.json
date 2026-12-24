@@ -226,19 +226,16 @@
       },
       "githubApp": {
         "settings": {
-          "install": "在儲存庫上安裝 Rome 的 GitHub App",
           "personal": "核准 {{login}} 的新權限",
           "organization": "{{login}} 的組織所有者核准新權限後才能用"
         },
         "install": "去 GitHub 安裝 / 選儲存庫",
-        "newPermissions": {
-          "review": "去 GitHub 核准 {{login}} 的權限"
-        },
         "repositories": {
-          "all": "{{login}}：全部",
-          "picked": "{{login}}：{{names}}",
-          "pickedMore": "{{login}}：{{names}}，還有 {{more}} 個",
-          "unlisted": "{{login}}：部分儲存庫",
+          "title": "儲存庫",
+          "all": "全部儲存庫",
+          "pickedMore": "{{names}}，還有 {{more}} 個",
+          "unlisted": "部分儲存庫",
+          "none": "Rome 還不能存取任何儲存庫。去 GitHub 選擇要讓它處理的儲存庫。",
           "separator": "、"
         }
       },
