@@ -52,7 +52,6 @@ export function ConnectionHeaderStatus({
 /** The dashboard's words for settings it knows, by id; core's English
  *  `text` for the rest. */
 const SETTING_WORDS: Readonly<Record<string, string>> = {
-  "github-app.install": "connections.oauth.githubApp.settings.install",
   "github-app.permissions.personal": "connections.oauth.githubApp.settings.personal",
   "github-app.permissions.organization": "connections.oauth.githubApp.settings.organization",
 };

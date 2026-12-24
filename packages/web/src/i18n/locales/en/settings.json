@@ -226,7 +226,6 @@
       },
       "githubApp": {
         "settings": {
-          "install": "Install Rome's GitHub App on a repository",
           "personal": "Approve the new permissions for {{login}}",
           "organization": "An owner of {{login}} approves its new permissions"
         },

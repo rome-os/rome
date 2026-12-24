@@ -226,7 +226,6 @@
       },
       "githubApp": {
         "settings": {
-          "install": "在仓库上安装 Rome 的 GitHub App",
           "personal": "批准 {{login}} 的新权限",
           "organization": "{{login}} 的组织所有者批准新权限后才能用"
         },
