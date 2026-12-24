@@ -328,16 +328,6 @@ describe("OAuth setup", () => {
     expect(prompts).toHaveLength(0);
     expect(d.beginRedirect).toHaveBeenCalledWith(undefined);
   });
-
-  it("refuses to start, sending the guardian nowhere, while the setup is blocked", async () => {
-    const d = { ...deps(), blockedBy: () => "GitHub (whole account) is connected." };
-    const { interact } = scriptedInteraction([]);
-
-    await expect(runSetup(makeOAuthProviderSetup("github_app", d), interact)).rejects.toThrow(
-      "GitHub (whole account) is connected.",
-    );
-    expect(d.beginRedirect).not.toHaveBeenCalled();
-  });
 });
 
 describe.each([

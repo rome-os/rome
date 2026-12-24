@@ -114,19 +114,11 @@ export type ComposioAccountsSource =
   | { ready: false; reason: string }
   | { ready: true; accounts: readonly { toolkit: string; status: string }[] };
 
-/** Kinds that cannot be connected beside each other. Both GitHub connections
- *  write GitHub's one token file and `gh` login, so each excludes the other.
- *  Core's registry and connection store, the API and the mock all read this one list. */
-export const KIND_EXCLUDES: Readonly<Record<string, readonly string[]>> = {
-  github: ["github_app"],
-  github_app: ["github"],
-};
-
-/** Kinds that reach one account, shown as one tile named after it: GitHub
- *  for the whole account, under Rome's GitHub App. The tile has that name
- *  whichever way is connected. While neither is, the other way is offered
- *  under it, and says how it connects. */
-const OFFERED_UNDER: Record<string, { under: string; tile: string; way: string }> = {
+/** Two ways of connecting one service, shown as one tile named after it: GitHub
+ *  for the whole account, and Rome's GitHub App. The way without an account is offered
+ *  under the other, and the first here under the second while neither has one. Under it,
+ *  a way says how it connects. */
+const TWO_WAYS: Record<string, { under: string; tile: string; way: string }> = {
   github: { under: "github_app", tile: "GitHub", way: "GitHub (whole account)" },
 };
 
@@ -213,8 +205,6 @@ const hasAccess = (
 
 /** What decides whether a kind offers a new account. */
 export interface KindRules {
-  /** The kinds that cannot be connected beside this one. */
-  excludesOf: (kind: string) => readonly string[];
   /** Whether this Rome offers the kind at all: false for a deprecated kind
    *  or a provider turned off here. */
   offers: (kind: string) => boolean;
@@ -225,8 +215,8 @@ export interface KindRules {
 
 /**
  * The views, one entry per kind, in the order they are listed. A kind offers
- * a new account only where this Rome offers the kind and no kind it excludes
- * has an account; a kind that offers none and has no account is not listed.
+ * a new account only where this Rome offers the kind; a kind that offers none
+ * and has no account is not listed.
  */
 export function kindEntries(views: readonly KindSource[], rules: KindRules): KindEntry[] {
   const byKind = new Map<string, KindSource[]>();
@@ -237,8 +227,7 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
   const entries = new Map<string, KindEntry>();
   for (const [kind, kindViews] of byKind) {
     const accounts = accountsOf(kind);
-    const offered =
-      rules.offers(kind) && !rules.excludesOf(kind).some((other) => accountsOf(other).length > 0);
+    const offered = rules.offers(kind);
     if (!offered && accounts.length === 0) continue;
     const first = kindViews[0]!;
     const icon = serviceIconUrls(`brand:${kind}`);
@@ -257,23 +246,18 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
       ...(finishesOn ? { finishesOn } : {}),
     });
   }
-  for (const [kind, { under, tile, way }] of Object.entries(OFFERED_UNDER)) {
+  for (const [kind, { under, tile, way }] of Object.entries(TWO_WAYS)) {
     const entry = entries.get(kind);
     const host = entries.get(under);
     const hasAccounts = (shown: KindEntry | undefined) => (shown?.accounts.length ?? 0) > 0;
-    // One tile per account both reach: it is named after that account
-    // unless both ways have accounts, which then need their own names.
-    if (!(hasAccounts(entry) && hasAccounts(host))) {
-      if (entry) entries.set(kind, { ...entry, name: tile });
-      if (host) entries.set(under, { ...host, name: tile });
-    }
-    if (!entry || !host || hasAccounts(entry) || hasAccounts(host)) continue;
-    entries.delete(kind);
-    entries.set(under, {
-      ...host,
-      name: tile,
-      otherWays: [...(host.otherWays ?? []), { ...entry, name: way }],
-    });
+    // With accounts of both, each keeps its own name, which tells them apart.
+    if (hasAccounts(entry) && hasAccounts(host)) continue;
+    const [shown, other] = hasAccounts(entry)
+      ? [entry, host]
+      : [host ?? entry, host && entry && { ...entry, name: way }];
+    if (!shown) continue;
+    if (other) entries.delete(other.kind);
+    entries.set(shown.kind, { ...shown, name: tile, ...(other ? { otherWays: [other] } : {}) });
   }
   return [...entries.values()].sort(compareKinds);
 }

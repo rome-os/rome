@@ -1,6 +1,5 @@
 // Connection lifecycle registry. Vocabulary: docs/design/connections.md.
 
-import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { Cause, Effect, Exit, Fiber, Scope } from "effect";
 import type { DrizzleTx } from "../db/index.js";
 import type { ConnectOrigin } from "./connect-origins.js";
@@ -250,7 +249,7 @@ export class ConnectionRegistry {
     | undefined;
   /** @internal */
   endEvents?: EndEvents;
-  /** One mailbox per connection group: a kind and the kinds it excludes.
+  /** One mailbox per connection group: the kinds that connect one service.
    *  Every change to a connection is a turn of its group's mailbox
    *  (docs/design/connections-state-machine.md). */
   private readonly groups = new GroupActors();
@@ -537,9 +536,9 @@ export class ConnectionRegistry {
    *  connection than the one addressed, which then stays as it was. A grant whose
    *  account cannot be read is refused once such a kind has a connection (a
    *  sign-in then grants nothing), unless it addresses one whose own account is
-   *  unknown.
+   *  unknown. A sign-in also grants nothing while another kind connects the service.
    *  Refused while the
-   *  connection, or a kind it excludes, is still disconnecting (a sign-in
+   *  connection is still disconnecting (a sign-in
    *  then grants nothing and is not refused), and, where the kind holds one
    *  account, when it reaches another than the connection it fills. A connection
    *  holds one grant, so the grant's name changes nothing. */
@@ -593,15 +592,19 @@ export class ConnectionRegistry {
     return { admitted: false, why: "gone" };
   }
 
+  private groupOf(connectionKind: string): string {
+    return this.descriptors.get(connectionKind)?.descriptor.serviceId ?? connectionKind;
+  }
+
   /** Run `work` as a turn of the mailbox of `connectionKind`'s group, once
    *  every turn posted before it has finished. */
   inGroup<T>(connectionKind: string, work: () => Promise<T>): Promise<T> {
-    return this.groups.of(groupOf(connectionKind)).turn(work);
+    return this.groups.of(this.groupOf(connectionKind)).turn(work);
   }
 
   /** Run `work` beside the mailbox of `connectionKind`'s group. */
   besideGroup(connectionKind: string, work: Effect.Effect<void>): Promise<void> {
-    return this.groups.of(groupOf(connectionKind)).spawn(work);
+    return this.groups.of(this.groupOf(connectionKind)).spawn(work);
   }
 
   /** A guardian's or a setup's command, as a turn: refused once Rome stops. */
@@ -650,18 +653,16 @@ export class ConnectionRegistry {
     if (opts.wanted && !(await opts.wanted())) throw new GrantNotWanted();
     const registered = this.descriptors.get(connectionKind);
     const label = (kind: string) => this.descriptors.get(kind)?.descriptor.label ?? kind;
-    // A kind it excludes holds its grant until its disconnect is deleted.
-    const excluding = [...this.connections.values()].find(
+    // A sign-in to Rome connects a service only while it has no connection, by any kind.
+    const service = registered?.descriptor.serviceId;
+    const beside = [...this.connections.values()].find(
       (other) =>
-        (KIND_EXCLUDES[connectionKind] ?? []).includes(other.connectionKind) &&
-        other.phase !== "unauthorized",
+        service !== undefined &&
+        other.connectionKind !== connectionKind &&
+        other.phase !== "unauthorized" &&
+        this.descriptors.get(other.connectionKind)?.descriptor.serviceId === service,
     );
-    if (excluding) {
-      if (opts.signIn) return excluding;
-      throw new Error(
-        `${label(excluding.connectionKind)} is connected, and only one of it and ${label(connectionKind)} can be. Disconnect it in Settings → Connections first.`,
-      );
-    }
+    if (opts.signIn && beside) return beside;
     const beingDisconnected = new Error(
       `${label(connectionKind)} is being disconnected. Connect it again once that finishes.`,
     );
@@ -1862,10 +1863,4 @@ class Waiters<T> {
     // Nobody may be waiting when it fails.
     this.promise.catch(() => {});
   }
-}
-
-/** The mailbox a connection kind's changes go through: the kind and the kinds
- *  it excludes share one. */
-function groupOf(connectionKind: string): string {
-  return [connectionKind, ...(KIND_EXCLUDES[connectionKind] ?? [])].sort().join("+");
 }

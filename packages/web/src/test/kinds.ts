@@ -1,7 +1,7 @@
 // Fixture data: `kinds` entries of `GET /api/connections` as core answers
 // them. The mock server builds its `kinds` here too.
 
-import { KIND_EXCLUDES, compareKinds, kindEntries } from "@rome/api-types/connection-kind-entries";
+import { compareKinds, kindEntries } from "@rome/api-types/connection-kind-entries";
 import { accountAbout, kindAbout, withAbout } from "@rome/api-types/connection-about";
 import type { KindAbout } from "@rome/api-types/connection-kinds";
 import type { Account, ApiConnection, Kind } from "@/lib/connections-api";
@@ -56,7 +56,6 @@ export function kindsOf(
   { closed = [] }: { closed?: readonly string[] } = {},
 ): Kind[] {
   const kinds = kindEntries(connections, {
-    excludesOf: (kind) => KIND_EXCLUDES[kind] ?? [],
     offers: (kind) => !closed.includes(kind),
   });
   return withAbout(kinds, "en");

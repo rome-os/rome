@@ -22,7 +22,7 @@ flowchart LR
 | for the whole account | a webhook that Rome makes on the repository, which needs admin access | a webhook that Rome makes on the organization |
 | by repository | Rome's GitHub App, which the gateway follows for this Rome (rome-cloud `docs/github-gateway.md`) | the same |
 
-Rome never uses a repository webhook while GitHub is connected by repository, even when that connection is broken: the answer then says to reconnect or to install the app.
+An account connected by repository never uses a repository webhook, even when its connection is broken: the answer then says to reconnect or to install the app.
 
 Both are the one service `github` of `Connections`. A consumer names an event and a repository or an organization, and does not see which way it comes.
 

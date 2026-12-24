@@ -12,7 +12,6 @@
 import type { AccountValue, ConnectionAccountFields } from "@rome/api-types/connected-accounts";
 import { kindEntries } from "./connection-kinds.js";
 import { withAbout } from "@rome/api-types/connection-about";
-import { KIND_EXCLUDES } from "@rome/api-types/connection-kind-entries";
 import { readerLanguage } from "../reader-language.js";
 import { sourceOwning } from "../connection-source.js";
 import { Hono } from "hono";
@@ -597,7 +596,6 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     // the iOS app, which draw `kinds` as given (docs/design/connections.md).
     const kinds = [
       ...kindEntries(connections, {
-        excludesOf: (kind) => KIND_EXCLUDES[kind] ?? [],
         offers: (kind) => {
           const added = registry.getDescriptor(kind)?.added;
           if (!added) return offersKind(registry, kind);

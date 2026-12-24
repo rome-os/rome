@@ -38,10 +38,10 @@ describe("kindsOf, by core's rules", () => {
     ]);
   });
 
-  it("drops the other GitHub way once one is connected, and keeps the tile named GitHub", () => {
+  it("keeps offering the other GitHub way once one is connected, and the tile named GitHub", () => {
     const kinds = kindsOf([connected("github_app", "a"), connection("github")]);
     expect(kinds.map((kind) => [kind.kind, kind.name])).toEqual([["github_app", "GitHub"]]);
-    expect(kinds[0]!.otherWays).toBeUndefined();
+    expect(kinds[0]!.otherWays?.map((way) => way.kind)).toEqual(["github"]);
   });
 
   it("offers another account only on a kind that takes several", () => {

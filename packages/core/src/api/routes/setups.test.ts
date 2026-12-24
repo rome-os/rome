@@ -1150,26 +1150,6 @@ describe("POST /connections/:idOrKind/start", () => {
       });
     });
 
-    it("keeps GitHub's setup checks, such as the GitHub App being connected", async () => {
-      const { app, registry } = harness();
-      registry.register(
-        makeOAuthProviderDescriptor(
-          "github",
-          {
-            ...brokered,
-            blockedBy: () => "GitHub App is connected.",
-          },
-          NO_POSTED_EVENTS,
-        ),
-      );
-      const { json } = await startAt(app, "github");
-      await rs.waitFor(async () => {
-        const poll = await app.request(`/setups/${json.cid}`);
-        const { state } = (await poll.json()) as { state: { status: string } };
-        expect(state.status).toBe("failed");
-      });
-    });
-
     it("says why it cannot start while this Rome has no Rome Cloud", async () => {
       delete process.env.PANTHEON_BASE_ORIGIN;
       delete process.env.PANTHEON_DOMAIN;

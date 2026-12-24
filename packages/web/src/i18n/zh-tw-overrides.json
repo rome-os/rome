@@ -583,13 +583,21 @@
     "zhCN": "断开 {{name}}",
     "zhTW": "中斷連線：{{name}}"
   },
+  "settings:connections.advanced.github": {
+    "zhCN": "高级",
+    "zhTW": "進階"
+  },
   "settings:connections.advanced.github_app": {
     "zhCN": "高级",
     "zhTW": "進階"
   },
   "settings:connections.oauth.advanced.github": {
-    "zhCN": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。",
-    "zhTW": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"
+    "zhCN": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。一个账号只能用其中一种方式连接。",
+    "zhTW": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。一個帳號只能用其中一種方式連線。"
+  },
+  "settings:connections.oauth.advanced.github_app": {
+    "zhCN": "安装 Rome 的 GitHub App，只连接你选择的仓库。一个账号只能用其中一种方式连接。",
+    "zhTW": "安裝 Rome 的 GitHub App，只連線你選擇的儲存庫。一個帳號只能用其中一種方式連線。"
   },
   "settings:connections.oauth.githubApp.settings.install": {
     "zhCN": "在仓库上安装 Rome 的 GitHub App",

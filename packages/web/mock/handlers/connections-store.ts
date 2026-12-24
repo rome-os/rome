@@ -126,7 +126,7 @@ const ledger: LedgerEntry[] = [
     channel: null,
     agent: null,
     link: null,
-    severalAccounts: false,
+    severalAccounts: true,
     chatRules: [],
     install: {
       url: "https://github.com/apps/rome-os/installations/new",
@@ -407,7 +407,7 @@ const ledger: LedgerEntry[] = [
       channel: null,
       agent: null,
       link: null,
-      severalAccounts: false,
+      severalAccounts: service === "github",
     }),
   ),
 ];

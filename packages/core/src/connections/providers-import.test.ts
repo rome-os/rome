@@ -228,16 +228,17 @@ describe("importProviderBundle records the grant profile", () => {
       registry,
       "github",
       { accessToken: "gho_1", scope: ["repo"] },
-      { login: "old" },
+      { subject: "42", login: "old" },
     );
     await importProviderBundle(
       registry,
       "github",
       { accessToken: "gho_2", scope: ["repo", "gist"] },
-      { login: "new", email: "new@example.com" },
+      { subject: "42", login: "new", email: "new@example.com" },
     );
     const rec = await grantProfile(registry, "github");
     expect(rec?.profile).toEqual({
+      subject: "42",
       login: "new",
       email: "new@example.com",
       scopes: ["repo", "gist"],
@@ -253,16 +254,17 @@ describe("importProviderBundle records the grant profile", () => {
       registry,
       "github",
       { accessToken: "gho_same", scope: ["repo"] },
-      { login: "before" },
+      { subject: "42", login: "before" },
     );
     await importProviderBundle(
       registry,
       "github",
       { accessToken: "gho_same", scope: ["repo", "gist"] },
-      { login: "after", email: "after@example.com" },
+      { subject: "42", login: "after", email: "after@example.com" },
     );
     const rec = await grantProfile(registry, "github");
     expect(rec?.profile).toEqual({
+      subject: "42",
       login: "after",
       email: "after@example.com",
       scopes: ["repo", "gist"],
@@ -381,8 +383,8 @@ describe.each(BUNDLES)("importProviderBundle [%s]", (provider, grant, bundle) =>
 
   it("reuses the existing connection on re-import (idempotent — no duplicate)", async () => {
     const registry = makeRegistry(freshDb());
-    await importProviderBundle(registry, provider, bundle);
-    await importProviderBundle(registry, provider, bundle);
+    await importProviderBundle(registry, provider, bundle, { subject: "42" });
+    await importProviderBundle(registry, provider, bundle, { subject: "42" });
     expect(registry.find(provider)).toHaveLength(1);
     expect(registry.find(provider)[0].auth.grants()[grant]).toBe("authorized");
   });
@@ -441,16 +443,15 @@ describe("Shopify stores", () => {
 });
 
 describe("a sign-in fix that reaches another account", () => {
-  it("refuses a connect that reaches another account, and keeps the first", async () => {
+  it("connects the other account beside the first, which stays as it was", async () => {
     const registry = makeRegistry(freshDb());
     await importProviderBundle(registry, "github", { accessToken: "gho-1" }, { subject: "42" });
     const [first] = registry.find("github");
 
-    await expect(
-      importProviderBundle(registry, "github", { accessToken: "gho-2" }, { subject: "99" }),
-    ).rejects.toThrow(/connected to another account/);
+    await importProviderBundle(registry, "github", { accessToken: "gho-2" }, { subject: "99" });
 
-    expect(registry.find("github").map((connection) => connection.id)).toEqual([first!.id]);
+    expect(registry.find("github")).toHaveLength(2);
+    expect(registry.find("github")[0]?.id).toBe(first!.id);
     const rec = await grantProfile(registry, "github");
     expect(rec?.profile).toMatchObject({ subject: "42" });
   });

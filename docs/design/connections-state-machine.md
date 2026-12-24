@@ -10,7 +10,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
 **What does a connection wait for?** A connection is in one **state** at a time. In **working** it holds a credential and its capabilities run on it. In **renewing** it still holds that credential while it asks the platform for a new one. In **broken** the platform refused a renewal, so its capabilities stop until a guardian grants again. In **disconnecting** it runs its kind's **disconnect operation**, then is deleted; the store keeps it disconnecting, so a restart runs the operation again. **Unauthorized** holds no credential.
 
-**How does a change reach a connection?** Every change is a **message** to the connection's **group**: the kind and the kinds it excludes share one mailbox. A guardian sends **commands**: grant and disconnect. Rome sends **events**: the timed check, a rejection, a renewal's answer, a disconnect operation that finished, and boot.
+**How does a change reach a connection?** Every change is a **message** to the connection's **group**: the kinds that reach one service share one mailbox. A guardian sends **commands**: grant and disconnect. Rome sends **events**: the timed check, a rejection, a renewal's answer, a disconnect operation that finished, and boot.
 
 **How is a late answer told apart?** Each piece of work a connection waits for has a **ticket** from one counter: the credential in use, the renewal running, the disconnect running. An event carries the ticket of the work it answers, and a ticket that is not the current one is dropped.
 
@@ -53,7 +53,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
 ## Behavior at the edges
 
-1. **A grant answers once the grant is saved and its capabilities started.** A grant to a connection that is disconnecting, to a kind whose excluded kind holds a grant, or, for a kind that holds one account, that reaches another account than the connection's, is refused, and so is a grant that makes a new connection of a kind that holds one account while it holds one. A guardian who wants another account of such a kind disconnects the old one first. A grant its caller has given up, such as one from a setup cancelled before the grant's turn, writes nothing: the caller's check is read first in the turn.
+1. **A grant answers once the grant is saved and its capabilities started.** A grant to a connection that is disconnecting, or, for a kind that holds one account, that reaches another account than the connection's, is refused, and so is a grant that makes a new connection of a kind that holds one account while it holds one. A guardian who wants another account of such a kind disconnects the old one first. A grant its caller has given up, such as one from a setup cancelled before the grant's turn, writes nothing: the caller's check is read first in the turn.
 2. **A disconnect answers once the connection is deleted.** It carries why the platform may still hold access when the disconnect operation failed. A second disconnect waits for the same end. When the delete fails, those waiting hear the failure, and the disconnect runs again on its own. A restart before it ends runs it again at boot. Checked by `registry-lifecycle.test.ts`.
 3. **A renewal never holds up a grant or a disconnect.** Checked by `registry-concurrency.test.ts`.
 
@@ -80,7 +80,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
 ### Decided against
 
-1. **A lock per connection, per grant and per excluded pair of kinds.** Each guarded one path, and a change that crossed two took them in turn, which left the interleavings that review kept finding.
+1. **A lock per connection, per grant and per pair of kinds that excluded each other.** Each guarded one path, and a change that crossed two took them in turn, which left the interleavings that review kept finding.
 
 2. **A capability's changing material saved as the credential, through the mailbox.** Each save was a message that could race a renewal, a new grant or a stop, and needed retries, a check for the newest and a wait at stop. Slack's and Discord's key is a cache, and WhatsApp's keys do not authorize anything the machine decides on, so both became the capability's own state (11).
 
