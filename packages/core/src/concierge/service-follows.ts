@@ -925,7 +925,7 @@ function registerFollowingActions(
   actions.register({
     config: followingActionConfig(
       CONCIERGE_FOLLOWING_ACTIONS.follow,
-      "Turn on the guardian's mail alerts for a connected Gmail or Outlook mailbox, or change them when they are on. Only a mailbox can be followed. What is left out keeps its value, or its default when alerts were off. Turning them on again is harmless.",
+      "Turn on the guardian's mail alerts for a connected Gmail or Outlook mailbox. Only a mailbox can be followed. What is left out keeps its value, or its default when alerts were off. Turning them on again is harmless.",
       "write",
     ),
     inputSchema: {

@@ -640,8 +640,10 @@ describe("the Concierge agent", () => {
     const alerts = section("## Mail alerts");
     for (const text of [
       "make it at once, with no card",
-      "with `core:concierge_follow`",
+      "Turn alerts on with `core:concierge_follow`",
       "`kinds: { new_mail: true }`",
+      "Change alerts that are on with `core:concierge_following_configure`",
+      "leave a mailbox whose alerts are off as it is",
       "`preference`, in their words",
       "read that first and keep what still holds",
       "`{ now: false, digest: true }`",
@@ -662,6 +664,11 @@ describe("the Concierge agent", () => {
       "ask in one line what they want to know",
     ])
       expect(rule).toContain(text);
+    expect(line("- Before a change that touches many items")).toContain(
+      "say how many and which, and wait for their yes",
+    );
+    // A generic routine never posts into a Concierge chat.
+    expect(prompt).toContain("Never set up a generic routine that posts into this chat");
   });
 
   it("reads what is connected from the header before a task", () => {
