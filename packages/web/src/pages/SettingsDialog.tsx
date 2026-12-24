@@ -30,7 +30,8 @@ export default function SettingsDialog({
   // Focus starts on the section, so nothing wears a ring until the keyboard moves.
   const section = useRef<HTMLDivElement>(null);
   const [steps, setSteps] = useState<SettingsBackStep[]>([]);
-  const back = steps.at(-1);
+  const step = steps.at(-1);
+  const back = step?.back;
   const activeTab = normalizeTab(activeSlug);
   useDocumentTitle([activeTab ? t(`tabs.${activeTab}` as const) : null, t("page.title")], "dialog");
 
@@ -97,7 +98,7 @@ export default function SettingsDialog({
           {back ? (
             <Button type="button" variant="ghost" size="sm" className="-ml-2" onClick={back}>
               <ArrowLeft data-icon="inline-start" aria-hidden />
-              {activeTab && t(`tabs.${activeTab}` as const)}
+              {step?.label ?? (activeTab && t(`tabs.${activeTab}` as const))}
             </Button>
           ) : (
             activeTab && (

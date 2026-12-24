@@ -3,18 +3,15 @@ import { ListCollection } from "@rome-os/ui/layout-list";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CircleAlert, RefreshCw, Search, Unplug, X } from "lucide-react";
-import { ConnectionBrandBadge } from "@/components/brand-icons/connection-badges";
 import { LinkMark } from "@/components/brand-icons/connector-icon";
-import { ConnectionDetailBody } from "@/components/ConnectionDetail";
-import { DetailPane } from "@/components/connections/detail-pane";
-import { KindBadge, KindDetailPane } from "@/components/connections/kind-detail";
+import { KindBadge, ServicePane } from "@/components/connections/service-page";
 import { TileConnect } from "@/components/connections/tile-connect";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { resolveRoute, viewRoute } from "@/lib/connection-cards";
+import { resolveRoute, viewRoute } from "@/lib/connection-routes";
 import { StatusDot, StatusIndicator } from "@/lib/connection-status";
 import { isAddress } from "@/lib/service-address";
 import { isImeCompositionEvent } from "@rome-os/ui/keyboard-submit";
@@ -216,6 +213,10 @@ export function ConnectionsSection({
         </span>
         {kind.host && !needsAttention(kind) ? (
           <span className="truncate text-aux text-muted-foreground">{kind.host}</span>
+        ) : kind.accounts.length > 1 && !needsAttention(kind) ? (
+          <span className="truncate text-aux text-muted-foreground">
+            {t("connections.tile.accounts", { n: kind.accounts.length })}
+          </span>
         ) : null}
         {needsAttention(kind) ? (
           <span className="flex items-center gap-1 text-aux text-muted-foreground">
@@ -371,12 +372,13 @@ export function ConnectionsSection({
         )}
 
         {selected ? (
-          <KindDetailPane
+          <ServicePane
             // Each opens fresh, never mid-confirmation.
             key={viewRoute(selected)}
             view={selected}
             connections={connections}
-            onClose={() => select(null)}
+            // An account's page steps back to its service's.
+            onClose={() => select(selected.account ? selected.kind.kind : null)}
             onOpen={select}
             // In the background: a foreground refresh swaps the grids for a
             // loading skeleton, which would show above the pane.

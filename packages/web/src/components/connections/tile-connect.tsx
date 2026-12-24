@@ -48,6 +48,7 @@ export function TileConnect({
   label,
   buttonRef,
   prominent = false,
+  size = prominent || adds ? "md" : "sm",
   pageArrow = true,
   resume,
   onConnected,
@@ -83,6 +84,7 @@ export function TileConnect({
   buttonRef?: Ref<HTMLButtonElement>;
   /** Draws Connect as the page's main action. */
   prominent?: boolean;
+  size?: "sm" | "md";
   /** Marks Connect with an arrow when a page opens once connecting is done.
    *  The list turns it off, so its tiles all show the same button. */
   pageArrow?: boolean;
@@ -349,7 +351,7 @@ export function TileConnect({
         <Button
           ref={buttonRef}
           type="button"
-          size={prominent || adds ? "md" : "sm"}
+          size={size}
           variant={prominent ? "default" : "outline"}
           className="shrink-0"
           onClick={connect}

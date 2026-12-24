@@ -511,10 +511,6 @@
     "zhCN": "这个 Rome 会退出它的全部 Discord 服务器，不再在那里回复，Discord 上的私信也会断开。再次连接同一个机器人时，之前的聊天记录都还在。",
     "zhTW": "這個 Rome 會退出它的全部 Discord 伺服器，不再在那裡回覆，Discord 上的私訊也會中斷。再次連線同一個機器人時，之前的聊天紀錄都還在。"
   },
-  "settings:channels.discordApp.disconnectConfirmTitle": {
-    "zhCN": "要断开 Discord 吗？",
-    "zhTW": "要中斷 Discord 連線嗎？"
-  },
   "settings:channels.restartNeededFallback": {
     "zhCN": "后端不可达 — 需要重启以应用更改",
     "zhTW": "無法連線至後端 — 需要重新啟動以套用變更"
@@ -526,10 +522,6 @@
   "settings:channels.telegram.codeShownEarlier": {
     "zhCN": "首次连接时已显示验证码。请断开后重新连接以生成新验证码。",
     "zhTW": "首次連線時已顯示驗證碼。請中斷連線後重新連線以產生新的驗證碼。"
-  },
-  "settings:channels.telegramUser.disconnectFailedFallback": {
-    "zhCN": "断开 Telegram 用户账号失败。",
-    "zhTW": "無法中斷 Telegram 使用者帳號的連線。"
   },
   "settings:common.disconnect": {
     "zhCN": "断开",
@@ -595,25 +587,33 @@
     "zhCN": "高级",
     "zhTW": "進階"
   },
-  "settings:connections.cards.linkedin.bot.title": {
-    "zhCN": "你的领英",
-    "zhTW": "你的LinkedIn"
-  },
   "settings:connections.oauth.advanced.github": {
     "zhCN": "用 OAuth 连接整个账号。适合你没有权限安装 App 的仓库，比如别人的开源项目。两种方式同时只能连一种。",
     "zhTW": "用 OAuth 連線整個帳號。適合你沒有權限安裝 App 的儲存庫，比如別人的開源專案。兩種方式同時只能連一種。"
-  },
-  "settings:connections.oauth.githubApp.install": {
-    "zhCN": "去 GitHub 安装 / 选仓库",
-    "zhTW": "去 GitHub 安裝 / 選儲存庫"
   },
   "settings:connections.oauth.githubApp.settings.install": {
     "zhCN": "在仓库上安装 Rome 的 GitHub App",
     "zhTW": "在儲存庫上安裝 Rome 的 GitHub App"
   },
-  "settings:connections.oauth.githubApp.repositories.unlisted": {
-    "zhCN": "{{login}}：部分仓库",
-    "zhTW": "{{login}}：部分儲存庫"
+  "settings:connections.reach.pages.change": {
+    "zhCN": "更改页面",
+    "zhTW": "變更頁面"
+  },
+  "settings:connections.reach.repositories.all": {
+    "zhCN": "所有仓库",
+    "zhTW": "所有儲存庫"
+  },
+  "settings:connections.reach.repositories.change": {
+    "zhCN": "更改仓库",
+    "zhTW": "變更儲存庫"
+  },
+  "settings:connections.reach.repositories.title": {
+    "zhCN": "仓库",
+    "zhTW": "儲存庫"
+  },
+  "settings:connections.reach.repositories.unlisted": {
+    "zhCN": "选定的仓库",
+    "zhTW": "選定的儲存庫"
   },
   "settings:connections.search.noMatch.all": {
     "zhCN": "没有与“{{query}}”匹配的服务。",

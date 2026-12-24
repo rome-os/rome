@@ -79,6 +79,9 @@ export interface AddServiceRequest {
  *  reader's language: the request's `Accept-Language`, else the guardian's
  *  language, else English. */
 export interface KindAbout {
+  /** What Rome does with it, in one or two sentences, for a page that says it
+   *  under the kind's name. Absent for a service added by its address. */
+  summary?: string;
   /** One thing it lets the agent do per line, in order. */
   lines: string[];
   /** How the guardian gives the access and takes it back, and what Rome
@@ -111,8 +114,8 @@ export interface AccountEntry {
   /** How to open a chat with the account, where its platform has a link. */
   chatLink?: ChatLink;
   /** What the account lets the agent do, for a kind whose lines name the
-   *  account, as "Reply when people message @rome_bot". A client shows it
-   *  on the account's page instead of the kind's `about`. */
+   *  account, as "Reply when people message @rome_bot". A client that
+   *  lists the lines shows these on the account's page instead of the kind's. */
   about?: KindAbout;
   /** The communities the account is in, for a kind whose account is told
    *  apart by them rather than by its own name, as Rome's Discord bot is by

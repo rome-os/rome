@@ -1,23 +1,12 @@
 /**
- * Shared status presentation for the unified Connections surface.
- *
- * `StatusIndicator` is a dot (semantic color token) + text — NOT a filled
- * `Badge`. It is the single source of the status vocabulary so the list and the
- * detail-page header render identically.
- *
- * Core says each account's status, and each kind's: the status of its account
- * that most needs the guardian (docs/design/connections.md). This module only
- * words it ("Disconnected" is banned vocabulary):
- *   working        → green dot, "Connected"
- *   needs-setup    → amber dot, "Needs setup"
- *   broken         → amber dot, "Broken" (why, as a tooltip)
- *   no account, connect unavailable → muted dot, "Unavailable" (reason tooltip)
- *   no account     → muted dot, "Not connected"
+ * How a connection stands, as a dot with words (not a filled `Badge`). Core says
+ * each account's status (docs/design/connections.md); this module words it.
  */
 
-import { cn } from "@/lib/utils";
-import type { Connect, Status } from "@/lib/connections-api";
 import { AlertTriangle } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import type { Account, Kind } from "@/lib/connections-api";
+import { cn } from "@/lib/utils";
 
 type DotTone = "success" | "attention" | "muted";
 
@@ -28,33 +17,35 @@ export interface ConnectionStatus {
   title?: string;
 }
 
-const BROKEN_TITLE: Record<Extract<Status, { state: "broken" }>["reason"], string> = {
-  "access-refused": "The platform stopped accepting Rome's access. Give access again.",
-  "account-unknown":
-    "Rome doesn't know which account this is, so it hears and sends nothing. Give access again.",
-};
+/** An account as its platform tells it apart, such as "Rome (@rome_bot)"; the
+ *  service's name where it says neither. */
+export function accountTitle(kind: Kind, { name, handle }: Account): string {
+  if (name && handle && name !== handle) return `${name} (${handle})`;
+  return name ?? handle ?? kind.name;
+}
 
-/** Words the status core gives an account or a kind. `connect` words a kind
- *  with no account: unavailable, or not connected. */
-export function connectionStatus(
-  status: Status | null,
-  connect: Connect | null = null,
-): ConnectionStatus {
-  if (status?.state === "working") return { label: "Connected", tone: "success" };
-  if (status?.state === "needs-setup") {
-    return {
-      label: "Needs setup",
-      tone: "attention",
-      title: status.settings.map((setting) => setting.text).join(" "),
-    };
-  }
-  if (status?.state === "broken") {
-    return { label: "Broken", tone: "attention", title: BROKEN_TITLE[status.reason] };
-  }
-  if (connect && "unavailable" in connect) {
-    return { label: "Unavailable", tone: "muted", title: connect.unavailable };
-  }
-  return { label: "Not connected", tone: "muted" };
+/** Why an account needs the guardian, and nothing for one that works. */
+export function AttentionStatus({ account }: { account: Account }) {
+  const { t } = useTranslation("settings");
+  const { status, reconnect } = account;
+  if (status.state === "working") return null;
+  const words =
+    status.state === "needs-setup"
+      ? "needsSetup"
+      : status.reason === "access-refused"
+        ? "signInExpired"
+        : "accountUnknown";
+  return (
+    <span className="flex flex-col text-aux text-muted-foreground">
+      <span className="flex items-center gap-2">
+        <StatusDot tone="attention" />
+        {t(`connections.accounts.${words}`)}
+      </span>
+      {status.state === "broken" && reconnect && "unavailable" in reconnect ? (
+        <span>{reconnect.unavailable}</span>
+      ) : null}
+    </span>
+  );
 }
 
 const DOT_TONE: Record<DotTone, string> = {
@@ -70,7 +61,7 @@ export function StatusDot({ tone }: { tone: DotTone }) {
   );
 }
 
-/** A status dot + label, from `connectionStatus` or a status of its own. */
+/** A status dot + label. */
 export function StatusIndicator({
   status: resolved,
   className,
