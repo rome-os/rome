@@ -21,7 +21,8 @@ const target = {
     .trim()
     .min(1)
     .optional()
-    .describe("The GitHub account, by its login. Needed once several are connected."),
+    .describe("The GitHub account, by its login. Needed once several are connected.")
+    .meta({ "x-account-of": { service: "github" } }),
 };
 const oneTarget = [
   (value: { repo?: string; org?: string }) => Boolean(value.repo) !== Boolean(value.org),

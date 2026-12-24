@@ -28,7 +28,8 @@ const inputSchema = z
       .trim()
       .min(1)
       .optional()
-      .describe("The GitHub account, by its login. Needed once several are connected."),
+      .describe("The GitHub account, by its login. Needed once several are connected.")
+      .meta({ "x-account-of": { service: "github" } }),
     events: z
       .array(z.string().trim().min(1))
       .min(1)
