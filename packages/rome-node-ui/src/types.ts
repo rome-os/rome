@@ -12,6 +12,8 @@ export interface NodeDevice {
   /** Why the device runs nothing now, though it is connected. The one reason there is
    * today is an audit log it cannot write, so the card says that in the page's language. */
   problem?: string;
+  /** Its Rome is too old for something Rome can do with such a device. */
+  needsUpdate?: boolean;
 }
 
 /**

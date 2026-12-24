@@ -94,7 +94,7 @@ export function createDevices(deps: DevicesDeps): Devices {
       // It may have been removed, or have reported by itself, meanwhile.
       const device = current().find((each) => each.id === id);
       if (!device || reportsItself(device)) return;
-      const report = reportOfAnswer(id, info, device.report?.abilities ?? []);
+      const report = reportOfAnswer(id, info, device.report);
       if (report) yield* keep(report);
     });
 
@@ -253,6 +253,7 @@ export function createDevices(deps: DevicesDeps): Devices {
               ...(check?.audit?.state === "unavailable"
                 ? { problem: "It cannot write its log of what Rome asks, so it runs nothing." }
                 : {}),
+              ...(report?.needsUpdate ? { needsUpdate: true } : {}),
               ...(lastSeenAt ? { lastSeenAt: new Date(lastSeenAt).toISOString() } : {}),
               ...(report?.installId ? { installId: report.installId } : {}),
               ...(formerIds.length > 0 ? { formerIds } : {}),

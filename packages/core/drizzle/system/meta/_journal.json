@@ -1401,6 +1401,13 @@
       "when": 1798052034574,
       "tag": "0200_device_ability_personal",
       "breakpoints": true
+    },
+    {
+      "idx": 201,
+      "version": "6",
+      "when": 1798083064636,
+      "tag": "0201_device_needs_update",
+      "breakpoints": true
     }
   ]
 }

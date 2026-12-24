@@ -3,9 +3,9 @@
 // can run now, whose words and schemas are looked up, and only this file knows
 // that a device needs that.
 
-import { abilitiesOf, COMPUTER_ABILITIES } from "@rome-os/node-core";
+import { abilitiesOf, COMPUTER_ABILITIES, lacksTools } from "@rome-os/node-core";
 import { z } from "zod";
-import type { KnownReport, ReportedAbility } from "./reports.js";
+import type { KnownReport, Reported, ReportedAbility } from "./reports.js";
 
 const words = { title: z.string().min(1), summary: z.string().optional() };
 
@@ -75,11 +75,12 @@ const answerSchema = z.object({
 /** The report that `info`, a device's answer to `system.info`, stands for, or
  *  undefined for one that names nothing a computer runs. An ability that is in
  *  `before` alone stays, turned off: a computer whose switch is off names none.
- *  One that names others does not say why this one is gone. */
+ *  One that names others does not say why this one is gone. Whether it needs an
+ *  update stays too while an older version is switched off. */
 export function reportOfAnswer(
   device: string,
   info: unknown,
-  before: readonly ReportedAbility[],
+  before?: Pick<Reported, "abilities" | "needsUpdate">,
 ): KnownReport | undefined {
   const answer = answerSchema.safeParse(info);
   if (!answer.success) return undefined;
@@ -87,7 +88,7 @@ export function reportOfAnswer(
   // An older phone names actions too, and what it reported is not a computer's.
   const isOfComputer = ({ id }: ReportedAbility) =>
     answer.data.abilities !== undefined || COMPUTER_ABILITIES.some((ability) => ability.id === id);
-  const off = before
+  const off = (before?.abilities ?? [])
     .filter((known) => isOfComputer(known) && !now.some(({ id }) => id === known.id))
     .map(({ offBecause: _, ...known }) => ({
       ...known,
@@ -95,5 +96,8 @@ export function reportOfAnswer(
       ...(now.length === 0 ? { offBecause: "switched_off" as const } : {}),
     }));
   const abilities = [...now, ...off];
-  return abilities.length > 0 ? { device, abilities } : undefined;
+  const needsUpdate =
+    lacksTools(answer.data) ||
+    (now.length === 0 && !answer.data.abilities && before?.needsUpdate === true);
+  return abilities.length > 0 ? { device, abilities, needsUpdate } : undefined;
 }

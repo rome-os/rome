@@ -744,7 +744,7 @@
       "newFolderErrors": {
         "already_exists": "這裡已有同名的檔案或資料夾。",
         "invalid_name": "資料夾名稱不能包含 / 或 \\。",
-        "upgrade_required": "請先在這台裝置上更新 rome-node，才能新增資料夾。",
+        "upgrade_required": "請先在這台裝置上更新 Rome，才能新增資料夾。",
         "offline": "裝置離線。",
         "not_found": "這個資料夾已不存在。",
         "not_a_directory": "這個路徑不是資料夾。",
@@ -754,11 +754,11 @@
       "thisDevice": "本機",
       "reasons": {
         "offline": "離線",
-        "upgrade_required": "需更新 rome-node"
+        "upgrade_required": "需要更新"
       },
       "errors": {
         "offline": "裝置離線。",
-        "upgrade_required": "請先在這台裝置上更新 rome-node，才能瀏覽資料夾。",
+        "upgrade_required": "請先在這台裝置上更新 Rome，才能瀏覽資料夾。",
         "not_found": "這個資料夾已不存在。",
         "not_a_directory": "這個路徑不是資料夾。",
         "permission_denied": "裝置上的使用者無權讀取這個資料夾。",

@@ -18,6 +18,7 @@ export interface NodeUiMessages {
     chart: Plural;
     /** Shown when a device reports that its audit log cannot be written. */
     auditUnavailable: string;
+    needsUpdate: string;
     /** When a device that is not connected last reached Rome Cloud. `{when}` is "3 days ago". */
     lastActive: string;
   };
@@ -125,6 +126,7 @@ const en: NodeUiMessages = {
     chart: { one: "{count} command in 24 h", other: "{count} commands in 24 h" },
     auditUnavailable:
       "This computer's audit log is unavailable, so it refuses remote actions. Check it on that computer.",
+    needsUpdate: "Rome on this computer is too old for some features. Update it on that computer.",
     lastActive: "Last active {when}",
   },
   chart: {
@@ -244,6 +246,7 @@ const zhCN: NodeUiMessages = {
   card: {
     chart: { one: "24 小时 {count} 条命令", other: "24 小时 {count} 条命令" },
     auditUnavailable: "这台电脑的审计日志不可用，远程操作会被拒绝。请在那台电脑上查看。",
+    needsUpdate: "这台电脑上的 Rome 版本太旧，有些功能用不了。请在那台电脑上更新。",
     lastActive: "上次活跃于{when}",
   },
   chart: {
@@ -356,6 +359,7 @@ const zhHant: NodeUiMessages = {
   card: {
     chart: { one: "24 小時 {count} 條指令", other: "24 小時 {count} 條指令" },
     auditUnavailable: "這台電腦的稽核記錄無法使用，因此會拒絕遠端操作。請在該電腦上查看。",
+    needsUpdate: "這台電腦上的 Rome 版本太舊，有些功能無法使用。請在該電腦上更新。",
     lastActive: "上次活躍於{when}",
   },
   chart: {
@@ -466,6 +470,8 @@ const ja: NodeUiMessages = {
     chart: { one: "24 時間で {count} 件のコマンド", other: "24 時間で {count} 件のコマンド" },
     auditUnavailable:
       "このコンピュータは監査ログを使用できないため、リモート操作を拒否します。該当するコンピュータでログを確認してください。",
+    needsUpdate:
+      "このコンピュータの Rome は古いため、一部の機能を使えません。該当するコンピュータで更新してください。",
     lastActive: "最終アクティブ: {when}",
   },
   chart: {

@@ -1,4 +1,4 @@
-import type { DeviceFolder, DeviceList } from "@rome/api-types/devices";
+import type { DeviceFolder, FolderDevice } from "@rome/api-types/devices";
 import type { ChatKind, ChatMessageSender, TranscriptPart } from "@rome/api-types/chat";
 import type { ConciergeChatConnection } from "@rome/api-types/concierge";
 import type { TraceErrorEvent, TraceEventDto, TraceSummary } from "@rome/api-types/trace-segments";
@@ -267,7 +267,7 @@ export interface ProjectCatalog {
  */
 export interface ChatLocations {
   projects: ProjectCatalog;
-  devices: DeviceList["devices"] | null;
+  devices: FolderDevice[] | null;
 }
 
 export interface PendingUpload {

@@ -52,6 +52,9 @@ export interface Device {
   readonly lastSeenAt?: string;
   /** Why it runs nothing now, though it is online. */
   readonly problem?: string;
+  /** Its Rome is too old for something Rome can do with such a device, so the
+   *  person should update it there. As last learned from the device. */
+  readonly needsUpdate?: boolean;
   /** The phone itself, the same after a new sign-in. Synced data is kept by it. */
   readonly installId?: string;
   /** The ids this same phone had before it signed in again, known by its

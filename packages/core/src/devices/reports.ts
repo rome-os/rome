@@ -1,7 +1,7 @@
 // What devices last reported, between the table's rows and the module's form.
 
 import type { ComputerBytes } from "@rome-os/node-core";
-import type { Ability, DeviceReport, ReportedTool } from "./devices.js";
+import type { Ability, Device, DeviceReport, ReportedTool } from "./devices.js";
 import type { Permission, StoredReport } from "./report.js";
 import type { DeviceConnection } from "./repository.js";
 
@@ -18,6 +18,7 @@ export type ReportedAbility = Omit<DeviceReport["abilities"][number], "tools"> &
 /** A report, with what the module knows of its tools. */
 export type KnownReport = Omit<DeviceReport, "abilities"> & {
   readonly abilities: readonly ReportedAbility[];
+  readonly needsUpdate?: Device["needsUpdate"];
 };
 
 /** One device's last report. */
@@ -28,6 +29,7 @@ export interface Reported {
   readonly platform?: string;
   readonly installId?: string;
   readonly at: number;
+  readonly needsUpdate?: boolean;
   readonly abilities: readonly ReportedAbility[];
 }
 
@@ -43,6 +45,7 @@ export function reportsOf(rows: readonly DeviceConnection[]): ReadonlyMap<string
       ...(platform ? { platform } : {}),
       ...(row.originId ? { installId: row.originId } : {}),
       at: Math.max(before?.at ?? 0, Date.parse(row.lastSeenAt)),
+      ...(row.needsUpdate ? { needsUpdate: true } : {}),
       abilities: [...(before?.abilities ?? []), abilityOf(row)],
     });
   }
@@ -108,6 +111,7 @@ export function storedReportOf(
       ...(platform ? { platform } : {}),
       ...(report.installId ? { originId: report.installId } : {}),
     },
+    ...(report.needsUpdate ? { needsUpdate: true } : {}),
     connections: report.abilities.map((ability) => {
       const row = before.find(({ capability }) => capability === ability.id);
       return {
