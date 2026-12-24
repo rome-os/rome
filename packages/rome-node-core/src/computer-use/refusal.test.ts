@@ -11,7 +11,6 @@ it.each([
   ["security_prompt_active", "blocked", "password prompt"],
   ["screen_capture_prompt_active", "blocked", "clicking Allow"],
   ["console_unavailable", "unavailable", "unlock"],
-  ["screen_covered", "blocked", "is not locked"],
   ["app_blocked", "blocked", "allowed window"],
   ["blocked_app", "blocked", "allowed window"],
   ["window_occluded", "blocked", "covering window"],

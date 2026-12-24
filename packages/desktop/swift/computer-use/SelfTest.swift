@@ -14,10 +14,6 @@ import Security
 
 final class SelfTest {
     private var assertions = 0
-    private static let verifiedRemoteSigning = TrustedRemoteOverlay.SigningIdentity(
-        teamID: "PU9BNSBJW7", identifier: "com.netease.uuremote.server", flags: SecCodeSignatureFlags.runtime.rawValue
-    )
-
     static func run() throws {
         let test = SelfTest()
         try test.identity()
@@ -127,7 +123,7 @@ final class SelfTest {
         let binary = "/System/Library/Frameworks/LocalAuthentication.framework/Versions/A/Support/coreautha.bundle/Contents/MacOS/coreautha"
         func refusal(_ rows: [[String: Any]], active: Bool = true, path: String = binary) -> String? {
             DesktopAccess.consoleFailure(rows, sessionAvailable: active, isWindowServer: { _ in false },
-                                         executablePath: { $0 == 201 ? path : nil }, trustedOverlay: { _ in false })?.code
+                                         executablePath: { $0 == 201 ? path : nil }, hasExited: { _ in false })?.code
         }
         try expect(refusal([prompt]) == "security_prompt_active", "a macOS password prompt blocks input on an active console")
         try expect(refusal([prompt], path: binary.replacingOccurrences(of: "/Versions/A/", with: "/")) == "security_prompt_active",
@@ -293,49 +289,37 @@ final class SelfTest {
             16: "/usr/libexec/PrivacySurface",
             18: "/Library/Input Methods/BaiduIM.app/Contents/MacOS/BaiduIM",
         ]
-        func available(_ rows: [[String: Any]], trust: ([String: Any]) -> Bool = { _ in false }) -> Bool {
+        func available(_ rows: [[String: Any]]) -> Bool {
             DesktopAccess.consoleFailure(rows, sessionAvailable: true, isWindowServer: { $0 == 12 },
-                                         executablePath: { paths[$0] }, trustedOverlay: trust) == nil
+                                         executablePath: { paths[$0] }, hasExited: { _ in false }) == nil
         }
         try expect(available([[layer: 0], cursor]), "authenticated system cursor leaves the console available")
         var impostor = cursor
-        impostor[pid] = 13
-        try expect(!available([impostor]), "a third-party window at the cursor level requires an authenticated overlay")
+        impostor[pid] = 17
+        try expect(!available([impostor]), "a window named Window Server from an unverifiable owner is not the cursor")
         try expect(available([[layer: saver + 100, pid: 13]]), "an ordinary high overlay leaves the console available")
         try expect(!available([[layer: saver, pid: 14]]), "the screen saver makes the console unavailable")
         try expect(!available([[layer: saver, pid: 15]]), "the system login window makes the console unavailable")
         try expect(!available([[layer: saver, pid: 16]]), "a protected system executable can own a private surface")
         try expect(!available([[layer: saver, pid: 17]]), "an unverifiable high-layer owner fails closed")
-        try expect(!available([[layer: CGShieldingWindowLevel(), pid: 13]]), "an untrusted shield level window blocks the console")
-        try smallShieldWindows(paths: paths)
         let maximumLayer = CGWindowLevelForKey(.maximumWindow)
-        let sharing = kCGWindowSharingState as String
-        let privateOverlay = [layer: maximumLayer, pid: 13, sharing: 0]
-        let publicOverlay = [layer: maximumLayer, pid: 13, sharing: 1]
-        func allowOverlay(_ row: [String: Any]) -> Bool {
-            TrustedRemoteOverlay.matches(row) { $0 == 13 ? Self.verifiedRemoteSigning : nil }
-        }
-        try expect(available([privateOverlay], trust: allowOverlay),
-                   "a verified private remote overlay at the maximum level leaves the console available")
-        try expect(!available([privateOverlay]), "an unverified private maximum-layer overlay blocks the console")
-        try expect(!available([publicOverlay], trust: allowOverlay) &&
-                   !available([[layer: maximumLayer, pid: 13]], trust: allowOverlay),
-                   "the allowlist requires explicit disabled window sharing")
-        try expect(!TrustedRemoteOverlay.matches([layer: saver - 1, pid: 13, sharing: 0]) { _ in Self.verifiedRemoteSigning },
-                   "the allowlist excludes ordinary UI from the verified process")
-        for signing in [
-            TrustedRemoteOverlay.SigningIdentity(teamID: "EXAMPLE123", identifier: Self.verifiedRemoteSigning.identifier,
-                                                flags: Self.verifiedRemoteSigning.flags),
-            TrustedRemoteOverlay.SigningIdentity(teamID: Self.verifiedRemoteSigning.teamID, identifier: "com.example.remote",
-                                                flags: Self.verifiedRemoteSigning.flags),
-            TrustedRemoteOverlay.SigningIdentity(teamID: Self.verifiedRemoteSigning.teamID,
-                                                identifier: Self.verifiedRemoteSigning.identifier, flags: 0),
-        ] {
-            try expect(!available([privateOverlay]) { row in TrustedRemoteOverlay.matches(row) { _ in signing } },
-                       "a mismatched team, signing ID or runtime flag cannot exempt a shield-level window")
-        }
+        try thirdPartyWindows(paths: paths)
+        try captureConsentCode()
         try expect(!available([[layer: maximumLayer, pid: 15]]) && !available([[layer: maximumLayer, pid: 17]]),
                    "system shields and unverifiable owners still lock the console at the maximum level")
+        let session: [String: Any] = [kCGSessionUserIDKey as String: getuid(), kCGSessionOnConsoleKey as String: true,
+                                      kCGSessionLoginDoneKey as String: true]
+        try expect(DesktopAccess.sessionUnlocked(session), "a session without the lock key is unlocked")
+        for (locked, expected) in [(true, false), (false, true)] {
+            try expect(DesktopAccess.sessionUnlocked(session.merging(["CGSSessionScreenIsLocked": locked]) { $1 }) == expected,
+                       "the lock key refuses a locked session")
+        }
+        for key in [kCGSessionUserIDKey, kCGSessionOnConsoleKey, kCGSessionLoginDoneKey] as [CFString] {
+            var partial = session
+            partial[key as String] = nil
+            partial["CGSSessionScreenIsLocked"] = false
+            try expect(!DesktopAccess.sessionUnlocked(partial), "the lock key cannot admit an incomplete session")
+        }
         try expect(DesktopAccess.consoleFailure(nil, sessionAvailable: true)?.code == "console_unavailable", "missing window list fails closed")
         let access = DesktopAccess()
         try access.recording(granted: false, required: false)
@@ -344,57 +328,47 @@ final class SelfTest {
         try rejects("screen_recording_permission_required") { try access.recording(granted: false, required: false) }
     }
 
-    private func smallShieldWindows(paths: [pid_t: String]) throws {
-        let aboveCursor = CGWindowLevelForKey(.cursorWindow) + 1
-        let shield = CGShieldingWindowLevel()
+    private func thirdPartyWindows(paths: [pid_t: String]) throws {
         let display = CGRect(x: 0, y: 0, width: 1920, height: 1080)
-        let ime = stackRow(30, 18, CGRect(x: 0, y: 1079, width: 1, height: 1), layer: aboveCursor, owner: "百度输入法")
-        func failure(_ rows: [[String: Any]]) -> Failure? {
+        func failure(_ rows: [[String: Any]], exited: Set<pid_t> = []) -> String? {
             DesktopAccess.consoleFailure(rows, sessionAvailable: true, isWindowServer: { _ in false },
-                                         executablePath: { paths[$0] }, trustedOverlay: { _ in false })
+                                         executablePath: { paths[$0] }, hasExited: exited.contains)?.code
         }
-        try expect(failure([ime, stackRow(1, 20, display)]) == nil,
-                   "an input method's 1×1 window above the cursor leaves the console available")
-        let tiles = [stackRow(31, 18, CGRect(x: 0, y: 0, width: 3, height: 3), layer: shield),
-                     stackRow(32, 18, CGRect(x: 10, y: 0, width: 3, height: 3), layer: shield)]
-        try expect(failure(tiles)?.code == "screen_covered", "an owner's small shield windows count together")
-        try expect(failure([stackRow(33, 18, CGRect(x: 0, y: 0, width: 4, height: 4), layer: shield)]) == nil,
-                   "a window at the area limit is small")
-        var unmeasured = ime
-        unmeasured[kCGWindowBounds as String] = nil
-        try expect(failure([unmeasured])?.code == "console_unavailable", "a shield window without bounds fails closed")
-        try expect(failure([stackRow(34, 15, CGRect(x: 0, y: 0, width: 1, height: 1), layer: shield)])?.code == "console_unavailable",
-                   "a small system shield still locks the console")
-        try expect(failure([stackRow(35, 17, CGRect(x: 0, y: 0, width: 1, height: 1), layer: shield)])?.code == "console_unavailable",
-                   "a small window from an unverifiable owner still locks the console")
+        let system = stackRow(34, 15, CGRect(x: 0, y: 0, width: 1, height: 1), layer: CGShieldingWindowLevel())
+        let unknown = stackRow(35, 17, CGRect(x: 0, y: 0, width: 1, height: 1), layer: CGShieldingWindowLevel())
+        let saver = stackRow(36, 15, display, layer: CGWindowLevelForKey(.screenSaverWindow))
+        for layer in [CGShieldingWindowLevel(), CGWindowLevelForKey(.cursorWindow), CGWindowLevelForKey(.maximumWindow)] {
+            for bounds in [CGRect(x: 0, y: 1079, width: 1, height: 1), CGRect(x: 350, y: 400, width: 430, height: 86), display] {
+                let window = stackRow(30, 18, bounds, layer: layer, owner: "百度输入法")
+                try expect(failure([window, stackRow(1, 20, display)]) == nil,
+                           "a third-party window of any size and level leaves the console available")
+                for shield in [system, unknown, saver] {
+                    try expect(failure([window, shield]) == "console_unavailable" && failure([shield, window]) == "console_unavailable",
+                               "a third-party window cannot hide a system shield, an unverifiable owner or the login window")
+                }
+            }
+        }
+        try expect(failure([unknown], exited: [17]) == nil, "the last window of an app that quit leaves the console available")
+        try expect(failure([unknown, system], exited: [17]) == "console_unavailable", "an exited owner does not hide a system shield")
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try child.run()
+        child.waitUntilExit()
+        try expect(WindowServerRows.hasExited(child.processIdentifier) && !WindowServerRows.hasExited(getpid()) &&
+                   !WindowServerRows.hasExited(1), "only a process that is gone counts as exited")
+        for path in ["/System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow", "/usr/libexec/PrivacySurface",
+                     "relative/path", "", nil] as [String?] {
+            try expect(!DesktopAccess.isThirdParty(path), "a system program or unreadable path is not a third-party owner")
+        }
+        for path in ["/Applications/Overlay.app/Contents/MacOS/Overlay", "/Library/Input Methods/BaiduIM.app/Contents/MacOS/BaiduIM",
+                     "/usr/local/bin/overlay"] {
+            try expect(DesktopAccess.isThirdParty(path), "an installed program is a third-party owner")
+        }
+    }
 
-        let cover = stackRow(36, 13, display, layer: shield, owner: "Overlay")
-        let covered = try require(failure([cover, ime]), "a full-screen cover blocks the console")
-        try expect(covered.code == "screen_covered" && covered.occluder?.pid == 13 && covered.occluder?.app == "Overlay" &&
-                   covered.occluder?.window == 36 && covered.occluder?.bounds == display,
-                   "a third-party cover names its owner and window")
-        let saverRow = [kCGWindowLayer as String: CGWindowLevelForKey(.screenSaverWindow), kCGWindowOwnerPID as String: 15] as [String: Any]
-        try expect(failure([cover, saverRow])?.code == "console_unavailable", "a locked screen behind a cover reports the lock")
-
-        let current = try Wire.request(Data(#"{"v":1,"id":"1","method":"windows","coverCode":true}"#.utf8))
+    private func captureConsentCode() throws {
         let legacy = try Wire.request(Data(#"{"v":1,"id":"1","method":"windows","promptCode":true}"#.utf8))
-        let (reply, _) = try decode(Wire.failure(current, covered))
-        let error = reply["error"] as? [String: Any]
-        let occluder = error?["occluder"] as? [String: Any]
-        try expect(error?["code"] as? String == "screen_covered" && occluder?["pid"] as? Int == 13 &&
-                   occluder?["app"] as? String == "Overlay" && occluder?["window"] as? Int == 36 &&
-                   occluder?["bounds"] as? [Double] == [0, 0, 1920, 1080],
-                   "a host that understands the code gets the covering window on any method")
-        let (legacyReply, _) = try decode(Wire.failure(legacy, covered))
-        try expect(legacyReply["error"] as? [String: String] == ["code": "console_unavailable"],
-                   "an older host gets the old code and no occluder")
-        let (helloReply, _) = try decode(Wire.failure("1", covered.code, promptCode: true, occluder: covered.occluder))
-        try expect(helloReply["error"] as? [String: String] == ["code": "console_unavailable"],
-                   "a hello without coverCode gets the old code")
-        let hello = try Hello(Data(#"{"params":{"sessionApi":8,"coverCode":true}}"#.utf8), preferred: ["en"])
         let oldHello = try Hello(Data(#"{"params":{"sessionApi":8,"promptCode":true}}"#.utf8), preferred: ["en"])
-        try expect(hello.coverCode && !oldHello.coverCode, "hello carries whether the host understands screen_covered")
-
         let consent = Failure("screen_capture_prompt_active")
         let capturing = try Wire.request(Data(#"{"v":1,"id":"1","method":"get","capturePromptCode":true}"#.utf8))
         let (consentReply, _) = try decode(Wire.failure(capturing, consent))
@@ -1965,11 +1939,19 @@ final class SelfTest {
                     below: [[String: Any]] = [], displays: [CGRect]? = [display],
                     refresh: ([[String: Any]]) -> [[String: Any]]? = { $0 },
                     trustedDock: ([String: Any]) -> (() -> Bool)? = verifyDock,
-                    hit: (CGPoint) -> CGWindowID?) throws {
+                    paths: [pid_t: String] = [:], hit: (CGPoint) -> CGWindowID?) throws {
             let stack = above + [stackRow(target.id, target.pid, target.bounds)] + below
             try WindowInput.verifyStack(stack, target: target, point: point, refreshRows: { refresh(stack) },
                                         isWindowServer: { _ in false }, windowHit: hit,
-                                        trustedDock: trustedDock, displayBounds: { displays })
+                                        trustedDock: trustedDock, displayBounds: { displays }, executablePath: { paths[$0] })
+        }
+
+        let candidateID: CGWindowID = 22
+        let candidate = stackRow(candidateID, 103, bounds, layer: CGWindowLevelForKey(.maximumWindow))
+        let overlayPath = [103: "/Applications/Overlay.app/Contents/MacOS/Overlay"] as [pid_t: String]
+        for location in [point, nil] as [CGPoint?] {
+            try verify([candidate, dock], at: location, paths: overlayPath) { _ in candidateID }
+            try rejects("window_occluded") { try verify([candidate, dock], at: location) { _ in candidateID } }
         }
 
         let overlayRow = stackRow(30, 102, bounds)
@@ -2806,26 +2788,31 @@ final class SelfTest {
         let highLayer = CGWindowLevelForKey(.screenSaverWindow) + 100
         let highOverlay = stackRow(14, 97, bounds, layer: highLayer)
         let highOverlayAway = stackRow(15, 97, bounds.offsetBy(dx: 400, dy: 0), layer: highLayer)
-        var remoteOverlay = stackRow(16, 97, bounds.insetBy(dx: -200, dy: -200), layer: CGWindowLevelForKey(.maximumWindow))
-        remoteOverlay[kCGWindowSharingState as String] = 0
         func verify(_ rows: [[String: Any]], at point: CGPoint? = nil, target: WindowRow = target,
-                    verified: Bool = true, hit: (CGPoint) -> CGWindowID? = { _ in nil }) throws {
+                    paths: [pid_t: String] = [:], hit: (CGPoint) -> CGWindowID? = { _ in nil }) throws {
             try WindowInput.verifyStack(rows, target: target, point: point, refreshRows: { nil },
-                                        isWindowServer: { $0 == 99 },
-                                        trustedOverlay: { row in
-                TrustedRemoteOverlay.matches(row) { verified && $0 == 97 ? Self.verifiedRemoteSigning : nil }
-            }, windowHit: hit, executablePath: { $0 == 96 ? "/Library/Input Methods/BaiduIM.app/Contents/MacOS/BaiduIM" : nil })
+                                        isWindowServer: { $0 == 99 }, windowHit: hit, executablePath: { paths[$0] })
         }
-        let imeLayer = CGWindowLevelForKey(.cursorWindow) + 1
-        let imePixel = CGRect(x: bounds.minX, y: bounds.maxY - 1, width: 1, height: 1)
-        let ime = stackRow(20, 96, imePixel, layer: imeLayer, owner: "百度输入法")
-        try verify([ime, expected])
-        try verify([ime, expected], at: point)
-        try rejects("window_occluded") { try verify([ime, expected], at: CGPoint(x: imePixel.midX, y: imePixel.midY)) }
-        let imeTiles = [stackRow(21, 96, CGRect(x: bounds.minX, y: bounds.minY, width: 3, height: 3), layer: imeLayer),
-                        stackRow(22, 96, CGRect(x: bounds.minX + 10, y: bounds.minY, width: 3, height: 3), layer: imeLayer)]
-        try rejects("window_occluded") { try verify(imeTiles + [expected]) }
-        try rejects("window_occluded") { try verify([stackRow(23, 95, imePixel, layer: imeLayer), expected]) }
+        let imePath = "/Library/Input Methods/BaiduIM.app/Contents/MacOS/BaiduIM"
+        for layer in [3, highLayer, CGShieldingWindowLevel(), CGWindowLevelForKey(.maximumWindow)] {
+            for cover in [CGRect(x: point.x - 5, y: point.y - 5, width: 10, height: 10), bounds, bounds.insetBy(dx: -200, dy: -200)] {
+                let overlay = stackRow(20, 96, cover, layer: layer, owner: "百度输入法")
+                for location in [point, nil] as [CGPoint?] {
+                    try verify([overlay, expected], at: location, paths: [96: imePath])
+                    for path in ["/System/Library/CoreServices/Alert.app/Contents/MacOS/Alert", nil] as [String?] {
+                        try rejects("window_occluded") {
+                            try verify([overlay, expected], at: location, paths: path.map { [96: $0] } ?? [:])
+                        }
+                    }
+                    try rejects("window_occluded") {
+                        try verify([overlay, stackRow(21, 95, cover, layer: layer), expected], at: location, paths: [96: imePath])
+                    }
+                }
+            }
+        }
+        let ownPath = [pid: "/Applications/Target.app/Contents/MacOS/Target"]
+        try rejects("window_occluded") { try verify([popup, expected], at: point, paths: ownPath) }
+        try rejects("window_occluded") { try verify([stackRow(17, pid, bounds, layer: highLayer), expected], paths: ownPath) }
         try verify([cursor, adjacent, expected, helper], at: point)
         try verify([expected, adjacent, helper])
         try rejects("window_coordinate_out_of_bounds") { try verify([expected], at: CGPoint(x: -70, y: 70)) }
@@ -2862,26 +2849,11 @@ final class SelfTest {
         }
         try expect((try? verify([highOverlayAway, expected], at: point)) != nil,
                    "a high overlay outside the target does not block input")
-        try expect((try? verify([remoteOverlay, expected], at: point, hit: { $0 == point ? target.id : nil })) != nil,
-                   "a private full-screen remote overlay allows a pointer hit on the bound window")
         let badgeID: CGWindowID = 18
         let badgeBounds = CGRect(x: bounds.minX + 6, y: bounds.minY + 6, width: 66, height: 20)
         let badge = stackRow(badgeID, pid, badgeBounds)
         try verify([badge, expected], at: point)
-        try expect((try? verify([remoteOverlay, expected], hit: {
-            $0 == CGPoint(x: bounds.midX, y: bounds.midY) ? target.id : nil
-        })) != nil,
-                   "keyboard input can use a verified pass-through point in the overlap")
-        try rejects("window_occluded") { try verify([remoteOverlay, expected], at: point) }
-        try rejects("window_occluded") { try verify([remoteOverlay, expected], at: point, verified: false, hit: { _ in target.id }) }
-        try rejects("window_occluded") { try verify([remoteOverlay, expected], verified: false, hit: { _ in target.id }) }
-        var shareableOverlay = remoteOverlay
-        shareableOverlay[kCGWindowSharingState as String] = 1
-        try rejects("window_occluded") { try verify([shareableOverlay, expected], at: point, hit: { _ in target.id }) }
         try rejects("window_occluded") { try verify([stackRow(17, pid, bounds, layer: highLayer), expected], hit: { _ in target.id }) }
-        try verify([remoteOverlay, helper, expected], at: point, hit: { _ in target.id })
-        try rejects("window_occluded") { try verify([remoteOverlay, helper, expected], at: point, hit: { _ in 8 }) }
-        try rejects("window_occluded") { try verify([remoteOverlay, helper, expected], hit: { _ in 8 }) }
         try verify([helper, document, expected], at: point)
         try verify([helper, document, popup, expected])
         try rejects("window_occluded") { try verify([popup, expected], at: point) }
@@ -3633,10 +3605,6 @@ final class SelfTest {
         try expect(ended.drain() == ["cleanup"] && idle.terminating, "stop and terminate schedule one cleanup")
         idle.updateBindings(false)
         try expect(idle.status()["stop"] as? String == "stop_confirmed", "stop confirms once bindings clear")
-        let covered = Admission()
-        covered.terminate("screen_covered")
-        try expect(covered.locallyStopped, "a covered screen stops admission as a lock does")
-        try rejects("screen_covered") { try covered.begin() }
         let early = Admission()
         _ = early.stop()
         early.whenStopped { ended.record("late observer") }

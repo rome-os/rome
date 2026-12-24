@@ -39,7 +39,6 @@ const params: RequestParams = {
     locale: "ja-JP",
     includeAccess: true,
     promptCode: true,
-    coverCode: true,
     capturePromptCode: true,
     sessionApi: 8,
   },
@@ -91,7 +90,6 @@ const invalidParams = {
     { locale: 123 },
     { includeAccess: "true" },
     { promptCode: "true" },
-    { coverCode: "true" },
     { capturePromptCode: "true" },
     { paused: 1 },
     { consentMode: "session_only" },
@@ -251,34 +249,6 @@ describe("Computer Use v1 protocol", () => {
     expect(() => parseResponse({ ...legacy, error: { code: "busy", occluder } }, "act")).toThrow(
       "invalid_frame",
     );
-  });
-
-  it("accepts the covering window on screen_covered for any method", () => {
-    const occluder = {
-      pid: 505,
-      bundleId: "com.baidu.inputmethod.BaiduIM",
-      app: "百度输入法",
-      layer: 2147483631,
-      window: 4754,
-      bounds: [0, 0, 1920, 1080],
-    };
-    for (const method of ["hello", "windows", "bind", "act"] as const) {
-      const reply = { v: 1, id: "1", ok: false, error: { code: "screen_covered", occluder } };
-      expect(parseResponse(reply, method)).toEqual(reply);
-      const bare = { v: 1, id: "1", ok: false, error: { code: "screen_covered" } };
-      expect(parseResponse(bare, method)).toEqual(bare);
-    }
-    expect(() =>
-      parseResponse({ v: 1, id: "1", ok: false, error: { code: "console_unavailable", occluder } }),
-    ).toThrow("invalid_frame");
-    expect(() =>
-      parseResponse({
-        v: 1,
-        id: "1",
-        ok: false,
-        error: { code: "screen_covered", occluder: { ...occluder, title: "Private" } },
-      }),
-    ).toThrow("invalid_frame");
   });
 
   it("bounds IDs and action values by UTF-8 byte length", () => {
