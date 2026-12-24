@@ -3065,6 +3065,19 @@ final class SelfTest {
         lookup = { name, flags in name == "q" ? (12, flags) : nil }
         try run(action("key_press", ["key": "cmd+q"]))
         try expect(events.first?.getIntegerValueField(.keyboardEventKeycode) == 12, "character shortcut uses layout key code")
+        func unicode(_ event: CGEvent) -> [UniChar] {
+            var chars = [UniChar](repeating: 0, count: 16)
+            var count = 0
+            event.keyboardGetUnicodeString(maxStringLength: chars.count, actualStringLength: &count,
+                                           unicodeString: &chars)
+            return Array(chars.prefix(count))
+        }
+        lookup = { _, _ in (12, .maskShift) }
+        try run(action("key_press", ["key": "Ж"]))
+        try expect(events.count == 2 && events.allSatisfy {
+            $0.getIntegerValueField(.keyboardEventKeycode) == 12 && $0.flags.contains(.maskShift) && unicode($0) == Array("Ж".utf16)
+        }, "an unmodified character keeps its key code and carries its text")
+        lookup = { name, flags in name == "q" ? (12, flags) : nil }
         try rejects("key_unavailable") { try run(action("key_press", ["key": "cmd+🪴"])) }
         try run(action("key_press", ["key": "🪴"]))
         try expect(events.map(\.type) == [.keyDown, .keyUp], "unmapped unmodified character uses Unicode")
@@ -3073,13 +3086,6 @@ final class SelfTest {
             $0.getIntegerValueField(.keyboardEventKeycode) == 53 && $0.flags.isEmpty
         }, "Escape uses a physical down/up pair with clear flags")
 
-        func unicode(_ event: CGEvent) -> [UniChar] {
-            var chars = [UniChar](repeating: 0, count: 16)
-            var count = 0
-            event.keyboardGetUnicodeString(maxStringLength: chars.count, actualStringLength: &count,
-                                           unicodeString: &chars)
-            return Array(chars.prefix(count))
-        }
         let text = "7*8🪴e\u{301}👨‍👩‍👧‍👦"
         try run(action("type_text", ["text": text]))
         let payloads = text.flatMap { character in Array(repeating: Array(character.utf16), count: 2) }

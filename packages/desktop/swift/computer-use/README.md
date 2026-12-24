@@ -371,6 +371,8 @@ Named keys are case-insensitive. Use `return`, `enter`, `tab`, `escape`,
 `backspace`, `delete` (forward delete), `space`, `up`, `down`, `left`,
 `right`, `home`, `end`, `page_up`, `page_down`, or `f1` through `f12`.
 A single character of up to 16 UTF-16 units uses the current keyboard layout.
+Without modifiers its key events also carry the character, so an input method
+such as Pinyin inserts it instead of starting a composition.
 Unmapped characters can use Unicode input when no modifiers are supplied.
 `type_text` accepts 1–16384 UTF-8 bytes and sends a key pair per grapheme.
 Graphemes over 16 UTF-16 units send one pair per Unicode scalar.
