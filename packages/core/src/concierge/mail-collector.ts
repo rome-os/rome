@@ -53,8 +53,9 @@ export async function collectMail(
   const isNamed = (its: { account: string }) =>
     typeof named === "string" && sameAccount(its.account, named);
   // An account is named by what its sign-in says, which a reconnect may change and two
-  // may share. So with several, the mailbox's own address tells, the named one asked first.
-  const [only] = mailboxes.length === 1 && isNamed(mailboxes[0]!) ? mailboxes : [];
+  // may share. So the mailbox's own address tells, the named one asked first. The only
+  // mailbox need not be asked when its account goes by that address.
+  const sure = mailboxes.length === 1 && sameAccount(mailboxes[0]!.account, account);
   const reached = [
     ...mailboxes.filter(isNamed),
     ...mailboxes.filter((its) => !isNamed(its)),
@@ -72,7 +73,7 @@ export async function collectMail(
       continue;
     }
     try {
-      if (!only && (await its.address(AbortSignal.timeout(READ_MS))) !== account) continue;
+      if (!sure && (await its.address(AbortSignal.timeout(READ_MS))) !== account) continue;
     } catch (error) {
       // One that cannot say its address does not keep the mail from another that can.
       if (each.state() === "working") failures.push(error);

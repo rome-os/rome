@@ -234,7 +234,7 @@ describe("mail collection", () => {
       const states = { work };
       const home = mailbox("google-1", names[0]!, ME, () => "working");
       const office = mailbox("google-2", names[1]!, WORK, () => states.work);
-      const both = [home, office];
+      let both = [home, office];
       const collect = (each: Event) =>
         collectMail(
           {
@@ -252,7 +252,10 @@ describe("mail collection", () => {
         );
       const of = (account: string, messageId = "m1") =>
         event({ account, emailAddress: account, messageId }, new Date());
-      return { home, office, states, collect, of };
+      const disconnect = (id: string) => {
+        both = both.filter(({ held }) => held.connectionId !== id);
+      };
+      return { home, office, states, collect, of, disconnect };
     }
 
     it("reads each mail in the mailbox it came to", async () => {
@@ -303,10 +306,23 @@ describe("mail collection", () => {
       expect(s.office.read).not.toHaveBeenCalled();
     });
 
-    it("holds only the mail of the one that is broken", async () => {
+    it("asks the one that is left for its address when it goes by another name", async () => {
+      const s = two("working", ["Mei", "Mei"]);
+      s.disconnect("google-2");
+      const of = (emailAddress: string) => event({ account: "Mei", emailAddress }, new Date());
+      expect(await s.collect(of(WORK))).toBe("rejected");
+      expect(s.home.read).not.toHaveBeenCalled();
+      await s.collect(of(ME));
+      expect(s.home.read).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["its own name", [ME, WORK]],
+      ["the other's name", ["Mei", "Mei"]],
+    ])("holds only the mail of the one that is broken, under %s", async (_, names) => {
       const test = createTestDb();
       const events = new Events(test.db);
-      const s = two("broken");
+      const s = two("broken", names);
       const answers: [unknown, string][] = [];
       const subscriptions = new MailSubscriptions(events);
       subscriptions.register(async (each) => {
@@ -316,7 +332,11 @@ describe("mail collection", () => {
       });
       subscriptions.start();
       const publish = (account: string, messageId: string) => {
-        const { topic, ...mail } = s.of(account, messageId);
+        const name = names[account === ME ? 0 : 1];
+        const { topic, ...mail } = event(
+          { account: name, emailAddress: account, messageId },
+          new Date(),
+        );
         events.publish(topic, { ...mail, id: `${account}:${messageId}` });
       };
       publish(WORK, "w1");

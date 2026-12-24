@@ -6,7 +6,7 @@ import { MAILBOXES } from "./new-mail.js";
 // retries independently. A mailbox that cannot be read yet pauses alone.
 export class MailSubscriptions {
   private readonly subscriptions: Subscription[];
-  /** By topic and account. */
+  /** By topic and mailbox address. */
   private pausedUntil = new Map<string, number>();
   private handler?: Handler;
   private started = false;
@@ -21,7 +21,7 @@ export class MailSubscriptions {
     this.handler = async (event) => {
       // A reconnect replaces the map so a late answer cannot pause the new account.
       const paused = this.pausedUntil;
-      const mailbox = `${event.topic} ${event.data.account ?? ""}`;
+      const mailbox = `${event.topic} ${String(event.data.emailAddress).trim().toLowerCase()}`;
       if ((paused.get(mailbox) ?? 0) > Date.now()) return "not_yet";
       const answer = await handler(event);
       if (answer === "not_yet") paused.set(mailbox, Date.now() + 20_000);
