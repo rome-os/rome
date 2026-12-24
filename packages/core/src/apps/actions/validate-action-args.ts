@@ -3,7 +3,14 @@ import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 // `useDefaults` fills a defaulted field before `required` runs. `defineAction`
 // emits its schema with `z.toJSONSchema`, which lists every `.default()` field
 // as required, though the action's own parse fills the field in.
-const argsSchemaValidator = new Ajv2020({ allErrors: true, strict: false, useDefaults: true });
+// Without `addUsedSchema`, a second schema with the `$id` of one checked before
+// would be refused, such as the same tool of another account.
+const argsSchemaValidator = new Ajv2020({
+  allErrors: true,
+  strict: false,
+  useDefaults: true,
+  addUsedSchema: false,
+});
 const compiledArgsSchemas = new WeakMap<Record<string, unknown>, ValidateFunction>();
 
 // RoutineEngine merges the trigger payload into args under this key on every
