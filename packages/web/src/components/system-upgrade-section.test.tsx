@@ -14,6 +14,7 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
+  localStorage.clear();
 });
 
 interface BuildInfoFixture {
@@ -109,13 +110,14 @@ function renderRow() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <FormRows>
         <SystemVersionRow />
       </FormRows>
     </QueryClientProvider>,
   );
+  return { ...view, queryClient };
 }
 
 const CHECK_AVAILABLE = {
@@ -142,6 +144,22 @@ describe("SystemVersionRow", () => {
     expect(await screen.findByText(/Unknown — source build or pre-versioned image/)).toBeTruthy();
     // Core rejects both upgrade verbs on an unversioned build, so the
     // dashboard must not offer the check at all.
+    expect(screen.getByText(/can't be upgraded here/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
+  });
+
+  it("still offers no check on an unversioned build after a later read fails", async () => {
+    mockBackend({
+      build: [
+        { status: 200, body: buildInfo({ version: null, builtAt: null }) },
+        { status: 503, body: { error: "down" } },
+      ],
+    });
+    const { queryClient } = renderRow();
+    await screen.findByText(/can't be upgraded here/);
+
+    await queryClient.refetchQueries({ queryKey: ["build-info"] });
+    await waitFor(() => expect(queryClient.getQueryState(["build-info"])?.status).toBe("error"));
     expect(screen.getByText(/can't be upgraded here/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
   });
@@ -390,6 +408,8 @@ describe("SystemVersionRow", () => {
   });
 
   it("shows an error with a retry when build info can't be loaded, not a loading placeholder", async () => {
+    // This browser last saw a build date and an upgrade notice.
+    localStorage.setItem("rome.loading-count.system.build-parts", "3");
     mockBackend({
       build: [
         { status: 500, body: { error: "boom" } },
@@ -401,6 +421,7 @@ describe("SystemVersionRow", () => {
 
     expect(await screen.findByText("Couldn't load version info.")).toBeTruthy();
     expect(screen.queryByText("…")).toBeNull();
+    expect(document.querySelector('[data-slot="skeleton"]')).toBeNull();
     // Whether this build supports upgrades is unknown, so the check must not
     // be offered.
     expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();

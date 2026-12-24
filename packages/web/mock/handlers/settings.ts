@@ -15,7 +15,10 @@ import {
 import { delay, http, HttpResponse } from "msw";
 import type { ComputerUseStatus } from "@rome/api-types/computer-use";
 import type { VoiceInputInfo } from "@rome/api-types/voice-input";
-import type { VoiceConversationInfo } from "@rome/api-types/voice-conversation";
+import {
+  VOICE_CONVERSATION_VOICES,
+  type VoiceConversationInfo,
+} from "@rome/api-types/voice-conversation";
 import {
   DEFAULT_RECAP_SETTINGS,
   type RecapSettings,
@@ -233,6 +236,12 @@ const aiToolsMockState =
       : (new URLSearchParams(window.location.search).get("aiTools") ?? "")
   ] ?? AI_TOOLS_MOCK_STATES.claude;
 
+const mockQuery = new URLSearchParams(typeof window === "undefined" ? "" : window.location.search);
+/** `?voice=on` on the mock dashboard's URL offers voice in Settings, and `?voice=signed-out`
+ *  offers it while Rome Cloud refuses this Rome. Nothing listens or speaks. */
+const offersVoice = mockQuery.has("voice");
+const voiceSignedOut = mockQuery.get("voice") === "signed-out";
+
 const aiToolStatus: Record<string, AIToolStatus> = {
   claude: aiToolsMockState.claude,
   codex: aiToolsMockState.codex,
@@ -332,7 +341,9 @@ const cloudPicture = (from: string, to: string) =>
 
 /** Who may reach the dashboard itself over Rome Cloud, independent of any app. */
 const dashboardAccess: DashboardAccessView = {
-  cloudEmailAccess: ["partner@example.com", "sitter@example.com"],
+  // `?team=alone` leaves the guardian with no members, and one invite waiting.
+  cloudEmailAccess:
+    mockQuery.get("team") === "alone" ? [] : ["partner@example.com", "sitter@example.com"],
   joined: ["partner@example.com"],
   guardian: {
     name: "Ray",
@@ -600,7 +611,11 @@ const statusDevices: DevicesStatus["devices"] = [
 ];
 
 // The System app serves these; the mock keeps whatever the page last saved.
-let recapSettings: RecapSettings = { ...DEFAULT_RECAP_SETTINGS };
+/** `?recaps=on` turns spoken recaps and their audio on. */
+let recapSettings: RecapSettings = {
+  ...DEFAULT_RECAP_SETTINGS,
+  ...(mockQuery.get("recaps") === "on" ? { enabled: true, createAudio: true } : {}),
+};
 
 export const settingsHandlers = [
   http.get("/api/apps/system/settings", () => HttpResponse.json(recapSettings)),
@@ -667,13 +682,31 @@ export const settingsHandlers = [
     statusDevices.splice(index, 1);
     return new HttpResponse(null, { status: 204 });
   }),
+  http.get("/api/build-info", () =>
+    HttpResponse.json({
+      version: "1.4.0",
+      sha: "abc1234",
+      builtAt: fromNow(-2 * DAY),
+      upgradedSinceLastBoot: true,
+      previousVersion: "1.3.2",
+    }),
+  ),
   // Mock mode has no voice conversation socket either.
   http.get("/api/voice-conversation", () =>
-    HttpResponse.json({ available: false } satisfies VoiceConversationInfo),
+    HttpResponse.json({ available: offersVoice } satisfies VoiceConversationInfo),
   ),
+  http.get("/api/voice-conversation/settings", () =>
+    HttpResponse.json({ voice: VOICE_CONVERSATION_VOICES[0].id, speed: 1 }),
+  ),
+  http.get("/api/voice-input/terms", () => HttpResponse.json({ send: true, exists: true })),
   // Mock mode has no dictation socket, so it reports no transcription provider.
   http.get("/api/voice-input", () =>
-    HttpResponse.json({ available: false, place: null } satisfies VoiceInputInfo),
+    HttpResponse.json({
+      available: offersVoice,
+      place:
+        offersVoice && !voiceSignedOut ? { provider: "Soniox", host: "stt-rt.soniox.com" } : null,
+      ...(voiceSignedOut ? { placeUnknown: "rome-cloud-signed-out" as const } : {}),
+    } satisfies VoiceInputInfo),
   ),
   http.get("/api/integrations/relay", () => {
     const now = Date.now();
@@ -912,6 +945,9 @@ export const settingsHandlers = [
   // round-trip with no fixture equivalent, so it stays unhandled like the
   // AI-tool login flows.
   http.get("/api/favors/recharge", () =>
-    HttpResponse.json({ packs: favorPacks } satisfies FavorRechargePackList),
+    // `?packs=none` configures no recharge packs.
+    HttpResponse.json({
+      packs: mockQuery.get("packs") === "none" ? [] : favorPacks,
+    } satisfies FavorRechargePackList),
   ),
 ];

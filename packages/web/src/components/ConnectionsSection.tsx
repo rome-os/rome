@@ -11,6 +11,7 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateIcon, EmptyStateTitle } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { resolveRoute, viewRoute } from "@/lib/connection-routes";
 import { StatusDot, StatusIndicator } from "@/lib/connection-status";
 import { isAddress } from "@/lib/service-address";
@@ -241,6 +242,16 @@ export function ConnectionsSection({
     if (from !== null && selectedRouteRef.current === from) select(viewRoute(view));
   };
 
+  // While loading, the list draws as many tiles as it last held, and Add keeps its
+  // place beside the search if it was last there.
+  const listed = !loading && !error;
+  const skeletonTiles = useRememberedCount("connections", listed ? kinds.length : undefined, 10);
+  const addButtons = useRememberedCount(
+    "connections.add",
+    listed ? Number(addByUrl !== undefined) : undefined,
+    1,
+  );
+
   // A service just added opens at its page, which says what it lets the agent do.
   const openAdded = async (connectionId: string | null) => {
     const fresh = await onRefresh(true);
@@ -255,9 +266,7 @@ export function ConnectionsSection({
   return (
     <Measure className="space-y-6">
       <Section>
-        {loading ? (
-          <ConnectionsSkeleton label={t("connections.loading")} />
-        ) : error ? (
+        {!loading && error ? (
           <Alert variant="destructive">
             <CircleAlert aria-hidden />
             <AlertTitle>{t("connections.errorTitle")}</AlertTitle>
@@ -275,7 +284,7 @@ export function ConnectionsSection({
               </Button>
             </AlertDescription>
           </Alert>
-        ) : kinds.length === 0 ? (
+        ) : !loading && kinds.length === 0 ? (
           <EmptyState className="rounded-8 border border-dashed border-border bg-surface/50">
             <EmptyStateIcon>
               <Unplug aria-hidden />
@@ -307,10 +316,16 @@ export function ConnectionsSection({
                     onRefresh={refreshInBackground}
                     onFlash={onFlash}
                   />
+                ) : loading && addButtons > 0 ? (
+                  <Button type="button" variant="outline" className="shrink-0" disabled>
+                    {t("connections.addByUrl.add")}
+                  </Button>
                 ) : null}
               </div>
             </div>
-            {shown.length > 0 ? (
+            {loading ? (
+              <ConnectionsSkeleton label={t("connections.loading")} tiles={skeletonTiles} />
+            ) : shown.length > 0 ? (
               <ListCollection
                 role="region"
                 aria-label={t("tabs.Connections")}
@@ -359,17 +374,13 @@ export function ConnectionsSection({
   );
 }
 
-/** The loading list, shaped like the loaded one: the search box, then a grid of
- *  cards. */
-function ConnectionsSkeleton({ label }: { label: string }) {
+/** The tiles while they load, under the search box, which is already there. */
+function ConnectionsSkeleton({ label, tiles }: { label: string; tiles: number }) {
   return (
-    <div className="flex flex-col gap-4 pt-1" role="status" aria-label={label}>
-      <Skeleton className="h-8 w-full" />
-      <div className={TILE_GRID}>
-        {Array.from({ length: 10 }, (_, index) => (
-          <Skeleton key={index} className="h-16" />
-        ))}
-      </div>
+    <div className={TILE_GRID} role="status" aria-label={label}>
+      {Array.from({ length: tiles }, (_, index) => (
+        <Skeleton key={index} className="h-16 rounded-[var(--control-r-md)]" />
+      ))}
     </div>
   );
 }

@@ -24,6 +24,21 @@ import {
   type MicrophoneOption,
   revealMicrophones,
 } from "@/lib/voice-input/microphone-choice";
+import { TextSkeleton } from "@/components/inline-skeleton";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
+
+/** Why Rome Cloud cannot serve voice input right now. */
+const PROBLEM_TEXT = {
+  "rome-cloud-unreachable": "system.voiceInput.romeCloudUnreachable",
+  "rome-cloud-not-configured": "system.voiceInput.romeCloudNotConfigured",
+  "rome-cloud-signed-out": "system.voiceInput.romeCloudSignedOut",
+} as const;
+type Problem = keyof typeof PROBLEM_TEXT;
+const PROBLEMS = Object.keys(PROBLEM_TEXT) as Problem[];
+
+function problemOf(info: VoiceInputInfo): Problem {
+  return info.placeUnknown ?? "rome-cloud-unreachable";
+}
 
 /**
  * Voice input's settings: which microphone it records from, and, while Rome
@@ -32,8 +47,23 @@ import {
  * Voice group read, so the row never asks again on its own: a second reader
  * mounting under a failed read would retry it, hide itself, and loop.
  */
-export function VoiceInputRow({ info, failed }: { info?: VoiceInputInfo; failed: boolean }) {
+export function VoiceInputRow({
+  info,
+  failed,
+  checking = false,
+}: {
+  info?: VoiceInputInfo;
+  failed: boolean;
+  /** While it is not known whether voice is offered here, the row holds its place, disabled. */
+  checking?: boolean;
+}) {
   const { t } = useTranslation("settings");
+  // Which problem the last visit showed, counted from 1, so its row wraps the same.
+  const lastProblem = useRememberedCount(
+    "voice-input-problem",
+    info && (info.available && !info.place ? PROBLEMS.indexOf(problemOf(info)) + 1 : 0),
+    0,
+  );
   if (failed) {
     return (
       <FormRow>
@@ -44,11 +74,22 @@ export function VoiceInputRow({ info, failed }: { info?: VoiceInputInfo; failed:
       </FormRow>
     );
   }
-  if (!info?.available) return null;
-  const problem = describeProblem(info, t);
+  if (!checking && !info?.available) return null;
+  const expected = checking ? PROBLEMS[lastProblem - 1] : undefined;
+  const problem = info ? (info.place ? null : t(PROBLEM_TEXT[problemOf(info)])) : null;
   return (
     <>
-      {problem && (
+      {expected && (
+        <FormRow aria-hidden>
+          <FormRowHeading>
+            <FormRowLabel>{t("system.voiceInput.title")}</FormRowLabel>
+            <FormRowDescription>
+              <TextSkeleton>{t(PROBLEM_TEXT[expected])}</TextSkeleton>
+            </FormRowDescription>
+          </FormRowHeading>
+        </FormRow>
+      )}
+      {!checking && problem && (
         <FormRow>
           <FormRowHeading>
             <FormRowLabel>{t("system.voiceInput.title")}</FormRowLabel>
@@ -56,7 +97,7 @@ export function VoiceInputRow({ info, failed }: { info?: VoiceInputInfo; failed:
           </FormRowHeading>
         </FormRow>
       )}
-      <MicrophoneRow />
+      <MicrophoneRow disabled={checking} />
     </>
   );
 }
@@ -69,18 +110,21 @@ const SYSTEM_DEFAULT = "system-default";
  * browser names its microphones only once the microphone has been allowed,
  * so until then the row offers to ask.
  */
-function MicrophoneRow() {
+function MicrophoneRow({ disabled }: { disabled: boolean }) {
   const { t } = useTranslation("settings");
   const uid = useId();
   // Undefined while loading; null while the browser hides the names.
   const [options, setOptions] = useState<MicrophoneOption[] | null | undefined>(undefined);
   const [chosen, setChosen] = useState(chosenMicrophone);
   const [refused, setRefused] = useState(false);
+  const [listing, setListing] = useState(true);
 
   // A failed listing keeps the last list. Before any list, the select stays
   // disabled and shows no choice.
   const refresh = useCallback(() => {
-    listMicrophones().then(setOptions, () => {});
+    listMicrophones()
+      .then(setOptions, () => {})
+      .finally(() => setListing(false));
   }, []);
 
   useEffect(() => {
@@ -112,9 +156,11 @@ function MicrophoneRow() {
   // names were kept gets its name.
   const stale = found !== null && (found.id !== chosen?.id || found.label !== chosen.label);
   useEffect(() => {
+    // A row that only holds its place changes no saved choice.
+    if (disabled) return;
     if (unplugged) setChosen(chooseMicrophone(null));
     else if (stale && found) setChosen(chooseMicrophone(found));
-  }, [unplugged, stale, found]);
+  }, [disabled, unplugged, stale, found]);
   const description = refused
     ? t("system.voiceInput.microphone.refused")
     : t("system.voiceInput.microphone.description");
@@ -130,13 +176,13 @@ function MicrophoneRow() {
       </FormRowHeading>
       <FormRowControl>
         {options === null ? (
-          <Button variant="outline" size="sm" onClick={reveal}>
+          <Button variant="outline" size="sm" disabled={disabled} onClick={reveal}>
             {t("system.voiceInput.microphone.show")}
           </Button>
         ) : (
           <Select
             value={options === undefined ? "" : (found?.id ?? SYSTEM_DEFAULT)}
-            disabled={options === undefined}
+            disabled={disabled || options === undefined}
             onValueChange={(value) =>
               setChosen(chooseMicrophone(options?.find((option) => option.id === value) ?? null))
             }
@@ -145,7 +191,14 @@ function MicrophoneRow() {
               id={`${uid}-microphone`}
               aria-label={t("system.voiceInput.microphone.title")}
             >
-              <SelectValue />
+              {/* As wide as the usual choice, so the words beside it wrap as they will. */}
+              <SelectValue
+                placeholder={
+                  listing ? (
+                    <TextSkeleton>{t("system.voiceInput.microphone.systemDefault")}</TextSkeleton>
+                  ) : undefined
+                }
+              />
             </SelectTrigger>
             <SelectContent position="popper" align="end">
               <SelectItem value={SYSTEM_DEFAULT}>
@@ -162,17 +215,4 @@ function MicrophoneRow() {
       </FormRowControl>
     </FormRow>
   );
-}
-
-/** Why Rome Cloud cannot serve voice input right now; null while it can. */
-function describeProblem(
-  info: VoiceInputInfo,
-  t: (key: string, options?: Record<string, string>) => string,
-): string | null {
-  if (info.place) return null;
-  return info.placeUnknown === "rome-cloud-not-configured"
-    ? t("system.voiceInput.romeCloudNotConfigured")
-    : info.placeUnknown === "rome-cloud-signed-out"
-      ? t("system.voiceInput.romeCloudSignedOut")
-      : t("system.voiceInput.romeCloudUnreachable");
 }

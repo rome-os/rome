@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { type CSSProperties, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { ArrowLeft, Check, ChevronRight, Clock, Radio, X } from "lucide-react";
 import { Spinner } from "@rome-os/ui/spinner";
 import { Badge } from "@/components/ui/badge";
+import { InlineSkeleton } from "@/components/inline-skeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { List, ListRow } from "@/components/ui/list-row";
 import { formatDuration } from "@/components/agent-trace/CollapsedTraceSummary";
 import { ActionExecutionTree } from "@/components/agent-trace/ActionExecutionTree";
@@ -24,6 +26,7 @@ import { useDeviceName } from "@/hooks/use-device-name";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useRoutines, useRoutineRuns, useRoutineRunTrace } from "@/hooks/use-routines";
 import { PageShell, PageBody, PageHeader } from "@/shell/PageShell";
+import { useRememberedHeight } from "@/hooks/use-remembered-height";
 
 // Detail view for one routine: a plain-language header over its run history,
 // where each run expands to the reconstructed action-execution trace.
@@ -40,6 +43,9 @@ export default function RoutineDetailPage() {
   const isResolving = isLoading || (isFetching && !isFetchedAfterMount);
   useDocumentTitle(routine === null ? null : [routineDisplayName(routine), t("header.title")]);
 
+  const header = useRememberedHeight("routine.header", id);
+  const runs = useRememberedHeight("routine.runs-what", id);
+
   return (
     <PageShell>
       <PageBody>
@@ -52,13 +58,22 @@ export default function RoutineDetailPage() {
         </Link>
 
         {isResolving && !routine ? (
-          <p className="text-ui text-subtle-foreground">{t("loading")}</p>
+          <RoutineDetailSkeleton
+            label={t("loading")}
+            header={header.placeholder}
+            runs={runs.placeholder}
+            t={t}
+          />
         ) : !routine ? (
           <p className="text-ui text-subtle-foreground">{t("detail.notFound")}</p>
         ) : (
           <>
-            <RoutineHeader routine={routine} t={t} />
-            <WhatItRuns routine={routine} t={t} />
+            <div ref={header.measure}>
+              <RoutineHeader routine={routine} t={t} />
+            </div>
+            <div ref={runs.measure}>
+              <WhatItRuns routine={routine} t={t} />
+            </div>
             <section className="space-y-3">
               <h2 className="text-section text-foreground">{t("detail.runHistory")}</h2>
               <RunHistoryList routineId={routine.id} />
@@ -67,6 +82,68 @@ export default function RoutineDetailPage() {
         )}
       </PageBody>
     </PageShell>
+  );
+}
+
+function RoutineDetailSkeleton({
+  label,
+  header,
+  runs,
+  t,
+}: {
+  label: string;
+  /** The heights the header and the arguments last had, when they are known. */
+  header: CSSProperties | undefined;
+  runs: CSSProperties | undefined;
+  t: TFunction;
+}) {
+  return (
+    <>
+      <span role="status" className="sr-only">
+        {label}
+      </span>
+      <div aria-hidden style={header}>
+        <div className="text-title">
+          <InlineSkeleton className="h-5 w-48 max-w-full" />
+        </div>
+        <div className="mt-1 text-aux">
+          <InlineSkeleton className="h-3 w-64 max-w-full" />
+        </div>
+      </div>
+      <section className="space-y-3" style={runs}>
+        <h2 className="text-section text-foreground">{t("detail.whatItRuns")}</h2>
+        <dl className="space-y-2 text-aux">
+          <div className="flex gap-3">
+            <dt className="w-24 shrink-0 text-subtle-foreground">{t("detail.action")}</dt>
+            <dd>
+              <InlineSkeleton className="h-3 w-40" />
+            </dd>
+          </div>
+        </dl>
+      </section>
+      <section className="space-y-3">
+        <h2 className="text-section text-foreground">{t("detail.runHistory")}</h2>
+        <RunHistorySkeleton />
+      </section>
+    </>
+  );
+}
+
+/** `label` tells a screen reader the runs are loading; the page's own skeleton says so once. */
+function RunHistorySkeleton({ label }: { label?: string }) {
+  return (
+    <List
+      role={label ? "status" : undefined}
+      aria-label={label}
+      className="overflow-hidden rounded-12 border border-border"
+    >
+      {[0, 1, 2].map((row) => (
+        <ListRow key={row}>
+          <Skeleton className="size-4 rounded-full" />
+          <Skeleton className="h-3.5 w-40" />
+        </ListRow>
+      ))}
+    </List>
   );
 }
 
@@ -171,7 +248,7 @@ function RunHistoryList({ routineId }: { routineId: string }) {
   const { runs, isLoading, error } = useRoutineRuns(routineId, true, 25);
 
   if (isLoading) {
-    return <p className="text-aux text-subtle-foreground">{t("history.loading")}</p>;
+    return <RunHistorySkeleton label={t("history.loading")} />;
   }
   if (error) {
     return <p className="text-aux text-destructive-fg">{t("history.error")}</p>;

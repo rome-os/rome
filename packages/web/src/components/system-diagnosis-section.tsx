@@ -16,6 +16,8 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Sheet, SheetTitle } from "@/components/ui/sheet";
 import { fetchJson } from "@/lib/fetch-json";
 import { beginInstanceEnroll } from "@/lib/instance-enroll";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
+import { TextSkeleton } from "@/components/inline-skeleton";
 
 /** Mirrors GET /api/diagnosis from @rome/core. */
 interface DiagnosisResponse {
@@ -66,6 +68,8 @@ const NEEDS_RECONNECT: ReadonlySet<AuthStatus> = new Set(["revoked", "unknown", 
 /** One row with the overall health, for a `FormRows` group. The checks open in
  *  a side sheet, along with `details`, which mounts only while the sheet is
  *  open. */
+const RESULTS: DiagnosisResponse["status"][] = ["ok", "degraded"];
+
 export function SystemDiagnosisRow({ details }: { details?: ReactNode }) {
   const { t } = useTranslation("settings");
   const [open, setOpen] = useState(false);
@@ -98,6 +102,13 @@ export function SystemDiagnosisRow({ details }: { details?: ReactNode }) {
       }),
   });
   const d = query.data ?? null;
+  // The last result's words hold the place of this one's, so the row wraps the same.
+  const lastResult = useRememberedCount(
+    "system.diagnosis",
+    d ? RESULTS.indexOf(d.status) : undefined,
+    -1,
+  );
+  const expected = query.isLoading ? RESULTS[lastResult] : undefined;
 
   return (
     <>
@@ -105,14 +116,26 @@ export function SystemDiagnosisRow({ details }: { details?: ReactNode }) {
         <FormRowHeading>
           <FormRowLabel>{t("advanced.diagnosis.title")}</FormRowLabel>
           <FormRowDescription>
-            {query.isLoading
-              ? t("advanced.diagnosis.loading")
-              : !d
-                ? t("advanced.diagnosis.loadFailed")
-                : t(`advanced.diagnosis.summary.${d.status}`)}
+            {expected ? (
+              <>
+                <span className="sr-only">{t("advanced.diagnosis.loading")}</span>
+                <TextSkeleton>{t(`advanced.diagnosis.summary.${expected}`)}</TextSkeleton>
+              </>
+            ) : query.isLoading ? (
+              t("advanced.diagnosis.loading")
+            ) : !d ? (
+              t("advanced.diagnosis.loadFailed")
+            ) : (
+              t(`advanced.diagnosis.summary.${d.status}`)
+            )}
           </FormRowDescription>
         </FormRowHeading>
         <FormRowControl>
+          {expected && (
+            <Badge variant="muted">
+              <TextSkeleton>{t(`advanced.diagnosis.status.${expected}`)}</TextSkeleton>
+            </Badge>
+          )}
           {d && (
             <Badge variant={d.status === "ok" ? "success" : "destructive"}>
               {t(`advanced.diagnosis.status.${d.status}`)}

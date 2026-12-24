@@ -29,7 +29,12 @@ const TERMS_FILE_ROUTE = "/memory/voice-terms.md";
  * memory/voice-terms.md, to the transcription provider: the file's `send`
  * line. Dream fills the list; Edit opens it in Memory, creating it first.
  */
-export function VoiceTermsRow() {
+export function VoiceTermsRow({
+  ready = true,
+}: {
+  /** False while it is not known whether voice is offered here: nothing can be changed yet. */
+  ready?: boolean;
+}) {
   const { t } = useTranslation("settings");
   const id = useId();
   const navigate = useNavigate();
@@ -80,7 +85,7 @@ export function VoiceTermsRow() {
           variant="outline"
           size="sm"
           aria-label={t("voice.terms.editLabel")}
-          disabled={!query.data || mutation.isPending}
+          disabled={!ready || !query.data || mutation.isPending}
           onClick={edit}
         >
           {t("voice.terms.edit")}
@@ -89,7 +94,7 @@ export function VoiceTermsRow() {
           id={id}
           aria-label={t("voice.terms.toggleLabel")}
           checked={send ?? false}
-          disabled={!query.data || mutation.isPending}
+          disabled={!ready || !query.data || mutation.isPending}
           onCheckedChange={(next) => mutation.mutate({ send: next })}
         />
       </FormRowControl>

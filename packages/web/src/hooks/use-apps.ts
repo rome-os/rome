@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { AppListResponse, InstalledAppCard, SpecSource } from "@rome/api-types/apps";
 import { fetchJson } from "@/lib/fetch-json";
 import { LIVE_QUERY_OPTIONS } from "@/lib/query-client";
+import { awaitsFirstRead } from "@/lib/first-read";
 
 export interface UpgradeCandidate {
   appId: string;
@@ -24,6 +25,8 @@ export interface AppsListResult {
   error: Error | null;
   loading: boolean;
   retry: () => void;
+  /** True until the first read ends, also when it fails: placeholders stand in only then. */
+  awaitsFirst: boolean;
 }
 
 // The authoritative installed list on its own. It never asks for upgrade
@@ -55,6 +58,7 @@ export function useAppsList(options: { enabled?: boolean } = {}): AppsListResult
     // state. This flag is only for consumers that have no catalog yet (for
     // example, the command switcher on its first open or while retrying).
     loading: list.data === undefined && list.isFetching,
+    awaitsFirst: awaitsFirstRead(list),
     retry: () => {
       void list.refetch();
     },

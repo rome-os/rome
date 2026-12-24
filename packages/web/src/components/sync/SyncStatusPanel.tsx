@@ -11,6 +11,8 @@ import {
 import { Spinner } from "@rome-os/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { InlineSkeleton } from "@/components/inline-skeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { IconButton } from "@/components/ui/icon-button";
 import {
   getSyncStatus,
@@ -23,6 +25,7 @@ import {
 import { ChangedFilesDialog } from "./ChangedFilesDialog";
 import { SourceConnect } from "./SourceConnect";
 import { SourceIcon } from "./source-icon";
+import { useRememberedHeight } from "@/hooks/use-remembered-height";
 
 interface SyncStatusPanelProps {
   /** The project's relative path (e.g. "myproject"). */
@@ -57,6 +60,11 @@ export function SyncStatusPanel({ path, className }: SyncStatusPanelProps) {
   const [busy, setBusy] = useState(false);
   const [connectOpen, setConnectOpen] = useState(false);
   const [changesOpen, setChangesOpen] = useState(false);
+  // Kept by kind, not by path: this outlives a sign-out, and a path names a project.
+  const { measure, placeholder } = useRememberedHeight(
+    "sync",
+    path.startsWith("@") ? "memory" : "project",
+  );
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -113,9 +121,19 @@ export function SyncStatusPanel({ path, className }: SyncStatusPanelProps) {
 
   if (loading && !status) {
     return (
-      <div className={`flex items-center gap-2 text-ui text-subtle-foreground ${className ?? ""}`}>
-        <Spinner label="Loading sync status" /> <span aria-hidden>Loading sync status…</span>
-      </div>
+      <Card className={className} style={placeholder}>
+        <CardContent>
+          <div role="status" aria-label="Loading sync status" className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-section">Sync</p>
+              <p className="text-aux">
+                <InlineSkeleton className="h-3 w-40 max-w-full" />
+              </p>
+            </div>
+            <Skeleton className="h-[var(--control-h-sm)] w-24" />
+          </div>
+        </CardContent>
+      </Card>
     );
   }
 
@@ -124,7 +142,7 @@ export function SyncStatusPanel({ path, className }: SyncStatusPanelProps) {
 
   if (state === "unlinked") {
     return (
-      <Card className={className}>
+      <Card ref={measure} className={className}>
         <CardContent>
           <div className="flex items-center justify-between gap-3">
             <div>
@@ -153,7 +171,7 @@ export function SyncStatusPanel({ path, className }: SyncStatusPanelProps) {
   const lastSynced = relativeTime(status?.lastSyncedAt);
 
   return (
-    <Card className={className}>
+    <Card ref={measure} className={className}>
       <CardContent>
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0 space-y-1">

@@ -12,6 +12,7 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
+  localStorage.clear();
 });
 
 function setup(enabled = false, createAudio = false) {
@@ -41,6 +42,29 @@ describe("Spoken recaps settings", () => {
     expect(screen.queryByRole("combobox", { name: "Length threshold" })).toBeNull();
     expect(screen.queryByRole("switch", { name: "Create audio" })).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Audio speed" })).toBeNull();
+  });
+
+  it("draws no placeholder rows again when a failed read is retried", async () => {
+    localStorage.setItem("rome.loading-count.spoken-recaps-rows", "3");
+    const never = new Promise<Response>(() => {});
+    const fetchSpy = rs
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json({ error: "down" }, { status: 503 }))
+      .mockReturnValue(never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <SpokenRecapsRows />
+      </QueryClientProvider>,
+    );
+    const rows = () => container.querySelectorAll('[data-slot="form-row"]').length;
+    expect(rows()).toBe(4);
+    await screen.findByRole("alert");
+    expect(rows()).toBe(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    expect(rows()).toBe(1);
   });
 
   it("saves the on switch to the System app and shows speed only after audio is enabled", async () => {
