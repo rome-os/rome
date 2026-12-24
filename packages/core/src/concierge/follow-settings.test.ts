@@ -120,6 +120,15 @@ describe("follows of the older form", () => {
     expect(settings.guardian!["github:acme/b"]!.ended).toBe(true);
   });
 
+  it("keep a service's follow beside an ended one whose account has its target's name", () => {
+    const team = (account: string) => mailbox({ source: "custom", target: "team", account });
+    const settings = settingsOfLegacyFollows(
+      { follows: [team("alice")] },
+      { follows: [team("team")] },
+    );
+    expect(settings.guardian!["custom:team"]!.ended).toBeUndefined();
+  });
+
   it("keep the ended ones of several accounts apart", () => {
     const account = (name: string) => ({
       ...mailbox({ source: "linear", target: name, account: name }),

@@ -209,8 +209,8 @@ export function settingsOfLegacyFollows(following: unknown, retired: unknown): F
       if (taken.target === target || mine[own]) return;
       named = own;
     } else if (taken?.target && taken.target !== target) mine[`${source}:${taken.target}`] = taken;
-    // Followed once more, in another case, its last words hold.
-    if (named !== own) delete mine[own];
+    // For a mailbox followed once more, in another case, the last words hold.
+    if (mailbox && named !== own) delete mine[own];
     mine[named] = parseSetting({
       ...parseDelivery(f.delivery),
       ...(kinds.length === 0 ? { off: true } : {}),
