@@ -124,6 +124,7 @@
       "daysOfWeek": "星期",
       "dayOfMonth": "每月几号",
       "eventName": "事件名",
+      "eventAccount": "账号",
       "sourcePattern": "来源匹配（可选）",
       "actionName": "动作名称",
       "argsJson": "参数（JSON 对象）"
@@ -132,6 +133,7 @@
       "name": "每日站会提醒",
       "startDate": "选择日期",
       "eventName": "order.created",
+      "eventAccount": "选择账号",
       "sourcePattern": "deploy_*",
       "actionName": "send_reminder",
       "argsJson": "{\"message\": \"该开站会了！\"}"
@@ -164,6 +166,7 @@
       "argSchema": "参数「{{path}}」{{message}}",
       "invalidJson": "参数 JSON 格式无效",
       "argsObject": "参数必须是 JSON 对象，不能是数组或基础类型",
+      "eventAccountRequired": "这个服务连接了多个账号，请选择由哪个账号的事件触发。",
       "eventNameRequired": "事件名不能为空",
       "startDateRequired": "单次执行需要选择日期",
       "weekdayRequired": "至少选择一天",

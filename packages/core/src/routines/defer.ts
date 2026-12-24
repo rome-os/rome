@@ -65,6 +65,7 @@ export interface DeferDeps {
   prepareEventWait?: (
     eventName: string,
     filter: { field: string; equals: string }[],
+    account?: string,
   ) => Promise<
     | { ok: true; subscription?: "existing" | "created"; warning?: string }
     | { ok: false; error: string }
@@ -181,10 +182,10 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
   }
 
   if (parsed.kind === "event") {
-    const { eventName, sourcePattern, filter } = parsed.event;
+    const { eventName, account, sourcePattern, filter } = parsed.event;
     // Subscribe first: a routine on an event nothing delivers would wait forever.
     const prepared = deps.prepareEventWait
-      ? await deps.prepareEventWait(eventName, filter ?? [])
+      ? await deps.prepareEventWait(eventName, filter ?? [], account)
       : { ok: true as const };
     if (!prepared.ok) throw new Error(prepared.error);
     const data = await deps.createRoutine({
@@ -192,6 +193,7 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
       trigger: {
         type: "event-bus" as const,
         eventName,
+        ...(account ? { account } : {}),
         ...(sourcePattern ? { sourcePattern } : {}),
         ...(filter?.length ? { filter } : {}),
         once: true,

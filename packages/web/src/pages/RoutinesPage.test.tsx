@@ -73,6 +73,8 @@ function mockBackend(initial: {
   actions?: ActionCatalogEntry[];
   // Outcome the POST /run endpoint reports back (mirrors a real run's status).
   runOutcome?: { status: string; error?: string };
+  // The accounts the server asks an event routine to choose from.
+  eventAccounts?: string[];
   // Endpoints the network never reaches — the guardian's side of an outage.
   unreachable?: { list?: boolean; run?: boolean };
   // Holds the action catalog response until resolved, so the in-flight window is
@@ -107,6 +109,14 @@ function mockBackend(initial: {
     if (url === "/api/actions" && method === "GET") {
       if (initial.actionsGate) await initial.actionsGate;
       return ok({ actions: initial.actions ?? [] });
+    }
+    if (url === "/api/routines" && method === "POST" && initial.eventAccounts) {
+      if (body.trigger.account) return ok({ id: "r-new" });
+      return {
+        ok: false,
+        status: 400,
+        json: async () => ({ error: "Which one?", eventAccounts: initial.eventAccounts }),
+      } as Response;
     }
     const runsMatch = url.match(/^\/api\/routines\/([^/]+)\/runs/);
     if (runsMatch && method === "GET") {
@@ -917,6 +927,41 @@ describe("RoutinesPage", () => {
     await waitFor(() =>
       expect(screen.getByLabelText("Action name").textContent).toContain("Pick an action…"),
     );
+  });
+
+  it("asks whose events run a routine only once the server says there are several accounts", async () => {
+    rs.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    Element.prototype.scrollIntoView = () => {};
+    const calls = mockBackend({ routines: [], eventAccounts: ["yu@acme.com", "yu@home.com"] });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Create routine" }));
+    await user.type(await screen.findByLabelText("Name"), "Work mail");
+    await user.click(screen.getByRole("button", { name: /^Event/ }));
+    await user.type(screen.getByLabelText("Event name"), "provider:event:gmail.new_message");
+    await user.type(screen.getByPlaceholderText("send_reminder"), "send_message");
+    expect(screen.queryByLabelText("Account")).toBeNull();
+    const dialog = screen.getByRole("dialog");
+    const create = within(dialog).getByRole("button", { name: "Create routine" });
+    await user.click(create);
+
+    await user.click(await screen.findByLabelText("Account"));
+    await user.click(await screen.findByRole("option", { name: "yu@home.com" }));
+    await user.click(create);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    const posted = calls.filter((c) => c.url === "/api/routines" && c.method === "POST");
+    expect(posted.map((c) => (c.body as Pick<Routine, "trigger">).trigger)).toEqual([
+      { type: "event-bus", eventName: "provider:event:gmail.new_message" },
+      { type: "event-bus", eventName: "provider:event:gmail.new_message", account: "yu@home.com" },
+    ]);
   });
 
   it("calls the default view List and calls a switched-off routine Paused everywhere", async () => {

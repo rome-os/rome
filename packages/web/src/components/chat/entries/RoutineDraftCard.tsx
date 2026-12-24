@@ -466,6 +466,9 @@ function DraftDetails({ draft }: { draft: RoutineDraftSpec }) {
         ) : (
           <SpecRow label={t("routineCard.then")} value={draft.thenSummary} />
         )}
+        {draft.trigger.type === "event-bus" && draft.trigger.account && (
+          <SpecRow label={t("routineCard.eventAccount")} value={draft.trigger.account} />
+        )}
         <SpecRow label={t("routineCard.action")} value={draft.actionName} mono />
         {draft.account &&
           (isDeviceAction(draft.actionName) ? (

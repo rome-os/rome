@@ -48,6 +48,13 @@ const deferEventSchema = z.strictObject({
     .string()
     .transform((value) => value.trim())
     .refine((value) => value.length > 0, { message: "defer.event.eventName is required" }),
+  account: z
+    .string()
+    .transform((value) => value.trim())
+    .refine((value) => value.length > 0, {
+      message: "defer.event.account must be non-empty when provided",
+    })
+    .optional(),
   sourcePattern: z
     .string()
     .transform((value) => value.trim())

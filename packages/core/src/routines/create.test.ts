@@ -274,6 +274,35 @@ describe("create_routine — engine activation", () => {
     });
   });
 
+  it("keeps the account of an event trigger, and saves nothing while one must be chosen", async () => {
+    const accounts = ["yu@acme.com", "yu@home.com"];
+    const make = (account?: string) =>
+      createRoutine(
+        {
+          name: "mail",
+          trigger: { type: "event-bus", eventName: "mail", ...(account ? { account } : {}) },
+          actionName: "summon",
+          args: {},
+        },
+        {
+          routinesRepo: repo,
+          actionRegistry: allActions,
+          routineEngine: makeFakeEngine(),
+          resolveOneOffDate,
+          eventAccountFor: (_event, asked) =>
+            asked ? { account: accounts[0] } : { error: "Choose one.", accounts },
+        },
+      );
+    expect(await make()).toEqual({
+      status: "error",
+      error: "Choose one.",
+      eventAccounts: accounts,
+    });
+    expect(await repo.listRoutines()).toEqual([]);
+    expect((await make("YU@acme.com")).status).toBe("ok");
+    expect((await repo.listRoutines())[0].trigger).toMatchObject({ account: "yu@acme.com" });
+  });
+
   it("creates a disabled routine without activating it", async () => {
     const engine = makeFakeEngine();
 
