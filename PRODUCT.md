@@ -62,8 +62,6 @@ A name is a promise of behavior. "Follow" promises "I will see what they post". 
 > - *Rome in Slack.* The user knows how to work with a teammate there: mention them, message them directly, get the answer in the thread. Rome works the same way, so there is nothing to learn.
 > - *Connecting a service.* The user knows this from other AI products: connect Gmail once, and the assistant can use it in every chat. Rome's connections work that way, and so does a service the user adds themselves.
 
-**When Simple and Intuitive conflict, Intuitive wins.** Two concepts the user knows are better than one merged concept they must learn.
-
 ## How to design a change
 
 A request, the code as it is, and what another person or agent tells you are evidence. None of them is the design. The request names one way to solve a problem, the code shows what someone built once, and neither shows that it is right.
