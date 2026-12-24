@@ -37,7 +37,7 @@ GitHub and the gateway sign each delivery with the connection's secret, `x-hub-s
 | Data | GitHub's body, and `account` |
 | Publisher | `connector`. A routine can match on it, so it is part of the contract |
 
-The relay is told `taken` once Events has the event, and for GitHub's test of a new webhook. It is told `rejected` for a wrong signature or a delivery with no event name or id, and `not_yet` while GitHub was not told of the current subscriptions, or while the sign-in is broken. The relay keeps a delivery for a day.
+The relay is told `taken` once Events has the event, and for GitHub's test of a new webhook. It is told `rejected` for a wrong signature or a delivery with no event name or id, and `not_yet` while GitHub was not told of the current subscriptions. The relay keeps a delivery for a day. While the sign-in is broken, deliveries are still taken and published, as a delivery is its own proof and the stored `syncState` is enough to read it.
 
 The GitHub App sends every event of a repository. Rome publishes those that someone subscribed to.
 

@@ -252,8 +252,9 @@ export class Following {
           // renewed credential too is left alone for a minute.
           const soon = Date.now() - rejectedAt < AGAIN_MS;
           rejectedAt = Date.now();
-          yield* pause(
-            ({ what }) => what === "disconnecting" || (what === "client changed" && !soon),
+          yield* Effect.raceFirst(
+            pause(({ what }) => what === "disconnecting" || (what === "client changed" && !soon)),
+            Effect.catchCause(this.#receive(connection), () => Effect.never),
           );
           continue;
         }
@@ -271,38 +272,60 @@ export class Following {
   /** Follows what is wanted of `connection` now. */
   #run(connection: HeldConnection, waiting: Heard[]): Effect.Effect<never, CredentialRejected> {
     return Effect.gen({ self: this }, function* () {
-      const { connectionId, service, account, followEvents } = connection;
+      const { connectionId, followEvents } = connection;
       if (!followEvents) {
         yield* answer(waiting, Exit.fail(new CredentialRejected()));
-        return yield* Effect.never;
+        return yield* this.#receive(connection);
       }
-      const wanted: EventSource[] = [];
-      for (const { event, args, ...by } of this.deps.store.subscriptionsTo(service)) {
-        if (sameAccount(by.account, account) && !wanted.some(isSource({ event, args })))
-          wanted.push({ event, args });
-      }
-      if (wanted.length === 0) {
+      if (this.#wantedOf(connection).length === 0) {
         yield* this.#end(connectionId, followEvents);
         yield* answer(waiting, Exit.succeed([]));
         return yield* Effect.never;
       }
-      return yield* followEvents({
-        wanted,
-        syncState: this.deps.store.syncStateOf(connectionId),
-        save: (progress) =>
-          Effect.suspend(() => {
-            this.#save(connection, progress);
-            for (const { source, message } of progress.refused)
-              log.warn("a service refused a subscription", {
-                service,
-                account,
-                event: source.event,
-                message,
-              });
-            return answer(waiting, Exit.succeed(progress.refused));
-          }),
-      });
+      return yield* this.#followWith(followEvents, connection, waiting);
     });
+  }
+
+  /** Takes what comes for `connection` by itself, while it has no sign-in to ask with. */
+  #receive(connection: HeldConnection): Effect.Effect<never, CredentialRejected> {
+    const { followWhileBroken } = connection;
+    return followWhileBroken && this.#wantedOf(connection).length > 0
+      ? this.#followWith(followWhileBroken, connection, [])
+      : Effect.never;
+  }
+
+  /** Runs `follow` on what is wanted and stored now. Its first save answers `waiting`. */
+  #followWith(
+    follow: FollowEvents,
+    connection: HeldConnection,
+    waiting: Heard[],
+  ): Effect.Effect<never, CredentialRejected> {
+    const { connectionId, service, account } = connection;
+    return follow({
+      wanted: this.#wantedOf(connection),
+      syncState: this.deps.store.syncStateOf(connectionId),
+      save: (progress) =>
+        Effect.suspend(() => {
+          this.#save(connection, progress);
+          for (const { source, message } of progress.refused)
+            log.warn("a service refused a subscription", {
+              service,
+              account,
+              event: source.event,
+              message,
+            });
+          return answer(waiting, Exit.succeed(progress.refused));
+        }),
+    });
+  }
+
+  #wantedOf({ service, account }: HeldConnection): EventSource[] {
+    const wanted: EventSource[] = [];
+    for (const { event, args, ...by } of this.deps.store.subscriptionsTo(service)) {
+      if (sameAccount(by.account, account) && !wanted.some(isSource({ event, args })))
+        wanted.push({ event, args });
+    }
+    return wanted;
   }
 
   #save({ connectionId, service, account }: HeldConnection, { events, syncState }: Progress) {

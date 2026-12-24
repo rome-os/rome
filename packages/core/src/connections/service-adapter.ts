@@ -33,6 +33,10 @@ export interface ServiceAdapter {
    *  connections of one service apart where the service itself has to, such as in
    *  the URL it posts events to. */
   createClient(address: string, credential: Credential, connectionId: string): ServiceClient;
+  /** `ServiceClient.followEvents` while the connection has no client, as when it needs a new
+   *  sign-in: it takes what the service sends by itself, and asks the service nothing. Absent
+   *  where nothing comes without a sign-in, as for a service that Rome polls. */
+  followWhileBroken?(connectionId: string): ServiceClient["followEvents"];
 }
 
 /** Calls the service for one connection. A renewed credential takes another. */

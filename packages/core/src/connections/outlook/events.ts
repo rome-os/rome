@@ -5,7 +5,13 @@
 
 import { Effect } from "effect";
 import { createLogger } from "../../logger.js";
-import { type MailFailed, type MailPage, type MailService, notAnnounced } from "../mail-events.js";
+import {
+  type MailFailed,
+  type MailPage,
+  type MailService,
+  mailReader,
+  notAnnounced,
+} from "../mail-events.js";
 import { PullFailed } from "../pull.js";
 import { NoAnswer } from "../service-adapter.js";
 import type { Mailbox } from "./api.js";
@@ -49,6 +55,8 @@ const lostPlace = (status: number, data: Record<string, unknown>) =>
   [400, 404, 410].includes(status) ||
   /syncState/i.test((data.error as { code?: string } | undefined)?.code ?? "");
 
+export const readOutlookRequest = mailReader<OutlookPlace>("x-rome-microsoft-signature");
+
 export const outlookMail = (
   mailbox: Mailbox,
   gatewayUrl: string | undefined,
@@ -58,7 +66,7 @@ export const outlookMail = (
   gatewayUrl,
   token: mailbox.token,
   mailboxField: "mailboxId",
-  signatureHeader: "x-rome-microsoft-signature",
+  read: readOutlookRequest,
 
   announce: Effect.fnUntraced(function* (gateway, renewal) {
     const since = new Date(Date.now() - START_SLACK_MS).toISOString();

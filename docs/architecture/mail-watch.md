@@ -36,13 +36,13 @@ The topics were `provider:event:google.gmail_new_message` and `provider:event:mi
 
 ## A check renews and catches up
 
-A check renews the watch and then reads, so it also finds mail that no request told of. It runs every six hours, and when a connection is made. A connection that is fixed goes on from the last check, and the requests that waited in the relay cause a read. A check that fell due while Rome was off runs when it starts. The service and the gateway keep a watch for at least a day, so one failed check ends nothing.
+A check renews the watch and then reads, so it also finds mail that no request told of. It runs every six hours, and when a connection is made. A connection that is fixed goes on from the last check, and what the gateway announced meanwhile causes a read. A check that fell due while Rome was off runs when it starts. The service and the gateway keep a watch for at least a day, so one failed check ends nothing.
 
 - Every connected mailbox is subscribed to, whether or not anyone follows it. One that could not be is tried again after a minute, then after twice as long each time, up to an hour.
 - Each renewal sends the address that the relay mailbox has now, and the same signing secret.
 - While the watch cannot be renewed, the mail is read every ten minutes.
 - A mailbox that is connected again, or another one, starts from now. A watch never reads mail from before it began.
-- A broken connection keeps its watch and its place. The watch of a disconnected mailbox is removed, and its gateway is told to stop.
+- A broken connection keeps its watch and its place, and stores what the gateway announces. The mail is read after the reconnect. The watch of a disconnected mailbox is removed, and its gateway is told to stop.
 - When the service has lost the place, Gmail goes on from now, because it keeps no older history. Outlook reads again from an hour before the last whole read, at most a day back.
 
 ## What the relay hears
@@ -52,7 +52,7 @@ The relay holds back the requests behind one that it has to send again. So the w
 | Answer | When |
 | --- | --- |
 | `taken` | Rome has stored that the mailbox must be read. The read follows at once, and is tried again after a minute when it fails |
-| `not_yet` | routines do not listen yet, the mailbox is not subscribed to yet, a check failed just before a restart, or the connection is broken |
+| `not_yet` | routines do not listen yet, the mailbox is not subscribed to yet, or a check failed just before a restart |
 | `rejected` | the gateway's signature is missing or wrong, or the connection is gone |
 
 ## One place holds a mailbox's watch

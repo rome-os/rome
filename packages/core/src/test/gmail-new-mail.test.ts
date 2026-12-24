@@ -252,6 +252,34 @@ describe("a connected mailbox", () => {
     expect(s.ids()).toEqual(["m1"]);
   });
 
+  it("is noted while the sign-in is broken, also over a restart, and read after the reconnect", async () => {
+    const s = await started();
+    s.google.history = () => Response.json({}, { status: 401 });
+    s.world.renews = false;
+    await s.announce();
+    await settle();
+    expect(s.registry.get(s.id).state()).toBe("broken");
+    s.asked();
+    s.arrive("m1");
+    expect(await s.announce()).toBe(200);
+    expect(await s.announce({ secret: "guessed" })).toBe(400);
+    await s.stop();
+    const again = await s.boot();
+    await again.start();
+    s.arrive("m2");
+    expect(
+      await again.post(
+        { emailAddress: ME },
+        { ...s.google.hook!, header: "x-rome-google-signature" },
+      ),
+    ).toBe(200);
+    expect(s.asked()).toEqual([]);
+
+    s.google.history = undefined;
+    await again.connect({ id: s.id });
+    expect(s.ids()).toEqual(["m1", "m2"]);
+  });
+
   it("is ended at the gateway by a disconnect, and starts from now when connected again", async () => {
     const s = await started();
     s.asked();

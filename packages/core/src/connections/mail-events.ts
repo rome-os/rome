@@ -10,7 +10,7 @@ import { createLogger } from "../logger.js";
 import { CredentialRejected } from "./errors.js";
 import { exchange, type NotSent } from "./http-call.js";
 import { headerOf } from "./mailbox.js";
-import type { PostedSyncState, PostingService } from "./posted-events.js";
+import type { PostedSyncState, PostingService, ReadWebhookRequest } from "./posted-events.js";
 import { NoAnswer, type ServiceEventType } from "./service-adapter.js";
 
 const log = createLogger("mail-events");
@@ -96,7 +96,7 @@ export interface MailService<Place> {
   token: string;
   /** The gateway's name for a mailbox, in what it answers and in an event. */
   mailboxField: "emailAddress" | "mailboxId";
-  signatureHeader: string;
+  read: ReadWebhookRequest<MailKept<Place>>;
   /** Has the service announce the inbox to the gateway, whose answer says how, and
    *  answers where a mailbox announced for the first time is read from. */
   announce(
@@ -117,6 +117,23 @@ export const notAnnounced = (company: string, status: number): MailRefused | NoA
 
 /** Whether the same call may soon work. */
 const passes = (status: number) => status === 429 || status >= 500;
+
+/** Reads what the gateway posts, signed in `signatureHeader`. */
+export const mailReader =
+  <Place>(signatureHeader: string): ReadWebhookRequest<MailKept<Place>> =>
+  ({ headers, body }, known) => {
+    const { secret, watch } = known.data;
+    const bytes = body ?? new Uint8Array(0);
+    if (!watch || !signedWith(secret, bytes, headerOf(headers, signatureHeader))) return null;
+    const request: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    // Microsoft wants the subscription renewed.
+    const renews = (request as { resubscribe?: unknown } | null)?.resubscribe === true;
+    return {
+      events: [],
+      data: renews ? { secret, watch: { ...watch, renewBy: 0 } } : known.data,
+      syncBy: Date.now(),
+    };
+  };
 
 export function newMail<Place>(own: MailService<Place>): PostingService<MailKept<Place>> {
   const { label, company, gatewayUrl, mailboxField } = own;
@@ -229,19 +246,7 @@ export function newMail<Place>(own: MailService<Place>): PostingService<MailKept
   });
 
   return {
-    read({ headers, body }, known) {
-      const { secret, watch } = known.data;
-      const bytes = body ?? new Uint8Array(0);
-      if (!watch || !signedWith(secret, bytes, headerOf(headers, own.signatureHeader))) return null;
-      const request: unknown = JSON.parse(new TextDecoder().decode(bytes));
-      // Microsoft wants the subscription renewed.
-      const renews = (request as { resubscribe?: unknown } | null)?.resubscribe === true;
-      return {
-        events: [],
-        data: renews ? { secret, watch: { ...watch, renewBy: 0 } } : known.data,
-        syncBy: Date.now(),
-      };
-    },
+    read: own.read,
 
     sync: Effect.fnUntraced(function* ({ wanted, url, known }) {
       const { secret, watch: before } = known?.data ?? {
