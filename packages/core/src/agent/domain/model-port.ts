@@ -239,9 +239,10 @@ export interface ModelSession {
   readonly loginKind?: ModelLoginKind;
 
   /**
-   * True once the thread can take no more turns because the provider's login
-   * changed: Codex bills a thread to the login it started on. The session's
-   * next turn runs on a new thread, which has seen none of the chat.
+   * True once the thread can take no more turns: Codex bills a thread to the
+   * login it started on, so a login change ends it, and a thread Rome credits
+   * refused as too large to send fails every later turn the same way. The
+   * session's next turn runs on a new thread, which has seen none of the chat.
    */
   readonly needsNewThread?: boolean;
 

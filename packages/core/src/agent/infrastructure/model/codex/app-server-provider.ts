@@ -107,6 +107,8 @@ import {
 import {
   isRomeCreditsExhaustedError,
   isRomeCreditsModelNotServedError,
+  isRomeCreditsRequestTooLargeError,
+  ROME_CREDITS_REQUEST_TOO_LARGE_MESSAGE,
   ROME_CREDITS_USED_UP_MESSAGE,
 } from "./rome-credits-error.js";
 import { codexToolItemIsError } from "./tool-result-error.js";
@@ -604,6 +606,9 @@ interface CodexAppServerProviderOptions {
   compaction?: CodexCompactionLimits;
 }
 
+/** Enough for every chat a Rome runs at once. */
+const MAX_TOO_LARGE_THREADS = 1000;
+
 interface CodexFailureClassification {
   code: AgentErrorCode | null;
   error?: string;
@@ -611,6 +616,8 @@ interface CodexFailureClassification {
   provider?: TurnErrorEvent["provider"];
   reason?: TurnErrorEvent["reason"];
   pending?: Promise<void>;
+  /** The thread can take no more turns, so the next one starts a new thread. */
+  retiresThread?: true;
 }
 
 /** An open session's thread, which a branch finds by id to run inside or fork from. */
@@ -703,6 +710,14 @@ function classifyCodexFailure(
   if (onRomeCredits && isRomeCreditsExhaustedError(turnError)) {
     return { code: "credits_used_up", error: ROME_CREDITS_USED_UP_MESSAGE, httpStatus: 402 };
   }
+  if (onRomeCredits && isRomeCreditsRequestTooLargeError(turnError)) {
+    return {
+      code: "invalid_request",
+      error: ROME_CREDITS_REQUEST_TOO_LARGE_MESSAGE,
+      httpStatus: 413,
+      retiresThread: true,
+    };
+  }
   // The served list is stale. Re-read it before the terminal block, so a retry
   // falls back or fails closed instead of choosing the same model again.
   if (onRomeCredits && isRomeCreditsModelNotServedError(turnError)) {
@@ -744,6 +759,12 @@ function classifyCodexFailure(
 export class CodexAppServerProvider implements ModelProvider {
   readonly id: ProviderId = "openai";
   private readonly liveThreads = new Set<LiveCodexThread>();
+  /**
+   * Threads Rome credits refused as too large to send. Kept here, not in a
+   * session, so a session the idle sweep closed still starts a new thread
+   * when it reopens. Lost on restart, which costs one more refused turn.
+   */
+  private readonly tooLargeThreads = new Set<string>();
   // Anthropic's set, so agent yamls stay provider-agnostic, plus ImageGeneration,
   // which only Codex provides.
   readonly builtinTools: ReadonlySet<string> = new Set([
@@ -875,6 +896,16 @@ export class CodexAppServerProvider implements ModelProvider {
     // silently break exact-fork isolation. Never cleared — the session must
     // be replaced.
     let contaminatedReason: string | null = null;
+    const tooLargeThreads = this.tooLargeThreads;
+    // A borrowed fork's turn is reverted off the thread, so only the
+    // session's own turns retire it.
+    const retireTooLargeThread = (): void => {
+      if (!threadId || (activeTurn && activeTurn.ownerSessionId !== ownerSessionId)) return;
+      tooLargeThreads.add(threadId);
+      if (tooLargeThreads.size > MAX_TOO_LARGE_THREADS) {
+        tooLargeThreads.delete(tooLargeThreads.values().next().value as string);
+      }
+    };
     let activeTurn: ActiveTurn | null = null;
     let sourceStarted: Promise<void> = Promise.resolve();
     let resolveSourceStarted: (() => void) | undefined;
@@ -903,7 +934,10 @@ export class CodexAppServerProvider implements ModelProvider {
         return loginKind?.();
       },
       get needsNewThread(): boolean {
-        return openedThread.loginKind !== appServerManager.login().kind;
+        return (
+          (threadId !== null && tooLargeThreads.has(threadId)) ||
+          openedThread.loginKind !== appServerManager.login().kind
+        );
       },
     } as ModelSession;
 
@@ -1174,6 +1208,7 @@ export class CodexAppServerProvider implements ModelProvider {
               activeTurn.errorProvider = classification.provider;
               activeTurn.errorReason = classification.reason;
               if (classification.pending) activeTurn.pending.push(classification.pending);
+              if (classification.retiresThread) retireTooLargeThread();
             } else if (params.config.outputSchema && p.turn?.status !== "completed") {
               activeTurn.failed = true;
               activeTurn.errorMessage = `Codex app-server structured turn ended with status ${p.turn?.status ?? "unknown"}`;
@@ -1196,6 +1231,7 @@ export class CodexAppServerProvider implements ModelProvider {
           const message =
             classification.error ?? codexTurnErrorMessage(p.error, "codex app-server error");
           const code = classification.code;
+          if (classification.retiresThread) retireTooLargeThread();
           if (activeTurn) {
             // Route the terminal through runOne (see turn/completed).
             activeTurn.completed = true;
