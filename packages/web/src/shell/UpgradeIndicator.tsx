@@ -7,7 +7,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { useConciergeName } from "@/hooks/use-concierge";
 import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useDesktopAppUpdate } from "@/hooks/use-desktop-app-update";
-import { useReleaseNotes } from "@/hooks/use-release-notes";
 import { useSystemUpgrade } from "@/hooks/use-system-upgrade";
 import { useUpgradeAvailable } from "@/hooks/use-upgrade-available";
 import { desktopPlatformContext } from "@/lib/electron-shell";
@@ -103,7 +102,6 @@ export function UpgradeIndicator({
           }}
         />
       ) : null}
-      {state?.kind === "available" ? <NotesAhead from={current} to={state.version} /> : null}
       <UpgradeDialog
         open={open && latest !== null && !accepted}
         latest={latest}
@@ -131,15 +129,6 @@ export function UpgradeIndicator({
       ) : null}
     </>
   );
-}
-
-/**
- * Reads the notes with the offer, so the dialog can open on them: the server
- * collects them release by release from GitHub, which can take seconds.
- */
-function NotesAhead({ from, to }: { from: string | null; to: string }) {
-  useReleaseNotes(from, to);
-  return null;
 }
 
 function UpgradeRow({
