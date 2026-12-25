@@ -12,7 +12,7 @@ function makeService(
   opts: {
     checkUpgrade?: () => Promise<CheckResult>;
     applyUpgrade?: (target: string) => Promise<ApplyResult>;
-    isEnabled?: () => Promise<boolean>;
+    isEnabled?: () => boolean;
   } = {},
 ) {
   const applyUpgrade = opts.applyUpgrade ?? rs.fn(async () => ({ ok: true }) as ApplyResult);
@@ -49,14 +49,14 @@ describe("SystemUpgradeService.checkAndOffer", () => {
     expect(service.getHub().getSnapshot().phase).toBe("idle");
   });
 
-  it("stands down without probing when the auto_upgrade gate is off", async () => {
+  it("stands down without probing on an instance that takes no automatic upgrades", async () => {
     const checkUpgrade = rs.fn(async () =>
       check({ upgradeAvailable: true, latest: { version: "1.3.0" } }),
     );
-    const { service } = makeService({ isEnabled: async () => false, checkUpgrade });
+    const { service } = makeService({ isEnabled: () => false, checkUpgrade });
     const result = await service.checkAndOffer();
     expect(result.pending).toBe(false);
-    expect(checkUpgrade).not.toHaveBeenCalled(); // gate short-circuits before Rome Cloud
+    expect(checkUpgrade).not.toHaveBeenCalled(); // short-circuits before Rome Cloud
     expect(service.getHub().getSnapshot().phase).toBe("idle");
   });
 

@@ -25,10 +25,9 @@ const configSchema = z.object({
     .string({ error: "ROME_JWT_SECRET is required" })
     .min(1, "ROME_JWT_SECRET is required"),
 
-  // Statsig server secret key. When present, the cloud-auth rollout gate
-  // (`rome_cloud_auth`) is evaluated against Statsig live on each /login, keyed
-  // on the instance slug. Absent leaves the gate to the all-off default (fail
-  // closed to local auth) plus any `FEATURE_GATE_*` env override.
+  // Statsig server secret key. When present, feature gates are evaluated
+  // against Statsig, keyed on the instance slug. Absent leaves every gate off
+  // except those a `FEATURE_GATE_*` env override turns on.
   statsigServerSecretKey: z.string().optional(),
 
   // LinkedIn inbox poll cadence. Every tick draws a fresh uniform delay in
@@ -227,8 +226,7 @@ function envToRawConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
 
   raw.jwtSecret = env.ROME_JWT_SECRET;
 
-  // Statsig server secret key (gates the cloud-auth rollout). Absent disables
-  // the gate entirely.
+  // Statsig server secret key. Absent turns every feature gate off.
   if (env.STATSIG_SERVER_SECRET_KEY) {
     raw.statsigServerSecretKey = env.STATSIG_SERVER_SECRET_KEY;
   }

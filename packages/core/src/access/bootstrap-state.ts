@@ -3,8 +3,7 @@ import type { DrizzleDb } from "../db/index.js";
 import { getGuardianAuthState } from "./guardian-auth-state.js";
 
 export interface BootstrapInputs {
-  // The resolved cloud-auth decision (from the `rome_cloud_auth` rollout gate) —
-  // cloud guardian sign-in is enabled.
+  // The guardian signs in through Rome Cloud (`resolveCloudAuthEnabled`).
   cloudAuthEnabled: boolean;
   // A Rome Cloud origin is configured, so cloud enroll/sign-in is reachable.
   romeCloudConfigured: boolean;

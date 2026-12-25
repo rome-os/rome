@@ -50,11 +50,9 @@ export interface SystemUpgradeServiceOptions {
   /** How long an accepted cutover may leave this process alive before the hub
    * returns to idle. Defaults to `UPGRADE_RESTART_WINDOW_MS`. */
   restartWindowMs?: number;
-  /** Whether the automatic nightly flow is enabled for this instance — the
-   * `auto_upgrade` rollout gate, evaluated live on each probe so a flip takes
-   * effect on the next fire without a restart. Defaults to always-enabled when
-   * omitted (tests + ungated construction). */
-  isEnabled?: () => Promise<boolean>;
+  /** Whether this instance takes automatic upgrades, asked on each probe.
+   * Defaults to yes. */
+  isEnabled?: () => boolean;
   /** Rome Cloud client seam — overridable in tests. */
   checkUpgrade?: () => Promise<CheckResult>;
   applyUpgrade?: (target: string) => Promise<ApplyResult>;
@@ -67,7 +65,7 @@ export interface SystemUpgradeServiceOptions {
 export class SystemUpgradeService implements SystemUpgradeChecker {
   private readonly hub: UpgradeStatusHub;
   private readonly countdownMs: number;
-  private readonly isEnabled: () => Promise<boolean>;
+  private readonly isEnabled: () => boolean;
   private readonly checkUpgrade: () => Promise<CheckResult>;
   private readonly applyUpgrade: (target: string) => Promise<ApplyResult>;
   /** Serializes the two cutover entry points: a deadline firing while a
@@ -78,7 +76,7 @@ export class SystemUpgradeService implements SystemUpgradeChecker {
 
   constructor(options: SystemUpgradeServiceOptions) {
     this.countdownMs = options.countdownMs;
-    this.isEnabled = options.isEnabled ?? (async () => true);
+    this.isEnabled = options.isEnabled ?? (() => true);
     this.checkUpgrade = options.checkUpgrade ?? defaultCheckUpgrade;
     this.applyUpgrade = options.applyUpgrade ?? defaultApplyUpgrade;
     this.hub = new UpgradeStatusHub({
@@ -101,11 +99,7 @@ export class SystemUpgradeService implements SystemUpgradeChecker {
    * countdown if one is available. Idempotent: a re-fire while a countdown (or
    * cutover) is already up no-ops, so a 3am re-fire never resets the deadline. */
   async checkAndOffer(): Promise<SystemUpgradeOfferResult> {
-    // Gate the automatic flow: a disabled instance never probes Rome Cloud nor
-    // opens a countdown. Checked first (and live) so a flipped `auto_upgrade`
-    // gate takes effect on the next nightly fire without a restart. Fails
-    // closed.
-    if (!(await this.isEnabled())) {
+    if (!this.isEnabled()) {
       return { pending: false };
     }
 

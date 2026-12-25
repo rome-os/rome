@@ -133,10 +133,9 @@ x-rome-env: &rome-env
   # Auto re-apply rome_apps when source files change (dev only).
   ROME_APP_AUTO_RELOAD: "1"
 
-  # Statsig server secret for the cloud-auth rollout gate. Forwarded from the
+  # Statsig server secret for the feature gates. Forwarded from the
   # host shell so `STATSIG_SERVER_SECRET_KEY=<key> pnpm dev:all` reaches the
-  # container; empty (the default) disables the gate and falls back to local
-  # auth. A real secret can instead live in the gitignored root `.env` (loaded
+  # container; empty (the default) turns every gate off. A real secret can instead live in the gitignored root `.env` (loaded
   # via the `env_file` below).
   STATSIG_SERVER_SECRET_KEY: ${STATSIG_SERVER_SECRET_KEY:-}
 
@@ -158,11 +157,6 @@ x-rome-env: &rome-env
   # Empty by default; set ROME_CLOUD_TOKEN in the shell to test cases publish
   # against a real Rome Cloud. Never commit a real token here.
   ROME_CLOUD_TOKEN: ${ROME_CLOUD_TOKEN:-}
-  # Force the `rome_cloud_auth` gate so the guardian seat binds to a Rome Cloud
-  # (Rome Cloud) account, no Statsig project needed. On by default in dev so the
-  # stack exercises the cloud path; export FEATURE_GATE_ROME_CLOUD_AUTH=off to
-  # hold the stack on local auth (e.g. CI).
-  FEATURE_GATE_ROME_CLOUD_AUTH: ${FEATURE_GATE_ROME_CLOUD_AUTH:-on}
   # Dev escape hatch: boot un-enrolled even if ROME_INSTANCE_TOKEN is in the env,
   # forcing the real browser consent → enroll round trip. Empty by default so the
   # fast loop / CI keep their seeded token.

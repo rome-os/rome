@@ -30,8 +30,8 @@
  * never retries adopt on it, and no resumable pending state is needed.
  *
  * Read live, so they follow an adopted identity:
- *   - access/cloud-auth-gate.ts and instance/auto-upgrade-gate.ts (statsig gates):
- *     `resolveInstanceSlug()` at evaluation time.
+ *   - access/cloud-auth.ts, api/kinds-on-trial.ts, and the automatic-upgrade
+ *     check in index.ts: `resolveInstanceSlug()` at evaluation time.
  *   - index.ts `createAppOgImageSubscriber({ host })`: a getter, read per render.
  *     Social cards carry the host in their cache name (apps/og/store.ts), and the
  *     provisioning step after a link re-renders them, so cards drawn with the
