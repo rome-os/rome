@@ -41,16 +41,20 @@ function useNotes({ from, to }: UpgradeRange) {
   };
 }
 
-/** The dialog is centered, so a part that changes height moves all of it. */
-function useNotesHeight(part: "header" | "body") {
+/**
+ * The dialog is centered, so a part that changes height moves all of it. Kept
+ * per range: another release's notes can be one line or a full list.
+ */
+function useNotesHeight(part: "header" | "body", { from, to }: UpgradeRange) {
   const { i18n } = useTranslation("settings");
-  return useRememberedHeight(`upgrade-notes.${part}`, highlightLanguage(i18n.language));
+  const language = highlightLanguage(i18n.language);
+  return useRememberedHeight(`upgrade-notes.${part}`, `${language} ${from}...${to}`);
 }
 
 function NotesHeader({ headingId, ...range }: UpgradeRange & { headingId: string }) {
   const { t } = useTranslation("settings");
   const { loading, notes } = useNotes(range);
-  const { measure, placeholder } = useNotesHeight("header");
+  const { measure, placeholder } = useNotesHeight("header", range);
   const released = notes?.releases[0]?.date;
 
   let heading = t("system.notesHeading");
@@ -79,7 +83,7 @@ function NotesHeader({ headingId, ...range }: UpgradeRange & { headingId: string
 function NotesBody(range: UpgradeRange) {
   const { t } = useTranslation("settings");
   const { loading, notes } = useNotes(range);
-  const { measure, placeholder } = useNotesHeight("body");
+  const { measure, placeholder } = useNotesHeight("body", range);
 
   if (loading) return <NotesBodySkeleton style={placeholder} />;
   if (notes === null || notes.status === "failed") {
