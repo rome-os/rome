@@ -250,9 +250,11 @@ export async function notConnectedServices(
       kind,
       label: descriptor?.label ?? kind,
       state: "not connected",
+      // The Concierge's connect_service takes every kind, a task's only a sign-in,
+      // and both read this line.
       connect: isOAuthProvider(kind)
         ? "connect with connect_service"
-        : "connect in Settings → Connections",
+        : "connect with connect_service if it takes this kind, else in Settings → Connections",
       ...(descriptor?.agentSummary ? { summary: descriptor.agentSummary } : {}),
     });
   }

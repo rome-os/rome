@@ -93,10 +93,10 @@ describe("the connections header", () => {
         .slice(1, -1),
     ).toEqual([
       "- google · Gmail · broken",
-      "- discord_app · Discord · not connected · connect in Settings → Connections",
+      "- discord_app · Discord · not connected · connect with connect_service if it takes this kind, else in Settings → Connections",
       "- github · GitHub · not connected · connect with connect_service",
       "- notion · Notion · not connected · connect with connect_service",
-      "- whatsapp · WhatsApp · not connected · connect in Settings → Connections · Reads chats.",
+      "- whatsapp · WhatsApp · not connected · connect with connect_service if it takes this kind, else in Settings → Connections · Reads chats.",
     ]);
     const withApp = await notConnectedServices(registry(["github_app", "discord"]), offers);
     expect(withApp.map(({ kind }) => kind)).toEqual([
