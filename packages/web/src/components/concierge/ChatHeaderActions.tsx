@@ -10,6 +10,7 @@ import {
 } from "react";
 import { ListChecks, MoreHorizontal, Phone } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useSlotTap } from "@/components/chat/composer/use-slot-tap";
 import { dropdownMenuItemVariants } from "@/components/ui/dropdown-menu";
 import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -61,6 +62,7 @@ export function ChatHeaderActions({
   plain?: boolean;
 }) {
   const { t } = useTranslation("chat");
+  const tapSlot = useSlotTap();
   const size = plain ? "sm" : "md";
   const button = plain
     ? "text-muted-foreground hover:text-foreground"
@@ -78,7 +80,7 @@ export function ChatHeaderActions({
               label={t("voiceConversation.end")}
               data-chat-header-hang-up
               className={cn(button, "text-destructive hover:text-destructive")}
-              onClick={call.end}
+              onClick={() => tapSlot("hang-up", call.end)}
               icon={<HangUpIcon />}
             />
           ) : (
@@ -87,7 +89,7 @@ export function ChatHeaderActions({
               label={t("voiceConversation.start")}
               data-chat-header-call
               className={button}
-              onClick={call.start}
+              onClick={() => tapSlot("call", call.start)}
               icon={<Phone />}
             />
           )}

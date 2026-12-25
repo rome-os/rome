@@ -1,5 +1,5 @@
 // @rstest-environment jsdom
-import { afterEach, beforeAll, describe, expect, it } from "@rstest/core";
+import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import i18n from "@/i18n";
 import { ChatHeaderActions, type HeaderMenu } from "./ChatHeaderActions";
@@ -7,7 +7,10 @@ import { ChatHeaderActions, type HeaderMenu } from "./ChatHeaderActions";
 beforeAll(async () => {
   await i18n.changeLanguage("en");
 });
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  rs.restoreAllMocks();
+});
 
 function renderActions({
   tasks = true,
@@ -59,6 +62,22 @@ describe("ChatHeaderActions", () => {
     expect(screen.queryByRole("button", { name: "Voice conversation" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
     expect(ended).toBe(1);
+  });
+
+  it("does not call again on the second click of a double click on hang up", () => {
+    const now = rs.spyOn(Date, "now").mockReturnValue(1_000);
+    let calls = 0;
+    const idle = <ChatHeaderActions call={{ start: () => (calls += 1) }} />;
+    const view = render(<ChatHeaderActions call={{ end: () => view.rerender(idle) }} />);
+    fireEvent.click(screen.getByRole("button", { name: "End voice conversation" }));
+    const phone = screen.getByRole("button", { name: "Voice conversation" });
+    now.mockReturnValue(1_200);
+    fireEvent.click(phone);
+    expect(calls).toBe(0);
+    // A click made on purpose, a moment later, calls.
+    now.mockReturnValue(2_000);
+    fireEvent.click(phone);
+    expect(calls).toBe(1);
   });
 
   it("holds Tasks and ⋯ in one capsule, and Tasks opens the task list", () => {
