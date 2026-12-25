@@ -141,7 +141,7 @@ function connectionKinds(deps: TestDeps): KindMount[] {
             }),
           ),
       },
-      isOn: () => false,
+      connected: async () => new Set(),
       isTrusted: async () => false,
       requester: async () => undefined,
       person: async () => null,

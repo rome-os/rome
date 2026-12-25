@@ -22,7 +22,7 @@ function slackDeps(unlinked: string[] = []): Deps {
           `https://slack.com/openid/connect/authorize?person=${personId}&team=${teamId}&by=${byAccountId ?? ""}`,
         ),
     },
-    isOn: () => true,
+    connected: async () => new Set(["T1", "T2"]),
     isTrusted: async (installationId) => installationId === "inst-1",
     requester: async () => "acct-member",
     person: async () => "person-1",
@@ -85,8 +85,23 @@ describe("the dashboard's routes for Slack accounts in Settings → Team", () =>
     });
   });
 
+  it("leaves out a workspace Rome Cloud holds that has no connection here", async () => {
+    const connected = async () => new Set(["T2"]);
+    const { routes } = app({ connected });
+    const team = await routes.request("/connections/slack-app/team");
+    expect(await team.json()).toMatchObject({ workspaces: [{ teamId: "T2" }] });
+    const link = await routes.request(
+      "/connections/slack-app/account-link",
+      linkRequest({ teamId: "T1" }),
+    );
+    expect(link.status).toBe(400);
+    expect(await slackAppTeam({ ...slackDeps(), connected }).installations?.()).toEqual([]);
+  });
+
   it("lists no workspace while Slack is off or Rome Cloud cannot say", async () => {
-    const off = await app({ isOn: () => false }).routes.request("/connections/slack-app/team");
+    const off = await app({ connected: async () => new Set() }).routes.request(
+      "/connections/slack-app/team",
+    );
     expect(await off.json()).toEqual({ workspaces: [] });
     const down = await app({
       cloud: {
@@ -164,7 +179,7 @@ describe("the dashboard's routes for Slack accounts in Settings → Team", () =>
     expect(await slackAppTeam(slackDeps()).installations?.()).toEqual([
       { id: "inst-1", name: "Lab" },
     ]);
-    const off = slackAppTeam({ ...slackDeps(), isOn: () => false });
+    const off = slackAppTeam({ ...slackDeps(), connected: async () => new Set() });
     expect(await off.installations?.()).toEqual([]);
   });
 

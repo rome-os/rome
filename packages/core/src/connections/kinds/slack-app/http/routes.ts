@@ -18,8 +18,9 @@ export interface SlackAccountSeen {
 
 export interface SlackAppRoutesDeps {
   cloud: Pick<SlackAppCloud, "workspaces" | "accountLinkUrl">;
-  /** Whether Rome's Slack app is connected on this Rome. */
-  isOn: () => boolean;
+  /** The workspaces with a connection on this Rome, by team id. Rome Cloud can
+   *  hold more: one approved after its setup ended has none. */
+  connected: () => Promise<ReadonlySet<unknown>>;
   /** Whether someone trusts the installation. Trust lives outside
    *  Connections, so this comes in. */
   isTrusted: (installationId: string) => Promise<boolean>;
@@ -66,30 +67,33 @@ export function slackAppRoutes(deps: SlackAppRoutesDeps): Hono {
   // the members, which no one but each person can change. No workspaces while Rome Cloud cannot say. A workspace
   // whose installation Rome Cloud did not name is trusted by nobody.
   app.get(`${base}/team`, async (c) => {
-    if (!deps.isOn()) return c.json({ workspaces: [] });
+    const connected = await deps.connected();
+    if (connected.size === 0) return c.json({ workspaces: [] });
     const [personId, held] = await Promise.all([
       deps.person(),
       runSlackEffect(deps.cloud.workspaces()).catch(() => []),
     ]);
     const workspaces = await Promise.all(
-      held.map(async ({ teamId, teamName, botUserId, installationId }) => {
-        const [you, members, guardian, trusted] = await Promise.all([
-          personId ? deps.accounts.of(personId, teamId) : null,
-          deps.accounts.teamNames(teamId),
-          deps.accounts.guardian(teamId),
-          installationId ? deps.isTrusted(installationId) : false,
-        ]);
-        return {
-          teamId,
-          teamName,
-          accountId: slackAppAccountId({ teamId, botUserId }),
-          installationId: installationId ?? null,
-          trusted,
-          you,
-          guardian,
-          members,
-        };
-      }),
+      held
+        .filter(({ teamId }) => connected.has(teamId))
+        .map(async ({ teamId, teamName, botUserId, installationId }) => {
+          const [you, members, guardian, trusted] = await Promise.all([
+            personId ? deps.accounts.of(personId, teamId) : null,
+            deps.accounts.teamNames(teamId),
+            deps.accounts.guardian(teamId),
+            installationId ? deps.isTrusted(installationId) : false,
+          ]);
+          return {
+            teamId,
+            teamName,
+            accountId: slackAppAccountId({ teamId, botUserId }),
+            installationId: installationId ?? null,
+            trusted,
+            you,
+            guardian,
+            members,
+          };
+        }),
     );
     return c.json({ workspaces });
   });
@@ -104,7 +108,7 @@ export function slackAppRoutes(deps: SlackAppRoutesDeps): Hono {
     if (!personId) return c.json({ error: "Ask from your own signed-in browser." }, 403);
     const body = (await c.req.json().catch(() => null)) as { teamId?: unknown } | null;
     const teamId = body?.teamId;
-    if (typeof teamId !== "string" || !TEAM_ID.test(teamId)) {
+    if (typeof teamId !== "string" || !(await deps.connected()).has(teamId)) {
       return c.json({ error: "Unknown workspace." }, 400);
     }
     try {
