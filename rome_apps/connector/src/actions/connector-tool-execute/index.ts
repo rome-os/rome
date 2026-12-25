@@ -42,7 +42,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     schema: inputSchema,
     execute: async ({ toolkit, slug, args }) => {
       // Rome-managed toolkits have no Composio connection — they run through
-      // Rome's own integration and are driven by connector_proxy. Redirect before
+      // Rome's own integration and are driven by their own actions. Redirect before
       // touching Composio, which can't authorize their tools. GitHub also offers gh/git in the shell.
       if (isRomeManagedToolkit(toolkit)) {
         return {

@@ -3,7 +3,14 @@
 export type Json = unknown;
 
 export interface WorkflowContext {
-  runAction(canonicalId: string, args: Record<string, unknown>): Promise<Json>;
+  /** `account` says which account of a connected service to use, when it has several.
+   * `detached` is never set: it is here because an SDK that has no `account` in its
+   * options yet accepts them only with a field it knows. Rome takes both. */
+  runAction(
+    canonicalId: string,
+    args: Record<string, unknown>,
+    options?: { account?: string; detached?: false },
+  ): Promise<Json>;
   log: {
     info(message: string, data?: Record<string, unknown>): void;
     warn(message: string, data?: Record<string, unknown>): void;

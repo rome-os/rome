@@ -71,6 +71,8 @@ export const notionKind: OAuthKind = {
     return name !== undefined && name === accountText(signedIn);
   },
   serviceId: "notion",
+  agentSummary:
+    "Reads and edits the pages and databases shared with it. Deleting, commenting and changes that can lose data need the guardian's approval.",
   adapter: notion,
   address: "https://api.notion.com",
   oldCalls: {

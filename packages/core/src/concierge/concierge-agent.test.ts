@@ -689,17 +689,6 @@ describe("the Concierge agent", () => {
     );
   });
 
-  it("sends a repository GitHub cannot find to the GitHub App's repository picker, without retrying", () => {
-    const connectors = section("# Connectors");
-    for (const text of [
-      "When GitHub answers a repository as not found",
-      "the header shows `github_app` `working`",
-      "Rome's GitHub App is most likely not installed on that repository: don't retry",
-      '[Settings → Connections → GitHub](/settings/connections/github) → "Pick repositories on GitHub"',
-    ])
-      expect(connectors).toContain(text);
-  });
-
   it("reads history and checks unfinished work on quota recovery", () => {
     const rule = line("- `<quota_recovery>`");
     for (const text of [

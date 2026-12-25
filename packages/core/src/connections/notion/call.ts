@@ -212,7 +212,7 @@ function keepsValues(database: unknown, properties: unknown): void {
 
 export const call = defineTool({
   name: "call",
-  description: `Call the Notion API as this account: read pages, databases, blocks, comments and users, and make ordinary edits to pages and databases the guardian shared. ${ALLOWED_SUMMARY} Moving a page or block to the trash (DELETE, or archived/in_trash in a PATCH), erasing page content, posting comments, and database changes that can lose values (removing a column or its options, changing a column's type or relation) are refused here with notion_approval_required: use this account's \`write\` tool, which needs the guardian's approval. Other Notion endpoints are refused. An error with connection_required says how to reconnect Notion: follow it.`,
+  description: `Call the Notion API as this account: read pages, databases, blocks, comments and users, and make ordinary edits to pages and databases the guardian shared. ${ALLOWED_SUMMARY} Moving a page or block to the trash (DELETE, or archived/in_trash in a PATCH), erasing page content, posting comments, and database changes that can lose values (removing a column or its options, changing a column's type or relation) are refused here with notion_approval_required: use this account's \`write\` tool, which needs the guardian's approval. Other Notion endpoints are refused. Rome receives no Notion events, so no routine or defer can wait for one: read on a schedule instead. An error with connection_required says how to reconnect Notion: follow it.`,
   annotations: { readOnlyHint: false },
   input: notionCallSchema,
   run: Effect.fnUntraced(function* (workspace: Workspace, input) {

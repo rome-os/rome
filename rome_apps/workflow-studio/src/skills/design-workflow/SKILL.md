@@ -75,6 +75,8 @@ Two cautions specific to building from an approved spec, beyond what
   account is connected yet. Build and install the workflow, then name the toolkits
   it needs and ask the guardian to connect any that aren't — it's ready to run once
   they do. Never fake a connection or swap in fixture data to dodge a missing one.
+  Gmail, Outlook, Slack, Notion, GitHub and Shopify are the exception: their actions
+  show only while connected, so ask the guardian to connect them before you build.
 - **Never fan a `system:summon` call across a `map` or `parallel`.** A generative step that
   runs per-item is fine as a per-item `system:summon` call; what's forbidden is structuring the
   flow so one `system:summon` call is itself spread across the fan-out. If the approved spec

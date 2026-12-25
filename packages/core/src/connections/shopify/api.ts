@@ -57,7 +57,7 @@ function graphqlErrorOf(data: unknown): string | null {
 const call = defineTool({
   name: "call",
   description:
-    "Call this store's GraphQL Admin API: POST /admin/api/<version>/graphql.json with a { query, variables } body. Other paths and methods are refused. A response with GraphQL errors or userErrors is an error.",
+    "Call this store's GraphQL Admin API: POST /admin/api/2026-10/graphql.json with a { query, variables } body. Rome may read and update products and inventory, and read orders. Shopify answers anything else with an access error. Other paths and methods are refused. A response with GraphQL errors or userErrors is an error.",
   annotations: { readOnlyHint: false },
   input: httpCallSchema.omit({ host: true }),
   run: Effect.fnUntraced(function* (store: Store, input) {

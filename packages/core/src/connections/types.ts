@@ -352,6 +352,10 @@ export type ConnectionDescriptor = KindDeclaration &
          *  Never changes, as routines store it. Two kinds that reach one service
          *  have the same one, as GitHub's do. */
         serviceId: string;
+        /** One sentence or two in English for agents, on the account's line of the
+         *  `<connections>` header: what its tools can do and what they cannot. The
+         *  words people read are `about` and `intro`. */
+        agentSummary?: string;
         /** Where that service is reached, or how the stored profile says it. */
         address: string | ((profile: ProfileRecord) => string);
         auth?: undefined;
@@ -362,6 +366,7 @@ export type ConnectionDescriptor = KindDeclaration &
         auth: AuthScheme;
         adapter?: undefined;
         serviceId?: undefined;
+        agentSummary?: undefined;
         address?: undefined;
       }
   );

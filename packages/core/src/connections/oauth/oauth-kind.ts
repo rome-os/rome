@@ -24,6 +24,7 @@ export interface OAuthKind {
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
   oldCalls?: ConnectionDescriptor["oldCalls"];
   serviceId: NonNullable<ConnectionDescriptor["serviceId"]>;
+  agentSummary: NonNullable<ConnectionDescriptor["agentSummary"]>;
   /** The service its accounts' tools are of. */
   adapter(
     access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,

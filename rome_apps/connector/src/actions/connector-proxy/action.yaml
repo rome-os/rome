@@ -4,18 +4,17 @@ description: |
   Proxy a raw HTTP request to a connected toolkit's native provider API and
   return the response. Connector holds the connection's credential and injects it
   into the outbound call, so you write against the provider's own REST/GraphQL
-  surface (e.g. https://api.linear.app/graphql, https://slack.com/api/...) — the
+  surface (e.g. https://api.linear.app/graphql) — the
   full API, without ever handling the token.
 
   Shaped like a common HTTP client: pass the owning toolkit slug, the relative
-  `path` (beginning with `/`, e.g. `/graphql`, `/api/chat.postMessage`), the HTTP
+  `path` (beginning with `/`, e.g. `/graphql`), the HTTP
   method, and optionally `body` (JSON), `query` (an object of query-string params,
   { name: value }), and `headers` ({ name: value }). Rome prepends the toolkit's
   API host, so you supply only the path — omit `host` for the common single-host
   toolkits (Rome fills in their default host). Supply `host` only for the hard
   cases: a toolkit with no fixed host (Supabase's `<project-ref>.supabase.co`), or
-  to reach a non-default host (Dropbox content `content.dropboxapi.com`, GitHub
-  uploads `uploads.github.com`). The resolved host must be the toolkit's own API
+  to reach a non-default host (Dropbox content `content.dropboxapi.com`). The resolved host must be the toolkit's own API
   domain (the credential is never forwarded off-provider); any other host is
   refused.
 
@@ -27,54 +26,9 @@ description: |
   first. On a 2xx response, returns { status, data,
   headers } as `data`.
 
-  Slack through Rome's own Slack app takes four methods: `/api/chat.postMessage`
-  ({ channel, text, thread_ts? }) sends, `/api/conversations.history`
-  ({ channel, limit?, latest?, oldest? }) and `/api/conversations.replies`
-  ({ channel, ts, limit?, cursor? }) read, and `/api/conversations.list`
-  ({ query?, limit?, cursor? }) lists the channels the app is a member of,
-  reading on by passing `response_metadata.next_cursor` as `cursor`. A channel
-  is named by its id or as `#name`. History answers newest first, and a page
-  can hold fewer messages than `limit` with more before it: page back by
-  passing the oldest `ts` as `latest` until a page comes back empty, which is
-  the only one with `has_more: false`. A thread answers oldest first, from its
-  start: read on by passing `response_metadata.next_cursor` as `cursor` until
-  a page comes back empty. Any other Slack method is refused. With Rome's
-  Slack app not connected, a Slack call fails and says to ask the guardian to
-  connect it.
-
-  Gmail runs only on Rome's Gmail connection (connection kind google), never
-  on Composio. It is restricted to GETs for /gmail/v1/users/me/profile,
-  /messages, /messages/{id}, /threads, /threads/{id} and /history (all under
-  /gmail/v1/users/me), without custom headers/body. It never modifies, deletes
-  or labels mail, and has no drafts. It has tools of its own: gmail:read,
-  gmail:download and gmail:send, which take the account beside the arguments.
-  Download attachments and send mail only with those: every exact message
-  requires the guardian's approval card. A read or send that answers
-  connection_required says how to connect or reconnect Gmail: follow it.
-  Other Google services stay on Composio.
-
-  Outlook runs only on Rome's Outlook connection (no Composio). Mail is
-  restricted to GETs for /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id},
-  /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id} and
-  /v1.0/me/mailFolders/{id}/messages, without custom headers/body. It never
-  modifies, moves, deletes or flags mail, and attachments are not supported.
-  It has tools of its own: outlook:read and outlook:send, which take the account
-  beside the arguments. Send mail only with outlook:send: every exact message requires the guardian's approval card. Other Graph paths (calendar,
-  contacts) are refused. A read or send that answers connection_required says
-  how to connect or reconnect Outlook: follow it.
-
-  Notion runs on Rome's own Notion connection, through notion:call:
-  reads (search, pages, blocks, databases, data sources, comments, users) and
-  ordinary edits (create a page, change a page's properties, append or change
-  blocks, create a database, add or rename its columns). Moving a page or block
-  to the trash, erasing page content, posting comments, and database changes
-  that can lose values (removing a column or its options, changing its type) are
-  refused there with notion_approval_required: use
-  notion:write, which needs the guardian's
-  approval of that exact change.
-  Only the Notion-Version header may be set. A
-  call that answers connection_required says how to connect or reconnect
-  Notion: follow it.
+  Gmail, Outlook, Slack, Notion, GitHub and Shopify have actions of their own,
+  such as gmail:read and shopify:call: use those. A saved call that names one
+  of them here goes on working.
 
   Fails closed: Rome not linked to Rome Cloud, toolkit not connected, or a non-2xx
   provider response all come back as an action error, so a rejected call never

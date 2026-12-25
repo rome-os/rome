@@ -32,7 +32,7 @@ function answerOf(answer: OutlookResponse): ToolResult {
 const read = defineTool({
   name: "read",
   description:
-    "Read this mailbox through Microsoft Graph. GET only: /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id}, /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id}, /v1.0/me/mailFolders/{id}/messages, /v1.0/me/mailFolders/{id}/messages/delta. Query options: $select, $filter, $search, $top, $skip, $orderby, $count, and for the delta $deltatoken, $skiptoken and changeType. No modifying, moving, deleting or flagging mail, and no attachments. Calendar, contacts and other Graph APIs are not available.",
+    "Read this mailbox through Microsoft Graph. GET only: /v1.0/me, /v1.0/me/messages, /v1.0/me/messages/{id}, /v1.0/me/mailFolders, /v1.0/me/mailFolders/{id}, /v1.0/me/mailFolders/{id}/messages, /v1.0/me/mailFolders/{id}/messages/delta. Query options: $select, $filter, $search, $top, $skip, $orderby, $count, and for the delta $deltatoken, $skiptoken and changeType. No modifying, moving, deleting or flagging mail, and no attachments. Calendar, contacts and other Graph APIs are not available. New inbox mail is the event provider:event:outlook.new_message, which gives the messageId and none of the text: read the message here.",
   annotations: { readOnlyHint: true },
   rome: {
     permission: {

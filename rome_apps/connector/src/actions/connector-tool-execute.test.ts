@@ -97,7 +97,7 @@ describe("connector_tool_execute result mapping", () => {
     const result = await run({ toolkit: "shopify", slug: "SHOPIFY_GET_PRODUCTS", args: {} });
     expect(result.status).toBe("error");
     if (result.status !== "error") throw new Error(`got ${result.status}`);
-    expect(result.error).toContain("connector_proxy");
+    expect(result.error).toContain("^shopify:");
     expect(result.error).toContain('connect_service tool with {"kind":"shopify"}');
     expect(composioCalls).toEqual([]);
   });
@@ -105,7 +105,7 @@ describe("connector_tool_execute result mapping", () => {
   it("sends Notion to Rome's own connection, connected or not, before Composio", async () => {
     const result = await run({ toolkit: "notion", slug: "NOTION_ARCHIVE_NOTION_PAGE", args: {} });
     if (result.status !== "error") throw new Error(`got ${result.status}`);
-    expect(result.error).toContain("connector_proxy");
+    expect(result.error).toContain("^notion:");
     expect(result.error).toContain("notion:write");
     expect(result.error).toContain('connect_service tool with {"kind":"notion"}');
     expect(composioCalls).toEqual([]);
@@ -120,7 +120,7 @@ describe("connector_tool_execute result mapping", () => {
     expect(composioCalls).toEqual([]);
   });
 
-  it("redirects a Rome-managed toolkit without a shell (Slack) to connector_proxy, before Composio", async () => {
+  it("redirects a Rome-managed toolkit without a shell (Slack) to its own actions, before Composio", async () => {
     const result = await run({
       toolkit: "slack",
       slug: "SLACK_SENDS_A_MESSAGE_TO_A_SLACK_CHANNEL",
@@ -128,7 +128,7 @@ describe("connector_tool_execute result mapping", () => {
     });
     expect(result.status).toBe("error");
     if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
-    expect(result.error).toMatch(/connector_proxy/);
+    expect(result.error).toContain("^slack:");
     expect(composioCalls).toEqual([]);
   });
 

@@ -36,7 +36,7 @@ const repeatedValue = z.union([queryValue, z.array(z.string())]);
 const read = defineTool({
   name: "read",
   description:
-    'Read this mailbox. GET only: /gmail/v1/users/me/profile, /messages, /messages/{id}, /threads, /threads/{id}, /history. Query options include q, maxResults, pageToken, format, labelIds and metadataHeaders; /history takes startHistoryId, historyTypes and labelId. labelIds, metadataHeaders and historyTypes take a list of strings for several values, such as format metadata with metadataHeaders ["From", "Subject", "Date"]. No modifying, deleting, or labeling mail. Save a message part with gmail:download.',
+    'Read this mailbox. GET only, each path under /gmail/v1/users/me: /profile, /messages, /messages/{id}, /threads, /threads/{id}, /history, such as /gmail/v1/users/me/messages/{id}. Query options include q, maxResults, pageToken, format, labelIds and metadataHeaders; /history takes startHistoryId, historyTypes and labelId. labelIds, metadataHeaders and historyTypes take a list of strings for several values, such as format metadata with metadataHeaders ["From", "Subject", "Date"]. No modifying, deleting, or labeling mail. Save a message part with gmail:download. New inbox mail is the event provider:event:gmail.new_message, which gives the messageId and none of the text: read the message here.',
   annotations: { readOnlyHint: true },
   rome: { permission: canRead },
   input: z.strictObject({
