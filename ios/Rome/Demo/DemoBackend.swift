@@ -426,14 +426,7 @@ final class DemoBackend: RomeBackend {
     /// Asset URLs only, as the instance writes them: `/projects/asset/<name>?path=…`.
     func apiFile(path: String, query: String?) async throws -> Data {
         // App icons are SVG, as apps ship them.
-        if let svg = Self.appIcons[path] {
-            guard query?.hasPrefix("mark=") == true else { return Data(svg.utf8) }
-            // The glyph without its tile, cropped, as an instance gives it.
-            let glyph = svg
-                .replacingOccurrences(of: ##"<rect width="24"[^>]*/>"##, with: "", options: .regularExpression)
-                .replacingOccurrences(of: ##"viewBox="0 0 24 24""##, with: ##"viewBox="4.5 4.5 15 15""##)
-            return Data(glyph.utf8)
-        }
+        if let svg = Self.appIcons[path] { return Data(svg.utf8) }
         if path.hasPrefix("/chat/sessions/") { return try await chatOutputFile(path: path) }
         var components = URLComponents()
         components.percentEncodedQuery = query
@@ -1217,8 +1210,8 @@ final class DemoBackend: RomeBackend {
     func apps() async throws -> [InstalledApp] {
         try await pause(0.3)
         let few = [
-            InstalledApp(id: "habits", displayName: demoText("习惯打卡", "Habit tracker"), description: demoText("每天的小目标，连着打卡", "Small daily goals, one streak at a time"), iconUrl: "/api/apps/habits/icon", markUrl: "/api/apps/habits/icon?mark=1", fullHref: "/full/apps/habits", origin: "local"),
-            InstalledApp(id: "packing", displayName: "Trip packing list", description: "What to bring to Kyoto, checked off as it goes in the bag", iconUrl: "/api/apps/packing/icon", markUrl: "/api/apps/packing/icon?mark=1", fullHref: "/full/apps/packing", origin: "appstore"),
+            InstalledApp(id: "habits", displayName: demoText("习惯打卡", "Habit tracker"), description: demoText("每天的小目标，连着打卡", "Small daily goals, one streak at a time"), iconUrl: "/api/apps/habits/icon", fullHref: "/full/apps/habits", origin: "local"),
+            InstalledApp(id: "packing", displayName: "Trip packing list", description: "What to bring to Kyoto, checked off as it goes in the bag", iconUrl: "/api/apps/packing/icon", fullHref: "/full/apps/packing", origin: "appstore"),
             // Not running: it stays in the grid, dimmed.
             InstalledApp(id: "reading", displayName: "Reading log", fullHref: nil, origin: "local", status: "stopped"),
             InstalledApp(id: "browser-automation", displayName: "Browser", description: "Ships with Rome", fullHref: "/full/apps/browser-automation", origin: "builtin"),

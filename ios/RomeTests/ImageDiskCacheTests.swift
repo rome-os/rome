@@ -22,7 +22,6 @@ import UIKit
         #expect(cache.entry(instance: "me.romeos.cc", key: "app-icon-habits") == nil)
         let stamp = ImageDiskCache.Stamp(version: "1.0.0", hash: "abc")
         cache.store(png(.red), stamp: stamp, instance: "me.romeos.cc", key: "app-icon-habits")
-        #expect(AppMark.cacheKey(InstalledApp(id: "habits")) == "app-mark-habits")
         #expect(cache.entry(instance: "me.romeos.cc", key: "app-icon-habits")?.stamp == stamp)
         // Another instance never sees it.
         #expect(cache.entry(instance: "team.romeos.cc", key: "app-icon-habits") == nil)
@@ -41,8 +40,6 @@ import UIKit
         let same = await CachedImage.refresh(instance: "i", key: "k", version: "1", cache: cache, fetch: { source }, draw: draw)
         #expect(same == nil)
         #expect(draws == 1)
-        #expect(CachedImage.isStored(instance: "i", key: "k", version: "1", cache: cache))
-        #expect(!CachedImage.isStored(instance: "i", key: "k", version: "2", cache: cache))
         let newVersion = await CachedImage.refresh(instance: "i", key: "k", version: "2", cache: cache, fetch: { source }, draw: draw)
         #expect(newVersion != nil)
         let newBytes = await CachedImage.refresh(instance: "i", key: "k", version: "2", cache: cache, fetch: { Data("<svg>2</svg>".utf8) }, draw: draw)

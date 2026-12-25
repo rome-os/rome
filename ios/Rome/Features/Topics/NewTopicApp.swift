@@ -129,11 +129,7 @@ struct AppPickerSheet: View {
         }
         .task {
             apps = workspace.appsCache
-            if let fresh = try? await workspace.backend.apps() {
-                apps = fresh
-                // The chat it starts is listed with its app's glyph.
-                workspace.keepMarks(fresh)
-            }
+            if let fresh = try? await workspace.backend.apps() { apps = fresh }
             if apps == nil { apps = [] }
         }
     }
