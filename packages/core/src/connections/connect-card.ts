@@ -8,6 +8,11 @@ import {
 } from "./oauth/oauth-providers.js";
 import { createRomeCloudOAuthStartUrl } from "./oauth/rome-cloud-oauth.js";
 
+/** Delete once Shopify approves Rome OS (rome-os/rome#1179), with the same sentence in
+ *  the dashboard (`inReview`) and in `connection-about.ts`. */
+const SHOPIFY_IN_REVIEW =
+  "Shopify is still reviewing Rome OS. Until it's approved, Rome OS can only connect development stores. ";
+
 /**
  * The card that connects a connection kind Rome connects itself, such as
  * GitHub, described as data. Core owns it: its events go to core's handlers in
@@ -23,7 +28,7 @@ export function connectCardUi(kind: string, kindLabel: string): WidgetUi {
       {
         id: "note",
         component: "Text",
-        text: `Press Connect and authorize ${kindLabel} in the page that opens, then come back and press I've authorized.`,
+        text: `${kind === "shopify" ? SHOPIFY_IN_REVIEW : ""}Press Connect and authorize ${kindLabel} in the page that opens, then come back and press I've authorized.`,
         variant: "caption",
       },
       {

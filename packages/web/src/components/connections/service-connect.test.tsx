@@ -527,6 +527,14 @@ describe("Shopify", () => {
     expect(screen.queryByLabelText("Store address")).toBeNull();
   });
 
+  it("says before the first store and beside others that Shopify still reviews Rome OS", () => {
+    renderService("shopify", [shopify(null)]);
+    expect(screen.getByText(/only connect development stores/)).toBeTruthy();
+    cleanup();
+    renderService("shopify", [{ ...shopify("working"), severalAccounts: true }]);
+    expect(screen.getByText(/only connect development stores/)).toBeTruthy();
+  });
+
   it("offers the guardian's own app until the store works", () => {
     renderService("shopify", [shopify("working")]);
     expect(ownApp()).toBeNull();

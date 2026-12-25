@@ -720,7 +720,9 @@ function OwnShopifyApp({ kind, connections, onRefresh, onFlash }: PageProps) {
   const grant = Object.keys(any.grants)[0] ?? "";
   return (
     <section className="space-y-2">
-      <p className="text-ui text-muted-foreground">{t("connections.oauth.shopify.installNote")}</p>
+      <p className="text-ui text-muted-foreground">
+        {t("connections.oauth.shopify.installNote")} {t("connections.oauth.shopify.inReview")}
+      </p>
       <TileConnect
         service={kind.kind}
         name={kind.name}

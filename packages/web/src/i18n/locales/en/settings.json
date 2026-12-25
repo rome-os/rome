@@ -228,7 +228,8 @@
       },
       "shopify": {
         "ownApp": "Use your own Shopify app",
-        "installNote": "Shopify opens in a new tab, where you pick the store and approve Rome OS."
+        "installNote": "Shopify opens in a new tab, where you pick the store and approve Rome OS.",
+        "inReview": "Shopify is still reviewing Rome OS. Until it's approved, Rome OS can only connect development stores."
       }
     },
     "connectService": "Connect {{name}}",

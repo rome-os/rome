@@ -228,7 +228,8 @@
       },
       "shopify": {
         "ownApp": "使用你自己的 Shopify 應用程式",
-        "installNote": "Shopify 會在新分頁中開啟，你在那裡選擇商店並授權 Rome OS。"
+        "installNote": "Shopify 會在新分頁中開啟，你在那裡選擇商店並授權 Rome OS。",
+        "inReview": "Shopify 還在審查 Rome OS。通過之前，Rome OS 只能連線開發測試商店。"
       }
     },
     "connectService": "連線 {{name}}",

@@ -407,7 +407,7 @@ const ledger: LedgerEntry[] = [
       channel: null,
       agent: null,
       link: null,
-      severalAccounts: service === "github",
+      severalAccounts: service === "github" || service === "shopify",
     }),
   ),
 ];
