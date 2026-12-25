@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Hono } from "hono";
 import { ROME_CREDITS_PROXY_PATH, ROME_CREDITS_PROXY_SECRET } from "./rome-credits-proxy.js";
+import { shrinkRequestImages } from "./shrink-image.js";
 import { cloudBearer } from "../../../../instance/instance-identity.js";
 import { getRomeCloudOrigin } from "../../../../instance/rome-cloud-origin.js";
 import { isLoopbackInternalApiHost } from "../../../../lib/loopback-host.js";
@@ -32,8 +33,10 @@ function hasProxySecret(authorization: string | undefined): boolean {
  * Forwards Codex's inference requests to Rome Cloud's `/v1/*` with the
  * instance's Rome Cloud bearer, so Codex never holds that credential. Lives
  * outside `/api`, which Caddy proxies, and refuses to register on a listener
- * that is not loopback. The status, headers and body, including server-sent
- * event streams, return as Rome Cloud sent them.
+ * that is not loopback. A Responses request goes with its large images
+ * shrunk, so a thread that holds full-size pictures stays under Rome Cloud's
+ * size limit. The status, headers and body, including server-sent event
+ * streams, return as Rome Cloud sent them.
  */
 export function romeCreditsProxyRoutes(
   internalApiHost: string,
@@ -48,8 +51,7 @@ export function romeCreditsProxyRoutes(
     if (!hasProxySecret(c.req.header("authorization")))
       return c.json({ error: "unauthorized" }, 401);
     const origin = getRomeCloudOrigin();
-    const bearer = await cloudBearer();
-    if (!origin || !bearer) return c.json({ error: "not_linked" }, 503);
+    if (!origin || !(await cloudBearer())) return c.json({ error: "not_linked" }, 503);
 
     // Only the inference gateway is reachable, whatever the path holds.
     const incoming = new URL(c.req.url);
@@ -62,14 +64,23 @@ export function romeCreditsProxyRoutes(
     for (const [name, value] of c.req.raw.headers) {
       if (!DROP_REQUEST_HEADERS.has(name)) headers.set(name, value);
     }
-    headers.set("authorization", `Bearer ${bearer}`);
     const hasBody = c.req.method !== "GET" && c.req.method !== "HEAD";
     let upstream: Response;
     try {
+      let body: ArrayBuffer | string | undefined;
+      if (hasBody) {
+        body = await c.req.arrayBuffer();
+        if (target.pathname.startsWith("/v1/responses"))
+          body = (await shrinkRequestImages(body)) ?? body;
+      }
+      // Shrinking can take longer than the bearer has left, so it is read last.
+      const bearer = await cloudBearer();
+      if (!bearer) return c.json({ error: "not_linked" }, 503);
+      headers.set("authorization", `Bearer ${bearer}`);
       upstream = await fetchImpl(target, {
         method: c.req.method,
         headers,
-        body: hasBody ? await c.req.arrayBuffer() : undefined,
+        body,
         redirect: "manual",
         signal: c.req.raw.signal,
       });

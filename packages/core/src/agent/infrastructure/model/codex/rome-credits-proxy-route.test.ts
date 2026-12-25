@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { randomBytes } from "node:crypto";
+import sharp from "sharp";
 import { ROME_CREDITS_PROXY_SECRET } from "./rome-credits-proxy.js";
 import { setInstanceTokenInMemory } from "../../../../instance/instance-identity.js";
 import { romeCreditsProxyRoutes } from "./rome-credits-proxy-route.js";
@@ -67,6 +69,51 @@ describe("Rome credits proxy", () => {
     expect(request.headers.get("x-codex-turn")).toBe("7");
     expect(request.headers.get("cookie")).toBeNull();
     expect(await request.json()).toEqual({ model: "gpt" });
+  });
+
+  it("shrinks large images in a Responses request and leaves other requests as sent", async () => {
+    const width = 3000;
+    const height = 2000;
+    const png = await sharp(randomBytes(width * height * 3), {
+      raw: { width, height, channels: 3 },
+    })
+      .png()
+      .toBuffer();
+    const image = `data:image/png;base64,${png.toString("base64")}`;
+    const { app, forwarded } = proxy(() => Response.json({}));
+    for (const path of ["/v1/responses", "/v1/images/edits"]) {
+      await app.request(`${URL_BASE}${path}`, {
+        method: "POST",
+        headers: { ...authorized, "content-type": "application/json" },
+        body: JSON.stringify({ input: [{ type: "input_image", image_url: image }] }),
+      });
+    }
+    const [responses, edits] = await Promise.all(forwarded.map((request) => request.json()));
+    expect(responses.input[0].image_url.startsWith("data:image/webp;base64,")).toBe(true);
+    expect(responses.input[0].image_url.length).toBeLessThan(image.length);
+    expect(edits.input[0].image_url).toBe(image);
+  });
+
+  it("reads the bearer after shrinking, so a slow request still sends a current one", async () => {
+    const width = 3000;
+    const height = 2000;
+    const png = await sharp(randomBytes(width * height * 3), {
+      raw: { width, height, channels: 3 },
+    })
+      .png()
+      .toBuffer();
+    const image = `data:image/png;base64,${png.toString("base64")}`;
+    const { app, forwarded } = proxy(() => Response.json({}));
+    const sending = app.request(`${URL_BASE}/v1/responses`, {
+      method: "POST",
+      headers: { ...authorized, "content-type": "application/json" },
+      body: JSON.stringify({ input: [{ type: "input_image", image_url: image }] }),
+    });
+    // The token turns over while the image shrinks.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    setInstanceTokenInMemory("romeinst_proxy_renewed");
+    await sending;
+    expect(forwarded[0].headers.get("authorization")).toBe("Bearer romeinst_proxy_renewed");
   });
 
   it("streams the response as it arrives", async () => {
