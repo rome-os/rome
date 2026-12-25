@@ -2,9 +2,30 @@ import { describe, expect, it } from "@rstest/core";
 import {
   isRomeCreditsExhaustedError,
   isRomeCreditsModelNotServedError,
+  isRomeCreditsRequestTooLargeError,
 } from "./rome-credits-error.js";
 
 describe("Rome credits error", () => {
+  it("recognizes the gateway's body_too_large 413 by status and message", () => {
+    expect(
+      isRomeCreditsRequestTooLargeError({
+        message:
+          "unexpected status 413 Payload Too Large: The request exceeds the gateway limit., url: http://127.0.0.1:4141/_internal/rome-credits/v1/responses",
+      }),
+    ).toBe(true);
+    expect(
+      isRomeCreditsRequestTooLargeError({
+        error: { code: "body_too_large" },
+        codexErrorInfo: { responseStreamConnectionFailed: { httpStatusCode: 413 } },
+      }),
+    ).toBe(true);
+    // A 413 from elsewhere, or the words without the status, is not the gateway's limit.
+    expect(isRomeCreditsRequestTooLargeError({ message: "413 Payload Too Large" })).toBe(false);
+    expect(
+      isRomeCreditsRequestTooLargeError({ message: "The request exceeds the gateway limit." }),
+    ).toBe(false);
+  });
+
   it("recognizes the gateway's model_not_allowed by code or message", () => {
     expect(
       isRomeCreditsModelNotServedError({

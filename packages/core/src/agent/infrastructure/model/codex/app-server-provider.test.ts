@@ -10,6 +10,7 @@ import { testRomeTools, type TestRomeToolsOptions } from "../../../../test/tool-
 import { NO_ROME_TOOLS, type RomeTools } from "../../../domain/rome-tools.js";
 import { subagentToolName } from "../../../domain/subagent.js";
 import { CodexAppServerManager } from "./app-server-manager.js";
+import { ROME_CREDITS_REQUEST_TOO_LARGE_MESSAGE } from "./rome-credits-error.js";
 import type { CodexLoginChoice } from "../../../domain/model-login.js";
 import type {
   ModelSession,
@@ -3466,6 +3467,55 @@ describe("CodexAppServerProvider", () => {
       code: "usage_limit",
     });
     expect(refusedTurn).toHaveBeenCalledWith({ kind: "usage" });
+    await session.close();
+  });
+
+  it.each([
+    ["Rome credits", true],
+    ["a ChatGPT login", false],
+  ])("on %s, a request too large to send retires the thread: %s", async (_login, onCredits) => {
+    const provider = new CodexAppServerProvider(
+      onCredits ? { appServerManager: onRomeCredits() } : {},
+    );
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/start") {
+        captured.onNotification?.("thread/started", { thread: { id: "thr-1" } });
+      }
+      if (method === "turn/start") {
+        const n = captured.onNotification!;
+        n("turn/started", { threadId: "thr-1", turn: { id: "turn-1" } });
+        n("turn/completed", {
+          threadId: "thr-1",
+          turn: {
+            id: "turn-1",
+            status: "failed",
+            error: {
+              message:
+                "unexpected status 413 Payload Too Large: The request exceeds the gateway limit., url: http://127.0.0.1:4141/_internal/rome-credits/v1/responses",
+            },
+          },
+        });
+      }
+      return {};
+    });
+
+    const session = await provider.openSession(buildParams());
+    expect(session.needsNewThread).toBe(false);
+    const collected = collectUntilTerminal(session);
+    await session.sendUserInput({ text: "hi" });
+    const error = (await collected).find((m) => m.type === "error");
+
+    if (onCredits) {
+      expect(error).toMatchObject({
+        type: "error",
+        error: ROME_CREDITS_REQUEST_TOO_LARGE_MESSAGE,
+        code: "invalid_request",
+        httpStatus: 413,
+      });
+    } else {
+      expect(error).toMatchObject({ type: "error", error: expect.stringContaining("413") });
+    }
+    expect(session.needsNewThread).toBe(onCredits);
     await session.close();
   });
 
