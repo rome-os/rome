@@ -93,3 +93,69 @@ describe("validateActionArgs", () => {
     expect(validateActionArgs("legacy", { anything: true }, undefined)).toBeNull();
   });
 });
+
+describe("validateActionArgs, by the JSON Schema version a schema declares", () => {
+  const pair = [{ type: "string" }, { type: "integer" }];
+  /** A pair and nothing after it, as each version writes it. */
+  const arrayItems = { type: "array", items: pair, additionalItems: false };
+  const prefixItems = { type: "array", prefixItems: pair, items: false };
+  const taking = ($schema: string | undefined, range: Record<string, unknown>) => ({
+    ...($schema ? { $schema } : {}),
+    type: "object",
+    properties: { range },
+    required: ["range"],
+  });
+  const check = (range: unknown[], schema: Record<string, unknown>) =>
+    validateActionArgs("select", { range }, schema);
+
+  it.each([
+    [undefined, prefixItems],
+    ["https://json-schema.org/draft/2020-12/schema", prefixItems],
+    ["https://json-schema.org/draft/2020-12/schema#", prefixItems],
+    ["https://json-schema.org/draft/2019-09/schema", arrayItems],
+    ["http://json-schema.org/draft-07/schema#", arrayItems],
+    ["http://json-schema.org/draft-07/schema", arrayItems],
+    ["https://json-schema.org/draft-07/schema#", arrayItems],
+    ["http://json-schema.org/draft-06/schema#", arrayItems],
+  ])("reads the pair of a schema that declares %s", ($schema, range) => {
+    const schema = taking($schema, range);
+
+    expect(check(["a", 1], schema)).toBeNull();
+    expect(check(["a", "b"], schema)).toMatch(/args\/range\/1 must be integer/);
+    expect(check(["a", 1, 2], schema)).toMatch(/args\/range must NOT have more than 2 items/);
+    expect(validateActionArgs("select", {}, schema)).toMatch(/args must have .*'range'/);
+  });
+
+  it("does not read one version's pair as another's", () => {
+    // An array under `items` is an error in 2020-12, and draft-07 has no `prefixItems`.
+    expect(check(["a", 1], taking(undefined, arrayItems))).toMatch(/invalid input schema/);
+    expect(
+      check(
+        ["a", "b"],
+        taking("http://json-schema.org/draft-07/schema#", { type: "array", prefixItems: pair }),
+      ),
+    ).toBeNull();
+  });
+
+  it("follows the reference to the whole schema that only 2019-09 has", () => {
+    const schema = {
+      $schema: "https://json-schema.org/draft/2019-09/schema",
+      type: "object",
+      properties: { name: { type: "string" }, child: { $recursiveRef: "#" } },
+      required: ["name"],
+    };
+
+    expect(validateActionArgs("tree", { name: "a", child: { name: "b" } }, schema)).toBeNull();
+    expect(validateActionArgs("tree", { name: "a", child: {} }, schema)).toMatch(/args\/child/);
+  });
+
+  it.each([
+    "http://json-schema.org/draft-04/schema#",
+    "https://example.com/our-own-schema",
+  ])("names %s as a version Rome does not support", ($schema) => {
+    const error = check(["a", 1], taking($schema, { type: "array" }));
+
+    expect(error).toContain(`"${$schema}", which Rome does not support`);
+    expect(error).toContain("Rome supports 2020-12, 2019-09, draft-07 and draft-06");
+  });
+});

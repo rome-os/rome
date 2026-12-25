@@ -2,7 +2,7 @@
 // says which devices there are, and the devices' own reports, which say what
 // each lets Rome do. A device that does not report by itself is asked.
 
-import { Ajv2020 } from "ajv/dist/2020.js";
+import { argsErrorsText, compileJsonSchema } from "@rome/api-types/json-schema";
 import { Clock, Effect, Fiber, Result } from "effect";
 import type { DrizzleDb } from "../db/index.js";
 import { createLogger } from "../logger.js";
@@ -331,15 +331,9 @@ function toolsOf(reports: readonly Reported[]): readonly DeviceTool[] {
 /** Why the arguments do not fit the schema, or undefined. A schema that Rome
  *  cannot read refuses nothing: the device checks the arguments too. */
 function misfit(args: Record<string, unknown>, schema: object): string | undefined {
-  // Made for each check, since Ajv keeps every schema it has seen.
-  const ajv = new Ajv2020({
-    allErrors: true,
-    strict: false,
-    validateFormats: false,
-    logger: false,
-  });
   try {
-    return ajv.validate(schema, args) ? undefined : ajv.errorsText(ajv.errors, { dataVar: "args" });
+    const fits = compileJsonSchema(schema, { validateFormats: false, logger: false });
+    return fits(args) ? undefined : argsErrorsText(fits.errors);
   } catch {
     return undefined;
   }

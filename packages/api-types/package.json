@@ -18,6 +18,7 @@
     "./chat-file-links": "./src/chat-file-links.ts",
     "./image-thumbnails": "./src/image-thumbnails.ts",
     "./uploads": "./src/uploads.ts",
+    "./json-schema": "./src/json-schema.ts",
     "./file-kinds": "./src/file-kinds.ts",
     "./concierge": "./src/concierge.ts",
     "./concierge-activity": "./src/concierge-activity.ts",
@@ -69,6 +70,7 @@
   },
   "dependencies": {
     "@rome-os/app-runtime": "workspace:*",
+    "ajv": "^8.18.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {

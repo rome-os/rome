@@ -365,6 +365,50 @@ describe("App connection broker", () => {
     }
   });
 
+  it("validates input by the JSON Schema version the operation declares", async () => {
+    const declaring = (name: string, $schema: string) => ({
+      ...operations[0],
+      name,
+      inputSchema: { ...operations[0].inputSchema, $schema },
+    });
+    const h = harness({
+      operations: [
+        declaring("documents.get", "http://json-schema.org/draft-07/schema#"),
+        declaring("documents.old", "http://json-schema.org/draft-04/schema#"),
+      ],
+    });
+    try {
+      const connection = await connect(h, "docs");
+      const invoke = (input: Record<string, unknown>, tool = "documents.get") =>
+        h.broker.forApp("app-a").invoke({
+          connectionId: connection.id,
+          identity: "account",
+          operation: `fake-docs.${tool}`,
+          input,
+        });
+      expect(await invoke({ workspaceId: "one", documentId: "doc" })).toMatchObject({
+        status: "ok",
+      });
+      await expect(invoke({ documentId: "doc" })).rejects.toMatchObject({
+        detail: {
+          code: "invalid_input",
+          message: "The input does not satisfy the operation schema.",
+        },
+      });
+      await expect(
+        invoke({ workspaceId: "one", documentId: "doc" }, "documents.old"),
+      ).rejects.toMatchObject({
+        detail: {
+          code: "invalid_input",
+          message: expect.stringContaining('draft-04/schema#", which Rome does not support'),
+        },
+      });
+      expect(h.invocations).toHaveLength(1);
+    } finally {
+      h.close();
+    }
+  });
+
   it("validates input against the operation schema", async () => {
     const h = harness();
     try {
