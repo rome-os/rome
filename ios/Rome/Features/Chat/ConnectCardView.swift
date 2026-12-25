@@ -7,10 +7,9 @@ struct ConnectCardView: View {
     let phase: ConnectPhase
     let onConnect: () -> Void
 
-    @Environment(AppModel.self) private var model
-    @Environment(\.openInstancePage) private var openInstancePage
+    @Environment(\.chatLinkOpener) private var linkOpener
 
-    /// Rome Cloud cannot connect it from here: say why, and point to Settings on the web.
+    /// Rome Cloud cannot connect it from here: say why, and point to Settings → Connections.
     private var unavailable: String? {
         guard case .romeOAuth(let url, let available, let reason) = part.connect,
               !available || (url ?? "").isEmpty
@@ -86,9 +85,10 @@ struct ConnectCardView: View {
         }
     }
 
+    /// As a tapped link to Settings → Connections would.
     private func openSettings() {
-        guard let web = model.webURL else { return }
-        openInstancePage(InstancePages.connections(origin: web))
+        guard let link = URL(string: ConnectRunner.settingsConnectionsPath) else { return }
+        _ = linkOpener?.run(link)
     }
 }
 

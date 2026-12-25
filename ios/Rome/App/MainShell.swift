@@ -33,6 +33,8 @@ enum SettingsRoute: Hashable {
     case syncHistory(String)
     /// One of the Rome's accounts and services, by its key.
     case service(String)
+    /// The service or account a tapped link names, as the sheet's first page.
+    case linkedService(String)
     /// The default model and the AI accounts.
     case aiModel
     /// Every share link of the signed-in person.
@@ -95,6 +97,9 @@ struct MainShell: View {
     /// This window's actions for the views far below (`ShellActions`).
     @State private var actions = ShellActions()
     @State private var settingsPath: [SettingsRoute] = []
+    /// The page Settings' sheet starts on, for a connection link; nil starts
+    /// it on Settings itself.
+    @State private var settingsRoot: SettingsRoute?
     /// A page of the instance, in a sheet over the main stack.
     @State private var page: URL?
     /// An app of the instance, in a sheet over the main stack.
@@ -153,6 +158,8 @@ struct MainShell: View {
         .onChange(of: model.sessionExpired) { _, expired in
             guard expired else { return }
             sendTo = nil
+            // The Agent page's own sheet goes with it.
+            if agentPage != nil { showSettings = false }
             agentPage = nil
             openApp = nil
             page = nil
@@ -179,8 +186,7 @@ struct MainShell: View {
             page = nil
             openApp = nil
             closeDrawer()
-            settingsPath = routes
-            showSettings = true
+            openSettings(routes)
         }
         // A tapped push for this instance: its chat in front, nothing over it.
         .onChange(of: model.chatRequest) { _, request in
@@ -219,6 +225,7 @@ struct MainShell: View {
             case .section(let picked): show(picked)
             case .settings(let routes):
                 settingsPath = routes ?? []
+                settingsRoot = nil
                 if SnapshotRunner.directory != nil { settingsPreview = routes != nil } else { showSettings = routes != nil }
             case .page(let url):
                 if SnapshotRunner.directory != nil { pagePreview = url } else { page = url }
@@ -270,10 +277,7 @@ struct MainShell: View {
                     },
                     // The sheet rises over the open drawer, and the drawer is still
                     // there when it closes: one motion each way, never two at once.
-                    onSettings: {
-                        settingsPath = []
-                        showSettings = true
-                    },
+                    onSettings: { openSettings() },
                     // The open chat archived or deleted from its row: the main
                     // Chat shows, as from the chat's own header; the drawer stays.
                     onTopicGone: leave
@@ -311,7 +315,7 @@ struct MainShell: View {
         .fullScreenCover(item: gated($agentPage, openApp == nil), onDismiss: agentCoverClosed) { route in
             agentCover(route)
         }
-        .sheet(isPresented: gated($showSettings, openApp == nil)) {
+        .sheet(isPresented: gated($showSettings, openApp == nil && agentPage == nil)) {
             settingsSheet
         }
         .fullScreenCover(item: $sendTo) { share in
@@ -463,6 +467,9 @@ struct MainShell: View {
         .environment(\.shareAgentName, AgentName.display(workspace.agentName))
         .instancePageSheet(workspace: workspace, url: $agentLinkPage)
         .appSheet(workspace: workspace, app: $agentApp, start: agentAppStart)
+        .sheet(isPresented: gated($showSettings, agentPage != nil)) {
+            settingsSheet
+        }
         .linkedFileViewer(backend: workspace.backend, request: $agentLinkedFile, shown: { workspace.linkedFileShown = $0 }) { agentLinkPage = $0 }
         .presentationBackground(Palette.bg)
         .agentZoomTransition(route.zoomSource, in: agentZoom)
@@ -473,8 +480,7 @@ struct MainShell: View {
     private func agentCoverClosed() {
         guard openUsageAfterCover else { return }
         openUsageAfterCover = false
-        settingsPath = []
-        showSettings = true
+        openSettings()
     }
 
     /// An app in its sheet, with a stack of its own: the chat button pushes
@@ -502,7 +508,7 @@ struct MainShell: View {
         .fullScreenCover(item: gated($agentPage, openApp != nil), onDismiss: agentCoverClosed) { route in
             agentCover(route)
         }
-        .sheet(isPresented: gated($showSettings, openApp != nil)) {
+        .sheet(isPresented: gated($showSettings, openApp != nil && agentPage == nil)) {
             settingsSheet
         }
         .sheet(item: gated(connectRequest, openApp != nil)) { request in
@@ -663,10 +669,7 @@ struct MainShell: View {
             show(chat == workspace.concierge.sessionId ? .chat : .topic(chat))
             closeDrawer()
         }
-        actions.openUsage.run = { _ in
-            settingsPath = []
-            showSettings = true
-        }
+        actions.openUsage.run = { _ in openSettings() }
         actions.openUsageFromCover.run = { _ in
             openUsageAfterCover = true
             agentPage = nil
@@ -674,8 +677,9 @@ struct MainShell: View {
     }
 
     /// A link tapped in chat text: an app in its sheet, a chat in place, a
-    /// file in Quick Look, a page of the instance in the app's web view in a
-    /// sheet, anything else as the system opens it.
+    /// file in Quick Look, a connection in Settings' sheet, a page of the
+    /// instance in the app's web view in a sheet, anything else as the system
+    /// opens it.
     private func openChatLink(_ url: URL) -> OpenURLAction.Result {
         switch AppLinks.chatLink(url, origin: workspace.backend.origin, apps: workspace.apps) {
         case .app(let id, let page, let start):
@@ -686,6 +690,8 @@ struct MainShell: View {
             openLinkedFile(LinkedFileRequest(file: file))
         case .unopenableFile:
             openLinkedFile(LinkedFileRequest(file: nil))
+        case .connections(let service, let page):
+            openLinkedConnections(service, page: page)
         case .page(let url):
             openLinkedPage(url)
         case .external, .system:
@@ -697,6 +703,23 @@ struct MainShell: View {
     /// Over whatever is in front: the Agent page covers the main stack.
     private func openLinkedPage(_ url: URL) {
         if agentPage != nil { agentLinkPage = url } else { page = url }
+    }
+
+    /// Settings' sheet, starting on the Connections page or the one a link
+    /// names. The services are the guardian's, so a visitor's link to one
+    /// stays a page of the instance.
+    private func openLinkedConnections(_ service: String?, page: URL?) {
+        if service != nil, workspace.isVisitor {
+            if let page { openLinkedPage(page) }
+            return
+        }
+        openSettings(root: service.map(SettingsRoute.linkedService) ?? .connections)
+    }
+
+    private func openSettings(_ path: [SettingsRoute] = [], root: SettingsRoute? = nil) {
+        settingsRoot = root
+        settingsPath = path
+        showSettings = true
     }
 
     private func openLinkedFile(_ request: LinkedFileRequest) {
@@ -921,73 +944,93 @@ struct MainShell: View {
     /// Settings slides up with its own stack, so its pages (instances,
     /// Connections, Voice, Shared links, Rome Cloud's terms) push inside the
     /// sheet and the X closes all of it.
+    /// A connection link opens the sheet on that page instead (`settingsRoot`),
+    /// so its X goes back to the chat at once.
     private var settingsSheet: some View {
         NavigationStack(path: $settingsPath) {
-            SettingsScreen(
-                workspace: workspace,
-                onInstances: { settingsPath.append(.instances) },
-                onConnections: { settingsPath.append(.connections) },
-                onAIModel: { settingsPath.append(.aiModel) },
-                onSharedLinks: { settingsPath.append(.sharedLinks) },
-                onAIData: { settingsPath.append(.aiData) },
-                onTeam: { settingsPath.append(.team) },
-                onVoice: { settingsPath.append(.voice) },
-                onFeedback: { settingsPath.append(.feedback) },
-                onLegal: { settingsPath.append(.legal($0)) },
-                onClose: { showSettings = false }
-            )
+            Group {
+                if let settingsRoot {
+                    settingsPage(settingsRoot, onClose: { showSettings = false })
+                } else {
+                    SettingsScreen(
+                        workspace: workspace,
+                        onInstances: { settingsPath.append(.instances) },
+                        onConnections: { settingsPath.append(.connections) },
+                        onAIModel: { settingsPath.append(.aiModel) },
+                        onSharedLinks: { settingsPath.append(.sharedLinks) },
+                        onAIData: { settingsPath.append(.aiData) },
+                        onTeam: { settingsPath.append(.team) },
+                        onVoice: { settingsPath.append(.voice) },
+                        onFeedback: { settingsPath.append(.feedback) },
+                        onLegal: { settingsPath.append(.legal($0)) },
+                        onClose: { showSettings = false }
+                    )
+                }
+            }
             .navigationDestination(for: SettingsRoute.self) { route in
                 // Every page here hides the bar, which turns the edge swipe
                 // off; it comes back once for all of them, so no page misses it.
-                Group {
-                    switch route {
-                    case .instances:
-                        InstancesScreen(onSwitched: {
-                            showSettings = false
-                            show(.chat)
-                        })
-                    case .connections:
-                        ConnectionsScreen(
-                            isVisitor: workspace.isVisitor,
-                            services: workspace.services,
-                            onConnection: { settingsPath.append(.connection($0)) },
-                            onService: { settingsPath.append(.service($0)) }
-                        )
-                    case .service(let key):
-                        ServiceConnectionScreen(store: workspace.services, key: key, onOpen: { settingsPath.append(.service($0)) })
-                    case .connection(let id):
-                        ConnectionScreen(
-                            id: id,
-                            onActivity: { settingsPath.append(.liveReads(id)) },
-                            onHistory: { source in settingsPath.append(.syncHistory(source)) }
-                        )
-                    case .liveReads(let id):
-                        NodeRequestsScreen(capability: id)
-                    case .syncHistory(let source):
-                        SyncHistoryScreen(source: source)
-                    case .aiModel:
-                        if workspace.canManageAITools {
-                            AIModelScreen(store: workspace.aiModel, backend: workspace.backend)
-                        }
-                    case .sharedLinks:
-                        SharedLinksScreen(store: workspace.sharedLinks)
-                    case .aiData:
-                        AIDataSharingScreen(workspace: workspace)
-                    case .team:
-                        TeamScreen(backend: workspace.backend)
-                    case .voice:
-                        VoiceScreen(workspace: workspace)
-                    case .feedback:
-                        FeedbackScreen(backend: workspace.backend)
-                    case .legal(let page):
-                        LegalPageScreen(page: page)
-                    }
-                }
-                .background(SwipeBackEnabler())
+                settingsPage(route).background(SwipeBackEnabler())
             }
         }
         .environment(\.pageBackground, Palette.secondaryPage)
         .presentationBackground(Palette.secondaryPage)
+    }
+
+    /// A page of Settings. `onClose` is set where it is the sheet's first.
+    @ViewBuilder
+    private func settingsPage(_ route: SettingsRoute, onClose: (() -> Void)? = nil) -> some View {
+        switch route {
+        case .instances:
+            InstancesScreen(onSwitched: {
+                showSettings = false
+                show(.chat)
+            })
+        case .connections:
+            ConnectionsScreen(
+                isVisitor: workspace.isVisitor,
+                services: workspace.services,
+                onConnection: { settingsPath.append(.connection($0)) },
+                onService: { settingsPath.append(.service($0)) },
+                onClose: onClose
+            )
+        case .service(let key):
+            ServiceConnectionScreen(store: workspace.services, key: key, onOpen: { settingsPath.append(.service($0)) })
+        case .linkedService(let name):
+            LinkedServiceScreen(
+                store: workspace.services,
+                name: name,
+                onOpen: { settingsPath.append(.service($0)) },
+                onUnknown: { settingsRoot = .connections },
+                onClose: { showSettings = false }
+            )
+        case .connection(let id):
+            ConnectionScreen(
+                id: id,
+                onActivity: { settingsPath.append(.liveReads(id)) },
+                onHistory: { source in settingsPath.append(.syncHistory(source)) }
+            )
+        case .liveReads(let id):
+            NodeRequestsScreen(capability: id)
+        case .syncHistory(let source):
+            SyncHistoryScreen(source: source)
+        case .aiModel:
+            if workspace.canManageAITools {
+                AIModelScreen(store: workspace.aiModel, backend: workspace.backend)
+            }
+        case .sharedLinks:
+            SharedLinksScreen(store: workspace.sharedLinks)
+        case .aiData:
+            AIDataSharingScreen(workspace: workspace)
+        case .team:
+            TeamScreen(backend: workspace.backend)
+        case .voice:
+            VoiceScreen(workspace: workspace)
+        case .feedback:
+            FeedbackScreen(backend: workspace.backend)
+        case .legal(let page):
+            LegalPageScreen(page: page)
+        }
     }
 
     // MARK: Drawer motion
@@ -998,7 +1041,7 @@ struct MainShell: View {
     private var visibleChat: String? {
         if sendTo != nil { return nil }
         if agentPage != nil {
-            return Self.visibleChat(pushed: agentPath, covered: agentLinkPage != nil || agentApp != nil || workspace.sheetCoversChat)
+            return Self.visibleChat(pushed: agentPath, covered: agentLinkPage != nil || agentApp != nil || showSettings || workspace.sheetCoversChat)
         }
         if openApp != nil {
             return Self.visibleChat(pushed: appPath, covered: page != nil || showSettings || workspace.sheetCoversChat)

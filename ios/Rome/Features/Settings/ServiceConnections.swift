@@ -81,20 +81,22 @@ final class ServiceConnectionsStore {
     /// guardian asked for shows the spinner; a read on the timer keeps the
     /// failure on screen until a read succeeds. Reads overlap (the timer's,
     /// a connect's, a return to the app's), so a reply older than one
-    /// already shown is dropped.
-    func load(retrying: Bool = true) async {
+    /// already shown is dropped. Whether the list now shown is that fresh.
+    @discardableResult
+    func load(retrying: Bool = true) async -> Bool {
         if retrying { failed = false }
         readsStarted += 1
         let read = readsStarted
         let reply = try? await backend.connectCall(method: "GET", apiPath: "/api/connections", body: nil)
-        guard read > newestShown else { return }
+        guard read > newestShown else { return true }
         guard let reply, reply.ok, let list = reply.body["kinds"]?.array else {
             if kinds == nil { failed = true }
-            return
+            return false
         }
         newestShown = read
         kinds = list.compactMap(ConnectionKind.init(json:))
         failed = false
+        return true
     }
 
     /// Reads the list now, and again while the page that calls it shows:
@@ -135,6 +137,17 @@ final class ServiceConnectionsStore {
     func kind(_ id: String) -> ConnectionKind? {
         let all = kinds ?? []
         return all.first { $0.kind == id } ?? all.lazy.flatMap(\.otherWays).first { $0.kind == id }
+    }
+
+    /// The page key a link's `name` opens, as the dashboard reads it: a kind,
+    /// or an account by its id, which has a page of its own only beside other
+    /// accounts. Nil when the list holds neither.
+    func pageKey(named name: String) -> String? {
+        if kind(name) != nil { return name }
+        let id = current(name)
+        let holder = (kinds ?? []).lazy.flatMap { [$0] + $0.otherWays }.first { $0.accounts.contains { $0.id == id } }
+        guard let holder else { return nil }
+        return holder.accounts.count > 1 ? "\(holder.kind)#\(id)" : holder.kind
     }
 
     /// Kinds whose account needs the guardian, in the instance's order.
@@ -499,6 +512,62 @@ struct KindRow: View {
     }
 }
 
+/// The page a link to a connection opens. Only the instance's list tells
+/// whether the link names a kind or an account, so an account's waits for a
+/// fresh read of it; a name the list does not hold goes to `onUnknown`.
+struct LinkedServiceScreen: View {
+    let store: ServiceConnectionsStore
+    let name: String
+    let onOpen: (String) -> Void
+    let onUnknown: () -> Void
+    let onClose: () -> Void
+    /// Kept once found: the page stays on it as the list changes.
+    @State private var key: String?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    init(store: ServiceConnectionsStore, name: String, onOpen: @escaping (String) -> Void, onUnknown: @escaping () -> Void, onClose: @escaping () -> Void) {
+        self.store = store
+        self.name = name
+        self.onOpen = onOpen
+        self.onUnknown = onUnknown
+        self.onClose = onClose
+        _key = State(initialValue: store.kind(name) == nil ? nil : name)
+    }
+
+    var body: some View {
+        if let key {
+            ServiceConnectionScreen(store: store, key: key, onOpen: onOpen, onClose: onClose)
+        } else {
+            Group {
+                if failed {
+                    CenteredMessage(title: "Could not load services", detail: "Check the network and try again", actionTitle: "Try again") { attempt += 1 }
+                } else {
+                    Spinner(size: 20, color: Palette.sub).padding(.top, 80).accessibilityLabel("Loading")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .floatingTopBar { PageHeader(title: "", onClose: onClose, inSheet: true) }
+            .secondaryPageBackground()
+            .toolbar(.hidden, for: .navigationBar)
+            .task(id: attempt) { await find() }
+        }
+    }
+
+    private func find() async {
+        failed = false
+        let fresh = await store.load()
+        guard !Task.isCancelled else { return }
+        if let found = store.pageKey(named: name) {
+            key = found
+        } else if fresh {
+            onUnknown()
+        } else {
+            failed = true
+        }
+    }
+}
+
 /// A kind's page, or one account's. With no account it offers Connect; with
 /// one, that account's state, its fix and Disconnect; with several, the
 /// accounts, each opening its own page. `key` is the kind's id, or
@@ -507,6 +576,8 @@ struct ServiceConnectionScreen: View {
     let store: ServiceConnectionsStore
     let key: String
     let onOpen: (String) -> Void
+    /// Set on a sheet's first page, which has Close in place of Back.
+    var onClose: (() -> Void)? = nil
     @State private var confirming: ConnectionAccount?
     /// A disconnect was started from this page, which then leaves by its
     /// own rule (`leavesPage`).
@@ -580,7 +651,7 @@ struct ServiceConnectionScreen: View {
             }
         }
         .softTopScrollEdge()
-        .floatingTopBar { PageHeader(title: "", inSheet: true) }
+        .floatingTopBar { PageHeader(title: "", onClose: onClose, inSheet: true) }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
         .task { await store.keepFresh() }

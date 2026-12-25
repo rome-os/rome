@@ -38,6 +38,8 @@ struct ConnectionsScreen: View {
     let services: ServiceConnectionsStore
     let onConnection: (String) -> Void
     let onService: (String) -> Void
+    /// Set on a sheet's first page, which has Close in place of Back.
+    var onClose: (() -> Void)? = nil
     @Environment(AppModel.self) private var model
 
     var body: some View {
@@ -84,7 +86,7 @@ struct ConnectionsScreen: View {
             .padding(.bottom, 32)
         }
         .softTopScrollEdge()
-        .floatingTopBar { PageHeader(title: "Connections", inSheet: true) }
+        .floatingTopBar { PageHeader(title: "Connections", onClose: onClose, inSheet: true) }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
     }

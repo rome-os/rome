@@ -201,6 +201,40 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.available.map(\.kind) == ["github"])
     }
 
+    /// A link names a kind, another way to one, or an account by its id. An
+    /// account opens its own page only beside others, and never another's.
+    @Test func aLinkNamesAKindOrAnAccount() async {
+        let backend = FakeBackend()
+        var github = kind("github_app", "GitHub", status: working, accounts: [account("g-1", "lin-dev")])
+        if case .object(var fields) = github {
+            fields["otherWays"] = .array([kind("github", "GitHub (whole account)", status: broken, accounts: [account("g-2", "lin-dev", broken)])])
+            github = .object(fields)
+        }
+        backend.replies["/api/connections"] = [list(
+            kind("microsoft", "Outlook", status: broken, accounts: [account("m-1", "lin@example.com"), account("m-2", "work@example.com", broken)]),
+            github,
+            kind("composio:notion", "Notion", origin: "composio", status: working, accounts: [account("composio:notion", "Lin")])
+        )]
+        let store = store(backend)
+        #expect(store.pageKey(named: "microsoft") == nil, "nothing read yet")
+        #expect(await store.load())
+        #expect(store.pageKey(named: "microsoft") == "microsoft")
+        #expect(store.pageKey(named: "m-2") == "microsoft#m-2")
+        #expect(store.pageKey(named: "g-1") == "github_app")
+        #expect(store.pageKey(named: "github") == "github")
+        #expect(store.pageKey(named: "g-2") == "github")
+        #expect(store.pageKey(named: "composio:notion") == "composio:notion")
+        #expect(store.pageKey(named: "gone") == nil)
+    }
+
+    /// A failed read is told apart from a list without the link's account.
+    @Test func aFailedReadSaysSo() async {
+        let backend = FakeBackend()
+        backend.replies["/api/connections"] = [ConnectReply(ok: false, body: .object([:]))]
+        let store = store(backend)
+        #expect(await !store.load())
+    }
+
     /// An instance without the list shows the failure, not an empty page.
     @Test func aMissingListFails() async {
         let backend = FakeBackend()
