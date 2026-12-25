@@ -49,7 +49,7 @@ Write the tagline by the same rule `app_creation/REFERENCE.md` gives:
 - One sentence, at most 80 characters (40 for CJK). No line breaks, no double quotes.
 - Lead with what the user gets. No implementation details, jargon, or
   acronyms. Read it like an App Store subtitle.
-- Do not copy `description` — it is written for agents, not people.
+- Do not copy `description` — it tells agents when to use the app, not people.
 
 Good: `Track every mortgage rate that matters to you, updated daily.`
 Bad: `A cron-driven scraper that stores rates in SQLite.` (mechanism, not benefit)

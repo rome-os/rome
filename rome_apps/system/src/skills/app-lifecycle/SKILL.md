@@ -33,7 +33,8 @@ Use this path for a custom app under `~/.rome/<profile>/projects/apps/<id>/` or 
    ```
 
 2. Pass the same source object on every reinstall after edits. The daemon rebuilds and repacks each time.
-3. After the call succeeds, validate the app immediately. Do not poll deployment files or the `active` symlink.
+3. After the call succeeds, fix what `warnings` in the result names, such as an `app.yaml` `description` over 300 characters. The app is installed and works all the same.
+4. Validate the app immediately. Do not poll deployment files or the `active` symlink.
 
 The daemon derives the app ID from `app.yaml`, runs the workspace's build, and packs it into `<repo>/.rome/artifact`. It installs the bundle and awaits the runtime reload before returning. The guardian can also use Install/Upgrade on the Apps dashboard.
 

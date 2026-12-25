@@ -202,7 +202,7 @@ Build the workflow first; sort out connections after. Connection *status* (wheth
 
 A workflow is a real Rome app, so its UI follows app_creation's [`AUTHORING.md`](../app_creation/AUTHORING.md), not a workflow-only standard. The template owns the whole page (run button, "Recent runs", `styles.css`), so you author only three surfaces:
 
-- `app.yaml` — a one-line `description`, `web.navLabel`/`displayName`, and a `tagline` (uncomment the scaffold line and write one sentence, ≤ 80 chars / 40 CJK, benefit-first — it is the share card's only description, see [`app_creation/REFERENCE.md`](../app_creation/REFERENCE.md)).
+- `app.yaml` — a one-line `description` for agents (what it does and when to use it, ≤ 300 chars), `web.navLabel`/`displayName`, and a `tagline` (uncomment the scaffold line and write one sentence, ≤ 80 chars / 40 CJK, benefit-first — it is the share card's only description, see [`app_creation/REFERENCE.md`](../app_creation/REFERENCE.md)).
 - the `COPY` block (title, what-it-does, run-button verb, `needsInput`) in `src/web/App.tsx`.
 - `src/assets/icon.svg` — replace the template placeholder; never ship the generic glyph.
 

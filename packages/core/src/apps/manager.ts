@@ -9,6 +9,8 @@ import {
   hasSourceWorkspaceMarkers,
   isValidAppId,
   packArtifact,
+  descriptionWarning,
+  parseManifestObject,
   readManifestIdAndVersion,
   sourceRootForArtifactPath,
   validateInstalledArtifact,
@@ -72,6 +74,8 @@ export interface InstallResult {
   installedHash: string | null;
   installedVersion: string | null;
   error: { code: string; message: string } | null;
+  /** What the author of a `source` install should improve. None of it stops the install. */
+  warnings?: string[];
 }
 
 export interface UninstallOpts {
@@ -179,11 +183,14 @@ export class AppManager {
       // resolved and running through it. A build/pack failure therefore
       // throws here — no lockfile write, no catalog transition.
       let materializeSource: SpecSource = source;
+      let warning: string | null = null;
       if (source.mode === "source") {
         const artifactDir = join(source.path, ".rome", "artifact");
         try {
           await buildSourceWorkspace(source.path, { projectRoot: getProjectRoot() });
           await packArtifact(source.path, artifactDir, { appId, clean: true });
+          const packed = await parseManifestObject(join(artifactDir, "app.yaml"));
+          warning = descriptionWarning(String(packed.description));
         } catch (err) {
           throw new AppManagerError(
             "ARTIFACT_INVALID",
@@ -255,6 +262,7 @@ export class AppManager {
           installedHash: result.hash,
           installedVersion: result.version,
           error: null,
+          ...(warning ? { warnings: [warning] } : {}),
         };
       } catch (err) {
         await this.installer.sweepStaging(appId).catch(() => undefined);

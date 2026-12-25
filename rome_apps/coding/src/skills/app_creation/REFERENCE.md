@@ -63,7 +63,7 @@ id: coding                       # Required, globally unique — lowercase-hyphe
 name: Coding                     # Display name — Title Case words ("Morning Brief"), never the kebab id
 icon: assets/icon.svg            # Optional
 version: 0.2.8                   # Semantic version
-description: Short description
+description: What it does and when to use it # For agents, ≤ 300 chars: they see only that much when they look for an app. How to use it goes in the action and skill descriptions
 # tagline: One sentence for the share card   # Optional — uncomment and fill in: ≤ 80 chars (40 CJK), benefit-first, no jargon, like an App Store subtitle. It is the card's only description (no fallback). Existing apps without one are backfilled by `app_tagline_backfill`.
 appRoot: dist                    # Optional; defaults to source root if omitted
 includeSource: true              # Optional; publish src/ with the Store bundle
