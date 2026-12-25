@@ -42,7 +42,6 @@ import type { WebChatRepository } from "../webchat/repository.js";
 import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import type { SessionActor } from "../access/session-actor.js";
 import type { SkillCatalog, TierSource } from "../agent/index.js";
-import { MeetingChats } from "../voice-conversation/meeting.js";
 import { resolveWebchatLargeModelSelection } from "../core/model-selector.js";
 import type { AgentTurnFailedBeforeStart } from "../agent/index.js";
 import type { Sessions } from "../agent/index.js";
@@ -566,11 +565,7 @@ export interface ConciergeDeps {
  * A backend turn as Rome asks for it: `taskIds`, the tasks whose news it
  * carries, as a task event's batch names them.
  */
-export type TurnParams = BackendTurnParams & {
-  taskIds?: readonly string[];
-  /** The turn belongs to the chat's meeting, so it does not wait for the call to end. */
-  inMeeting?: boolean;
-};
+export type TurnParams = BackendTurnParams & { taskIds?: readonly string[] };
 export type ResolvedTurn = TurnParams & {
   reportedTask?: string;
   /** Where its input came from, when a check the Concierge set came due: its replies are labelled with it. */
@@ -643,8 +638,6 @@ export interface SystemTurnOptions {
   tierSource?: TierSource;
   /** Who the turn acts for. Absent, no one. */
   actor?: SessionActor;
-  /** The turn is the chat's meeting's own (voice-conversation/meeting.ts): it goes while the call lasts. */
-  inMeeting?: boolean;
   /** Checked right before the turn runs. False drops it. */
   shouldRun?: () => boolean;
   /** Called as the turn starts. */
@@ -696,8 +689,6 @@ const START_LOCK_WAIT_MS = 60_000;
 
 export class ConciergeService {
   private readonly leftModels = new Map<string, number>();
-  /** The chats on a voice call now. Turns no person asked for wait for its end. */
-  readonly meetings = new MeetingChats();
   /** The main chat being created, per owner, so concurrent calls share one. */
   private readonly creating = new Map<ConciergeOwner, Promise<string>>();
   /** The app main chat being created, per chat id, so concurrent opens share one. */
@@ -2365,16 +2356,7 @@ export class ConciergeService {
       throw new Error(`No Concierge chat ${params.threadId}, and no owner to send its turn to`);
     }
     // Before the main chat exists, the turn stays where it was sent.
-    const deliverTo = async () =>
-      (await this.deliveryChat(params.threadId, owner)) ?? params.threadId;
-    let chatId = await deliverTo();
-    // On a voice call the agent hears only the person: the turn waits here,
-    // before it reads the time and the chat it opens with.
-    if (!params.inMeeting && this.meetings.has(chatId)) {
-      log.info("Concierge turn waits for the call to end", { chatId });
-      await this.meetings.over(chatId);
-      chatId = await deliverTo();
-    }
+    const chatId = (await this.deliveryChat(params.threadId, owner)) ?? params.threadId;
     // A turn is bound to its chat, not to the runtime session that asked for
     // it: a wake-up of `defer` set in a session since renewed wakes the chat's
     // current one, and its note carries what it needs.
@@ -2489,9 +2471,6 @@ export class ConciergeService {
       threadId: chatId,
       prompt,
       ...(options.taskIds ? { taskIds: options.taskIds } : {}),
-      // So does one that carries on a turn, such as the reminder of an answer
-      // the guardian never heard.
-      ...(options.inMeeting || typeof options.tierSource === "object" ? { inMeeting: true } : {}),
     });
     if (!params.sessionId) return "failed";
     const outcome = (await this.deps.runBackendTurn(params, systemTurn(options))) ?? "failed";

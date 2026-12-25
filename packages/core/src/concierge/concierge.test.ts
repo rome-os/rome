@@ -8266,30 +8266,6 @@ describe("Concierge chats", () => {
     expect(s.backendTurns.at(-1)).toMatchObject({ sessionId: "runtime-1" });
   });
 
-  it("holds the turns no person asked for while their chat is on a voice call", async () => {
-    const s = setup({ startEvents: false });
-    const wakeUp = {
-      agentName: CONCIERGE_AGENT_ID,
-      sessionId: "runtime-topic",
-      channel: "webchat",
-      threadId: TOPIC_CHAT,
-      prompt: "⏰ Time's up",
-      ownerKey: "guardian",
-    };
-    const hangUp = s.service.meetings.begin(TOPIC_CHAT);
-    let went = false;
-    const held = s.service.resolveTurn(wakeUp).then((turn) => {
-      went = true;
-      return turn;
-    });
-    // Another chat's turn, and the meeting's own, go at once.
-    await s.service.resolveTurn({ ...wakeUp, threadId: CONCIERGE_CHAT });
-    await s.service.resolveTurn({ ...wakeUp, inMeeting: true });
-    expect(went).toBe(false);
-    hangUp();
-    expect((await held).prompt).toContain("⏰ Time's up");
-  });
-
   it.each([
     "archived",
     "deleted",

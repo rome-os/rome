@@ -22,7 +22,11 @@ import { attachDesktopProxy } from "../desktops/desktop-proxy-server.js";
 import { attachAppWebSocket } from "./routes/app-websocket-server.js";
 import { attachVoiceInputServer, NO_VOICE_INPUT } from "../voice-input/index.js";
 import { attachVoiceConversationServer } from "../voice-conversation/conversation-server.js";
-import { beginMeeting, type MeetingLine } from "../voice-conversation/meeting.js";
+import {
+  beginMeeting,
+  type MeetingLine,
+  type RunningMeetings,
+} from "../voice-conversation/meeting.js";
 import { voiceInputRoutes } from "./routes/voice-input.js";
 import { voiceConversationRoutes } from "./routes/voice-conversation.js";
 import { readSpeakingPick } from "../voice-output/speaking-settings.js";
@@ -462,6 +466,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
         deps.dashboardAccessState,
       );
       const concierge = deps.concierge;
+      const meetings: RunningMeetings = new Map();
       const voiceConversation = deps.speaker
         ? attachVoiceConversationServer(server as Server, deps.db, {
             dashboardAccess: deps.dashboardAccessState,
@@ -477,7 +482,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
                   meet: (chatId: string, actor: SessionActor | undefined, line: MeetingLine) =>
                     beginMeeting(
                       {
-                        chats: concierge.meetings,
+                        running: meetings,
                         runSystemTurn: (id, prompt, options) =>
                           concierge.runSystemTurn(id, prompt, options),
                         // A line of the chat's own: no turn said it, and the agent does not get it.

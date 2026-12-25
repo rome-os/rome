@@ -16,8 +16,8 @@ import {
   beginMeeting,
   MEETING_END_PROMPT,
   MEETING_START_PROMPT,
-  MeetingChats,
   type MeetingLine,
+  type RunningMeetings,
 } from "./meeting.js";
 import {
   attachVoiceConversationServer,
@@ -642,7 +642,7 @@ describe("voice conversation socket", () => {
   });
 
   it("is one meeting across a lost connection: told once, ended once, kept once", async () => {
-    const chats = new MeetingChats();
+    const running: RunningMeetings = new Map();
     const told: string[] = [];
     const kept: number[] = [];
     const deps: VoiceConversationDeps = {
@@ -661,7 +661,7 @@ describe("voice conversation socket", () => {
       meet: (chatId, actor, line) =>
         beginMeeting(
           {
-            chats,
+            running,
             runSystemTurn: async (_chatId, prompt, options) => {
               options.onStart?.();
               told.push(prompt);
@@ -686,10 +686,9 @@ describe("voice conversation socket", () => {
     const second = await connect(deps);
     second.client.send(JSON.stringify({ ...start, elapsedMs: 65_000 }));
     await ready(second);
-    expect(chats.has("chat-1")).toBe(true);
     second.client.send(JSON.stringify({ type: "stop" }));
     await second.closed;
-    await until(() => !chats.has("chat-1"), "released");
+    expect(running.size).toBe(0);
     expect(told).toEqual([MEETING_START_PROMPT, MEETING_END_PROMPT]);
     expect(kept).toHaveLength(1);
     expect(kept[0]).toBeGreaterThanOrEqual(65_000);

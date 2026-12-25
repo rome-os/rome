@@ -1834,7 +1834,7 @@ describe("words said over the reply, with a judge", () => {
 });
 
 describe("messages sent outside the spoken turns", () => {
-  /** What the agent adds in another turn, such as its answer to a typed message. */
+  /** What the agent adds in another turn, such as a task's report or its answer to a typed message. */
   const other = (turnId: string, text: string) => ({
     sessionId: "concierge",
     turnId,
