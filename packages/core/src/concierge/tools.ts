@@ -429,7 +429,7 @@ function progressReportTool(service: ConciergeService, context: SessionToolConte
   return {
     name: "progress_report",
     description:
-      "Record a milestone of long work for the guardian's progress view, before your final answer: plan_set when you have settled the plan, phase_done when a large part is finished. Never on a timer and never for the result itself, which your final answer carries. It reaches the guardian only when they ask for progress: ask a question with a question card, and tell a failure in your answer.",
+      "Report key progress of long work to the Concierge, before your final answer: plan_set when you have settled the plan, phase_done when a large part is finished or there is something to open or use, such as a page that is up or a PR that is open. Never on a timer and never for the result itself, which your final answer carries. The Concierge decides what of it to tell the guardian: ask a question with a question card, and tell a failure in your answer.",
     inputSchema: {
       type: "object",
       required: ["kind", "text"],
@@ -437,7 +437,7 @@ function progressReportTool(service: ConciergeService, context: SessionToolConte
         kind: { type: "string", enum: [...MILESTONE_KINDS] },
         text: {
           type: "string",
-          description: `What happened, plainly, for the Concierge, at most ${MILESTONE_MAX_CHARS} characters, with any number, id or link exact.`,
+          description: `What happened, plainly, for the Concierge, at most ${MILESTONE_MAX_CHARS} characters, with its link when there is one, and any number, id or link exact.`,
         },
       },
     },

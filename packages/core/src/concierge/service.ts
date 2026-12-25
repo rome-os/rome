@@ -606,7 +606,7 @@ export const SEND_BACK_MAX = 2;
 /** How many tasks one Concierge turn starts at most. */
 export const STARTS_PER_TURN_MAX = 4;
 
-/** The moments a task chat records before its result, for the progress view. */
+/** The moments a task chat reports before its result. */
 export const MILESTONE_KINDS = ["plan_set", "phase_done"] as const;
 export type MilestoneKind = (typeof MILESTONE_KINDS)[number];
 
@@ -3003,8 +3003,8 @@ export class ConciergeService {
 
   /**
    * Task chat `chatId` reports a milestone: chat_list shows it as the task's
-   * latest, and it rides the next task event something else arms, never
-   * waking the Concierge itself. Answers false when the chat is no task's.
+   * latest, and a task event tells the Concierge, which judges whether the
+   * guardian should hear it. Answers false when the chat is no task's.
    */
   async reportMilestone(chatId: string, kind: MilestoneKind, text: string): Promise<boolean> {
     const task = await this.deps.tasks.repo.findBySession(chatId);
@@ -3015,8 +3015,6 @@ export class ConciergeService {
       taskId: task.id,
       kind: `milestone:${kind}`,
       urgent: false,
-      // Progress, not news: it waits for a flush a result or a question arms.
-      rides: true,
       detail: `milestone ${kind}: ${text}`,
     });
     return true;

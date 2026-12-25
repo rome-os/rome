@@ -86,33 +86,6 @@ describe("TaskEventCoalescer", () => {
     rs.useRealTimers();
   });
 
-  it("lets a riding milestone wait for a flush something else arms, then go with it", async () => {
-    const s = setup();
-    const ride = (taskId: string) => ({
-      taskId,
-      kind: "milestone:plan_set",
-      urgent: false,
-      rides: true,
-    });
-    s.coalescer.mark(ride("t1"));
-    await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS * 10);
-    expect(s.flushes).toEqual([]);
-    // Another row's turn end arms the flush; the milestone rides along.
-    s.coalescer.mark(urgent("t2"));
-    await rs.advanceTimersByTimeAsync(URGENT_DELAY_MS);
-    expect(s.flushes.map((flush) => flush.ids.sort())).toEqual([["t1", "t2"]]);
-    // The same row's own turn end counts from when it came, not from the milestone.
-    await rs.advanceTimersByTimeAsync(MIN_FLUSH_SPACING_MS);
-    s.coalescer.mark(ride("t3"));
-    await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS);
-    s.coalescer.mark(quiet("t3"));
-    await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS - 1);
-    expect(s.flushes).toHaveLength(1);
-    await rs.advanceTimersByTimeAsync(1);
-    expect(s.flushes.at(-1)?.ids).toEqual(["t3"]);
-    expect(s.rendered.at(-1)).toEqual(["milestone:plan_set", "guardian_message"]);
-  });
-
   it("drops a silenced row's held and new changes until the silence ends", async () => {
     const s = setup();
     s.coalescer.mark(quiet("t1"));
@@ -359,6 +332,27 @@ describe("TaskEventCoalescer", () => {
     expect(s.coalescer.pending).toEqual([]);
     expect(s.gaveUp).toEqual([]);
   });
+
+  for (const arrival of ["during", "after"] as const) {
+    it(`tells an urgent change that comes ${arrival} a failed quiet turn without the retry wait`, async () => {
+      const s = setup();
+      s.holdTurns();
+      s.turnsRun(false);
+      s.coalescer.mark(quiet("a", "milestone:plan_set"));
+      await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS);
+      expect(s.flushes).toHaveLength(1);
+      if (arrival === "during") s.coalescer.mark(urgent("a", "approval"));
+      await s.endTurn();
+      if (arrival === "after") s.coalescer.mark(urgent("a", "approval"));
+      await rs.advanceTimersByTimeAsync(MIN_FLUSH_SPACING_MS);
+      expect(s.flushes).toHaveLength(2);
+      expect(s.rendered.at(-1)).toEqual(["milestone:plan_set", "approval"]);
+      // Still failing, it waits like any row whose turn did not run.
+      await s.endTurn();
+      await rs.advanceTimersByTimeAsync(RETRY_MS - 1);
+      expect(s.flushes).toHaveLength(2);
+    });
+  }
 
   it("keeps changes that arrive while turns fail, and a write settles nothing a failed turn never brought", async () => {
     const s = setup();

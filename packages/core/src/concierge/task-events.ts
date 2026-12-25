@@ -6,9 +6,8 @@
 //   urgent  flush 2 s after the row went dirty: the end of any task chat
 //           turn, whoever started it, a question or an approval
 //   quiet   flush after 60 s, or with the next flush: what is no turn's
-//           end, such as a deleted chat, the owner's stop or a catch-up
-//   rides   only with the next flush something else arms: a milestone a
-//           task reports that is not news enough to wake the Concierge
+//           end, such as a milestone, a deleted chat, the owner's stop or a
+//           catch-up
 //
 // At most one flush runs, at least 10 s after the last one started. A flush
 // reads the rows from the database when it builds, so delivering a row twice
@@ -19,7 +18,8 @@
 // that came after the build waits for its own turn, and a second report is
 // better than a lost one. A row whose turn did
 // not run to its end, such as when the Concierge is out of quota, is tried
-// again RETRY_MS later. A row whose turn a newer message cut short is tried
+// again RETRY_MS later, or at once when its first urgent change comes. A row
+// whose turn a newer message cut short is tried
 // again with the next flush, once the turn that took it over no longer
 // carries it. A row whose turn the guardian stopped is given up, unless that
 // turn said its result before the Stop.
@@ -47,19 +47,12 @@ export interface TaskChange {
   /** Flush within seconds rather than minutes. */
   urgent: boolean;
   /**
-   * Arms no flush of its own: it rides along with the next one, whatever
-   * marks it. A milestone that is not news enough to wake the Concierge.
-   */
-  rides?: boolean;
-  /**
    * The message the turn's result answers, as it stood when the turn ended,
    * which its report replies to; absent for the task's start message.
    */
   replyTo?: string;
   /** A line for the payload with what the database does not hold: the question, the approval, the guardian's words. */
   detail?: string;
-  /** The turn filled its context: told only with that turn's own answer. */
-  compacted?: { turnId: string; count: number };
 }
 
 /** A row waiting for a flush, as the payload builder sees it. */
@@ -108,8 +101,6 @@ interface Dirty {
   version: number;
   changes: TaskChange[];
   urgent: boolean;
-  /** Every change rides: the row waits for a flush something else arms. */
-  rides: boolean;
   /** Until when the row waits for a turn that took its cut-short report over: never past RETRY_MS. */
   carriedUntil?: number;
   /** When the flush that took this row built its payload. */
@@ -221,7 +212,6 @@ export class TaskEventCoalescer {
         since: now,
         changes: [change],
         urgent: change.urgent,
-        rides: change.rides === true,
       });
     } else if (entry.builtAt !== undefined && entry.since <= entry.builtAt && !entry.undelivered) {
       // Everything the entry holds went into a payload already. This change
@@ -231,16 +221,12 @@ export class TaskEventCoalescer {
       entry.since = now;
       entry.changes = [change];
       entry.urgent = change.urgent;
-      entry.rides = change.rides === true;
     } else {
       entry.version = ++this.versions;
       entry.changes.push(change);
+      // An approval must not wait out the retry of progress that failed.
+      if (change.urgent && !entry.urgent) entry.notBefore = undefined;
       entry.urgent ||= change.urgent;
-      // A row that only rode so far waits from the first change that does not.
-      if (entry.rides && change.rides !== true) {
-        entry.rides = false;
-        entry.since = now;
-      }
       // A write must not settle a change that no turn has carried yet.
       if (entry.undelivered) entry.builtAt = undefined;
     }
@@ -281,7 +267,6 @@ export class TaskEventCoalescer {
   }
 
   private dueAt(entry: Dirty): number {
-    if (entry.rides) return Number.POSITIVE_INFINITY;
     const due = entry.since + (entry.urgent ? URGENT_DELAY_MS : QUIET_DELAY_MS);
     return Math.max(due, entry.notBefore ?? Number.NEGATIVE_INFINITY);
   }
@@ -292,8 +277,6 @@ export class TaskEventCoalescer {
     // The running flush re-arms when it ends.
     if (this.flushing || this.dirty.size === 0) return;
     const due = Math.min(...[...this.dirty.values()].map((entry) => this.dueAt(entry)));
-    // Only rows that ride: nothing arms a flush yet.
-    if (!Number.isFinite(due)) return;
     const at = Math.max(due, this.lastFlushStartedAt + MIN_FLUSH_SPACING_MS);
     // A mark arrives in whoever's request changed the row; the flush runs
     // every owner's turns, so its timer must carry no one's session actor.
@@ -426,15 +409,15 @@ export class TaskEventCoalescer {
           // changes go back in front of it, and no write has settled them.
           entry.changes = [...before.changes, ...entry.changes];
           entry.urgent ||= before.urgent;
-          if (before.changes.some((change) => change.rides !== true)) entry.rides = false;
           entry.builtAt = undefined;
         }
         entry.undelivered = true;
         // A newer message took the turn over: the next flush tries again,
-        // once that turn no longer carries the row. A failure waits RETRY_MS.
-        entry.notBefore = superseded.has(taskId)
-          ? this.deps.now() + URGENT_DELAY_MS
-          : this.deps.now() + RETRY_MS;
+        // once that turn no longer carries the row. A failure waits RETRY_MS,
+        // unless the row's first urgent change came while the turn ran.
+        const newlyUrgent = entry.urgent && before?.urgent === false;
+        entry.notBefore =
+          this.deps.now() + (superseded.has(taskId) || newlyUrgent ? URGENT_DELAY_MS : RETRY_MS);
         if (superseded.has(taskId)) entry.carriedUntil = this.deps.now() + RETRY_MS;
       } else if (stopped.has(taskId) && entry.changes === carried.get(taskId)?.changes) {
         // The guardian stopped the turn: what it carried is never handed over

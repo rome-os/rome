@@ -33,14 +33,12 @@ export interface AgentTurnFailedBeforeStart {
 }
 
 /**
- * An ended turn as Rome hears it: the event apps hear, whether a newer input
- * cut the turn short and took its work on into the next turn, as opposed to
- * its owner's Stop, and how many times the provider compacted its context.
+ * An ended turn as Rome hears it: the event apps hear, and whether a newer
+ * input cut the turn short and took its work on into the next turn, as
+ * opposed to its owner's Stop.
  */
 export type EndedAgentTurn = AgentTurnFinishedEvent & {
   handedOn?: boolean;
-  /** Absent when the turn's context was never compacted. */
-  contextCompactions?: number;
 };
 
 /**
