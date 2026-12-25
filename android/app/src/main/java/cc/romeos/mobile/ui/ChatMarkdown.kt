@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -20,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -40,6 +42,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.romeos.mobile.ImageAuth
+import cc.romeos.mobile.chat.ChatLinks
 import cc.romeos.mobile.chat.ElementPick
 import cc.romeos.mobile.chat.PictureSet
 import cc.romeos.mobile.chat.Diagrams
@@ -214,6 +217,15 @@ fun chatMarkdownComponents(document: Boolean = false): MarkdownComponents = mark
             if (document) Text(alt ?: link) else ReplyPicture(link, alt)
         }
     },
+    // A picture in a table cell, or in a line of text until the library lifts it out: its address alone.
+    inlineImage = { model ->
+        val media = if (document) null else ChatLinks.media(model.content)
+        if (media == null) {
+            CurrentComponentsBridge.inlineImage(model)
+        } else {
+            LocalCellImages.current?.let { names -> MediaTile(model.content, media, names[model.content], Modifier.fillMaxSize()) }
+        }
+    },
     codeBlock = { MarkdownCodeBlock(it.content, it.node, block = { code, _, _ -> CodePanel(code) }) },
     orderedList = { ChatList(it, ordered = true) },
     unorderedList = { ChatList(it, ordered = false) },
@@ -226,6 +238,17 @@ fun chatMarkdownComponents(document: Boolean = false): MarkdownComponents = mark
 private fun imageOf(node: ASTNode, content: String): Pair<String, String?>? {
     val link = node.resolveImageLink(content, null)?.trim()?.removePrefix("<")?.removeSuffix(">")?.trim()
     return link?.takeIf { it.isNotEmpty() }?.let { it to node.resolveImageAlt(content) }
+}
+
+/** The alt texts of the images in the table cell being drawn, by address as written; null outside a table. */
+private val LocalCellImages = compositionLocalOf<Map<String, String?>?> { null }
+
+private fun imagesIn(cell: ASTNode, content: String): Map<String, String?> = buildMap {
+    fun visit(node: ASTNode) {
+        if (node.type != MarkdownElementTypes.IMAGE) return node.children.forEach(::visit)
+        node.resolveImageLink(content, null)?.let { put(it, node.resolveImageAlt(content)) }
+    }
+    visit(cell)
 }
 
 /** The pictures of a paragraph that holds only pictures, one under another; null for one with any text. */
@@ -395,12 +418,15 @@ private fun Table(model: MarkdownComponentModel) {
                     }
                     Box(Modifier.padding(vertical = 7.dp)) {
                         if (cell != null) {
-                            MarkdownTableBasicText(
-                                content = model.content,
-                                cell = cell,
-                                style = style.copy(fontWeight = if (rowIndex == 0) FontWeight.Medium else FontWeight.Normal, textAlign = align),
-                                maxLines = Int.MAX_VALUE,
-                            )
+                            val images = remember(cell, model.content) { imagesIn(cell, model.content) }
+                            CompositionLocalProvider(LocalCellImages provides images) {
+                                MarkdownTableBasicText(
+                                    content = model.content,
+                                    cell = cell,
+                                    style = style.copy(fontWeight = if (rowIndex == 0) FontWeight.Medium else FontWeight.Normal, textAlign = align),
+                                    maxLines = Int.MAX_VALUE,
+                                )
+                            }
                         }
                     }
                 }

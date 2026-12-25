@@ -65,12 +65,13 @@ object Pictures {
 
     /**
      * The Markdown images of a reply, in order, each once: the gallery the viewer pages
-     * through. Images in code are text, not pictures.
+     * through. Images in code are text, not pictures, and the viewer has no page for a video
+     * or audio file written as an image.
      */
     fun ofMarkdown(text: String, fallbackName: String): List<Picture> {
         val pictures = mutableListOf<Picture>()
         fun add(src: String, alt: String) {
-            if (src.isEmpty() || pictures.any { it.link == src }) return
+            if (src.isEmpty() || pictures.any { it.link == src } || ChatLinks.media(src) != null) return
             pictures += Picture(src, src, alt.ifEmpty { fallbackName })
         }
         var fence: String? = null

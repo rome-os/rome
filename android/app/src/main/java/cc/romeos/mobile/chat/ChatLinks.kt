@@ -147,6 +147,13 @@ object TaskLinks {
 }
 
 object ChatLinks {
+    /** What a file written as an image plays as, by its extension: `Video` or `Audio`, or null for a picture. */
+    fun media(address: String): FileOpening? {
+        val link = address.removeSurrounding("<", ">")
+        val name = decode(link.substringBefore('#').substringBefore('?')).substringAfterLast('/')
+        return LinkedFile(link, name).takeIf { it.streaming }?.opening
+    }
+
     /** Only server files can be opened from a bubble. A picked file can still have a local URI. */
     fun attachment(upload: Upload): LinkedFile? {
         if (!upload.link.startsWith("/api/assets/") && !upload.link.startsWith("/projects/")) return null
