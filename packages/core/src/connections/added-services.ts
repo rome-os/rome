@@ -527,7 +527,6 @@ export class RomeAddedServices implements AddedServices {
     return {
       connectionKind: id,
       serviceId: id,
-      severalAccounts: true,
       added: {
         get host() {
           return new URL(firstAddress()).host;

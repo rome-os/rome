@@ -337,7 +337,6 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
     finishesOn: "web",
     reviveProfile: (record) => reviveLinkedInProfile(record),
     accountIdOf: linkedinAccountIdOf,
-    severalAccounts: true,
     grant: "session",
     // Today's behaviour, stated: chats wake on every message the platform
     // delivers, and only the session reset is the guardian's to set.

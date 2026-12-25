@@ -44,13 +44,10 @@ describe("kindsOf, by core's rules", () => {
     expect(kinds[0]!.otherWays?.map((way) => way.kind)).toEqual(["github"]);
   });
 
-  it("offers another account only on a kind that takes several", () => {
-    const [several, one] = kindsOf([
-      connected("telegram", "t", { severalAccounts: true }),
-      connected("whatsapp", "w", { severalAccounts: false }),
-    ]);
-    expect(several!.connect).toEqual({ start: "/api/connections/telegram/start" });
-    expect(one!.connect).toBeNull();
+  it("offers another account only on a kind whose account is not Rome's own", () => {
+    const [telegram, romes] = kindsOf([connected("discord_app", "d"), connected("telegram", "t")]);
+    expect(telegram!.connect).toEqual({ start: "/api/connections/telegram/start" });
+    expect(romes!.connect).toBeNull();
   });
 
   it("leaves out a kind this Rome no longer offers, unless it has an account", () => {

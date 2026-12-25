@@ -531,16 +531,8 @@ describe("Shopify", () => {
     renderService("shopify", [shopify(null)]);
     expect(screen.getByText(/only connect development stores/)).toBeTruthy();
     cleanup();
-    renderService("shopify", [{ ...shopify("working"), severalAccounts: true }]);
-    expect(screen.getByText(/only connect development stores/)).toBeTruthy();
-  });
-
-  it("offers the guardian's own app until the store works", () => {
     renderService("shopify", [shopify("working")]);
-    expect(ownApp()).toBeNull();
-    cleanup();
-    renderService("shopify", [shopify("broken")]);
-    expect(ownApp()).toBeTruthy();
+    expect(screen.getByText(/only connect development stores/)).toBeTruthy();
   });
 
   it.each([
@@ -549,10 +541,7 @@ describe("Shopify", () => {
   ] as const)("connects %s with the guardian's own app", async (_what, second, id) => {
     const fetchMock = stubFetch((url) => (isStart(url) ? started("shop", ASKS_STORE) : null));
     const stores = [shopify("working"), { ...shopify(second), id: "conn-2" }];
-    renderService(
-      "shopify",
-      stores.map((store) => ({ ...store, severalAccounts: true })),
-    );
+    renderService("shopify", stores);
     fireEvent.click(ownApp()!);
     await waitFor(() =>
       expect(fetchMock.mock.calls[0]?.[0]).toBe(`/api/connections/${id}/grants/store/setup`),

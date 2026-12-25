@@ -502,7 +502,7 @@ describe("addressed-connection targeting (#3)", () => {
     const [conn] = registry.find("fake-telegram");
 
     const { json } = await start(app, conn.id);
-    await submitInput(app, json.cid, "again");
+    await submitInput(app, json.cid, "good");
 
     // Same connection got authorized; no second connection was minted.
     expect(registry.find("fake-telegram")).toHaveLength(1);
@@ -640,16 +640,9 @@ describe("a dashboard tab loaded before the grant rename", () => {
   });
 });
 
-describe("a new connection of a kind that holds several", () => {
-  function severalAccountsHarness() {
-    const harnessed = harness();
-    const descriptor = harnessed.registry.getDescriptor("fake-telegram");
-    if (descriptor) descriptor.severalAccounts = true;
-    return harnessed;
-  }
-
+describe("a new connection of a connected kind", () => {
   it("connects a new account beside the first, minting it only at the terminal write", async () => {
-    const { app, registry } = severalAccountsHarness();
+    const { app, registry } = harness();
     const first = await start(app);
     await submitInput(app, first.json.cid, "good");
     const [existing] = registry.find("fake-telegram");
@@ -669,7 +662,7 @@ describe("a new connection of a kind that holds several", () => {
   });
 
   it("leaves no account behind when the new account's setup is cancelled", async () => {
-    const { app, registry } = severalAccountsHarness();
+    const { app, registry } = harness();
     const first = await start(app);
     await submitInput(app, first.json.cid, "good");
 
@@ -683,7 +676,7 @@ describe("a new connection of a kind that holds several", () => {
   });
 
   it("refuses a new account of a deprecated kind before the guardian gives anything", async () => {
-    const { app, registry } = severalAccountsHarness();
+    const { app, registry } = harness();
     const first = await start(app);
     await submitInput(app, first.json.cid, "good");
     const descriptor = registry.getDescriptor("fake-telegram");
@@ -1072,10 +1065,8 @@ describe("POST /connections/:idOrKind/start", () => {
     expect(cid).not.toBe(first.json.cid);
   });
 
-  it("adds another account to a kind that allows several", async () => {
+  it("adds another account to a connected kind", async () => {
     const { app, registry } = harness();
-    const descriptor = registry.getDescriptor("fake-telegram");
-    if (descriptor) descriptor.severalAccounts = true;
     const first = await start(app);
     await submitInput(app, first.json.cid, "good");
 
@@ -1084,8 +1075,9 @@ describe("POST /connections/:idOrKind/start", () => {
     expect(registry.find("fake-telegram")).toHaveLength(2);
   });
 
-  it("refuses a new connection of a kind that holds one while it holds one", async () => {
-    const { app } = harness();
+  it("refuses a second connection of a kind whose account is Rome's own", async () => {
+    const { app, registry } = harness();
+    registry.getDescriptor("fake-telegram")!.romesOwnAccount = true;
     const first = await start(app);
     await submitInput(app, first.json.cid, "good");
     const { res, json } = await startAt(app, "fake-telegram");
@@ -1103,7 +1095,7 @@ describe("POST /connections/:idOrKind/start", () => {
     await submitInput(app, first.json.cid, "good");
     const [account] = registry.find("fake-telegram");
     const again = await startAt(app, account!.id);
-    await submitInput(app, again.json.cid!, "renewed");
+    await submitInput(app, again.json.cid!, "good");
     expect(registry.find("fake-telegram")).toHaveLength(1);
   });
 

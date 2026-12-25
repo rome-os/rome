@@ -124,7 +124,6 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
         ),
         // It would write the token to gh's files.
         custody: undefined,
-        severalAccounts: true,
       });
     const connections = new RomeConnections({
       held,

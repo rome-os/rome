@@ -177,6 +177,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
   return {
     connectionKind: DISCORD_APP_KIND,
     needsRomeCloud: true,
+    romesOwnAccount: true,
     label: "Discord",
     // Finished on the dashboard: the bot is of use only once it is in a server, and only the dashboard's page adds it to one.
     finishesOn: "web",

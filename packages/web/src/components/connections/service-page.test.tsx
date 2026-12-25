@@ -53,14 +53,12 @@ const mailbox = (id: string, email: string, overrides: Partial<ApiConnection> = 
   connectionOf("google", {
     id,
     grant: "user",
-    severalAccounts: true,
     display: named({ email }, "user"),
     ...overrides,
   });
 const bot = (id: string, handle: string, overrides: Partial<ApiConnection> = {}) =>
   connectionOf("telegram", {
     id,
-    severalAccounts: true,
     chatRules: ["session.reset"],
     link: "own_account",
     agent: "main",
@@ -91,7 +89,7 @@ describe("a service with one account", () => {
     expect(screen.queryByRole("heading", { name: "Accounts" })).toBeNull();
     expect(screen.getByRole("button", { name: "Connect Gmail" })).toBeTruthy();
     cleanup();
-    renderService("google", [mailbox("g1", "ada@example.com", { severalAccounts: false })]);
+    renderService("discord_app", [connectionOf("discord_app", { id: "d1" })]);
     expect(screen.queryByRole("button", { name: "Add account" })).toBeNull();
   });
 

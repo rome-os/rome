@@ -130,9 +130,7 @@ const connectsThrough = (connectionKind: string): ConnectsThrough =>
   isOAuthProvider(connectionKind) ? "sign-in" : "setup";
 
 export interface ConnectionView
-  extends Required<
-      Pick<ConnectionAccountFields, "channel" | "platform" | "account" | "link" | "severalAccounts">
-    >,
+  extends Required<Pick<ConnectionAccountFields, "channel" | "platform" | "account" | "link">>,
     Pick<ConnectionAccountFields, "agent" | "accountUnknown"> {
   /** Ledger connection id, or null for an offerable placeholder — a registered
    *  connection kind the guardian has never connected (nothing to address or tear down
@@ -225,7 +223,7 @@ function connectHint(
   // A broken connection is repaired, not started over: the link says so. Beside an
   // account that works it adds another, and has the provider ask which one.
   const link = createRomeCloudOAuthStartUrl(connectionKind, {
-    reconnect: state === "broken" || (state !== null && offersAnotherAccount(descriptor)),
+    reconnect: state !== null,
   });
   return {
     url: link.connectUrl,
@@ -327,7 +325,6 @@ function buildConnectionView(
     // Null means silent, so a connection kind that takes no link reports none.
     agent: link === null ? undefined : agent,
     link,
-    severalAccounts: offersAnotherAccount(registry.getDescriptor(conn.connectionKind)),
     chatRules: chatRulesOfKind(registry.getDescriptor(conn.connectionKind)),
     chatRuleDefaults: chatRuleDefaultsOfKind(registry.getDescriptor(conn.connectionKind)),
     ...(settingsToCheck.length > 0 ? { settingsToCheck } : {}),
@@ -370,12 +367,6 @@ async function serializeConnection(
   );
 }
 
-/** Whether the guardian can add another account of a kind: never for a
- *  deprecated one, which connects no new account. */
-function offersAnotherAccount(descriptor: ConnectionDescriptor | null | undefined): boolean {
-  return descriptor?.severalAccounts === true && descriptor.deprecated !== true;
-}
-
 /** An offerable placeholder: a registered connection kind with no connection row yet.
  *  Mirrors exactly what a freshly minted connection would project — its grant
  *  unauthorized, every declared capability needs-auth — without writing a row:
@@ -414,7 +405,6 @@ function placeholderView(
     platform: null,
     account: null,
     link: descriptor.link ?? null,
-    severalAccounts: offersAnotherAccount(descriptor),
     chatRules: chatRulesOfKind(descriptor),
     chatRuleDefaults: chatRuleDefaultsOfKind(descriptor),
   };
@@ -597,10 +587,11 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
     const kinds = [
       ...kindEntries(connections, {
         offers: (kind) => {
-          const added = registry.getDescriptor(kind)?.added;
+          const { added, romesOwnAccount } = registry.getDescriptor(kind) ?? {};
+          const has = registry.find(kind).some((each) => each.state() !== null);
+          if (romesOwnAccount && has) return false;
           if (!added) return offersKind(registry, kind);
           // One that is being disconnected takes no other account.
-          const has = registry.find(kind).some((each) => each.state() !== null);
           return addsByUrl && has && !added.open;
         },
         finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,

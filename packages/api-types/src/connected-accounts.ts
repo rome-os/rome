@@ -37,8 +37,6 @@ export interface ConnectionAccountFields {
    *  decides, placeholders included. Null for a kind that takes no agent.
    *  Absent from a core that predates it. */
   link?: AccountLink | null;
-  /** Whether the service offers "add another account". */
-  severalAccounts?: boolean;
   /** True when the account's channel does not know which account it is.
    *  Such a channel is not active: it hears and sends nothing until a grant
    *  reports its account. Absent for placeholders and services without a

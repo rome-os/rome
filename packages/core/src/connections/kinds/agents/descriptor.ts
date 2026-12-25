@@ -328,6 +328,7 @@ export function makeAgentsDescriptor(
   return {
     connectionKind: AGENTS_KIND,
     needsRomeCloud: true,
+    romesOwnAccount: true,
     label: "Agents",
     // Not offered in the Connections list for now, connected or not.
     unlisted: true,

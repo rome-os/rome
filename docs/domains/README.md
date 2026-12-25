@@ -70,7 +70,7 @@ The language is the model. The code holds most of it and owes the rest. A reader
 - Rome's own routines, which run someone's daily briefs, are routines no one pauses, renames or deletes as a routine. Core decides which routines they are. The Routines page shows a person their own daily briefs read-only. A follow and the daily briefs show in Tasks. A followed mailbox's mail is collected by core, not by a routine.
 - The grant names the account it reaches, by platform and the platform's own id.
 - At most one connection reaches an account across every kind of connection on its platform.
-- A fix that reaches another account never changes the connection it started from. Where a kind of connection holds several accounts, the other account is fixed if Rome has it and added if not. Where a kind holds one, as email and the sign-ins such as GitHub do, the fix is refused: the guardian disconnects the connection first, then connects the other account.
+- A fix that reaches another account never changes the connection it started from. The other account is fixed if Rome has it and added if not. Only where the account is Rome's own, such as Rome's mail address, is the fix refused: the guardian disconnects the connection first, then connects the other account.
 - Connecting through a setup flow is one step: the connection exists only once setup succeeds.
 - What a connection lets Rome do is fixed by its kind.
 - Connections answers working, needs setup or broken for each connection, and the dashboard shows it as given.

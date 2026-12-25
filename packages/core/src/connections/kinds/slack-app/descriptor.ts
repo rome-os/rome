@@ -345,7 +345,6 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     connectionKind: SLACK_APP_KIND,
     needsRomeCloud: true,
     label: "Slack",
-    severalAccounts: true,
     reviveProfile: (record) => toSlackAppDisplay(slackAppGrantProfileSchema.parse(record)),
     accountIdOf: (record) => slackAppAccountId(record),
     // Rome's app has one bot in a workspace, and the Worker holds one

@@ -107,7 +107,7 @@ beforeEach(async () => {
       }
     },
   });
-  registry.register({ ...makeTelegramUserDescriptor(), severalAccounts: true });
+  registry.register(makeTelegramUserDescriptor());
   await registry.load();
   for (const accountId of [PERSONAL, WORK, UNCONNECTED]) {
     db.transaction(await ownAccountConnected().prepare({ platform: "telegram", accountId }));

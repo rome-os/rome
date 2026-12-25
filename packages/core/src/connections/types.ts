@@ -449,12 +449,11 @@ interface KindDeclaration {
    *  and Discord apps, Agents), so a Rome not linked to Rome Cloud cannot connect it
    *  and the list says why. */
   needsRomeCloud?: boolean;
-  /** True when the guardian can add another account of this connection kind, each
-   *  with its own Connection and channel. The sign-in then says which one it is for. A connection kind that keeps its stores or
-   *  adapter state under one channel, or is a single presence by nature
-   *  (webchat, email), leaves it unset. Vocabulary:
-   *  docs/domains/chats.md#account. */
-  severalAccounts?: boolean;
+  /** True when the kind's account is Rome's own, such as Rome's mail address, and
+   *  nobody signs in to it. Rome holds one. The guardian can add any number of
+   *  accounts of every other kind, each with its own Connection and channel.
+   *  Vocabulary: docs/domains/chats.md#account. */
+  romesOwnAccount?: boolean;
   /** The platform's own id for the account a grant's profile names (a bot id,
    *  an app id, an inbox address), or null when the profile names none. It reads
    *  the one field rather than parsing the strict profile schema, so a stored

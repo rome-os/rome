@@ -41,7 +41,6 @@ export interface KindSource {
   >;
   /** Whether this Rome can start connecting the kind, and why not. */
   connect: { available: boolean; unavailableReason?: string | null } | null;
-  severalAccounts?: boolean;
   /** Whether Rome is still asking the platform how the account stands. */
   checking?: boolean;
   /** Settings Rome cannot read, for the guardian to make sure of. */
@@ -205,8 +204,8 @@ const hasAccess = (
 
 /** What decides whether a kind offers a new account. */
 export interface KindRules {
-  /** Whether this Rome offers the kind at all: false for a deprecated kind
-   *  or a provider turned off here. */
+  /** Whether this Rome offers a new account of the kind: false for a deprecated
+   *  kind, a provider turned off here, or a connected account of Rome's own. */
   offers: (kind: string) => boolean;
   /** Where a kind is finished when not every client can; undefined, any
    *  client does. */
@@ -215,7 +214,7 @@ export interface KindRules {
 
 /**
  * The views, one entry per kind, in the order they are listed. A kind offers
- * a new account only where this Rome offers the kind; a kind that offers none
+ * a new account only where this Rome offers one; a kind that offers none
  * and has no account is not listed.
  */
 export function kindEntries(views: readonly KindSource[], rules: KindRules): KindEntry[] {
@@ -231,7 +230,6 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
     if (!offered && accounts.length === 0) continue;
     const first = kindViews[0]!;
     const icon = serviceIconUrls(`brand:${kind}`);
-    const addable = accounts.length === 0 || first.severalAccounts === true;
     const finishesOn = rules.finishesOn?.(kind);
     entries.set(kind, {
       kind,
@@ -241,7 +239,7 @@ export function kindEntries(views: readonly KindSource[], rules: KindRules): Kin
       ...(first.about ? { about: first.about } : {}),
       origin: "rome",
       status: mostUrgent(accounts),
-      connect: offered && addable ? startOf(first, kind) : null,
+      connect: offered ? startOf(first, kind) : null,
       accounts,
       ...(finishesOn ? { finishesOn } : {}),
     });

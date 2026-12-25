@@ -89,7 +89,6 @@ function telegramBot(
 ): ApiConnection {
   return connection({
     connectionKind: "telegram",
-    severalAccounts: true,
     id: state === "unauthorized" ? null : id,
     grants: { bot: state },
     chatRules: ["session.reset"],
@@ -422,7 +421,6 @@ describe("ConnectionsSection — several accounts", () => {
       connection({
         connectionKind: kind,
         connectsThrough: "sign-in",
-        severalAccounts: true,
         id,
         grants: { user: "authorized" },
         display: { user: grantDisplay({ displayName: email, email }) },
@@ -465,7 +463,6 @@ describe("ConnectionsSection — adding an account", () => {
   function feishu(id: string, name: string): ApiConnection {
     return connection({
       connectionKind: "feishu",
-      severalAccounts: true,
       id,
       channel: id,
       grants: { app: "authorized" },
@@ -851,8 +848,10 @@ describe("Services added by URL", () => {
     expect(screen.getByText("Do thing 12")).toBeTruthy();
   });
 
-  it("leaves out an account named as the service", () => {
-    render(section([added("authorized", "Company docs")]));
+  it("leaves out an account named as the service, where it takes no other", () => {
+    const connections = [added("authorized", "Company docs")];
+    const kinds = kindsOf(connections, { closed: [connections[0]!.connectionKind] });
+    render(section(connections, { kinds }));
     fireEvent.click(screen.getByRole("button", { name: "Open Company docs" }));
     const page = screen.getByRole("dialog", { name: "Company docs" });
     expect(within(page).getAllByText("Company docs")).toHaveLength(1);
@@ -863,7 +862,6 @@ describe("Services added by URL", () => {
     const account = (id: string, name: string, state: GrantState = "authorized") => ({
       ...added(state),
       id,
-      severalAccounts: true,
       display: { user: grantDisplay({ displayName: name }) },
     });
     const row = (name: string) => within(screen.getByRole("group", { name }));

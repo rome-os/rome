@@ -49,7 +49,8 @@ describe.each(
   function rome() {
     const test = createTestDb();
     close = test.close;
-    const descriptor = { ...service.descriptor(), severalAccounts: true };
+    // Every service takes two here, also the one whose account is Rome's own.
+    const descriptor = { ...service.descriptor(), romesOwnAccount: false };
     const approvals = new Set<string>();
     /** Rome as it starts over the same database. */
     const start = () => {

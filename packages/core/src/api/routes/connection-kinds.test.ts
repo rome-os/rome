@@ -29,7 +29,6 @@ function view(
     platform: null,
     account: null,
     link: null,
-    severalAccounts: false,
     status: null,
     ...overrides,
   } as ConnectionView;
@@ -59,9 +58,8 @@ describe("kindEntries", () => {
   it("puts every account of a kind in one entry, and shows the one that most needs the guardian", () => {
     const [telegram] = kindEntries(
       [
-        account("telegram", "c1", working, { severalAccounts: true }),
+        account("telegram", "c1", working),
         account("telegram", "c2", broken, {
-          severalAccounts: true,
           display: {
             bot: { displayName: "Sales", handle: "@sales_bot", email: null, avatarUrl: null },
           },
@@ -83,8 +81,8 @@ describe("kindEntries", () => {
     ]);
   });
 
-  it("offers no new account for a kind of one account that has it", () => {
-    const [gmail] = kindEntries([account("google", "g1", working)], offered);
+  it("offers no new account where this Rome offers none, and still lists the one it has", () => {
+    const [gmail] = kindEntries([account("google", "g1", working)], { offers: () => false });
     expect(gmail!.connect).toBeNull();
   });
 
@@ -152,7 +150,7 @@ describe("kindEntries", () => {
 
   it("says where a kind is connected and managed when not every client can", () => {
     const rules = {
-      ...offered,
+      offers: (kind: string) => kind !== "line",
       finishesOn: (kind: string) =>
         kind === "line"
           ? ("web" as const)

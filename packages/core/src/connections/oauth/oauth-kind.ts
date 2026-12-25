@@ -17,7 +17,6 @@ export interface OAuthKind {
    *  saved. */
   complete?(record: ProfileRecord, accessToken: string): Effect.Effect<ProfileRecord, Error>;
   accountText?: ConnectionDescriptor["accountText"];
-  severalAccounts?: ConnectionDescriptor["severalAccounts"];
   /** The record's `subject` where a kind gives none. */
   accountIdOf?: ConnectionDescriptor["accountIdOf"];
   knowsAgain?: ConnectionDescriptor["knowsAgain"];

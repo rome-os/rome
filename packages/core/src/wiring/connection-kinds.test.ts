@@ -60,6 +60,23 @@ function registerEveryKind(registry: ConnectionRegistry): void {
   }
 }
 
+describe("kinds whose account is Rome's own", () => {
+  it("are the ones nobody signs in to, so every other kind takes several accounts", () => {
+    const registered = new Map<string, ConnectionDescriptor>();
+    registerEveryKind({
+      register: (descriptor: ConnectionDescriptor) =>
+        registered.set(descriptor.connectionKind, descriptor),
+    } as unknown as ConnectionRegistry);
+
+    const own = [...registered.values()].filter((descriptor) => descriptor.romesOwnAccount);
+    expect(own.map((descriptor) => descriptor.connectionKind).sort()).toEqual([
+      "agents",
+      "discord_app",
+      "email",
+    ]);
+  });
+});
+
 // Which kinds only the dashboard finishes is core's answer, so the iOS app
 // sends the guardian there without starting a setup it cannot finish. LINE,
 // registered only behind its gate, is checked in its own descriptor's test.
