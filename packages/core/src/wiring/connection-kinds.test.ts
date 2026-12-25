@@ -12,6 +12,7 @@ import { BUILTIN_ACCOUNT_LINKS } from "../test/db.js";
 import { feishu, type FeishuDescriptorDeps } from "../connections/kinds/feishu/index.js";
 import { linkedin, type LinkedInDescriptorDeps } from "../connections/kinds/linkedin/index.js";
 import { discordApp } from "../connections/kinds/discord-app/index.js";
+import { line, type LineDescriptorDeps } from "../connections/kinds/line/index.js";
 import { DEVICE_INTROS } from "../device-abilities/intros.js";
 import type { ConnectionIntro } from "../connections/intro.js";
 import { ConnectionRegistry } from "../connections/registry.js";
@@ -85,6 +86,8 @@ describe("what agents read of a service", () => {
         if (!agentSummary && !unlisted && !deprecated) silent.push(connectionKind);
       },
     } as unknown as ConnectionRegistry);
+    // Registered only behind its gate.
+    if (!line({} as unknown as LineDescriptorDeps).descriptor?.agentSummary) silent.push("line");
 
     expect(silent).toEqual([]);
   });

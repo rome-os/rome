@@ -9,7 +9,7 @@ import {
   readConnectionsHeader,
   registryServices,
 } from "./core/connections-header.js";
-import { offersKind } from "./connections/offered-kinds.js";
+import { canStartConnecting, offersKind } from "./connections/offered-kinds.js";
 import { kindOffered } from "./api/kinds-on-trial.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
 import { conciergeOpenTasks } from "./concierge/open-tasks.js";
@@ -1997,7 +1997,10 @@ async function main() {
                   )),
                   ...(await notConnectedServices(
                     connectionRegistry,
-                    (kind) => offersKind(connectionRegistry, kind) && kindOffered(kind),
+                    (kind) =>
+                      offersKind(connectionRegistry, kind) &&
+                      canStartConnecting(connectionRegistry, kind) &&
+                      kindOffered(kind),
                   )),
                 ],
                 connectorServices: () => {

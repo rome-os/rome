@@ -13,8 +13,8 @@ import { buildTopic } from "./api/topic.js";
  * these — they're connected/disconnected in Settings → Connections. This is
  * the server-side twin of the web catalog's `romeManaged` flag, so the gate
  * holds at the agent entry point too, not just the UI. Rome-managed toolkits are
- * acted on via `connector:connector_proxy` (direct REST/GraphQL with Rome's OAuth token),
- * never `connector:connector_tool_execute` (Composio-only). GitHub also exposes
+ * acted on via their own actions, such as `gmail:read`, never
+ * `connector:connector_tool_execute` (Composio-only). GitHub also exposes
  * `gh`/`git` in the shell, and its events arrive via Rome's own GitHub webhook,
  * never a Composio trigger.
  */

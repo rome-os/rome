@@ -27,7 +27,7 @@ export const githubKind: OAuthKind = {
   })),
   serviceId: "github",
   agentSummary:
-    "Use `gh` and `git` first, and `github:call` for the rest. When GitHub answers 403 or cannot find a repository, the description of `github:call` says what to do.",
+    "Reads and changes repositories, issues and pull requests. Use `gh` and `git` first, and `github:call` for the rest. When GitHub answers 403 or cannot find a repository, the description of `github:call` says what to do.",
   adapter: github,
   address: "https://api.github.com",
   oldCalls: { "system:call_github": (args) => ({ tool: "call", args }) },

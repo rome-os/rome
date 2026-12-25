@@ -7,6 +7,7 @@
 // (connections/connection-required.ts).
 
 import type { GrantCustody, ProfileRecord } from "../connections/types.js";
+import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("connections-header");
@@ -29,7 +30,9 @@ export interface ListedService {
   /** Leads the name of each of its tools, as `gmail` in `gmail:send`. The account
    *  goes beside a call's arguments. */
   service?: string;
-  /** What its tools can do and what they cannot (`ConnectionDescriptor.agentSummary`). */
+  /** How to connect it, for one that is not connected. */
+  connect?: string;
+  /** What Rome can do with it and what it cannot (`ConnectionDescriptor.agentSummary`). */
   summary?: string;
   /** The channel the account is. Named only beside another account on its platform,
    *  where the platform alone does not say which one a message goes out from. */
@@ -82,6 +85,7 @@ export function connectionsBlock(
         ...(service.connector ? ["via connector"] : []),
         ...(service.channel ? [`channel ${clean(service.channel)}`] : []),
         ...(service.service ? [`actions ${service.service}:*`] : []),
+        ...(service.connect ? [clean(service.connect)] : []),
         ...(service.summary ? [clean(service.summary)] : []),
         ...(service.usage ? [clean(service.usage)] : []),
       ].join(" · "),
@@ -222,10 +226,15 @@ export async function registryServices(
  */
 export async function notConnectedServices(
   registry: Pick<HeaderRegistry, "all" | "getDescriptor"> & { registeredKinds(): string[] },
-  /** Whether Settings offers the kind for a new account. */
+  /** Whether this Rome can connect the kind (connections/offered-kinds.ts). */
   offers: (kind: string) => boolean | Promise<boolean>,
 ): Promise<ListedService[]> {
-  const serviceOf = (kind: string) => registry.getDescriptor(kind)?.serviceId ?? kind;
+  // Kinds of one service have its id. Discord's old bot has none, so it stays apart
+  // from Rome's Discord app, whose service id is the old bot's kind.
+  const serviceOf = (kind: string) => {
+    const serviceId = registry.getDescriptor(kind)?.serviceId;
+    return serviceId ? `service:${serviceId}` : `kind:${kind}`;
+  };
   const listed = new Set(
     registry
       .all()
@@ -241,6 +250,9 @@ export async function notConnectedServices(
       kind,
       label: descriptor?.label ?? kind,
       state: "not connected",
+      connect: isOAuthProvider(kind)
+        ? "connect with connect_service"
+        : "connect in Settings → Connections",
       ...(descriptor?.agentSummary ? { summary: descriptor.agentSummary } : {}),
     });
   }

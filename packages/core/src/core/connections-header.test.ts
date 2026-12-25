@@ -71,6 +71,7 @@ describe("the connections header", () => {
       notion: { label: "Notion", serviceId: "notion" },
       agents: { label: "Agents", unlisted: true },
       discord: { label: "Discord (legacy)" },
+      discord_app: { label: "Discord", serviceId: "discord" },
     };
     const registry = (connected: string[], left: string[] = []) => ({
       registeredKinds: () => Object.keys(kinds),
@@ -92,12 +93,18 @@ describe("the connections header", () => {
         .slice(1, -1),
     ).toEqual([
       "- google · Gmail · broken",
-      "- github · GitHub · not connected",
-      "- notion · Notion · not connected",
-      "- whatsapp · WhatsApp · not connected · Reads chats.",
+      "- discord_app · Discord · not connected · connect in Settings → Connections",
+      "- github · GitHub · not connected · connect with connect_service",
+      "- notion · Notion · not connected · connect with connect_service",
+      "- whatsapp · WhatsApp · not connected · connect in Settings → Connections · Reads chats.",
     ]);
-    const withApp = await notConnectedServices(registry(["github_app"]), offers);
-    expect(withApp.map(({ kind }) => kind)).toEqual(["google", "notion", "whatsapp"]);
+    const withApp = await notConnectedServices(registry(["github_app", "discord"]), offers);
+    expect(withApp.map(({ kind }) => kind)).toEqual([
+      "discord_app",
+      "google",
+      "notion",
+      "whatsapp",
+    ]);
   });
 
   it("lists Rome's own connection and a connector toolkit of one kind apart", () => {
