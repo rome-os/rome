@@ -75,6 +75,12 @@ describe("the Slack gateway Worker and Rome Cloud, as the instance calls them", 
     expect(calls).toMatchObject([{ url: `${WORKER}/v1/connect`, method: "DELETE" }]);
   });
 
+  it("lets go of one workspace with DELETE on its address", async () => {
+    const { cloud, calls } = answering(200, { released: ["T_A"] });
+    await run(cloud.release("T_A"));
+    expect(calls).toMatchObject([{ url: `${WORKER}/v1/workspaces/T_A`, method: "DELETE" }]);
+  });
+
   it("asks Rome Cloud for Slack's approve link, and refuses one that is not Slack's", async () => {
     const { cloud, calls } = answering(200, { url: "https://slack.com/oauth/v2/authorize?x=1" });
     expect(await run(cloud.installUrl())).toBe("https://slack.com/oauth/v2/authorize?x=1");

@@ -626,8 +626,8 @@ export class ConnectionRegistry {
   /** The connection that keeps `connectionKind` from taking a new one: any
    *  it holds, one being disconnected included, when the kind holds one
    *  account. A kind that holds one keeps its stores under one channel, and
-   *  some (Slack's and Discord's apps) give the whole of Rome back to the
-   *  platform when one is disconnected. */
+   *  some (Discord's app) give the whole of Rome back to the platform when
+   *  one is disconnected. */
   private holding(connectionKind: string): ConnectionImpl | undefined {
     if (this.descriptors.get(connectionKind)?.descriptor.severalAccounts) return undefined;
     return (this.find(connectionKind) as ConnectionImpl[]).find(
@@ -1357,7 +1357,7 @@ class ConnectionImpl implements Connection {
    *  most {@link DRAIN_TIMEOUT_MS}) and the service sends no more events, it takes back at the platform what
    *  the grant gave, in a limited number of tries. What that covers past
    *  Rome, such as a token a renewal still running mints, is the kind's
-   *  business: a gateway lets go of every token it gave this instance.
+   *  business: a gateway may let go of every token it gave this instance.
    *  Answers why the last try failed, or null. */
   private disconnectOperation(): Effect.Effect<string | null> {
     const { revokeAccess } = accessOf(this.descriptor);

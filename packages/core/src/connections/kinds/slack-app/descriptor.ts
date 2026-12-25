@@ -252,6 +252,9 @@ export interface SlackAppDescriptorDeps {
   /** Has the mailbox hold Slack frames while a setup waits for approval. */
   holdSlackFrames?: () => () => void;
   approval?: { pollMs: number; limitMs: number };
+  /** Whether this Rome holds another Slack connection than those being
+   *  disconnected, a broken one included. */
+  othersConnected: () => boolean;
   /** Takes a Slack account a person connected through Rome Cloud, and
    *  answers the words to send that account, or null for none. Whose an
    *  account is lives outside Connections. */
@@ -274,8 +277,10 @@ function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
     requestAccess: makeSlackAppSetup(deps),
     // A workspace the Worker let go needs the same sign-in again.
     renewAccess: (_address, credential) => guardianOnly(credential),
-    // The Worker revokes each of this instance's tokens at Slack and lets go
-    // of its workspaces, so another Rome may connect them. Removing the app in
+    // The Worker revokes the workspace's token at Slack and lets go of it, so
+    // another Rome may connect it. With the last connection it lets go of all
+    // it holds for this instance: a workspace approved in a setup that never
+    // finished has no connection to disconnect. Removing the app in
     // Slack does neither on the instance's side, so a fix through the same
     // sign-in returns the same connection. A grant from before the Worker
     // also holds a token of its own, revoked here at Slack; the token goes
@@ -288,11 +293,17 @@ function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
         );
         if (failed) log.warn("Slack did not revoke a token Rome held before", { reason: failed });
       }
-      yield* deps.cloud.disconnect().pipe(
+      const { teamId } = material as Partial<SlackAppMaterial>;
+      const others = deps.othersConnected();
+      // Which workspace this grant had is unknown, and letting go of all
+      // would end the others: whatever the Worker holds of it goes with the
+      // last connection.
+      if (others && !teamId) return;
+      yield* (others && teamId ? deps.cloud.release(teamId) : deps.cloud.disconnect()).pipe(
         Effect.mapError(
           (error) =>
             new NotTakenBack({
-              message: `Rome's Slack service did not let go of this Rome (${error.message})`,
+              message: `Rome's Slack service did not let go of ${others ? "this workspace" : "this Rome"} (${error.message})`,
             }),
         ),
       );

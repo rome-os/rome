@@ -23,6 +23,7 @@ export const slackCase: ServiceCase = {
         { disconnect: () => Effect.void },
       ),
       depositUrl: async () => null,
+      othersConnected: () => false,
     }),
   account: (which) => {
     const { teamId, botUserId, workspaceName } = workspace(which);
