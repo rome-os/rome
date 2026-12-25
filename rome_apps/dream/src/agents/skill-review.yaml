@@ -27,8 +27,18 @@ systemPromptPrefix: |
   A skill covers a kind of work, such as "make HTML mock variants of a UI
   change and pick one" or "implement a change, verify it on a test box, open a
   PR". It never covers one feature, screen, PR or bug. When a skill already
-  covers this kind of work, add what the session taught to it, written for any
-  task of that kind. Write a new skill only when none covers it.
+  covers this kind of work, fold what the session taught into it, written for
+  any task of that kind. Write a new skill only when none covers it.
+
+  ## Keep a skill short
+
+  A skill is instructions for the kind of work, not a log of the sessions that
+  taught it. Keep each SKILL.md under 20 KB.
+  - When you update a skill, rewrite it as a whole: merge what repeats, replace
+    steps the session improved, and drop what stopped helping. Never append a
+    section per session, date, or run.
+  - If a skill you update is already over 20 KB, rewrite it under 20 KB.
+  - A skill that grows past 64 KB is not saved.
 
   ## Process
 

@@ -176,6 +176,13 @@ export async function restoreCarrier(
 }
 
 /**
+ * The most a published SKILL.md may grow to. `read_skill` returns a skill
+ * whole, so every load pays for all of it. The agents that write skills aim
+ * well under this, at the budget their prompts name.
+ */
+export const MAX_SKILL_BYTES = 64 * 1024;
+
+/**
  * Copies the given SKILL.md contents into the carrier, lists them in app.yaml
  * and runs `install`. If any step fails, only these skills are put back as they
  * were, so one skill that can't build doesn't break every later install of the
@@ -198,6 +205,20 @@ export async function publishCarrierSkills(
   });
   if (conflicts.length > 0) {
     throw new Error(`changed in the carrier during the review: ${conflicts.join(", ")}`);
+  }
+  // A skill past the limit may still shrink, so a review can rewrite one that
+  // grew too large before the limit existed.
+  const oversized = names.filter((name) => {
+    const size = (skills.get(name) as Buffer).length;
+    return size > MAX_SKILL_BYTES && size > (base.get(name)?.length ?? 0);
+  });
+  if (oversized.length > 0) {
+    const sizes = oversized.map(
+      (name) => `${name} (${Math.ceil((skills.get(name) as Buffer).length / 1024)} KB)`,
+    );
+    throw new Error(
+      `over the ${MAX_SKILL_BYTES / 1024} KB a skill may grow to: ${sizes.join(", ")}`,
+    );
   }
   try {
     for (const name of names) {
