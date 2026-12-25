@@ -79,9 +79,9 @@ describe("UpgradeWhatsNew", () => {
     const requested = backend(() => ({ status: 200, body: range() }));
     renderNotes("1.1.209", "1.1.210");
 
-    expect(await screen.findByText(/^Released /)).toBeTruthy();
+    expect(await screen.findByText("Connect Freshdesk.")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "What's new" })).toBeTruthy();
-    expect(screen.getByText("Connect Freshdesk.")).toBeTruthy();
+    expect(screen.getByText("Released Nov 19, 2026")).toBeTruthy();
     expect(screen.getByText("Replies stay in their thread.")).toBeTruthy();
     expect(screen.queryByText(/add Freshdesk/i)).toBeNull();
     expect(screen.queryByText(/keep the reply/i)).toBeNull();

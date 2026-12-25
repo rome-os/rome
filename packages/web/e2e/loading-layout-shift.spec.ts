@@ -45,9 +45,12 @@ const NOTICEABLE = 0.01;
  * Slows every API read by its own amount, so answers land one after another,
  * and adds up the shifts inside the page under test. The sidebar and the chat
  * behind the Settings dialog are not part of it. `held` keeps every answer back
- * until `__release` is called.
+ * until `__release` is called, or only the answers of the path it names.
  */
-async function slowAnswers(page: Page, { held = false } = {}): Promise<void> {
+async function slowAnswers(
+  page: Page,
+  { held = false }: { held?: boolean | string } = {},
+): Promise<void> {
   await page.addInitScript((held) => {
     localStorage.setItem("i18nextLng", "en");
     const state = window as unknown as {
@@ -74,7 +77,7 @@ async function slowAnswers(page: Page, { held = false } = {}): Promise<void> {
       state.__pending += 1;
       try {
         const response = await fetchNow(input, init);
-        await released;
+        if (typeof held !== "string" || url.pathname === held) await released;
         await new Promise((resolve) => setTimeout(resolve, 600 + hash));
         return response;
       } finally {
@@ -288,3 +291,58 @@ for (const { name, covers, ...use } of [
     }
   });
 }
+
+/** Opens the mock's upgrade dialog with its release notes held back. */
+async function openUpgrade(page: Page, offer: "available" | "short"): Promise<Locator> {
+  await slowAnswers(page, { held: "/api/system/release-notes" });
+  await page.goto(`/apps?upgrade=${offer}`);
+  await page.locator("button.rome-upgrade-row").click({ timeout: 45_000 });
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByRole("status", { name: "Loading what's new" })).toBeVisible();
+  return dialog;
+}
+
+/** Lets the notes in, and gives how far the dialog's edges and its confirm button moved. */
+async function shiftOnNotes(page: Page, dialog: Locator): Promise<number> {
+  const parts = [dialog, dialog.getByRole("button", { name: "Upgrade and restart" })];
+  const edges = async () => {
+    const boxes = await Promise.all(parts.map((part) => part.boundingBox()));
+    return boxes.flatMap((box) => [box!.y, box!.y + box!.height]);
+  };
+  const before = await edges();
+  await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await expect(dialog.getByRole("link", { name: "See full changes on GitHub" })).toBeVisible();
+  // Time for the height to be remembered.
+  await page.waitForTimeout(300);
+  const after = await edges();
+  return Math.max(...after.map((edge, index) => Math.abs(edge - before[index]!)));
+}
+
+for (const { name, first, limit } of [
+  // The first visit tells this browser how tall the notes are.
+  { name: "the same notes load again", first: "available", limit: 1 },
+  // Notes without highlights are one line, which must not size the next release's placeholder.
+  { name: "longer notes than the last release's load", first: "short", limit: 15 },
+] as const) {
+  test(`the upgrade dialog stays in place while ${name}`, async ({ context }) => {
+    test.setTimeout(120_000);
+    const earlier = await context.newPage();
+    await shiftOnNotes(earlier, await openUpgrade(earlier, first));
+    await earlier.close();
+
+    const page = await context.newPage();
+    const dialog = await openUpgrade(page, "available");
+    expect(await shiftOnNotes(page, dialog)).toBeLessThanOrEqual(limit);
+    await expect(dialog.getByRole("button", { name: "Show all 6" })).toBeVisible();
+  });
+}
+
+test("the mock's upgrade offer refuses the upgrade itself", async ({ page }) => {
+  await page.goto("/apps?upgrade=available");
+  await page.locator("button.rome-upgrade-row").click({ timeout: 45_000 });
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Upgrade and restart" }).click();
+  await expect(
+    dialog.getByText("Upgrade request failed: not_available_in_mock_mode"),
+  ).toBeVisible();
+});

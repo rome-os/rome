@@ -104,7 +104,6 @@ export function UpgradeIndicator({
       ) : null}
       <UpgradeDialog
         open={open && latest !== null && !accepted}
-        name={name}
         latest={latest}
         current={current}
         rechecking={rechecking}

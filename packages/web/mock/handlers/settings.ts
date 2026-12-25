@@ -13,6 +13,7 @@ import {
   type AnthropicCompatibleProviderSummary,
 } from "@rome/api-types/anthropic-compatible-providers";
 import { delay, http, HttpResponse } from "msw";
+import type { ReleaseNotesRange } from "@rome/api-types/release-notes";
 import type { ComputerUseStatus } from "@rome/api-types/computer-use";
 import type { VoiceInputInfo } from "@rome/api-types/voice-input";
 import {
@@ -26,6 +27,7 @@ import {
 import type { RomeCreditsResponse, RomeCreditsView } from "@rome/api-types/rome-credits";
 import type { DefaultModelProvider } from "@rome/api-types/chat";
 import { hasUsableRomeCredits } from "@/components/rome-credits-row";
+import type { UpgradeCheck } from "@/hooks/use-system-upgrade";
 import type { DefaultProviderState, ProviderOutage } from "@/hooks/use-default-provider";
 import type {
   AIToolStatus,
@@ -241,6 +243,48 @@ const mockQuery = new URLSearchParams(typeof window === "undefined" ? "" : windo
  *  offers it while Rome Cloud refuses this Rome. Nothing listens or speaks. */
 const offersVoice = mockQuery.has("voice");
 const voiceSignedOut = mockQuery.get("voice") === "signed-out";
+
+/** `?upgrade=available` on the mock dashboard's URL offers a newer release in the sidebar, and
+ *  `?upgrade=short` offers one whose notes have no highlights. */
+const offersUpgrade = mockQuery.has("upgrade");
+const shortUpgrade = mockQuery.get("upgrade") === "short";
+const upgradeTarget = shortUpgrade ? "1.4.1" : "1.4.2";
+const RELEASES_URL = "https://github.com/rome-os/rome";
+const upgradeHighlights = (texts: string[]): ReleaseNotesRange["highlights"]["en"] =>
+  texts.map((text, index) => ({ text, pr: 4001 + index, version: "1.4.2", breaking: false }));
+const upgradeNotes: ReleaseNotesRange = {
+  status: "complete",
+  from: "1.4.0",
+  to: upgradeTarget,
+  releases: (shortUpgrade ? ["1.4.1"] : ["1.4.2", "1.4.1"]).map((version, index) => ({
+    version,
+    date: fromNow(-(index + 1) * DAY),
+    url: `${RELEASES_URL}/releases/tag/v${version}`,
+  })),
+  coveredFrom: "1.4.0",
+  highlights: shortUpgrade
+    ? { en: [], zh: [] }
+    : {
+        en: upgradeHighlights([
+          "You can now connect several Slack workspaces, and disconnecting one leaves the others connected.",
+          "You can now connect several Shopify stores, and reconnecting one leaves the others as they are.",
+          "When a chat is too large for Rome credits, your next message continues in a new thread.",
+          "Large pictures in Rome credits chats are now compressed.",
+          "You can branch from an earlier answer after choosing another provider's model.",
+          "Pinned chats can be dragged into the order you want.",
+        ]),
+        zh: upgradeHighlights([
+          "你现在可以连接多个 Slack 工作区，断开其中一个不会影响其他工作区。",
+          "你现在可以连接多个 Shopify 商店，重新连接其中一个不会影响其他商店。",
+          "当聊天内容超出 Rome credits 上限时，你的下一条消息会在新会话中继续。",
+          "Rome credits 聊天中的大图片现在会被压缩。",
+          "选择其他提供商的模型后，现在也能从之前的回答分支继续。",
+          "可以拖动置顶聊天来调整顺序。",
+        ]),
+      },
+  releaseUrl: `${RELEASES_URL}/releases/tag/v${upgradeTarget}`,
+  compareUrl: `${RELEASES_URL}/compare/v1.4.0...v${upgradeTarget}`,
+};
 
 const aiToolStatus: Record<string, AIToolStatus> = {
   claude: aiToolsMockState.claude,
@@ -618,6 +662,23 @@ let recapSettings: RecapSettings = {
 };
 
 export const settingsHandlers = [
+  ...(offersUpgrade
+    ? [
+        // Ordinary mock mode passes unhandled requests on to a running backend,
+        // which must not get an upgrade to this made-up release.
+        http.post("/api/system/upgrade", () =>
+          HttpResponse.json({ error: "not_available_in_mock_mode" }, { status: 503 }),
+        ),
+        http.get("/api/system/upgrade/check", () =>
+          HttpResponse.json({
+            current: { version: "1.4.0", sha: "abc1234" },
+            latest: { version: upgradeTarget },
+            upgradeAvailable: true,
+          } satisfies UpgradeCheck),
+        ),
+        http.get("/api/system/release-notes", () => HttpResponse.json(upgradeNotes)),
+      ]
+    : []),
   http.get("/api/apps/system/settings", () => HttpResponse.json(recapSettings)),
   http.put("/api/apps/system/settings", async ({ request }) => {
     recapSettings = (await request.json()) as RecapSettings;
