@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rst
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ReleaseNotesRange } from "@rome/api-types/release-notes";
 import i18n from "@/i18n";
 import { isUpgradeUnderWay } from "@/lib/upgrade-under-way";
 import { UpgradeIndicator } from "./UpgradeIndicator";
@@ -47,19 +48,21 @@ function available(current: string, latest: string): Scripted {
 const GUARDIAN = { kind: "guardian", userId: "g", displayName: "Ray", avatarUrl: null };
 
 /**
- * A fake backend at the fetch seam; `check` and `upgrade` are consumed in
- * order (the last check repeats). `build` is the version build-info reports,
+ * A fake backend at the fetch seam; `check`, `notes` and `upgrade` are consumed
+ * in order (the last check and notes repeat). `build` is the version build-info reports,
  * read on every probe, so a test moves it to finish the upgrade.
  */
 function mockBackend(opts: {
   identity?: unknown;
   check: Scripted[];
+  notes?: Scripted[];
   // "timeout" plays the request's own deadline firing (fetch rejects).
   upgrade?: (Scripted | "timeout")[];
   // Each build-info probe answers this late (on the test's timers).
   buildDelayMs?: number;
 }) {
   const checks = [...opts.check];
+  const notes = opts.notes ?? [{ status: 404, body: { error: "not_found" } }];
   const upgrades = [...(opts.upgrade ?? [])];
   const upgradeRequests: unknown[] = [];
   const notesRequests: string[] = [];
@@ -85,7 +88,7 @@ function mockBackend(opts: {
     }
     if (url.startsWith("/api/system/release-notes?")) {
       notesRequests.push(url.slice(url.indexOf("?")));
-      return json({ status: 404, body: { error: "not_found" } });
+      return json(notes[Math.min(notesRequests.length, notes.length) - 1]!);
     }
     if (url === "/api/build-info") {
       if (opts.buildDelayMs) await new Promise((r) => setTimeout(r, opts.buildDelayMs));
@@ -189,6 +192,40 @@ describe("UpgradeIndicator", () => {
     await screen.findByRole("button", { name: OFFER });
     await waitFor(() => expect(backend.notesRequests).toEqual(["?to=1.2.0&from=1.1.0"]));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it.each([
+    "failed",
+    "missing",
+  ] as const)("reads the notes again when the dialog opens on an early answer of %s", async (status) => {
+    const answer = (overrides: Partial<ReleaseNotesRange>): Scripted => ({
+      status: 200,
+      body: {
+        status: "complete",
+        from: "1.1.0",
+        to: "1.2.0",
+        releases: [],
+        coveredFrom: null,
+        highlights: { en: [], zh: [] },
+        releaseUrl: "https://example.test/notes",
+        compareUrl: null,
+        ...overrides,
+      } satisfies ReleaseNotesRange,
+    });
+    const highlight = { text: "Connect Freshdesk.", pr: 1, version: "1.2.0", breaking: false };
+    const backend = mockBackend({
+      check: [available("1.1.0", "1.2.0")],
+      notes: [answer({ status }), answer({ highlights: { en: [highlight], zh: [] } })],
+    });
+    renderIndicator();
+    const row = await screen.findByRole("button", { name: OFFER });
+    await waitFor(() => expect(backend.notesRequests).toHaveLength(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    await userEvent.setup().click(row);
+
+    expect(await screen.findByText("Connect Freshdesk.")).toBeTruthy();
+    expect(backend.notesRequests).toHaveLength(2);
   });
 
   it("hides the offer while the nightly upgrade banner is up", async () => {

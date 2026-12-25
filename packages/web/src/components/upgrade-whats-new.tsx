@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import type { ReleaseNotesRange, ReleaseNotesRangeHighlight } from "@rome/api-types/release-notes";
 import { Button } from "@/components/ui/button";
 import { InlineSkeleton, TextSkeleton } from "@/components/inline-skeleton";
-import { useReleaseNotes } from "@/hooks/use-release-notes";
+import { hasReleaseNotes, useReleaseNotes } from "@/hooks/use-release-notes";
 import { useRememberedHeight } from "@/hooks/use-remembered-height";
 import { cn } from "@/lib/utils";
 
@@ -33,11 +33,13 @@ export function UpgradeWhatsNew({ from, to, className }: UpgradeRange & { classN
 
 function useNotes({ from, to }: UpgradeRange) {
   const query = useReleaseNotes(from, to);
+  // Keyed by both versions, but checked again: notes for any other target
+  // must never describe this one.
+  const notes = query.data && query.data.to === to ? query.data : null;
   return {
-    loading: query.isPending,
-    // Keyed by both versions, but checked again: notes for any other target
-    // must never describe this one.
-    notes: query.data && query.data.to === to ? query.data : null,
+    // An earlier answer without notes is not shown while it is read again.
+    loading: query.isPending || (query.isFetching && !(notes && hasReleaseNotes(notes))),
+    notes,
   };
 }
 
