@@ -14,7 +14,7 @@ export const MEETING_START_PROMPT =
   "The user is on a voice call with you and your replies are read aloud, so answer in short, spoken language.";
 
 /** Tells the agent that the meeting ended. */
-export const MEETING_END_PROMPT = "The meeting is over, so go back to the way you normally work.";
+export const MEETING_END_PROMPT = "The voice call is over, so go back to the way you normally work.";
 
 /**
  * How long a meeting whose connection was lost waits for its client. A client
