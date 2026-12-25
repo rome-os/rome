@@ -24,6 +24,18 @@ import {
   type ThreadStartParams,
 } from "./app-server-protocol.js";
 
+/**
+ * Whether Codex refused a resume because the thread's provider is Rome credits and it is no longer
+ * configured. Codex names the reason only in the JSON-RPC error `data`, not in its message.
+ */
+function isRomeCreditsProviderMissing(err: unknown): boolean {
+  const data = (err as { data?: { type?: unknown; modelProvider?: unknown } } | null)?.data;
+  return (
+    data?.type === "modelProviderNotConfigured" &&
+    data.modelProvider === ROME_CREDITS_MODEL_PROVIDER_ID
+  );
+}
+
 /** A queued turn whose login changed between send and dispatch. */
 export class LoginChangedError extends Error {
   constructor() {
@@ -283,8 +295,7 @@ export class CodexAppServerManager {
       if (
         !resumeThreadId ||
         connection.loginKind === "rome_credits" ||
-        !(err instanceof Error) ||
-        !err.message.includes("modelProviderNotConfigured")
+        !isRomeCreditsProviderMissing(err)
       ) {
         throw err;
       }
