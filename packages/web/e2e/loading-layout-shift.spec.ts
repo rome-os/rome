@@ -45,9 +45,12 @@ const NOTICEABLE = 0.01;
  * Slows every API read by its own amount, so answers land one after another,
  * and adds up the shifts inside the page under test. The sidebar and the chat
  * behind the Settings dialog are not part of it. `held` keeps every answer back
- * until `__release` is called.
+ * until `__release` is called, or only the answers of the path it names.
  */
-async function slowAnswers(page: Page, { held = false } = {}): Promise<void> {
+async function slowAnswers(
+  page: Page,
+  { held = false }: { held?: boolean | string } = {},
+): Promise<void> {
   await page.addInitScript((held) => {
     localStorage.setItem("i18nextLng", "en");
     const state = window as unknown as {
@@ -74,7 +77,7 @@ async function slowAnswers(page: Page, { held = false } = {}): Promise<void> {
       state.__pending += 1;
       try {
         const response = await fetchNow(input, init);
-        await released;
+        if (typeof held !== "string" || url.pathname === held) await released;
         await new Promise((resolve) => setTimeout(resolve, 600 + hash));
         return response;
       } finally {
@@ -288,3 +291,38 @@ for (const { name, covers, ...use } of [
     }
   });
 }
+
+test("the upgrade dialog keeps its size and buttons in place while the notes load", async ({
+  context,
+}) => {
+  test.setTimeout(120_000);
+  const open = async (page: Page) => {
+    await slowAnswers(page, { held: "/api/system/release-notes" });
+    await page.goto("/apps?upgrade=available");
+    await page.locator("button.rome-upgrade-row").click({ timeout: 45_000 });
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.getByRole("status", { name: "Loading what's new" })).toBeVisible();
+    return dialog;
+  };
+  const load = async (page: Page, dialog: Locator) => {
+    await page.evaluate(() => (window as unknown as { __release: () => void }).__release());
+    await expect(dialog.getByRole("button", { name: "Show all 6" })).toBeVisible();
+  };
+
+  // The first visit tells this browser how tall the notes are.
+  const first = await context.newPage();
+  await load(first, await open(first));
+  await first.waitForTimeout(300);
+  await first.close();
+
+  const page = await context.newPage();
+  const dialog = await open(page);
+  const parts = [dialog, dialog.getByRole("button", { name: "Upgrade and restart" })];
+  const boxes = () => Promise.all(parts.map((part) => part.boundingBox()));
+  const before = await boxes();
+  await load(page, dialog);
+  for (const [index, box] of (await boxes()).entries()) {
+    expect(Math.abs(box!.y - before[index]!.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(box!.height - before[index]!.height)).toBeLessThanOrEqual(1);
+  }
+});

@@ -62,6 +62,7 @@ function mockBackend(opts: {
   const checks = [...opts.check];
   const upgrades = [...(opts.upgrade ?? [])];
   const upgradeRequests: unknown[] = [];
+  const notesRequests: string[] = [];
   const state = { build: "1.1.0" };
   rs.spyOn(globalThis, "fetch").mockImplementation((async (
     input: RequestInfo | URL,
@@ -83,6 +84,7 @@ function mockBackend(opts: {
       return json(next);
     }
     if (url.startsWith("/api/system/release-notes?")) {
+      notesRequests.push(url.slice(url.indexOf("?")));
       return json({ status: 404, body: { error: "not_found" } });
     }
     if (url === "/api/build-info") {
@@ -91,7 +93,7 @@ function mockBackend(opts: {
     }
     throw new Error(`unexpected request: ${url}`);
   }) as typeof fetch);
-  return { upgradeRequests, state };
+  return { upgradeRequests, notesRequests, state };
 }
 
 function renderIndicator({ suppressed = false, labelled = true } = {}) {
@@ -180,8 +182,17 @@ describe("UpgradeIndicator", () => {
     );
   });
 
+  it("reads the release notes with the offer, before the dialog opens", async () => {
+    const backend = mockBackend({ check: [available("1.1.0", "1.2.0")] });
+    renderIndicator();
+
+    await screen.findByRole("button", { name: OFFER });
+    await waitFor(() => expect(backend.notesRequests).toEqual(["?to=1.2.0&from=1.1.0"]));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("hides the offer while the nightly upgrade banner is up", async () => {
-    mockBackend({ check: [available("1.1.0", "1.2.0")] });
+    const backend = mockBackend({ check: [available("1.1.0", "1.2.0")] });
     renderIndicator({ suppressed: true });
 
     await waitFor(() =>
@@ -189,6 +200,7 @@ describe("UpgradeIndicator", () => {
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(screen.queryByRole("button", { name: OFFER })).toBeNull();
+    expect(backend.notesRequests).toEqual([]);
   });
 
   it("confirms, then closes the dialog and shows the upgrade in the row", async () => {
