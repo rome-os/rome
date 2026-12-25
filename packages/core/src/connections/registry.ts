@@ -624,12 +624,10 @@ export class ConnectionRegistry {
   }
 
   /** The connection that keeps `connectionKind` from taking a new one: any
-   *  it holds, one being disconnected included, when the kind holds one
-   *  account. A kind that holds one keeps its stores under one channel, and
-   *  some (Discord's app) give the whole of Rome back to the platform when
-   *  one is disconnected. */
+   *  it holds, one being disconnected included, when the kind's account is
+   *  Rome's own. */
   private holding(connectionKind: string): ConnectionImpl | undefined {
-    if (this.descriptors.get(connectionKind)?.descriptor.severalAccounts) return undefined;
+    if (this.descriptors.get(connectionKind)?.descriptor.romesOwnAccount !== true) return undefined;
     return (this.find(connectionKind) as ConnectionImpl[]).find(
       (conn) => conn.phase !== "unauthorized",
     );
@@ -683,10 +681,10 @@ export class ConnectionRegistry {
     }
     const account =
       registered && profile !== undefined ? accountOf(registered.descriptor, profile) : undefined;
-    // Where a kind holds several, a grant whose account is unknown may belong to
-    // any of them, or be one more. Only a connection addressed by id whose own
+    // A grant whose account is unknown may belong to any account of the kind, or
+    // be one more. Only a connection addressed by id whose own
     // account is unknown too can take it.
-    if (registered?.descriptor.severalAccounts && registered.descriptor.accountIdOf && !account) {
+    if (registered?.descriptor.accountIdOf && !registered.descriptor.romesOwnAccount && !account) {
       const connected = (this.find(connectionKind) as ConnectionImpl[]).find(
         (other) => other.phase !== "unauthorized",
       );
@@ -708,13 +706,12 @@ export class ConnectionRegistry {
         conn && reachedAccount(descriptor, (await this.store.grantOf(conn.id)) ?? NO_GRANT);
       if (!held || !sameAccount(held, account)) {
         const known =
-          (descriptor.severalAccounts
-            ? await this.ofKindReaching(connectionKind, account)
-            : undefined) ?? (await this.knownAgain(descriptor, conn, profile));
+          (await this.ofKindReaching(connectionKind, account)) ??
+          (await this.knownAgain(descriptor, conn, profile));
         if (known) conn = known;
         else if (conn && held) {
           if (opts.signIn) return conn;
-          if (!descriptor.severalAccounts) {
+          if (descriptor.romesOwnAccount) {
             throw new Error(
               `${label(connectionKind)} is connected to another account. Disconnect it in Settings → Connections first, then connect this account.`,
             );

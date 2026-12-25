@@ -723,13 +723,14 @@ describe("SetupManager over the registry's mailbox", () => {
     return { db, registry, mgr, deps, kind: descriptor.connectionKind };
   }
 
-  it("refuses a start by kind while the kind's account is being disconnected", async () => {
+  it("refuses a start by kind while Rome's own account of it is being disconnected", async () => {
     let release!: () => void;
     const { db, registry, mgr, deps, kind } = pasteRegistry(
       new Promise<void>((resolve) => {
         release = resolve;
       }),
     );
+    registry.getDescriptor(kind)!.romesOwnAccount = true;
     try {
       const first = await mgr.start({ connectionKind: kind }, "bot");
       await mgr.provideInput(first.cid, { token: "abc" });
@@ -750,8 +751,9 @@ describe("SetupManager over the registry's mailbox", () => {
     }
   });
 
-  it("connects a new connection by kind, which a kind that holds one takes only while it holds none", async () => {
+  it("connects a new connection by kind, which a kind of Rome's own account takes only while it holds none", async () => {
     const { db, registry, mgr, kind } = pasteRegistry();
+    registry.getDescriptor(kind)!.romesOwnAccount = true;
     try {
       // Two people connect the kind while it holds none.
       const one = await mgr.start({ connectionKind: kind }, "bot", { startedBy: "a" });
@@ -777,11 +779,10 @@ describe("SetupManager over the registry's mailbox", () => {
     const { db, registry, mgr, kind } = pasteRegistry();
     try {
       const fix = registry.getDescriptor(kind)!;
-      fix.severalAccounts = true;
       const first = await mgr.start({ connectionKind: kind }, "bot", { startedBy: "a" });
       // Another way in, such as a second Rome window keyed apart, while the
       // kind still holds none: only the grant can tell.
-      fix.severalAccounts = false;
+      fix.romesOwnAccount = true;
       await registry.giveGrant(
         kind,
         undefined,

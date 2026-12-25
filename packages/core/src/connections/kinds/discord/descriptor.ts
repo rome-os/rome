@@ -227,7 +227,6 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
     finishesOn: "web",
     // Rome's Discord app took its place.
     deprecated: true,
-    severalAccounts: true,
     reviveProfile: (record) => reviveDiscordProfile(record),
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
     link: "own_account",

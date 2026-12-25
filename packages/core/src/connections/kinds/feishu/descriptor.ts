@@ -524,7 +524,6 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
     label: "Feishu",
     // Finished on the dashboard: its setup asks how to connect, then shows a QR code or asks for the app's id and secret.
     finishesOn: "web",
-    severalAccounts: true,
     reviveProfile: (record) => reviveFeishuProfile(record),
     // A mention shows the bot's name; the handle is the application id.
     mentionedBy: "displayName",

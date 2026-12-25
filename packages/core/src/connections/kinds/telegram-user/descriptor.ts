@@ -332,7 +332,6 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
     finishesOn: "web",
     reviveProfile: (record) => reviveTelegramUserProfile(record),
     accountIdOf: (record) => (typeof record.userId === "string" && record.userId) || null,
-    severalAccounts: true,
     link: "delegate",
     grant: "session",
     // Today's behaviour, stated: chats wake on every message the platform

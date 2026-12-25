@@ -40,7 +40,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
   | renewal answer: unavailable (current R) | drop | drop | → working (old C) | drop | drop |
   | disconnect done (current D) | drop | drop | drop | drop | delete; delete fails → rerun disconnect operation (same D) |
 
-  Whether a grant reaches another account is read from the kind's profile before the message reaches the machine, so `registry-account-guard.test.ts` checks that row. The row is for a kind that holds one account. Where a kind holds several, such a grant never reaches this connection's machine: it goes to the connection that has the account, or to a new one, and this connection stays as it was ([connections.md](connections.md)).
+  Whether a grant reaches another account is read from the kind's profile before the message reaches the machine, so `registry-account-guard.test.ts` checks that row. The row is for a kind whose account is Rome's own. For every other kind, such a grant never reaches this connection's machine: it goes to the connection that has the account, or to a new one, and this connection stays as it was ([connections.md](connections.md)).
 
   While Rome stops, a message is still decided and written, but its cell starts nothing: no renewal, capability or disconnect operation, and no capability is rebuilt after its connection to the platform dropped. The next boot starts what the saved state needs.
 
@@ -53,7 +53,7 @@ It decides what a connection does when a guardian grants or disconnects it, when
 
 ## Behavior at the edges
 
-1. **A grant answers once the grant is saved and its capabilities started.** A grant to a connection that is disconnecting, or, for a kind that holds one account, that reaches another account than the connection's, is refused, and so is a grant that makes a new connection of a kind that holds one account while it holds one. A guardian who wants another account of such a kind disconnects the old one first. A grant its caller has given up, such as one from a setup cancelled before the grant's turn, writes nothing: the caller's check is read first in the turn.
+1. **A grant answers once the grant is saved and its capabilities started.** A grant to a connection that is disconnecting, or, for a kind whose account is Rome's own, that reaches another account than the connection's, is refused, and so is a grant that makes a second connection of such a kind. A guardian who wants another account of it disconnects the old one first. A grant its caller has given up, such as one from a setup cancelled before the grant's turn, writes nothing: the caller's check is read first in the turn.
 2. **A disconnect answers once the connection is deleted.** It carries why the platform may still hold access when the disconnect operation failed. A second disconnect waits for the same end. When the delete fails, those waiting hear the failure, and the disconnect runs again on its own. A restart before it ends runs it again at boot. Checked by `registry-lifecycle.test.ts`.
 3. **A renewal never holds up a grant or a disconnect.** Checked by `registry-concurrency.test.ts`.
 

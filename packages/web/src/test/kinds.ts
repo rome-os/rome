@@ -47,6 +47,9 @@ export function inCoreOrder(kinds: readonly Kind[]): Kind[] {
   return [...kinds].sort(compareKinds);
 }
 
+/** Kinds whose account is Rome's own, so there is one. */
+const ROMES_OWN = ["agents", "discord_app", "email"];
+
 /**
  * The `kinds` core answers for `connections`, by core's own rules. `closed`
  * names kinds this Rome no longer offers.
@@ -56,7 +59,12 @@ export function kindsOf(
   { closed = [] }: { closed?: readonly string[] } = {},
 ): Kind[] {
   const kinds = kindEntries(connections, {
-    offers: (kind) => !closed.includes(kind),
+    offers: (kind) =>
+      !closed.includes(kind) &&
+      !(
+        ROMES_OWN.includes(kind) &&
+        connections.some((each) => each.connectionKind === kind && each.id !== null)
+      ),
   });
   return withAbout(kinds, "en");
 }

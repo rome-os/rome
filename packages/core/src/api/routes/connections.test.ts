@@ -151,7 +151,6 @@ describe("GET /connections", () => {
       // so main answers on it.
       agent: "core:main",
       link: "own_account",
-      severalAccounts: false,
       status: { state: "working" },
       chatRules: ["session.reset"],
       chatRuleDefaults: expect.objectContaining({
@@ -398,7 +397,6 @@ describe("GET /connections", () => {
       platform: null,
       account: null,
       link: null,
-      severalAccounts: false,
       status: null,
       // A kind that declares no chat rules offers the session reset alone.
       chatRules: ["session.reset"],
@@ -449,12 +447,13 @@ describe("GET /connections", () => {
   it("offers no placeholder for a deprecated kind, and still lists one already connected", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const telegram = makePasteTalkWithProfile();
-    registry.register({ ...telegram.descriptor, deprecated: true, severalAccounts: true });
+    registry.register({ ...telegram.descriptor, deprecated: true });
     registry.register({ ...makeBotAll().descriptor, deprecated: true });
     const tg = await registry.connect("fake-telegram", "Telegram");
+    await registry.giveGrant("fake-telegram", tg.id, "bot", telegram.validCredential());
 
     const res = await makeApp(registry).request("/connections");
-    const { connections } = await res.json();
+    const { connections, kinds } = await res.json();
 
     expect(
       connections.map((c: { connectionKind: string; id: string | null }) => [
@@ -463,7 +462,31 @@ describe("GET /connections", () => {
       ]),
     ).toEqual([["fake-telegram", tg.id]]);
     // Nor another account of it.
-    expect(connections[0].severalAccounts).toBe(false);
+    expect(kinds).toEqual([expect.objectContaining({ kind: "fake-telegram", connect: null })]);
+  });
+
+  it("offers another account of a connected kind, unless the account is Rome's own", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const telegram = makePasteTalkWithProfile();
+    const romes = makeBotAll();
+    registry.register(telegram.descriptor);
+    registry.register({ ...romes.descriptor, romesOwnAccount: true });
+    const connects = async () => {
+      const { kinds } = await (await makeApp(registry).request("/connections")).json();
+      return Object.fromEntries(
+        kinds.map((entry: { kind: string; connect: unknown }) => [entry.kind, entry.connect]),
+      );
+    };
+    const both = {
+      "fake-telegram": { start: "/api/connections/fake-telegram/start" },
+      "fake-discord": { start: "/api/connections/fake-discord/start" },
+    };
+    expect(await connects()).toEqual(both);
+
+    await registry.giveGrant("fake-telegram", undefined, "bot", telegram.validCredential());
+    await registry.giveGrant("fake-discord", undefined, "bot", romes.botCredential());
+
+    expect(await connects()).toEqual({ ...both, "fake-discord": null });
   });
 
   it("says what each kind does in the language the request asks for", async () => {
@@ -641,17 +664,17 @@ describe("GET /connections", () => {
     const prev = process.env.PANTHEON_BASE_ORIGIN;
     process.env.PANTHEON_BASE_ORIGIN = "https://rome-cloud.example";
     try {
-      for (const severalAccounts of [false, true]) {
-        const registry = new ConnectionRegistry({ repository: makeLedger() });
-        const fixture = makeBotAll();
-        registry.register({ ...fixture.descriptor, connectionKind: "github", severalAccounts });
-        const conn = await registry.connect("github", "GitHub");
-        await registry.giveGrant("github", conn.id, "bot", fixture.botCredential());
+      const registry = new ConnectionRegistry({ repository: makeLedger() });
+      const fixture = makeBotAll();
+      registry.register({ ...fixture.descriptor, connectionKind: "github" });
+      const link = async () => {
         const { connections } = await (await makeApp(registry).request("/connections")).json();
-        expect(connections[0].connect.url).toBe(
-          `/api/oauth/github/start${severalAccounts ? "?reconnect=1" : ""}`,
-        );
-      }
+        return connections[0].connect.url;
+      };
+      expect(await link()).toBe("/api/oauth/github/start");
+      const conn = await registry.connect("github", "GitHub");
+      await registry.giveGrant("github", conn.id, "bot", fixture.botCredential());
+      expect(await link()).toBe("/api/oauth/github/start?reconnect=1");
     } finally {
       if (prev === undefined) delete process.env.PANTHEON_BASE_ORIGIN;
       else process.env.PANTHEON_BASE_ORIGIN = prev;
@@ -1014,7 +1037,6 @@ describe("GET /connections accounts", () => {
     registry.register({
       ...telegram.descriptor,
       connectionKind: "telegram",
-      severalAccounts: true,
     });
     const first = await registry.connect("telegram");
     await registry.giveGrant(first.connectionKind, first.id, "bot", telegram.validCredential());
@@ -1048,7 +1070,7 @@ describe("GET /connections accounts", () => {
         );
       },
     });
-    registry.register({ ...telegram.descriptor, connectionKind: "feishu", severalAccounts: true });
+    registry.register({ ...telegram.descriptor, connectionKind: "feishu" });
     const lark = await registry.giveGrant("feishu", undefined, "bot", telegram.validCredential(), {
       domain: "lark",
       botId: "cli_lark",
@@ -1131,7 +1153,6 @@ describe("GET /connections by account", () => {
     registry.register({
       ...telegram.descriptor,
       connectionKind: "telegram",
-      severalAccounts: true,
       accountIdOf: (profile) => String(profile.id),
     });
     const { link: _takesNone, ...descriptor } = telegram.descriptor;

@@ -201,7 +201,6 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
     label: "Telegram bot",
     // Finished on the dashboard: its setup asks for the bot's token in a form.
     finishesOn: "web",
-    severalAccounts: true,
     reviveProfile: (record) => reviveTelegramProfile(record),
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
     link: "own_account",

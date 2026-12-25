@@ -22,7 +22,6 @@ function namedBotDescriptor(): ConnectionDescriptor {
   const { descriptor } = makePasteTalk();
   return {
     ...descriptor,
-    severalAccounts: true,
     reviveProfile: (record: ProfileRecord) => {
       if (typeof record.username !== "string") throw new Error("no username");
       return {

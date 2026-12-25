@@ -20,7 +20,7 @@ describe("removeUnconnectedAccounts", () => {
     const ledger = makeLedger();
     const registry = new ConnectionRegistry({ repository: ledger });
     const telegram = makePasteTalk();
-    registry.register({ ...telegram.descriptor, severalAccounts: true });
+    registry.register(telegram.descriptor);
     const connected = await registry.connect("fake-telegram");
     await registry.giveGrant(
       connected.connectionKind,
@@ -59,7 +59,7 @@ describe("removeUnconnectedAccounts", () => {
   it("keeps an account it cannot remove, and removes the rest", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const telegram = makePasteTalk();
-    registry.register({ ...telegram.descriptor, severalAccounts: true });
+    registry.register(telegram.descriptor);
     const stuck = await registry.connectAnother("fake-telegram");
     const other = await registry.connectAnother("fake-telegram");
     const failing: Parameters<typeof removeUnconnectedAccounts>[0] = {

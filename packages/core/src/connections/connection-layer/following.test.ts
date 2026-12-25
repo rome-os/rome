@@ -67,7 +67,6 @@ function rome() {
     connectionKind: "forge",
     label: "Forge",
     grant: "account",
-    severalAccounts: true,
     accountIdOf: ({ login }) => String(login),
     accountText: ({ login }) => String(login),
     address: "https://forge.example",

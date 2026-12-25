@@ -133,7 +133,6 @@ function apiConnection(
     setups: {},
     channel: null,
     agent: null,
-    severalAccounts: false,
   };
 }
 

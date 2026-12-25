@@ -23,7 +23,6 @@ function botIdDescriptor(setup?: SetupFn): ConnectionDescriptor {
   const { descriptor } = makePasteTalk();
   return {
     ...descriptor,
-    severalAccounts: true,
     accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
     auth: setup ? { ...descriptor.auth, setup } : descriptor.auth,
   };
@@ -34,38 +33,15 @@ const credentialFor = (token: string): Credential => ({
   expiresAt: "never",
 });
 
-function setupRegistry(setup?: SetupFn, severalAccounts = true) {
+function setupRegistry(setup?: SetupFn, romesOwnAccount = false) {
   const db = createTestDb();
   const ledger = new DrizzleConnectionsRepository(db.db);
   const registry = new ConnectionRegistry({ repository: ledger });
-  registry.register({ ...botIdDescriptor(setup), severalAccounts });
+  registry.register({ ...botIdDescriptor(setup), romesOwnAccount });
   return { ...db, ledger, registry };
 }
 
 describe("ConnectionRegistry.giveGrant account guard", () => {
-  it("refuses a bot another Connection of the service holds, and writes nothing", async () => {
-    const { ledger, registry, close } = setupRegistry(undefined, false);
-    try {
-      const first = await registry.connect(SERVICE);
-      await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
-      const second = await registry.connectAnother(SERVICE);
-
-      const refused = registry.giveGrant(SERVICE, second.id, "bot", credentialFor("t-1b"), {
-        botId: "100",
-      });
-
-      await expect(refused).rejects.toBeInstanceOf(AccountAlreadyConnectedError);
-      await expect(refused).rejects.toMatchObject({ connectionId: first.id, accountId: "100" });
-      await expect(ledger.grantOf(second.id)).resolves.toMatchObject({
-        state: "unauthorized",
-      });
-      expect((await ledger.grantOf(second.id))?.profile).toBeUndefined();
-      expect(second.isUnlocked("chat")).toBe(false);
-    } finally {
-      close();
-    }
-  });
-
   it("refuses a fix that reaches another bot, and leaves the Connection as it was", async () => {
     const db = createTestDb();
     const ledger = new DrizzleConnectionsRepository(db.db);
@@ -74,7 +50,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       repository: ledger,
       onEvent: (_tx, event) => events.push(`${event.kind}:${event.connection.id}`),
     });
-    registry.register({ ...botIdDescriptor(), severalAccounts: false });
+    registry.register({ ...botIdDescriptor(), romesOwnAccount: true });
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
@@ -235,12 +211,12 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }
   });
 
-  it("refuses a grant that addresses no Connection of a single-account kind and reaches another bot", async () => {
+  it("refuses a grant that addresses no Connection of a kind of Rome's own account and reaches another bot", async () => {
     const db = createTestDb();
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(db.db),
     });
-    registry.register({ ...botIdDescriptor(), severalAccounts: false });
+    registry.register({ ...botIdDescriptor(), romesOwnAccount: true });
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
@@ -272,7 +248,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   });
 
   it("replaces the grant whole, so a fix with no profile leaves none behind", async () => {
-    const { ledger, registry, close } = setupRegistry(undefined, false);
+    const { ledger, registry, close } = setupRegistry(undefined, true);
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
@@ -375,7 +351,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
         });
         return { credential: credentialFor(token!), profile: { botId } };
       });
-    const { registry, close } = setupRegistry(pasteBot, false);
+    const { registry, close } = setupRegistry(pasteBot, true);
     try {
       const manager = new SetupManager({ registry });
       const connect = await manager.start({ connectionKind: SERVICE }, "bot");
@@ -533,7 +509,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
         repository: new DrizzleConnectionsRepository(db.db),
       });
       const { descriptor } = makePasteTalk();
-      registry.register({ ...descriptor, connectionKind: "feishu", severalAccounts: true });
+      registry.register({ ...descriptor, connectionKind: "feishu" });
       const feishu = await registry.connect("feishu");
       await registry.giveGrant("feishu", feishu.id, "bot", credentialFor("t-1"), { botId: "100" });
       const lark = await registry.connectAnother("feishu");
@@ -550,7 +526,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
   });
 
   it("refuses a fix to another bot on a Connection the boot pass left without an account", async () => {
-    const { ledger, registry, close } = setupRegistry(undefined, false);
+    const { ledger, registry, close } = setupRegistry(undefined, true);
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });

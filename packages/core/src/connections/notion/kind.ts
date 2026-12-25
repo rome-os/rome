@@ -61,7 +61,6 @@ export const notionKind: OAuthKind = {
     },
   },
   accountText,
-  severalAccounts: true,
   accountIdOf: (record) =>
     lastingId(record) ?? ((typeof record.subject === "string" && record.subject) || null),
   // An account connected before Rome kept the lasting id is known by what it has.

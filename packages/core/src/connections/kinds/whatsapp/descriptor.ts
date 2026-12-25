@@ -268,7 +268,6 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
     finishesOn: "computer",
     reviveProfile: (record) => reviveWhatsAppProfile(record),
     accountIdOf: (record) => (typeof record.jid === "string" && record.jid) || null,
-    severalAccounts: true,
     grant: "session",
     // Today's behaviour, stated: chats wake on every message the platform
     // delivers, and only the session reset is the guardian's to set.

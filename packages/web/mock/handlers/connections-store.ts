@@ -86,7 +86,6 @@ function addedService(host: string, kindLabel: string): ApiConnection {
     channel: null,
     agent: null,
     link: null,
-    severalAccounts: false,
     chatRules: [],
   };
 }
@@ -126,7 +125,6 @@ const ledger: LedgerEntry[] = [
     channel: null,
     agent: null,
     link: null,
-    severalAccounts: true,
     chatRules: [],
     install: {
       url: "https://github.com/apps/rome-os/installations/new",
@@ -140,11 +138,10 @@ const ledger: LedgerEntry[] = [
       label: "Rome Email",
       grant: "inbox",
       email: "guardian@example.com",
-      severalAccounts: false,
     },
-    { service: "feishu", label: "Feishu", grant: "bot", email: null, severalAccounts: true },
+    { service: "feishu", label: "Feishu", grant: "bot", email: null },
   ].map(
-    ({ service, label, grant, email, severalAccounts }): LedgerEntry => ({
+    ({ service, label, grant, email }): LedgerEntry => ({
       id: `${service}-demo`,
       connectionKind: service,
       connectsThrough: "setup",
@@ -166,7 +163,6 @@ const ledger: LedgerEntry[] = [
       // Core links main to every existing linkable bot on upgrade.
       agent: service === "feishu" ? MAIN_AGENT_ID : null,
       link: service === "feishu" ? "own_account" : null,
-      severalAccounts,
       ...chatRuleFields(CHAT_RULES[service]),
     }),
   ),
@@ -193,7 +189,6 @@ const ledger: LedgerEntry[] = [
     account: { platform: "discord", id: "100000000000000001" },
     agent: MAIN_AGENT_ID,
     link: "own_account",
-    severalAccounts: true,
     ...chatRuleFields(CHAT_RULES.discord),
   },
   {
@@ -267,7 +262,6 @@ const ledger: LedgerEntry[] = [
     account: { platform: "telegram", id: "7000000001" },
     agent: MAIN_AGENT_ID,
     link: "own_account",
-    severalAccounts: true,
     ...chatRuleFields(CHAT_RULES.telegram),
   },
   {
@@ -294,7 +288,6 @@ const ledger: LedgerEntry[] = [
     account: { platform: "telegram", id: "7000000002" },
     agent: MAIN_AGENT_ID,
     link: "own_account",
-    severalAccounts: true,
     ...chatRuleFields(CHAT_RULES.telegram),
   },
   {
@@ -319,7 +312,6 @@ const ledger: LedgerEntry[] = [
     channel: "telegram_user",
     agent: null,
     link: "delegate",
-    severalAccounts: true,
     ...chatRuleFields(CHAT_RULES.telegram),
   },
   {
@@ -347,7 +339,6 @@ const ledger: LedgerEntry[] = [
     channel: "whatsapp",
     agent: null,
     link: null,
-    severalAccounts: false,
     ...chatRuleFields(CHAT_RULES.whatsapp),
   },
   {
@@ -371,7 +362,6 @@ const ledger: LedgerEntry[] = [
     channel: "linkedin",
     agent: null,
     link: null,
-    severalAccounts: false,
     ...chatRuleFields(CHAT_RULES.linkedin),
   },
   // The OAuth services this host offers but nobody has connected. Core lists
@@ -407,7 +397,6 @@ const ledger: LedgerEntry[] = [
       channel: null,
       agent: null,
       link: null,
-      severalAccounts: service === "github" || service === "shopify",
     }),
   ),
 ];
