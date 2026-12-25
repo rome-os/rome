@@ -55,6 +55,10 @@ enum AppLinks {
         case file(LinkedFile)
         /// A file on the instance's disk that no route serves.
         case unopenableFile
+        /// Settings → Connections, the app's own: the list, or with `service`
+        /// the page of what the link names after it, a kind or an account by
+        /// its id. `page` is the link on the instance.
+        case connections(service: String?, page: URL?)
         /// A page of the instance, in the in-app web view with the session.
         case page(URL)
         /// Another site: Safari.
@@ -66,7 +70,8 @@ enum AppLinks {
     /// Classifies a link the Concierge wrote. A relative link, as Markdown
     /// gives `/apps/<id>`, is on the instance. `/apps/<id>`, `/full/apps/<id>`
     /// and an app's own `fullHref` name that app, and anything after the id
-    /// names a page of it. `/chat/<id>` names a chat. `/projects/…` and
+    /// names a page of it. `/chat/<id>` names a chat, and
+    /// `/settings/connections/<id>` a connection. `/projects/…` and
     /// `/memory/…` files and `/api/assets/…` are files to download. A path on
     /// the instance's disk, absolute or `file://`, is the project or memory
     /// file it names, else a file the phone cannot open.
@@ -104,12 +109,22 @@ enum AppLinks {
         if parts.count == 2, parts[0] == "chat", !parts[1].isEmpty {
             return .chat(id: parts[1], page: page)
         }
+        if let settings = connections(path: path, page: page) { return settings }
         if let file = routeFile(decoded, origin: origin) ?? diskFile(decoded, origin: origin) { return .file(file) }
         if let first = parts.first, diskRoots.contains(first) { return .unopenableFile }
         return page.map(ChatLink.page) ?? .system
     }
 
     private static let segmentAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+
+    /// What a path under Settings → Connections names; nil when it is none.
+    /// App keys are not a connection: they moved to the web's Advanced tab.
+    private static func connections(path: String, page: URL?) -> ChatLink? {
+        let parts = path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
+        guard parts.count == 2 || parts.count == 3, parts[0] == "settings", parts[1] == "connections" else { return nil }
+        guard parts.count == 3 else { return .connections(service: nil, page: page) }
+        return parts[2] == "app-keys" ? nil : .connections(service: parts[2], page: page)
+    }
 
     /// The first folder of a path that is on a disk, never a page of the
     /// dashboard: a link under one that names no project or memory file

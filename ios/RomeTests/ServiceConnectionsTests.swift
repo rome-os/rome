@@ -201,6 +201,42 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.available.map(\.kind) == ["github"])
     }
 
+    /// A link names a kind, another way to one, or an account by its id. An
+    /// account opens its own page only beside others, and never another's.
+    @Test func aLinkNamesAKindOrAnAccount() async {
+        let backend = FakeBackend()
+        var github = kind("github_app", "GitHub", status: working, accounts: [account("g-1", "lin-dev")])
+        if case .object(var fields) = github {
+            fields["otherWays"] = .array([kind("github", "GitHub (whole account)")])
+            github = .object(fields)
+        }
+        backend.replies["/api/connections"] = [list(
+            kind("microsoft", "Outlook", status: broken, accounts: [account("m-1", "lin@example.com"), account("m-2", "work@example.com", broken)]),
+            github,
+            kind("composio:notion", "Notion", origin: "composio", status: working, accounts: [account("composio:notion", "Lin")])
+        )]
+        let store = store(backend)
+        #expect(store.pageKey(named: "microsoft") == nil, "nothing read yet")
+        #expect(await store.load())
+        #expect(store.pageKey(named: "microsoft") == "microsoft")
+        #expect(store.pageKey(named: "m-2") == "microsoft#m-2")
+        #expect(store.pageKey(named: "g-1") == "github_app")
+        #expect(store.pageKey(named: "github") == "github_app", "the connected GitHub App, not the whole-account way under it")
+        #expect(store.pageKey(named: "composio:notion") == "composio:notion")
+        #expect(store.pageKey(named: "gone") == nil)
+    }
+
+    /// A failed read says so with an older list still shown, so a link's
+    /// account is not looked up in it.
+    @Test func aFailedReadSaysSoOverAnOlderList() async {
+        let backend = FakeBackend()
+        backend.replies["/api/connections"] = [list(kind("google", "Gmail")), ConnectReply(ok: false, body: .object([:]))]
+        let store = store(backend)
+        #expect(await store.load())
+        #expect(await !store.load())
+        #expect(store.kinds?.count == 1)
+    }
+
     /// An instance without the list shows the failure, not an empty page.
     @Test func aMissingListFails() async {
         let backend = FakeBackend()

@@ -81,20 +81,22 @@ final class ServiceConnectionsStore {
     /// guardian asked for shows the spinner; a read on the timer keeps the
     /// failure on screen until a read succeeds. Reads overlap (the timer's,
     /// a connect's, a return to the app's), so a reply older than one
-    /// already shown is dropped.
-    func load(retrying: Bool = true) async {
+    /// already shown is dropped. Whether the list now shown is that fresh.
+    @discardableResult
+    func load(retrying: Bool = true) async -> Bool {
         if retrying { failed = false }
         readsStarted += 1
         let read = readsStarted
         let reply = try? await backend.connectCall(method: "GET", apiPath: "/api/connections", body: nil)
-        guard read > newestShown else { return }
+        guard read > newestShown else { return true }
         guard let reply, reply.ok, let list = reply.body["kinds"]?.array else {
             if kinds == nil { failed = true }
-            return
+            return false
         }
         newestShown = read
         kinds = list.compactMap(ConnectionKind.init(json:))
         failed = false
+        return true
     }
 
     /// Reads the list now, and again while the page that calls it shows:
@@ -135,6 +137,18 @@ final class ServiceConnectionsStore {
     func kind(_ id: String) -> ConnectionKind? {
         let all = kinds ?? []
         return all.first { $0.kind == id } ?? all.lazy.flatMap(\.otherWays).first { $0.kind == id }
+    }
+
+    /// The page key a link's `name` opens, as the dashboard reads it: a kind,
+    /// the kind that holds it as another way, or an account by its id, which
+    /// has a page of its own only beside other accounts. Nil when the list
+    /// holds none of these.
+    func pageKey(named name: String) -> String? {
+        let all = kinds ?? []
+        if let kind = all.first(where: { $0.kind == name }) ?? all.first(where: { $0.otherWays.contains { $0.kind == name } }) { return kind.kind }
+        let id = current(name)
+        guard let holder = all.first(where: { $0.accounts.contains { $0.id == id } }) else { return nil }
+        return holder.accounts.count > 1 ? "\(holder.kind)#\(id)" : holder.kind
     }
 
     /// Kinds whose account needs the guardian, in the instance's order.
@@ -499,6 +513,59 @@ struct KindRow: View {
     }
 }
 
+/// The page a link to a connection opens. Only the instance's list tells
+/// whether the link names a kind or an account, so all but a kind already
+/// listed wait for a fresh read of it; a name the list does not hold goes to
+/// `onUnknown`.
+struct LinkedServiceScreen: View {
+    let store: ServiceConnectionsStore
+    let name: String
+    let onOpen: (String) -> Void
+    let onUnknown: () -> Void
+    let onClose: () -> Void
+    /// Kept once found: the page stays on it as the list changes.
+    @State private var key: String?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    init(store: ServiceConnectionsStore, name: String, onOpen: @escaping (String) -> Void, onUnknown: @escaping () -> Void, onClose: @escaping () -> Void) {
+        self.store = store
+        self.name = name
+        self.onOpen = onOpen
+        self.onUnknown = onUnknown
+        self.onClose = onClose
+        _key = State(initialValue: store.kind(name) == nil ? nil : store.pageKey(named: name))
+    }
+
+    var body: some View {
+        if let key {
+            ServiceConnectionScreen(store: store, key: key, onOpen: onOpen, onClose: onClose, onGone: onUnknown)
+        } else {
+            Group {
+                if failed {
+                    CenteredMessage(title: "Could not load services", detail: "Check the network and try again", actionTitle: "Try again") { attempt += 1 }
+                } else {
+                    Spinner(size: 20, color: Palette.sub).padding(.top, 80).accessibilityLabel("Loading")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .floatingTopBar { PageHeader(title: "", onClose: onClose, inSheet: true) }
+            .secondaryPageBackground()
+            .toolbar(.hidden, for: .navigationBar)
+            .task(id: attempt) { await find() }
+        }
+    }
+
+    private func find() async {
+        failed = false
+        let fresh = await store.load()
+        guard !Task.isCancelled else { return }
+        // An older list could name another account by now.
+        guard fresh else { return failed = true }
+        if let found = store.pageKey(named: name) { key = found } else { onUnknown() }
+    }
+}
+
 /// A kind's page, or one account's. With no account it offers Connect; with
 /// one, that account's state, its fix and Disconnect; with several, the
 /// accounts, each opening its own page. `key` is the kind's id, or
@@ -507,6 +574,10 @@ struct ServiceConnectionScreen: View {
     let store: ServiceConnectionsStore
     let key: String
     let onOpen: (String) -> Void
+    /// Set on a sheet's first page, which has Close in place of Back.
+    var onClose: (() -> Void)? = nil
+    /// Where to go when what this page shows leaves the list; nil goes back.
+    var onGone: (() -> Void)? = nil
     @State private var confirming: ConnectionAccount?
     /// A disconnect was started from this page, which then leaves by its
     /// own rule (`leavesPage`).
@@ -580,7 +651,7 @@ struct ServiceConnectionScreen: View {
             }
         }
         .softTopScrollEdge()
-        .floatingTopBar { PageHeader(title: "", inSheet: true) }
+        .floatingTopBar { PageHeader(title: "", onClose: onClose, inSheet: true) }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
         .task { await store.keepFresh() }
@@ -590,7 +661,8 @@ struct ServiceConnectionScreen: View {
         // page, rather than say what is not known. A disconnect made here
         // leaves the page by its own rule (`leavesPage`).
         .onChange(of: shownIsListed) { was, now in
-            if was, !now, store.kinds != nil, !disconnectedHere { dismiss() }
+            guard was, !now, store.kinds != nil, !disconnectedHere else { return }
+            if let onGone { onGone() } else { dismiss() }
         }
         // Back from the platform's page, where a setting may have changed.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in

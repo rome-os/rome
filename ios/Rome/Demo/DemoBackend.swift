@@ -2333,10 +2333,11 @@ final class DemoBackend: RomeBackend {
         ]
         // Every kind of link a reply holds: a project file whose name has a
         // space, one by its path on the instance's disk, a file no route
-        // serves, a topic chat and a task chat.
+        // serves, a topic chat, a task chat, a service, one account of
+        // several and the Connections page.
         messages["topic-reply-links"] = [
             user("rl1", demoText("行程和预算放哪了？", "Where did you put the itinerary and the budget?"), at: at(9, 40), session: "topic-reply-links"),
-            agent(demoText("都放好了：\n\n- 行程：[京都行程](/projects/demo/trip/kyoto plan.md)\n- 预算：[budget.csv](/home/rome/.rome/default/projects/demo/trip/budget.csv)\n- 运行日志：[run.log](/tmp/run.log)\n\n要改行程就回 [京都旅行计划](/chat/topic-trip)，翻译进度在 [官网首页双语文案](/chat/chat-site)。", "Here they are:\n\n- Itinerary: [Kyoto itinerary](/projects/demo/trip/kyoto plan.md)\n- Budget: [budget.csv](/home/rome/.rome/default/projects/demo/trip/budget.csv)\n- Run log: [run.log](/tmp/run.log)\n\nTo change the itinerary, go back to [Kyoto trip](/chat/topic-trip). The translation is moving along in [Spanish homepage copy](/chat/chat-site)."), at: at(9, 41), session: "topic-reply-links"),
+            agent(demoText("都放好了：\n\n- 行程：[京都行程](/projects/demo/trip/kyoto plan.md)\n- 预算：[budget.csv](/home/rome/.rome/default/projects/demo/trip/budget.csv)\n- 运行日志：[run.log](/tmp/run.log)\n\n要改行程就回 [京都旅行计划](/chat/topic-trip)，翻译进度在 [官网首页双语文案](/chat/chat-site)。\n\n另外 [Gmail 要重新连接](/settings/connections/google)，家庭机器人在 [Telegram](/settings/connections/t-@family_helper_bot)，其余在 [连接](/settings/connections) 里。", "Here they are:\n\n- Itinerary: [Kyoto itinerary](/projects/demo/trip/kyoto plan.md)\n- Budget: [budget.csv](/home/rome/.rome/default/projects/demo/trip/budget.csv)\n- Run log: [run.log](/tmp/run.log)\n\nTo change the itinerary, go back to [Kyoto trip](/chat/topic-trip). The translation is moving along in [Spanish homepage copy](/chat/chat-site).\n\nAlso, [Gmail needs reconnecting](/settings/connections/google). The family bot is on [Telegram](/settings/connections/t-@family_helper_bot), and the rest is in [Connections](/settings/connections)."), at: at(9, 41), session: "topic-reply-links"),
         ]
         // Messages sent with Point and Chat on the Mac: an element, then an
         // area, each with its picture.

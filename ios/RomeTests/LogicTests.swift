@@ -1081,6 +1081,22 @@ final class StubBackend: RomeBackend {
         #expect(try link("/apps/habit-tracker", origin: nil) == .app(id: "habit-tracker", page: nil))
     }
 
+    /// Settings → Connections and what is under it open the app's own pages,
+    /// relative or on the origin; what only the web has stays a page.
+    @Test func connectionLinksOpenTheAppsOwnPages() throws {
+        func page(_ path: String) -> URL { URL(string: "https://me.romeos.cc" + path)! }
+        #expect(try link("/settings/connections") == .connections(service: nil, page: page("/settings/connections")))
+        #expect(try link("/settings/connections/") == .connections(service: nil, page: page("/settings/connections/")))
+        #expect(try link("/settings/connections/microsoft") == .connections(service: "microsoft", page: page("/settings/connections/microsoft")))
+        #expect(try link("https://me.romeos.cc/settings/connections/github_app?from=brief") == .connections(service: "github_app", page: page("/settings/connections/github_app?from=brief")))
+        #expect(try link("/settings/connections/composio%3Anotion") == .connections(service: "composio:notion", page: page("/settings/connections/composio%3Anotion")))
+        #expect(try link("/settings/connections/microsoft", origin: nil) == .connections(service: "microsoft", page: nil))
+        for path in ["/settings/connections/app-keys", "/settings/connections/a/b", "/settings"] {
+            #expect(try link(path) == .page(page(path)))
+        }
+        #expect(try link("https://example.com/settings/connections/microsoft") == .external)
+    }
+
     /// A page of an app past its first opens the app's sheet at that page,
     /// standalone, with the link's query and fragment.
     @Test func appDeepLinksOpenTheAppAtThatPage() throws {

@@ -26,11 +26,6 @@ enum InstancePages {
         return origin.appending(path: "chat").appending(path: sessionId)
     }
 
-    /// Settings → Connections.
-    static func connections(origin: URL) -> URL {
-        origin.appending(path: String(ConnectRunner.settingsConnectionsPath.dropFirst()))
-    }
-
     /// A routine's page, or the Routines list when there is no routine yet.
     static func routines(origin: URL, routineId: String? = nil) -> URL {
         let list = origin.appending(path: "routines")

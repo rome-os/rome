@@ -241,7 +241,6 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
     let origin = URL(string: "https://me.romeos.cc")!
 
     @Test func pagesTheAppOpens() {
-        #expect(InstancePages.connections(origin: origin).absoluteString == "https://me.romeos.cc/settings/connections")
         #expect(InstancePages.routines(origin: origin).absoluteString == "https://me.romeos.cc/routines")
         #expect(InstancePages.routines(origin: origin, routineId: "r1").absoluteString == "https://me.romeos.cc/routines/r1")
         #expect(InstancePages.chat(origin: origin, sessionId: "c1").absoluteString == "https://me.romeos.cc/chat/c1")
