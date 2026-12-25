@@ -94,6 +94,28 @@ describe("Rome credits proxy", () => {
     expect(edits.input[0].image_url).toBe(image);
   });
 
+  it("reads the bearer after shrinking, so a slow request still sends a current one", async () => {
+    const width = 3000;
+    const height = 2000;
+    const png = await sharp(randomBytes(width * height * 3), {
+      raw: { width, height, channels: 3 },
+    })
+      .png()
+      .toBuffer();
+    const image = `data:image/png;base64,${png.toString("base64")}`;
+    const { app, forwarded } = proxy(() => Response.json({}));
+    const sending = app.request(`${URL_BASE}/v1/responses`, {
+      method: "POST",
+      headers: { ...authorized, "content-type": "application/json" },
+      body: JSON.stringify({ input: [{ type: "input_image", image_url: image }] }),
+    });
+    // The token turns over while the image shrinks.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    setInstanceTokenInMemory("romeinst_proxy_renewed");
+    await sending;
+    expect(forwarded[0].headers.get("authorization")).toBe("Bearer romeinst_proxy_renewed");
+  });
+
   it("streams the response as it arrives", async () => {
     let finish!: () => void;
     const encoder = new TextEncoder();

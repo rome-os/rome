@@ -51,8 +51,7 @@ export function romeCreditsProxyRoutes(
     if (!hasProxySecret(c.req.header("authorization")))
       return c.json({ error: "unauthorized" }, 401);
     const origin = getRomeCloudOrigin();
-    const bearer = await cloudBearer();
-    if (!origin || !bearer) return c.json({ error: "not_linked" }, 503);
+    if (!origin || !(await cloudBearer())) return c.json({ error: "not_linked" }, 503);
 
     // Only the inference gateway is reachable, whatever the path holds.
     const incoming = new URL(c.req.url);
@@ -65,7 +64,6 @@ export function romeCreditsProxyRoutes(
     for (const [name, value] of c.req.raw.headers) {
       if (!DROP_REQUEST_HEADERS.has(name)) headers.set(name, value);
     }
-    headers.set("authorization", `Bearer ${bearer}`);
     const hasBody = c.req.method !== "GET" && c.req.method !== "HEAD";
     let upstream: Response;
     try {
@@ -75,6 +73,10 @@ export function romeCreditsProxyRoutes(
         if (target.pathname.startsWith("/v1/responses"))
           body = (await shrinkRequestImages(body)) ?? body;
       }
+      // Shrinking can take longer than the bearer has left, so it is read last.
+      const bearer = await cloudBearer();
+      if (!bearer) return c.json({ error: "not_linked" }, 503);
+      headers.set("authorization", `Bearer ${bearer}`);
       upstream = await fetchImpl(target, {
         method: c.req.method,
         headers,
