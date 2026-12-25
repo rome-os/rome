@@ -1959,6 +1959,32 @@ describe("CodexAppServerProvider", () => {
     }
   });
 
+  it("carries a chat on to a new thread when Codex cannot resume its Rome credits thread", async () => {
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/resume") {
+        throw new Error("modelProviderNotConfigured: model provider `rome_credits` not found");
+      }
+      return {};
+    });
+    const session = await new CodexAppServerProvider().openSession(
+      buildParams({ thread: { kind: "resume", modelThreadId: "credits-thread" } }),
+    );
+    expect(session.needsNewThread).toBe(true);
+    await session.close();
+  });
+
+  it("still surfaces an unrelated resume error", async () => {
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/resume") throw new Error("no rollout found");
+      return {};
+    });
+    await expect(
+      new CodexAppServerProvider().openSession(
+        buildParams({ thread: { kind: "resume", modelThreadId: "credits-thread" } }),
+      ),
+    ).rejects.toThrow("no rollout found");
+  });
+
   it("sends no turn on a thread that belongs to another login", async () => {
     requestMock.mockImplementation(async (method: string) =>
       method === "thread/resume"

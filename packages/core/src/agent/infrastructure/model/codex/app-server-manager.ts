@@ -265,18 +265,39 @@ export class CodexAppServerManager {
   ): Promise<CodexThreadHandle> {
     if (this.closed) throw new Error("codex app-server manager is closed");
     const connection = await this.ensureConnection();
-    const method = resumeThreadId ? Method.threadResume : Method.threadStart;
+    let method = resumeThreadId ? Method.threadResume : Method.threadStart;
     const startedAt = Date.now();
-    const result = await connection.client.request(
-      method,
-      resumeThreadId ? buildThreadResumeParams(resumeThreadId, config) : config,
-    );
+    let result: unknown;
+    let resumedLogin: CodexLoginChoice["kind"] | undefined;
+    try {
+      result = await connection.client.request(
+        method,
+        resumeThreadId ? buildThreadResumeParams(resumeThreadId, config) : config,
+      );
+      if (resumeThreadId) resumedLogin = loginOfResumed(result);
+    } catch (err) {
+      // Codex cannot resume a thread whose provider is no longer defined. Only
+      // Rome credits is defined by Rome, so the thread was billed to them. The
+      // handle tells the caller to carry the chat over, and the thread opened
+      // here is the empty one that carry-over replaces.
+      if (
+        !resumeThreadId ||
+        connection.loginKind === "rome_credits" ||
+        !(err instanceof Error) ||
+        !err.message.includes("modelProviderNotConfigured")
+      ) {
+        throw err;
+      }
+      method = Method.threadStart;
+      result = await connection.client.request(method, config);
+      resumedLogin = "rome_credits";
+    }
     const handle: CodexThreadHandle = {
       ...threadFromResponse(result, method),
-      loginKind: resumeThreadId ? loginOfResumed(result) : connection.loginKind,
+      loginKind: resumedLogin ?? connection.loginKind,
     };
     const threadId = handle.threadId;
-    if (resumeThreadId && threadId !== resumeThreadId) {
+    if (resumeThreadId && method === Method.threadResume && threadId !== resumeThreadId) {
       throw new Error(
         `codex thread/resume returned unexpected thread id ${threadId} (wanted ${resumeThreadId})`,
       );
