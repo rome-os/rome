@@ -476,7 +476,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           >
             {textOnly ? null : (
               <SkillSearchMenu
-                open={skillSearchOpen && !uploadInFlight}
+                open={skillSearchOpen}
                 onOpenChange={setSkillSearchOpen}
                 onSelect={(skill) => {
                   if (uploadInFlightRef.current) return;

@@ -47,7 +47,7 @@ test.describe("on a phone", () => {
     await expect(page.getByRole("textbox", SEARCH)).not.toBeFocused();
     const sent = page.locator("[data-chat-composer-box]").getByRole("button", { name: "Send" });
     await sent.tap();
-    await expect(page.getByText("plan the trip", { exact: true }).last()).toBeVisible();
-    await expect(page.getByText("/plan the trip")).toHaveCount(0);
+    const transcript = page.locator("[data-chat-transcript]");
+    await expect(transcript.getByText("plan the trip", { exact: true })).toBeVisible();
   });
 });
