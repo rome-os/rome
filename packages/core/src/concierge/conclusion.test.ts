@@ -75,8 +75,12 @@ describe("the instruction every task chat gets", () => {
     );
   });
 
-  it("reports milestones only at their moments", () => {
-    expect(TASK_ANSWER_INSTRUCTION).toContain("record a milestone with `progress_report`");
+  it("reports key progress with its link, and leaves telling it to the Concierge", () => {
+    expect(TASK_ANSWER_INSTRUCTION).toContain("report key progress with `progress_report`");
+    expect(TASK_ANSWER_INSTRUCTION).toContain("a PR that is open, with its link");
+    expect(TASK_ANSWER_INSTRUCTION).toContain(
+      "The Concierge decides what of it to tell the guardian",
+    );
     expect(TASK_ANSWER_INSTRUCTION).toContain("Never on a timer");
   });
 

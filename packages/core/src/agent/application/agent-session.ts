@@ -4028,7 +4028,6 @@ class AgentSessionImpl implements AgentSession {
         },
         // A `now` input stopped it, not its owner: the next turn carries its work.
         ...(sink.lifecycleInterrupted && !sink.stoppedByGuardian ? { handedOn: true } : {}),
-        ...(sink.contextCompactions ? { contextCompactions: sink.contextCompactions } : {}),
       },
       originOf(sink),
     );

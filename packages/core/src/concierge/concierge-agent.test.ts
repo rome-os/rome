@@ -96,7 +96,8 @@ describe("the Concierge agent", () => {
       "when you will come back to them, once `defer` is set",
       "a wait they cannot see the length of, once, with the task's link, what it waits for and about how long",
       "Noise stays silent: an acknowledgement",
-      "progress, plans, milestones",
+      "a running task's progress that matters to them (see Results)",
+      "any other progress or plan",
       "Where a reply is due and nothing above applies, react",
     ])
       expect(master).toContain(text);
@@ -505,19 +506,28 @@ describe("the Concierge agent", () => {
     expect(prompt).not.toContain("addDecisions");
   });
 
-  it("treats a milestone as progress for the progress view, not news", () => {
+  it("judges whether a milestone matters to the guardian, rather than always or never telling it", () => {
     const milestone = line("- A `milestone:` change");
     expect(milestone).toContain("(`plan_set`, `phase_done`)");
+    expect(milestone).toContain("you judge whether the guardian should hear it");
     expect(milestone).toContain(
-      "is the task's progress for the progress view, not news: send nothing for it",
+      "gives them something to open or use, or needs something from them, such as a page that is up or a PR that is open, tell it in one line with its link",
     );
-    expect(milestone).not.toContain("blocked");
+    expect(milestone).toContain("Otherwise send nothing");
     expect(section("## Task events")).toContain(
       "`milestone:KIND` is a milestone the task reported",
     );
     expect(section("## Progress")).toContain(
       'by its `plan` ("3/7: writing tests") and its latest milestone',
     );
+  });
+
+  it("judges an unchecked or partial result itself, and never asks whether to run it again", () => {
+    const rerun = line("- A result of a `by=concierge` or `by=system` turn");
+    expect(rerun).toContain("send it back with `chat_send` and `depth: deep`, naming the check");
+    expect(rerun).toContain("judge whether that leaves a real gap in what the guardian asked");
+    expect(rerun).toContain("do not ask whether to run it again");
+    expect(prompt).not.toContain("compacted");
   });
 
   it("forwards a task's question card or approval itself, and never decides one", () => {

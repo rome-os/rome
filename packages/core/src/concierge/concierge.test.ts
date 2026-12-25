@@ -53,7 +53,12 @@ import {
   startConciergeEvents,
   TASK_EVENTS_EFFORT,
 } from "./events.js";
-import { MIN_FLUSH_SPACING_MS, RETRY_MS, TaskEventCoalescer } from "./task-events.js";
+import {
+  MIN_FLUSH_SPACING_MS,
+  QUIET_DELAY_MS,
+  RETRY_MS,
+  TaskEventCoalescer,
+} from "./task-events.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt } from "./nudge.js";
 import { appMainChatIdOf, isAppMainChat, mainChatIdOf } from "./main-chat.js";
 import { createConciergeOwners } from "./owners.js";
@@ -615,8 +620,6 @@ function setup(
     startedAt?: string;
     /** A newer input cut the turn short and took its work on. */
     handedOn?: boolean;
-    /** How many times the provider compacted the turn's context. */
-    contextCompactions?: number;
     /** Where the turn ran, when not the dashboard chat `chatId`. */
     threadContext?: { channel: string; threadId: string };
   }) => {
@@ -624,7 +627,6 @@ function setup(
     for (const listener of listeners) {
       listener({
         ...(event.handedOn ? { handedOn: true } : {}),
-        ...(event.contextCompactions ? { contextCompactions: event.contextCompactions } : {}),
         type: "agent-turn-finished",
         version: 1,
         turn: {
@@ -5962,19 +5964,19 @@ describe("Concierge events", () => {
     expect(s.turnOptions[0]?.reasoningEffort).toBe(TASK_EVENTS_EFFORT);
   });
 
-  it("wakes the Concierge for no milestone: each rides the task's next report, its text whole", async () => {
+  it("tells the Concierge of milestones while the task still runs, their text whole", async () => {
     const s = setup();
     const { chatId } = await startTask(s);
     s.fakeTimers();
     for (const kind of ["plan_set", "phase_done"] as const) {
       await s.service.reportMilestone(chatId, kind, "3 steps: read, compare, write.");
     }
-    await rs.advanceTimersByTimeAsync(10 * 60_000);
-    expect(s.backendTurns).toEqual([]);
-    await finishTask(s, chatId);
-    await rs.advanceTimersByTimeAsync(2_100);
+    await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS + 100);
     expect(s.backendTurns).toHaveLength(1);
-    expect(s.backendTurns[0].prompt).toContain("milestone:phase_done");
+    expect(s.backendTurns[0].prompt).toContain(
+      'changes="milestone:plan_set, milestone:phase_done"',
+    );
+    expect(s.backendTurns[0].prompt).not.toContain("answer:");
     expect(s.backendTurns[0].prompt).toContain(
       "\nmilestone phase_done: 3 steps: read, compare, write.\n",
     );
@@ -6319,7 +6321,7 @@ describe("Concierge events", () => {
     expect(s.backendTurns).toHaveLength(2);
   });
 
-  it("tells the Concierge a result's depth, and that its turn filled its context", async () => {
+  it("tells the Concierge a result's depth", async () => {
     const s = setup();
     s.service.deps.defaults = { current: () => "anthropic" };
     const { chatId } = await startTask(s);
@@ -6329,42 +6331,15 @@ describe("Concierge events", () => {
       largeModelSelectionBy: "auto",
       reasoningEffort: "medium",
     });
-    const answer = (turnId: string, text: string) =>
-      s.messages.get(chatId)?.push({
-        role: "assistant",
-        content: JSON.stringify([{ type: "text", content: text }]),
-        turnId,
-      });
-    answer("task-turn-1", "3 options");
     s.fakeTimers();
-    s.onBackendTurn(() => "completed");
     await s.finish({
       turnId: "task-turn-1",
       agentName: "core:main",
       chatId,
       text: "x",
-      contextCompactions: 2,
     });
     await rs.advanceTimersByTimeAsync(2_000);
     expect(s.backendTurns[0].prompt).toContain('depth="standard"');
-    expect(s.backendTurns[0].prompt).toContain("context: compacted 2 time(s)");
-    // An earlier turn's compaction told in the same batch as a later clean
-    // answer is not that answer's.
-    await s.finish({
-      turnId: "task-turn-2",
-      agentName: "core:main",
-      chatId,
-      text: "y",
-      contextCompactions: 1,
-    });
-    answer("task-turn-3", "4 options");
-    await s.finish({ turnId: "task-turn-3", agentName: "core:main", chatId, text: "z" });
-    s.service.turnSettled(CONCIERGE_CHAT);
-    await rs.advanceTimersByTimeAsync(MIN_FLUSH_SPACING_MS + 2_000);
-    const later = s.backendTurns.at(-1)?.prompt ?? "";
-    expect(s.backendTurns.length).toBeGreaterThan(1);
-    expect(later).toContain("4 options");
-    expect(later).not.toContain("context: compacted");
   });
 
   it("tells the Concierge of a failed or stopped turn at once, a failed one with its cause", async () => {
