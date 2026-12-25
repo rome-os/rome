@@ -2411,9 +2411,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         source.sessionId,
         input.turnId,
       );
-      // A chat that moved to another provider or login goes on in a new
-      // thread, and an answer from before the move is on the old one.
-      if (!storedCheckpoint || source.canForkAt?.(storedCheckpoint) === false) {
+      // A chat that moved to another provider or login, or picked another
+      // provider's model, goes on in a new thread, and an answer from before
+      // the move is on the old one.
+      if (!storedCheckpoint || (await source.canForkAt?.(storedCheckpoint)) === false) {
         log.warn("turn fork skipped: source turn checkpoint is unavailable", {
           sessionId: input.session.id,
           sourceSessionId: source.sessionId,

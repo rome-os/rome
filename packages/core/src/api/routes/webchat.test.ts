@@ -8283,7 +8283,7 @@ describe("Webchat API", () => {
         checkpointId: "provider-turn",
       };
       const release = rs.fn();
-      const canForkAt = rs.fn(() => false);
+      const canForkAt = rs.fn(async () => false);
       rs.spyOn(deps.agentSessionManager, "open").mockResolvedValue({
         release,
         canForkAt,
