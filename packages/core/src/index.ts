@@ -47,7 +47,7 @@ import { createRomeCloudSpeechCredentials } from "./voice-output/rome-cloud-spee
 import { createSpeakerSource } from "./voice-output/speaker-source.js";
 import { createOverSpeechJudge } from "./voice-conversation/over-speech.js";
 import { createAccess } from "./access/access.js";
-import { resolveCloudAuthEnabled } from "./access/cloud-auth-gate.js";
+import { resolveCloudAuthEnabled } from "./access/cloud-auth.js";
 import { createLogger } from "./logger.js";
 import {
   cloudBearer,
@@ -451,7 +451,6 @@ import { ReleaseNotes } from "./instance/system-upgrade/release-notes.js";
 import { SystemUpgradeService } from "./instance/system-upgrade/service.js";
 import { HostExecutionService } from "./apps/host-execution/service.js";
 import { createHostWorkerRecovery } from "./apps/host-execution/worker-recovery.js";
-import { resolveAutoUpgradeEnabled } from "./instance/auto-upgrade-gate.js";
 import { Permissions } from "./access/permissions.js";
 import { loadAppPermissions } from "./apps/app-permissions.js";
 import { DashboardAccessState } from "./access/dashboard-access-state.js";
@@ -1566,9 +1565,9 @@ async function main() {
   // worker; the API routes mount the hub for SSE status + the now/defer verbs.
   const systemUpgradeService = new SystemUpgradeService({
     countdownMs: config.systemUpgradeCountdownMinutes * 60_000,
-    // Gated behind the `auto_upgrade` rollout (keyed on instance slug). Resolved
-    // live on each nightly probe so a flip takes effect without a restart.
-    isEnabled: () => resolveAutoUpgradeEnabled(),
+    // Rome Cloud upgrades only the instances it provisioned, which are the ones
+    // with a slug. Read live, so an adopted slug counts without a restart.
+    isEnabled: () => resolveInstanceSlug() !== undefined,
   });
 
   const capabilityDiscovery = new CapabilityDiscovery(config.cdpAutomationEnabled);
@@ -3559,14 +3558,12 @@ async function main() {
   computerUse.start();
 
   // Wire the process-global feature-flag backend (Statsig) when a server secret
-  // is configured, then apply any FEATURE_GATE_* env overrides on top, then
-  // expose a live cloud-auth resolver rather than a boot-time snapshot. The
-  // login routes re-evaluate it on each sign-in entry (`/login`'s bootstrap), so
-  // flipping the gate takes effect without restarting — the backend
-  // background-polls its rule set.
+  // is configured, then apply any FEATURE_GATE_* env overrides on top. The
+  // backend background-polls its rule set, so flipping a gate takes effect
+  // without restarting.
   //
   // The Statsig import is dynamic and tolerant of failure so a broken native
-  // binding fails closed to local auth instead of crashing boot. The env
+  // binding turns every gate off instead of crashing boot. The env
   // overrides are applied afterwards so they win over the backend (and work with
   // no Statsig wired at all — the break-glass / local-dev knob).
   let shutdownFeatureFlags: (() => Promise<void>) | undefined;
@@ -3586,7 +3583,7 @@ async function main() {
   const { installEnvGateOverrides } = await import("@rome-os/libs/feature-flags/env-overrides");
   const gateOverrides = installEnvGateOverrides(process.env);
   const isCloudAuthEnabled = () => resolveCloudAuthEnabled(db);
-  log.info("Cloud-auth gating configured", {
+  log.info("Feature gates configured", {
     slug: resolveInstanceSlug() ?? null,
     gateConfigured: shutdownFeatureFlags !== undefined,
     gateOverrides,

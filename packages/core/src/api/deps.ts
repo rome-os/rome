@@ -343,11 +343,8 @@ export interface ApiDeps {
   systemUpgradeService: SystemUpgradeService;
   /** Reads what an upgrade changes, behind `GET /api/system/release-notes`. */
   releaseNotes: ReleaseNotes;
-  /** Live cloud-auth decision, re-evaluated per call via `resolveCloudAuthEnabled`
-   * (the `rome_cloud_auth` Statsig rollout gate). The login-flow
-   * routes call this on each sign-in entry — the bootstrap phase
-   * (`GET /api/bootstrap` behind `/login`) and the cloud-login start/callback —
-   * so flipping the gate takes effect without restarting the instance. */
+  /** Whether the guardian signs in through Rome Cloud, computed on each call by
+   * `resolveCloudAuthEnabled`. */
   isCloudAuthEnabled: () => Promise<boolean>;
   /** Reports each guardian sign-in to Rome Cloud as a usage event. */
   loginUsage: LoginUsageSink;
