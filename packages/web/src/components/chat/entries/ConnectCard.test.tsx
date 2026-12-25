@@ -10,12 +10,14 @@ import i18n from "@/i18n";
 
 import * as connectLib from "@/lib/connect-card" with { rstest: "importActual" };
 
-const poll = rs.hoisted(() => ({ result: true }));
+const poll = rs.hoisted(() => ({ result: true, real: false }));
 
 // The real two-minute wait is the lib's own test; here it answers at once.
 rs.mock("@/lib/connect-card", () => ({
   ...connectLib,
-  waitForService: rs.fn(async () => poll.result),
+  waitForService: rs.fn(async (...args: Parameters<typeof connectLib.waitForService>) =>
+    poll.real ? connectLib.waitForService(...args) : poll.result,
+  ),
 }));
 
 import { ConnectCard } from "./ConnectCard";
@@ -63,6 +65,7 @@ beforeEach(() => {
   routes = {};
   listReadable = true;
   poll.result = true;
+  poll.real = false;
   calls = [];
   tab = { location: { href: "" }, close: rs.fn(), opener: {} };
   rs.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
@@ -536,6 +539,32 @@ describe("ConnectCard for a Rome connection", () => {
 
     expect(await screen.findByText("Connected")).toBeTruthy();
     expect(window.open).toHaveBeenCalledWith("https://shopify.test/install", "_blank");
+    await waitFor(() => expect(notices()).toHaveLength(1));
+  });
+
+  it("is connected once the store it is for works, while another one stays broken", async () => {
+    poll.real = true;
+    const store = (id: string, state: string) => ({
+      service: "shopify",
+      origin: "connection",
+      connectionId: id,
+      account: `${id}.myshopify.com`,
+      state,
+      connect: { kind: "dashboard", start: `/api/connections/${id}/start` },
+    });
+    moreRows = [store("acme", "broken"), store("globex", "broken")];
+    routes["POST /api/connections/acme/start"] = () => {
+      moreRows = [store("acme", "working"), store("globex", "broken")];
+      return {
+        connectionKind: "shopify",
+        state: { status: "awaiting-redirect", url: "https://shopify.test/install" },
+      };
+    };
+    renderCard({ kind: "dashboard" }, null, 1, undefined, "shopify");
+
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Reconnect Mail" }));
+
+    expect(await screen.findByText("Connected", {}, { timeout: 4000 })).toBeTruthy();
     await waitFor(() => expect(notices()).toHaveLength(1));
   });
 
