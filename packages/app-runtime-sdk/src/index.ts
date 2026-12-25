@@ -1940,6 +1940,10 @@ export interface ChannelSummary {
    *  its platform is only one of them. Absent where Rome does not know the
    *  platform. */
   platform?: string;
+  /** The service and the account in words a person knows, such as "WhatsApp"
+   *  and "+15551234567". `account` is null where the service names none. Absent
+   *  for a channel no Connection backs, and from a host that predates it. */
+  shownAs?: { service: string; account: string | null };
   /** Whether a Connection backs the channel, so `send` has something to send
    *  through. A send can still fail while that Connection is locked or
    *  offline. */
@@ -2815,12 +2819,19 @@ export interface AppConnectionsCapability {
   }): Promise<AppConnectionInvokeResult<T>>;
 }
 
+/** An account of the guardian's, and how it became theirs. */
+export interface GuardianAccount extends Account {
+  /** Only connecting it to Rome says that it is the guardian's, and no code sent
+   *  from it does. */
+  byConnecting?: true;
+}
+
 /** Who has a role in this Rome, as an app may ask. Vocabulary: docs/design/access.md. */
 export interface Access {
   /** Every account of the guardian's, the one given to the guardian last
    *  first, so the first on a platform is the newest there. Empty while
    *  Rome has no guardian. */
-  guardianAccounts(): Promise<Account[]>;
+  guardianAccounts(): Promise<GuardianAccount[]>;
 }
 
 export interface RomeAppContext {
@@ -3222,6 +3233,9 @@ export interface EventCatalogSearchOptions {
    * subscribable match reports `active`; this asks the producer, so it costs
    * one provider API call per returned type. */
   match?: Record<string, string>;
+  /** With `match`: the connected account whose events are meant. It may be left out while the
+   * service has one account. */
+  account?: string;
 }
 
 export interface PollTrigger {

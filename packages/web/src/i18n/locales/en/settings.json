@@ -198,6 +198,7 @@
       "heading": "Accounts",
       "signInExpired": "Sign-in expired",
       "accountUnknown": "Rome can't tell which account this is",
+      "permissionMissing": "Some permissions weren't allowed",
       "needsSetup": "Needs setup",
       "search": "Search accounts",
       "searchWithServers": "Search accounts and servers"
@@ -210,11 +211,13 @@
       "accounts": "{{n}} accounts"
     },
     "advanced": {
+      "github": "Advanced",
       "github_app": "Advanced"
     },
     "oauth": {
       "advanced": {
-        "github": "Connect your whole account with OAuth instead. Use it for repositories where you can't install the app, such as someone else's open-source project. Only one of the two ways can be connected at a time."
+        "github": "Connect your whole account with OAuth instead. Use it for repositories where you can't install the app, such as someone else's open-source project. An account can be connected only one of the two ways.",
+        "github_app": "Connect only the repositories you choose, by installing Rome's GitHub App there. An account can be connected only one of the two ways."
       },
       "githubApp": {
         "settings": {
@@ -246,6 +249,14 @@
         "cancelled": "Cancelled"
       },
       "forms": {
+        "added_service_account": {
+          "instructions": "This service does not tell Rome which account you signed in to. Give the account a name, such as the email address you signed in with. You cannot change it later.",
+          "fields": {
+            "account": {
+              "label": "Account name"
+            }
+          }
+        },
         "added_service_sign_in": {
           "instructions": "This service also works without a sign-in. Sign in to use what is in your own account there.",
           "fields": {
@@ -1121,7 +1132,6 @@
         "fastest": "Fastest (+30%)"
       },
       "loadFailed": "Recap settings didn’t load or save.",
-      "loading": "Loading recap settings…",
       "saving": "Saving…",
       "retry": "Try again"
     }

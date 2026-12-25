@@ -215,6 +215,7 @@ import {
   memberContext,
 } from "./access/application/members.js";
 import { accountLinkOf, connectionKindOf } from "./chats/connected-accounts/account-links.js";
+import { saidByOwnOtherAccount } from "./chats/connected-accounts/own-accounts-talking.js";
 import { recordedCardChannels, sendApprovalCard } from "./apps/actions/approval-card.js";
 import { keepApprovalCardsCurrent } from "./webchat/approval-cards.js";
 import { createChannelsService, emailConnection } from "./app-host/accounts-service.js";
@@ -317,13 +318,14 @@ import { remoteMcp } from "./connections/mcp/adapter.js";
 import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
 import { hashArgs } from "./apps/actions/replay.js";
 import { heldConnections } from "./connections/held-connections.js";
-import { EVENT_PUBLISHER } from "./connections/connection-layer/following.js";
+import { EVENT_PUBLISHER, wantedOf } from "./connections/connection-layer/following.js";
 import { currentCallOf } from "./connections/connection-layer/old-calls.js";
 import { EventSubscriptionsRepository } from "./db/repositories/event-subscriptions.js";
+import { cloudSecretOf } from "./db/repositories/cloud-secret.js";
 import { takeOverMailWatch } from "./db/repositories/old-mail-watches.js";
 import { registerGithubWatchActions } from "./connections/github/watch-actions.js";
 import { GITHUB_EVENT_HEADER } from "./connections/github/events.js";
-import { githubFormerUrls } from "./connections/github/former-urls.js";
+import { githubFormerUrls, githubReceiver } from "./connections/github/former-urls.js";
 import { githubSubscriptions } from "./connections/github/subscriptions.js";
 import { adoptGithubAppWatches } from "./db/repositories/github-app-watches.js";
 import { GithubWebhooks } from "./db/repositories/github-webhooks.js";
@@ -471,7 +473,7 @@ import { unknownSenders } from "./participation/unknown-senders.js";
 import { answerUnknownSenders } from "./chats/connected-accounts/unknown-sender-answer.js";
 import { wakeGateLoader } from "./participation/wake-gate/index.js";
 import { directMessageNames } from "./chats/accounts/direct-message-names.js";
-import { ownAccountNames } from "./connections/own-account-name.js";
+import { ownAccountNames, ownAccountsShown } from "./connections/own-account-name.js";
 import { ensureProfileMemoryInitialized, resolveProfileMemoryPath } from "./profile-memory.js";
 import { ensureProfileExampleAppsSeeded } from "./profile-example-apps.js";
 import type { EmailAdapter, EmailSettings } from "./connections/kinds/email/email.js";
@@ -856,12 +858,15 @@ async function main() {
       const descriptor = connectionRegistry.getDescriptor(connectionKind);
       if (!connectionIntros || !descriptor) return;
       if (!descriptor.autoFollow && !descriptor.intro && !origin?.chatId) return;
+      // Both GitHub kinds go by GitHub, as on the Connections page.
+      const label = isOAuthProvider(connectionKind)
+        ? connectCardLabel(connectionKind)
+        : (descriptor.label ?? connectionKind);
+      const all = held.all().filter((each) => each.kind === connectionKind);
+      const named = all.length > 1 && all.find((each) => each.connectionId === connectionId);
       void connectionIntros.connected({
         kind: connectionKind,
-        // Both GitHub kinds go by GitHub, as on the Connections page.
-        label: isOAuthProvider(connectionKind)
-          ? connectCardLabel(connectionKind)
-          : (descriptor.label ?? connectionKind),
+        label: named ? `${label} (${named.account})` : label,
         accountKey: account
           ? `${account.platform}:${account.accountId}`
           : `${connectionKind}:${connectionId}`,
@@ -877,8 +882,10 @@ async function main() {
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
   let mailCollectionChanged = () => {};
-  let keepOnlyAccount: (tx: DrizzleTx, added: { id: string; connectionKind: string }) => void =
-    () => {};
+  let keepOnlyAccount: (
+    tx: DrizzleTx,
+    added: { id: string; connectionKind: string; platform?: string },
+  ) => void = () => {};
   const accounts = romeAccounts(connectionsRepository);
   const connectionRegistry: ConnectionRegistry = new ConnectionRegistry({
     repository: connectionsRepository,
@@ -891,12 +898,17 @@ async function main() {
       switch (event.kind) {
         case "connected": {
           const record = event.connection;
-          keepOnlyAccount(tx, record);
+          const claimed = { ...record, domain: domainOf(event.profile), account: event.account };
+          const platform =
+            event.account?.platform ?? platformOf(record.connectionKind, claimed.domain);
+          keepOnlyAccount(tx, {
+            ...record,
+            ...(talks(record.connectionKind) ? { platform } : {}),
+          });
           if (event.granted) {
             announceConnected(record.connectionKind, record.id, event);
           }
           if (!talks(record.connectionKind)) return;
-          const claimed = { ...record, domain: domainOf(event.profile), account: event.account };
           channelRecords.claim(tx, claimed, record.createdAt);
           connectedAccounts.add(tx, record.id, accountAgents.agentOfKind(record.connectionKind));
           rememberOwnAccountProfile(
@@ -1035,6 +1047,7 @@ async function main() {
     channelOf,
     platformOf: (name: string) => channelRecords.platformOf(name),
     accounts,
+    shownAs: ownAccountsShown(connectionRegistry),
   });
   const approvalCardChannels = recordedCardChannels(channelsService, () => recordedChannels);
   keepApprovalCardsCurrent({ approvals: approvalsRepo, messages: webchatRepo });
@@ -1467,7 +1480,17 @@ async function main() {
   );
   deactivateRoutine = (id) => routineEngine.deactivate(id);
   keepOnlyAccount = (tx, added) =>
-    nameOnlyAccount({ held, routines: routinesRepo, engine: routineEngine }, tx, added);
+    nameOnlyAccount(
+      {
+        held,
+        channels: channelRecords,
+        routines: routinesRepo,
+        engine: routineEngine,
+        actions: actionRegistry,
+      },
+      tx,
+      added,
+    );
   const scheduleTriggerProvider = new ScheduleTriggerProvider(routinesRepo, () =>
     resolveGuardianTimezone(settingsRepo),
   );
@@ -1497,12 +1520,12 @@ async function main() {
   // and, given `match`, probes them as the system.
   const eventSources = new EventSources({
     listSources: () => [
-      ...mailSources.map(({ topic, ensure }) => ({
+      ...MAILBOXES.map((mailbox) => ({
         appId: EVENT_PUBLISHER,
-        events: topic,
+        events: mailbox.topic,
         types: [],
         keys: [],
-        ensure: ({ dryRun }: { dryRun: boolean }) => ensure(dryRun),
+        ensure: (wait: { account?: string; dryRun: boolean }) => newMail.ensure(mailbox, wait),
       })),
       githubEvents.source(),
       ...appCatalog
@@ -1962,8 +1985,10 @@ async function main() {
             isCoreMainAgentId(agentName))
             ? await readConnectionsHeader({
                 connections: () =>
-                  registryServices(connectionRegistry, (id) =>
-                    held.all().find(({ connectionId }) => connectionId === id),
+                  registryServices(
+                    connectionRegistry,
+                    (id) => held.all().find(({ connectionId }) => connectionId === id),
+                    (id) => channelRecords.byConnection(id),
                   ),
                 connectorServices: () => {
                   const services = concierge.hasFollowing
@@ -2311,10 +2336,10 @@ async function main() {
     connections,
     subscribed: (id) => eventSubscriptions.subscription(id) !== undefined,
     mailboxes: connectionRegistry,
+    held,
     relayUrl: () => relayDepositUrl(),
   });
   connectionRegistry.onClientChange(() => newMail.changed());
-  const mailSources = newMail.sources();
   const formerGithubUrls = githubFormerUrls({
     store: new GithubWebhooks(db),
     connections,
@@ -2333,6 +2358,7 @@ async function main() {
     gatewayUrl: config.githubGatewayUrl,
     registry: connectionRegistry,
     connections,
+    accountOf: (id) => held.all().find((each) => each.connectionId === id)?.account,
   });
   // Services through Composio, reached through Rome Cloud's Composio gateway.
   const composioConnections = new ComposioConnections(composioGateway(config.composioGatewayUrl));
@@ -2466,7 +2492,7 @@ async function main() {
   const collecting = { connections: connectionRegistry, following };
   mailSubscriptions.register((event) => collectMail(collecting, event));
   const serviceFollows = startServiceFollows(concierge, following, {
-    sources: createWatchSources(mailSources),
+    sources: createWatchSources(() => newMail.sources()),
     composio: createComposioServices({
       services: COMPOSIO_SERVICES,
       accounts: () => composioConnections.accounts(),
@@ -2753,15 +2779,6 @@ async function main() {
         holderOf: accountHolder(connectionsRepository, connectionRegistry, LINE_KIND),
       }),
     ],
-    [
-      "github",
-      {
-        receive: (request) =>
-          request.path.length > 0
-            ? postedEvents.receiver("github").receive(request)
-            : formerGithubUrls.receive(request),
-      },
-    ],
     ["github_app", formerGithubUrls],
   ]);
   /** What takes GitHub's requests, for a webhook made before the kinds had URLs of their own: the
@@ -2942,11 +2959,19 @@ async function main() {
   const postedEvents = new PostedEvents({
     mailboxUrl: relayDepositUrl,
     claimMailbox: () => mailboxClaims.claim(),
-    holds: (service, connectionId) =>
-      held.all().some((each) => each.service === service && each.connectionId === connectionId),
+    connectionsTo: (service) =>
+      held.all().flatMap((each) => (each.service === service ? each.connectionId : [])),
+    hasSyncState: (connectionId) => eventSubscriptions.syncStateOf(connectionId) !== null,
+    wantedBeside: (kind, id) =>
+      held
+        .all()
+        .filter((each) => each.kind === kind && each.connectionId !== id)
+        .flatMap((each) => wantedOf(eventSubscriptions, each)),
+    cloudSecret: () => cloudSecretOf(db),
   });
   for (const { service } of MAILBOXES)
     mailboxReceivers.set(service, postedEvents.receiver(service));
+  mailboxReceivers.set("github", githubReceiver(formerGithubUrls, postedEvents.receiver("github")));
   registerBuiltinConnections(connectionRegistry, {
     postedEvents,
     gatewayUrls: {
@@ -3065,6 +3090,7 @@ async function main() {
       apiUrl: config.lineApiUrl,
     }),
     linkedin({
+      grants: () => connectionRegistry.grantsOf("linkedin"),
       syncSinkOf: (accountId) =>
         refreshingAfter(
           linkedInStoreRepo.mirrorOf(accountId),
@@ -3216,6 +3242,8 @@ async function main() {
     accountAgentOf: hookAgentOf,
     runsOwnTurns: (agent) => deprecatedRunsOwnTurns(agentLoader.find(agent)),
     wakeGateFor,
+    fromOwnOtherAccount: (message) =>
+      saidByOwnOtherAccount(channelRecords, speaksAsRomesOwnAccount, message),
   });
   await connectionMessages.register();
   // Every app that declares a channel-message hook hears through its own,

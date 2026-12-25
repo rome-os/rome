@@ -37,7 +37,8 @@ The moment a message is judged to need the agent and the agent starts a turn. Th
 
 The check that decides whether a message from someone [let in](#entry) wakes the agent. It looks at where the message was said and how it addressed the agent, never at the text, and answers *wake*, *quiet* or *block*.
 
-- A chat switched off wakes nobody, and a policy that blocks the chat wakes nobody. Any other message wakes the agent, unless a rule of the chat below keeps it quiet. Who sent it changes nothing, since only someone let in reaches the gate.
+- A chat switched off wakes nobody, and a policy that blocks the chat wakes nobody. Any other message wakes the agent, unless a rule of the chat below keeps it quiet. Who sent it changes nothing, since only someone let in reaches the gate, with one exception.
+- On an account a person signed in to Rome with, such as their WhatsApp, a message from another such account of theirs wakes nobody while both are connected. Rome speaks on both, so the two would answer each other without end. What the person writes there by hand wakes nobody either, since the platform does not tell the two apart.
 - A chat that wakes the agent only on a mention stays quiet on a message addressed to nobody. Another bot's message stays quiet unless the chat takes bots' messages, or takes them when they mention the account and this one does. A message that mentions only others stays quiet unless the chat answers those. A rule a kind of connection does not offer runs at the value the kind fixes, else at its default ([Chat rule](chats.md#chat-rule)).
 - Another bot's message never stops a turn.
 - A message that wakes nobody shows no typing, and stays in the record: a message the reply rule, the bot rule or a mention of others keeps quiet is recorded like any other. A chat switched off is not heard at all, and none of its messages are recorded. Every chat of a space where Rome does not listen counts as switched off.

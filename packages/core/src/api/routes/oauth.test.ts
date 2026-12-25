@@ -35,6 +35,8 @@ rs.mock("../../connections/oauth/rome-cloud-oauth.js", () => ({
   createRomeCloudOAuthStartUrl: rs.fn(() => ({ connectUrl: "", available: true })),
 }));
 rs.mock("../../connections/oauth/provider-token-files.js", () => ({
+  syncOtherGithubTokenFiles: rs.fn(async () => {}),
+  githubTokenUsage: rs.fn(() => []),
   syncProviderTokenFile,
   clearProviderTokenFile: rs.fn(async (..._a: unknown[]) => {}),
 }));
@@ -57,6 +59,7 @@ rs.mock("../../access/auth.js", () => ({
 rs.mock("../../access/guardian-session.js", () => ({ resolveGuardianSession }));
 rs.mock("../../connections/oauth/oauth-providers.js", () => ({
   OAUTH_PROVIDERS: ["google", "github"],
+  GITHUB_PROVIDERS: new Set(["github"]),
   getEnabledOAuthProviders: () => ["github"],
   isEnabledOAuthProvider: () => true,
   OAUTH_PROVIDER_DESCRIPTORS: {
@@ -172,7 +175,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     expect(conn.auth.grants().user).toBe("authorized");
   });
 
-  it("reads a trusted-loopback guardian's redeem as a connect, which refuses another account", async () => {
+  it("reads a trusted-loopback guardian's redeem as a connect, which adds another account", async () => {
     const registry = makeRegistry();
     redeemRomeCloudOAuthHandoff.mockResolvedValueOnce({
       provider: "github",
@@ -192,11 +195,9 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     });
     const res = await postRedeem(makeDeps(registry));
 
-    expect(res.status).toBe(502);
-    await expect(res.json()).resolves.toMatchObject({
-      error: expect.stringMatching(/connected to another account/),
-    });
-    expect(registry.find("github").map((connection) => connection.id)).toEqual([first!.id]);
+    expect(res.status).toBe(200);
+    expect(registry.find("github")).toHaveLength(2);
+    expect(registry.find("github")[0]?.id).toBe(first!.id);
   });
 
   it("leaves the connection alone when a sign-in redeem reaches another account", async () => {

@@ -492,6 +492,59 @@ describe("send_message to an account with an opaque id", () => {
 
     expectSent(chats, FIRST, "2002");
   });
+
+  // `mine` is the guardian's accounts, newest first. One marked * became theirs by
+  // connecting it.
+  it.each([
+    { connected: ["wa-1"], from: "wa-1", mine: ["wa-1*"], to: "wa-1" },
+    { connected: ["wa-1", "wa-2"], from: "wa-1", mine: ["wa-2*", "wa-1*"], to: "wa-1" },
+    { connected: ["wa-1", "wa-2"], from: "wa-2", mine: ["wa-2*", "wa-1*"], to: "wa-2" },
+    // Disconnected again, "wa-2" still does not take them.
+    { connected: ["wa-1"], from: "wa-1", mine: ["wa-2*", "wa-1*"], to: "wa-1" },
+    // The number the guardian writes from keeps them once it is connected too.
+    { connected: ["wa-1"], from: "wa-1", mine: ["own", "wa-1*"], to: "own" },
+    { connected: ["wa-1", "own"], from: "wa-1", mine: ["own", "wa-1*"], to: "own" },
+    { connected: ["wa-1", "wa-2"], from: "wa-1", mine: ["wa-2*", "own", "wa-1*"], to: "own" },
+    // Accounts from before Rome noted this are unmarked.
+    { connected: ["wa-1"], from: "wa-1", mine: ["wa-1", "old"], to: "wa-1" },
+    { connected: ["wa-1", "wa-2"], from: "wa-1", mine: ["wa-2*", "wa-1", "old"], to: "wa-1" },
+    // A bot.
+    { connected: ["bot", "own-1"], from: "bot", mine: ["own-1*"], to: "own-1" },
+    { connected: ["bot", "own-1"], from: "bot", mine: ["own-1*", "coded"], to: "coded" },
+    { connected: ["bot", "own-1"], from: "bot", mine: ["own-2*", "own-1*"], to: "own-1" },
+    { connected: ["bot", "own-1", "own-2"], from: "bot", mine: ["own-2*", "own-1*"], to: "own-1" },
+    { connected: ["bot"], from: "bot", mine: ["own-2*", "own-1*"], to: "own-2" },
+  ])("sends to: guardian from $from of $connected to $to", async ({
+    connected,
+    from,
+    mine,
+    to,
+  }) => {
+    const accountOf = (id: string) => ({ platform: "whatsapp", id });
+    const guardianAccountOf = (name: string) =>
+      name.endsWith("*")
+        ? { ...accountOf(name.slice(0, -1)), byConnecting: true as const }
+        : accountOf(name);
+    const adapter = {
+      ...accounts(),
+      list: async () =>
+        connected.map((id) => ({
+          name: id,
+          platform: "whatsapp",
+          account: accountOf(id),
+          sendable: true,
+        })),
+    };
+    const chats = host();
+
+    await executeSendMessage(
+      adapter,
+      { channel: from, to: "guardian", text: "hi" },
+      { access: guardianWith(mine.map(guardianAccountOf)), chats },
+    );
+
+    expectSent(chats, from, to);
+  });
 });
 
 describe("send_message conversation recording", () => {
@@ -552,9 +605,9 @@ describe("send_message preview", () => {
     description: "Send a message",
   } as ActionConfig;
 
-  it("renders the message text and a human channel label, omitting raw recipient ids", () => {
+  it("renders the message text and a human channel label, omitting raw recipient ids", async () => {
     const action = createSendMessageAction(config, makeAdapter());
-    const payload = action.preview!({
+    const payload = await action.preview!({
       channel: "telegram",
       threadId: "918273645",
       channelUserId: "918273645",
@@ -571,16 +624,18 @@ describe("send_message preview", () => {
     expect(JSON.stringify(payload)).not.toContain("918273645");
   });
 
-  it("names the platform a message goes to when it names no channel", () => {
+  it("names the platform a message goes to when it names no channel", async () => {
     const action = createSendMessageAction(config, makeAdapter());
 
-    expect(action.preview!({ platform: "whatsapp", to: "guardian", text: "hi" })).toMatchObject({
+    expect(
+      await action.preview!({ platform: "whatsapp", to: "guardian", text: "hi" }),
+    ).toMatchObject({
       fields: [{ label: "Channel", value: "WhatsApp" }],
     });
-    expect(action.preview!({ platform: "email", to: "a@b.com", text: "hi" })).toMatchObject({
+    expect(await action.preview!({ platform: "email", to: "a@b.com", text: "hi" })).toMatchObject({
       fields: [{ label: "Channel", value: "Rome Email" }],
     });
-    expect(action.preview!({ platform: "agents", to: "Atlas", text: "hi" })).toMatchObject({
+    expect(await action.preview!({ platform: "agents", to: "Atlas", text: "hi" })).toMatchObject({
       fields: [
         { label: "Channel", value: "Agents" },
         { label: "To", value: "Atlas" },
@@ -588,29 +643,75 @@ describe("send_message preview", () => {
     });
   });
 
-  it("falls back to the raw channel name for an unmapped adapter", () => {
+  it("falls back to the raw channel name for an unmapped adapter", async () => {
     const action = createSendMessageAction(config, makeAdapter());
-    const payload = action.preview!({ channel: "matrix", threadId: "t1", text: "hi" });
+    const payload = await action.preview!({ channel: "matrix", threadId: "t1", text: "hi" });
 
     expect(payload).toMatchObject({ fields: [{ label: "Channel", value: "matrix" }] });
   });
 
-  it("names the agent a message goes to by name, but never shows an agent id", () => {
+  it("names the agent a message goes to by name, but never shows an agent id", async () => {
     const action = createSendMessageAction(config, makeAdapter("agents"));
     const id = "0b6f6f8e-8a4c-4f3e-9c9d-2f1a3b4c5d6e";
 
-    expect(action.preview!({ channel: "agents", to: "Atlas", text: "hi" })).toMatchObject({
+    expect(await action.preview!({ channel: "agents", to: "Atlas", text: "hi" })).toMatchObject({
       fields: [
         { label: "Channel", value: "Agents" },
         { label: "To", value: "Atlas" },
       ],
     });
-    expect(action.preview!({ channel: "agents", to: id, text: "hi" })).toMatchObject({
+    expect(await action.preview!({ channel: "agents", to: id, text: "hi" })).toMatchObject({
       fields: [{ label: "Channel", value: "Agents" }],
     });
     expect(
-      JSON.stringify(action.preview!({ channel: "agents", to: id, text: "hi" })),
+      JSON.stringify(await action.preview!({ channel: "agents", to: id, text: "hi" })),
     ).not.toContain(id);
+  });
+
+  describe("with the account it goes out from", () => {
+    const BOT = "0b6f6f8e-8a4c-4f3e-9c9d-2f1a3b4c5d6e";
+    const HOME = "1b6f6f8e-8a4c-4f3e-9c9d-2f1a3b4c5d6e";
+    const NEWS = "2b6f6f8e-8a4c-4f3e-9c9d-2f1a3b4c5d6e";
+    const held = (name: string, platform: string, service: string, account: string | null) => ({
+      name,
+      platform,
+      shownAs: { service, account },
+      sendable: true,
+    });
+    const bot = held(BOT, "telegram", "Telegram bot", "Rome (@rome_bot)");
+    const work = held("whatsapp", "whatsapp", "WhatsApp", "+15550001");
+    const home = held(HOME, "whatsapp", "WhatsApp", "+15550002");
+    const news = held(NEWS, "linkedin", "LinkedIn", null);
+    const linkedin = held("linkedin", "linkedin", "LinkedIn", "Ann");
+    const personal = held("telegram_user", "telegram", "Telegram account", "Ann (@ann)");
+    const left = { name: "old", platform: "telegram", sendable: false };
+
+    it.each([
+      { accounts: [bot, left], channel: BOT, shown: "Telegram" },
+      { accounts: [work, bot], channel: "whatsapp", shown: "WhatsApp" },
+      { accounts: [news], channel: NEWS, shown: "LinkedIn" },
+      { accounts: [linkedin], channel: "linkedin", shown: "linkedin" },
+      { accounts: [linkedin, news], channel: NEWS, shown: "LinkedIn" },
+      { accounts: [bot, personal], channel: BOT, shown: "Telegram bot · Rome (@rome_bot)" },
+      { accounts: [work, home], channel: "whatsapp", shown: "WhatsApp · +15550001" },
+      { accounts: [work, home], channel: HOME, shown: "WhatsApp · +15550002" },
+      { accounts: [work, home], channel: "gone", shown: "gone" },
+    ])("shows $shown", async ({ accounts: list, channel, shown }) => {
+      const action = createSendMessageAction(config, { ...makeAdapter(), list: async () => list });
+      expect(await action.preview!({ channel, threadId: "t1", text: "hi" })).toMatchObject({
+        fields: [{ label: "Channel", value: shown }],
+      });
+    });
+
+    it("still shows a card when the accounts cannot be read", async () => {
+      const list = async () => {
+        throw new Error("down");
+      };
+      const action = createSendMessageAction(config, { ...makeAdapter(), list });
+      expect(await action.preview!({ channel: "whatsapp", text: "hi" })).toMatchObject({
+        fields: [{ label: "Channel", value: "WhatsApp" }],
+      });
+    });
   });
 });
 

@@ -221,8 +221,10 @@ export class ConnectionIntros {
     const { service, stillConnected } = this.#deps;
     const chatId = fromChat ?? (await service.ensureChatId(owner));
     const connected = () => stillConnected({ kind, connectionId });
-    const ready = await this.#sourceReady(kind);
-    const enabled = ready && connected() && (await this.#follow(kind, autoFollow, chatId, owner));
+    const target = await this.#mailboxReady(kind, connectionId);
+    const ready = target !== null;
+    const enabled =
+      ready && connected() && (await this.#follow(kind, target, autoFollow, chatId, owner));
     const language = await service.language().catch(() => null);
     // Disconnected meanwhile: there is nothing to say.
     if (!connected()) return "none";
@@ -232,9 +234,10 @@ export class ConnectionIntros {
     return "intro";
   }
 
-  /** Follows `source` for `owner`; false when it did not turn on. */
+  /** Follows the mailbox at `target` for `owner`; false when it did not turn on. */
   async #follow(
     source: string,
+    target: string,
     { kinds }: AutoFollow,
     chatId: string,
     owner: ConciergeOwner,
@@ -242,8 +245,10 @@ export class ConnectionIntros {
     try {
       const following = this.#deps.following();
       if (!following) return false;
+      // Also over the chat and delivery of one that was connected before: Rome says next, in this
+      // chat, that alerts are on.
       await following.follow(
-        { source, kinds, delivery: { now: true, digest: true }, chatId },
+        { source, target, kinds, delivery: { now: true, digest: true }, chatId },
         owner,
       );
       return true;
@@ -256,16 +261,16 @@ export class ConnectionIntros {
     }
   }
 
-  /** Waits until `source` can be followed; false when it cannot be in time. */
-  async #sourceReady(source: string): Promise<boolean> {
+  /** Waits until the mailbox can be followed, and answers its address; null when it cannot be in time. */
+  async #mailboxReady(source: string, connectionId: string): Promise<string | null> {
     const sleep = this.#deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     const deadline = this.#now() + (this.#deps.readyWaitMs ?? READY_WAIT_MS);
     for (;;) {
       const following = this.#deps.following();
-      const status = following ? await following.sourceStatus(source).catch(() => null) : null;
-      if (status === "ready") return true;
+      const now = await following?.sourceStatus(source, connectionId).catch(() => null);
+      if (now?.status === "ready") return now.target;
       // A provider that failed to answer lists no source, so "none" can pass too.
-      if (this.#now() >= deadline) return false;
+      if (this.#now() >= deadline) return null;
       await sleep(READY_POLL_MS);
     }
   }

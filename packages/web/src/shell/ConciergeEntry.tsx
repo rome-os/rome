@@ -110,7 +110,7 @@ function UnreadCorner({ count, label }: { count: number; label: string }) {
   );
 }
 
-/** A platform's logo or an app's glyph alone, in the color of a topic chat's `#`. */
+/** A platform's logo alone, in the color of a topic chat's `#`. */
 function TintedMark({ url, ...data }: { url: string } & HTMLAttributes<HTMLSpanElement>) {
   return (
     <span
@@ -590,15 +590,13 @@ function ConciergeTopicEntry({
                 fallback={<MessagesSquare aria-hidden className="size-4 shrink-0" />}
               />
             ) : chat.appId ? (
-              app?.markUrl ? (
-                <TintedMark data-topic-app-icon url={app.markUrl} />
-              ) : app?.iconUrl ? (
+              app?.iconUrl ? (
                 <img
                   src={app.iconUrl}
                   alt=""
                   aria-hidden
                   data-topic-app-icon
-                  className="size-4 shrink-0 rounded-4 object-cover grayscale"
+                  className="size-4 shrink-0 rounded-4 object-cover"
                 />
               ) : (
                 <AppWindow aria-hidden className="size-4 shrink-0" data-topic-app-icon />

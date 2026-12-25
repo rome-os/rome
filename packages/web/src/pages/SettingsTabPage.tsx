@@ -36,6 +36,7 @@ import type {
 import { artifactLocalName } from "@/lib/artifact-name";
 import { getApiErrorMessage } from "@/lib/api-error";
 import { fetchJson } from "@/lib/fetch-json";
+import { awaitsFirstRead } from "@/lib/first-read";
 import { setPresentationMode, usePresentationMode } from "@/lib/presentation-mode";
 import { relativeTime } from "@/lib/routine-language";
 import { cn } from "@/lib/utils";
@@ -100,6 +101,8 @@ import {
   ADVANCED_EASTER_EGG_INITIAL_SEQUENCE,
   advanceAdvancedEasterEggSequence,
 } from "@/lib/advanced-easter-egg";
+import { InlineSkeleton } from "@/components/inline-skeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { AppKeysRow, VaultRow } from "@/components/app-keys-section";
 import { ConnectionsSection } from "@/components/ConnectionsSection";
 import { AiToolsPanel } from "@/components/ai-tools-panel";
@@ -107,6 +110,7 @@ import { SystemVersionRow } from "@/components/system-upgrade-section";
 import { SystemDiagnosisRow } from "@/components/system-diagnosis-section";
 import { RelayOwnerFailuresList, type RelayOwnerFailures } from "@/components/relay-owner-failures";
 import { useInvalidateSettings, usePatchSettings, useSettings } from "@/hooks/use-settings";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { useTheme } from "@/hooks/use-theme";
 import { useVoiceInputInfo } from "@/hooks/use-voice-input-info";
 import { StatusIndicator } from "@/lib/connection-status";
@@ -164,12 +168,6 @@ export function settingsMenuTabs(): readonly Tab[] {
 function tabIsAvailable(tab: Tab) {
   return tab !== "This Mac" || !!desktopMacPermissions();
 }
-
-// Only these tabs wait for the settings (/api/settings). Team, Connections,
-// Devices and Favors own their requests, and General reads the theme/i18n context, the Mac app
-// and the AI accounts, so neither the initial settings load nor a settings failure has anything
-// to say about them — gating every tab on one request would strand a guardian on a healthy tab.
-const SETTINGS_BACKED_TABS: ReadonlySet<Tab> = new Set<Tab>(["Advanced"]);
 
 export function tabToSlug(tab: Tab): string {
   return tab.toLowerCase().replace(/\s+/g, "-");
@@ -252,65 +250,48 @@ export default function SettingsPage() {
     return <Navigate to="/settings/general" replace />;
   }
 
-  // The frame, heading and nav render unconditionally: gating them on `loading`
-  // reintroduced the whole-page swap this page is supposed to have stopped, and
-  // it hid the nav during the wait so no other tab was reachable.
-  const tabNeedsSettings = SETTINGS_BACKED_TABS.has(activeTab);
-
   return (
     <Page>
-      {tabNeedsSettings && loading ? (
-        <p className="text-ui text-muted-foreground">{t("page.loading")}</p>
-      ) : tabNeedsSettings && loadError ? (
+      {activeTab === "General" && <GeneralSection />}
+      {activeTab === "Team" && (
         <Measure>
-          <Card>
-            <CardContent className="flex flex-col items-start gap-3">
-              <p className="text-ui text-destructive">{loadError}</p>
-              <Button type="button" size="sm" onClick={() => void settingsQuery.refetch()}>
-                <RefreshCw data-icon="inline-start" />
-                {t("page.retry")}
-              </Button>
-            </CardContent>
-          </Card>
+          <TeamSection />
         </Measure>
-      ) : (
-        <>
-          {activeTab === "General" && <GeneralSection />}
-          {activeTab === "Team" && (
-            <Measure>
-              <TeamSection />
-            </Measure>
-          )}
-          {activeTab === "Connections" && (
-            <ConnectionsSection
-              kinds={connections.kinds}
-              connections={connections.connections}
-              addByUrl={connections.addByUrl}
-              loading={connections.loading}
-              error={connections.error}
-              onRefresh={connections.refresh}
-              onFlash={(message) => toast.error(message)}
-            />
-          )}
-          {activeTab === "Devices" && (
-            <Measure>
-              <DevicesSection />
-            </Measure>
-          )}
-          {activeTab === "This Mac" && macPermissions && (
-            <Measure>
-              <ThisMacSettings bridge={macPermissions} />
-            </Measure>
-          )}
-          {activeTab === "Favors" && (
-            <Measure>
-              <FavorsSection />
-            </Measure>
-          )}
-          {activeTab === "Advanced" && (
-            <AdvancedSection settings={settings} onSave={saveSettings} saving={saving} />
-          )}
-        </>
+      )}
+      {activeTab === "Connections" && (
+        <ConnectionsSection
+          kinds={connections.kinds}
+          connections={connections.connections}
+          addByUrl={connections.addByUrl}
+          loading={connections.loading}
+          error={connections.error}
+          onRefresh={connections.refresh}
+          onFlash={(message) => toast.error(message)}
+        />
+      )}
+      {activeTab === "Devices" && (
+        <Measure>
+          <DevicesSection />
+        </Measure>
+      )}
+      {activeTab === "This Mac" && macPermissions && (
+        <Measure>
+          <ThisMacSettings bridge={macPermissions} />
+        </Measure>
+      )}
+      {activeTab === "Favors" && (
+        <Measure>
+          <FavorsSection />
+        </Measure>
+      )}
+      {activeTab === "Advanced" && (
+        <AdvancedSection
+          settings={loading || loadError ? null : settings}
+          loadError={loadError}
+          onRetry={() => void settingsQuery.refetch()}
+          onSave={saveSettings}
+          saving={saving}
+        />
       )}
     </Page>
   );
@@ -322,10 +303,15 @@ export default function SettingsPage() {
  */
 function GeneralSection() {
   const { t } = useTranslation("settings");
-  // Usage stays hidden until the settings are read, so a guardian who turned it
-  // off never sees it flash in.
-  const settings = useSettings().data as SettingsData | undefined;
-  const showUsage = settings ? (settings.showAiToolUsage ?? true) : false;
+  // Null until the settings are read: the account cards wait for it, so
+  // usage never flashes in for a guardian who turned it off.
+  const query = useSettings();
+  const settings = query.data as SettingsData | undefined;
+  const showUsage = settings
+    ? (settings.showAiToolUsage ?? true)
+    : awaitsFirstRead(query)
+      ? null
+      : false;
   return (
     <Measure>
       <Section className="gap-8">
@@ -598,6 +584,51 @@ function FavorRequestRow({
   );
 }
 
+function FavorsSkeleton({ packs }: { packs: number }) {
+  return (
+    <Section className="gap-8" aria-busy>
+      <span role="status" className="sr-only">
+        Loading favors...
+      </span>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {["Balance", "Earned", "Spent"].map((label) => (
+          <Card key={label}>
+            <CardContent>
+              <p className="text-ui text-muted-foreground">{label}</p>
+              <p className="mt-2 text-title">
+                <InlineSkeleton className="h-4 w-16" />
+              </p>
+              <p className="mt-1 text-aux">
+                <InlineSkeleton className="h-3 w-24" />
+              </p>
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+      <Section className="gap-1">
+        <h3 className="text-section text-foreground">Recharge</h3>
+        {packs === 0 ? (
+          <p className="py-4 text-ui">
+            <InlineSkeleton className="h-3.5 w-56 max-w-full" />
+          </p>
+        ) : (
+          <div className="grid gap-2 py-4 sm:grid-cols-2">
+            {Array.from({ length: packs }, (_, index) => (
+              <Skeleton key={index} className="h-[var(--control-h-md)]" />
+            ))}
+          </div>
+        )}
+      </Section>
+      <Section className="gap-1">
+        <h3 className="text-section text-foreground">Awaiting your payment decision</h3>
+        <p className="py-4 text-ui">
+          <InlineSkeleton className="h-3.5 w-56 max-w-full" />
+        </p>
+      </Section>
+    </Section>
+  );
+}
+
 function FavorsSection() {
   const { t } = useTranslation("settings");
   const query = useQuery({
@@ -627,6 +658,7 @@ function FavorsSection() {
   });
   const [busyRequest, setBusyRequest] = useState<string | null>(null);
   const [busyPack, setBusyPack] = useState<string | null>(null);
+  const skeletonPacks = useRememberedCount("favors.packs", query.data?.packs.length, 2);
 
   async function resolveRequest(request: FavorActionRequestView, decision: "pay" | "decline") {
     setBusyRequest(`${decision}:${request.id}`);
@@ -666,9 +698,7 @@ function FavorsSection() {
     }
   }
 
-  if (query.isLoading) {
-    return <p className="text-ui text-muted-foreground">Loading favors...</p>;
-  }
+  if (query.isLoading) return <FavorsSkeleton packs={skeletonPacks} />;
 
   if (query.isError || !query.data) {
     return (
@@ -867,16 +897,23 @@ function FavorsSection() {
 
 function AdvancedSection({
   settings,
+  loadError,
+  onRetry,
   onSave,
   saving,
 }: {
-  settings: SettingsData;
+  /** Null while they load or after that failed. Only the controls that show one wait for them. */
+  settings: SettingsData | null;
+  /** Why the settings could not load. The other rows keep working, with what was typed in them. */
+  loadError: string | null;
+  onRetry: () => void;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
   const { t } = useTranslation("settings");
   const [showEasterEgg, setShowEasterEgg] = useState(false);
   const sequenceRef = useRef(ADVANCED_EASTER_EGG_INITIAL_SEQUENCE);
+  const failure = loadError === null ? null : { message: loadError, onRetry };
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -903,8 +940,18 @@ function AdvancedSection({
         </SettingsGroup>
         <VoiceSection />
         <FeaturesSection />
-        <AccessControlSection settings={settings} onSave={onSave} saving={saving} />
-        <DeveloperSettingsSection settings={settings} onSave={onSave} saving={saving} />
+        <AccessControlSection
+          settings={settings}
+          failure={failure}
+          onSave={onSave}
+          saving={saving}
+        />
+        <DeveloperSettingsSection
+          settings={settings}
+          failure={failure}
+          onSave={onSave}
+          saving={saving}
+        />
         {showEasterEgg && <AdvancedEasterEggOverlay onClose={() => setShowEasterEgg(false)} />}
       </Section>
     </Measure>
@@ -930,36 +977,61 @@ function PresentationModeRow() {
   );
 }
 
+/** Why the settings behind a row could not load, and how to ask again. */
+interface SettingsFailure {
+  message: string;
+  onRetry: () => void;
+}
+
 function SettingsToggleRow({
   title,
   description,
   label,
   checked,
+  failure = null,
   onChange,
   disabled,
 }: {
   title: string;
   description?: string;
   label: string;
-  checked: boolean;
+  /** Null while the value loads. */
+  checked: boolean | null;
+  /** Shown in the row instead of its description and switch. */
+  failure?: SettingsFailure | null;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
 }) {
+  const { t } = useTranslation("settings");
   const id = useId();
   return (
     <FormRow>
       <FormRowHeading>
         <FormRowLabel htmlFor={id}>{title}</FormRowLabel>
-        {description && <FormRowDescription>{description}</FormRowDescription>}
+        {failure ? (
+          <FormRowDescription role="alert" className="text-destructive-fg">
+            {failure.message}
+          </FormRowDescription>
+        ) : (
+          description && <FormRowDescription>{description}</FormRowDescription>
+        )}
       </FormRowHeading>
       <FormRowControl>
-        <Switch
-          id={id}
-          aria-label={label}
-          checked={checked}
-          onCheckedChange={onChange}
-          disabled={disabled}
-        />
+        {failure ? (
+          <Button type="button" variant="outline" size="sm" onClick={failure.onRetry}>
+            {t("page.retry")}
+          </Button>
+        ) : checked === null ? (
+          <Skeleton className="h-4.5 w-[var(--switch-width-md)] rounded-full" />
+        ) : (
+          <Switch
+            id={id}
+            aria-label={label}
+            checked={checked}
+            onCheckedChange={onChange}
+            disabled={disabled}
+          />
+        )}
       </FormRowControl>
     </FormRow>
   );
@@ -967,10 +1039,12 @@ function SettingsToggleRow({
 
 function DeveloperSettingsSection({
   settings,
+  failure,
   onSave,
   saving,
 }: {
-  settings: SettingsData;
+  settings: SettingsData | null;
+  failure: SettingsFailure | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
@@ -979,7 +1053,12 @@ function DeveloperSettingsSection({
   return (
     <SettingsGroup title={t("advanced.developerSettings.title")}>
       <FormRows>
-        <AiToolUsageAdvancedSection settings={settings} onSave={onSave} saving={saving} />
+        <AiToolUsageAdvancedSection
+          settings={settings}
+          failure={failure}
+          onSave={onSave}
+          saving={saving}
+        />
         <TierModelMappingsRow settings={settings} onSave={onSave} saving={saving} />
       </FormRows>
     </SettingsGroup>
@@ -1036,19 +1115,19 @@ function TierModelMappingsRow({
   onSave,
   saving,
 }: {
-  settings: SettingsData;
+  settings: SettingsData | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
   const { t } = useTranslation("settings");
   const [open, setOpen] = useState(false);
   const [mappings, setMappings] = useState(() =>
-    normalizeTierModelMappings(settings.tierModelMappings),
+    normalizeTierModelMappings(settings?.tierModelMappings),
   );
 
   // Each opening starts from what is saved, not from edits left unsaved.
   function openSheet() {
-    setMappings(normalizeTierModelMappings(settings.tierModelMappings));
+    setMappings(normalizeTierModelMappings(settings?.tierModelMappings));
     setOpen(true);
   }
 
@@ -1080,7 +1159,13 @@ function TierModelMappingsRow({
         </FormRowHeading>
         <FormRowControl>
           {/* Reopening during a save would copy the settings from before it. */}
-          <Button type="button" variant="outline" size="sm" onClick={openSheet} disabled={saving}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={openSheet}
+            disabled={saving || settings === null}
+          >
             {t("advanced.tierModelMappings.edit")}
           </Button>
         </FormRowControl>
@@ -1302,14 +1387,28 @@ function VoiceSection() {
   // Whether Rome Cloud can serve voice input changes, so ask again each time
   // Settings opens. The microphone row shows this answer rather than asking again.
   const info = useVoiceInputInfo({ refetchOnMount: "always" });
-  if (!info.isError && !info.data?.available) return null;
+  const remembered = useRememberedCount(
+    "voice-settings",
+    info.data && Number(info.data.available),
+    // Rome Cloud offers voice to some accounts only.
+    0,
+  );
+  // Until the first check ends, retries included. A failed one shows the group,
+  // whose first row says so, and stays while it is asked again.
+  const checking = awaitsFirstRead(info);
+  if (checking ? remembered === 0 : !info.isError && info.data?.available === false) return null;
 
   return (
     <SettingsGroup title={t("voice.title")}>
       <FormRows>
-        <VoiceInputRow info={info.data} failed={info.isError} />
-        <VoiceConversationRows />
-        <VoiceTermsRow />
+        <VoiceInputRow
+          info={info.data}
+          failed={!checking && (!info.data || info.isError)}
+          checking={checking}
+        />
+        {/* The group can still turn out not to be offered, so nothing in it acts before that. */}
+        <VoiceConversationRows ready={!checking} />
+        <VoiceTermsRow ready={!checking} />
       </FormRows>
     </SettingsGroup>
   );
@@ -1331,18 +1430,22 @@ function FeaturesSection() {
 
 function AiToolUsageAdvancedSection({
   settings,
+  failure,
   onSave,
   saving,
 }: {
-  settings: SettingsData;
+  settings: SettingsData | null;
+  failure: SettingsFailure | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
   const { t } = useTranslation("settings");
-  const [enabled, setEnabled] = useState(settings.showAiToolUsage ?? true);
+  // The guardian's own choice here, over the saved one.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const enabled = settings && (chosen ?? settings.showAiToolUsage ?? true);
 
   function toggle(next: boolean) {
-    setEnabled(next);
+    setChosen(next);
     void onSave({ showAiToolUsage: next });
   }
 
@@ -1351,6 +1454,7 @@ function AiToolUsageAdvancedSection({
       title={t("advanced.aiToolUsage.title")}
       label={t("advanced.aiToolUsage.toggleLabel")}
       checked={enabled}
+      failure={failure}
       onChange={toggle}
       disabled={saving}
     />
@@ -1443,10 +1547,12 @@ function AdvancedEasterEggOverlay({ onClose }: { onClose: () => void }) {
 
 function AccessControlSection({
   settings,
+  failure,
   onSave,
   saving,
 }: {
-  settings: SettingsData;
+  settings: SettingsData | null;
+  failure: SettingsFailure | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
@@ -1460,7 +1566,8 @@ function AccessControlSection({
           title={t("advanced.feedback.agentReports.title")}
           description={t("advanced.feedback.agentReports.description")}
           label={t("advanced.feedback.agentReports.toggleLabel")}
-          checked={settings["feedback.agentReportsEnabled"] ?? true}
+          checked={settings && (settings["feedback.agentReportsEnabled"] ?? true)}
+          failure={failure}
           onChange={(enabled) => void onSave({ "feedback.agentReportsEnabled": enabled })}
           disabled={saving}
         />

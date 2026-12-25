@@ -106,6 +106,16 @@ describe("a service with one account", () => {
     expect(screen.getByRole("button", { name: "Reconnect Gmail" })).toBeTruthy();
   });
 
+  it("says that a permission was not allowed, with Reconnect beside it", () => {
+    renderService("google", [
+      mailbox("g1", "ada@example.com", {
+        status: { state: "broken", reason: "permission-missing" },
+      }),
+    ]);
+    expect(screen.getAllByText("Some permissions weren't allowed")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Reconnect Gmail" })).toBeTruthy();
+  });
+
   it("disconnects once the guardian confirms what it costs", async () => {
     const onRefresh = rs.fn();
     renderService("google", [mailbox("g1", "ada@example.com")], { onRefresh });

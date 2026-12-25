@@ -148,7 +148,9 @@ describe("connect_service", () => {
       kindState: (kind) => states[kind] ?? null,
     });
     const working = await tool!.handler({ kind: "github" });
-    expect(working.content[0]!.text).toBe("GitHub is already connected. Go ahead; no card shown.");
+    expect(working.content[0]!.text).toContain(
+      "GitHub is already connected. Go ahead; no card shown.",
+    );
     // A broken one gets the card that connects it again.
     states.github_app = "broken";
     const broken = await tool!.handler({ kind: "github" });

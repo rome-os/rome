@@ -88,14 +88,21 @@ function rome() {
         };
       }),
   };
-  const world = { mailbox: "https://relay.example/h/box.sig" as string | null, held: [ID] };
+  const world = {
+    mailbox: "https://relay.example/h/box.sig" as string | null,
+    held: [ID],
+    otherFollowed: false,
+  };
   const claims = new MailboxClaims(() => {});
   /** Rome's own process: a restart makes these anew. */
   const boot = () => {
     const posted = new PostedEvents({
       mailboxUrl: async () => world.mailbox,
       claimMailbox: () => claims.claim(),
-      holds: (name, id) => name === "forge" && world.held.includes(id),
+      connectionsTo: (name) => (name === "forge" ? world.held : []),
+      hasSyncState: (id) => id === "other" && world.otherFollowed,
+      wantedBeside: () => [],
+      cloudSecret: () => "cloud",
     });
     const deliver = routeByUrl({
       byHeaders: async () => ({ status: 404 }),
@@ -147,6 +154,24 @@ function rome() {
       await stop();
       process = boot();
     },
+    /** Has a second connection follow, for which only `p2` is. Answers how to stop it. */
+    async followBeside() {
+      world.held = [ID, "other"];
+      world.otherFollowed = true;
+      const read = ({ body }: { body: Uint8Array | null }, known: Known<object>) =>
+        JSON.parse(Buffer.from(body ?? []).toString()).id === "p2"
+          ? { ...known, events: [] }
+          : null;
+      const fiber = Effect.runFork(
+        process.posted.follow("forge", "other", {
+          read,
+          sync: () =>
+            Effect.succeed({ data: {}, syncBy: Date.now() + HOUR, events: [], refused: [] }),
+        })({ wanted: [push("a/b")], syncState: null, save: () => Effect.void }),
+      );
+      await settle();
+      return () => Effect.runPromise(Fiber.interrupt(fiber));
+    },
     /** The status the relay gets: 200 taken, 400 rejected, 503 not yet. */
     async post(body: object, { url = forge.hook?.url, secret = forge.hook?.secret } = {}) {
       const text = JSON.stringify(body);
@@ -173,17 +198,60 @@ it("has the service post to the connection's own URL, and hands over what it pos
   expect(ids()).toEqual(["p1"]);
 });
 
-it("rejects a request the service did not send, and one for no connection", async () => {
-  const { follow, post, world, forge, ids } = rome();
+it("rejects a request the service did not send, and one for a connection that is gone", async () => {
+  const { follow, post, world, ids } = rome();
   await follow(push("a/b"));
   expect(await post({ id: "p1" }, { secret: "guessed" })).toBe(400);
-  const { url } = forge.hook!;
-  expect(await post({ id: "p1" }, { url: url.replace(ID, "other") })).toBe(400);
-  expect(await post({ id: "p1" }, { url: `${url}/below` })).toBe(400);
-  expect(await post({ id: "p1" }, { url: url.replace(`/${ID}`, "") })).toBe(400);
   world.held = [];
   expect(await post({ id: "p1" })).toBe(400);
   expect(ids()).toEqual([]);
+});
+
+it("knows whose a request is by what it holds, and not by its URL", async () => {
+  const { follow, post, forge, ids } = rome();
+  await follow(push("a/b"));
+  const { url } = forge.hook!;
+  const service = url.replace(`/${ID}`, "");
+  for (const [id, each] of [service, `${service}/other`, `${url}/below`].entries())
+    expect(await post({ id: `p${id}` }, { url: each })).toBe(200);
+  expect(ids()).toEqual(["p0", "p1", "p2"]);
+});
+
+it("has a request sent again for two minutes at most while its connection is away", async () => {
+  const { follow, stop, reboot, post } = rome();
+  await pass(2 * 60_000);
+  await follow(push("a/b"));
+  await stop();
+  expect(await post({ id: "p1" })).toBe(503);
+  await pass(2 * 60_000);
+  expect(await post({ id: "p1" })).toBe(400);
+  await reboot();
+  expect(await post({ id: "p1" })).toBe(503);
+});
+
+it("has a request sent again that is also for a connection that is away, and no other", async () => {
+  const { follow, followBeside, reboot, post } = rome();
+  await follow(push("a/b"));
+  const stopOther = await followBeside();
+  expect(await post({ id: "p2" })).toBe(200);
+  await stopOther();
+  expect(await post({ id: "p1" })).toBe(200);
+  expect(await post({ id: "p2" })).toBe(503);
+  await followBeside();
+  expect(await post({ id: "p2" })).toBe(200);
+  // After a boot, nothing says yet what the other one follows.
+  await reboot();
+  await follow(push("a/b"));
+  expect(await post({ id: "p1" })).toBe(503);
+  await pass(2 * 60_000);
+  expect(await post({ id: "p1" })).toBe(200);
+});
+
+it("waits at a boot for no connection that follows nothing", async () => {
+  const { follow, post, world } = rome();
+  world.held = [ID, "other"];
+  await follow(push("a/b"));
+  expect(await post({ id: "p1" })).toBe(200);
 });
 
 it("has a request sent again while nothing follows", async () => {
@@ -332,13 +400,23 @@ it("reads on at once only while the service has more to tell", async () => {
   expect(forge.rounds).toBe(3);
 });
 
-it("holds a request that comes before the first round is through", async () => {
+it("has a request sent again until the first round is through", async () => {
   const { follow, forge, post } = rome();
   forge.then = Effect.sleep("2 seconds");
   await follow(push("a/b"));
-  const early = post({ id: "p1" });
+  expect(await post({ id: "p1" })).toBe(503);
   await pass(2_000);
-  expect(await early).toBe(200);
+  expect(await post({ id: "p1" })).toBe(200);
+});
+
+it("takes requests although the service cannot be told a new URL yet", async () => {
+  const { follow, forge, world, post, ids } = rome();
+  await follow(push("a/b"));
+  world.mailbox = "https://relay.example/h/new.sig";
+  forge.meets = Effect.fail(new NoAnswer({}));
+  await follow(push("a/b"));
+  expect(await post({ id: "p1" })).toBe(200);
+  expect(ids()).toEqual(["p1"]);
 });
 
 it("ends when the sign-in is refused, and has waiting requests sent again", async () => {

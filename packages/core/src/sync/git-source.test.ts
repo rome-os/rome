@@ -10,12 +10,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import Database from "better-sqlite3";
-import { drizzle } from "drizzle-orm/better-sqlite3";
 import { afterAll, afterEach, describe, expect, it } from "@rstest/core";
 import type { GithubGrantProfile } from "../connections/github/kind.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
-import type { DrizzleDb } from "../db/index.js";
 import { createTestDb } from "../test/db.js";
 import {
   GitSyncSource,
@@ -450,43 +447,14 @@ describe("githubCommitterIdentity", () => {
     }
   });
 
-  it("rejects when more than one GitHub connection exists", async () => {
-    // Model a legacy store before the Service-unique migration. The current
-    // schema cannot create this state, but this defensive read must still never
-    // silently choose one authority-bearing row if migration was bypassed.
-    const sqlite = new Database(":memory:");
-    sqlite.exec(`
-      CREATE TABLE connections (
-        id text PRIMARY KEY NOT NULL,
-        connection_kind text NOT NULL,
-        label text NOT NULL,
-        created_at integer NOT NULL
-      );
-      CREATE TABLE connection_grants (
-        custody text PRIMARY KEY NOT NULL,
-        state text NOT NULL,
-        credential text,
-        profile text,
-        granted_at integer,
-        grant_epoch text,
-        last_renewed_at integer,
-        degraded_at integer,
-        degraded_reason text,
-        platform text,
-        account_id text,
-        private_state text
-      );
-    `);
-    const db = drizzle(sqlite) as unknown as DrizzleDb;
+  it("names the account connected first when there are several", async () => {
+    const { db, close } = createTestDb();
     try {
       await seedGithubGrant(db, { login: "octocat" }, "conn-github-1");
-      await seedGithubGrant(db, { login: "hubot" }, "conn-github-2");
-
-      await expect(githubCommitterIdentity(db)).rejects.toThrow(
-        "expected at most one GitHub connection, found 2",
-      );
+      await seedGithubGrant(db, { login: "hubot" }, "conn-github-2", "github_app");
+      expect(await githubCommitterIdentity(db)).toMatchObject({ name: "octocat" });
     } finally {
-      sqlite.close();
+      close();
     }
   });
 });

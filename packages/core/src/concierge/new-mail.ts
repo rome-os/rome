@@ -6,8 +6,10 @@ import { Cause, Effect, Fiber, Option, Queue, Result } from "effect";
 import type {
   Connection,
   Connections,
+  HeldConnections,
   NotRun,
 } from "../connections/connection-layer/connections.js";
+import { sameAccount } from "../connections/connection-layer/following.js";
 import { type PullConnections, pullOf } from "../connections/pull-actions.js";
 import { NO_RELAY } from "../connections/posted-events.js";
 import type { NoAnswer } from "../connections/service-adapter.js";
@@ -21,8 +23,10 @@ const AGAIN_MS = 60_000;
 const LONGEST_MS = 60 * 60_000;
 const ADDRESS_MS = 30_000;
 
-interface Mailbox extends Pick<MailSource, "kind" | "label" | "topic"> {
+interface Mailbox extends Pick<MailSource, "kind" | "label"> {
   service: string;
+  /** What its new mail is published on. */
+  topic: string;
 }
 
 /** The services whose new mail Rome asks for. */
@@ -56,6 +60,7 @@ export interface NewMailDeps {
    *  follows it by itself. */
   subscribed(id: string): boolean;
   mailboxes: PullConnections;
+  held: Pick<HeldConnections, "all">;
   /** The URL of Rome's relay mailbox. Null while there is none. */
   relayUrl(): Promise<string | null>;
 }
@@ -63,6 +68,9 @@ export interface NewMailDeps {
 export class NewMail {
   readonly #changed = Effect.runSync(Queue.sliding<void>(1));
   #running?: Fiber.Fiber<never>;
+  /** The address each mailbox gave last, by connection, for while it cannot say. */
+  readonly #addresses = new Map<string, { address: string; turn: number }>();
+  #turns = 0;
 
   constructor(private readonly deps: NewMailDeps) {}
 
@@ -80,60 +88,95 @@ export class NewMail {
     Queue.offerUnsafe(this.#changed, undefined);
   }
 
-  /** Each mailbox, as a follow and an event wait ask for it. */
+  /** Each connected mailbox, and one that is not connected for a service without any. */
   sources(): MailSource[] {
-    return MAILBOXES.map((mailbox) => {
-      const { kind, label, topic } = mailbox;
-      let address: { of: string; text: string } | undefined;
-      const addressOf = async (id: string, read: (signal: AbortSignal) => Promise<string>) => {
-        if (address?.of !== id)
-          address = { of: id, text: await read(AbortSignal.timeout(ADDRESS_MS)) };
-        return address.text;
-      };
-      return {
+    const held = this.deps.held.all();
+    return MAILBOXES.flatMap((mailbox): MailSource[] => {
+      const { kind, label } = mailbox;
+      const connected = held.filter((each) => each.kind === kind);
+      if (connected.length === 0)
+        return [
+          {
+            kind,
+            label,
+            ensure: (dryRun) => this.ensure(mailbox, { dryRun }),
+            status: async () => this.#notConnected(label),
+          },
+        ];
+      const name = nameIn(connected, label);
+      return connected.map(({ connectionId, account }) => ({
         kind,
         label,
-        topic,
-        ensure: (dryRun) => this.#ensure(mailbox, dryRun),
-        status: async (): Promise<MailStatus> => {
-          const connection = this.deps.mailboxes
-            .all()
-            .find((each) => each.connectionKind === kind && each.state() === "working");
-          const pull = connection && (await pullOf(this.deps.mailboxes, connection.id));
-          if (!pull)
-            return {
-              status: "not_connected",
-              reason: `${label} is not connected. Connect it in Settings → Connections.`,
-            };
-          if (!(await this.deps.relayUrl())) return { status: "no_relay", reason: NO_RELAY };
-          try {
-            return {
-              status: "ready",
-              account: await addressOf(connection.id, (signal) => pull.address(signal)),
-            };
-          } catch (error) {
-            return {
-              status: "error",
-              reason: `${label} did not say which account is connected: ${messageOf(error)}`,
-            };
-          }
-        },
-      };
+        connectionId,
+        address: this.#addresses.get(connectionId)?.address ?? account.toLowerCase(),
+        ensure: (dryRun) => this.ensure(mailbox, { account, dryRun }),
+        status: () => this.#statusOf(connectionId, label, name(account)),
+      }));
     });
   }
 
-  /** Subscribes to the mailbox's new mail, or with `dryRun` only says whether Rome has. */
-  async #ensure({ service, label }: Mailbox, dryRun: boolean): Promise<MailAnswer> {
-    const connection = this.deps.connections.list().find((each) => each.service === service);
+  #notConnected(label: string): MailStatus {
+    return {
+      status: "not_connected",
+      reason: `${label} is not connected. Connect it in Settings → Connections.`,
+    };
+  }
+
+  async #statusOf(connectionId: string, label: string, name: string): Promise<MailStatus> {
+    const pull = await pullOf(this.deps.mailboxes, connectionId);
+    if (!pull)
+      return name === label
+        ? this.#notConnected(label)
+        : {
+            status: "not_connected",
+            reason: `${name} needs reconnecting. Reconnect it in Settings → Connections.`,
+          };
+    if (!(await this.deps.relayUrl())) return { status: "no_relay", reason: NO_RELAY };
+    try {
+      const turn = ++this.#turns;
+      const account = await pull.address(AbortSignal.timeout(ADDRESS_MS));
+      // One asked later knows it better.
+      if (turn > (this.#addresses.get(connectionId)?.turn ?? 0))
+        this.#addresses.set(connectionId, { address: account, turn });
+      return { status: "ready", account };
+    } catch (error) {
+      return {
+        status: "error",
+        reason: `${name} did not say which account is connected: ${messageOf(error)}`,
+      };
+    }
+  }
+
+  /**
+   * Subscribes to the new mail of `account`, or with `dryRun` only says whether Rome has.
+   * Without an account it is the service's only one. With several, a `dryRun` answers for
+   * all of them, and a subscription is refused, as is a name that several have.
+   */
+  async ensure(
+    { service, label }: Mailbox,
+    { account, dryRun }: { account?: string; dryRun: boolean },
+  ): Promise<MailAnswer> {
+    const all = this.deps.connections.list().filter((each) => each.service === service);
+    const meant =
+      account === undefined ? all : all.filter((each) => sameAccount(each.account, account));
+    const [connection] = meant;
     if (!connection)
       return { ok: false, error: `${service}_not_connected: ${label} is not connected.` };
-    const wanted = newMailOf(connection);
-    const there = this.deps.subscribed(wanted.id);
-    if (connection.state !== "working")
+    if (meant.length > 1 && !(dryRun && account === undefined))
       return {
         ok: false,
-        error: `${service}_connection_broken: ${label} needs reconnecting. Ask the guardian to reconnect ${label} in Settings → Connections.`,
+        error: `${label} has more than one account, so name the one it is about: ${meant.map((each) => each.account).join(", ")}.`,
       };
+    // One that is broken does not decide for the others when all are asked about.
+    const working = meant.filter(({ state }) => state === "working");
+    if (working.length === 0) {
+      const name = nameIn(all, label)(connection.account);
+      return {
+        ok: false,
+        error: `${service}_connection_broken: ${name} needs reconnecting. Ask the guardian to reconnect ${name} in Settings → Connections.`,
+      };
+    }
+    const there = working.every((each) => this.deps.subscribed(newMailOf(each).id));
     if (dryRun) return { ok: true, subscription: there ? "active" : "inactive" };
     const answer = await Effect.runPromise(Effect.result(this.#subscribe(connection)));
     // A pass during this call took the mailbox for subscribed to.
@@ -192,6 +235,10 @@ export class NewMail {
     });
   }
 }
+
+/** How a mailbox of the service is called: with its account where there are several. */
+const nameIn = (mailboxes: readonly unknown[], label: string) => (account: string) =>
+  mailboxes.length > 1 ? `${label} (${account})` : label;
 
 /** A `NoAnswer` has no words of its own: its cause says what went wrong. */
 function messageOf(error: unknown): string {

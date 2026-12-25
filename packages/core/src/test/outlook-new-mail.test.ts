@@ -72,13 +72,13 @@ it("tells each new mail once, and renews the subscription when Microsoft asks fo
   const s = rome();
   const booted = await s.boot();
   await booted.start();
-  const id = await booted.connect();
+  await booted.connect();
   expect(s.asked()).toEqual([
     "POST microsoft.gateway.test/v1/watch",
     "POST graph.microsoft.com/v1.0/subscriptions",
   ]);
   const hook = { ...s.graph.hook!, header: HEADER };
-  expect(hook.url).toBe(`${RELAY}/outlook/${id}`);
+  expect(hook.url).toBe(`${RELAY}/outlook`);
   s.graph.mails.push("m1");
   expect(await booted.post({ mailboxId: BOX }, hook)).toBe(200);
   expect(await booted.post({ mailboxId: BOX }, hook)).toBe(200);
@@ -98,6 +98,63 @@ it("tells each new mail once, and renews the subscription when Microsoft asks fo
     `GET graph.microsoft.com${DELTA}`,
   ]);
   expect(s.ids()).toEqual(["m1", "m2"]);
+});
+
+it("tells of two mailboxes' mail as each one's own, by the id Microsoft gives a mailbox", async () => {
+  const WORK = "yu@acme.com";
+  // By access token, which is the account's address.
+  const boxes: Record<string, { box: string; mails: string[] }> = {
+    [ME]: { box: BOX, mails: [] },
+    [WORK]: { box: "0009aaaa", mails: [] },
+  };
+  let hook = { url: "", secret: "" };
+  const world = mailWorld({
+    kind: "microsoft",
+    service: "outlook",
+    topic: TOPIC,
+    scopes: ["Mail.Read"],
+    gateway: GATEWAY,
+    answer: ({ method, url, body, token }) => {
+      if (url.origin === GATEWAY) {
+        const email = String(body?.userToken);
+        // It keeps one of each for a Rome, the newest.
+        hook = { url: String(body?.depositUrl), secret: String(body?.depositSecret) };
+        return Response.json({
+          mailboxId: boxes[email].box,
+          emailAddress: email,
+          notificationUrl: NOTIFY,
+          lifecycleNotificationUrl: `${GATEWAY}/microsoft/lifecycle`,
+          clientState: "v1.state",
+        });
+      }
+      const { box, mails } = boxes[token!];
+      if (method === "POST") return Response.json({ id: `sub-${box}` }, { status: 201 });
+      const from = Number(url.searchParams.get("$deltatoken") ?? 0);
+      return Response.json({
+        value: mails.slice(from).map((id) => ({ id, receivedDateTime: new Date().toISOString() })),
+        "@odata.deltaLink": `https://graph.microsoft.com${DELTA}?$deltatoken=${mails.length}`,
+      });
+    },
+  });
+  open.push(world.close);
+  const booted = await world.boot();
+  await booted.start();
+  await booted.connect({ token: ME });
+  await booted.connect({ email: WORK, token: WORK });
+  await pass(61_000);
+  world.asked();
+  const arrive = (email: string, id: string) => {
+    boxes[email].mails.push(id);
+    return booted.post({ mailboxId: boxes[email].box }, { ...hook, header: HEADER });
+  };
+  expect(await arrive(WORK, "w1")).toBe(200);
+  // Only the one mailbox is read.
+  expect(world.asked()).toEqual([`GET graph.microsoft.com${DELTA}`]);
+  expect(await arrive(ME, "m1")).toBe(200);
+  expect(world.told.map(({ data }) => [data.account, data.messageId])).toEqual([
+    [WORK, "w1"],
+    [ME, "m1"],
+  ]);
 });
 
 it("tells the mail that came while Microsoft was not announcing yet", async () => {
@@ -131,11 +188,11 @@ async function upgraded(keep: (s: ReturnType<typeof rome>, id: string) => void) 
     outlook && { connectionId: outlook.connectionId, subscription: newMailOf(outlook) },
   );
   await booted.start();
-  return { ...s, id };
+  return s;
 }
 const since = () => new Date(Date.now() - 60 * 60_000).toISOString();
 
-it("reads on after an upgrade with the subscription and secret it had, telling no mail twice", async () => {
+it("reads on after an upgrade with the subscription it had, telling no mail twice", async () => {
   const s = await upgraded(({ db }, connectionId) => {
     const value: OldMailWatch = {
       connectionId,
@@ -148,13 +205,13 @@ it("reads on after an upgrade with the subscription and secret it had, telling n
     db.insert(watchState).values({ kind: "microsoft", key: "mailbox", value }).run();
   });
   expect(s.ids()).toEqual(["while down"]);
-  expect(s.graph.hook).toEqual({ url: `${RELAY}/outlook/${s.id}`, secret: SECRET });
+  expect(s.graph.hook?.url).toBe(`${RELAY}/outlook`);
   expect(s.asked()).toEqual([
     "POST microsoft.gateway.test/v1/watch",
     "PATCH graph.microsoft.com/v1.0/subscriptions/sub-1",
     `GET graph.microsoft.com${DELTA}`,
   ]);
-  expect(s.db.select().from(watchState).all()).toEqual([]);
+  expect(s.db.select().from(watchState).all()).toMatchObject([{ kind: "rome_cloud" }]);
 });
 
 it("takes over what its Connector app kept", async () => {
@@ -172,7 +229,6 @@ it("takes over what its Connector app kept", async () => {
     );
   });
   expect(s.ids()).toEqual(["while down"]);
-  expect(s.graph.hook?.secret).toBe(SECRET);
   expect(s.asked()).toContain("PATCH graph.microsoft.com/v1.0/subscriptions/sub-1");
   expect(s.db.select().from(settings).all()).toEqual([]);
 });
@@ -185,5 +241,4 @@ it("starts from now when the Connector app kept no place", async () => {
       .run();
   });
   expect(s.ids()).toEqual([]);
-  expect(s.graph.hook?.secret).not.toBe(SECRET);
 });

@@ -133,6 +133,7 @@ function guidance(
         "Ask the person to clear the covering window, then call computer.refresh again.",
       ];
     }
+    // This version's helper never sends it, but a remote Mac on an older Rome app does.
     case "screen_covered": {
       const blocker = details.occluder;
       const owner = isWindowOccluder(blocker)

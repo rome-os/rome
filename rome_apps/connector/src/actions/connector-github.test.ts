@@ -18,7 +18,7 @@ describe("the Connector's GitHub actions", () => {
       data: { target: "acme/widgets", events: ["push"] },
     };
     const { runAction, subscribe } = harness(answer);
-    const input = { repo: "acme/widgets", events: ["push"] };
+    const input = { repo: "acme/widgets", events: ["push"], account: "octocat" };
     expect(await subscribe.execute(input)).toEqual(answer);
     expect(runAction).toHaveBeenCalledExactlyOnceWith("core:github_subscribe", input);
   });

@@ -26,6 +26,8 @@ rs.mock("../../connections/oauth/github-shell-integration.js", () => ({
   clearGithubShellIntegrationForProvider: rs.fn(async () => {}),
 }));
 rs.mock("../../connections/oauth/provider-token-files.js", () => ({
+  syncOtherGithubTokenFiles: rs.fn(async () => {}),
+  githubTokenUsage: rs.fn(() => []),
   syncProviderTokenFile: rs.fn(async () => {}),
   clearProviderTokenFile: rs.fn(async () => {}),
 }));
@@ -1145,26 +1147,6 @@ describe("POST /connections/:idOrKind/start", () => {
           status: "awaiting-redirect",
           url: "https://broker.example/authorize",
         });
-      });
-    });
-
-    it("keeps GitHub's setup checks, such as the GitHub App being connected", async () => {
-      const { app, registry } = harness();
-      registry.register(
-        makeOAuthProviderDescriptor(
-          "github",
-          {
-            ...brokered,
-            blockedBy: () => "GitHub App is connected.",
-          },
-          NO_POSTED_EVENTS,
-        ),
-      );
-      const { json } = await startAt(app, "github");
-      await rs.waitFor(async () => {
-        const poll = await app.request(`/setups/${json.cid}`);
-        const { state } = (await poll.json()) as { state: { status: string } };
-        expect(state.status).toBe("failed");
       });
     });
 

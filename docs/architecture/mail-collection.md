@@ -13,15 +13,15 @@ Following is asked when the collector takes the event, not when the mail arrived
 ## Collection acknowledges each mail
 
 The collector uses a durable `core:mail:<topic>` [subscription](../design/events.md) for each topic of the [mail watch](mail-watch.md).
-It [reads](pull.md) each mail through its connection, so a label is the one the mail has when it is read.
+It [reads](pull.md) each mail through the connection whose mailbox has the address the event names, so a label is the one the mail has when it is read.
 Publishing stores the event and its pending deliveries together. The collector hands the mail to Following, and answers `taken` once Following has stored it for everyone who follows the mailbox.
 It reads one message at a time per topic.
 After a failure, the retry delay starts at 30 seconds and doubles with up to 20% jitter, capped at one hour.
 The stored retry time survives a restart. Gmail and Outlook run independently.
-A disconnected mailbox returns `not_yet` without logging a failure or reading mail.
+A mailbox that is disconnected or needs reconnecting returns `not_yet` without logging a failure or reading mail, and holds up no other mailbox.
 It follows the same retry schedule. A connection that is made or fixed calls `retryNow()`, which makes pending mail eligible immediately.
 A handler that is slow to answer is logged, and the next message on that topic waits for it.
-Mail that is spam, deleted or gone by the time it is read is answered rejected, and so is mail published before the current connection was made: disconnecting the earlier one ended what Rome does with its mail.
+Mail that is spam, deleted or gone by the time it is read is answered rejected, and so is mail of a mailbox that is disconnected while another of the service is connected, and mail published before the current connection was made: disconnecting the earlier one ended what Rome does with its mail.
 
 The raw provider event remains available to routines and event waits unchanged.
 A mail follow has no routine of its own. One made before is removed at the next follow check.

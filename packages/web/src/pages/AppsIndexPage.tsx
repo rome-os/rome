@@ -22,6 +22,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 import { AppActionDropdownItems, getAppActionMenuEntries } from "@/components/app-action-menu";
 import { AppRemixDialog } from "@/components/app-remix-dialog";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { AppStoreSheet } from "@/components/AppStoreSheet";
@@ -42,6 +43,7 @@ import {
 } from "@rome-os/ui/page";
 import { useAppsList, useInvalidateApps } from "@/hooks/use-apps";
 import { useAppLifecycle } from "@/hooks/use-app-lifecycle";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { useLongPressMenu } from "@/hooks/use-long-press-menu";
 import { useSidebarPins } from "@/hooks/use-sidebar-pins";
 import { APP_NAV } from "@/shell/builtin-nav";
@@ -81,9 +83,10 @@ interface AppTileProps {
 }
 
 // On a phone the grid reads like a home screen: four tiles a row, each name one
-// small line cut with an ellipsis. Wider screens wrap the name to two lines.
+// small line cut with an ellipsis. Wider screens wrap the name to two lines, and
+// every name holds both, so a row's height never depends on which apps are in it.
 const TILE_NAME_CLASS =
-  "mt-2 w-full truncate text-center text-[length:var(--rome-font-size-13)] text-foreground sm:line-clamp-2 sm:whitespace-normal sm:break-words sm:text-ui";
+  "mt-2 w-full truncate text-center text-[length:var(--rome-font-size-13)] text-foreground sm:line-clamp-2 sm:min-h-[2lh] sm:whitespace-normal sm:break-words sm:text-ui";
 
 function AppTile({
   ariaLabel,
@@ -275,7 +278,9 @@ interface SectionHeaderProps {
 
 function SectionHeader({ title, count }: SectionHeaderProps) {
   return (
-    <div className="flex items-center gap-2">
+    // The empty `before` box is as tall as the pill at any text size, so the
+    // heading stays put when the count arrives.
+    <div className="flex items-center gap-2 before:invisible before:-mr-2 before:py-1 before:text-badge before:content-['\200b']">
       <SectionTitle>{title}</SectionTitle>
       {count !== null && count > 0 ? (
         <span className="rounded-full bg-primary/10 px-2 py-1 text-badge text-primary-text">
@@ -290,7 +295,7 @@ export default function AppsIndexPage() {
   const { t } = useTranslation("apps");
   const { t: tCommon } = useTranslation("common");
   const navigate = useNavigate();
-  const { apps, error: appsError } = useAppsList();
+  const { apps, error: appsError, awaitsFirst } = useAppsList();
   const invalidateApps = useInvalidateApps();
   const lifecycle = useAppLifecycle(apps);
   const loadError = appsError ? appsError.message || t("installed.errors.loadFailed") : null;
@@ -465,17 +470,26 @@ export default function AppsIndexPage() {
   const tileGridClass =
     "grid grid-cols-4 gap-x-2 gap-y-4 sm:grid-cols-[repeat(auto-fill,minmax(7rem,1fr))]";
 
+  // The loading tiles share the real tile's boxes, so a loaded one takes the same space.
   const renderSkeletonTiles = (prefix: string, count: number) =>
     Array.from({ length: count }).map((_, index) => (
       <div
         key={`skeleton:${prefix}:${index}`}
-        className="flex flex-col items-center gap-2 px-0 py-3 sm:p-3"
+        className="flex flex-col items-center px-0 py-3 sm:p-3"
         aria-hidden
       >
         <Skeleton className="h-14 w-14 rounded-16 sm:h-16 sm:w-16" />
-        <Skeleton className="h-3 w-16 sm:h-3.5 sm:w-18" />
+        <span className={TILE_NAME_CLASS}>
+          <InlineSkeleton className="h-3 w-16 max-w-full" />
+        </span>
       </div>
     ));
+
+  const loadedCount = (origin: InstalledAppCard["origin"]) =>
+    launcherApps?.filter((app) => app.origin === origin).length;
+  const mySkeletons = useRememberedCount("apps.local", loadedCount("local"), 1);
+  const storeSkeletons = useRememberedCount("apps.appstore", loadedCount("appstore"), 4);
+  const builtinSkeletons = useRememberedCount("apps.builtin", loadedCount("builtin"), 2);
 
   const myAppsCount =
     apps === null
@@ -613,45 +627,41 @@ export default function AppsIndexPage() {
             </EmptyStateAction>
           </EmptyState>
         ) : (
-          <div className="flex flex-col gap-6" aria-busy={apps === null}>
+          <div className="flex flex-col gap-6" aria-busy={awaitsFirst}>
             {showMySection ? (
               <Section aria-label={t("sections.my.title")}>
                 <SectionHeader title={t("sections.my.title")} count={myAppsCount} />
-                {apps === null ? (
-                  <div className={tileGridClass}>{renderSkeletonTiles("my", 4)}</div>
-                ) : (
-                  <div className={tileGridClass}>
-                    {visibleMyApps.map((app) => renderInstalledTile(app))}
-                    {/* Hidden while searching so the grid holds only matches. */}
-                    {isSearching ? null : (
-                      <GhostTile
-                        icon={<Plus className="h-6 w-6 sm:h-7 sm:w-7" />}
-                        label={t("sections.my.newApp")}
-                        onClick={startNewAppDraft}
-                      />
-                    )}
-                  </div>
-                )}
+                <div className={tileGridClass}>
+                  {awaitsFirst
+                    ? renderSkeletonTiles("my", mySkeletons)
+                    : visibleMyApps.map((app) => renderInstalledTile(app))}
+                  {/* Hidden while searching so the grid holds only matches. */}
+                  {isSearching ? null : (
+                    <GhostTile
+                      icon={<Plus className="h-6 w-6 sm:h-7 sm:w-7" />}
+                      label={t("sections.my.newApp")}
+                      onClick={startNewAppDraft}
+                    />
+                  )}
+                </div>
               </Section>
             ) : null}
 
             {showStoreSection ? (
               <Section aria-label={t("sections.appstore.title")}>
                 <SectionHeader title={t("sections.appstore.title")} count={storeAppsCount} />
-                {apps === null ? (
-                  <div className={tileGridClass}>{renderSkeletonTiles("appstore", 4)}</div>
-                ) : (
-                  <div className={tileGridClass}>
-                    {visibleStoreApps.map((app) => renderInstalledTile(app))}
-                    {isSearching ? null : (
-                      <GhostTile
-                        icon={<Store className="h-6 w-6 sm:h-7 sm:w-7" />}
-                        label={t("sections.appstore.browseStore")}
-                        onClick={() => setStoreOpen(true)}
-                      />
-                    )}
-                  </div>
-                )}
+                <div className={tileGridClass}>
+                  {awaitsFirst
+                    ? renderSkeletonTiles("appstore", storeSkeletons)
+                    : visibleStoreApps.map((app) => renderInstalledTile(app))}
+                  {isSearching ? null : (
+                    <GhostTile
+                      icon={<Store className="h-6 w-6 sm:h-7 sm:w-7" />}
+                      label={t("sections.appstore.browseStore")}
+                      onClick={() => setStoreOpen(true)}
+                    />
+                  )}
+                </div>
               </Section>
             ) : null}
 
@@ -660,7 +670,9 @@ export default function AppsIndexPage() {
                 <SectionHeader title={t("sections.builtin.title")} count={builtinCount} />
                 <div className={tileGridClass}>
                   {visibleBuiltins.map((entry) => renderBuiltinTile(entry))}
-                  {visibleBuiltinApps.map((app) => renderInstalledTile(app))}
+                  {awaitsFirst
+                    ? renderSkeletonTiles("builtin", builtinSkeletons)
+                    : visibleBuiltinApps.map((app) => renderInstalledTile(app))}
                 </div>
               </Section>
             ) : null}

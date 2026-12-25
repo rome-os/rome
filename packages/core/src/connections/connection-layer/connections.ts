@@ -140,6 +140,8 @@ export interface HeldConnection extends ConnectionRef {
   ) => Promise<ToolResult>;
   /** Absent while it needs reconnecting. */
   followEvents?: ServiceClient["followEvents"];
+  /** For when `followEvents` is absent. See `ServiceAdapter.followWhileBroken`. */
+  followWhileBroken?: ServiceClient["followEvents"];
 }
 
 /** The connections Rome has, and the services it knows. */
@@ -230,7 +232,13 @@ export class RomeConnections implements Connections {
   }
 
   tools(): readonly Tool[] {
-    const tools = new Map<string, Tool & { accounts: Tool["accounts"][number][] }>();
+    const tools = new Map<
+      string,
+      Omit<Tool, "annotations"> & {
+        accounts: Tool["accounts"][number][];
+        annotations?: Tool["annotations"];
+      }
+    >();
     for (const connection of this.deps.held.all()) {
       const { service, account } = connection;
       for (const { name, description, annotations, inputSchema, rome } of connection.tools) {
@@ -238,6 +246,8 @@ export class RomeConnections implements Connections {
         const known = tools.get(key);
         if (known) {
           known.accounts.push({ account, inputSchema });
+          // It only reads when it only reads in every account.
+          if (!annotations?.readOnlyHint) delete known.annotations;
           continue;
         }
         tools.set(key, {
@@ -370,7 +380,7 @@ export class RomeConnections implements Connections {
           reason: "which_account",
           message:
             account === undefined
-              ? `${label} has more than one account, so say which one in account, beside the arguments: ${accounts.join(", ")}. Nothing was run.`
+              ? `${label} has more than one account, so say which one in account: ${accounts.join(", ")}. Nothing was run.`
               : `More than one ${label} connection is named ${account}, so Rome cannot tell which is meant. Disconnect one in Settings → Connections. Nothing was run.`,
           accounts,
         }),

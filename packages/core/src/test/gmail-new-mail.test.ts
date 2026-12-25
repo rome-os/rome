@@ -1,7 +1,7 @@
 // Gmail's new mail, from the gateway's request to the event that routines hear.
 
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { newMailOf } from "../concierge/new-mail.js";
 import { type OldMailWatch, takeOverMailWatch } from "../db/repositories/old-mail-watches.js";
 import { events as eventsTable, settings, watchState } from "../db/schema.js";
@@ -117,9 +117,9 @@ describe("a connected mailbox", () => {
     s.arrive("before");
     const booted = await s.boot();
     await booted.start();
-    const id = await booted.connect();
+    await booted.connect();
     expect(s.asked()).toEqual(RENEW);
-    expect(s.google.hook?.url).toBe(`${RELAY}/gmail/${id}`);
+    expect(s.google.hook?.url).toBe(`${RELAY}/gmail`);
     const { secret, url } = s.google.hook!;
     s.arrive("m1");
     s.arrive("sent", ["SENT"]);
@@ -146,10 +146,9 @@ describe("a connected mailbox", () => {
   });
 
   it("takes only what the gateway signed", async () => {
-    const { announce, google, id, arrive, ids } = await started();
+    const { announce, arrive, ids } = await started();
     arrive("m1");
     expect(await announce({ secret: "guessed" })).toBe(400);
-    expect(await announce({ url: google.hook!.url.replace(id, "other") })).toBe(400);
     expect(ids()).toEqual([]);
   });
 
@@ -252,6 +251,34 @@ describe("a connected mailbox", () => {
     expect(s.ids()).toEqual(["m1"]);
   });
 
+  it("is noted while the sign-in is broken, also over a restart, and read after the reconnect", async () => {
+    const s = await started();
+    s.google.history = () => Response.json({}, { status: 401 });
+    s.world.renews = false;
+    await s.announce();
+    await settle();
+    expect(s.registry.get(s.id).state()).toBe("broken");
+    s.asked();
+    s.arrive("m1");
+    expect(await s.announce()).toBe(200);
+    expect(await s.announce({ secret: "guessed" })).toBe(400);
+    await s.stop();
+    const again = await s.boot();
+    await again.start();
+    s.arrive("m2");
+    expect(
+      await again.post(
+        { emailAddress: ME },
+        { ...s.google.hook!, header: "x-rome-google-signature" },
+      ),
+    ).toBe(200);
+    expect(s.asked()).toEqual([]);
+
+    s.google.history = undefined;
+    await again.connect({ id: s.id });
+    expect(s.ids()).toEqual(["m1", "m2"]);
+  });
+
   it("is ended at the gateway by a disconnect, and starts from now when connected again", async () => {
     const s = await started();
     s.asked();
@@ -297,15 +324,17 @@ describe("a follow or an event wait", () => {
 
   it("is told what is missing", async () => {
     const s = rome();
-    const { source, start, connect } = await s.boot();
+    const booted = await s.boot();
+    const { source: none, start, connect } = booted;
     await start();
-    expect(await source.ensure(true)).toEqual({
+    expect(await none.ensure(true)).toEqual({
       ok: false,
       error: "gmail_not_connected: Gmail is not connected.",
     });
-    expect(await source.status()).toMatchObject({ status: "not_connected" });
+    expect(await none.status()).toMatchObject({ status: "not_connected" });
     s.google.gateway = () => Response.json({ error: "no_gmail_access" }, { status: 403 });
     await connect({ scopes: ["openid"] });
+    const { source } = booted;
     expect(await source.status()).toMatchObject({ status: "not_connected" });
     for (const [body, status, error] of [
       [{ error: "no_gmail_access" }, 403, /This Google account has no mailbox/],
@@ -356,7 +385,12 @@ describe("a Rome that watched Gmail before", () => {
       await booted.start();
       return booted;
     };
-    return { ...s, id, upgrade, kept: () => s.db.select().from(watchState).all() };
+    return {
+      ...s,
+      id,
+      upgrade,
+      kept: () => s.db.select().from(watchState).where(eq(watchState.kind, "google")).all(),
+    };
   }
   const kept = (connectionId: string, historyId: string) => ({
     connectionId,
@@ -366,14 +400,22 @@ describe("a Rome that watched Gmail before", () => {
     position: { historyId },
   });
 
-  it("reads on from the same place, keeps the secret, and gives the gateway the new URL", async () => {
+  it("reads on from the same place, and gives the gateway the new URL and secret", async () => {
     const s = await before((id) => kept(id, "100"));
     s.arrive("while down");
     const first = await s.upgrade();
     expect(s.ids()).toEqual(["while down"]);
-    expect(s.google.hook).toEqual({ url: `${RELAY}/gmail/${s.id}`, secret: SECRET });
+    expect(s.google.hook?.url).toBe(`${RELAY}/gmail`);
+    expect(s.google.hook?.secret).not.toBe(SECRET);
     expect(s.kept()).toEqual([]);
     s.arrive("m2");
+    // On its way since before the upgrade.
+    expect(
+      await first.post(
+        { emailAddress: ME },
+        { url: `${RELAY}/gmail/${s.id}`, secret: SECRET, header: "x-rome-google-signature" },
+      ),
+    ).toBe(200);
     await first.post(
       { emailAddress: ME },
       { ...s.google.hook!, header: "x-rome-google-signature" },
@@ -439,7 +481,94 @@ describe("a Rome that watched Gmail before", () => {
     s.arrive("m1");
     await s.upgrade();
     expect(s.ids()).toEqual([]);
-    expect(s.google.hook?.secret).not.toBe(SECRET);
     expect(s.kept()).toEqual([]);
+  });
+});
+
+describe("a Rome that gave the gateway a URL and a secret for each mailbox", () => {
+  const SECRET = "s".repeat(64);
+  /** Rome as that version left it, and the gateway with what it was told then. */
+  async function before() {
+    const s = await started();
+    await pass(60_000);
+    await s.stop();
+    const old = { url: `${RELAY}/gmail/${s.id}`, secret: SECRET };
+    const state = s.store.syncStateOf(s.id) as {
+      data: { watch: object };
+      [field: string]: unknown;
+    };
+    const kept = {
+      ...state,
+      data: { secret: SECRET, watch: { ...state.data.watch, url: old.url } },
+      url: old.url,
+    };
+    s.db.delete(watchState).run();
+    s.store.putSyncState(s.id, kept);
+    s.google.hook = old;
+    s.asked();
+    const boot = async () => {
+      const booted = await s.boot();
+      return {
+        ...booted,
+        /** What the gateway posts, or what it posted while it had `to`. */
+        announce: (to = s.google.hook!) =>
+          booted.post({ emailAddress: ME }, { ...to, header: "x-rome-google-signature" }),
+      };
+    };
+    return { ...s, old, kept, boot };
+  }
+
+  it("tells the gateway the new ones at its first start, and still takes the old", async () => {
+    const s = await before();
+    s.arrive("while down");
+    const first = await s.boot();
+    await first.start();
+    expect(s.asked()).toEqual([...RENEW, HISTORY]);
+    expect(s.google.hook?.url).toBe(`${RELAY}/gmail`);
+    expect(s.google.hook?.secret).not.toBe(SECRET);
+    s.arrive("m1");
+    expect(await first.announce(s.old)).toBe(200);
+    s.arrive("m2");
+    expect(await first.announce()).toBe(200);
+    expect(s.ids()).toEqual(["while down", "m1", "m2"]);
+    await first.stop();
+    s.asked();
+    const second = await s.boot();
+    await second.start();
+    expect(s.asked()).toEqual([]);
+    s.arrive("m3");
+    expect(await second.announce(s.old)).toBe(200);
+    expect(s.ids()).toEqual(["while down", "m1", "m2", "m3"]);
+  });
+
+  it("takes the old while the gateway cannot be told", async () => {
+    const s = await before();
+    s.google.gateway = () => Response.json({}, { status: 502 });
+    const { start, announce } = await s.boot();
+    await start();
+    s.arrive("m1");
+    expect(await announce()).toBe(200);
+    expect(s.ids()).toEqual(["m1"]);
+    s.google.gateway = undefined;
+    await pass(10 * 60_000);
+    expect(s.google.hook?.url).toBe(`${RELAY}/gmail`);
+  });
+
+  it("takes both when it stopped before it saved that the gateway had been told", async () => {
+    const s = await before();
+    const first = await s.boot();
+    await first.start();
+    await first.stop();
+    s.store.putSyncState(s.id, s.kept);
+    s.google.gateway = () => Response.json({}, { status: 502 });
+    s.google.history = () => Response.json({}, { status: 503 });
+    const second = await s.boot();
+    await second.start();
+    s.arrive("m1");
+    expect(await second.announce(s.old)).toBe(200);
+    expect(await second.announce()).toBe(200);
+    s.google.history = undefined;
+    await pass(60_000);
+    expect(s.ids()).toEqual(["m1"]);
   });
 });

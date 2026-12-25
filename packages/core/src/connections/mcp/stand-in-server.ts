@@ -49,7 +49,7 @@ export async function standInMcpServer({ signIn = "none" }: StandInOptions = {})
   const requests: StandInRequest[] = [];
   const sessions = new Set<string>();
   const clients = new Set<string>();
-  const codes = new Map<string, { challenge: string; client: string }>();
+  const codes = new Map<string, { challenge: string; client: string; scope: string }>();
   const refreshTokens = new Set<string>();
   const accessTokens = new Set<string>(signIn === "key" ? ["the-key"] : []);
   let origin = "";
@@ -85,6 +85,9 @@ export async function standInMcpServer({ signIn = "none" }: StandInOptions = {})
     expiresIn: 3600,
     /** Whether a sign-in gives a refresh token. */
     refreshes: true,
+    /** True, and a sign-in gives one only when the page is asked for `offline_access`,
+     *  which only the authorization server lists. */
+    refreshNeedsScope: false,
     /** Refuses every access token given so far. */
     refuseTokens: () => accessTokens.clear(),
     /** Takes the person's consent back. */
@@ -101,7 +104,11 @@ export async function standInMcpServer({ signIn = "none" }: StandInOptions = {})
       const client = asked.get("client_id") ?? "";
       if (!clients.has(client)) throw new Error("unknown client");
       const code = randomUUID();
-      codes.set(code, { client, challenge: asked.get("code_challenge") ?? "" });
+      codes.set(code, {
+        client,
+        challenge: asked.get("code_challenge") ?? "",
+        scope: asked.get("scope") ?? "",
+      });
       return { state: asked.get("state") ?? "", code, iss: origin };
     },
     close: () =>
@@ -111,16 +118,19 @@ export async function standInMcpServer({ signIn = "none" }: StandInOptions = {})
       }),
   };
 
-  function tokens(): Answer {
+  function tokens(scope = "offline_access"): Answer {
     const access = randomUUID();
     accessTokens.add(access);
     const refresh = randomUUID();
-    if (standIn.refreshes) refreshTokens.add(refresh);
+    const refreshes =
+      standIn.refreshes &&
+      (!standIn.refreshNeedsScope || scope.split(" ").includes("offline_access"));
+    if (refreshes) refreshTokens.add(refresh);
     return ok({
       access_token: access,
       token_type: "Bearer",
       expires_in: standIn.expiresIn,
-      ...(standIn.refreshes ? { refresh_token: refresh } : {}),
+      ...(refreshes ? { refresh_token: refresh } : {}),
     });
   }
 
@@ -128,7 +138,11 @@ export async function standInMcpServer({ signIn = "none" }: StandInOptions = {})
     const instead = standIn.insteadOfSignIn(path);
     if (instead) return instead;
     if (path === `/.well-known/oauth-protected-resource${PATH}`)
-      return ok({ resource: standIn.address, authorization_servers: [origin] });
+      return ok({
+        resource: standIn.address,
+        authorization_servers: [origin],
+        ...(standIn.refreshNeedsScope ? { scopes_supported: ["read"] } : {}),
+      });
     if (path === "/.well-known/oauth-authorization-server")
       return ok({
         issuer: origin,
@@ -136,6 +150,7 @@ export async function standInMcpServer({ signIn = "none" }: StandInOptions = {})
         token_endpoint: `${origin}/token`,
         ...(standIn.registers ? { registration_endpoint: `${origin}/register` } : {}),
         response_types_supported: ["code"],
+        ...(standIn.refreshNeedsScope ? { scopes_supported: ["read", "offline_access"] } : {}),
         code_challenge_methods_supported: ["S256"],
         authorization_response_iss_parameter_supported: true,
       });
@@ -158,7 +173,7 @@ export async function standInMcpServer({ signIn = "none" }: StandInOptions = {})
       .update(form.get("code_verifier") ?? "")
       .digest("base64url");
     return code?.challenge === challenge && code.client === form.get("client_id")
-      ? tokens()
+      ? tokens(code.scope)
       : refusal("invalid_grant");
   }
 

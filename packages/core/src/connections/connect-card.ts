@@ -129,6 +129,7 @@ export function kindCardRequest(named: OAuthProvider, sources: KindSources): Con
       ? githubConnectKind({
           oauthConnected: sources.connected?.("github") ?? false,
           appOffered: connectableKinds().includes("github_app"),
+          appBroken: sources.kindState?.("github_app") === "broken",
         })
       : named;
   // A kind that already works needs no card; a broken one gets the card
@@ -136,11 +137,15 @@ export function kindCardRequest(named: OAuthProvider, sources: KindSources): Con
   if (sources.kindState?.(kind) === "working") {
     return {
       status: "answer",
-      message: `${connectCardLabel(kind)} is already connected. Go ahead; no card shown.`,
+      message: `${connectCardLabel(kind)} is already connected. Go ahead; no card shown. ${ANOTHER_ACCOUNT}`,
     };
   }
   return oauthCardRequest(kind);
 }
+
+/** For an agent whose person asked for one more account of a connected service. */
+export const ANOTHER_ACCOUNT =
+  "If they want another account of it: Settings › Connections shows Add account where the service takes several.";
 
 /** The card's closing words for the agent: it waits for the guardian. */
 export function cardShown(label: string): string {

@@ -72,6 +72,9 @@ function createProvider(id: ProviderId) {
   const naming = { atOpen: true };
   /** A completed turn can leave no position to branch at. */
   const positions = { reported: true };
+  /** The login turns run on. As on Codex, a thread stays on the one it started on. */
+  const login = { current: "own" };
+  const threadLogins = new Map<string, string>();
   const openSession = rs.fn(async (params: ModelSessionParams) => {
     opened.push(params);
     const session = createSessionFromRun(
@@ -84,6 +87,9 @@ function createProvider(id: ProviderId) {
         }
         if (failing.next > 0) {
           failing.next -= 1;
+          if (id === "openai") {
+            yield { type: "model_turn_started", modelTurnId: `turn-${calls.length}` };
+          }
           yield { type: "error", error: "quota exhausted" };
           return;
         }
@@ -107,14 +113,21 @@ function createProvider(id: ProviderId) {
       params.thread.kind === "resume"
         ? params.thread.modelThreadId
         : `${id}-thread-${opened.length}`;
-    return { ...session, modelThreadId: naming.atOpen ? modelThreadId : undefined };
+    if (!threadLogins.has(modelThreadId)) threadLogins.set(modelThreadId, login.current);
+    return {
+      ...session,
+      modelThreadId: naming.atOpen ? modelThreadId : undefined,
+      get needsNewThread() {
+        return threadLogins.get(modelThreadId) !== login.current;
+      },
+    };
   });
   const provider: ModelProvider = {
     id,
     builtinTools: new Set<string>(),
     openSession,
   };
-  return { provider, openSession, calls, opened, failing, stalling, naming, positions };
+  return { provider, openSession, calls, opened, failing, stalling, naming, positions, login };
 }
 
 function healthyState() {
@@ -433,6 +446,69 @@ describe("continuation notice through Sessions", () => {
     expect(prompt).not.toContain("<handoff>");
     expect(prompt).toContain("<executed_actions>\n- send_email(to: a@b.c, subject: Rent)");
     expect(prompt).toContain("Email the landlord about rent.");
+  });
+
+  it.each([
+    ["Rome credits", "ChatGPT"],
+    ["ChatGPT", "Rome credits"],
+  ])("starts a new thread that carries the chat when an open chat moves from %s to %s", async (from, to) => {
+    openai.login.current = from;
+    const manager = createManager({ handoffs: handoffsOver("- send_email(to: a@b.c)") });
+    const session = await acquire(manager, "openai/gpt-6-luna");
+    await chatTurn(session, "My locker code is 4417.");
+    const before = { provider: "openai", modelThreadId: "openai-thread-1" };
+    expect(session.canForkAt!(before)).toBe(true);
+
+    openai.login.current = to;
+    // Known before the next turn runs, so nobody starts a branch that fails.
+    expect(session.canForkAt!(before)).toBe(false);
+    await chatTurn(session, "What is my locker code?");
+    await chatTurn(session, "Thanks.");
+
+    // No turn asked the old thread for a handoff, and nothing resumed it.
+    expect(openai.opened.map((params) => params.thread)).toEqual([
+      { kind: "new" },
+      { kind: "new" },
+    ]);
+    expect(openai.calls).toHaveLength(3);
+    const prompt = openai.calls[1]?.prompt ?? "";
+    expect(prompt).toContain("<thread_context>");
+    expect(continuationOf(prompt)).toContain("My locker code is 4417.");
+    expect(continuationOf(prompt)).toContain("<executed_actions>\n- send_email(to: a@b.c)");
+    expect(continuationOf(openai.calls[2]?.prompt)).toBeNull();
+    expect(session.canForkAt!(before)).toBe(false);
+    expect(session.canForkAt!({ ...before, modelThreadId: "openai-thread-2" })).toBe(true);
+  });
+
+  it("starts a new thread on a cold open after a login change, and keeps it when its first turn fails", async () => {
+    openai.login.current = "Rome credits";
+    const handoffs = handoffsOver("- send_email(to: a@b.c)");
+    const first = createManager({ handoffs });
+    const session = await acquire(first, "openai/gpt-6-luna");
+    await chatTurn(session, "My locker code is 4417.");
+    await first.shutdown();
+
+    openai.login.current = "ChatGPT";
+    const second = createManager({ handoffs });
+    const reopened = await acquire(second);
+    expect(reopened.sessionId).toBe(session.sessionId);
+    openai.failing.next = 1;
+    await chatTurn(reopened, "What is my locker code?");
+    expect(continuationOf(openai.calls[1]?.prompt)).toContain("My locker code is 4417.");
+    const moved = openai.opened.length;
+    expect(openai.opened.at(-1)?.thread).toEqual({ kind: "new" });
+    expect(await sessionRepository.session(session.sessionId)).toMatchObject({
+      modelThreadId: `openai-thread-${moved}`,
+      model: "gpt-6-luna",
+    });
+    await second.shutdown();
+
+    await chatTurn(await acquire(createManager({ handoffs })), "Again?");
+    expect(openai.opened).toHaveLength(moved + 1);
+    expect(openai.opened.at(-1)?.thread).toEqual({
+      kind: "resume",
+      modelThreadId: `openai-thread-${moved}`,
+    });
   });
 
   it("has no position to branch at until a turn runs on the new provider's thread", async () => {

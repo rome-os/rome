@@ -8272,6 +8272,39 @@ describe("Webchat API", () => {
       expect(runForked).not.toHaveBeenCalled();
     });
 
+    it("returns a conflict instead of a chat when the answer is on a thread the chat has left", async () => {
+      const runForked = rs.fn(() => (async function* () {})());
+      deps.agentRunner = { run: deps.agentRunner.run.bind(deps.agentRunner), runForked };
+      const checkpoint = {
+        sessionId: "live-source-session",
+        turnId: TURN_ID,
+        provider: "openai",
+        modelThreadId: "credits-thread",
+        checkpointId: "provider-turn",
+      };
+      const release = rs.fn();
+      const canForkAt = rs.fn(() => false);
+      rs.spyOn(deps.agentSessionManager, "open").mockResolvedValue({
+        release,
+        canForkAt,
+        sessionId: "live-source-session",
+      } as unknown as AgentSession);
+      rs.spyOn(deps.sessionRepository, "deprecatedCheckpoint").mockResolvedValue(checkpoint);
+      const app = createWebchatRuntime(deps).routes;
+
+      const res = await app.request(`/chat/sessions/${SESSION_ID}/turns/${TURN_ID}/forks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: "Explain this" }),
+      });
+
+      expect(res.status).toBe(409);
+      await expect(res.json()).resolves.toMatchObject({ code: "turn_not_branchable" });
+      expect(canForkAt).toHaveBeenCalledWith(checkpoint);
+      expect(runForked).not.toHaveBeenCalled();
+      expect(release).toHaveBeenCalledTimes(1);
+    });
+
     it("creates the branch as an ordinary chat owned by the requesting person at 201", async () => {
       // The mocked runner below skips the real AgentRunner.runForked, which is
       // what creates the fork's Rome session row; seed it so promotion has a

@@ -42,11 +42,9 @@ connection. When the connection ends, its bindings end and the helper exits.
 ### Session
 
 `hello` requires `sessionApi: 8`. It accepts optional `locale`,
-`includeAccess`, `promptCode`, `coverCode` and `capturePromptCode` fields. When a password prompt blocks access,
+`includeAccess`, `promptCode` and `capturePromptCode` fields. When a password prompt blocks access,
 the helper sends `security_prompt_active` to connections that set `promptCode` to true.
-When another app's window covers the screen at shield level, it sends `screen_covered`,
-with that window in `occluder`, to connections that set `coverCode` to true.
-Other connections receive `console_unavailable` in both cases, with no `occluder`. A successful reply
+Other connections receive `console_unavailable`. A successful reply
 carries `instance`, `helperPid`, `sessionApi`, the resolved `locale`
 and, with `includeAccess`, the permission snapshot in `access`. The app and
 the helper ship together, so they share one protocol version.
@@ -122,28 +120,22 @@ covers both. Any program of the user can start the helper too, and then the
 helper has that program's grants. Nobody approves a
 session. System shields and unknown owners
 at shield level or higher block desktop access. The authenticated Window
-Server cursor is exempt.
+Server cursor is exempt, and so is a window whose owner has exited.
 
-A window from a third-party executable at shield level or higher does not
-lock the console either, but it can still hide the screen from the person. It blocks
-desktop access with `screen_covered`, which names the window, unless it is small. Small means
-the owner's windows at that level, together, cover at most 16 square points, such as
-the 1×1 window Baidu's input method keeps above the cursor. A window that
-cannot hide anything cannot fake a lock screen or cover the bound window.
-Adding an owner's windows together keeps it from tiling small ones over the screen.
-System executables, owners whose executable cannot be read, and windows
-without bounds never count as small. Keyboard input passes over a small
-window that overlaps the bound window, since keys go to the target's
-process. A pointer location inside the small window still blocks.
+A window of another third-party app above the normal window level does not lock
+the console, whatever its level or size, and does not block input. Clicks and keys
+go to the target process, so an input method's candidate window, a screen tint or a
+remote-control overlay does not receive them. Such a window can hide the target
+from the person while the agent works in it. See
+[the ADR](../../../../docs/adrs/other-apps-windows-do-not-lock-computer-use.md).
+An owner counts as third-party when its executable can be read and lies outside
+the system folders. At the normal level, another app's window blocks a pointer
+location inside it but not keys. The target app's own menus and popovers above the
+bound window keep their own rules.
 
-The remote-overlay allowlist currently contains UU Remote's server. The
-helper requires a verified Apple Developer ID signature with the exact
-Team ID and signing identifier, Hardened Runtime, a layer at or above the
-screen saver, and `kCGWindowSharingState == 0`. A matching overlay leaves
-the console available. For window input, AppKit must hit the bound window at the
-pointer location or at a point within the overlap for keyboard input.
-Untrusted intersecting overlays block these actions even if they accept no
-clicks.
+The login session's `CGSSessionScreenIsLocked` value adds a refusal when it is
+true. The key is undocumented, so a missing value proves nothing and the other
+checks still apply.
 
 For a display-sized Notification Center window, the helper reads banner and alert
 frames from Accessibility. Pointer input checks the requested point. Keyboard input
@@ -155,8 +147,9 @@ Window input can also exempt the system Dock at the `.dockWindow` level.
 The helper checks the canonical `/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock`
 path and requires an `anchor apple` signature with the `com.apple.dock` identifier.
 At the pointer location or per-display keyboard probes, AppKit must hit
-the bound window, a normal window below the Dock, or—for keyboard input—an
-allowed window owned by the target app below the screen-saver level.
+the bound window, a normal window below the Dock, another third-party app's
+overlay, or—for keyboard input—an allowed window owned by the target app below
+the screen-saver level.
 After hit-testing, the helper refreshes the stack and rechecks the process
 identity if the Dock window remains present.
 
@@ -378,6 +371,8 @@ Named keys are case-insensitive. Use `return`, `enter`, `tab`, `escape`,
 `backspace`, `delete` (forward delete), `space`, `up`, `down`, `left`,
 `right`, `home`, `end`, `page_up`, `page_down`, or `f1` through `f12`.
 A single character of up to 16 UTF-16 units uses the current keyboard layout.
+Without modifiers its key events also carry the character, so an input method
+such as Pinyin inserts it instead of starting a composition.
 Unmapped characters can use Unicode input when no modifiers are supplied.
 `type_text` accepts 1–16384 UTF-8 bytes and sends a key pair per grapheme.
 Graphemes over 16 UTF-16 units send one pair per Unicode scalar.
@@ -504,7 +499,6 @@ that crossed the final check can still reach its destination.
 | `security_prompt_active` | A macOS authentication prompt blocks window access. Open sessions can resume as soon as the person resolves it. |
 | `console_unavailable`, `accessibility_permission_required` | Unavailable graphical session or missing Accessibility grant |
 | `screen_capture_prompt_active` | A timed-out ScreenCaptureKit capture sees a raised `UserNotificationCenter` alert, likely macOS's screen-access consent prompt. Sent only to connections whose `hello` set `capturePromptCode`, while older hosts get `capture_failed`. |
-| `screen_covered` | Another app's window covers the screen at shield level. The session itself may be fine. `occluder` names the window. Sent only to connections whose `hello` set `coverCode`. |
 | `screen_recording_permission_required` | Missing grant for binding or capture, or loss of a grant seen by this helper |
 | `session_stopped` | Admission is closed |
 | `window_unavailable`, `process_identity_changed` | The helper cannot verify the window, its process, or the host process |

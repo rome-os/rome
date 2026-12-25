@@ -19,7 +19,8 @@ export interface ChatWakeSettings extends PolicyInput {
 
 /**
  * The guardian's chat settings and policies, applied in order: a chat switched
- * off stays quiet, so does another bot's message the chat does not take, a
+ * off stays quiet, so does a message from the person's other account, another bot's message
+ * the chat does not take, a
  * message that mentions only others where the chat ignores those, and one
  * addressed to nobody in a chat that wakes only on a mention. Then a policy
  * block blocks, and any other message wakes the agent: its sender was let in
@@ -28,6 +29,8 @@ export interface ChatWakeSettings extends PolicyInput {
 export function chatSettingsWake(settings: ChatWakeSettings): WakeGate {
   return (message) => {
     if (!settings.enabled) return "quiet";
+    // The agents of the two accounts would answer each other without end.
+    if (message.fromOwnOtherAccount) return "quiet";
     if (message.fromBot) {
       if (settings.botMessages === "ignore") return "quiet";
       if (settings.botMessages === "mentions" && message.addressing !== "mention") return "quiet";

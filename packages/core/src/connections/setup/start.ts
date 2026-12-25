@@ -100,12 +100,15 @@ export async function startConnectionSetup(
   const { idOrKind, grant, force = false, startedBy, returnOrigin } = request;
   const target = resolveTarget(registry, idOrKind);
   if (!target) return refused(404, "Unknown connection.");
-  if (!target.connectionId && !(await deps.offered(target.connectionKind))) {
-    return refused(404, "This kind of connection is not offered yet.");
-  }
   // Checked before anything below touches the account, so a start for a
   // grant with no setup changes nothing.
   const descriptor = registry.getDescriptor(target.connectionKind);
+  if (!target.connectionId) {
+    const offered = descriptor?.added
+      ? await deps.addByUrlOffered?.()
+      : await deps.offered(target.connectionKind);
+    if (!offered) return refused(404, "This kind of connection is not offered yet.");
+  }
   if (descriptor?.grant !== grant || !accessOf(descriptor).requestAccess) {
     return refused(404, "No setup for this grant.");
   }

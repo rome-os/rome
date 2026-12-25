@@ -260,16 +260,18 @@ export class ChannelRecordsRepository {
    * mints the Connection). A Connection that already has one keeps it. A
    * Connection of a linkable connection kind never takes over another account's
    * channel, so it starts with no history. A Connection of any other connection kind
-   * takes back the connection kind's unbacked channel, the one carrying the connection kind's
-   * name first. Failing that, it gets the connection kind's name if no channel holds
+   * takes back the channel its account had. Failing that, it takes back the
+   * connection kind's unbacked channel, the one carrying the connection kind's
+   * name first, but not another account's while a Connection of the kind has a
+   * channel. Failing that, it gets the connection kind's name if no channel holds
    * it, and a fresh opaque id otherwise. A linkable connection kind's channel gets an
    * opaque id, so its id is one no account ever had, unless the caller names
    * one (`id`, taken only while free). `domain` is a Feishu app's domain,
    * which decides its channel's platform. `account` is the account the Connection reaches, when
    * its grant reports one, and the channel records it; its platform decides
-   * the channel's. Which channel is taken back does not depend on it yet:
-   * names such as `email` and `whatsapp` still reach a connection kind's one
-   * channel.
+   * the channel's. An account that replaces the kind's only one takes over its
+   * channel, since names such as `email` and `whatsapp` reach a connection
+   * kind's one channel.
    */
   claim(
     exec: Exec,
@@ -285,19 +287,23 @@ export class ChannelRecordsRepository {
     const connectionKind = connection.connectionKind;
     const platform = connection.account?.platform ?? platformOf(connectionKind, connection.domain);
     const accountId = connection.account?.accountId ?? null;
-    const vacant =
+    const ofKind =
       this.linkOf(connectionKind) !== null
-        ? undefined
-        : exec
-            .select()
-            .from(channels)
-            .where(and(eq(channels.connectionKind, connectionKind), isNull(channels.connectionId)))
-            .all()
-            .sort(
-              (a, b) =>
-                Number(b.id === connectionKind) - Number(a.id === connectionKind) ||
-                a.createdAt.getTime() - b.createdAt.getTime(),
-            )[0];
+        ? []
+        : exec.select().from(channels).where(eq(channels.connectionKind, connectionKind)).all();
+    const unbacked = ofKind
+      .filter((row) => row.connectionId === null)
+      .sort(
+        (a, b) =>
+          Number(b.id === connectionKind) - Number(a.id === connectionKind) ||
+          a.createdAt.getTime() - b.createdAt.getTime(),
+      );
+    const vacant =
+      unbacked.find(
+        (row) =>
+          accountId !== null && row.platform === platform && row.platformAccountId === accountId,
+      ) ??
+      unbacked.find((row) => row.platformAccountId === null || unbacked.length === ofKind.length);
     if (vacant) {
       if (accountId !== null) releaseAccount(exec, platform, accountId, vacant.id);
       // A different account taking the channel back replaces the one it held.

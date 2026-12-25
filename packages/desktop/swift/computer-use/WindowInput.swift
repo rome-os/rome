@@ -237,7 +237,6 @@ struct WindowInput {
     static func verifyStack(_ rows: [[String: Any]], target: WindowRow, point: CGPoint?,
                             refreshRows: () -> [[String: Any]]?,
                             isWindowServer: (pid_t) -> Bool,
-                            trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches,
                             windowHit: (CGPoint) -> CGWindowID? = { _ in nil },
                             trustedDock: ([String: Any]) -> (() -> Bool)? = TrustedDockOverlay.verified,
                             notificationFrames: ([String: Any], CGRect) -> [CGRect]? = notificationBannerFrames,
@@ -271,6 +270,13 @@ struct WindowInput {
         }
         guard let index = targetIndex(in: rows) else { throw Failure("window_unavailable") }
 
+        // PID-directed events skip another app's overlay, such as an input method's candidate window.
+        // The target's own windows stay out: a click there belongs to its menu or popover.
+        func isOtherAppOverlay(pid: pid_t?, layer: Int32?) -> Bool {
+            guard let pid, pid > 0, pid != target.pid, let layer, layer > 0 else { return false }
+            return DesktopAccess.isThirdParty(executablePath(pid))
+        }
+
         func passesThroughDock(_ hitID: CGWindowID, at probe: CGPoint, in snapshot: [[String: Any]],
                                dockIndex: Int?, dockPID: pid_t, targetIndex: Int) -> Bool {
             if hitID == target.id { return true }
@@ -283,8 +289,9 @@ struct WindowInput {
             let hitLayer = windowLayer(hitRow)
             let ownLayeredWindow = point == nil && hitPID == target.pid &&
                 hitLayer.map { $0 < CGWindowLevelForKey(.screenSaverWindow) } == true
-            if let dockIndex, hitIndex <= dockIndex, !ownLayeredWindow { return false }
-            let allowedHitLayer = hitLayer == 0 || ownLayeredWindow
+            let passable = ownLayeredWindow || isOtherAppOverlay(pid: hitPID, layer: hitLayer)
+            if let dockIndex, hitIndex <= dockIndex, !passable { return false }
+            let allowedHitLayer = hitLayer == 0 || passable
             return allowedHitLayer && (hitPID ?? 0) > 0 && hitPID != dockPID &&
                 hasPositiveAlpha(hitRow) && WindowServerRows.bounds(hitRow)?.contains(probe) == true
         }
@@ -298,16 +305,11 @@ struct WindowInput {
             if let frames = notificationFrames(row, bounds) { return frames.first(where: intersectsTarget) }
             return bounds
         }
-        func smallOwners(_ snapshot: [[String: Any]]) -> Set<pid_t> {
-            point == nil ? SmallShieldWindows.owners(snapshot, executablePath: executablePath) : []
-        }
-        func allowsOverlap(_ row: [String: Any], pid: pid_t?, layer: Int32?, small: Set<pid_t>) -> Bool {
+        func allowsOverlap(_ row: [String: Any], pid: pid_t?, layer: Int32?) -> Bool {
             // Normal windows can overlap without intercepting PID-directed events.
             if let pid, pid > 0, layer == 0 { return true }
             if pid == target.pid, point == nil, let layer, layer < CGWindowLevelForKey(.screenSaverWindow) { return true }
-            // Keys go to the target's process, and a window this small hides nothing of it.
-            // A pointer probe inside it still blocks: `small` is empty for pointer input.
-            if let pid, let layer, layer >= CGShieldingWindowLevel(), small.contains(pid) { return true }
+            if isOtherAppOverlay(pid: pid, layer: layer) { return true }
             return layer == CGWindowLevelForKey(.cursorWindow) &&
                 row[kCGWindowOwnerName as String] as? String == "Window Server" && pid.map(isWindowServer) == true
         }
@@ -315,22 +317,10 @@ struct WindowInput {
         typealias DockHit = (probe: CGPoint, hitID: CGWindowID)
         var exemptedDocks: [CGWindowID: (pid: pid_t, bounds: CGRect, hits: [DockHit], recheck: () -> Bool)] = [:]
         var verifiedDockPIDs: [pid_t: () -> Bool] = [:]
-        var acceptedOverlays: [CGWindowID: (pid: pid_t?, layer: Int32?, bounds: CGRect)] = [:]
-        let small = smallOwners(rows)
         for (rowIndex, row) in rows[..<index].enumerated() {
             guard let bounds = try intersectingBounds(row) else { continue }
             let pid = ownerPID(row), layer = windowLayer(row)
-            if allowsOverlap(row, pid: pid, layer: layer, small: small) { continue }
-            if trustedOverlay(row) {
-                let overlap = target.bounds.intersection(bounds)
-                // Keyboard ownership is checked separately against the focused AX root.
-                if windowHit(point ?? CGPoint(x: overlap.midX, y: overlap.midY)) == target.id {
-                    if let id = windowID(row), id != 0, matchingIndices(id, in: rows).count == 1 {
-                        acceptedOverlays[id] = (pid, layer, bounds)
-                    }
-                    continue
-                }
-            }
+            if allowsOverlap(row, pid: pid, layer: layer) { continue }
             guard let pid, pid > 0, layer == CGWindowLevelForKey(.dockWindow),
                   let dockID = windowID(row), dockID != 0, matchingIndices(dockID, in: rows).count == 1
             else { throw occludingWindow(row, bounds: bounds) }
@@ -386,16 +376,11 @@ struct WindowInput {
                 else { throw Failure("window_occluded") }
             }
         }
-        let freshSmall = smallOwners(freshRows)
         for row in freshRows[..<freshTargetIndex] {
             guard let bounds = try intersectingBounds(row) else { continue }
             let id = windowID(row), pid = ownerPID(row), layer = windowLayer(row)
             if let id, exemptedDocks[id] != nil { continue }
-            if allowsOverlap(row, pid: pid, layer: layer, small: freshSmall) { continue }
-            if let id, let accepted = acceptedOverlays[id], accepted.pid == pid, accepted.layer == layer,
-               accepted.bounds == bounds, matchingIndices(id, in: freshRows).count == 1, trustedOverlay(row) {
-                continue
-            }
+            if allowsOverlap(row, pid: pid, layer: layer) { continue }
             throw occludingWindow(row, bounds: bounds)
         }
     }
@@ -512,7 +497,8 @@ struct WindowInput {
             if let code = Self.keys[name.lowercased()] {
                 try send(nil, key(code, flags: flags))
             } else if let (code, effectiveFlags) = lookupKey(name, flags) {
-                try send(nil, key(code, flags: effectiveFlags))
+                // An input method starts a composition from a bare key, but passes on a key that carries its character.
+                try send(nil, key(code, flags: effectiveFlags, chars: flags.isEmpty ? Array(name.utf16) : []))
             } else {
                 guard flags.isEmpty else { throw Failure("key_unavailable") }
                 try send(nil, key(0, flags: [], chars: Array(name.utf16)))

@@ -113,86 +113,6 @@ func observedTextValue(_ source: String, expanded: Bool) -> (value: String, trun
     return (String(decoding: bytes[..<end], as: UTF8.self), true)
 }
 
-/// Third-party windows at or above the shield level that are too small to hide anything, such as the
-/// 1×1 window Baidu's input method keeps above every other window. An owner's windows at that level
-/// count together, so tiling many small windows cannot cover the screen unnoticed.
-enum SmallShieldWindows {
-    /// A 4×4 point square.
-    static let areaLimit: CGFloat = 16
-
-    static func owners(_ rows: [[String: Any]],
-                       executablePath: (pid_t) -> String? = WindowServerRows.executablePath) -> Set<pid_t> {
-        var areas: [pid_t: CGFloat] = [:]
-        var unmeasured: Set<pid_t> = []
-        for row in rows {
-            guard let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value, layer >= CGShieldingWindowLevel(),
-                  let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0 else { continue }
-            guard let bounds = WindowServerRows.bounds(row) else {
-                unmeasured.insert(pid)
-                continue
-            }
-            areas[pid, default: 0] += bounds.width * bounds.height
-        }
-        return Set(areas.compactMap { pid, area in
-            area <= areaLimit && !unmeasured.contains(pid) && isThirdParty(executablePath(pid)) ? pid : nil
-        })
-    }
-
-    /// System shields, such as the lock screen's, never count as small.
-    static func isThirdParty(_ path: String?) -> Bool {
-        guard let path, path.hasPrefix("/") else { return false }
-        return !DesktopAccess.systemPaths.contains(where: path.hasPrefix)
-    }
-}
-
-enum TrustedRemoteOverlay {
-    struct SigningIdentity {
-        let teamID: String
-        let identifier: String
-        let flags: UInt32
-    }
-
-    private static let teamID = "PU9BNSBJW7"
-    private static let identifier = "com.netease.uuremote.server"
-
-    static func matches(_ row: [String: Any]) -> Bool { matches(row, verify: verify) }
-
-    static func matches(_ row: [String: Any], verify: (pid_t) -> SigningIdentity?) -> Bool {
-        guard let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value,
-              layer >= CGWindowLevelForKey(.screenSaverWindow),
-              (row[kCGWindowSharingState as String] as? NSNumber)?.intValue == 0,
-              let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0,
-              let signing = verify(pid) else { return false }
-        return signing.teamID == teamID && signing.identifier == identifier &&
-            signing.flags & SecCodeSignatureFlags.runtime.rawValue != 0
-    }
-
-    private static func verify(_ pid: pid_t) -> SigningIdentity? {
-        guard let process = try? ProcessIdentity.read(pid) else { return nil }
-        let expression = """
-            anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and \
-            certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "\(teamID)" and \
-            identifier "\(identifier)"
-            """
-        var code: SecCode?
-        var requirement: SecRequirement?
-        var staticCode: SecStaticCode?
-        var rawInfo: CFDictionary?
-        let attributes = [kSecGuestAttributePid as String: pid] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code,
-              SecRequirementCreateWithString(expression as CFString, [], &requirement) == errSecSuccess, let requirement,
-              SecCodeCheckValidity(code, SecCSFlags(rawValue: kSecCSStrictValidate), requirement) == errSecSuccess,
-              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
-              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &rawInfo) == errSecSuccess,
-              let info = rawInfo as? [String: Any],
-              let team = info[kSecCodeInfoTeamIdentifier as String] as? String,
-              let identifier = info[kSecCodeInfoIdentifier as String] as? String,
-              let flags = info[kSecCodeInfoFlags as String] as? NSNumber,
-              (try? process.verify()) != nil else { return nil }
-        return SigningIdentity(teamID: team, identifier: identifier, flags: flags.uint32Value)
-    }
-}
-
 enum TrustedDockOverlay {
     static let executablePath = "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"
     static let identifier = "com.apple.dock"
@@ -264,13 +184,19 @@ final class DesktopAccess: @unchecked Sendable {
     }
 
     static func consoleSessionAvailable(requireFrontmost: Bool = false) -> Bool {
-        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any],
-              (session[kCGSessionUserIDKey as String] as? NSNumber)?.uint32Value == getuid(),
-              session[kCGSessionOnConsoleKey as String] as? Bool == true,
-              session[kCGSessionLoginDoneKey as String] as? Bool == true,
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any], sessionUnlocked(session),
               CGDisplayIsAsleep(CGMainDisplayID()) == 0 else { return false }
         let front = NSWorkspace.shared.frontmostApplication
         return (!requireFrontmost || front != nil) && front?.bundleIdentifier != "com.apple.loginwindow"
+    }
+
+    static func sessionUnlocked(_ session: [String: Any]) -> Bool {
+        // The lock key is undocumented, so it can only add a refusal. System shields and the login window
+        // still refuse without it.
+        (session[kCGSessionUserIDKey as String] as? NSNumber)?.uint32Value == getuid() &&
+            session[kCGSessionOnConsoleKey as String] as? Bool == true &&
+            session[kCGSessionLoginDoneKey as String] as? Bool == true &&
+            (session["CGSSessionScreenIsLocked"] as? NSNumber)?.boolValue != true
     }
 
     private static let authAgents: Set<String> = [
@@ -282,38 +208,36 @@ final class DesktopAccess: @unchecked Sendable {
     static func consoleFailure(_ rows: [[String: Any]]?, sessionAvailable: Bool = consoleSessionAvailable(requireFrontmost: true),
                                isWindowServer: (pid_t) -> Bool = WindowServerRows.isWindowServer,
                                executablePath: (pid_t) -> String? = WindowServerRows.executablePath,
-                               trustedOverlay: ([String: Any]) -> Bool = TrustedRemoteOverlay.matches) -> Failure? {
+                               hasExited: (pid_t) -> Bool = WindowServerRows.hasExited) -> Failure? {
         let unavailable = Failure("console_unavailable")
         guard sessionAvailable, let rows, !rows.isEmpty else { return unavailable }
         let screenSaver = CGWindowLevelForKey(.screenSaverWindow)
-        let small = SmallShieldWindows.owners(rows, executablePath: executablePath)
         var prompt: Failure?
-        var covered: Failure?
         for row in rows {
             guard let layer = (row[kCGWindowLayer as String] as? NSNumber)?.int32Value else { return unavailable }
             if layer < screenSaver { continue }
             guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, pid > 0 else { return unavailable }
             if layer == CGWindowLevelForKey(.cursorWindow),
                row[kCGWindowOwnerName as String] as? String == "Window Server", isWindowServer(pid) { continue }
-            if layer >= CGShieldingWindowLevel() {
-                if small.contains(pid) || trustedOverlay(row) { continue }
-                // An app's cover, not the system's: the session itself may be fine, so name the window.
-                guard SmallShieldWindows.isThirdParty(executablePath(pid)), let bounds = WindowServerRows.bounds(row),
-                      let occluder = WindowOccluder(row, bounds: bounds) else { return unavailable }
-                covered = covered ?? Failure("screen_covered", occluder: occluder)
-                continue
-            }
-            guard let path = executablePath(pid), path.hasPrefix("/") else { return unavailable }
-            if layer == screenSaver, authAgents.contains(path) {
-                prompt = Failure("security_prompt_active")
-            } else if systemPaths.contains(where: path.hasPrefix) {
+            guard let path = executablePath(pid) else {
+                if hasExited(pid) { continue }
                 return unavailable
             }
+            // Only the system can lock the Mac. An app's window at any level leaves the session usable.
+            if isThirdParty(path) { continue }
+            guard layer == screenSaver, authAgents.contains(path) else { return unavailable }
+            prompt = Failure("security_prompt_active")
         }
-        return covered ?? prompt
+        return prompt
     }
 
-    static let systemPaths = ["/System/", "/usr/libexec/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
+    private static let systemPaths = ["/System/", "/usr/libexec/", "/usr/bin/", "/usr/sbin/", "/bin/", "/sbin/"]
+
+    /// False for macOS's own programs and for an owner whose executable cannot be read.
+    static func isThirdParty(_ executablePath: String?) -> Bool {
+        guard let executablePath, executablePath.hasPrefix("/") else { return false }
+        return !systemPaths.contains(where: executablePath.hasPrefix)
+    }
 
     @MainActor
     static func windowHit(at point: CGPoint) -> CGWindowID? {

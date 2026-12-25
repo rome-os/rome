@@ -21,6 +21,7 @@ import {
 } from "@rome-os/ui/layout-form";
 import type { AppArtifactDetails, AppReadmeResponse, InstalledAppCard } from "@rome/api-types/apps";
 import Markdown from "@/components/markdown";
+import { FormRowSkeleton } from "@/components/form-row-skeleton";
 import { AppRemixDialog } from "@/components/app-remix-dialog";
 import { TileIcon, getStatusDot } from "@/components/app-tile-icon";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -36,6 +37,8 @@ import { useAppsList, useStoreListingVersion } from "@/hooks/use-apps";
 import { useChatListLayout } from "@/hooks/use-chat-list-mode";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { canChatWithApp, useAppLifecycle } from "@/hooks/use-app-lifecycle";
+import { useRememberedHeight } from "@/hooks/use-remembered-height";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 
 type CapabilityKey = keyof AppArtifactDetails;
 
@@ -123,6 +126,9 @@ export default function AppDetailPage() {
   const [remixOpen, setRemixOpen] = useState(false);
   const enabledSwitchId = useId();
   const manageHeadingId = useId();
+  const headerHeight = useRememberedHeight("app.header", appId);
+  const manageHeight = useRememberedHeight("app.manage", appId);
+  const inventoryHeight = useRememberedHeight("app.inventory", appId);
   // Reuse the cached list rather than a per-app endpoint — a deep link just
   // triggers the list fetch, which already carries capabilityDetails. The
   // list-only hook keeps this page from firing the expensive updates probe
@@ -457,20 +463,48 @@ export default function AppDetailPage() {
       }
       return (
         <>
-          <PageHeader>{backLink}</PageHeader>
-          <div className="flex flex-col gap-6" aria-busy>
-            <div className="flex items-start gap-4">
+          <PageHeader className="content-start gap-x-6 gap-y-5" style={headerHeight.placeholder}>
+            {backLink}
+            <div
+              aria-hidden
+              className="flex min-w-0 flex-1 basis-96 flex-col items-start gap-4 sm:flex-row"
+            >
               <Skeleton className="size-14 rounded-16 sm:size-16" />
-              <div className="min-w-0 flex-1 space-y-2 pt-1">
-                <Skeleton className="h-6 w-48" />
+              <div className="w-full min-w-0 flex-1 space-y-2 pt-1">
+                <Skeleton className="h-6 w-48 max-w-full" />
                 <Skeleton className="h-4 w-32" />
-                <Skeleton className="h-4 w-full max-w-3xl" />
+                <Skeleton className="h-4 w-full max-w-md" />
               </div>
             </div>
-            <div className="@container">
+          </PageHeader>
+          <div aria-busy>
+            <div className="@container" aria-hidden>
               <div className={BODY_GRID}>
-                <Skeleton className="h-64 w-full rounded-12 @4xl:col-start-2 @4xl:row-start-1" />
-                <Skeleton className="h-64 w-full rounded-12 @4xl:col-start-1 @4xl:row-start-1" />
+                <div
+                  className="divide-y divide-border-subtle overflow-hidden rounded-12 border border-border bg-surface @4xl:col-start-2 @4xl:row-start-1"
+                  style={manageHeight.placeholder}
+                >
+                  <div className="flex min-h-12 items-center px-4 py-2">
+                    <h2 className="text-section text-foreground">{t("detail.manage")}</h2>
+                  </div>
+                  {[0, 1, 2].map((row) => (
+                    <FormRowSkeleton key={row} description />
+                  ))}
+                </div>
+                {/* Unnamed: the kinds the app declares come first, which is not known yet. */}
+                <div
+                  className="flex min-w-0 flex-col gap-4 @4xl:col-start-1 @4xl:row-start-1"
+                  style={inventoryHeight.placeholder}
+                >
+                  {CAPABILITY_KEYS.map((key) => (
+                    <div
+                      key={key}
+                      className="flex min-h-12 shrink-0 items-center rounded-12 border border-border bg-surface px-3 py-2"
+                    >
+                      <InlineSkeleton className="h-4 w-24" />
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           </div>
@@ -496,7 +530,7 @@ export default function AppDetailPage() {
 
     return (
       <>
-        <PageHeader className="gap-x-6 gap-y-5">
+        <PageHeader ref={headerHeight.measure} className="gap-x-6 gap-y-5">
           {backLink}
           <div className="flex min-w-0 flex-1 basis-96 flex-col items-start gap-4 sm:flex-row">
             <TileIcon
@@ -559,10 +593,13 @@ export default function AppDetailPage() {
           <div className={BODY_GRID}>
             {/* First in source so a narrow page reaches the controls before
                 the inventory; the grid moves it to the rail when there is room. */}
-            <div className="min-w-0 @4xl:col-start-2 @4xl:row-start-1">
+            <div ref={manageHeight.measure} className="min-w-0 @4xl:col-start-2 @4xl:row-start-1">
               {renderManageSection(app)}
             </div>
-            <div className="flex min-w-0 flex-col gap-4 @4xl:col-start-1 @4xl:row-start-1">
+            <div
+              ref={inventoryHeight.measure}
+              className="flex min-w-0 flex-col gap-4 @4xl:col-start-1 @4xl:row-start-1"
+            >
               {capabilityOrder.map((key) => renderCapability(app, key))}
               {readme ? (
                 <Panel title={t("detail.readme")}>

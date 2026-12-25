@@ -74,9 +74,32 @@ describe("follows of the older form", () => {
     const of = (target: string) =>
       settingOfItem(settings, "guardian", { source: "google", target });
     expect(of("new@example.com")!.preference).toBe("Not the newsletters.");
-    expect(of("ME@example.com")).toBeUndefined();
+    expect(of("ME@example.com")!.preference).toBe("The old one.");
     expect(of("me@example.com")!.preference).toBe("The old one.");
     expect(of("third@example.com")).toBeUndefined();
+  });
+
+  it("keep the last words of a mailbox followed twice, its address in another case", () => {
+    const settings = migrated(
+      mailbox({ target: "ME@example.com", chat: "old", createdAt: 1 }),
+      mailbox({ target: "work@example.com", createdAt: 2 }),
+      mailbox({ kinds: [], createdAt: 3 }),
+    );
+    expect(Object.keys(settings.guardian!).sort()).toEqual(["google", "google:work@example.com"]);
+    expect(
+      settingOfItem(settings, "guardian", { source: "google", target: "me@example.com" }),
+    ).toMatchObject({ off: true, chat: null });
+  });
+
+  it("keep an ended mailbox under its own address, so the next follow takes nothing of it", () => {
+    const settings = settingsOfLegacyFollows(
+      {},
+      { follows: [mailbox({ target: "ME@example.com" })] },
+    );
+    expect(settings.guardian).toMatchObject({
+      "google:me@example.com": { ended: true, target: "me@example.com" },
+    });
+    expect(settings.guardian).not.toHaveProperty("google");
   });
 
   it("keep one setting per target, and the ended ones for what they still owe", () => {
@@ -95,6 +118,15 @@ describe("follows of the older form", () => {
     });
     expect(settings.guardian!["github:acme/a"]!.ended).toBeUndefined();
     expect(settings.guardian!["github:acme/b"]!.ended).toBe(true);
+  });
+
+  it("keep a service's follow beside an ended one whose account has its target's name", () => {
+    const team = (account: string) => mailbox({ source: "custom", target: "team", account });
+    const settings = settingsOfLegacyFollows(
+      { follows: [team("alice")] },
+      { follows: [team("team")] },
+    );
+    expect(settings.guardian!["custom:team"]!.ended).toBeUndefined();
   });
 
   it("keep the ended ones of several accounts apart", () => {

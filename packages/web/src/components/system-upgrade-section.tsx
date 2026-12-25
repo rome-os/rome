@@ -18,6 +18,8 @@ import {
 } from "@/hooks/use-system-upgrade";
 import { offeredVersion } from "@/hooks/use-upgrade-available";
 import { fetchJson } from "@/lib/fetch-json";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
+import { TextSkeleton } from "@/components/inline-skeleton";
 
 /** Mirrors GET /api/build-info from @rome/core (build identity + boot version report). */
 interface BuildInfoResponse {
@@ -116,6 +118,9 @@ function UpgradeConfirmDialog({ versionCheck }: { versionCheck: VersionCheck }) 
   );
 }
 
+const BUILD_DATE = 1;
+const UPGRADE_NOTICE = 2;
+
 /** The version, update check, and upgrade as one settings row, for pages that
  * group it with other rows. */
 export function SystemVersionRow() {
@@ -134,7 +139,24 @@ export function SystemVersionRow() {
     startCheck,
   } = versionCheck;
   const { restartingTo, restartTimedOut, targetConflict } = upgrade;
-  const unversioned = build !== null && build.version === null;
+  // A build without a version says so in more lines and offers no check, so a
+  // browser that last saw one keeps that shape while it reads the build again.
+  const lastUnversioned = useRememberedCount(
+    "system.unversioned",
+    build ? Number(build.version === null) : undefined,
+    0,
+  );
+  const unversioned = build ? build.version === null : lastUnversioned > 0 && !buildQuery.error;
+
+  // Which optional parts a versioned build showed: its date, and the upgrade notice.
+  const lastParts = useRememberedCount(
+    "system.build-parts",
+    build
+      ? (build.builtAt ? BUILD_DATE : 0) +
+          (build.version && build.upgradedSinceLastBoot ? UPGRADE_NOTICE : 0)
+      : undefined,
+    0,
+  );
 
   let status: ReactNode = null;
   if (restartingTo !== null) {
@@ -174,12 +196,20 @@ export function SystemVersionRow() {
   } else if (check) {
     status = t("system.upToDate", { version: check.latest.version });
   } else if (unversioned) {
-    status = t("system.upgradeUnsupported");
+    status = build ? (
+      t("system.upgradeUnsupported")
+    ) : (
+      <TextSkeleton>{t("system.upgradeUnsupported")}</TextSkeleton>
+    );
   } else if (build?.upgradedSinceLastBoot && build.version) {
     status = (
       <span className="text-success-fg">
         {t("system.upgradedNotice", { from: build.previousVersion, to: build.version })}
       </span>
+    );
+  } else if (!build && !buildQuery.error && lastParts & UPGRADE_NOTICE) {
+    status = (
+      <TextSkeleton>{t("system.upgradedNotice", { from: "0.0.0", to: "0.0.0" })}</TextSkeleton>
     );
   }
 
@@ -193,7 +223,17 @@ export function SystemVersionRow() {
           </FormRowDescription>
         ) : (
           <FormRowDescription>
-            {build ? (build.version ?? t("system.versionUnknown")) : "…"}
+            {build ? (
+              (build.version ?? t("system.versionUnknown"))
+            ) : unversioned ? (
+              <TextSkeleton>{t("system.versionUnknown")}</TextSkeleton>
+            ) : lastParts & BUILD_DATE ? (
+              <TextSkeleton>
+                {`0.0.0 · ${t("system.builtAt", { builtAt: formatBuildDate(new Date().toISOString()) })}`}
+              </TextSkeleton>
+            ) : (
+              "…"
+            )}
             {build?.builtAt &&
               ` · ${t("system.builtAt", { builtAt: formatBuildDate(build.builtAt) })}`}
           </FormRowDescription>

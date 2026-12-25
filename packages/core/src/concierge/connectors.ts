@@ -103,7 +103,9 @@ export function mergeConnectors(input: {
   followsOf(source: WatchSource): ConciergeFollowDto[];
 }): ConciergeConnectorDto[] {
   const fromConnections: ConciergeConnectorDto[] = input.connections.map((view) => {
-    const source = input.sources.find((s) => s.source === view.connectionKind);
+    const source = input.sources.find(
+      (s) => s.source === view.connectionKind && (!s.connectionId || s.connectionId === view.id),
+    );
     return {
       service: view.connectionKind,
       label: view.kindLabel,
@@ -144,7 +146,14 @@ export function mergeConnectors(input: {
       watch: { state: "unsupported" },
     },
   }));
-  const all = [...fromConnections, ...fromComposio];
+  const listed = [...fromConnections, ...fromComposio];
+  // Of a service's accounts the broken come first: the phone apps and connect_service take a
+  // service's first entry as the one to connect.
+  const place = ({ origin, service }: ConciergeConnectorDto) =>
+    listed.findIndex((entry) => entry.origin === origin && entry.service === service);
+  const all = [...listed].sort(
+    (a, b) => place(a) - place(b) || Number(b.state === "broken") - Number(a.state === "broken"),
+  );
   return [...all.filter(isWatchable), ...all.filter((entry) => !isWatchable(entry))];
 }
 

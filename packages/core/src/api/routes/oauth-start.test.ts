@@ -13,6 +13,8 @@ const { syncProviderTokenFile } = rs.hoisted(() => ({
 }));
 
 rs.mock("../../connections/oauth/provider-token-files.js", () => ({
+  syncOtherGithubTokenFiles: rs.fn(async () => {}),
+  githubTokenUsage: rs.fn(() => []),
   syncProviderTokenFile,
   clearProviderTokenFile: rs.fn(async (..._a: unknown[]) => {}),
 }));

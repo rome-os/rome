@@ -22,35 +22,49 @@ import {
 } from "./github-shell-integration.js";
 import {
   connectCardLabel,
+  GITHUB_PROVIDERS,
   OAUTH_PROVIDER_DESCRIPTORS,
   type OAuthProvider,
 } from "./oauth-providers.js";
-import { clearProviderTokenFile, syncProviderTokenFile } from "./provider-token-files.js";
+import {
+  clearProviderTokenFile,
+  githubTokenUsage,
+  syncOtherGithubTokenFiles,
+  syncProviderTokenFile,
+} from "./provider-token-files.js";
 import { romeCloudOAuth } from "../schemes.js";
 import type { PostedEvents } from "../posted-events.js";
 import { promised } from "../promised.js";
 import type { ConnectionDescriptor, Credential, GrantCustody, ProfileRecord } from "../types.js";
 
 /**
- * Custody for a Rome Cloud-OAuth provider: the tmpfs token file and
- * the `gh`/git shell auth, both for GitHub only. The connection store calls it after each
- * committed save, so the copies follow the authorized grant. The token file comes
- * first, so its readers need not wait on gh, which can take seconds to log in. A
+ * Custody for a Rome Cloud-OAuth provider: the tmpfs token files and
+ * the `gh`/git shell auth, both for GitHub only. The account connected first is the
+ * one `gh` and `git` use. The others each have a token file beside its. The connection store calls it after each
+ * committed save, so the copies follow the authorized grant. The token files come
+ * first, so their readers need not wait on gh, which can take seconds to log in. A
  * throw makes the store clear the copies; clear reads the token file before
  * removing it, to log gh out only of Rome's own token.
  */
 function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
   return {
-    async sync(material, profile) {
-      await syncProviderTokenFile(provider, material);
-      await syncGithubShellIntegrationForProvider(provider, material, profile);
+    async sync([{ material, profile }, ...others]) {
+      if (!material) await clearGithubShellIntegrationForProvider(provider);
+      await syncProviderTokenFile(provider, material ?? {});
+      if (GITHUB_PROVIDERS.has(provider)) await syncOtherGithubTokenFiles(others);
+      if (material) await syncGithubShellIntegrationForProvider(provider, material, profile);
     },
     async clear() {
       await clearGithubShellIntegrationForProvider(provider);
       await clearProviderTokenFile(provider);
+      if (GITHUB_PROVIDERS.has(provider)) await syncOtherGithubTokenFiles([]);
     },
+    ...(GITHUB_PROVIDERS.has(provider) ? { usage: githubTokenUsage } : {}),
   };
 }
+
+/** Both GitHub connections write the same copies. */
+const GITHUB_CUSTODY = makeOAuthProviderCustody("github");
 
 /** Every provider, each written in its own folder. The credential stays in Core,
  *  so approval-gated operations (mail sends, Notion trash and comments) and each
@@ -86,9 +100,6 @@ export interface OAuthProviderSetupDeps {
    *  Cloud. Lets an expiring grant (Shopify's hourly token) renew without the
    *  guardian; it throws when Rome Cloud can't refresh it. */
   refresh?: (refreshToken: string) => Promise<Credential>;
-  /** Why this connection can't start now, or null when it can. Asked before
-   *  the guardian is sent anywhere. */
-  blockedBy?: () => string | null;
 }
 
 /**
@@ -113,8 +124,6 @@ export function makeOAuthProviderSetup(
 ): SetupFn {
   return Effect.fnUntraced(function* (interact, ctx) {
     const label = connectCardLabel(provider);
-    const blocked = deps.blockedBy?.();
-    if (blocked) return yield* Effect.fail(new Error(blocked));
     const asked = yield* oauthKindOf(provider).asksFirst?.(interact) ?? Effect.succeed(undefined);
     const url = yield* promised(() => deps.beginRedirect(asked));
     const returned = yield* interact.redirect(url);
@@ -177,7 +186,7 @@ export function makeOAuthProviderDescriptor(
   const { renew } = romeCloudOAuth({ refresh: setupDeps.refresh });
   const setup = makeOAuthProviderSetup(provider, setupDeps);
   const kind = oauthKindOf(provider);
-  const { grant, profile, accountText, oldCalls } = kind;
+  const { grant, profile, accountText, severalAccounts, accountIdOf, knowsAgain, oldCalls } = kind;
   const definition = OAUTH_PROVIDER_DESCRIPTORS[provider];
   return {
     connectionKind: provider,
@@ -185,10 +194,13 @@ export function makeOAuthProviderDescriptor(
     grant,
     reviveProfile: profile.revive,
     ...(accountText ? { accountText } : {}),
+    ...(severalAccounts ? { severalAccounts } : {}),
     // The provider's own id for the signed-in identity: the user, or for
     // Shopify the store.
-    accountIdOf: (record) => (typeof record.subject === "string" && record.subject) || null,
-    custody: makeOAuthProviderCustody(provider),
+    accountIdOf:
+      accountIdOf ?? ((record) => (typeof record.subject === "string" && record.subject) || null),
+    ...(knowsAgain ? { knowsAgain } : {}),
+    custody: GITHUB_PROVIDERS.has(provider) ? GITHUB_CUSTODY : makeOAuthProviderCustody(provider),
     // What the provider's own definition declares for once it is connected.
     ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),

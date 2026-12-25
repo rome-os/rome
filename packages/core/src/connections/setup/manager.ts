@@ -258,6 +258,7 @@ export class SetupManager {
       fn,
       commit: (given, signal) => this.#commit(managed, given, signal),
       renewing: target.connectionId !== undefined,
+      ...(target.connectionId ? { connectionId: target.connectionId } : {}),
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
       ...(opts.address ? { address: opts.address } : {}),
     });
@@ -484,9 +485,9 @@ export class SetupManager {
       given.credential,
       given.profile,
       {
-        inTx: (tx) => {
+        inTx: (tx, connectionId) => {
           joined?.(tx);
-          if (added) addedServices?.save(tx, target.connectionKind, added);
+          if (added) addedServices?.save(tx, target.connectionKind, connectionId, added);
         },
         ...(target.connectionId ? {} : { newConnection: true }),
         wanted: () => managed.session.takeGrant(),

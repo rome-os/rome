@@ -408,7 +408,7 @@ describe("Discord CLI loopback broker routes", () => {
                   label: "Discord",
                   account: name,
                   scopes: [],
-                  tools: adapter!.tools(),
+                  tools: adapter!.tools("c1"),
                   callTool: (tool, args) => settled(client.callTool(tool, args)),
                 },
               ],

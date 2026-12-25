@@ -17,6 +17,7 @@ afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
   rs.unstubAllGlobals();
+  localStorage.clear();
 });
 
 const DAY = 86_400_000;
@@ -35,6 +36,8 @@ interface BackendOptions {
   createError?: string;
   /** Holds every invite request until it settles. */
   pendingCreate?: Promise<void>;
+  /** Holds the first load of the team, which answers with the team as it was asked. */
+  pendingLoad?: Promise<void>;
   /** How many loads of the team fail before one succeeds. */
   failedLoads?: number;
 }
@@ -65,11 +68,13 @@ function mockBackend(options: BackendOptions = {}) {
         team.cloudEmailAccess = (body as { cloudEmailAccess: string[] }).cloudEmailAccess;
         return ok({ ok: true });
       }
+      const asked = structuredClone(team);
+      if (options.pendingLoad) await options.pendingLoad;
       if (failedLoads > 0) {
         failedLoads--;
         return respond(502, { error: "bad gateway" });
       }
-      return ok(team);
+      return ok(asked);
     }
     const member = url.match(/^\/api\/team\/members\/([^/]+)$/);
     if (member && method === "DELETE") {
@@ -311,6 +316,28 @@ describe("SettingsPage Team tab", () => {
     expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
   });
 
+  it("sends an invite only once the team is read, so the list shows it", async () => {
+    let release = () => {};
+    const pendingLoad = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { calls } = mockBackend({ pendingLoad });
+    renderSettings("/settings/team");
+    const user = userEvent.setup();
+
+    const field = await inviteField();
+    await user.type(field, "lin@example.com{Enter}");
+    const send = screen.getByRole("button", { name: "Send invite" }) as HTMLButtonElement;
+    expect(send.disabled).toBe(true);
+    expect(calls.filter((call) => call.method === "POST")).toHaveLength(0);
+
+    release();
+    await waitFor(() => expect(send.disabled).toBe(false));
+    await user.type(field, "{Enter}");
+    const pending = await screen.findByRole("list", { name: "Pending invites" });
+    expect(within(pending).getByText("lin@example.com")).toBeTruthy();
+  });
+
   it("refuses an invalid address without asking core", async () => {
     const { calls } = mockBackend();
     renderSettings("/settings/team");
@@ -404,6 +431,51 @@ describe("SettingsPage Team tab", () => {
       ]),
     );
     await waitFor(() => expect(screen.queryByText("Pending invites")).toBeNull());
+  });
+
+  it("keeps an address typed before the team fails to load", async () => {
+    let release = () => {};
+    const pendingLoad = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockBackend({ pendingLoad, failedLoads: 1 });
+    renderSettings("/settings/team");
+    const user = userEvent.setup();
+
+    await user.type(await inviteField(), "lin@example.com");
+    release();
+    await user.click(await screen.findByRole("button", { name: "Retry" }));
+    expect(((await inviteField()) as HTMLInputElement).value).toBe("lin@example.com");
+  });
+
+  it("keeps a member's own row in place until it is known which one is theirs", async () => {
+    localStorage.setItem("rome.loading-count.team.github", "1");
+    let identify!: (value: Response) => void;
+    const identity = new Promise<Response>((resolve) => {
+      identify = resolve;
+    });
+    const { team } = mockBackend();
+    const answer = rs.mocked(globalThis.fetch).getMockImplementation() as typeof fetch;
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input, init) => {
+      const path = String(input);
+      if (path === "/api/auth/me") return identity;
+      if (path === "/api/team/github") {
+        return ok({ member: true, available: true, choice: "undecided", account: null });
+      }
+      return answer(input, init);
+    }) as typeof fetch);
+    renderSettings("/settings/team");
+
+    const send = await screen.findByRole("button", { name: "Send invite" });
+    await userEvent.type(await inviteField(), "lin@example.com");
+    // The team is read, so an invite can go, but the rows still hold their place.
+    await waitFor(() => expect((send as HTMLButtonElement).disabled).toBe(false));
+    expect(screen.getByRole("status", { name: "Loading settings..." })).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Members" })).toBeNull();
+
+    identify(ok({ kind: "visitor", email: team.cloudEmailAccess[0] }));
+    const members = await screen.findByRole("list", { name: "Members" });
+    expect(within(members).getByText("Connect more platforms")).toBeTruthy();
   });
 
   it("shows a failed load with a retry", async () => {

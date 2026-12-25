@@ -312,16 +312,27 @@ export interface Actor {
 /**
  * Copies of a grant's credential for a consumer that can't read the store: an
  * out-of-process tool (the `gh`/git shell wrappers) or a sandboxed app (the
- * `connector` reading a tmpfs token file). The store keeps them in step with
- * what it saves (`connection-store.ts`): `sync` writes them from the saved
- * secret `material` and the kind's non-secret `profile` while the grant is
- * authorized, and `clear` removes them when no grant of the kinds that share
- * them is. A failure is logged and swallowed; the next save or boot writes
- * them again.
+ * `connector` reading a tmpfs token file). Kinds that share copies have the same
+ * custody. The store keeps them in step with what it saves
+ * (`connection-store.ts`). A failure is logged and swallowed; the next save or
+ * boot writes them again.
  */
 export interface GrantCustody {
-  sync(material: SecretRecord, profile: ProfileRecord): Promise<void>;
+  /** Makes the copies those of `accounts`: every account of the kinds that share
+   *  them, the one connected first leading, of which at least one works. */
+  sync(accounts: readonly CopiedAccount[]): Promise<void>;
+  /** Removes every copy, as none of the accounts works. */
   clear(): Promise<void>;
+  /** What an agent has to know to use the copies of each of `accounts`, given in
+   *  `sync`'s order. Null for one that has nothing to say. */
+  usage?(accounts: readonly { profile: ProfileRecord; works: boolean }[]): (string | null)[];
+}
+
+/** An account whose credential has copies outside the store. */
+export interface CopiedAccount {
+  /** Absent while the account does not work. */
+  material?: SecretRecord;
+  profile: ProfileRecord;
 }
 
 /** The chat settings a kind's adapter reads and writes for its own chats,
@@ -416,6 +427,9 @@ interface KindDeclaration {
     readonly host: string;
     /** What it lets the agent do, a line for each of its tools. */
     readonly lets: readonly string[];
+    /** The service lets Rome in without a sign-in and offers none, so it has one
+     *  account. */
+    readonly open: boolean;
   };
   /** True when the Connections list (`GET /connections`'s `kinds`) leaves
    *  this kind out, with any account of it, while a connection already made
@@ -451,6 +465,10 @@ interface KindDeclaration {
    *  (docs/design/connections.md). A connection kind that leaves it
    *  unset, or a profile it answers null for, is never refused. */
   accountIdOf?(profile: ProfileRecord): string | null;
+  /** Whether `recorded`, a connected account's profile whose id is not that of
+   *  `signedIn`, is the same account all the same. For a kind that came to read
+   *  the id from something else, so an account connected before is known again. */
+  knowsAgain?(recorded: ProfileRecord, signedIn: ProfileRecord): boolean;
   /** The kind of link an agent has to this kind's accounts: `own_account` for
    *  an account made for the agent, `delegate` for the guardian's own signed-in
    *  account. A kind that leaves it unset takes no agent. It is the one place

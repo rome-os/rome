@@ -256,6 +256,15 @@ export class Session {
   }
 
   /**
+   * The session goes on in another thread of the same provider. The model pin
+   * stays: only a turn that succeeds changes it.
+   */
+  continueInThread(modelThreadId: string): void {
+    this.state.modelThreadId = modelThreadId;
+    this.changes.add("turn");
+  }
+
+  /**
    * Forgets the session model pin, keeping the provider and its thread: the
    * next turn resolves its model as a new session's first turn would, and its
    * success pins the model it ran. docs/concepts/sessions.md#model-pin

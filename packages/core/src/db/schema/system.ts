@@ -188,6 +188,9 @@ export const identityAccounts = sqliteTable(
       .notNull()
       .references(() => identities.id, { onDelete: "cascade" }),
     createdAt: integer("created_at", { mode: "timestamp" }).notNull(),
+    // Only connecting it to Rome says that it is theirs. A row older than this column
+    // is false, except for a second connected account.
+    byConnecting: integer("by_connecting", { mode: "boolean" }).notNull().default(false),
   },
   (table) => [
     primaryKey({ columns: [table.platform, table.accountId] }),
@@ -1574,11 +1577,19 @@ export const connections = sqliteTable("connections", {
 });
 
 // A service the person added by its address. `id` is its connection kind and
-// its service id, and never changes. The row is written and deleted in the
-// transaction of the service's connection.
+// its service id, and never changes. The row is written with the service's first
+// connection and deleted with its last.
 export const addedServices = sqliteTable("added_services", {
   id: text("id").primaryKey(),
   name: text("name").notNull(),
+});
+
+// What Rome keeps of one account of an added service. Accounts can have other
+// tools, and one that moved to a new URL leaves the others at the old one.
+export const addedServiceAccounts = sqliteTable("added_service_accounts", {
+  connectionId: text("connection_id")
+    .primaryKey()
+    .references(() => connections.id, { onDelete: "cascade" }),
   // The full URL. It may hold a key, so it is kept as closely as a credential.
   address: text("address").notNull(),
   tools: text("tools", { mode: "json" }).notNull(), // ServiceTool[]

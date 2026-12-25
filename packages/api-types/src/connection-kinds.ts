@@ -44,7 +44,10 @@ export type BrokenReason =
   /** The platform stopped accepting the access. */
   | "access-refused"
   /** The access works, but Rome cannot tell which account it reaches. */
-  | "account-unknown";
+  | "account-unknown"
+  /** The access works, but lacks a permission that some of the kind's tools need,
+   *  as when the person left it out at the sign-in. The other tools still run. */
+  | "permission-missing";
 
 /** How a connection stands: working, needs setup, or broken. */
 export type ConnectionStatus =
@@ -96,6 +99,9 @@ export interface AccountEntry {
   /** The account's handle, email or number, such as "@rome_guardian_bot". */
   handle: string | null;
   status: ConnectionStatus;
+  /** Only for a service the guardian added by its address: the host this account
+   *  is at. Another account can be at another. */
+  host?: string;
   /** Only on a broken account: what fixes it. For a kind with a `host`, the
    *  body a client POSTs may carry `address`, the service's new full URL. */
   reconnect?: ConnectStart;
@@ -122,6 +128,16 @@ export interface AccountEntry {
    *  its servers. Absent for every other kind, and while Rome has not read
    *  them yet. A client names the account by them. */
   communities?: Community[];
+}
+
+/** An account as its platform tells it apart, such as "Rome (@rome_bot)". Null
+ *  where the platform says neither. */
+export function accountTitle({
+  name,
+  handle,
+}: Pick<AccountEntry, "name" | "handle">): string | null {
+  if (name && handle && name !== handle) return `${name} (${handle})`;
+  return name ?? handle;
 }
 
 export interface KindEntry {

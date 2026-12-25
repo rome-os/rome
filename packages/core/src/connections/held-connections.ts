@@ -6,14 +6,18 @@ import { createLogger } from "../logger.js";
 import { hostOfAddedServiceId } from "./added-service-id.js";
 import type { HeldConnections } from "./connection-layer/connections.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { ConnectionDescriptor, ProfileRecord } from "./types.js";
+import type { Connection, ConnectionDescriptor, ProfileRecord } from "./types.js";
 
 const log = createLogger("connections");
 
 const labelOf = (descriptor: ConnectionDescriptor) => descriptor.label ?? descriptor.connectionKind;
 
-/** The account as a person reads it, or its service where it has no name. */
-function accountOf(descriptor: ConnectionDescriptor, profile: ProfileRecord): string {
+/** The account as a person reads it and a call names it, or undefined where it has
+ *  no name. */
+export function accountNameOf(
+  descriptor: ConnectionDescriptor,
+  profile: ProfileRecord,
+): string | undefined {
   try {
     const text = descriptor.accountText?.(profile);
     if (text) return text;
@@ -23,13 +27,25 @@ function accountOf(descriptor: ConnectionDescriptor, profile: ProfileRecord): st
       shown?.handle ??
       shown?.email ??
       shown?.displayName;
-    if (name) return name;
+    return name || undefined;
   } catch (error) {
     // One account's record must not cost the others their tools.
     log.warn("an account's profile does not read", { kind: descriptor.connectionKind, error });
+    return undefined;
   }
-  return labelOf(descriptor);
 }
+
+const scopesOf = ({ scopes }: ProfileRecord): readonly unknown[] =>
+  Array.isArray(scopes) ? scopes : [];
+
+/** Whether the sign-in left out a permission that a tool of the kind needs, so
+ *  that its calls are refused until the person signs in again and allows it. */
+export const lacksPermission = (
+  { adapter }: ConnectionDescriptor,
+  { id, profile }: Pick<Connection, "id" | "profile">,
+): boolean =>
+  adapter?.tools(id).some(({ rome }) => rome?.permission?.granted(scopesOf(profile)) === false) ??
+  false;
 
 /** The connections of `registry` whose kinds have an adapter, read each time. */
 export function heldConnections(
@@ -48,11 +64,12 @@ export function heldConnections(
             kind: connection.connectionKind,
             service: descriptor.serviceId,
             label: labelOf(descriptor),
-            account: accountOf(descriptor, profile),
-            scopes: Array.isArray(profile.scopes) ? profile.scopes : [],
-            tools: descriptor.adapter.tools(),
+            account: accountNameOf(descriptor, profile) ?? labelOf(descriptor),
+            scopes: scopesOf(profile),
+            tools: descriptor.adapter.tools(connection.id),
             callTool: connection.act?.callTool,
             followEvents: connection.act?.followEvents,
+            followWhileBroken: descriptor.adapter.followWhileBroken?.(connection.id),
           },
         ];
       }),

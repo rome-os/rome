@@ -25,10 +25,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { TextSkeleton } from "@/components/inline-skeleton";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { useVoiceConversationInfo } from "@/hooks/use-voice-conversation-info";
 import { fetchJson } from "@/lib/fetch-json";
 import { patchQueries } from "@/lib/query-client";
 import { createPcmPlayer, type PcmPlayer } from "@/lib/voice-conversation/player";
+import { awaitsFirstRead } from "@/lib/first-read";
 
 const SETTINGS_URL = "/api/voice-conversation/settings";
 const WAV_HEADER_BYTES = 44;
@@ -39,7 +42,12 @@ const settingsKey = ["voice-conversation", "settings"];
  * it is picked, and how fast. Every conversation reads them as it starts, on
  * the web and on iPhone. Absent where no voice conversation is offered.
  */
-export function VoiceConversationRows() {
+export function VoiceConversationRows({
+  ready = true,
+}: {
+  /** False while it is not known whether voice is offered here: nothing can be changed yet. */
+  ready?: boolean;
+}) {
   const { t, i18n } = useTranslation("settings");
   const uid = useId();
   const client = useQueryClient();
@@ -66,7 +74,14 @@ export function VoiceConversationRows() {
       patchQueries<VoiceConversationSettings>(client, settingsKey, () => settings),
   });
   const sample = useSample(i18n.language.startsWith("zh") ? "zh" : "en");
-  if (!info.data?.available) return null;
+  const rows = useRememberedCount(
+    "voice-conversation-rows",
+    info.data && (info.data.available ? 2 : 0),
+    0,
+  );
+  // While the check runs, the rows stand in for themselves: without settings
+  // every control is disabled, and the words wrap as they will.
+  if (awaitsFirstRead(info) ? rows === 0 : !info.data?.available) return null;
 
   const settings = mutation.isPending ? mutation.variables : query.data;
   const update = (patch: Partial<VoiceConversationSettings>, hear: boolean) => {
@@ -76,6 +91,7 @@ export function VoiceConversationRows() {
     if (hear) sample.play(next);
   };
   const failed = query.isError || mutation.isError;
+  const reading = awaitsFirstRead(query);
   const sampleLabel = sample.playing
     ? t("system.voiceConversation.stopSample")
     : t("system.voiceConversation.playSample");
@@ -101,7 +117,7 @@ export function VoiceConversationRows() {
           <Button
             variant={sample.playing ? "secondary" : "ghost"}
             size="icon-sm"
-            disabled={!settings}
+            disabled={!ready || !settings}
             aria-pressed={sample.playing}
             aria-label={sampleLabel}
             title={sampleLabel}
@@ -118,7 +134,7 @@ export function VoiceConversationRows() {
           <Select
             value={settings?.voice ?? ""}
             // One save at a time, so an older answer never replaces a newer pick.
-            disabled={!settings || mutation.isPending}
+            disabled={!ready || !settings || mutation.isPending}
             onValueChange={(voice) => update({ voice: voice as VoiceConversationVoice }, true)}
           >
             <SelectTrigger
@@ -126,7 +142,15 @@ export function VoiceConversationRows() {
               aria-label={t("system.voiceConversation.voice.title")}
             >
               {/* The name only: the list says what each voice sounds like. */}
-              <SelectValue>{settings?.voice}</SelectValue>
+              <SelectValue
+                placeholder={
+                  reading ? (
+                    <TextSkeleton>{VOICE_CONVERSATION_VOICES[0].id}</TextSkeleton>
+                  ) : undefined
+                }
+              >
+                {settings?.voice}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent position="popper" align="end">
               {VOICE_CONVERSATION_VOICES.map((voice) => (
@@ -153,14 +177,14 @@ export function VoiceConversationRows() {
         <FormRowControl>
           <Select
             value={settings ? String(settings.speed) : ""}
-            disabled={!settings || mutation.isPending}
+            disabled={!ready || !settings || mutation.isPending}
             onValueChange={(speed) => update({ speed: Number(speed) }, true)}
           >
             <SelectTrigger
               id={`${uid}-speed`}
               aria-label={t("system.voiceConversation.speed.title")}
             >
-              <SelectValue />
+              <SelectValue placeholder={reading ? <TextSkeleton>1.1×</TextSkeleton> : undefined} />
             </SelectTrigger>
             <SelectContent position="popper" align="end">
               {VOICE_CONVERSATION_SPEEDS.map((speed) => (

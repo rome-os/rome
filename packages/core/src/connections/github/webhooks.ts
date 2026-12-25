@@ -90,15 +90,21 @@ export function isFormerUrl(url: string | undefined, mailbox: string): boolean {
 }
 
 /** Tells Rome's webhooks by their URLs, from the `…/github/<connection id>` of one
- *  connection. A webhook of a connection that is gone counts too: Rome has one at a time. */
-function urlsBeside(url: string) {
+ *  connection. A webhook of a connection that is gone counts too, as nobody else ends it.
+ *  The others that are `connected` keep their own, and those an older Rome made are the
+ *  first one's: it had one account then. One being disconnected is in `connected` no more. */
+function urlsBeside(url: string, connected: readonly string[]) {
   const service = url.slice(0, url.lastIndexOf("/"));
   const mailbox = service.slice(0, service.lastIndexOf("/"));
-  const isMade = (each: string | undefined) => each?.startsWith(`${service}/`) === true;
+  const isBeside = (each: string | undefined) => each?.startsWith(`${service}/`) === true;
+  const isAnothers = (each: string | undefined) =>
+    each !== url && connected.some((id) => each === `${service}/${id}`);
+  const isMade = (each: string | undefined) => isBeside(each) && !isAnothers(each);
+  const isFirst = connected.length === 0 || url === `${service}/${connected[0]}`;
+  const isFormer = (each: string | undefined) => isFirst && isFormerUrl(each, mailbox);
   return {
-    isFormer: (each: string | undefined) => isFormerUrl(each, mailbox),
+    isFormer,
     isMade,
-    isOurs: (each: string | undefined) => isMade(each) || isFormerUrl(each, mailbox),
   };
 }
 
@@ -118,7 +124,8 @@ export interface KnownHook {
 /**
  * Has Rome's one webhook on the target deliver `events`, and answers it. One an older Rome
  * made moves to `url` and keeps its events. The `others` of Rome's are then for the caller to
- * delete: this one delivers their events too. A failure of `hooks`, which reads what is there,
+ * delete: this one delivers their events too. One of a connection that is gone is always among
+ * them, as its disconnect may still be deleting it, and its events were that account's. A failure of `hooks`, which reads what is there,
  * comes before anything is written.
  */
 export const keepHook = <E>(
@@ -135,18 +142,21 @@ export const keepHook = <E>(
     known?: KnownHook;
     /** The webhook may have another secret, as GitHub does not tell. */
     rewrite: boolean;
+    /** The ids of the connections to GitHub, the one connected first leading. */
+    connected: readonly string[];
   },
 ): Effect.Effect<{ hook: KnownHook; others: number[] }, E | GithubRefused> =>
   Effect.gen(function* () {
     const { url, secret, known } = wanted;
     const hooksPath = `${pathOf(target)}/hooks`;
-    const { isFormer, isOurs } = urlsBeside(url);
+    const { isFormer, isMade } = urlsBeside(url, wanted.connected);
     const rank = ({ id, config }: GithubHook) =>
       id === known?.id ? 0 : config?.url === url ? 1 : 2;
 
     const ours = hooks
-      .filter(({ id, config }) => id === known?.id || isOurs(config?.url))
+      .filter(({ id, config }) => id === known?.id || config?.url === url || isFormer(config?.url))
       .sort((a, b) => rank(a) - rank(b));
+    const left = hooks.filter((each) => !ours.includes(each) && isMade(each.config?.url));
     const earlier = unionEvents(
       known?.earlier ?? [],
       ...ours
@@ -169,8 +179,9 @@ export const keepHook = <E>(
       (made) => (made as GithubHook).id,
     );
 
-    const [kept, ...others] = ours;
-    if (!kept) return { hook: { id: yield* create, earlier }, others: [] };
+    const [kept, ...rest] = ours;
+    const others = [...rest, ...left].map((other) => other.id);
+    if (!kept) return { hook: { id: yield* create, earlier }, others };
     const same =
       !wanted.rewrite &&
       kept.active !== false &&
@@ -191,7 +202,7 @@ export const keepHook = <E>(
                 ),
           ),
         );
-    return { hook: { id, earlier }, others: others.map((other) => other.id) };
+    return { hook: { id, earlier }, others };
   });
 
 /** Whether the webhook posts to `url`, asked when the answer to its move was lost. Taken for
@@ -212,7 +223,7 @@ export const removeHook = <E>(ask: AskGithub<E>, target: GithubTarget, id: numbe
     Effect.catchIf(isGone, () => Effect.void),
   );
 
-/** Deletes the target's webhooks that post to a URL `isOurs`, and answers how many. */
+/** Deletes the target's webhooks that `isOurs` tells, and answers how many. */
 export const removeHooks = <E>(
   ask: AskGithub<E>,
   target: GithubTarget,
@@ -225,6 +236,11 @@ export const removeHooks = <E>(
   });
 
 /** {@link removeHooks} for all that {@link keepHook} may have made for the connection at `url`.
- *  One still at an older URL was not touched, and stays. */
-export const removeMadeHooks = <E>(ask: AskGithub<E>, target: GithubTarget, url: string) =>
-  Effect.asVoid(removeHooks(ask, target, urlsBeside(url).isMade));
+ *  One still at an older URL was not touched, and stays. `connected` is asked once the webhooks
+ *  are read, so one of a connection made meanwhile stays too. */
+export const removeMadeHooks = <E>(
+  ask: AskGithub<E>,
+  target: GithubTarget,
+  url: string,
+  connected: () => readonly string[],
+) => Effect.asVoid(removeHooks(ask, target, (each) => urlsBeside(url, connected()).isMade(each)));

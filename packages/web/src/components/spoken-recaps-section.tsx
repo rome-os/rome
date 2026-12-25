@@ -17,6 +17,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { FormRowSkeleton } from "@/components/form-row-skeleton";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { fetchJson } from "@/lib/fetch-json";
 import {
   isRecapAudioSpeed,
@@ -25,6 +27,8 @@ import {
   type RecapSettings,
   type RecapThreshold,
 } from "../../../../rome_apps/system/src/settings";
+import { awaitsFirstRead } from "@/lib/first-read";
+import { TextSkeleton } from "@/components/inline-skeleton";
 
 // The System app owns these settings and validates every write; this section
 // is only their editor.
@@ -44,6 +48,17 @@ function parseSettings(data: unknown, fallback: string): RecapSettings {
     throw new Error(fallback);
   }
   return settings as RecapSettings;
+}
+
+/** A select as wide as `text` makes it, while its value loads. */
+function SelectPlaceholder({ text }: { text: string }) {
+  return (
+    <Select disabled>
+      <SelectTrigger>
+        <SelectValue placeholder={<TextSkeleton>{text}</TextSkeleton>} />
+      </SelectTrigger>
+    </Select>
+  );
 }
 
 /** Rows for the Features list. The length and audio rows appear only once
@@ -75,6 +90,11 @@ export function SpokenRecapsRows() {
     },
   });
   const settings = query.data;
+  const extraRows = useRememberedCount(
+    "spoken-recaps-rows",
+    settings && (settings.enabled ? (settings.createAudio ? 3 : 2) : 0),
+    0,
+  );
   const busy = mutation.isPending;
   const disabled = !settings?.enabled || busy;
   const error = mutation.error ?? query.error;
@@ -98,8 +118,6 @@ export function SpokenRecapsRows() {
         {t("advanced.spokenRecaps.retry")}
       </Button>
     </span>
-  ) : query.isPending ? (
-    t("advanced.spokenRecaps.loading")
   ) : busy ? (
     t("advanced.spokenRecaps.saving")
   ) : (
@@ -123,6 +141,29 @@ export function SpokenRecapsRows() {
           />
         </FormRowControl>
       </FormRow>
+      {awaitsFirstRead(query) &&
+        [
+          <FormRowSkeleton
+            key="threshold"
+            label={t("advanced.spokenRecaps.threshold.title")}
+            control={
+              <SelectPlaceholder text={t(`advanced.spokenRecaps.threshold.${THRESHOLDS[1]}`)} />
+            }
+          />,
+          <FormRowSkeleton
+            key="audio"
+            label={t("advanced.spokenRecaps.createAudio.title")}
+            description={t("advanced.spokenRecaps.createAudio.description")}
+            control={<Switch disabled checked={false} />}
+          />,
+          <FormRowSkeleton
+            key="speed"
+            label={t("advanced.spokenRecaps.audioSpeed.title")}
+            control={
+              <SelectPlaceholder text={t(`advanced.spokenRecaps.audioSpeed.${AUDIO_SPEEDS[2]}`)} />
+            }
+          />,
+        ].slice(0, extraRows)}
       {settings?.enabled && (
         <>
           <FormRow>

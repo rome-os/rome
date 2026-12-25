@@ -63,6 +63,32 @@ describe("validateActionArgs", () => {
     expect(validateActionArgs("pr-webhook", { githubEvent: "push" }, schema)).toBeNull();
   });
 
+  it("checks two schemas of one $id, each by its own rules", () => {
+    // Two accounts of one service, or one account whose tools are read again.
+    const taking = (name: string) => ({
+      $id: "https://example.com/search.json",
+      type: "object",
+      properties: { [name]: { $ref: "#/$defs/text" } },
+      required: [name],
+      $defs: { text: { type: "string" } },
+    });
+
+    expect(validateActionArgs("search", { q: "a" }, taking("q"))).toBeNull();
+    expect(validateActionArgs("search", { text: "a" }, taking("text"))).toBeNull();
+    expect(validateActionArgs("search", { text: 1 }, taking("text"))).toMatch(/must be string/);
+  });
+
+  it("follows a schema that refers to itself", () => {
+    const schema = {
+      type: "object",
+      properties: { name: { type: "string" }, child: { $ref: "#" } },
+      required: ["name"],
+    };
+
+    expect(validateActionArgs("tree", { name: "a", child: { name: "b" } }, schema)).toBeNull();
+    expect(validateActionArgs("tree", { name: "a", child: {} }, schema)).toMatch(/name/);
+  });
+
   it("accepts any args when the action declares no schema", () => {
     expect(validateActionArgs("legacy", { anything: true }, undefined)).toBeNull();
   });

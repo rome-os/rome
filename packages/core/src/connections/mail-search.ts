@@ -198,6 +198,7 @@ async function read(connections: PullConnections, key: string): Promise<ActionRe
       data: {
         connectionId,
         service: source.label,
+        ...(source.account ? { account: source.account } : {}),
         id,
         ...mailOf(connectionId, item),
         body: { trust: "untrusted", text, truncated },

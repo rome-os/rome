@@ -34,7 +34,7 @@ import {
 } from "../chats/agent-card.js";
 import { askingDeviceOf } from "../apps/actions/asking-device.js";
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
-import { KIND_ALIASES } from "../connections/connect-card.js";
+import { ANOTHER_ACCOUNT, KIND_ALIASES } from "../connections/connect-card.js";
 import { connectCardLabel, githubConnectKind } from "../connections/oauth/oauth-providers.js";
 import {
   CONNECT_SERVICE_FORMER_NAMES,
@@ -2872,13 +2872,14 @@ export async function buildConciergeTools(
             byService[0] ??
             (named.length === 1 ? named[0] : undefined);
           // GitHub connects through Rome's GitHub App, as Settings offers it
-          // first, unless Rome's OAuth app is the GitHub connection already there.
+          // first, unless Rome's OAuth app is already there and no GitHub App account is broken.
           const githubApp = connectors.find((entry) => entry.service === "github_app");
           const connector =
             asked?.service === "github" &&
             githubConnectKind({
               oauthConnected: asked.state !== null,
               appOffered: githubApp !== undefined,
+              appBroken: githubApp?.state === "broken",
             }) === "github_app"
               ? githubApp
               : asked;
@@ -2892,7 +2893,10 @@ export async function buildConciergeTools(
             );
           }
           if (connector.state === "working") {
-            return { connected: true, note: "Already connected; no card shown." };
+            return {
+              connected: true,
+              note: `Already connected; no card shown. ${ANOTHER_ACCOUNT}`,
+            };
           }
           // GitHub's GitHub App is named as Settings shows it, "GitHub", on the
           // card and where no card shows. Only the shown name changes: the

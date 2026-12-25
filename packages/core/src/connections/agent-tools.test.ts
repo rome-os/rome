@@ -11,6 +11,7 @@ import {
   stopTrustingCommunity,
   trustCommunity,
 } from "./agent-tools.js";
+import { notionKind } from "./notion/kind.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { makeCustodyGrant } from "./test-fixtures.js";
@@ -257,6 +258,53 @@ describe("disconnecting a connection", () => {
       title: "Disconnect Slack (Acme)",
       summary:
         "Rome loses its access to Slack (Acme). To use it again, you connect it again in Settings › Connections.",
+    });
+  });
+
+  // The person's and the workspace's name are the same in both.
+  it("tells two accounts of one name apart on the card and in the list", async () => {
+    const emails = { work: "yu@acme.com", home: "yu@home.example" };
+    const listed = Object.entries(emails).map(([id, email]) => ({
+      id,
+      connectionKind: "notion",
+      label: "notion",
+      kindLabel: "Notion",
+      state: "working" as const,
+      display: { user: { displayName: "Yu Zhang", handle: "Acme", email } },
+      capabilities: {
+        chat: { state: "unsupported" as const },
+        act: { state: "unlocked" as const },
+        watch: { state: "unsupported" as const },
+      },
+    }));
+    const registry = {
+      all: () =>
+        Object.entries(emails).map(
+          ([id, email]) =>
+            ({
+              id,
+              connectionKind: "notion",
+              profile: { subject: id, login: "Acme", email, displayName: "Yu Zhang" },
+            }) as unknown as Connection,
+        ),
+      getDescriptor: () => ({ label: "Notion", accountText: notionKind.accountText }) as never,
+      disconnect: async () => ({}),
+    };
+    const { ops } = operations({ connections: async () => listed, registry });
+    expect(await ops.approval({ connectionId: "home" })).toMatchObject({
+      title: "Disconnect Notion (Acme (yu@home.example))",
+    });
+    expect(await ops.read({})).toMatchObject({
+      data: {
+        connections: [
+          { connectionId: "work", account: { name: "Acme (yu@acme.com)" } },
+          { connectionId: "home", account: { name: "Acme (yu@home.example)" } },
+        ],
+      },
+    });
+    const alone = operations({ connections: async () => [listed[1]!], registry });
+    expect(await alone.ops.approval({ connectionId: "home" })).toMatchObject({
+      title: "Disconnect Notion (Yu Zhang)",
     });
   });
 

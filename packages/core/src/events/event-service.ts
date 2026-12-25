@@ -107,16 +107,17 @@ export class EventService implements EventPublisher, EventCatalogReader {
 
     // One probe at a time: each runs an action, and `limit` bounds the count.
     // The first failure (not connected, no access to the target) would repeat
-    // for every type, so it stops further probes.
+    // for every type, so it stops further probes. A named account is unknown to the other
+    // services, so those do not stop its own.
     const filter = matchToFilter(options.match);
     let matchError: string | undefined;
     const entries: EventCatalogEntry[] = [];
     for (const entry of result.entries) {
-      if (!entry.subscribable || matchError) {
+      if (!entry.subscribable || (matchError && !options.account)) {
         entries.push(entry);
         continue;
       }
-      const probe = await sources.probe(entry.eventType, filter, run);
+      const probe = await sources.probe(entry.eventType, filter, run, options.account);
       if (probe.ok) {
         entries.push({ ...entry, active: probe.active });
         continue;

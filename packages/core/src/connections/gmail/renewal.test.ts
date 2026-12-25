@@ -10,6 +10,8 @@ import { RomeConnections } from "../connection-layer/connections.js";
 import { NO_POSTED_EVENTS } from "../../test/no-posted-events.js";
 
 rs.mock("../oauth/provider-token-files.js", () => ({
+  syncOtherGithubTokenFiles: rs.fn(async () => {}),
+  githubTokenUsage: rs.fn(() => []),
   syncProviderTokenFile: rs.fn(),
   clearProviderTokenFile: rs.fn(),
 }));

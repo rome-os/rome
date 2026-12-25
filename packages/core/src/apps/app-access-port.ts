@@ -10,9 +10,10 @@ export function appAccess(db: DrizzleDb): Access {
   return {
     async guardianAccounts() {
       const guardian = await guardianWithAccounts(memberContext(db));
-      return (guardian?.accounts ?? []).map(({ platform, accountId }) => ({
+      return (guardian?.accounts ?? []).map(({ platform, accountId, byConnecting }) => ({
         platform,
         id: accountId,
+        ...(byConnecting ? { byConnecting } : {}),
       }));
     },
   };

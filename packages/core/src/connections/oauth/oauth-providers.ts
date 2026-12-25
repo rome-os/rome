@@ -127,21 +127,22 @@ export const ROME_CLOUD_REFRESHABLE_PROVIDERS: ReadonlySet<OAuthProvider> = new 
 
 /**
  * The two GitHub connections, Rome's OAuth app (`github`, the whole account) and
- * Rome's GitHub App (`github_app`, by repository). Both give `gh` and `git` the
- * same token file, so only one may be connected at a time.
+ * Rome's GitHub App (`github_app`, by repository). Their accounts share
+ * what `gh` and `git` read.
  */
 export const GITHUB_PROVIDERS: ReadonlySet<OAuthProvider> = new Set(["github", "github_app"]);
 
 /**
  * The GitHub connection a request to connect GitHub starts, as Settings shows
  * it: Rome's GitHub App when it is offered, unless Rome's OAuth app is already
- * connected (working or broken), which keeps its own connection.
+ * connected (working or broken) and no account by the GitHub App is broken.
  */
 export function githubConnectKind(input: {
   oauthConnected: boolean;
   appOffered: boolean;
+  appBroken: boolean;
 }): "github" | "github_app" {
-  return input.appOffered && !input.oauthConnected ? "github_app" : "github";
+  return input.appOffered && (!input.oauthConnected || input.appBroken) ? "github_app" : "github";
 }
 
 /** The name a connect card shows for `kind`. Settings shows GitHub's two

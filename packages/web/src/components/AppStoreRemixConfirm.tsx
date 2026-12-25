@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { GitFork } from "lucide-react";
 import type { AppRemixStoreIntent, AppRemixStorePin } from "@rome/api-types/apps";
 import { Button } from "@/components/ui/button";
+import { InlineSkeleton } from "@/components/inline-skeleton";
 import { DialogTitle } from "@/components/ui/dialog";
 import { resolveRemixListing } from "@/lib/app-remix";
 
@@ -59,7 +60,7 @@ export function AppStoreRemixConfirm({ intent, onConfirm, onCancel, inDialog = f
       <GitFork className="size-8 text-primary-text" aria-hidden />
       <Title className="text-title text-foreground">{t("remixStore.title")}</Title>
       {!current ? (
-        <p role="status" className="text-ui text-muted-foreground">
+        <p role="status" className="sr-only">
           {t("install.loading")}
         </p>
       ) : null}
@@ -68,18 +69,21 @@ export function AppStoreRemixConfirm({ intent, onConfirm, onCancel, inDialog = f
           {t(`remixStore.${current.error}`)}
         </p>
       ) : null}
-      {detail ? (
+      {current?.error ? null : (
         <>
           <div>
-            <p className="text-ui text-foreground">{detail.name}</p>
+            <p className="text-ui text-foreground">
+              {detail ? detail.name : <InlineSkeleton className="h-3.5 w-32" />}
+            </p>
+            {/* The request already names the listing and version. */}
             <p className="break-all text-ui text-muted-foreground">
-              {detail.pin.listingId} · v{detail.pin.version}
+              {detail?.pin.listingId ?? intent.listingId} · v{detail?.pin.version ?? intent.version}
             </p>
           </div>
           <p className="text-ui text-muted-foreground">{t("remixStore.description")}</p>
           <p className="text-ui text-muted-foreground">{t("remixStore.installNotice")}</p>
         </>
-      ) : null}
+      )}
       <div className="mt-2 flex flex-wrap justify-end gap-2">
         <Button variant="outline" onClick={onCancel}>
           {t("remixStore.cancel")}

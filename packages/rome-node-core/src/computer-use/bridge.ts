@@ -171,7 +171,6 @@ export class ComputerUseBridge {
           locale: options.locale,
           includeAccess: options.includeAccess,
           promptCode: true,
-          coverCode: true,
           capturePromptCode: true,
           sessionApi: SESSION_API,
         },

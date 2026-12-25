@@ -46,7 +46,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { InlineSkeleton } from "@/components/inline-skeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
+import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { Textarea } from "@/components/ui/textarea";
 import { Tile } from "@/components/ui/tile";
 import {
@@ -319,13 +322,16 @@ function StatCell({
   valueClassName = "text-foreground",
 }: {
   label: string;
-  value: number;
+  /** Null while the routines load. */
+  value: number | null;
   valueClassName?: string;
 }) {
   return (
     <div className="flex flex-col gap-1">
       <div className="text-aux text-muted-foreground">{label}</div>
-      <div className={`text-title tabular-nums ${valueClassName}`}>{value}</div>
+      <div className={`text-title tabular-nums ${valueClassName}`}>
+        {value ?? <InlineSkeleton className="h-4 w-6" />}
+      </div>
     </div>
   );
 }
@@ -333,7 +339,7 @@ function StatCell({
 // "Next up" — the soonest future run. The name uses the same display-name
 // derivation as the list rows, and the ETA is formatted by date-fns ("in 31
 // minutes" / "in 2 hours"), matching the relative time the rows show.
-function NextUpBlock({ routine }: { routine: Routine | undefined }) {
+function NextUpBlock({ routine, loading }: { routine: Routine | undefined; loading: boolean }) {
   const { t } = useTranslation("routines");
   useMinuteTick();
 
@@ -352,7 +358,11 @@ function NextUpBlock({ routine }: { routine: Routine | undefined }) {
         <Clock className="size-3.5 flex-shrink-0" aria-hidden />
         {t("stats.nextUp")}
       </div>
-      {hasNext ? (
+      {loading ? (
+        <div className="text-ui">
+          <InlineSkeleton className="h-3.5 w-40" />
+        </div>
+      ) : hasNext ? (
         <div className="truncate text-ui text-foreground">
           {routineDisplayName(routine!)}
           <span className="text-muted-foreground"> — {rel}</span>
@@ -364,7 +374,7 @@ function NextUpBlock({ routine }: { routine: Routine | undefined }) {
   );
 }
 
-function StatsBar({ routines }: { routines: Routine[] }) {
+function StatsBar({ routines, loading }: { routines: Routine[]; loading: boolean }) {
   const { t } = useTranslation("routines");
   const active = routines.filter((r) => r.enabled).length;
   // The same paused routines the list hides and the menu counts.
@@ -377,14 +387,18 @@ function StatsBar({ routines }: { routines: Routine[] }) {
     <div className="flex flex-col overflow-hidden rounded-12 border border-border bg-surface sm:flex-row sm:items-stretch">
       {/* Stat cells — generously spaced, each label-over-number. */}
       <div className="flex flex-wrap items-center gap-6 px-5 py-4 sm:flex-1 sm:flex-nowrap sm:gap-10 sm:px-6 sm:py-5">
-        <StatCell label={t("stats.total")} value={routines.length} />
-        <StatCell label={t("stats.active")} value={active} />
-        <StatCell label={t("stats.paused")} value={paused} valueClassName="text-muted-foreground" />
+        <StatCell label={t("stats.total")} value={loading ? null : routines.length} />
+        <StatCell label={t("stats.active")} value={loading ? null : active} />
+        <StatCell
+          label={t("stats.paused")}
+          value={loading ? null : paused}
+          valueClassName="text-muted-foreground"
+        />
       </div>
 
       {/* Thin divider, then the next-up block. */}
       <div className="h-px w-full bg-border sm:h-auto sm:w-px" />
-      <NextUpBlock routine={nextRoutine} />
+      <NextUpBlock routine={nextRoutine} loading={loading} />
     </div>
   );
 }
@@ -820,6 +834,34 @@ function RoutineCardsView({
         onDelete={onDelete}
         onError={onError}
       />
+    </div>
+  );
+}
+
+// The list while it loads: one section's heading over its cards.
+function RoutineCardsSkeleton({ count }: { count: number }) {
+  const { t } = useTranslation("routines");
+  return (
+    <div role="status" aria-label={t("loading")} className="space-y-3">
+      <h2 className="text-section">
+        <InlineSkeleton className="h-3.5 w-28" />
+      </h2>
+      {Array.from({ length: count }, (_, index) => (
+        <div
+          key={index}
+          className="flex items-center justify-between gap-4 rounded-12 border border-border bg-surface px-4 py-3 shadow-1"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-section">
+              <InlineSkeleton className="h-3.5 w-32" />
+            </p>
+            <p className="text-aux">
+              <InlineSkeleton className="h-3 w-56 max-w-full" />
+            </p>
+          </div>
+          <Skeleton className="h-[var(--control-h-sm)] w-20" />
+        </div>
+      ))}
     </div>
   );
 }
@@ -2221,6 +2263,11 @@ export default function RoutinesPage() {
   const { routines: routineData, isLoading: loading, error: loadError, refetch } = useRoutines();
   const routines = routineData ?? [];
   const invalidate = useInvalidateRoutines();
+  const skeletonCards = useRememberedCount(
+    "routines",
+    routineData?.filter((routine) => !isPaused(routine) && !isCompletedOneOff(routine)).length,
+    3,
+  );
   const [view, setView] = useState<ViewMode>("table");
   const [showCreate, setShowCreate] = useState(false);
   const [tableFilter, setTableFilter] = useState<TableFilter>("all");
@@ -2350,11 +2397,7 @@ export default function RoutinesPage() {
           </div>
         )}
 
-        {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <div className="text-ui text-subtle-foreground">{t("loading")}</div>
-          </div>
-        ) : loadError ? (
+        {!loading && loadError ? (
           // A failed list read must not fall through to the success layout: an
           // empty list and an unread list look identical there, and the routines
           // are still firing on the server.
@@ -2368,7 +2411,7 @@ export default function RoutinesPage() {
           </Alert>
         ) : (
           <>
-            <StatsBar routines={routines} />
+            <StatsBar routines={routines} loading={loading} />
 
             <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
               <SegmentedControl
@@ -2459,15 +2502,16 @@ export default function RoutinesPage() {
               </div>
             )}
 
-            {view === "timeline" && (
+            {loading && <RoutineCardsSkeleton count={skeletonCards} />}
+            {!loading && view === "timeline" && (
               <TimelineView
                 routines={routines}
                 onToggle={handleToggle}
                 onDelete={setPendingDelete}
               />
             )}
-            {view === "calendar" && <CalendarView routines={routines} />}
-            {view === "table" && (
+            {!loading && view === "calendar" && <CalendarView routines={routines} />}
+            {!loading && view === "table" && (
               <RoutineCardsView
                 routines={listed}
                 hasActiveFilter={tableSearch.trim() !== "" || tableFilter !== "all"}

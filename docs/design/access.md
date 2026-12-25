@@ -126,8 +126,6 @@ An app can also be shared with people outside this Rome. The guardian **shares**
 
 - **A limited dashboard turn can still show a routine draft.** The draft shows before the refusal of its call is read, and nothing turns on until a person presses its button.
 
-- **A file sent to one of several Telegram bots is saved under the `telegram` channel.** A limited turn on a second bot cannot read the files sent to it, and one on the first bot can read the second's from the same chat.
-
 - **A team message that waits behind an outside event's turn rides that turn's restart.** A restart while it waits replays it in the event's continuation, with limited tools, before its own turn starts.
 
 - **A signed-in visitor of a shared app counts as the team when an app's action runs an agent for them.** The tier reads the visitor kind of the person, as the turn's actor did before tiers, and does not ask the allow-list again. A visitor's own chat runs the app-only agent, whose tools are the app's.

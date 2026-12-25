@@ -1,4 +1,4 @@
-// The mailbox of one connection group: the kinds that exclude each other share
+// The mailbox of one connection group: the kinds that connect one service share
 // one. Every change to a group's connections is a turn of its mailbox, and
 // turns run one at a time, in the order posted. A turn decides and writes the
 // local database; work that waits on anything outside, such as a platform, runs

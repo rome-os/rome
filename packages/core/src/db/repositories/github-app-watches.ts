@@ -18,7 +18,7 @@ export function adoptGithubAppWatches(db: DrizzleDb, account: string): void {
       const target = { repo: typeof repo === "string" ? repo : key };
       tx.insert(eventSubscriptions)
         .values({
-          id: actionSubscriptionId(target, EVERY_EVENT),
+          id: actionSubscriptionId(account, target, EVERY_EVENT),
           service: "github",
           account,
           event: EVERY_EVENT,

@@ -92,6 +92,22 @@ describe("AppInstallConfirm", () => {
     expect(screen.getByText("C")).toBeTruthy();
   });
 
+  it("offers no button while the listing loads, so none can turn into Install under a tap", async () => {
+    let answer!: (value: Response) => void;
+    rs.spyOn(globalThis, "fetch").mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    renderConfirm();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+
+    answer(Response.json(listingPayload()));
+    expect(await screen.findByRole("button", { name: "Install v0.1.19" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
   it("keeps one accessible button name while installation is pending", async () => {
     rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
       if (String(input) === "/api/apps") return new Promise(() => {});

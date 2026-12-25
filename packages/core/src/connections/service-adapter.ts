@@ -22,8 +22,9 @@ export interface ServiceAdapter {
   ): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
   /** Has the service end the access. Absent where Rome cannot. */
   revokeAccess?(address: string, credential: Credential): Effect.Effect<void, NotTakenBack>;
-  /** What a connection can do, known also while it needs a new sign-in. */
-  tools(): readonly ServiceTool[];
+  /** What a connection can do, known also while it needs a new sign-in. The
+   *  connections of one service differ only where the service gives its tools itself. */
+  tools(connectionId: string): readonly ServiceTool[];
   /** Whether Rome may read the mail, known also while it needs
    *  a new sign-in. Goes with `ServiceClient.pull`. */
   readonly pulls?: { granted(scopes: readonly unknown[]): boolean };
@@ -33,6 +34,10 @@ export interface ServiceAdapter {
    *  connections of one service apart where the service itself has to, such as in
    *  the URL it posts events to. */
   createClient(address: string, credential: Credential, connectionId: string): ServiceClient;
+  /** `ServiceClient.followEvents` while the connection has no client, as when it needs a new
+   *  sign-in: it takes what the service sends by itself, and asks the service nothing. Absent
+   *  where nothing comes without a sign-in, as for a service that Rome polls. */
+  followWhileBroken?(connectionId: string): ServiceClient["followEvents"];
 }
 
 /** Calls the service for one connection. A renewed credential takes another. */

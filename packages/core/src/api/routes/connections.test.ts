@@ -14,6 +14,7 @@ import { KIND_GATES } from "../kinds-on-trial.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
+import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
 import { pasted } from "../../connections/schemes.js";
 import {
   makeBotAll,
@@ -306,6 +307,51 @@ describe("GET /connections", () => {
     expect(d.grants).toEqual({ bot: "degraded" });
     expect(d.capabilities.chat).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
     expect(d.capabilities.act).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
+  });
+
+  it("offers Reconnect while a sign-in lacks a permission a tool needs, until a sign-in allows it", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    registry.register(oauthDescriptor("google"));
+    const signIn = (...allowed: string[]) =>
+      registry.giveGrant(
+        "google",
+        undefined,
+        "user",
+        { material: { accessToken: "t" }, expiresAt: "never" },
+        {
+          subject: "yu",
+          email: "yu@example.com",
+          scopes: allowed.map((each) => `https://www.googleapis.com/auth/${each}`),
+        },
+      );
+    const app = makeApp(registry);
+    const account = async () => {
+      const { kinds } = (await (await app.request("/connections")).json()) as {
+        kinds: KindEntry[];
+      };
+      return kinds.find(({ kind }) => kind === "google")!.accounts;
+    };
+
+    const { id } = await signIn("gmail.readonly");
+    expect(await account()).toMatchObject([
+      {
+        id,
+        status: { state: "broken", reason: "permission-missing" },
+        // Without Rome Cloud here it only says why it cannot start.
+        reconnect: expect.any(Object),
+      },
+    ]);
+    const { connection } = await (await app.request(`/connections/${id}`)).json();
+    // The access itself works, so the tools that may run still do.
+    expect(connection).toMatchObject({
+      state: "working",
+      status: { state: "broken", reason: "permission-missing" },
+    });
+
+    await signIn("gmail.readonly", "gmail.send");
+    const [again] = await account();
+    expect(again).toMatchObject({ id, status: { state: "working" } });
+    expect(again).not.toHaveProperty("reconnect");
   });
 
   it("lists an offerable placeholder for a registered service with no connection row", async () => {
@@ -658,9 +704,9 @@ describe("GET /connections, Rome's GitHub App", () => {
     registry.register({ ...fixture.descriptor, connectionKind: "github" });
     const conn = await registry.connect("github_app", "GitHub");
     await registry.giveGrant("github_app", conn.id, "bot", fixture.botCredential());
-    const asked: boolean[] = [];
-    const githubAppInstall = async (connected: boolean) => {
-      asked.push(connected);
+    const asked: (string | null)[] = [];
+    const githubAppInstall = async (connectionId: string | null) => {
+      asked.push(connectionId);
       return {
         url: "https://github.com/apps/rome-os/installations/new",
         installations: 0,
@@ -682,7 +728,7 @@ describe("GET /connections, Rome's GitHub App", () => {
     });
     expect(byKind("github").install).toBeUndefined();
     // Asked once, for the working connection.
-    expect(asked).toEqual([true]);
+    expect(asked).toEqual([conn.id]);
     expect(byKind("github_app").status).toEqual({
       state: "needs-setup",
       settings: [

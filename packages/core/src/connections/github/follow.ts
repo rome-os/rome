@@ -8,8 +8,8 @@ import { createLogger } from "../../logger.js";
 import type { CredentialRejected } from "../errors.js";
 import { GATEWAY_HEADER, type GithubGateway } from "../github-app/gateway.js";
 import type { NotSent } from "../http-call.js";
-import { headerOf } from "../mailbox.js";
-import type { PostingService } from "../posted-events.js";
+import { headerOf, type MailboxDelivery } from "../mailbox.js";
+import type { CloudEndpoint, PostingService, ReadWebhookRequest } from "../posted-events.js";
 import { type EventSource, NoAnswer, type Progress } from "../service-adapter.js";
 import {
   EVERY_EVENT,
@@ -40,6 +40,9 @@ const TOGETHER_MS = 60_000;
 const AGAIN_MS = 60_000;
 const AT_ONCE = 4;
 
+/** The header a webhook names itself in. */
+const HOOK_ID_HEADER = "x-github-hook-id";
+
 const log = createLogger("github-events");
 
 /** What GitHub was told of one repository or organization. */
@@ -51,12 +54,17 @@ interface Followed {
   checkedAt: number;
   /** Absent for one that is followed through the GitHub App. */
   hook?: KnownHook;
+  /** GitHub's id of a repository followed through the GitHub App. Absent in what an older Rome
+   *  kept, until the gateway is asked again. */
+  repositoryId?: number;
 }
 
 export interface GithubKept {
-  /** Signs every delivery, whichever way it comes. */
+  /** Signs what this connection's webhooks deliver. What an older Rome had the gateway of the
+   *  GitHub App post, and is still on its way, is signed with it too. */
   secret: string;
-  /** Where the deliveries go. */
+  /** Where the deliveries of its repositories go: those of the GitHub App to the one URL for
+   *  Rome Cloud, and a webhook's to the connection's own. */
   url: string;
   /** By `keyOf`. */
   targets: Record<string, Followed>;
@@ -80,8 +88,63 @@ const why = (error: GithubRefused | NoAnswer | NotSent) =>
       ? error.message
       : "no answer came";
 
+/** The keys of the targets a delivery is of. A repository that was renamed can be two of them, by
+ *  its older name and by its new one. */
+function keysOf(
+  targets: GithubKept["targets"],
+  { headers }: MailboxDelivery,
+  { repository, organization }: Record<string, unknown>,
+  isOwn: boolean,
+): string[] {
+  const { id, full_name } = (repository ?? {}) as { id?: unknown; full_name?: unknown };
+  const named = keyOf({ repo: String(full_name) });
+  const which = (fits: (followed: Followed, key: string) => boolean) =>
+    Object.keys(targets).filter((key) => fits(targets[key], key));
+
+  if (headerOf(headers, GATEWAY_HEADER) === undefined) {
+    // Whichever webhook brings it, also one that was ended or replaced since: an event has one
+    // id at all of them, so it is told once.
+    const { login } = (organization ?? {}) as { login?: unknown };
+    const hookId = Number(headerOf(headers, HOOK_ID_HEADER));
+    return [named, keyOf({ org: String(login) }), ...which(({ hook }) => hook?.id === hookId)];
+  }
+  // A target with a webhook has the same event from that.
+  const byId = which(
+    ({ hook, repositoryId }) => !hook && repositoryId !== undefined && repositoryId === id,
+  );
+  if (byId.length > 0) return byId;
+  // Its id is not recorded yet, or another repository took the name that was subscribed to.
+  const byName = which(({ hook }, key) => !hook && key === named);
+  if (byName.length > 0 || !isOwn) return byName;
+  // Renamed, and signed for this connection before any id was recorded.
+  return which(({ hook, repositoryId }) => !hook && repositoryId === undefined);
+}
+
+/** Reads a delivery, whichever way it comes. */
+export const readGithubRequest: ReadWebhookRequest<GithubKept> = (
+  request,
+  { data, syncBy },
+  { wanted, cloudSecret },
+) => {
+  const own = readDelivery(request, data.secret);
+  const event = own ?? readDelivery(request, cloudSecret);
+  if (!event) return null;
+  if (event === "ping") return { data, syncBy, events: [] };
+  const keys = keysOf(data.targets, request, event.data, own !== null);
+  // Signed with Rome's one secret, it is some other account's.
+  if (!own && !keys.some((key) => key in data.targets)) return null;
+  const isWanted = keys.some((key) => {
+    const events = wanted.flatMap((each) => (keyOf(targetOf(each)) === key ? each.event : []));
+    const earlier = data.targets[key]?.hook?.earlier ?? [];
+    return events.length > 0 && covers([...events, ...earlier], event.name);
+  });
+  return { data, syncBy, events: isWanted ? [event] : [] };
+};
+
 export function followGithub(
   ask: AskGithub<CredentialRejected | NoAnswer | NotSent>,
+  /** The ids of the connections to GitHub, the one connected first leading. */
+  connected: () => readonly string[],
   /** Present when GitHub is connected by repository. */
   gateway?: GithubGateway,
 ): PostingService<GithubKept> {
@@ -99,9 +162,9 @@ export function followGithub(
         : before.hook
           ? Effect.andThen(
               removeHook(ask, target, before.hook.id),
-              removeMadeHooks(ask, target, url),
+              removeMadeHooks(ask, target, url, connected),
             )
-          : removeMadeHooks(ask, target, url);
+          : removeMadeHooks(ask, target, url, connected);
     const unanswered: Settled = {
       followed: { ...before, sure: false },
       refused: [],
@@ -132,7 +195,7 @@ export function followGithub(
   const keep = (
     sources: readonly EventSource[],
     before: Followed | undefined,
-    { secret, url }: GithubKept,
+    to: { url: string; secret: string; cloud: CloudEndpoint },
     moved: boolean,
   ): Effect.Effect<Settled, CredentialRejected> =>
     Effect.suspend(() => {
@@ -151,18 +214,27 @@ export function followGithub(
         Effect.gen(function* () {
           if (app) {
             mayHaveWritten = true;
-            yield* app.gateway.follow(app.repo, url, secret);
-            return { followed: { events, sure: true, checkedAt: now }, refused: [] };
+            const repositoryId = yield* app.gateway.follow(app.repo, to.cloud);
+            return {
+              followed: {
+                events,
+                sure: true,
+                checkedAt: now,
+                ...(repositoryId === undefined ? {} : { repositoryId }),
+              },
+              refused: [],
+            };
           }
           const hooks = yield* hooksOf(ask, target);
           mayHaveWritten = true;
           const { hook, others } = yield* keepHook(ask, target, hooks, {
             events,
             asked: before?.events ?? [],
-            url,
-            secret,
+            url: to.url,
+            secret: to.secret,
             known: before?.hook,
             rewrite: !stands,
+            connected: connected(),
           });
           // Each goes only now that the one that stays delivers, so no event is ever missing.
           let left = false;
@@ -186,12 +258,7 @@ export function followGithub(
       const unanswered = (error: GithubRefused | NoAnswer | NotSent): Settled => ({
         ...(mayHaveWritten && !same
           ? {
-              followed: {
-                events,
-                sure: false,
-                checkedAt: 0,
-                ...(before?.hook ? { hook: before.hook } : {}),
-              },
+              followed: { ...before, events, sure: false, checkedAt: 0 },
             }
           : before
             ? { followed: { ...before, sure: stands } }
@@ -217,13 +284,10 @@ export function followGithub(
             const others = lostAccess ? [] : sources.filter((source) => !added.includes(source));
             // What was there before goes on without the new.
             if (added.length > 0 && others.length > 0)
-              return Effect.map(
-                keep(others, before, { secret, url, targets: {} }, moved),
-                (settled) => ({
-                  ...settled,
-                  refused: [...refuse(message), ...settled.refused],
-                }),
-              );
+              return Effect.map(keep(others, before, to, moved), (settled) => ({
+                ...settled,
+                refused: [...refuse(message), ...settled.refused],
+              }));
             return Effect.succeed({
               // Not sure, so that who subscribes again has GitHub asked again.
               ...(before ? { followed: { ...before, sure: false, checkedAt: now } } : {}),
@@ -235,29 +299,14 @@ export function followGithub(
     });
 
   return {
-    read(request, { data, syncBy }) {
-      const event = readDelivery(request, data.secret);
-      if (!event) return null;
-      if (event === "ping") return { data, syncBy, events: [] };
-      // The app sends every event of a repository. One that was renamed is not found here,
-      // and the gateway goes on with it, so its events pass.
-      if (headerOf(request.headers, GATEWAY_HEADER) !== undefined) {
-        const { repository } = event.data as { repository?: { full_name?: unknown } };
-        const followed = data.targets[keyOf({ repo: String(repository?.full_name) })];
-        if (followed && !covers(followed.events, event.name)) return { data, syncBy, events: [] };
-      }
-      return { data, syncBy, events: [event] };
-    },
+    read: readGithubRequest,
 
-    sync: ({ wanted, url, known }) =>
+    sync: ({ wanted, url, cloud, known }) =>
       Effect.gen(function* () {
         const before = known?.data;
-        const kept: GithubKept = {
-          secret: before?.secret ?? randomBytes(32).toString("hex"),
-          url,
-          targets: {},
-        };
-        const moved = before !== undefined && before.url !== url;
+        const secret = before?.secret ?? randomBytes(32).toString("hex");
+        const kept: GithubKept = { secret, url: gateway ? cloud.url : url, targets: {} };
+        const moved = before !== undefined && before.url !== kept.url;
         const sources = new Map<string, EventSource[]>();
         for (const source of wanted) {
           const key = keyOf(targetOf(source));
@@ -269,7 +318,9 @@ export function followGithub(
             const followed = before?.targets[key];
             const mine = sources.get(key);
             return Effect.map(
-              mine ? keep(mine, followed, kept, moved) : end(key, followed as Followed, url),
+              mine
+                ? keep(mine, followed, { url, secret, cloud }, moved)
+                : end(key, followed as Followed, url),
               (each) => ({ key, ...each }),
             );
           },

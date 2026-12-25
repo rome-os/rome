@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Spinner } from "@rome-os/ui/spinner";
 import { Button } from "@/components/ui/button";
 import { EmptyState, EmptyStateAction, EmptyStateTitle } from "@/components/ui/empty-state";
+import { InlineSkeleton } from "@/components/inline-skeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { getApiErrorMessage } from "@/lib/api-error";
 
 export interface ListingDetail {
@@ -175,7 +177,7 @@ export function AppInstallConfirm({
   const displayName = listing?.name ?? listing?.id ?? listingId;
 
   if (loading) {
-    return <p className="text-ui text-muted-foreground">{t("install.loading")}</p>;
+    return <InstallConfirmSkeleton scoped={scoped} />;
   }
 
   if (loadError) {
@@ -283,6 +285,53 @@ export function AppInstallConfirm({
             t("install.confirm", { version: target.version })
           )}
         </Button>
+      </div>
+    </section>
+  );
+}
+
+/** The install card while the listing loads. The labels are already
+ *  known, so only the listing's own values and the buttons are placeholders. */
+function InstallConfirmSkeleton({
+  scoped,
+}: {
+  /** Only a scoped listing names its publisher. */
+  scoped: boolean;
+}) {
+  const { t } = useTranslation("apps");
+  return (
+    <section
+      aria-busy
+      className="flex flex-col gap-6 rounded-12 border border-border bg-surface p-6"
+    >
+      <span role="status" className="sr-only">
+        {t("install.loading")}
+      </span>
+      <div className="flex items-center gap-3">
+        <Skeleton className="size-12 shrink-0 rounded-12" />
+        <Skeleton className="h-6 w-48 max-w-full" />
+      </div>
+      <p className="text-aux">
+        <InlineSkeleton className="h-3 w-full" />
+      </p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-aux">
+        {(scoped
+          ? (["version", "size", "publisher", "checksum"] as const)
+          : (["version", "size", "checksum"] as const)
+        ).map((key) => (
+          <Fragment key={key}>
+            <dt className="text-subtle-foreground">{t(`install.${key}`)}</dt>
+            <dd>
+              <InlineSkeleton className="h-3 w-24" />
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
+      <div className="flex items-center justify-end gap-2">
+        {/* Not a live Cancel: Install's width follows the version, so it could land
+            where Cancel was just as someone taps it. */}
+        <Skeleton className="h-[var(--control-h-md)] w-20" />
+        <Skeleton className="h-[var(--control-h-md)] w-28" />
       </div>
     </section>
   );
