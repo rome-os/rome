@@ -333,6 +333,27 @@ describe("TaskEventCoalescer", () => {
     expect(s.gaveUp).toEqual([]);
   });
 
+  for (const arrival of ["during", "after"] as const) {
+    it(`tells an urgent change that comes ${arrival} a failed quiet turn without the retry wait`, async () => {
+      const s = setup();
+      s.holdTurns();
+      s.turnsRun(false);
+      s.coalescer.mark(quiet("a", "milestone:plan_set"));
+      await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS);
+      expect(s.flushes).toHaveLength(1);
+      if (arrival === "during") s.coalescer.mark(urgent("a", "approval"));
+      await s.endTurn();
+      if (arrival === "after") s.coalescer.mark(urgent("a", "approval"));
+      await rs.advanceTimersByTimeAsync(MIN_FLUSH_SPACING_MS);
+      expect(s.flushes).toHaveLength(2);
+      expect(s.rendered.at(-1)).toEqual(["milestone:plan_set", "approval"]);
+      // Still failing, it waits like any row whose turn did not run.
+      await s.endTurn();
+      await rs.advanceTimersByTimeAsync(RETRY_MS - 1);
+      expect(s.flushes).toHaveLength(2);
+    });
+  }
+
   it("keeps changes that arrive while turns fail, and a write settles nothing a failed turn never brought", async () => {
     const s = setup();
     s.turnsRun(false);

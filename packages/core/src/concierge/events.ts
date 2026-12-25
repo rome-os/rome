@@ -291,8 +291,9 @@ export async function renderTaskEvents(
       }
     }
     // A scheduled task's owner may want only news or a problem: the Concierge
-    // reads it here and judges each run by what it says.
-    if (row.sessionId && wantsReply) {
+    // reads it here and judges each run, and its progress, by what it says.
+    const progress = changes.some((kind) => kind.startsWith("milestone:"));
+    if (row.sessionId && (wantsReply || progress)) {
       const schedule = await service.deps.schedules?.of(task.taskId);
       if (schedule?.report === "when_it_matters") lines.push("report: when_it_matters");
     }

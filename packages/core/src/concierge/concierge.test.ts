@@ -11850,6 +11850,20 @@ describe("scheduled tasks", () => {
     expect(s.backendTurns[0].prompt).toContain("report: when_it_matters");
   });
 
+  it("tells a scheduled task's milestone with its report setting", async () => {
+    const s = setup();
+    withSchedules(s, "when_it_matters");
+    const { chatId, taskId } = await startScheduled(s, "when_it_matters");
+    s.fakeTimers();
+
+    await s.service.runScheduledTask(taskId, Date.now());
+    await s.service.reportMilestone(chatId, "phase_done", "The page is up.");
+    await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS + 100);
+    expect(s.backendTurns).toHaveLength(1);
+    expect(s.backendTurns[0].prompt).toContain('changes="milestone:phase_done"');
+    expect(s.backendTurns[0].prompt).toContain("report: when_it_matters");
+  });
+
   it("gives an every-run task's event no report line", async () => {
     const s = setup();
     withSchedules(s, "every_run");

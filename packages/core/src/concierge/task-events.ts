@@ -18,7 +18,8 @@
 // that came after the build waits for its own turn, and a second report is
 // better than a lost one. A row whose turn did
 // not run to its end, such as when the Concierge is out of quota, is tried
-// again RETRY_MS later. A row whose turn a newer message cut short is tried
+// again RETRY_MS later, or at once when its first urgent change comes. A row
+// whose turn a newer message cut short is tried
 // again with the next flush, once the turn that took it over no longer
 // carries it. A row whose turn the guardian stopped is given up, unless that
 // turn said its result before the Stop.
@@ -223,6 +224,8 @@ export class TaskEventCoalescer {
     } else {
       entry.version = ++this.versions;
       entry.changes.push(change);
+      // An approval must not wait out the retry of progress that failed.
+      if (change.urgent && !entry.urgent) entry.notBefore = undefined;
       entry.urgent ||= change.urgent;
       // A write must not settle a change that no turn has carried yet.
       if (entry.undelivered) entry.builtAt = undefined;
@@ -410,10 +413,11 @@ export class TaskEventCoalescer {
         }
         entry.undelivered = true;
         // A newer message took the turn over: the next flush tries again,
-        // once that turn no longer carries the row. A failure waits RETRY_MS.
-        entry.notBefore = superseded.has(taskId)
-          ? this.deps.now() + URGENT_DELAY_MS
-          : this.deps.now() + RETRY_MS;
+        // once that turn no longer carries the row. A failure waits RETRY_MS,
+        // unless the row's first urgent change came while the turn ran.
+        const newlyUrgent = entry.urgent && before?.urgent === false;
+        entry.notBefore =
+          this.deps.now() + (superseded.has(taskId) || newlyUrgent ? URGENT_DELAY_MS : RETRY_MS);
         if (superseded.has(taskId)) entry.carriedUntil = this.deps.now() + RETRY_MS;
       } else if (stopped.has(taskId) && entry.changes === carried.get(taskId)?.changes) {
         // The guardian stopped the turn: what it carried is never handed over
