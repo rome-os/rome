@@ -45,6 +45,34 @@ export function fitImageBudget(width: number, height: number): { width: number; 
   return size;
 }
 
+/**
+ * Conversions that may run at once. sharp works on libuv's shared pool, so
+ * more would hold up core's file and DNS work while a thread's images shrink.
+ */
+const MAX_CONVERSIONS = 2;
+let conversions = 0;
+const waiting: Array<() => void> = [];
+
+async function takeConversionSlot(): Promise<void> {
+  if (conversions < MAX_CONVERSIONS) {
+    conversions += 1;
+    return;
+  }
+  // The slot passes straight from the conversion that ends.
+  await new Promise<void>((resolve) => waiting.push(resolve));
+}
+
+/** Conversions running and waiting for a slot. */
+export function conversionQueue(): { running: number; waiting: number } {
+  return { running: conversions, waiting: waiting.length };
+}
+
+function releaseConversionSlot(): void {
+  const next = waiting.shift();
+  if (next) next();
+  else conversions -= 1;
+}
+
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 /** Whether `bytes` is an animated PNG: an `acTL` chunk before the first `IDAT`. */
@@ -68,14 +96,18 @@ function isAnimatedPng(bytes: Buffer): boolean {
  */
 export async function shrinkImage(bytes: Buffer): Promise<string | null> {
   if (bytes.byteLength <= SHRINK_IMAGE_ABOVE_BYTES || isAnimatedPng(bytes)) return null;
+  await takeConversionSlot();
   try {
     const { default: sharp } = await import("sharp");
     const image = sharp(bytes, { limitInputPixels: MAX_INPUT_PIXELS });
-    const { width, height, pages, orientation } = await image.metadata();
+    const { width, height, pages, orientation, format } = await image.metadata();
     if ((pages ?? 1) > 1 || !width || !height) return null;
     // EXIF orientations 5 to 8 turn the picture a quarter.
     const turned = (orientation ?? 1) >= 5;
     const fit = fitImageBudget(turned ? height : width, turned ? width : height);
+    // A compaction hands back the WebP this made, and encoding it again would
+    // only lose detail.
+    if (format === "webp" && fit.width === (turned ? height : width)) return null;
     const shrunk = await image
       .rotate()
       .resize({ ...fit, fit: "inside", withoutEnlargement: true })
@@ -88,6 +120,8 @@ export async function shrinkImage(bytes: Buffer): Promise<string | null> {
       error: error instanceof Error ? error.message : String(error),
     });
     return null;
+  } finally {
+    releaseConversionSlot();
   }
 }
 
@@ -129,7 +163,8 @@ function rememberedShrink(dataUrl: string): Promise<string | null> {
   // Registered before the request awaits it, so the size is known by the trim.
   void entry.shrinking.then((shrunk) => {
     entry.chars = shrunk ? shrunk.length : UNCHANGED_CHARS;
-    rememberedChars += entry.chars;
+    // Another request's trim may have dropped it while it was pending.
+    if (remembered.get(key) === entry) rememberedChars += entry.chars;
     if (shrunk) {
       log.info("shrank an image in a Rome credits request", {
         fromBytes: bytes.byteLength,
@@ -143,6 +178,8 @@ function rememberedShrink(dataUrl: string): Promise<string | null> {
 function trimRemembered(): void {
   for (const [key, entry] of remembered) {
     if (rememberedChars <= MAX_REMEMBERED_CHARS) return;
+    // Still pending for another request, which trims again once it settles.
+    if (entry.chars === 0) continue;
     remembered.delete(key);
     rememberedChars -= entry.chars;
   }

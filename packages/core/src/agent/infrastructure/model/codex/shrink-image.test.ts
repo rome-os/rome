@@ -3,6 +3,7 @@ import { crc32 } from "node:zlib";
 import { describe, expect, it } from "@rstest/core";
 import sharp from "sharp";
 import {
+  conversionQueue,
   fitImageBudget,
   imagesShrunk,
   SHRINK_IMAGE_ABOVE_BYTES,
@@ -67,6 +68,23 @@ describe("fitImageBudget", () => {
 });
 
 describe("shrinkImage", () => {
+  it("leaves a WebP within the budget as it is, so a compaction's images are not encoded again", async () => {
+    const webp = await sharp(await noisePng(1200, 900))
+      .webp({ quality: 100 })
+      .toBuffer();
+    expect(webp.byteLength).toBeGreaterThan(SHRINK_IMAGE_ABOVE_BYTES);
+    await expect(shrinkImage(webp)).resolves.toBeNull();
+  });
+
+  it("runs two conversions at a time and queues the rest", async () => {
+    const pngs = await Promise.all(Array.from({ length: 5 }, () => noisePng(500, 400)));
+    const shrinking = pngs.map((png) => shrinkImage(png));
+    expect(conversionQueue()).toEqual({ running: 2, waiting: 3 });
+    const shrunk = await Promise.all(shrinking);
+    expect(shrunk.every((url) => url?.startsWith("data:image/webp"))).toBe(true);
+    expect(conversionQueue()).toEqual({ running: 0, waiting: 0 });
+  });
+
   it("sends an animated PNG as it is", async () => {
     const png = await noisePng(600, 400);
     await expect(shrinkImage(png)).resolves.not.toBeNull();
