@@ -132,7 +132,8 @@ Use these fixed ids instead of guessing the owner of a platform artifact:
 | Create/delete a routine | `system:create_routine`, `system:delete_routine` |
 | Send a message / read channel history | `system:send_message`, `system:fetch_channel_history` |
 | Publish/search event types | `system:publish_event`, `system:search_event_catalog` |
-| Call a connected provider API | `connector:connector_proxy` |
+| Call Gmail, Outlook, Slack, Notion, GitHub or Shopify | the service's own action, such as `github:call` |
+| Call another connected provider API | `connector:connector_proxy` |
 | Core agents | `core:main` |
 | General-purpose agents | `assistant:assistant`, `assistant:explore` |
 | Coding agent | `coding:coding` |

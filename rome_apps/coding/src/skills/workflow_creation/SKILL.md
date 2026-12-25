@@ -19,7 +19,8 @@ owned by this workflow. Never emit a bare artifact name or `self:<name>`.
 Use the real canonical ids for shared platform artifacts:
 
 - LLM work: `ctx.runAction("system:summon", { agentName: "assistant:assistant", prompt })`
-- Connected provider API: `ctx.runAction("connector:connector_proxy", args)`
+- Gmail, Outlook, Slack, Notion, GitHub or Shopify: the service's own action, such as `ctx.runAction("github:call", args)`
+- Another connected provider API: `ctx.runAction("connector:connector_proxy", args)`
 - Messaging: `ctx.runAction("system:send_message", args)`
 - Routine creation: `ctx.runAction("system:create_routine", { actionName: "<workflow-app-id>:run", ... })`
 - Core orchestrator, only when the workflow explicitly needs it: `core:main`
@@ -30,7 +31,7 @@ These come up on nearly every workflow, so internalize them before writing anyth
 
 1. **Generative work is a `system:summon` call, never a bespoke agent or action.** When the request is "write me a recap / draft replies / summarize these / decide what matters," the tempting move is to stand up a custom *writer agent* plus a `generate` action plus a DB of past results. Resist it — that whole apparatus collapses to one line: `await ctx.runAction("system:summon", { agentName: "assistant:assistant", prompt })`. Put the voice, persona, and instructions in the **prompt**, not a custom agent. A hand-written `action.yaml`/`agent.yaml` is also an error surface: one wrong field fails the whole app to load, and the run then throws "action not found." `system:summon` *is* the agent entry point.
 
-2. **External APIs go through `connector:connector_proxy`, grounded in a supported toolkit.** The connector holds the credential and injects it into a raw HTTP call to the provider's own API. Reach for it first; call an API directly from code only when no connector can broker its toolkit. The endpoint must be the provider's **real, documented** REST/GraphQL endpoint — not invented — on a toolkit from the catalog in your context. Whether the guardian has *connected* that toolkit is a post-build step, not a precondition for writing the code: build first, then ask them to connect what's needed. (Full procedure: [Connector steps](#connector-steps).)
+2. **External APIs go through a connection: a service's own actions, or `connector:connector_proxy` grounded in a supported toolkit.** Gmail, Outlook, Slack, Notion, GitHub and Shopify have actions of their own (see [Connector steps](#connector-steps)). For every other API, the connector holds the credential and injects it into a raw HTTP call to the provider's own API. Reach for it first; call an API directly from code only when no connector can broker its toolkit. The endpoint must be the provider's **real, documented** REST/GraphQL endpoint — not invented — on a toolkit from the catalog in your context. Whether the guardian has *connected* that toolkit is a post-build step, not a precondition for writing the code: build first, then ask them to connect what's needed. (Full procedure: [Connector steps](#connector-steps).)
 
 3. **Run history is the shell's job — don't add your own `db:` table.** The template ships a `runs` table and a "Recent runs" list, and the run action records every run (status, input, result, timing) for you. Even a one-shot "gather → write" task needs no results table of its own.
 
@@ -63,7 +64,7 @@ Translate the request into the shape of `runWorkflow`'s body **before** touching
 The non-LLM building blocks inside the function:
 
 - **Transform** data with plain code (fold, score, format) — keep values plain JSON as you thread them.
-- **Call an existing action** with `await ctx.runAction("<owner-app-id>:<action-local-name>", args)`. The call throws on failure, so the run fails loudly. For a non-SaaS action, resolve its canonical id and argument shape with `search_actions { query }` then `read_action { action_name }` (which summarizes each argument's name/type/required; nested shapes aren't expanded — confirm complex inputs against the owning app's docs). Don't guess. For a SaaS API, use `connector:connector_proxy` per [Connector steps](#connector-steps).
+- **Call an existing action** with `await ctx.runAction("<owner-app-id>:<action-local-name>", args)`. The call throws on failure, so the run fails loudly. For a non-SaaS action, resolve its canonical id and argument shape with `search_actions { query }` then `read_action { action_name }` (which summarizes each argument's name/type/required; nested shapes aren't expanded — confirm complex inputs against the owning app's docs). Don't guess. For a SaaS API, follow [Connector steps](#connector-steps).
 - **Reach for an LLM** with `await ctx.runAction("system:summon", { agentName, prompt })` when a piece of work needs judgment, exploration, or proactiveness. `agentName` is required and canonical; use the general-purpose **`"assistant:assistant"`** for ordinary generative work, and name a more specific installed agent only when one clearly fits. `system:summon` resolves to `{ result, sessionId, output? }` — the generated text is `result`, not the bare object; read and validate `.result` before passing it downstream. A summon can run inside a `Promise.all`/`map`/loop for per-item generation, or once over a whole batch — one batch call is often cheaper and gives the agent cross-item context, while per-item fan-out wins when each item needs independent judgment.
 
 You do **not** register an action per call. The logic is inline in `runWorkflow`, the app ships only the `run` action the template provides, and you call *existing* registered actions by canonical id.
@@ -76,12 +77,14 @@ import { type Json, type WorkflowContext } from "./context.js";
 export async function runWorkflow(_input: Json, ctx: WorkflowContext): Promise<Json> {
   // concurrency: three independent sources at once
   const [github, leads, linkedin] = await Promise.all([
-    // catalog toolkits: pass only the path; Rome fills in the default host
-    ctx.runAction("connector:connector_proxy", { toolkit: "github", path: "/search/users", method: "GET", query: { q: "ai-infra" } }),
+    // GitHub has an action of its own; it also answers a refusal, so check `status`
+    ctx.runAction("github:call", { path: "/search/users", method: "GET", query: { q: "ai-infra" } }),
     // a toolkit with no fixed host (Supabase is per-project) → name it in `host`
     ctx.runAction("connector:connector_proxy", { toolkit: "supabase", host: "<project-ref>.supabase.co", path: "/rest/v1/leads", method: "GET", query: { select: "*", tag: "eq.ai-infra" } }),
+    // catalog toolkits: pass only the path; Rome fills in the default host
     ctx.runAction("connector:connector_proxy", { toolkit: "linkedin", path: "/v2/...", method: "GET" }),
   ]);
+  if (github.status >= 300) throw new Error(`GitHub answered ${github.status}`);
 
   // pure code: dedupe + score (read each response off `.data`)
   const founders = mergeAndScore([github.data, leads.data, linkedin.data]);
@@ -157,11 +160,13 @@ return { ok: true, message, recommendedBar: bar };   // `message` is the formatt
 
 ### Connector steps
 
+**Gmail, Outlook, Slack, Notion, GitHub and Shopify are not toolkits.** Call each through its own actions, such as `github:call` and `slack:send_message`. Find them with `search_actions` and the service's prefix (`^github:`), and take the arguments and limits from their descriptions. They show only while the service is connected, so if the search finds none, ask the guardian to connect it before you write that call. With several accounts, name one in `account`, beside the arguments. The steps below are for every other API.
+
 The toolkits you can use are listed in your context under the `connector` app's entry in "# Installed Apps" — its description names each connectable toolkit (display name and slug). Pick from that catalog instead of searching or probing to discover slugs or endpoints. `connector:connector_proxy` makes a raw HTTP request to the provider's own REST/GraphQL API (the full surface, not a curated subset), so you write the call against the provider's real endpoints — and fills in each toolkit's host for you, so you pass only the `path`.
 
 Build the workflow first; sort out connections after. Connection *status* (whether the guardian has actually connected a given toolkit) is not in your context, and you do not need it to author or install the app — so don't block on it. Write the body and install, then name the toolkits the workflow needs and ask the guardian to connect any that aren't (next step). The catalog tells you a toolkit is connectable and where it lives; that's enough to write correct code now.
 
-1. **Target the real native endpoint — never invent it.** Decide the provider's actual API path and HTTP method (e.g. `POST /graphql` on Linear, `GET /drive/v3/files` on Drive, `POST /api/chat.postMessage` on Slack), grounded against the provider's API docs. Pass it as `path` (beginning with `/`); Rome prepends the toolkit's default host, so you don't repeat it. Supply `host` only for the hard cases the catalog flags — a toolkit with no fixed host (Supabase's `<project-ref>.supabase.co`) or a provider's non-default host (Dropbox content `content.dropboxapi.com`, GitHub uploads `uploads.github.com`). The resolved host must be the toolkit's **own** API domain — `connector:connector_proxy` forwards the connection's credential and refuses any other host. For a GraphQL API (Linear, GitHub v4), discover the schema at runtime with an introspection query through the same `connector:connector_proxy` call — a guessed field 400s, so introspect when unsure.
+1. **Target the real native endpoint — never invent it.** Decide the provider's actual API path and HTTP method (e.g. `POST /graphql` on Linear, `GET /drive/v3/files` on Drive), grounded against the provider's API docs. Pass it as `path` (beginning with `/`); Rome prepends the toolkit's default host, so you don't repeat it. Supply `host` only for the hard cases the catalog flags — a toolkit with no fixed host (Supabase's `<project-ref>.supabase.co`) or a provider's non-default host (Dropbox content `content.dropboxapi.com`). The resolved host must be the toolkit's **own** API domain — `connector:connector_proxy` forwards the connection's credential and refuses any other host. For a GraphQL API (such as Linear's), discover the schema at runtime with an introspection query through the same `connector:connector_proxy` call — a guessed field 400s, so introspect when unsure.
 
 2. **Write the call against `connector:connector_proxy` and parse the response with zod.** `ctx.runAction("connector:connector_proxy", { toolkit, path, host?, method, body?, query?, headers? })` is shaped like a common HTTP client: `path` is the relative API path, `host` is omitted for single-host toolkits (Rome fills it in), `body` is the JSON request body (a GraphQL `{ query }` object or a REST payload), `query` is a `{ name: value }` object of query-string params, `headers` a `{ name: value }` object. **Never string-build a dynamic or step-sourced value into the `path`** — that's query/path injection. Pass dynamic *query* values via `query` (escaped for you); `encodeURIComponent` a dynamic *path* segment; put request data in `body`; keep `path` a static, documented path.
 
@@ -170,23 +175,23 @@ Build the workflow first; sort out connections after. Connection *status* (wheth
    ```ts
    import { z } from "@rome-os/app-runtime";
 
-   // derived from GitHub's documented create-issue response, narrowed to what we use
-   const IssueCreated = z.object({ number: z.number(), html_url: z.string() }).passthrough();
+   // derived from Google Calendar's documented events.insert response, narrowed to what we use
+   const EventCreated = z.object({ id: z.string(), htmlLink: z.string() }).passthrough();
 
-   // ...inside runWorkflow, where `input` carries owner/repo/title/body:
+   // ...inside runWorkflow, where `input` carries calendarId/title/start/end:
    if (ctx.dryRun) return input;                         // external write: no-op on a verification run
    const res = await ctx.runAction("connector:connector_proxy", {
-     toolkit: "github",                                  // single-host toolkit → omit host, Rome prepends api.github.com
+     toolkit: "googlecalendar",                          // single-host toolkit → omit host, Rome fills it in
      // dynamic PATH segments → encodeURIComponent (path injection); dynamic QUERY values → `query`
-     path: `/repos/${encodeURIComponent(input.owner)}/${encodeURIComponent(input.repo)}/issues`,
+     path: `/calendar/v3/calendars/${encodeURIComponent(input.calendarId)}/events`,
      method: "POST",
-     body: { title: input.title, body: input.body },     // request-body values are JSON, safe as-is
+     body: { summary: input.title, start: { dateTime: input.start }, end: { dateTime: input.end } }, // JSON, safe as-is
    });                                                   // { status, data, headers } on 2xx; throws on any failure
-   const issue = IssueCreated.parse(res.data);           // parse the provider's response body
-   const issueUrl = issue.html_url;
+   const event = EventCreated.parse(res.data);           // parse the provider's response body
+   const eventUrl = event.htmlLink;
    ```
 
-3. **Connect after the build, not before.** Once the app is installed, name the toolkits the workflow uses and ask the guardian to connect any that aren't yet connected, e.g. "this workflow uses GitHub and Slack — connect them in Settings › Connections (or the `connector:connector_connect` action) and it's ready to run." `connector:connector_proxy` fails closed on an unconnected toolkit, so until then the workflow simply can't run — which is fine; the app is built and waiting. Never swap in a fixture or fake data to dodge a missing connection.
+3. **Connect after the build, not before.** Once the app is installed, name the toolkits the workflow uses and ask the guardian to connect any that aren't yet connected, e.g. "this workflow uses Linear and Google Calendar — connect them in Settings › Connections (or the `connector:connector_connect` action) and it's ready to run." `connector:connector_proxy` fails closed on an unconnected toolkit, so until then the workflow simply can't run — which is fine; the app is built and waiting. Never swap in a fixture or fake data to dodge a missing connection.
 
 ### The web surface — three files, the rest is the template's
 

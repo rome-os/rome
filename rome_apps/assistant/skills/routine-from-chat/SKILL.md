@@ -315,7 +315,7 @@ the follow's preference: it reads each new message and tells the guardian what
 matters. Its raw event is `provider:event:gmail.new_message`, which names
 only the mailbox and the message (`account`, `messageId`, `threadId`); a `defer`
 can wait on it, and the routine that runs on it reads the message with
-`connector:connector_proxy` (toolkit `gmail`, and that `account`). Rome receives it for as long as
+`gmail:read` (and that `account`). Rome receives it for as long as
 Gmail is connected, with nothing to subscribe.
 
 ## Example — schedule

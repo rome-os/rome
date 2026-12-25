@@ -36,6 +36,27 @@ describe("the connections header", () => {
     ).toContain("- shopify · Shopify · working · acme.myshopify.com · actions shopify:*");
   });
 
+  it("says what a service can do, in its kind's own words", async () => {
+    const services = await registryServices(
+      {
+        all: () => [
+          { id: "c1", connectionKind: "google", state: () => "working" as const },
+          { id: "c2", connectionKind: "telegram", state: () => "working" as const },
+        ],
+        getDescriptor: (kind) =>
+          kind === "google"
+            ? { label: "Gmail", agentSummary: "Reads mail. It cannot delete mail." }
+            : { label: "Telegram" },
+        grantOf: async () => null,
+      },
+      (id) => (id === "c1" ? { service: "gmail", account: "ann@example.com" } : undefined),
+    );
+    expect(connectionsBlock(services).split("\n").slice(1, -1)).toEqual([
+      "- google · Gmail · working · ann@example.com · actions gmail:* · Reads mail. It cannot delete mail.",
+      "- telegram · Telegram · working",
+    ]);
+  });
+
   it("lists Rome's own connection and a connector toolkit of one kind apart", () => {
     const own = { kind: "notion", label: "Notion", state: "working" as const };
     const both = connectionsBlock([own, { ...own, connector: true }]);

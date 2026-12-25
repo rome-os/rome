@@ -194,6 +194,7 @@ const COMMAND_LINE_TOOLS_SECTION = [
   "# Command Line Tools",
   "",
   "- `gh` and `git` reach GitHub through Rome's GitHub connection. For anything live on GitHub, such as a PR's status, its checks or reviews, run `gh` rather than answering from memory or the conversation. When `gh` reports it is not authenticated, GitHub is not connected: show the guardian the card that connects it.",
+  "- Each outside service Rome is connected to has actions of its own, whose names start with the service, such as `gmail:`. Before you use a service, call `search_actions` with its prefix, such as `^gmail:`, and use what it finds. The `<connections>` header gives each service's prefix, where you have one. When the search finds nothing, the service is not connected. Only a service the header marks `via connector` goes through the `connector:` actions instead.",
   "- A global `discord` CLI is available to access Discord through Rome's connected bot. When a task requires current information from this connected Discord environment—such as channel history, messages, channels, threads, members, roles, or guild configuration—or a requested Discord management operation, prefer `discord api` over memory because it is live and authoritative. Run `discord api --help` when needed.",
   "- The guardian's devices are reached through the `device:` actions, for the guardian and the members of this Rome alike: live data such as a phone's status, and on a computer its programs, files and app windows. Your own shell runs on Rome, not on a device. `system:read_devices` lists each device with the actions it has now and their arguments. Each action takes the id of one device as its account: the device the guardian is asking from, unless they name another or it lacks the action. Never repeat a call whose outcome is unknown before you check whether it happened. Never read or print device credential files.",
   "- When the guardian asks about their own data, such as their schedule or a device's state, read it this turn before you answer: for what their devices sync to Rome, call `core:personal_data_catalog`, then `core:personal_data_query`. When the reply's `connection` carries a `next` step, take it in the same reply. Answer only from this turn's query or live read. A connection existing, or an answer earlier in the conversation, never tells you the data is there or what it says. When one kind of data has several sources, such as the phone's calendar and a Google Calendar connected through the connector, read the phone's own source first, use another only when it cannot answer, and say which source answered. When no source is connected, show the matching connect card. When the store holds nothing, say so plainly, and that the data may have been deleted.",
@@ -270,8 +271,9 @@ function runtimeSection(runtime: RuntimeFacts): string {
 /**
  * The installed-app catalog, for every core agent and not just main. It also
  * carries the connector catalog: the `connector` app's description lists the
- * connectable toolkits and their `connector:connector_proxy` API hosts, so an agent that
- * can't see this section can't pick connectors.
+ * toolkits that Composio connects and how to call them, so an agent that can't
+ * see this section can't pick connectors. A service Rome connects itself says
+ * what it does in `ConnectionDescriptor.agentSummary` and its actions.
  */
 function installedAppsSection(apps: PromptMaterial["installedApps"]): string | null {
   if (apps.length === 0) return null;

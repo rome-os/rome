@@ -24,6 +24,8 @@ export interface ListedService {
   /** Leads the name of each of its tools, as `gmail` in `gmail:send`. The account
    *  goes beside a call's arguments. */
   service?: string;
+  /** What its tools can do and what they cannot (`ConnectionDescriptor.agentSummary`). */
+  summary?: string;
   /** The channel the account is. Named only beside another account on its platform,
    *  where the platform alone does not say which one a message goes out from. */
   channel?: string;
@@ -77,6 +79,7 @@ export function connectionsBlock(
         ...(service.connector ? ["via connector"] : []),
         ...(service.channel ? [`channel ${clean(service.channel)}`] : []),
         ...(service.service ? [`actions ${service.service}:*`] : []),
+        ...(service.summary ? [clean(service.summary)] : []),
         ...(service.usage ? [clean(service.usage)] : []),
       ].join(" · "),
     );
@@ -112,6 +115,7 @@ export interface HeaderRegistry {
   getDescriptor(kind: string): {
     label?: string;
     unlisted?: boolean;
+    agentSummary?: string;
     custody?: Pick<GrantCustody, "usage">;
     reviveProfile?(record: never): {
       displayName?: string | null;
@@ -197,6 +201,7 @@ export async function registryServices(
         account: held?.account ?? display?.email ?? display?.handle ?? display?.displayName ?? null,
         ...(channel ? { channel } : {}),
         ...(held ? { service: held.service } : {}),
+        ...(descriptor?.agentSummary ? { summary: descriptor.agentSummary } : {}),
         ...(usage.has(connection.id) ? { usage: usage.get(connection.id) } : {}),
       };
     }),

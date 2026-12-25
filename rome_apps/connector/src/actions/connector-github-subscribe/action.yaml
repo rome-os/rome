@@ -2,18 +2,8 @@
 name: connector_github_subscribe
 type: custom
 description: |
-  Subscribe to GitHub repository or organization events so they flow onto Rome's
-  event bus, through the guardian's GitHub connection and no Composio. Returns
-  the `topics` a routine's event-bus trigger binds to (one
-  `provider:event:github.<event>` per requested event).
-  Pass exactly one of `repo` (`owner/name`) or `org`, plus the `events` to
-  deliver (e.g. ['push', 'pull_request', 'issues'], or ['*'] for all). With several
-  GitHub accounts connected, `account` names the one to subscribe through. When one
-  event is refused, the error says which others were subscribed to. This is the GitHub
-  equivalent of connector:connector_event_subscribe — use it instead of connector:connector_event_subscribe
-  for GitHub. Requires GitHub connected in Settings → Connections and a relay
-  mailbox. Fails closed: not connected, missing relay mailbox, or a GitHub API
-  refusal all come back as an action error.
+  Have GitHub events reach Rome. Kept for saved calls and apps, and passes the call on:
+  use core:github_subscribe, which takes the same arguments.
 entry: ./index.ts
 complexity: simple
 speed: moderate

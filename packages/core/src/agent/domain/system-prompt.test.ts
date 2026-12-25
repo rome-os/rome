@@ -93,6 +93,21 @@ describe("buildPromptPrefix", () => {
     );
   });
 
+  it("gives the Concierge and a task the same rule for finding a service's actions", () => {
+    const rule = (prefix: string) =>
+      prefix.split("\n").find((text) => text.includes("call `search_actions` with its prefix"));
+    const task = rule(buildPromptPrefix(agent, material));
+    expect(task).toContain("`^gmail:`");
+    expect(
+      rule(
+        buildPromptPrefix(
+          { ...agent, name: "concierge", policy: { loadMemory: true, delegatesWork: true } },
+          material,
+        ),
+      ),
+    ).toBe(task);
+  });
+
   it("gives an agent of one app's visitors no command line tools and no other apps", () => {
     const prefix = buildPromptPrefix(
       { ...agent, name: "app-visitor", policy: { loadMemory: false, appOnly: true } },

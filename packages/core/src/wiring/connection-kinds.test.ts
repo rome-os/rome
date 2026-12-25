@@ -77,6 +77,27 @@ describe("kinds whose account is Rome's own", () => {
   });
 });
 
+describe("what agents read of a service", () => {
+  it("comes from each kind that Rome connects with a sign-in of its own", () => {
+    const summarized: string[] = [];
+    registerEveryKind({
+      register: ({ connectionKind, agentSummary }: ConnectionDescriptor) => {
+        if (agentSummary) summarized.push(connectionKind);
+      },
+    } as unknown as ConnectionRegistry);
+
+    expect(summarized.sort()).toEqual([
+      "github",
+      "github_app",
+      "google",
+      "microsoft",
+      "notion",
+      "shopify",
+      "slack_app",
+    ]);
+  });
+});
+
 // Which kinds only the dashboard finishes is core's answer, so the iOS app
 // sends the guardian there without starting a setup it cannot finish. LINE,
 // registered only behind its gate, is checked in its own descriptor's test.

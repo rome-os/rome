@@ -359,6 +359,8 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     chatRules: { offers: [] },
     grant: "bot",
     serviceId: "slack",
+    agentSummary:
+      "Reads channels and threads and sends messages as Rome's own Slack app, only in the channels it was added to and its direct messages.",
     adapter: slackServiceAdapter(deps),
     // Reached through the Worker, which holds the workspace's token.
     address: "https://slack.com/api",

@@ -2,14 +2,8 @@
 name: connector_github_unsubscribe
 type: custom
 description: |
-  End what connector:connector_github_subscribe subscribed to of a repository or
-  organization — its teardown. Pass exactly one of `repo` ('owner/name') or
-  `org`; no hook id needed. With several GitHub accounts connected, `account`
-  names the one whose subscription ends. What others in Rome wait for on the same target goes
-  on. Rome's webhook goes with the last of them, and so do webhooks that an older
-  Rome made there. Hooks the guardian added by hand are never touched.
-  Idempotent: ending nothing (already gone) is success with `deleted: 0`.
-  Fails closed: a GitHub API error comes back as an action error.
+  End a subscription to GitHub events. Kept for saved calls and apps, and passes the call on:
+  use core:github_unsubscribe, which takes the same arguments.
 entry: ./index.ts
 complexity: simple
 speed: moderate
