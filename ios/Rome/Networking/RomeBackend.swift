@@ -56,6 +56,8 @@ protocol RomeBackend: AnyObject, Sendable {
     func createDeviceFolder(deviceId: String, parent: String, name: String) async throws -> String
     /// Pins or unpins a topic chat, which keeps it atop the drawer's list.
     func pinChat(_ id: String, pinned: Bool) async throws
+    /// Moves a pinned chat right under the pinned chat `after`, or on top when nil.
+    func movePin(_ id: String, after: String?) async throws
     /// Archives a chat; a Concierge topic chat retires with it.
     func archiveChat(_ id: String) async throws
     /// Archives a topic chat. `stoppingWork` ends its follows and open tasks
@@ -390,6 +392,10 @@ final class LiveBackend: RomeBackend {
 
     func pinChat(_ id: String, pinned: Bool) async throws {
         try await client.patch("/chat/sessions/\(escape(id))/pin", json: .object(["pinned": .bool(pinned)]))
+    }
+
+    func movePin(_ id: String, after: String?) async throws {
+        _ = try await client.post("/concierge/chats/\(escape(id))/move-pin", json: .object(["after": after.map(JSONValue.string) ?? .null]))
     }
 
     func archiveChat(_ id: String) async throws {
@@ -1020,6 +1026,7 @@ extension RomeBackend {
     func unarchiveChat(_ id: String, movingFollowsBack: Bool) async throws { throw APIError.notFound }
     /// Test doubles keep no pins.
     func pinChat(_ id: String, pinned: Bool) async throws { throw APIError.notFound }
+    func movePin(_ id: String, after: String?) async throws { throw APIError.notFound }
     /// Demo data and test doubles hold every message in the newest page.
     func messages(sessionId: String, through: String, limit: Int) async throws -> MessagePage {
         try await messages(sessionId: sessionId, before: nil, limit: limit)

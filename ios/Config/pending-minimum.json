@@ -1,3 +1,10 @@
 {
-  "entries": []
+  "entries": [
+    {
+      "tier": "background",
+      "reason": "Dragging a pinned chat to a new place",
+      "pr": 4048,
+      "server": "#4025"
+    }
+  ]
 }

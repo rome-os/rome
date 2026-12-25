@@ -665,6 +665,109 @@ import Testing
         #expect(workspace.topics.chats.map(\.id) == ["a", "b"])
         #expect(!workspace.topics.isPinned("b"))
     }
+
+    private func pinnedStore() async -> (FakeBackend, TopicChatsStore) {
+        let backend = FakeBackend()
+        backend.topicChats = ["a", "b", "c", "loose"].map { ConciergeChat(id: $0, name: $0, main: false, unread: 0) }
+        backend.sessionRows = ["a", "b", "c"].enumerated().map { index, id in
+            ChatSession(id: id, name: id, activityAt: "2026-11-15T10:00:00.000Z", pinnedAt: "2026-11-16T0\(9 - index):00:00.000Z")
+        } + [ChatSession(id: "loose", name: "loose", activityAt: "2026-11-15T10:00:00.000Z")]
+        let store = TopicChatsStore(backend: backend)
+        store.start()
+        await until { store.chats.count == 4 }
+        return (backend, store)
+    }
+
+    @Test func aPinMoveShowsAtOnceAndAReadAroundItDoesNotUndoIt() async {
+        let (backend, store) = await pinnedStore()
+        var open = false
+        backend.movePinGate = { while !open { await Task.yield() } }
+        let first = store.movePin("c", after: nil)
+        #expect(store.chats.map(\.id) == ["c", "a", "b", "loose"])
+        let second = store.movePin("a", after: "b")
+        #expect(store.chats.map(\.id) == ["c", "b", "a", "loose"])
+        store.refresh()
+        await settle()
+        #expect(store.chats.map(\.id) == ["c", "b", "a", "loose"])
+        open = true
+        #expect(await first.value)
+        #expect(await second.value)
+        await settle()
+        #expect(store.chats.map(\.id) == ["c", "b", "a", "loose"])
+        #expect(backend.calls == ["move c after none", "move a after b"])
+    }
+
+    @Test func aPinMoveTheServerRefusesGoesBack() async {
+        let (backend, store) = await pinnedStore()
+        backend.pinFails = true
+        #expect(await !store.movePin("a", after: "c").value)
+        #expect(store.chats.map(\.id) == ["a", "b", "c", "loose"])
+        // Where it is already, and a chat that is not pinned: nothing is sent.
+        _ = await store.movePin("b", after: "a").value
+        _ = await store.movePin("loose", after: "a").value
+        #expect(backend.calls == ["move a after c"])
+    }
+
+    @Test func pinMovesRefusedTogetherGoBackToTheServersOrder() async {
+        let (backend, store) = await pinnedStore()
+        backend.pinFails = true
+        var open = false
+        backend.movePinGate = { while !open { await Task.yield() } }
+        let first = store.movePin("c", after: nil)
+        let second = store.movePin("c", after: "a")
+        #expect(store.chats.map(\.id) == ["a", "c", "b", "loose"])
+        // The read after the moves gives no order either.
+        backend.chatsFail = true
+        open = true
+        #expect(await !first.value)
+        #expect(await !second.value)
+        await settle()
+        #expect(store.chats.map(\.id) == ["a", "b", "c", "loose"])
+    }
+
+    @Test func aPinMoveRefusedInADragGoesBackOnceTheRowIsLetGo() async {
+        let (backend, store) = await pinnedStore()
+        backend.pinFails = true
+        let move = store.movePin("c", after: nil)
+        store.holdPin("a")
+        #expect(await !move.value)
+        #expect(store.chats.map(\.id) == ["c", "a", "b", "loose"])
+        store.holdPin(nil)
+        #expect(store.chats.map(\.id) == ["a", "b", "c", "loose"])
+        #expect(backend.calls == ["move c after none"])
+    }
+
+    @Test func aChatPinnedDuringARefusedMoveStaysOnTop() async {
+        let (backend, store) = await pinnedStore()
+        backend.pinFails = true
+        backend.chatsFail = true
+        let move = store.movePin("a", after: "b")
+        store.setPinned("loose", true)
+        #expect(await !move.value)
+        #expect(store.chats.map(\.id) == ["loose", "a", "b", "c"])
+    }
+
+    @Test func aTakenMoveSettlesWhileALaterOneIsOut() async {
+        let (backend, store) = await pinnedStore()
+        var answered = 1
+        backend.movePinGate = { while backend.calls.count > answered { await Task.yield() } }
+        let first = store.movePin("a", after: "b")
+        let second = store.movePin("a", after: "c")
+        #expect(await first.value)
+        #expect(store.settledPins == ["b", "a", "c"])
+        #expect(store.chats.map(\.id) == ["b", "c", "a", "loose"])
+        backend.pinFails = true
+        answered = 2
+        #expect(await !second.value)
+        #expect(store.chats.map(\.id) == ["b", "a", "c", "loose"])
+    }
+
+    @Test func aRowDroppedPastThePinnedChatsGoesLastAmongThem() {
+        let rows = ["a", "b", "c", "loose"].map { ConciergeChat(id: $0, name: $0, main: false) }
+        let pins = Dictionary(uniqueKeysWithValues: ["a", "b", "c"].map { ($0, Date.now) })
+        let above = (0...4).map { TopicChatsStore.pinAbove($0, in: rows, pinnedAt: pins) }
+        #expect(above == [nil, "a", "b", "c", "c"])
+    }
 }
 
 @Suite struct ConciergeChatListTests {

@@ -470,6 +470,15 @@ final class DemoBackend: RomeBackend {
         topicPins[id] = pinned ? .now : nil
     }
 
+    func movePin(_ id: String, after: String?) async throws {
+        try await pause(0.2)
+        var pins = topicPins.sorted { $0.value > $1.value }.map(\.key)
+        let times = topicPins.values.sorted(by: >)
+        pins.removeAll { $0 == id }
+        pins.insert(id, at: after.flatMap(pins.firstIndex).map { $0 + 1 } ?? 0)
+        topicPins = Dictionary(uniqueKeysWithValues: zip(pins, times))
+    }
+
     func archiveChat(_ id: String) async throws {
         try await pause(0.2)
         if let chat = topicChats.first(where: { $0.id == id }) { archivedTopics.insert(chat, at: 0) }

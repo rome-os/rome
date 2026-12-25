@@ -4711,6 +4711,16 @@
         }
       }
     },
+    "Move down" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下移"
+          }
+        }
+      }
+    },
     "Move them back" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4727,6 +4737,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "转到 Chat"
+          }
+        }
+      }
+    },
+    "Move up" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "上移"
           }
         }
       }
@@ -5927,6 +5947,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已置顶"
+          }
+        }
+      }
+    },
+    "Pinned, %lld of %lld" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已置顶，第 %lld 个，共 %lld 个"
           }
         }
       }

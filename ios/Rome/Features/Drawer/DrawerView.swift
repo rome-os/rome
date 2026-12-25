@@ -76,10 +76,43 @@ struct DrawerView: View {
         chat.appId.map { workspace.installedApp($0, name: chat.appMain == true ? chat.name : nil) }
     }
 
+    /// A pinned row dropped at `offset` among `rows` (`PinDrag`).
+    private func drop(_ from: IndexSet, at offset: Int, in rows: [ConciergeChat]) {
+        guard let index = from.first, rows.indices.contains(index) else { return }
+        let topics = workspace.topics
+        let above = TopicChatsStore.pinAbove(offset, in: rows, pinnedAt: topics.pinnedAt)
+        if above != rows[index].id { topics.movePin(rows[index].id, after: above) }
+    }
+
+    /// A drag's moves for VoiceOver, one place at a time; the menu leaves them out.
+    @ViewBuilder
+    private func pinMoves(_ chat: ConciergeChat) -> some View {
+        let pins = workspace.topics.chats.map(\.id).filter(workspace.topics.isPinned)
+        if let place = pins.firstIndex(of: chat.id) {
+            if place > 0 {
+                Button("Move up") { move(chat, after: place > 1 ? pins[place - 2] : nil) }
+            }
+            if place < pins.count - 1 {
+                Button("Move down") { move(chat, after: pins[place + 1]) }
+            }
+        }
+    }
+
+    private func move(_ chat: ConciergeChat, after: String?) {
+        let work = withAnimation(reduceMotion ? nil : .snappy) { workspace.topics.movePin(chat.id, after: after) }
+        Task {
+            // Where the server has it: another move may be out, or have been refused.
+            guard await work.value else { return }
+            let pins = workspace.topics.settledPins
+            guard let place = pins.firstIndex(of: chat.id) else { return }
+            AccessibilityNotification.Announcement(String(localized: "Pinned, \(place + 1) of \(pins.count)")).post()
+        }
+    }
+
     /// A row of the current list or of Older.
     private func topicRow(_ chat: ConciergeChat) -> some View {
         let pinned = workspace.topics.isPinned(chat.id)
-        return TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: pinned, app: app(of: chat), backend: workspace.backend) {
+        return TopicItem(chat: chat, selected: section == .topic(chat.id), pinned: pinned, lifted: workspace.topics.heldPin == chat.id, app: app(of: chat), backend: workspace.backend) {
             onSection(.topic(chat.id))
         }
         // A row sliding to its new place goes over the rows it passes,
@@ -88,6 +121,8 @@ struct DrawerView: View {
         .zIndex(workspace.topics.moving == chat.id ? 2 : section == .topic(chat.id) ? 1 : 0)
         .drawerRow()
         .contextMenu { topicMenu(chat, pinned: pinned) }
+        .moveDisabled(!pinned || folded)
+        .accessibilityActions { if pinned && !folded { pinMoves(chat) } }
     }
 
     /// An archived chat's row: it opens read only, and its menu unarchives
@@ -232,6 +267,7 @@ struct DrawerView: View {
             } ?? .none
             List {
                 ForEach(rows) { chat in topicRow(chat) }
+                    .onMove { from, offset in drop(from, at: offset, in: rows) }
                 if folded {
                     // Folded, an open archived chat stays reachable too.
                     ForEach(TopicChatsStore.foldedRows(archived, openId: openId)) { chat in archivedRow(chat) }
@@ -317,7 +353,9 @@ struct DrawerView: View {
             .environment(\.defaultMinListRowHeight, 1)
             .scrollContentBackground(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            .background { SidewaysDragCatcher() }
+            .background {
+                ListGestures(pins: folded ? [] : rows.prefix { topics.isPinned($0.id) }.map(\.id)) { topics.holdPin($0) }
+            }
             .frame(maxHeight: .infinity)
             .topicRetire($retiring, workspace: workspace, onRetired: onTopicGone)
             .topicRestore($restoring, workspace: workspace)
@@ -484,6 +522,8 @@ struct TopicItem: View {
     var showsUnread = true
     /// What the list is drawn on.
     var ground = Palette.drawer
+    /// A finger holds the row: it is drawn as a card over the rows it passes.
+    var lifted = false
     /// An archived chat's name, in the muted text color.
     var muted = false
     /// An app chat's app, whose glyph leads the row, as on the web.
@@ -518,12 +558,12 @@ struct TopicItem: View {
                             }
                         }
                         .overlay(alignment: .topTrailing) {
-                            if pinned { PinCorner(ground: selected ? Palette.elevated : ground).offset(x: 5, y: -5) }
+                            if pinned { PinCorner(ground: selected || lifted ? Palette.elevated : ground).offset(x: 5, y: -5) }
                         }
                     } else if let app, let backend {
                         AppMark(app: app, backend: backend)
                             .overlay(alignment: .topTrailing) {
-                                if pinned { PinCorner(ground: selected ? Palette.elevated : ground).offset(x: 5, y: -5) }
+                                if pinned { PinCorner(ground: selected || lifted ? Palette.elevated : ground).offset(x: 5, y: -5) }
                             }
                     } else if pinned {
                         Image(systemName: "pin").romeFont(15)
@@ -547,7 +587,7 @@ struct TopicItem: View {
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
             .background {
-                if selected {
+                if selected || lifted {
                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                         .fill(Palette.elevated)
                         .softElevation(radius: 14)
@@ -566,19 +606,29 @@ struct TopicItem: View {
     }
 }
 
-/// Keeps a sideways drag on the topic chat list from opening a chat. No row
+/// The topic chat list's own gestures, on the collection view the List draws,
+/// found by frame: a pinned row's drag (`PinDrag`), and `SidewaysPan`.
+///
+/// `SidewaysPan` keeps a sideways drag on the list from opening a chat. No row
 /// has a swipe action, so nothing in the list claimed that drag, and the
 /// row's button took the touch up as a tap. A pan on the list claims a drag
 /// that starts more sideways than up or down, which cancels the row's touch,
 /// and lets the drawer's own drag run beside it, so a drag to the left still
-/// closes the drawer. Vertical drags stay the list's scroll. Drawn behind the
-/// List, whose collection view it finds by frame.
-private struct SidewaysDragCatcher: UIViewRepresentable {
+/// closes the drawer. Vertical drags stay the list's scroll.
+private struct ListGestures: UIViewRepresentable {
+    /// The chats of the rows on top of the list that are pinned and can move.
+    let pins: [String]
+    let onDragging: (String?) -> Void
+
     func makeUIView(context: Context) -> CatcherView { CatcherView() }
-    func updateUIView(_ view: CatcherView, context: Context) {}
+    func updateUIView(_ view: CatcherView, context: Context) {
+        view.pinDrag.pins = pins
+        view.pinDrag.onDragging = onDragging
+    }
 
     final class CatcherView: UIView {
         private let pan = SidewaysPan()
+        let pinDrag = PinDrag()
 
         override init(frame: CGRect) {
             super.init(frame: frame)
@@ -602,6 +652,7 @@ private struct SidewaysDragCatcher: UIViewRepresentable {
         private func attach() {
             guard window != nil, bounds.width > 0, let list = list() else { return }
             if pan.view !== list { list.addGestureRecognizer(pan) }
+            pinDrag.attach(to: list)
         }
 
         /// The collection view drawn in this view's frame: the List's.

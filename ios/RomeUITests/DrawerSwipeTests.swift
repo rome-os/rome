@@ -171,6 +171,52 @@ final class DrawerSwipeTests: XCTestCase {
         keep("renamed-row")
     }
 
+    /// A press that goes on as a drag moves a pinned chat among the pinned
+    /// ones, and opens neither its menu nor the chat. Dropped past them it goes
+    /// last among them, and a chat that is not pinned stays where it is.
+    @MainActor
+    func testPressAndDragMovesAPinnedChatAmongThePinnedOnes() {
+        let app = launch()
+        openDrawer(app)
+        for name in ["What I ate today", "Coffee nearby", topic] {
+            openMenu(app, row(app, name), showing: "Pin").tap()
+            waitFor("label == %@ AND value CONTAINS %@", firstRow(app), name, "Pinned")
+            // The list is read again once the row has settled.
+            Thread.sleep(forTimeInterval: 1.5)
+        }
+        func names(_ count: Int) -> [String] {
+            (0..<count).map { app.buttons.matching(identifier: "topic-chat").element(boundBy: $0).label }
+        }
+        func press(_ name: String, for hold: TimeInterval, to other: XCUIElement, dx: CGFloat = 0.5, dy: CGFloat) {
+            // The finger rests before it lifts: CI's simulator can freeze for
+            // 6 s as a menu opens, and the app would see no drag at all.
+            row(app, name).coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: hold, thenDragTo: other.coordinate(withNormalizedOffset: CGVector(dx: dx, dy: dy)), withVelocity: .slow, thenHoldForDuration: 7)
+            Thread.sleep(forTimeInterval: 2)
+        }
+        func drag(_ name: String, for hold: TimeInterval, to other: XCUIElement, dx: CGFloat = 0.5, dy: CGFloat) {
+            press(name, for: hold, to: other, dx: dx, dy: dy)
+            XCTAssertFalse(app.buttons["Unpin"].exists, "the drag left the menu open")
+            XCTAssertTrue(onScreen(app, row(app, name)), "the drag closed the drawer")
+            XCTAssertFalse(row(app, name).isSelected, "the drag opened the chat")
+        }
+        XCTAssertEqual(names(3), [topic, "Coffee nearby", "What I ate today"])
+        let unpinned = app.buttons.matching(identifier: "topic-chat").element(boundBy: 3).label
+
+        // Down, where the open menu is, a moment after it opened.
+        drag(topic, for: 1.8, to: row(app, "Coffee nearby"), dy: 0.7)
+        XCTAssertEqual(names(4), ["Coffee nearby", topic, "What I ate today", unpinned])
+        keep("press-and-drag-moved")
+        // As soon as the press counts as a hold, and past the pinned chats.
+        drag("Coffee nearby", for: 0.8, to: app.buttons.matching(identifier: "topic-chat").element(boundBy: 5), dy: 0.5)
+        XCTAssertEqual(names(4), [topic, "What I ate today", "Coffee nearby", unpinned])
+        // Up and to the left, the way that closes the drawer.
+        drag("Coffee nearby", for: 0.8, to: row(app, topic), dx: 0.05, dy: 0.2)
+        XCTAssertEqual(names(4), ["Coffee nearby", topic, "What I ate today", unpinned])
+        press(unpinned, for: 1.8, to: row(app, topic), dy: 0.5)
+        XCTAssertEqual(names(4), ["Coffee nearby", topic, "What I ate today", unpinned])
+    }
+
     /// The chat's header "…" opens its settings, its name filled in, and the
     /// row shows a new name once it is saved.
     @MainActor

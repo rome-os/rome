@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 /// The guardian's Concierge topic chats, for the drawer, in the order the
 /// instance lists them, each marked when it is in Channels or Older.
@@ -39,6 +40,18 @@ final class TopicChatsStore {
     /// slide to its new place: the drawer draws it above the rows it passes.
     private(set) var moving: String?
     @ObservationIgnored private var movingWork: Task<Void, Never>?
+    /// The pin moves the server has not answered, sent one after the other:
+    /// each names the chat above it.
+    @ObservationIgnored private var pinMovesOut: [(id: String, after: String?)] = []
+    /// The pinned chats' order with only the answered moves in it, as of the last move.
+    @ObservationIgnored private(set) var settledPins: [String] = []
+    @ObservationIgnored private var pinMoveWork: Task<Bool, Never>?
+    /// Goes up as each move ends: a list asked for before may hold the old order.
+    @ObservationIgnored private var pinMovesEnded = 0
+    /// The pinned chat whose row a finger holds: a list applied now would drop it.
+    private(set) var heldPin: String?
+    /// A move was refused during a drag: the list goes back once the row is let go.
+    @ObservationIgnored private var refusedInDrag = false
     private var refreshWork: Task<Void, Never>?
     private var refreshAgain = false
     /// A chat was renamed while the list was being read: that read may hold
@@ -216,9 +229,11 @@ final class TopicChatsStore {
                 refreshAgain = false
                 renamedDuringRead = false
                 let asked = Date.now
+                let movesEnded = pinMovesEnded
                 // Off or unreachable: keep what is held.
                 let all = try? await backend.conciergeChats()
-                if let all, !renamedDuringRead {
+                // One read around a pin's drag or move is dropped: its end reads again.
+                if let all, !renamedDuringRead, heldPin == nil, pinMovesOut.isEmpty, movesEnded == pinMovesEnded {
                     setPins(all)
                     let main = all.first { $0.main }
                     if main?.id != mainChatId { mainChatId = main?.id }
@@ -313,6 +328,8 @@ final class TopicChatsStore {
     /// the pinned chats until the server places it.
     func setPinned(_ id: String, _ pinned: Bool) {
         pinnedAt[id] = pinned ? .now : nil
+        settledPins.removeAll { $0 == id }
+        if pinned { settledPins.insert(id, at: 0) }
         moving = id
         if let index = chats.firstIndex(where: { $0.id == id }) {
             var list = chats
@@ -331,6 +348,77 @@ final class TopicChatsStore {
             self.moving = nil
             self.refresh()
         }
+    }
+
+    /// Moves a pinned chat right under the pinned chat `after`, or on top when
+    /// nil. The row moves now, and goes back when the server refuses. Ends
+    /// with whether the server took it.
+    @discardableResult
+    func movePin(_ id: String, after: String?) -> Task<Bool, Never> {
+        let pins = chats.map(\.id).filter(isPinned)
+        guard let moved = Self.moved(pins, id, after: after), moved != pins else { return Task { true } }
+        if pinMovesOut.isEmpty, !refusedInDrag { settledPins = pins }
+        showPins(moved)
+        pinMovesOut.append((id, after))
+        let last = pinMoveWork
+        let work = Task {
+            _ = await last?.value
+            let taken = (try? await backend.movePin(id, after: after)) != nil
+            pinMovesOut.removeFirst()
+            pinMovesEnded += 1
+            if taken {
+                settledPins = Self.moved(settledPins, id, after: after) ?? settledPins
+            } else if heldPin != nil {
+                refusedInDrag = true
+            } else {
+                showSettledPins()
+            }
+            if pinMovesOut.isEmpty { refresh() }
+            return taken
+        }
+        pinMoveWork = work
+        return work
+    }
+
+    /// A pinned row was picked up or let go.
+    func holdPin(_ id: String?) {
+        heldPin = id
+        guard id == nil else { return }
+        if refusedInDrag { showSettledPins() }
+        refusedInDrag = false
+        // A move on its way reads the list as it ends.
+        if pinMovesOut.isEmpty { refresh() }
+    }
+
+    /// Shows the answered moves, with the ones still out on top of them.
+    private func showSettledPins() {
+        let pins = pinMovesOut.reduce(settledPins) { Self.moved($0, $1.id, after: $1.after) ?? $0 }
+        withAnimation(.snappy) { showPins(pins) }
+    }
+
+    /// `pins` with `id` right under `after`, or on top when nil; nil when either is not among them.
+    private static func moved(_ pins: [String], _ id: String, after: String?) -> [String]? {
+        var rest = pins.filter { $0 != id }
+        guard rest.count < pins.count else { return nil }
+        guard let after else { return [id] + rest }
+        guard let above = rest.firstIndex(of: after) else { return nil }
+        rest.insert(id, at: above + 1)
+        return rest
+    }
+
+    /// Shows the pinned chats in the order of `ids`; one not in it, just pinned, goes on top.
+    private func showPins(_ ids: [String]) {
+        let pinned = chats.filter { isPinned($0.id) }
+        let known = ids.compactMap { id in pinned.first { $0.id == id } }
+        apply(pinned.filter { !ids.contains($0.id) } + known + chats.filter { !isPinned($0.id) })
+    }
+
+    /// Where a row dropped at `offset` of `rows` goes among the pinned chats
+    /// on top of them: the chat it goes under, nil for the top. One dropped
+    /// past the pinned chats goes last among them.
+    nonisolated static func pinAbove(_ offset: Int, in rows: [ConciergeChat], pinnedAt: [String: Date]) -> String? {
+        let pins = rows.prefix { pinnedAt[$0.id] != nil }
+        return offset > 0 ? pins.prefix(offset).last?.id : nil
     }
 
     /// A rename this app made, shown ahead of its `session_name` event, or
