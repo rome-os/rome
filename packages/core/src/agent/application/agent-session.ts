@@ -386,6 +386,7 @@ export interface AgentSession {
    * Whether a fork can branch from `position`. It cannot once the session's
    * thread was replaced, or once the model its next turn resolves to is on
    * another provider: the position is on a thread the session no longer runs.
+   * Rejects when model resolution fails (for example, no provider can serve the next turn).
    */
   canForkAt?(position: { provider: string; modelThreadId: string }): Promise<boolean>;
   fork(input: ForkedAgentTurnInput): AsyncIterable<StreamAgentEvent>;
