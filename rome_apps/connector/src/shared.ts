@@ -257,20 +257,20 @@ export function romeManagedConnectHint(toolkit: string): string {
 }
 
 /** Guidance for an agent that reached `connector:connector_tool_execute` (Composio-only)
- *  for a Rome-managed toolkit. These have no Composio tools — they're driven by
- *  `connector:connector_proxy` against the provider's native API with Rome's OAuth token. */
+ *  for a Rome-managed toolkit. These have no Composio tools: each has actions of its own. */
 export function romeManagedToolExecuteHint(toolkit: string): string {
-  const send = ROME_MAIL_SEND_ACTION[toolkit.toLowerCase()];
-  const reads = send
-    ? `Read mail with connector:connector_proxy (toolkit "${toolkit}"), and send it with ${send}, which asks the guardian to approve each message.`
-    : `Call the provider's native API with connector:connector_proxy (toolkit "${toolkit}") instead.${toolkit.toLowerCase() === "notion" ? " Trash, comment, and change database columns in a way that loses values with notion:write, which asks the guardian to approve each change." : ""}`;
-  return `${toolkit} is managed by Rome and has no Composio tools. ${reads} If it is not connected: ${romeManagedConnectHint(toolkit)}`;
+  const slug = toolkit.toLowerCase();
+  const send = ROME_MAIL_SEND_ACTION[slug];
+  const use = send
+    ? `Read mail with ${slug}:read, and send it with ${send}, which asks the guardian to approve each message.`
+    : `Use its own actions, whose names start with ${slug}: (find them with search_actions, query "^${slug}:").${slug === "notion" ? " Trash, comment, and change database columns in a way that loses values with notion:write, which asks the guardian to approve each change." : ""}`;
+  return `${toolkit} is managed by Rome and has no Composio tools. ${use} If it is not connected: ${romeManagedConnectHint(toolkit)}`;
 }
 
 /** Guidance for an agent that reached a Composio surface for GitHub. GitHub has
  *  no Composio connection at all — it runs through Rome's own integration. */
 export function githubViaRomeHint(): string {
-  return `GitHub does not run through Composio. Use the \`gh\` CLI or \`git\` in the shell, or \`connector_proxy\` with toolkit "github" for direct GitHub REST/GraphQL calls. If \`gh\`/\`git\` reports it is not authenticated, ${romeManagedConnectHint("github")}`;
+  return `GitHub does not run through Composio. Use the \`gh\` CLI or \`git\` in the shell, or \`github:call\` for direct GitHub REST/GraphQL calls. If \`gh\`/\`git\` reports it is not authenticated, ${romeManagedConnectHint("github")}`;
 }
 
 /**

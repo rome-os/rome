@@ -38,8 +38,8 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
       // the error and fails the run rather than silently returning a non-success
       // result.
       const ctx: WorkflowContext = {
-        runAction: async (canonicalId, args) => {
-          const res = await appContext.runAction(canonicalId, args);
+        runAction: async (canonicalId, args, options) => {
+          const res = await appContext.runAction(canonicalId, args, options);
           if (res.status !== "ok") {
             throw new Error(
               res.status === "error" ? res.error : `${canonicalId} returned ${res.status}`,

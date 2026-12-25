@@ -41,7 +41,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         return {
           status: "error",
           error:
-            "GitHub events don't run through Composio. Use connector:connector_github_subscribe with a repo ('owner/name') or org and the events you want — it registers Rome's own GitHub webhook.",
+            "GitHub events don't run through Composio. Use core:github_subscribe with a repo ('owner/name') or org and the events you want.",
         };
       }
       try {

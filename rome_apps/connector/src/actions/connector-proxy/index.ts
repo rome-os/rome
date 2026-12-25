@@ -86,13 +86,13 @@ const inputSchema = z.object({
     .string()
     .min(1)
     .describe(
-      "Owning toolkit slug whose connected account authenticates the call, e.g. 'gmail', 'slack', 'linear'",
+      "Owning toolkit slug whose connected account authenticates the call, e.g. 'googlecalendar', 'linear'",
     ),
   path: z
     .string()
     .min(1)
     .describe(
-      "Relative path of the provider's native API endpoint, beginning with '/', e.g. '/gmail/v1/users/me/messages', '/graphql', '/api/chat.postMessage'. Do NOT include the scheme or host — Rome prepends the toolkit's host (see `host`).",
+      "Relative path of the provider's native API endpoint, beginning with '/', e.g. '/calendar/v3/users/me/calendarList', '/graphql'. Do NOT include the scheme or host — Rome prepends the toolkit's host (see `host`).",
     ),
   host: z
     .string()
