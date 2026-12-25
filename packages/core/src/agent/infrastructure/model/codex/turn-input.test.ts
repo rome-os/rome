@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "@rstest/core";
 import sharp from "sharp";
-import { buildTurnInput, MAX_INPUT_IMAGE_BYTES, SHRINK_IMAGE_ABOVE_BYTES } from "./turn-input.js";
+import { SHRINK_IMAGE_ABOVE_BYTES } from "./shrink-image.js";
+import { buildTurnInput, MAX_INPUT_IMAGE_BYTES } from "./turn-input.js";
 
 // Minimal valid PNG: the 8-byte signature is all `sniffImageMimeType` needs.
 const PNG_BYTES = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
