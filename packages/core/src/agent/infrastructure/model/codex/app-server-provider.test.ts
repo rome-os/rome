@@ -1960,6 +1960,60 @@ describe("CodexAppServerProvider", () => {
     }
   });
 
+  it("carries a chat on to a new thread when Codex cannot resume its Rome credits thread", async () => {
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/resume") {
+        // The shape Codex 0.177.4 sends: the reason is only in `data`, not in the message.
+        throw Object.assign(
+          new Error(
+            "This chat uses model provider \u201crome_credits\u201d, which is no longer configured. Restore this provider\u2019s configuration to continue.",
+          ),
+          {
+            name: "AppServerRpcError",
+            code: -32600,
+            data: { type: "modelProviderNotConfigured", modelProvider: "rome_credits" },
+          },
+        );
+      }
+      return {};
+    });
+    const session = await new CodexAppServerProvider().openSession(
+      buildParams({ thread: { kind: "resume", modelThreadId: "credits-thread" } }),
+    );
+    expect(session.needsNewThread).toBe(true);
+    await session.close();
+  });
+
+  it("still surfaces a missing provider that the user configured", async () => {
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/resume") {
+        throw Object.assign(new Error("This chat uses model provider \u201cmy_proxy\u201d."), {
+          name: "AppServerRpcError",
+          code: -32600,
+          data: { type: "modelProviderNotConfigured", modelProvider: "my_proxy" },
+        });
+      }
+      return {};
+    });
+    await expect(
+      new CodexAppServerProvider().openSession(
+        buildParams({ thread: { kind: "resume", modelThreadId: "credits-thread" } }),
+      ),
+    ).rejects.toThrow("my_proxy");
+  });
+
+  it("still surfaces an unrelated resume error", async () => {
+    requestMock.mockImplementation(async (method: string) => {
+      if (method === "thread/resume") throw new Error("no rollout found");
+      return {};
+    });
+    await expect(
+      new CodexAppServerProvider().openSession(
+        buildParams({ thread: { kind: "resume", modelThreadId: "credits-thread" } }),
+      ),
+    ).rejects.toThrow("no rollout found");
+  });
+
   it("sends no turn on a thread that belongs to another login", async () => {
     requestMock.mockImplementation(async (method: string) =>
       method === "thread/resume"

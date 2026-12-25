@@ -43,6 +43,8 @@ export class AppServerRpcError extends Error {
   constructor(
     message: string,
     readonly code: number,
+    /** The JSON-RPC error `data`; Codex puts machine-readable reasons such as `{ type }` here. */
+    readonly data?: unknown,
   ) {
     super(message);
     this.name = "AppServerRpcError";
@@ -193,7 +195,11 @@ export class AppServerClient {
       this.pending.delete(msg.id);
       if (msg.error)
         pending.reject(
-          new AppServerRpcError(msg.error.message || "app-server error", msg.error.code),
+          new AppServerRpcError(
+            msg.error.message || "app-server error",
+            msg.error.code,
+            msg.error.data,
+          ),
         );
       else pending.resolve(msg.result);
       return;

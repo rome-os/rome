@@ -54,6 +54,27 @@ describe("AppServerClient", () => {
     );
   });
 
+  it("keeps the JSON-RPC error data on a rejected request", async () => {
+    const proc = fakeProc();
+    spawnMock.mockReturnValue(proc);
+    const client = new AppServerClient({
+      cwd: "/",
+      env: {},
+      onNotification: () => undefined,
+      onServerRequest: () => ({}),
+      onExit: () => undefined,
+    });
+    client.start();
+
+    const pending = client.request("thread/resume", {});
+    const data = { type: "modelProviderNotConfigured", modelProvider: "rome_credits" };
+    (proc.stdout as PassThrough).write(
+      `${JSON.stringify({ id: 1, error: { code: -32600, message: "no longer configured", data } })}\n`,
+    );
+
+    await expect(pending).rejects.toMatchObject({ code: -32600, data });
+  });
+
   it("names the signal that killed the app-server", async () => {
     const proc = fakeProc();
     spawnMock.mockReturnValue(proc);
