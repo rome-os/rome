@@ -5127,8 +5127,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
 
+    // Rome may speak in a topic chat before the guardian does, as when a voice
+    // conversation starts it: it is named by the message that finds it unnamed.
+    const unnamedTopic =
+      isConciergeChat(session) && !isMainConciergeChat(session) && session.name === "";
     const firstMessageForTitle =
-      messageCount === 0
+      messageCount === 0 || unnamedTopic
         ? body.text?.trim() || (savedUploads[0] ? `Upload: ${savedUploads[0].name}` : displayText)
         : undefined;
 
@@ -5225,9 +5229,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // A task chat is named by the task that started it, so its first message
     // does not rename it.
     const autoTitle =
-      session.triggerKind !== TASK_CHAT_TRIGGER_KIND &&
-      (policy.autoTitle ||
-        (isConciergeChat(session) && !isMainConciergeChat(session) && session.name === ""));
+      session.triggerKind !== TASK_CHAT_TRIGGER_KIND && (policy.autoTitle || unnamedTopic);
 
     // Build the durable transcript payload before acquiring the AgentSession.
     // A recoverable model-resolution failure is still an accepted user turn:

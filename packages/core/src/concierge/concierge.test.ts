@@ -8250,6 +8250,16 @@ describe("Concierge provider recovery", () => {
 });
 
 describe("Concierge chats", () => {
+  it("runs a turn that concerns one chat alone in that chat or nowhere", async () => {
+    const s = setup({ startEvents: false });
+    expect(await s.service.runTurnInChat(TOPIC_CHAT, "The call is over", {})).toBe(true);
+    expect(s.backendTurns.at(-1)).toMatchObject({ threadId: TOPIC_CHAT });
+    const ran = s.backendTurns.length;
+    s.deps.webchatRepo.getSession = (async () => null) as never;
+    expect(await s.service.runTurnInChat(TOPIC_CHAT, "The call is over", {})).toBe(false);
+    expect(s.backendTurns).toHaveLength(ran);
+  });
+
   it("opens a topic chat's runtime before its first background turn, as its first message would", async () => {
     const s = setup({ startEvents: false });
     s.deps.sessionRepository.current = (async (key: string) =>

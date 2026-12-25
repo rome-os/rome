@@ -1,6 +1,7 @@
-import { describe, expect, it } from "@rstest/core";
+import { describe, expect, it, rs } from "@rstest/core";
 import {
   beginMeeting,
+  endMeeting,
   MEETING_END_PROMPT,
   MEETING_START_PROMPT,
   type MeetingLine,
@@ -17,7 +18,7 @@ function setup(line?: MeetingLine) {
     running,
     resumeMs: 20,
     keep: async (_chatId: string, ms: number) => kept.push(ms),
-    runSystemTurn: async (_chatId: string, prompt: string, options: MeetingTurnOptions) => {
+    runTurn: async (_chatId: string, prompt: string, options: MeetingTurnOptions) => {
       turns.push({ prompt, options });
       return true;
     },
@@ -49,17 +50,20 @@ describe("a voice conversation's meeting", () => {
     expect(t.turns[0]?.options.shouldRun?.()).toBe(false);
   });
 
-  it("tells nothing when the call fails, or when the agent never heard of the meeting", () => {
-    const lost = setup();
-    lost.meeting.opening();
-    lost.meeting.leave("failed");
-    const unheard = setup();
-    unheard.meeting.leave("ended");
-    for (const t of [lost, unheard]) {
-      expect(t.turns).toHaveLength(1);
-      expect(t.running.size).toBe(0);
-    }
-    expect(unheard.turns[0]?.options.shouldRun?.()).toBe(false);
+  it("tells the agent of a call that fails, and keeps no line", () => {
+    const t = setup();
+    t.meeting.opening();
+    t.meeting.leave("failed");
+    expect(t.turns[1]?.prompt).toBe(MEETING_END_PROMPT);
+    expect(t.kept).toEqual([]);
+    expect(t.running.size).toBe(0);
+  });
+
+  it("does not tell of the end an agent that never heard of the meeting", () => {
+    const t = setup();
+    t.meeting.leave("ended");
+    expect(t.turns).toHaveLength(1);
+    expect(t.turns[0]?.options.shouldRun?.()).toBe(false);
   });
 
   it("stays open a moment after a lost connection, and goes on when the client calls again", async () => {
@@ -78,21 +82,50 @@ describe("a voice conversation's meeting", () => {
 
     again.leave("ended");
     expect(t.turns[1]?.prompt).toBe(MEETING_END_PROMPT);
-    // One call, with its whole length.
     expect(t.kept).toHaveLength(1);
-    expect(t.kept[0]).toBeGreaterThanOrEqual(60_000);
   });
 
-  it("ends telling the agent nothing when no one calls again", async () => {
+  it("ends, telling the agent and keeping no line, when no one calls again", async () => {
     const t = setup();
     t.meeting.opening();
     t.meeting.leave("lost");
     await new Promise((resolve) => setTimeout(resolve, 40));
     expect(t.running.size).toBe(0);
-    expect(t.turns).toHaveLength(1);
+    expect(t.turns).toHaveLength(2);
+    expect(t.turns[1]?.prompt).toBe(MEETING_END_PROMPT);
     expect(t.kept).toEqual([]);
     // The next call is a meeting of its own.
     expect(t.call().opening()).toBe(MEETING_START_PROMPT);
+  });
+
+  it("keeps one clock, whatever a client that calls again says", () => {
+    rs.useFakeTimers();
+    try {
+      const t = setup();
+      t.meeting.opening();
+      rs.advanceTimersByTime(600_000);
+      t.meeting.leave("lost");
+      // The iOS app does not say how long the call has lasted.
+      const again = t.call();
+      expect(again.startedAt).toBe(t.meeting.startedAt);
+      rs.advanceTimersByTime(5_000);
+      again.leave("ended");
+      expect(t.kept).toEqual([605_000]);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("ends as hung up on a connection that was not on it yet", () => {
+    const t = setup();
+    t.meeting.opening();
+    t.meeting.leave("lost");
+    endMeeting(t.running, "another chat");
+    expect(t.running.size).toBe(1);
+    endMeeting(t.running, "chat");
+    expect(t.running.size).toBe(0);
+    expect(t.turns[1]?.prompt).toBe(MEETING_END_PROMPT);
+    expect(t.kept).toHaveLength(1);
   });
 
   it("replaces a connection this side has not noticed is gone", () => {
@@ -109,5 +142,7 @@ describe("a voice conversation's meeting", () => {
     expect(t.meeting.opening()).toBeUndefined();
     t.meeting.leave("ended");
     expect(t.turns[0]?.prompt).toBe(MEETING_END_PROMPT);
+    // Only the client still knows how long it lasted.
+    expect(t.kept[0]).toBeGreaterThanOrEqual(5_000);
   });
 });

@@ -14,7 +14,8 @@ export const MEETING_START_PROMPT =
   "The user is on a voice call with you and your replies are read aloud, so answer in short, spoken language.";
 
 /** Tells the agent that the meeting ended. */
-export const MEETING_END_PROMPT = "The voice call is over, so go back to the way you normally work.";
+export const MEETING_END_PROMPT =
+  "The voice call is over, so go back to the way you normally work.";
 
 /**
  * How long a meeting whose connection was lost waits for its client. A client
@@ -24,6 +25,9 @@ export const MEETING_RESUME_MS = 45_000;
 
 /** The meetings now, by chat and person, for a client that calls again. */
 export type RunningMeetings = Map<string, { join(line: MeetingLine): Meeting }>;
+
+const keyOf = (chatId: string, actor?: SessionActor) =>
+  JSON.stringify([chatId, sessionOwnerKey(actor)]);
 
 /** What a meeting's own turns need of a system turn. */
 export interface MeetingTurnOptions {
@@ -39,7 +43,8 @@ export interface MeetingTurnOptions {
 export interface MeetingLine {
   /**
    * How long the call has lasted already, when it goes on after a lost
-   * connection: its agent was told of the meeting before.
+   * connection. Read only when Rome no longer has the meeting, as after a
+   * restart: its agent was told of it before.
    */
   elapsedMs?: number;
   /** The person called again, in the same chat: this connection is over. */
@@ -47,6 +52,8 @@ export interface MeetingLine {
 }
 
 export interface Meeting {
+  /** When the call began, whatever connection it is on now. */
+  startedAt: number;
   /**
    * What opens the prompt of the turn about to be sent: the start prompt,
    * while the agent has not had it, as when the person spoke before its own
@@ -55,9 +62,9 @@ export interface Meeting {
   opening(): string | undefined;
   /**
    * The connection is over. `ended`: someone or Rome ended the call, so the
-   * chat keeps how long it lasted and the agent is told. `lost`: the meeting
-   * stays open for `MEETING_RESUME_MS`, then ends telling the agent nothing.
-   * `failed`: it ends so at once. Does nothing once the person is on another
+   * chat keeps how long it lasted. `lost`: the meeting stays open for
+   * `MEETING_RESUME_MS`, then ends. `failed`: it ends at once. However it
+   * ends, the agent is told. Does nothing once the person is on another
    * connection.
    */
   leave(how: "ended" | "lost" | "failed"): void;
@@ -70,7 +77,8 @@ export interface Meeting {
 export function beginMeeting(
   deps: {
     running: RunningMeetings;
-    runSystemTurn(chatId: string, prompt: string, options: MeetingTurnOptions): Promise<boolean>;
+    /** Runs a turn in that chat, and in no other when it is gone. */
+    runTurn(chatId: string, prompt: string, options: MeetingTurnOptions): Promise<boolean>;
     /** Keeps in the chat that a call of `ms` took place. */
     keep?(chatId: string, ms: number): Promise<unknown>;
     resumeMs?: number;
@@ -80,15 +88,16 @@ export function beginMeeting(
   line: MeetingLine = {},
 ): Meeting {
   const { running } = deps;
-  const key = JSON.stringify([chatId, sessionOwnerKey(actor)]);
+  const key = keyOf(chatId, actor);
   const now = running.get(key);
   if (now) return now.join(line);
   // A call that goes on after Rome itself restarted: its agent knows.
   let told = line.elapsedMs !== undefined;
+  const startedAt = Date.now() - (line.elapsedMs ?? 0);
   let over = false;
   const tell = (prompt: string, options: Omit<MeetingTurnOptions, "actor">) =>
     deps
-      .runSystemTurn(chatId, prompt, {
+      .runTurn(chatId, prompt, {
         ...options,
         ...(actor ? { actor } : {}),
       })
@@ -111,11 +120,11 @@ export function beginMeeting(
   }
   let current: MeetingLine | null = null;
   let waiting: ReturnType<typeof setTimeout> | undefined;
-  const end = (ended: boolean) => {
+  const end = () => {
     over = true;
     running.delete(key);
     // An agent never told of the meeting has none to end.
-    if (!ended || !told) return;
+    if (!told) return;
     void tell(MEETING_END_PROMPT, { inputLabel: "Meeting ended", pushLevel: "active" });
   };
   const join = (mine: MeetingLine): Meeting => {
@@ -123,18 +132,18 @@ export function beginMeeting(
     const before = current;
     current = mine;
     before?.replaced?.();
-    const startedAt = Date.now() - (mine.elapsedMs ?? 0);
     return {
+      startedAt,
       opening() {
         if (told) return undefined;
         told = true;
         return MEETING_START_PROMPT;
       },
       leave(how) {
-        if (over || current !== mine) return;
+        if (current !== mine) return;
         current = null;
         if (how === "lost") {
-          waiting = setTimeout(() => end(false), deps.resumeMs ?? MEETING_RESUME_MS);
+          waiting = setTimeout(end, deps.resumeMs ?? MEETING_RESUME_MS);
           waiting.unref?.();
           return;
         }
@@ -146,10 +155,18 @@ export function beginMeeting(
             });
           });
         }
-        end(how === "ended");
+        end();
       },
     };
   };
   running.set(key, { join });
   return join(line);
+}
+
+/**
+ * Ends the meeting `actor` is in in `chatId`, if there is one: they hung up
+ * while a new connection was still being made, before it was on the meeting.
+ */
+export function endMeeting(running: RunningMeetings, chatId: string, actor?: SessionActor): void {
+  running.get(keyOf(chatId, actor))?.join({}).leave("ended");
 }

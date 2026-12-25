@@ -68,6 +68,8 @@ export interface VoiceConversationDeps {
   ): Promise<ReplyTurn>;
   /** Begins the meeting a call in `chatId` is, as it starts, or goes on with it. */
   meet?: (chatId: string, actor: SessionActor | undefined, line: MeetingLine) => Meeting;
+  /** Ends the meeting they are in in `chatId`, if any, as they hang up before `meet`. */
+  hangUp?: (chatId: string, actor: SessionActor | undefined) => void;
   /** Calls `listener` with each message an agent's turn adds to any chat, and returns the unsubscribe. */
   watch?: (listener: (message: AddedMessage) => void) => () => void;
   usage?: TranscriptionUsageSink | null;
@@ -349,12 +351,6 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
       },
     );
     for (const chunk of early.splice(0)) stream.sendAudio(chunk);
-    const longest = deps.maxConversationMs ?? MAX_CONVERSATION_MS;
-    limit = setTimeout(() => fail("time-limit"), longest);
-    // Rome says a minute before the limit that the call is nearly over.
-    if (longest > TIME_LEFT_WARNING_MS) {
-      warning = setTimeout(() => conversation.timeNearlyUp(), longest - TIME_LEFT_WARNING_MS);
-    }
     log.info("voice conversation started", {
       sessionId: opened.source.romeCloudSessionId,
       sampleRate,
@@ -366,6 +362,14 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
         // The person called again, as after a drop this side has not noticed.
         replaced: () => close({ type: "ended" }, "replaced"),
       }) ?? null;
+    // The limit is the call's, not this connection's.
+    const longest = deps.maxConversationMs ?? MAX_CONVERSATION_MS;
+    const left = (meeting?.startedAt ?? Date.now()) + longest - Date.now();
+    limit = setTimeout(() => fail("time-limit"), left);
+    // Rome says a minute before the limit that the call is nearly over.
+    if (left > TIME_LEFT_WARNING_MS) {
+      warning = setTimeout(() => conversation.timeNearlyUp(), left - TIME_LEFT_WARNING_MS);
+    }
     reply({ type: "ready", sampleRate: spoken.session.format.sampleRate });
     conversation.ready();
     reply({ type: "state", state: "listening" });
@@ -390,7 +394,10 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
     }
     const message = voiceConversationClientMessageSchema.safeParse(parsed);
     if (!message.success) return fail("bad-request");
-    if (message.data.type === "stop") return close({ type: "ended" });
+    if (message.data.type === "stop") {
+      if (!meeting && chatId) deps.hangUp?.(chatId, actor);
+      return close({ type: "ended" });
+    }
     if (starting || stream) return fail("bad-request");
     chatId = message.data.chatId;
     pace = { since: Date.now(), sampleRate: message.data.sampleRate };

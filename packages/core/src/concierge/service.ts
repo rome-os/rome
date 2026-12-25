@@ -2456,6 +2456,19 @@ export class ConciergeService {
     return (await this.systemTurnOutcome(chatId, prompt, options)) === "completed";
   }
 
+  /**
+   * {@link runSystemTurn} for what concerns `chatId` alone, such as its voice
+   * conversation: with that chat archived or gone, no turn runs.
+   */
+  async runTurnInChat(
+    chatId: string,
+    prompt: string,
+    options: SystemTurnOptions,
+  ): Promise<boolean> {
+    if (!(await this.conciergeChat(chatId))) return false;
+    return this.runSystemTurn(chatId, prompt, options);
+  }
+
   /** {@link runSystemTurn}, telling a turn cut short by a Stop or a newer message from one that failed. */
   async systemTurnOutcome(
     chatId: string,

@@ -524,4 +524,88 @@ describe("a voice conversation in the browser", () => {
       rs.useRealTimers();
     }
   });
+
+  /** A call Rome answered, on fake timers. */
+  async function answered() {
+    const c = setup();
+    await rs.advanceTimersByTimeAsync(0);
+    c.socket.open();
+    c.socket.say({ type: "ready", sampleRate: 24000 });
+    return c;
+  }
+
+  it("gives up after 30 s though a new connection is open and Rome says it is there", async () => {
+    rs.useFakeTimers();
+    try {
+      const c = await answered();
+      c.socket.onclose?.();
+      rs.advanceTimersByTime(1);
+      const next = c.sockets.at(-1);
+      next?.open();
+      for (let i = 0; i < 29; i++) {
+        rs.advanceTimersByTime(1_000);
+        next?.say({ type: "alive" });
+      }
+      expect(c.ended).toEqual([]);
+      rs.advanceTimersByTime(1_000);
+      expect(c.ended).toEqual(["connection-lost"]);
+      expect(c.sockets).toHaveLength(2);
+      expect(c.micClosed()).toBe(true);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("tells Rome of a hang-up while it calls again, on a connection of its own", async () => {
+    rs.useFakeTimers();
+    try {
+      const c = await answered();
+      c.socket.onclose?.();
+      rs.advanceTimersByTime(1);
+      c.conversation.end();
+      expect(c.ended).toEqual([null]);
+      expect(c.sockets).toHaveLength(3);
+      c.sockets[2]?.open();
+      expect(c.sockets[2]?.text().map((m) => m.type)).toEqual(["start", "stop"]);
+
+      // A call Rome never answered has no meeting to end.
+      const unanswered = setup();
+      await rs.advanceTimersByTimeAsync(0);
+      unanswered.conversation.end();
+      expect(unanswered.sockets).toHaveLength(1);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("keeps the words heard before the connection was lost until a later turn goes", async () => {
+    rs.useFakeTimers();
+    try {
+      const hungUp = await answered();
+      hungUp.socket.say({ type: "heard", settled: "Remind", pending: " me" });
+      hungUp.socket.onclose?.();
+      hungUp.conversation.end();
+      expect(hungUp.unsent).toEqual(["Remind me"]);
+
+      const lost = await answered();
+      lost.socket.say({ type: "heard", settled: "Remind", pending: "" });
+      lost.socket.onclose?.();
+      rs.advanceTimersByTime(30_000);
+      expect(lost.ended).toEqual(["connection-lost"]);
+      expect(lost.unsent).toEqual(["Remind"]);
+
+      const back = await answered();
+      back.socket.say({ type: "heard", settled: "Remind", pending: "" });
+      back.socket.onclose?.();
+      rs.advanceTimersByTime(1);
+      const next = back.sockets.at(-1);
+      next?.open();
+      next?.say({ type: "ready", sampleRate: 24000 });
+      next?.say({ type: "turn", text: "Remind me at nine", inputId: "in-1" });
+      back.conversation.end();
+      expect(back.unsent).toEqual([""]);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
 });

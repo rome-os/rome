@@ -97,6 +97,8 @@ const ECHO_TAIL_MS = 2_000;
 const CONNECTING = 0;
 const OPEN = 1;
 
+const STOP: VoiceConversationClientMessage = { type: "stop" };
+
 function socketUrl(): string {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${protocol}//${window.location.host}${VOICE_CONVERSATION_SOCKET_PATH}`;
@@ -130,14 +132,20 @@ export function startVoiceConversation(
   const player = deps.createPlayer();
   // The reply's sample rate, once Rome names it.
   let sampleRate = 0;
-  // When Rome first answered, and, while the page calls again, until when it does.
+  // When Rome first answered, and, while the page calls again, what gives up.
   let answeredAt: number | null = null;
-  let retryUntil: number | null = null;
+  let giveUp: ReturnType<typeof setTimeout> | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let quietTimer: ReturnType<typeof setTimeout> | null = null;
   // What Rome heard of the guardian's turn so far, and whether it may be Rome's own voice.
   let unsent = "";
   let mayBeEcho = false;
+  // What it had heard as the connection was lost, until a later turn goes.
+  let heardBefore = "";
+  const keepHeard = () => {
+    if (!mayBeEcho) heardBefore = `${heardBefore} ${unsent}`.trim();
+    unsent = "";
+  };
   let speaking = false;
   // Until when what is heard may be Rome's own voice, once it stops speaking.
   let echoUntil = 0;
@@ -199,6 +207,7 @@ export function startVoiceConversation(
   // The guardian's turn went to the chat: its words leave the page, and the last reply's too.
   const turnSent = (text: string, inputId: string) => {
     unsent = "";
+    heardBefore = "";
     clearCaptions();
     handlers.onHeard?.("");
     handlers.onPlayed?.(true);
@@ -228,13 +237,15 @@ export function startVoiceConversation(
     player.close();
     clearCaptions();
     if (retryTimer) clearTimeout(retryTimer);
+    if (giveUp) clearTimeout(giveUp);
     window.removeEventListener("offline", lost);
     dropSocket();
   };
   const finish = (reason: ConversationStopReason | null) => {
     if (done) return;
     teardown();
-    handlers.onEnded(reason, mayBeEcho ? "" : unsent.trim());
+    keepHeard();
+    handlers.onEnded(reason, heardBefore);
   };
   // The connection is gone. A call Rome never answered ends; one it did goes
   // on: the page calls again, and what Rome was saying is left to the chat.
@@ -242,21 +253,20 @@ export function startVoiceConversation(
     if (done) return;
     if (answeredAt === null) return finish("connection-lost");
     dropSocket();
-    const first = retryUntil === null;
+    const first = giveUp === null;
     if (first) {
-      retryUntil = Date.now() + RECONNECT_WITHIN_MS;
+      // Whatever a new connection says, short of Rome answering on it.
+      giveUp = setTimeout(() => finish("connection-lost"), RECONNECT_WITHIN_MS);
       player.clear();
       clearCaptions();
       speaking = false;
-      unsent = "";
+      keepHeard();
       handlers.onHeard?.("");
       handlers.onPlayed?.(true);
       handlers.onReconnecting?.(true);
     }
     if (retryTimer) clearTimeout(retryTimer);
-    const left = (retryUntil as number) - Date.now();
-    if (left <= 0) return finish("connection-lost");
-    retryTimer = setTimeout(() => connect(), first ? 0 : Math.min(left, RECONNECT_EVERY_MS));
+    retryTimer = setTimeout(() => connect(), first ? 0 : RECONNECT_EVERY_MS);
   }
   const heardFromRome = (limit = QUIET_LIMIT_MS) => {
     if (quietTimer) clearTimeout(quietTimer);
@@ -266,6 +276,9 @@ export function startVoiceConversation(
   const send = (message: VoiceConversationClientMessage) => socket?.send(JSON.stringify(message));
   // Opens the socket, once the microphone and the chat are known.
   let connect = () => {};
+  // Tells Rome the call is over on a connection made for that, as none is open.
+  // Should it not open either, Rome ends the call by itself a little later.
+  let hangUpLate = () => {};
 
   let asking = false;
   void deps
@@ -273,7 +286,7 @@ export function startVoiceConversation(
       (chunk) => {
         if (done || muted) return;
         // While the page calls again, the audio is dropped, not held, until Rome is ready.
-        if (socket?.readyState === OPEN && retryUntil === null) socket.send(chunk);
+        if (socket?.readyState === OPEN && giveUp === null) socket.send(chunk);
       },
       () => {
         if (done) return;
@@ -315,8 +328,9 @@ export function startVoiceConversation(
         if (data.type === "ready") {
           sampleRate = data.sampleRate;
           answeredAt ??= Date.now();
-          if (retryUntil !== null) {
-            retryUntil = null;
+          if (giveUp) {
+            clearTimeout(giveUp);
+            giveUp = null;
             handlers.onReconnecting?.(false);
           }
         } else if (data.type === "state") stateChanged(data.state);
@@ -329,25 +343,30 @@ export function startVoiceConversation(
           // While the page calls again, Rome itself may still be without a network.
           const speechFailed =
             data.reason === "listening-failed" || data.reason === "speaking-failed";
-          if (retryUntil !== null && speechFailed) lost();
+          if (giveUp && speechFailed) lost();
           else finish(data.reason);
         }
+      };
+      const opener = (): VoiceConversationClientMessage => ({
+        type: "start",
+        chatId,
+        sampleRate: opened.sampleRate,
+        // The same call goes on.
+        ...(answeredAt === null ? {} : { elapsedMs: Date.now() - answeredAt }),
+      });
+      hangUpLate = () => {
+        const last = deps.openSocket();
+        last.onopen = () => {
+          for (const message of [opener(), STOP]) last.send(JSON.stringify(message));
+        };
       };
       connect = () => {
         const opening = deps.openSocket();
         socket = opening;
-        heardFromRome(
-          retryUntil === null ? OPEN_LIMIT_MS : Math.min(OPEN_LIMIT_MS, retryUntil - Date.now()),
-        );
+        heardFromRome(OPEN_LIMIT_MS);
         opening.onopen = () => {
           heardFromRome();
-          send({
-            type: "start",
-            chatId,
-            sampleRate: opened.sampleRate,
-            // The same call goes on.
-            ...(answeredAt === null ? {} : { elapsedMs: Date.now() - answeredAt }),
-          });
+          send(opener());
         };
         opening.onmessage = onMessage;
         opening.onclose = opening.onerror = lost;
@@ -369,7 +388,8 @@ export function startVoiceConversation(
   return {
     end() {
       if (done) return;
-      if (socket?.readyState === OPEN) send({ type: "stop" });
+      if (socket?.readyState === OPEN) send(STOP);
+      else if (answeredAt !== null) hangUpLate();
       finish(null);
     },
     setMuted(next) {

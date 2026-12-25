@@ -58,6 +58,8 @@ const log = createLogger("voice-conversation");
  * as before the chat shows the message being worked on.
  */
 export const THINKING_TONE_ON_WORK_MS = WORKING_GRACE_MS;
+/** How long the guardian and Rome are both quiet before Rome reads a message sent outside the spoken turns. */
+export const READ_AFTER_QUIET_MS = 3_000;
 /** How long the agent may think, with no working tool call, before the tone plays. */
 export const THINKING_TONE_AFTER_MS = 5_000;
 /** How often the tone plays again, from its start, while the quiet goes on. */
@@ -288,6 +290,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
   let sending = 0;
   const unsorted: AddedMessage[] = [];
   const toRead: string[] = [];
+  let stopReading: (() => void) | null = null;
   let clientReady = false;
   let lastLanguage: ReplyLanguage | null = null;
 
@@ -305,6 +308,12 @@ export function createConversation(deps: ConversationDeps): Conversation {
   let question: string | null = null;
   // Rome asked again after a question never played.
   let askedAgain = false;
+  // The talk goes on, so what comes next is no answer to that question.
+  const dropStillThere = () => {
+    stillThere = false;
+    question = null;
+    askedAgain = false;
+  };
   // When the words of the turn under way last changed.
   let heardAt = now();
   // When microphone audio last came. None for a while means the guardian is muted.
@@ -458,11 +467,20 @@ export function createConversation(deps: ConversationDeps): Conversation {
     left: new AbortController(),
   });
 
-  // Reads the next message sent outside the spoken turns, once neither speaks.
+  // Reads the next message sent outside the spoken turns, once both have been quiet a moment.
   function readNext() {
+    stopReading?.();
+    stopReading = null;
     if (closed || leaving || !speaker || !clientReady || toRead.length === 0) return;
-    if (begun || deciding || queue.length > 0 || (reply && !reply.ended)) return;
-    if (now() < Math.max(playsUntil, toneUntil)) return;
+    if (!romeQuiet()) return;
+    const wait = Math.max(heardAt, playsUntil, toneUntil) + READ_AFTER_QUIET_MS - now();
+    if (wait > 0) {
+      stopReading = schedule(wait, readNext);
+      return;
+    }
+    // Stalled words are left unsent, as before the time left is said.
+    if (begun && !muted()) forgetTurn();
+    dropStillThere();
     const content = toRead.shift() as string;
     const parts = partsOf(content);
     const words = parts.map((part) => ("text" in part ? part.text : "")).join("\n");
@@ -885,10 +903,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       .trim();
     if (!text) return;
     lastLanguage = languageOf(text);
-    // The guardian spoke: whether they are still there is answered.
-    stillThere = false;
-    question = null;
-    askedAgain = false;
+    dropStillThere();
     // What was not read yet stays in the chat: the talk has moved on.
     toRead.length = 0;
     drop();
@@ -1086,9 +1101,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       audioAt = at;
       // The microphone is back: the guardian is there, and the quiet starts anew.
       if (unmuted && !leaving) {
-        stillThere = false;
-        question = null;
-        askedAgain = false;
+        dropStillThere();
         busy = true;
         watchIdle();
       }
@@ -1110,6 +1123,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       toRead.length = 0;
       unsorted.length = 0;
       stopIdle?.();
+      stopReading?.();
       reply?.left.abort();
       reply = null;
       queue.length = 0;

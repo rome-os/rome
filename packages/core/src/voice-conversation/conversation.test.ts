@@ -8,6 +8,7 @@ import {
   FAREWELL_LIMIT_MS,
   FAREWELL_TAIL_MS,
   OVER_SPEECH_WAIT_MS,
+  READ_AFTER_QUIET_MS,
   THINKING_TONE_AFTER_MS,
   THINKING_TONE_EVERY_MS,
   THINKING_TONE_ON_WORK_MS,
@@ -1846,7 +1847,9 @@ describe("messages sent outside the spoken turns", () => {
   it("reads the answer to a typed message aloud", async () => {
     const c = setup();
     c.conversation.arrived(other("typed-1", "文件看过了。没问题。"));
-    await settled();
+    c.clock.advance(READ_AFTER_QUIET_MS - 1);
+    expect(c.said).toEqual([]);
+    c.clock.advance(1);
     expect(texts(c)).toEqual(["文件看过了。", "没问题。"]);
     expect(c.sent).toEqual([]);
   });
@@ -1863,11 +1866,48 @@ describe("messages sent outside the spoken turns", () => {
     await settled();
     expect(texts(c)).toEqual(["好的，我去看。"]);
     c.speak(0, 2_000);
-    c.clock.advance(2_000);
+    // Rome's last words get a moment, should the guardian want to answer them.
+    c.clock.advance(2_000 + READ_AFTER_QUIET_MS - 1);
+    expect(texts(c)).toEqual(["好的，我去看。"]);
+    c.clock.advance(1);
     expect(texts(c)).toEqual(["好的，我去看。", "文件看过了。"]);
     c.speak(1, 1_000);
-    c.clock.advance(1_000);
+    c.clock.advance(1_000 + READ_AFTER_QUIET_MS);
     expect(texts(c)[2]).toBe("没问题。");
+  });
+
+  it("sends the guardian's answer to what was read, though Rome had asked whether they are still there", async () => {
+    const c = setup();
+    const listening = (ms: number) => {
+      for (let i = 0; i < ms; i += 1_000) {
+        c.conversation.listened();
+        c.clock.advance(1_000);
+      }
+    };
+    listening(ASK_AFTER_MS);
+    expect(texts(c)).toEqual([STILL_THERE.en]);
+    c.speak(0, 1_000);
+    listening(1_000);
+    c.conversation.arrived(other("report", "Two hotels fit. Should I book the first one?"));
+    listening(READ_AFTER_QUIET_MS);
+    c.speak(1, 1_000);
+    c.speak(2, 1_000);
+    // The quiet starts anew too: Rome does not hang up on them.
+    listening(ANSWER_WITHIN_MS + 5_000);
+    expect(texts(c)).not.toContain(IDLE_FAREWELL.en);
+    c.conversation.heard("Yes", "");
+    c.conversation.endpoint();
+    expect(c.sent).toEqual(["Yes"]);
+  });
+
+  it("reads to a guardian who muted in the middle of a sentence", async () => {
+    const c = setup();
+    c.conversation.heard("", "帮我");
+    c.conversation.arrived(other("report", "文件看过了。"));
+    c.clock.advance(READ_AFTER_QUIET_MS);
+    expect(c.said).toEqual([]);
+    c.clock.advance(MUTED_AFTER_MS);
+    expect(texts(c)).toEqual(["文件看过了。"]);
   });
 
   it("leaves what is not read yet to the chat once the guardian's next turn goes", async () => {
@@ -1902,9 +1942,11 @@ describe("messages sent outside the spoken turns", () => {
     await settled();
     expect(c.said).toEqual([]);
     c.conversation.ready();
+    c.clock.advance(READ_AFTER_QUIET_MS);
     expect(texts(c)).toEqual(["在的。"]);
     c.conversation.close();
     c.conversation.arrived(other("typed-1", "文件看过了。"));
+    c.clock.advance(READ_AFTER_QUIET_MS);
     expect(c.said).toHaveLength(1);
   });
 });

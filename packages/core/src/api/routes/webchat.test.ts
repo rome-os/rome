@@ -3975,6 +3975,27 @@ describe("Webchat API", () => {
     expect(generateTitle).toHaveBeenCalledOnce();
     expect((await deps.webchatRepo.getSession("concierge"))?.name).toBe("Concierge");
     expect((await deps.webchatRepo.getSession("topic-2"))?.name).toBe("Trips");
+
+    // Rome spoke there first, as when a voice conversation starts the chat.
+    await deps.webchatRepo.createSession(
+      "topic-3",
+      "",
+      undefined,
+      undefined,
+      null,
+      undefined,
+      "core:concierge",
+    );
+    await deps.webchatRepo.addBackendReplyMessage("topic-3", "start-turn", "I'm here.");
+    await app.request("/chat/sessions/topic-3/turns", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Plan my week" }),
+    });
+    await rs.waitFor(async () =>
+      expect((await deps.webchatRepo.getSession("topic-3"))?.name).toBe("Calendar"),
+    );
+    expect(generateTitle).toHaveBeenLastCalledWith("Plan my week");
   });
 
   it("does not delay the turn terminal event while conversation naming is still running", async () => {

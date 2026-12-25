@@ -24,6 +24,7 @@ import { attachVoiceInputServer, NO_VOICE_INPUT } from "../voice-input/index.js"
 import { attachVoiceConversationServer } from "../voice-conversation/conversation-server.js";
 import {
   beginMeeting,
+  endMeeting,
   type MeetingLine,
   type RunningMeetings,
 } from "../voice-conversation/meeting.js";
@@ -483,8 +484,8 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
                     beginMeeting(
                       {
                         running: meetings,
-                        runSystemTurn: (id, prompt, options) =>
-                          concierge.runSystemTurn(id, prompt, options),
+                        runTurn: (id, prompt, options) =>
+                          concierge.runTurnInChat(id, prompt, options),
                         // A line of the chat's own: no turn said it, and the agent does not get it.
                         keep: (id, ms) =>
                           deps.webchatRepo.addBackendMessage(id, uuidv7(), [
@@ -495,6 +496,8 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
                       actor,
                       line,
                     ),
+                  hangUp: (chatId: string, actor: SessionActor | undefined) =>
+                    endMeeting(meetings, chatId, actor),
                 }
               : {}),
             ...(deps.phoneWatching

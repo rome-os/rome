@@ -14,6 +14,7 @@ import { IDLE_FAREWELL, MUTED_HANG_UP_MS, TIME_LEFT, TIME_LEFT_WARNING_MS } from
 import type { AddedMessage } from "./delivered-reply.js";
 import {
   beginMeeting,
+  endMeeting,
   MEETING_END_PROMPT,
   MEETING_START_PROMPT,
   type MeetingLine,
@@ -591,6 +592,7 @@ describe("voice conversation socket", () => {
           events.push(`${actor?.kind} in ${chatId}`);
           lines.push(line);
           return {
+            startedAt: Date.now(),
             opening: () => {
               const said = opening;
               opening = undefined;
@@ -641,10 +643,12 @@ describe("voice conversation socket", () => {
     expect(events.at(-1)).toBe("failed");
   });
 
-  it("is one meeting across a lost connection: told once, ended once, kept once", async () => {
+  /** Calls into one meeting of the real kind, and what became of it. */
+  function meetings(more: Partial<VoiceConversationDeps> = {}) {
     const running: RunningMeetings = new Map();
     const told: string[] = [];
     const kept: number[] = [];
+    const mouth = standInSpeaker();
     const deps: VoiceConversationDeps = {
       listening: {
         open: async () => ({
@@ -655,14 +659,14 @@ describe("voice conversation socket", () => {
           },
         }),
       },
-      speaker: standInSpeaker().source,
+      speaker: mouth.source,
       canTalkIn: async () => true,
       send: async () => replyOf(""),
       meet: (chatId, actor, line) =>
         beginMeeting(
           {
             running,
-            runSystemTurn: async (_chatId, prompt, options) => {
+            runTurn: async (_chatId, prompt, options) => {
               options.onStart?.();
               told.push(prompt);
               return true;
@@ -673,25 +677,69 @@ describe("voice conversation socket", () => {
           actor,
           line,
         ),
+      hangUp: (chatId, actor) => endMeeting(running, chatId, actor),
+      ...more,
     };
-    const start = { type: "start", chatId: "chat-1", sampleRate: 16_000 };
-    const ready = (call: Awaited<ReturnType<typeof connect>>) =>
-      until(() => call.messages.some((m) => m.type === "ready"), "ready");
-    const first = await connect(deps);
-    first.client.send(JSON.stringify(start));
-    await ready(first);
+    const start = async (message: object = {}, on = deps) => {
+      const call = await connect(on);
+      call.client.send(
+        JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000, ...message }),
+      );
+      return call;
+    };
+    const ready = async (message?: object) => {
+      const call = await start(message);
+      await until(() => call.messages.some((m) => m.type === "ready"), "ready");
+      return call;
+    };
+    return { deps, running, told, kept, mouth, start, ready };
+  }
+
+  it("is one meeting across a lost connection: told once, ended once, kept once", async () => {
+    const m = meetings();
+    const first = await m.ready();
     first.client.terminate();
     await first.closed;
 
-    const second = await connect(deps);
-    second.client.send(JSON.stringify({ ...start, elapsedMs: 65_000 }));
-    await ready(second);
+    const second = await m.ready({ elapsedMs: 65_000 });
     second.client.send(JSON.stringify({ type: "stop" }));
     await second.closed;
-    expect(running.size).toBe(0);
-    expect(told).toEqual([MEETING_START_PROMPT, MEETING_END_PROMPT]);
-    expect(kept).toHaveLength(1);
-    expect(kept[0]).toBeGreaterThanOrEqual(65_000);
+    expect(m.running.size).toBe(0);
+    expect(m.told).toEqual([MEETING_START_PROMPT, MEETING_END_PROMPT]);
+    expect(m.kept).toHaveLength(1);
+  });
+
+  it("ends the meeting of someone who hangs up before the new connection is ready", async () => {
+    const m = meetings();
+    const first = await m.ready();
+    first.client.terminate();
+    await first.closed;
+
+    const second = await m.start(
+      { elapsedMs: 5_000 },
+      { ...m.deps, canTalkIn: () => new Promise(() => {}) },
+    );
+    second.client.send(JSON.stringify({ type: "stop" }));
+    await second.closed;
+    expect(m.running.size).toBe(0);
+    expect(m.told).toEqual([MEETING_START_PROMPT, MEETING_END_PROMPT]);
+    expect(m.kept).toHaveLength(1);
+  });
+
+  it("counts the time limit and its warning from the call's start, not the connection's", async () => {
+    const longest = TIME_LEFT_WARNING_MS + 600_000;
+    const m = meetings({ maxConversationMs: longest });
+    // Goes on after a restart, 50 ms before the warning.
+    await m.ready({ elapsedMs: 600_000 - 50 });
+    await until(() => m.mouth.said.includes(TIME_LEFT.en), "time left said");
+    // A client that calls again without saying how long it has been gets no more time.
+    const again = await m.ready();
+    const over = meetings({ maxConversationMs: longest });
+    const late = await over.start({ elapsedMs: longest });
+    await late.closed;
+    expect(late.messages.at(-1)).toEqual({ type: "error", reason: "time-limit" });
+    expect(m.mouth.said.filter((text) => text === TIME_LEFT.en)).toHaveLength(1);
+    again.client.terminate();
   });
 
   it("refuses audio before start", async () => {
