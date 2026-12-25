@@ -90,15 +90,9 @@ export function useTokenPicker({
   const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>): boolean => {
     if (!open) return false;
     const menu = menuRef.current;
-    // Every arrow belongs to the menu. Left and right switch between its apps
-    // and items panels, so the cursor never slides off the token and closes it.
-    const move = ARROW_MOVES[e.key];
-    if (move) {
-      e.preventDefault();
-      if (move.axis === "vertical") menu?.move(move.delta);
-      else menu?.moveHorizontal(move.delta);
-      return true;
-    }
+    // Every arrow belongs to the menu, so the cursor never slides off the
+    // token and closes it.
+    if (movePickerSelection(e, menu)) return true;
     if ((e.key === "Enter" && !e.shiftKey) || (acceptOnTab && e.key === "Tab")) {
       if (menu?.acceptSelected()) {
         e.preventDefault();
@@ -123,6 +117,22 @@ export function useTokenPicker({
     onOpenChange,
     handleKeyDown,
   };
+}
+
+/**
+ * Moves the menu's selection for an arrow key: left and right switch between
+ * its apps and items panels. Returns true when the key was an arrow.
+ */
+export function movePickerSelection(
+  e: KeyboardEvent,
+  menu: AppGroupedPickerMenuHandle | null,
+): boolean {
+  const move = ARROW_MOVES[e.key];
+  if (!move) return false;
+  e.preventDefault();
+  if (move.axis === "vertical") menu?.move(move.delta);
+  else menu?.moveHorizontal(move.delta);
+  return true;
 }
 
 const ARROW_MOVES: Record<string, { axis: "vertical" | "horizontal"; delta: 1 | -1 }> = {

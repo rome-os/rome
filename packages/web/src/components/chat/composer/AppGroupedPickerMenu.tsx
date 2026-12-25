@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "re
 import { ChevronRight } from "lucide-react";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { RomeLogo } from "@/components/logo";
+import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { cn } from "@/lib/utils";
 import { CHAT_POPOVER_FIT } from "@/components/chat/chat-overlay";
 
@@ -49,6 +50,12 @@ export interface AppGroupedPickerMenuProps<TItem> {
   renderItemLabel: (item: TItem) => React.ReactNode;
   getItemDescription: (item: TItem) => string;
   onSelect: (group: PickerGroup<TItem>, item: TItem) => void;
+  // The menu's own search field, for a menu a button opens. It takes the focus
+  // as the menu opens, except on touch, where it would raise the keyboard.
+  // Without it the focus stays in the textarea.
+  searchField?: React.ReactNode;
+  // Where the focus goes as a menu with a search field closes.
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 /**
@@ -77,9 +84,12 @@ function AppGroupedPickerMenuInner<TItem>(
     renderItemLabel,
     getItemDescription,
     onSelect,
+    searchField,
+    onCloseAutoFocus,
   }: AppGroupedPickerMenuProps<TItem>,
   ref: React.ForwardedRef<AppGroupedPickerMenuHandle>,
 ) {
+  const coarsePointer = useCoarsePointer();
   // Which panel keyboard nav targets. Right panel is only reachable once
   // we've highlighted at least one app.
   const [focusedPanel, setFocusedPanel] = useState<"groups" | "items">("groups");
@@ -199,9 +209,15 @@ function AppGroupedPickerMenuInner<TItem>(
           "max-h-(--radix-popover-content-available-height) w-96 gap-0 p-0",
           CHAT_POPOVER_FIT.className,
         )}
-        onOpenAutoFocus={(event) => event.preventDefault()}
-        onCloseAutoFocus={(event) => event.preventDefault()}
+        aria-label={searchField ? title : undefined}
+        onOpenAutoFocus={(event) => {
+          if (searchField && !coarsePointer) return;
+          event.preventDefault();
+          if (searchField) (event.currentTarget as HTMLElement).focus();
+        }}
+        onCloseAutoFocus={onCloseAutoFocus ?? ((event) => event.preventDefault())}
       >
+        {searchField}
         {error ? (
           <div className="px-3 py-2 text-aux text-destructive-fg">{error}</div>
         ) : loading ? (

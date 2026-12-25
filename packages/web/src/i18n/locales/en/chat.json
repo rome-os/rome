@@ -79,7 +79,8 @@
     "messageDetails": "Message details",
     "draftFolders": "Topic working folders",
     "addWorkingFolder": "Add working folder",
-    "addFiles": "Add files",
+    "composerMenu": "Add files or use a skill",
+    "useSkill": "Use a skill",
     "placeholder": "Message",
     "placeholderIn": "Message in {{name}}",
     "activity": {
@@ -693,6 +694,7 @@
   },
   "slashSkill": {
     "menuTitle": "Pick a skill to run",
+    "searchPlaceholder": "Search skills…",
     "loading": "Loading skills…",
     "loadFailed": "Failed to load skills.",
     "empty": "No skills available.",
