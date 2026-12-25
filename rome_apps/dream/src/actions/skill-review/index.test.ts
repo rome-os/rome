@@ -470,6 +470,45 @@ describe("skill_review", () => {
     expect(installCalls).toEqual([]);
   });
 
+  it("refuses a skill that a review grows past the size limit", async () => {
+    seedSession("web", "webchat", 1700000000);
+    const path = join(carrierDir, "skills", "weekly-report", "SKILL.md");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, "---\nname: weekly-report\n---\nsteps\n");
+    const skill = writeSkill(
+      "weekly-report",
+      `---\nname: weekly-report\n---\nsteps\n${"## Session notes\n".repeat(5000)}`,
+    );
+
+    const result = await createAction(
+      actionConfig,
+      makeDeps(skill.events, [], skill.place),
+    ).execute({});
+
+    if (result.status !== "error") throw new Error(`expected error, got ${result.status}`);
+    expect(result.error).toContain("weekly-report (84 KB)");
+    expect(readFileSync(path, "utf8")).toBe("---\nname: weekly-report\n---\nsteps\n");
+    expect(installCalls).toEqual([]);
+  });
+
+  it("installs a skill over the size limit that a review shrank", async () => {
+    seedSession("web", "webchat", 1700000000);
+    const path = join(carrierDir, "skills", "weekly-report", "SKILL.md");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, `---\nname: weekly-report\n---\n${"## Session notes\n".repeat(6000)}`);
+    const skill = writeSkill(
+      "weekly-report",
+      `---\nname: weekly-report\n---\n${"## Session notes\n".repeat(5000)}`,
+    );
+
+    const result = await createAction(
+      actionConfig,
+      makeDeps(skill.events, [], skill.place),
+    ).execute({});
+
+    expect(result).toMatchObject({ status: "ok", data: { installed: ["skills/weekly-report"] } });
+  });
+
   it("does not install for writes outside the carrier", async () => {
     seedSession("web", "webchat", 1700000000);
     const outside = "/repo/rome_apps/coding/src/skills/deploy/SKILL.md";

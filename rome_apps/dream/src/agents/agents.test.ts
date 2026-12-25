@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "@rstest/core";
 import { parse } from "yaml";
+import { MAX_SKILL_BYTES } from "../lib/user-skills-carrier.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -40,6 +41,15 @@ describe("dream agents", () => {
   it("keeps Rome's account chats from the practice and checkout agents", () => {
     expect(agent("dream-practice.yaml").actions).not.toContain("dream:get_account_chats");
     expect(agent("dream-checkout-review.yaml").actions).not.toContain("dream:get_account_chats");
+  });
+
+  it("gives the agents that write skills a budget under the size that is refused", () => {
+    for (const file of ["skill-review.yaml", "dream-practice.yaml"]) {
+      const prompt = readFileSync(join(here, file), "utf8");
+      const budget = Number(/under (\d+) KB/.exec(prompt)?.[1]);
+      expect(budget * 1024).toBeLessThan(MAX_SKILL_BYTES);
+      expect(prompt).toContain(`past ${MAX_SKILL_BYTES / 1024} KB`);
+    }
   });
 
   it("gives the checkout reviewer no file-writing tool and only read actions", () => {
