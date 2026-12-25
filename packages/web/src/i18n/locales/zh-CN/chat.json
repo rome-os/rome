@@ -79,7 +79,8 @@
     "messageDetails": "消息详情",
     "draftFolders": "话题工作目录",
     "addWorkingFolder": "添加工作目录",
-    "addFiles": "添加文件",
+    "composerMenu": "添加文件或使用技能",
+    "useSkill": "使用技能",
     "placeholder": "发消息",
     "placeholderIn": "在「{{name}}」中发消息",
     "activity": {

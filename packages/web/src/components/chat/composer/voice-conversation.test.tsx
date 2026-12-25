@@ -312,9 +312,10 @@ describe("voice conversation in the Concierge's message field", () => {
     later();
     fireEvent.click(await screen.findByRole("button", { name: "Voice conversation" }));
     // Files can be added as in any turn.
-    expect((screen.getByRole("button", { name: "Add files" }) as HTMLButtonElement).disabled).toBe(
-      false,
-    );
+    expect(
+      (screen.getByRole("button", { name: "Add files or use a skill" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
     const ends = () => screen.getAllByRole("button", { name: "End voice conversation" });
     const last = () => {
       const buttons = document.querySelectorAll("[data-chat-composer-box] button");

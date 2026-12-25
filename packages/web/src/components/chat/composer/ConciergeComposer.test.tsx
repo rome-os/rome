@@ -227,12 +227,12 @@ describe("ConciergeComposer", () => {
     expect(box.getAttribute("rows")).toBe("1");
     // Only the + sits by the empty text: no toolbar row, and no Send yet.
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Add files",
+      "Add files or use a skill",
     ]);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     await userEvent.type(box, "hi");
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Add files",
+      "Add files or use a skill",
       "Send",
     ]);
     await userEvent.type(box, "{Enter}");
@@ -241,16 +241,50 @@ describe("ConciergeComposer", () => {
     expect((box as HTMLTextAreaElement).value).toBe("");
   });
 
-  it("opens the file picker straight from the +, and adds what is picked", async () => {
+  const openMenu = () =>
+    userEvent.click(screen.getByRole("button", { name: "Add files or use a skill" }));
+  const chooseSkillRow = async () => {
+    await openMenu();
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Use a skill" }));
+    await screen.findByText("/identity_probe");
+  };
+
+  it("opens the file picker from the + menu, and adds what is picked", async () => {
     renderComposer();
-    await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
     const opened = rs.spyOn(input, "click");
-    await userEvent.click(screen.getByRole("button", { name: "Add files" }));
+    await openMenu();
+    expect(opened).not.toHaveBeenCalled();
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Upload files" }));
     expect(opened).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.change(input, { target: { files: [new File(["x"], "plan.txt")] } });
     expect(await screen.findByText("plan.txt")).toBeTruthy();
+  });
+
+  it("picks a skill from the + menu and keeps the text already written", async () => {
+    const { onSend } = renderComposer();
+    const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await userEvent.type(box, "inspect this");
+    await chooseSkillRow();
+    expect(document.activeElement).toBe(box);
+    await userEvent.keyboard("identity");
+    fireEvent.mouseDown(screen.getByText("/identity_probe"));
+    expect(box.value).toBe("inspect this");
+    await userEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(onSend.mock.calls[0][0]).toMatchObject({
+      text: "inspect this",
+      skillName: "@ray/scoped-app:identity_probe",
+    });
+  });
+
+  it.each(["", "inspect this"])("leaves %j as it was when no skill is picked", async (text) => {
+    renderComposer();
+    const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+    if (text) await userEvent.type(box, text);
+    await chooseSkillRow();
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(box.value).toBe(text));
+    expect(screen.queryByText("/identity_probe")).toBeNull();
   });
 });
 
