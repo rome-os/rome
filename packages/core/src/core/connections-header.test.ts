@@ -1,6 +1,11 @@
 import { describe, expect, it } from "@rstest/core";
 import { withoutRepeatedHeaders } from "../agent/index.js";
-import { connectionsBlock, readConnectionsHeader, registryServices } from "./connections-header.js";
+import {
+  connectionsBlock,
+  notConnectedServices,
+  readConnectionsHeader,
+  registryServices,
+} from "./connections-header.js";
 import { STICKY_HEADERS } from "./sticky-headers.js";
 
 describe("the connections header", () => {
@@ -55,6 +60,44 @@ describe("the connections header", () => {
       "- google · Gmail · working · ann@example.com · actions gmail:* · Reads mail. It cannot delete mail.",
       "- telegram · Telegram · working",
     ]);
+  });
+
+  it("lists last what Rome could connect, once for a service it reaches in two ways", async () => {
+    const kinds: Record<string, object> = {
+      whatsapp: { label: "WhatsApp", agentSummary: "Reads chats." },
+      github: { label: "GitHub", serviceId: "github" },
+      github_app: { label: "GitHub (by repository)", serviceId: "github" },
+      google: { label: "Gmail", serviceId: "gmail" },
+      notion: { label: "Notion", serviceId: "notion" },
+      agents: { label: "Agents", unlisted: true },
+      discord: { label: "Discord (legacy)" },
+    };
+    const registry = (connected: string[], left: string[] = []) => ({
+      registeredKinds: () => Object.keys(kinds),
+      getDescriptor: (kind: string) => kinds[kind] ?? null,
+      all: () => [
+        ...connected.map((kind) => ({
+          id: kind,
+          connectionKind: kind,
+          state: () => "working" as const,
+        })),
+        ...left.map((kind) => ({ id: kind, connectionKind: kind, state: () => null })),
+      ],
+    });
+    const offers = (kind: string) => kind !== "discord";
+    const listed = await notConnectedServices(registry(["google"], ["notion"]), offers);
+    expect(
+      connectionsBlock([...listed, { kind: "google", label: "Gmail", state: "broken" }])
+        .split("\n")
+        .slice(1, -1),
+    ).toEqual([
+      "- google · Gmail · broken",
+      "- github · GitHub · not connected",
+      "- notion · Notion · not connected",
+      "- whatsapp · WhatsApp · not connected · Reads chats.",
+    ]);
+    const withApp = await notConnectedServices(registry(["github_app"]), offers);
+    expect(withApp.map(({ kind }) => kind)).toEqual(["google", "notion", "whatsapp"]);
   });
 
   it("lists Rome's own connection and a connector toolkit of one kind apart", () => {

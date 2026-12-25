@@ -263,6 +263,7 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
   return {
     connectionKind: "whatsapp",
     label: "WhatsApp",
+    agentSummary: "Reads the guardian's own WhatsApp chats, and sends messages as them.",
     // Finished on a computer: its setup shows a QR code that WhatsApp on the
     // guardian's phone scans, which that phone cannot do from its own screen.
     finishesOn: "computer",

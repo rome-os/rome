@@ -352,10 +352,6 @@ export type ConnectionDescriptor = KindDeclaration &
          *  Never changes, as routines store it. Two kinds that reach one service
          *  have the same one, as GitHub's do. */
         serviceId: string;
-        /** One sentence or two in English for agents, on the account's line of the
-         *  `<connections>` header: what its tools can do and what they cannot. The
-         *  words people read are `about` and `intro`. */
-        agentSummary?: string;
         /** Where that service is reached, or how the stored profile says it. */
         address: string | ((profile: ProfileRecord) => string);
         auth?: undefined;
@@ -366,7 +362,6 @@ export type ConnectionDescriptor = KindDeclaration &
         auth: AuthScheme;
         adapter?: undefined;
         serviceId?: undefined;
-        agentSummary?: undefined;
         address?: undefined;
       }
   );
@@ -377,6 +372,10 @@ interface KindDeclaration {
    *  own `label` is the kind id until someone renames it, so surfaces that name
    *  a service read this instead. A kind that leaves it unset shows its id. */
   label?: string;
+  /** One sentence or two in English for agents, on the kind's line of the
+   *  `<connections>` header, connected or not: what Rome can do with it and what
+   *  it cannot. The words people read are `about` and `intro`. */
+  agentSummary?: string;
   /** The name of the connection's one grant: the key the dashboard, the setup
    *  routes and the ledger know it by. */
   grant: GrantName;

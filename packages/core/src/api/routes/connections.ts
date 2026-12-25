@@ -16,10 +16,7 @@ import { readerLanguage } from "../reader-language.js";
 import { sourceOwning } from "../connection-source.js";
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
-import {
-  isEnabledOAuthProvider,
-  isOAuthProvider,
-} from "../../connections/oauth/oauth-providers.js";
+import { isOAuthProvider } from "../../connections/oauth/oauth-providers.js";
 import {
   createRomeCloudOAuthStartUrl,
   romeCloudUnavailableReason,
@@ -58,6 +55,7 @@ import { ChannelRecordsRepository } from "../../db/repositories/channel-records.
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
 import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
+import { offersKind } from "../../connections/offered-kinds.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
@@ -408,14 +406,6 @@ function placeholderView(
     chatRules: chatRulesOfKind(descriptor),
     chatRuleDefaults: chatRuleDefaultsOfKind(descriptor),
   };
-}
-
-/** Whether this Rome offers a kind for a new account: not deprecated, not
- *  one the person added by its address, and not a provider turned off here. */
-function offersKind(registry: ConnectionRegistry, connectionKind: string): boolean {
-  const descriptor = registry.getDescriptor(connectionKind);
-  if (descriptor?.deprecated || descriptor?.added) return false;
-  return !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind);
 }
 
 /** The offerable catalog: every registered connection kind with no connection row.

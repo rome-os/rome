@@ -78,23 +78,15 @@ describe("kinds whose account is Rome's own", () => {
 });
 
 describe("what agents read of a service", () => {
-  it("comes from each kind that Rome connects with a sign-in of its own", () => {
-    const summarized: string[] = [];
+  it("is written by every kind that Settings offers", () => {
+    const silent: string[] = [];
     registerEveryKind({
-      register: ({ connectionKind, agentSummary }: ConnectionDescriptor) => {
-        if (agentSummary) summarized.push(connectionKind);
+      register: ({ connectionKind, agentSummary, unlisted, deprecated }: ConnectionDescriptor) => {
+        if (!agentSummary && !unlisted && !deprecated) silent.push(connectionKind);
       },
     } as unknown as ConnectionRegistry);
 
-    expect(summarized.sort()).toEqual([
-      "github",
-      "github_app",
-      "google",
-      "microsoft",
-      "notion",
-      "shopify",
-      "slack_app",
-    ]);
+    expect(silent).toEqual([]);
   });
 });
 

@@ -1,6 +1,7 @@
 // The `<connections>` header a Concierge or main-agent turn opens with: each
-// service Rome holds a connection to and how it stands, read from Rome's own
-// records, never by asking a provider. It is sticky (sticky-headers.ts): a
+// service Rome holds a connection to and how it stands, then each one Rome
+// connects itself that has no connection, read from Rome's own records, never
+// by asking a provider. It is sticky (sticky-headers.ts): a
 // thread reads it again only when it changes. It is a hint for planning: the
 // result of the call that uses a service is what counts
 // (connections/connection-required.ts).
@@ -10,13 +11,17 @@ import { createLogger } from "../logger.js";
 
 const log = createLogger("connections-header");
 
+/** How a service stands, in the order the header lists them. */
+const STATES = ["working", "broken", "not connected"] as const;
+type ServiceState = (typeof STATES)[number];
+
 /** One service the header lists. */
 export interface ListedService {
   /** The name `connect_service` takes for it: a connection kind, or a connector toolkit's slug. */
   kind: string;
   /** Its name as Settings shows it. */
   label: string;
-  state: "working" | "broken";
+  state: ServiceState;
   /** The account it reaches, as a person reads it. */
   account?: string | null;
   /** A service the Connector app connects through Composio. */
@@ -35,7 +40,8 @@ export interface ListedService {
 
 /** What the header reads its services from. */
 export interface ConnectionsHeaderSources {
-  /** Rome's connections that give access, working or broken. */
+  /** Rome's connections that give access, working or broken, and the services
+   *  it could connect. */
   connections(): Promise<ListedService[]>;
   /**
    * The connector's toolkits that are connected, as last read, without
@@ -52,16 +58,13 @@ function clean(text: string): string {
     .trim();
 }
 
-/** One line per service, working first, each in the order given. */
+/** One line per service, by state, each in the order given. */
 export function connectionsBlock(
   services: readonly ListedService[],
   /** Whether the connector's toolkits were read; false lists none and says so. */
   connectorRead = true,
 ): string {
-  const ordered = [
-    ...services.filter((service) => service.state === "working"),
-    ...services.filter((service) => service.state === "broken"),
-  ];
+  const ordered = STATES.flatMap((state) => services.filter((service) => service.state === state));
   const seen = new Set<string>();
   const lines: string[] = [];
   for (const service of ordered) {
@@ -114,6 +117,7 @@ export interface HeaderRegistry {
   }[];
   getDescriptor(kind: string): {
     label?: string;
+    serviceId?: string;
     unlisted?: boolean;
     agentSummary?: string;
     custody?: Pick<GrantCustody, "usage">;
@@ -209,4 +213,36 @@ export async function registryServices(
   return listed
     .filter((service): service is ListedService => service !== null)
     .sort((a, b) => a.kind.localeCompare(b.kind));
+}
+
+/**
+ * The kinds Rome could connect and holds no connection of, so that an agent can
+ * offer one. A service reached in two ways, as GitHub is, is listed once, and
+ * not at all while either way is connected.
+ */
+export async function notConnectedServices(
+  registry: Pick<HeaderRegistry, "all" | "getDescriptor"> & { registeredKinds(): string[] },
+  /** Whether Settings offers the kind for a new account. */
+  offers: (kind: string) => boolean | Promise<boolean>,
+): Promise<ListedService[]> {
+  const serviceOf = (kind: string) => registry.getDescriptor(kind)?.serviceId ?? kind;
+  const listed = new Set(
+    registry
+      .all()
+      .filter((connection) => connection.state() !== null)
+      .map((connection) => serviceOf(connection.connectionKind)),
+  );
+  const services: ListedService[] = [];
+  for (const kind of registry.registeredKinds().sort((a, b) => a.localeCompare(b))) {
+    const descriptor = registry.getDescriptor(kind);
+    if (descriptor?.unlisted || listed.has(serviceOf(kind)) || !(await offers(kind))) continue;
+    listed.add(serviceOf(kind));
+    services.push({
+      kind,
+      label: descriptor?.label ?? kind,
+      state: "not connected",
+      ...(descriptor?.agentSummary ? { summary: descriptor.agentSummary } : {}),
+    });
+  }
+  return services;
 }

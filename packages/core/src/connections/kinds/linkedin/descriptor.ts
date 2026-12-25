@@ -333,6 +333,7 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
   return {
     connectionKind: "linkedin",
     label: "LinkedIn",
+    agentSummary: "Reads the guardian's LinkedIn inbox and replies there. It cannot publish posts.",
     // Finished on the dashboard: its setup signs in to LinkedIn in Rome's browser.
     finishesOn: "web",
     reviveProfile: (record) => reviveLinkedInProfile(record),
