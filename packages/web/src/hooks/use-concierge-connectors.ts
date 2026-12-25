@@ -28,16 +28,20 @@ export function refreshConciergeConnectors(client: QueryClient) {
  * read or has none. With `origin`, only that provider's rows (Rome's own or
  * Composio's) count. Of several
  * accounts it is about the first that does not work, as the server picks it for
- * a card; the first once all work.
+ * a card; the first once all work. With `connectionId`, it is that account.
  */
 export function connectorOf(
   list: ConciergeConnectorsResponse | undefined,
   service: string,
   origin?: ConciergeConnectorDto["origin"],
+  connectionId?: string | null,
 ): ConciergeConnectorDto | undefined {
   const rows =
     list?.connectors.filter(
-      (entry) => entry.service === service && (!origin || entry.origin === origin),
+      (entry) =>
+        entry.service === service &&
+        (!origin || entry.origin === origin) &&
+        (!connectionId || entry.connectionId === connectionId),
     ) ?? [];
   const broken = rows.filter((entry) => entry.state !== "working");
   return broken.find((entry) => entry.origin === "connection") ?? broken[0] ?? rows[0];

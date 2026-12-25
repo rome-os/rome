@@ -102,6 +102,7 @@ export async function startConnect(
 export async function readConnector(
   service: string,
   origin?: ConciergeConnectorDto["origin"],
+  connectionId?: string | null,
 ): Promise<ConciergeConnectorDto | null> {
   try {
     const res = await fetch("/api/concierge/connectors", {
@@ -109,7 +110,14 @@ export async function readConnector(
       cache: "no-store",
     });
     if (!res.ok) return null;
-    return connectorOf((await res.json()) as ConciergeConnectorsResponse, service, origin) ?? null;
+    return (
+      connectorOf(
+        (await res.json()) as ConciergeConnectorsResponse,
+        service,
+        origin,
+        connectionId,
+      ) ?? null
+    );
   } catch {
     return null;
   }
@@ -119,20 +127,22 @@ export async function readConnector(
 export async function isServiceWorking(
   service: string,
   origin?: ConciergeConnectorDto["origin"],
+  connectionId?: string | null,
 ): Promise<boolean> {
-  return (await readConnector(service, origin))?.state === "working";
+  return (await readConnector(service, origin, connectionId))?.state === "working";
 }
 
-/** Waits for `service` to work, for a bounded time. */
+/** Waits for `service` to work, for a bounded time. With `connectionId`, only that connection counts. */
 export async function waitForService(
   service: string,
   signal: AbortSignal,
   origin?: ConciergeConnectorDto["origin"],
+  connectionId?: string | null,
 ): Promise<boolean> {
   for (let attempt = 0; attempt < CONNECT_POLL_ATTEMPTS && !signal.aborted; attempt++) {
     await sleep(CONNECT_POLL_INTERVAL_MS);
     if (signal.aborted) return false;
-    if (await isServiceWorking(service, origin)) return true;
+    if (await isServiceWorking(service, origin, connectionId)) return true;
   }
   return false;
 }
