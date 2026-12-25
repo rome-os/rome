@@ -72,11 +72,15 @@ You do **not** register an action per call. The logic is inline in `runWorkflow`
 ### Worked example — "Find early-stage AI-infra founders from GitHub and LinkedIn plus your own leads table in Supabase; enrich the promising ones; draft a warm intro email for each."
 
 ```ts
+import { z } from "@rome-os/app-runtime";
 import { type Json, type WorkflowContext } from "./context.js";
+
+// `runAction` answers `unknown`: parse the envelope before reading it
+const Answer = z.object({ status: z.number(), data: z.unknown() });
 
 export async function runWorkflow(_input: Json, ctx: WorkflowContext): Promise<Json> {
   // concurrency: three independent sources at once
-  const [github, leads, linkedin] = await Promise.all([
+  const answers = await Promise.all([
     // GitHub has an action of its own; it also answers a refusal, so check `status`
     ctx.runAction("github:call", { path: "/search/users", method: "GET", query: { q: "ai-infra" } }),
     // a toolkit with no fixed host (Supabase is per-project) → name it in `host`
@@ -84,6 +88,7 @@ export async function runWorkflow(_input: Json, ctx: WorkflowContext): Promise<J
     // catalog toolkits: pass only the path; Rome fills in the default host
     ctx.runAction("connector:connector_proxy", { toolkit: "linkedin", path: "/v2/...", method: "GET" }),
   ]);
+  const [github, leads, linkedin] = z.tuple([Answer, Answer, Answer]).parse(answers);
   if (github.status >= 300) throw new Error(`GitHub answered ${github.status}`);
 
   // pure code: dedupe + score (read each response off `.data`)
@@ -187,7 +192,7 @@ Build the workflow first; sort out connections after. Connection *status* (wheth
      method: "POST",
      body: { summary: input.title, start: { dateTime: input.start }, end: { dateTime: input.end } }, // JSON, safe as-is
    });                                                   // { status, data, headers } on 2xx; throws on any failure
-   const event = EventCreated.parse(res.data);           // parse the provider's response body
+   const event = z.object({ data: EventCreated }).parse(res).data; // parse the provider's response body
    const eventUrl = event.htmlLink;
    ```
 
