@@ -111,7 +111,7 @@ import { type WakeUp } from "../domain/defer.js";
 import { subagentToolName, type Subagent, type Subagents } from "../domain/subagent.js";
 import { type ModelTier } from "../domain/model-tier.js";
 import type { AccountedProviderId } from "../domain/model-account-report.js";
-import { modelResolutionRequest } from "../domain/model-resolution.js";
+import { modelResolutionRequest, type ModelResolutionRequest } from "../domain/model-resolution.js";
 import {
   toModelResolutionErrorPayload,
   type ModelResolution,
@@ -384,10 +384,10 @@ export interface AgentSession {
   selectModelForOneTurn?(selectionId: ModelSelectionId): void;
   /**
    * Whether a fork can branch from `position`. It cannot once the session's
-   * thread was replaced, as by a move to another provider or login: the
-   * position is on a thread the session no longer runs.
+   * thread was replaced, or once the model its next turn resolves to is on
+   * another provider: the position is on a thread the session no longer runs.
    */
-  canForkAt?(position: { provider: string; modelThreadId: string }): boolean;
+  canForkAt?(position: { provider: string; modelThreadId: string }): Promise<boolean>;
   fork(input: ForkedAgentTurnInput): AsyncIterable<StreamAgentEvent>;
   onStatusChange(listener: AgentSessionStatusListener): () => void;
   /** Stops the session's running turn, if it has one, and the subagent calls it waits on. */
@@ -3105,6 +3105,16 @@ class AgentSessionImpl implements AgentSession {
     this.oneTurnSelection = selectionId;
   }
 
+  private modelRequest(oneTurn?: ModelSelectionId): ModelResolutionRequest {
+    return modelResolutionRequest(
+      oneTurn ?? this.selectionId,
+      this.sessionPin,
+      this.config,
+      this.deps.onRomeCredits?.() === true,
+      this.deps.heldProvider?.(this.key.channelThreadKey),
+    );
+  }
+
   /**
    * `turn` marks a turn of the session's own, which takes up a one-turn
    * selection. Its sink carries whether the guardian asked for it, and takes
@@ -3117,13 +3127,7 @@ class AgentSessionImpl implements AgentSession {
       this.oneTurnSelection = undefined;
       this.runsOneTurnSelection = oneTurn !== undefined;
     }
-    const request = modelResolutionRequest(
-      oneTurn ?? this.selectionId,
-      this.sessionPin,
-      this.config,
-      this.deps.onRomeCredits?.() === true,
-      this.deps.heldProvider?.(this.key.channelThreadKey),
-    );
+    const request = this.modelRequest(oneTurn);
     const resolution = await this.deps.modelResolver.resolve(
       sink?.askedByGuardian ? { ...request, unconfirmedLimit: "check" } : request,
     );
@@ -4027,13 +4031,22 @@ class AgentSessionImpl implements AgentSession {
     );
   }
 
-  canForkAt(position: { provider: string; modelThreadId: string }): boolean {
+  async canForkAt(position: { provider: string; modelThreadId: string }): Promise<boolean> {
     const { providerId, modelThreadId, needsNewThread } = this.modelSession;
-    return (
-      !needsNewThread &&
-      position.provider === providerId &&
-      position.modelThreadId === modelThreadId
-    );
+    if (
+      needsNewThread ||
+      position.provider !== providerId ||
+      position.modelThreadId !== modelThreadId
+    ) {
+      return false;
+    }
+    if (this.config.codeBacked) return true;
+    const request = this.modelRequest();
+    if (request.kind === "exact" || request.providerId) {
+      return request.providerId === position.provider;
+    }
+    const resolution = await this.deps.modelResolver.resolve(request);
+    return resolution.modelProvider.id === position.provider;
   }
 
   /**

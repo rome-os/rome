@@ -164,6 +164,7 @@ describe("continuation notice through Sessions", () => {
       handoffs?: (resolver: ModelResolver) => RenewalHandoffs;
       /** Codex runs on the Rome credits login, with ChatGPT the default. */
       creditsLogin?: boolean;
+      defaultProvider?: () => "openai" | "anthropic";
       onRomeCredits?: () => boolean;
     } = {},
   ): Sessions {
@@ -183,9 +184,11 @@ describe("continuation notice through Sessions", () => {
       providers: [openai.provider, anthropic.provider],
       accounts: fakeAccounts(() => state),
       codexLogins: loginsOn(options.creditsLogin === true),
-      ...(options.creditsLogin
-        ? { defaults: { ready: async () => {}, current: () => "openai" as const } }
-        : {}),
+      ...(options.defaultProvider
+        ? { defaults: { ready: async () => {}, current: options.defaultProvider } }
+        : options.creditsLogin
+          ? { defaults: { ready: async () => {}, current: () => "openai" as const } }
+          : {}),
     });
     const manager = createSessions(
       {
@@ -457,11 +460,11 @@ describe("continuation notice through Sessions", () => {
     const session = await acquire(manager, "openai/gpt-6-luna");
     await chatTurn(session, "My locker code is 4417.");
     const before = { provider: "openai", modelThreadId: "openai-thread-1" };
-    expect(session.canForkAt!(before)).toBe(true);
+    expect(await session.canForkAt!(before)).toBe(true);
 
     openai.login.current = to;
     // Known before the next turn runs, so nobody starts a branch that fails.
-    expect(session.canForkAt!(before)).toBe(false);
+    expect(await session.canForkAt!(before)).toBe(false);
     await chatTurn(session, "What is my locker code?");
     await chatTurn(session, "Thanks.");
 
@@ -476,8 +479,36 @@ describe("continuation notice through Sessions", () => {
     expect(continuationOf(prompt)).toContain("My locker code is 4417.");
     expect(continuationOf(prompt)).toContain("<executed_actions>\n- send_email(to: a@b.c)");
     expect(continuationOf(openai.calls[2]?.prompt)).toBeNull();
-    expect(session.canForkAt!(before)).toBe(false);
-    expect(session.canForkAt!({ ...before, modelThreadId: "openai-thread-2" })).toBe(true);
+    expect(await session.canForkAt!(before)).toBe(false);
+    expect(await session.canForkAt!({ ...before, modelThreadId: "openai-thread-2" })).toBe(true);
+  });
+
+  it("refuses to branch after picking another provider's model", async () => {
+    const manager = createManager();
+    const session = await acquire(manager, "openai/gpt-6-luna");
+    await chatTurn(session, "first");
+    const before = { provider: "openai", modelThreadId: "openai-thread-1" };
+    expect(await session.canForkAt!(before)).toBe(true);
+
+    session.selectModel("openai/gpt-6.1-sol");
+    expect(await session.canForkAt!(before)).toBe(true);
+
+    session.selectModel("anthropic/claude-sonnet-5-5");
+    expect(await session.canForkAt!(before)).toBe(false);
+    expect(anthropic.opened).toHaveLength(0);
+  });
+
+  it("refuses to branch when a pending default-provider switch moves the next turn", async () => {
+    let currentDefault: "openai" | "anthropic" = "openai";
+    const manager = createManager({ defaultProvider: () => currentDefault });
+    const session = await acquire(manager);
+    await chatTurn(session, "first");
+    const before = { provider: "openai", modelThreadId: "openai-thread-1" };
+    expect(await session.canForkAt!(before)).toBe(true);
+
+    currentDefault = "anthropic";
+    expect(await session.canForkAt!(before)).toBe(false);
+    expect(anthropic.opened).toHaveLength(0);
   });
 
   it("starts a new thread on a cold open after a login change, and keeps it when its first turn fails", async () => {
