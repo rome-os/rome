@@ -1,7 +1,6 @@
 import { promises as fs } from "node:fs";
 import type { UserInput } from "./app-server-protocol.js";
 import { sniffImageMimeType } from "../../../../lib/image-mime.js";
-import { shrinkImage } from "./shrink-image.js";
 
 /** Input images ride the JSON-RPC turn request inline as data URLs — keep them bounded. */
 export const MAX_INPUT_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -43,6 +42,5 @@ async function readImageAsDataUrl(path: string): Promise<string> {
       `input image is not a supported raster image (png/jpeg/gif/webp/avif): ${path}`,
     );
   }
-  // An animation, or an image sharp cannot read, goes as it is.
-  return (await shrinkImage(bytes)) ?? `data:${mimeType};base64,${bytes.toString("base64")}`;
+  return `data:${mimeType};base64,${bytes.toString("base64")}`;
 }

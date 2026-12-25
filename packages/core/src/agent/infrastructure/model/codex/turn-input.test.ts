@@ -2,8 +2,6 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "@rstest/core";
-import sharp from "sharp";
-import { SHRINK_IMAGE_ABOVE_BYTES } from "./shrink-image.js";
 import { buildTurnInput, MAX_INPUT_IMAGE_BYTES } from "./turn-input.js";
 
 // Minimal valid PNG: the 8-byte signature is all `sniffImageMimeType` needs.
@@ -70,41 +68,5 @@ describe("buildTurnInput", () => {
     PNG_BYTES.copy(big);
     await writeFile(oversized, big);
     await expect(buildTurnInput("x", [oversized])).rejects.toThrow(/exceeds/);
-  });
-
-  it("sends a large photo shrunk to WebP, no side over 2048 px", async () => {
-    const dir = await makeTempDir();
-    const path = join(dir, "photo.png");
-    // Noise does not compress, so this PNG is well over the shrink threshold.
-    const noise = Buffer.alloc(3000 * 2000 * 3);
-    for (let i = 0; i < noise.length; i++) noise[i] = (i * 2654435761) >>> 24;
-    const original = await sharp(noise, { raw: { width: 3000, height: 2000, channels: 3 } })
-      .png({ compressionLevel: 1 })
-      .toBuffer();
-    expect(original.byteLength).toBeGreaterThan(SHRINK_IMAGE_ABOVE_BYTES);
-    await writeFile(path, original);
-
-    const [, image] = await buildTurnInput("what is this?", [path]);
-
-    const url = (image as { url: string }).url;
-    expect(url.startsWith("data:image/webp;base64,")).toBe(true);
-    const sent = Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
-    expect(sent.byteLength).toBeLessThan(original.byteLength);
-    expect(await sharp(sent).metadata()).toMatchObject({ width: 2048, height: 1365 });
-  });
-
-  it("sends a large image that cannot be read as an image as it is", async () => {
-    const dir = await makeTempDir();
-    const path = join(dir, "odd.png");
-    const bytes = Buffer.alloc(SHRINK_IMAGE_ABOVE_BYTES + 1);
-    PNG_BYTES.copy(bytes);
-    await writeFile(path, bytes);
-
-    const [, image] = await buildTurnInput("x", [path]);
-
-    expect(image).toEqual({
-      type: "image",
-      url: `data:image/png;base64,${bytes.toString("base64")}`,
-    });
   });
 });

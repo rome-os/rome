@@ -1,16 +1,27 @@
 import { randomBytes } from "node:crypto";
+import { crc32 } from "node:zlib";
 import { describe, expect, it } from "@rstest/core";
 import sharp from "sharp";
-import { SHRINK_IMAGE_ABOVE_BYTES, shrinkRequestImages } from "./shrink-image.js";
+import {
+  fitImageBudget,
+  imagesShrunk,
+  SHRINK_IMAGE_ABOVE_BYTES,
+  shrinkImage,
+  shrinkRequestImages,
+} from "./shrink-image.js";
 
-/** A noise PNG well over the shrink threshold, as a data URL. */
-async function largePngDataUrl(width = 3000, height = 2000): Promise<string> {
+/** A noise PNG, which compresses badly, so it is over the threshold. */
+async function noisePng(width: number, height: number): Promise<Buffer> {
   const png = await sharp(randomBytes(width * height * 3), {
     raw: { width, height, channels: 3 },
   })
     .png()
     .toBuffer();
   expect(png.byteLength).toBeGreaterThan(SHRINK_IMAGE_ABOVE_BYTES);
+  return png;
+}
+
+function dataUrl(png: Buffer): string {
   return `data:image/png;base64,${png.toString("base64")}`;
 }
 
@@ -19,14 +30,54 @@ function encode(value: unknown): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
-function imageOf(dataUrl: string): Buffer {
-  return Buffer.from(dataUrl.slice(dataUrl.indexOf(",") + 1), "base64");
+function imageOf(url: string): Buffer {
+  return Buffer.from(url.slice(url.indexOf(",") + 1), "base64");
 }
 
+/** `png` with an `acTL` chunk after its IHDR, which makes it an animated PNG. */
+function withAnimationControl(png: Buffer): Buffer {
+  const data = Buffer.alloc(8);
+  data.writeUInt32BE(2, 0);
+  const typeAndData = Buffer.concat([Buffer.from("acTL", "latin1"), data]);
+  const chunk = Buffer.alloc(12 + data.byteLength);
+  chunk.writeUInt32BE(data.byteLength, 0);
+  typeAndData.copy(chunk, 4);
+  chunk.writeUInt32BE(crc32(typeAndData), 8 + data.byteLength);
+  // Signature (8) + IHDR (12 + 13).
+  return Buffer.concat([png.subarray(0, 33), chunk, png.subarray(33)]);
+}
+
+describe("fitImageBudget", () => {
+  it("keeps an image that fits Codex's budget at its size", () => {
+    expect(fitImageBudget(2880, 1800)).toEqual({ width: 2880, height: 1800 });
+    expect(fitImageBudget(100, 100)).toEqual({ width: 100, height: 100 });
+  });
+
+  it("fits a long page to 6000 px, so its text stays readable", () => {
+    expect(fitImageBudget(1170, 8000)).toEqual({ width: 877, height: 6000 });
+  });
+
+  it("fits a large photo to 10,000 patches of 32 px", () => {
+    const { width, height } = fitImageBudget(4032, 3024);
+    const patches = Math.ceil(width / 32) * Math.ceil(height / 32);
+    expect(patches).toBeLessThanOrEqual(10_000);
+    expect(patches).toBeGreaterThan(9_700);
+    expect(width / height).toBeCloseTo(4032 / 3024, 2);
+  });
+});
+
+describe("shrinkImage", () => {
+  it("sends an animated PNG as it is", async () => {
+    const png = await noisePng(600, 400);
+    await expect(shrinkImage(png)).resolves.not.toBeNull();
+    await expect(shrinkImage(withAnimationControl(png))).resolves.toBeNull();
+  });
+});
+
 describe("shrinkRequestImages", () => {
-  it("shrinks large images in messages and tool outputs and keeps the rest of the request", async () => {
-    const photo = await largePngDataUrl();
-    const screenshot = await largePngDataUrl(2400, 1800);
+  it("re-encodes large images in messages and tool outputs and keeps the rest of the request", async () => {
+    const photo = dataUrl(await noisePng(3000, 2000));
+    const screenshot = dataUrl(await noisePng(1200, 900));
     const small = "data:image/png;base64,iVBORw0KGgo=";
     const request = {
       model: "gpt-6.1-sol",
@@ -52,27 +103,35 @@ describe("shrinkRequestImages", () => {
 
     expect(rewritten).not.toBeNull();
     const sent = JSON.parse(rewritten!);
-    const shrunkPhoto: string = sent.input[0].content[1].image_url;
-    const shrunkScreenshot: string = sent.input[1].output[0].image_url;
+    const sentPhoto: string = sent.input[0].content[1].image_url;
+    const sentScreenshot: string = sent.input[1].output[0].image_url;
     for (const [shrunk, original] of [
-      [shrunkPhoto, photo],
-      [shrunkScreenshot, screenshot],
+      [sentPhoto, photo],
+      [sentScreenshot, screenshot],
     ]) {
       expect(shrunk.startsWith("data:image/webp;base64,")).toBe(true);
       expect(shrunk.length).toBeLessThan(original.length);
     }
-    const meta = await sharp(imageOf(shrunkPhoto)).metadata();
-    expect(Math.max(meta.width ?? 0, meta.height ?? 0)).toBe(2048);
+    // Within Codex's budget, so only the encoding changes.
+    const meta = await sharp(imageOf(sentPhoto)).metadata();
+    expect([meta.width, meta.height]).toEqual([3000, 2000]);
     expect(sent.input[0].content[2].image_url).toBe(small);
     expect(sent.input[1].output[0].detail).toBe("original");
     expect(sent.model).toBe("gpt-6.1-sol");
   });
 
-  it("sends the same shrunk image each time the thread repeats it", async () => {
-    const photo = await largePngDataUrl();
-    const request = encode({ input: [{ type: "input_image", image_url: photo }] });
+  it("shrinks each image of a thread once, however many the thread holds", async () => {
+    const urls = await Promise.all(
+      Array.from({ length: 33 }, async () => dataUrl(await noisePng(500, 400))),
+    );
+    const request = encode({
+      input: urls.map((url) => ({ type: "input_image", image_url: url })),
+    });
+    const before = imagesShrunk();
     const first = await shrinkRequestImages(request);
+    expect(imagesShrunk() - before).toBe(33);
     const second = await shrinkRequestImages(request);
+    expect(imagesShrunk() - before).toBe(33);
     expect(second).toBe(first);
   });
 
