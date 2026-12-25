@@ -37,11 +37,8 @@ export interface SlackAppCloud {
   /** Tells the Worker where this instance's mailbox is. Idempotent: the
    *  deposit key stays the same across connects. */
   connect(depositUrl: string): Effect.Effect<SlackAppConnected, SlackCloudError>;
-  /** Lets go of every workspace of this instance, revoking each token at
-   *  Slack, so any Rome may connect them again. Idempotent. */
-  disconnect(): Effect.Effect<void, SlackCloudError>;
-  /** Lets go of the one workspace, revoking its token at Slack; the others
-   *  stay as they are. Idempotent. */
+  /** Lets go of the one workspace, revoking its token at Slack, so any Rome
+   *  may connect it again; the others stay as they are. Idempotent. */
   release(teamId: string): Effect.Effect<void, SlackCloudError>;
   workspaces(): Effect.Effect<SlackAppWorkspace[], SlackCloudError>;
   /** Slack's page where a person approves the app for a workspace. `byAccountId`
@@ -163,7 +160,6 @@ export function romeCloudSlackApp(
       if (!isString(data?.depositKey)) return yield* refuse("invalid_response", undefined, 200);
       return { depositKey: data.depositKey, workspaces: workspacesOf(data.workspaces) };
     }),
-    disconnect: () => worker("/v1/connect", "DELETE").pipe(Effect.asVoid),
     release: (teamId) =>
       worker(`/v1/workspaces/${encodeURIComponent(teamId)}`, "DELETE").pipe(Effect.asVoid),
     workspaces: () =>

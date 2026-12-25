@@ -41,7 +41,6 @@ function open(
     api: createSlackAppWebApi("https://slack.test", { http, bearer: async () => "token" }),
     cloud: fakeSlackCloud([]),
     depositUrl: async () => null,
-    othersConnected: () => false,
   });
   const client = adapter!.createClient(
     "https://slack.com/api",
@@ -400,7 +399,6 @@ describe("reads of Slack, which allows a workspace one a minute", () => {
       }),
       cloud: fakeSlackCloud([]),
       depositUrl: async () => null,
-      othersConnected: () => false,
     });
     const credential = (teamId: string) => ({
       material: { ...MATERIAL, teamId },

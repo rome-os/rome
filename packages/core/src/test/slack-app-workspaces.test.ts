@@ -32,6 +32,7 @@ import { kindReceiver } from "../connections/mailbox.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import { runSetup } from "../connections/test-fixtures.js";
+import type { ConnectionId } from "../connections/types.js";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import { chatMessages } from "../db/schema.js";
 import { messagesSaid } from "../sessions/messages-said.js";
@@ -48,29 +49,31 @@ const KEY = "deposit-key";
 const DM = "D_SAME" as ChatId;
 const TS = "1700000000.000100";
 
-function workspace(teamId: string, boundAt: number): SlackAppWorkspace {
-  return { teamId, teamName: teamId, botUserId: "U_BOT", installerUserId: "U_ME", boundAt };
+function workspace(teamId: string, boundAt: number, botUserId = "U_BOT"): SlackAppWorkspace {
+  return { teamId, teamName: teamId, botUserId, installerUserId: "U_ME", boundAt };
 }
 
 /** Rome Cloud's Slack gateway, as rome-cloud's gateway/src/slack answers. */
 function gateway() {
   const held = new Map<string, SlackAppWorkspace>();
   let clock = 1;
-  const approve = (teamId: string) => held.set(teamId, workspace(teamId, ++clock));
-  let next = "";
+  let next = { teamId: "", botUserId: "" };
   const cloud: SlackAppCloud = {
     connect: () => Effect.sync(() => ({ depositKey: KEY, workspaces: [...held.values()] })),
-    disconnect: () => Effect.sync(() => held.clear()),
     release: (teamId) => Effect.sync(() => void held.delete(teamId)),
     workspaces: () => Effect.sync(() => [...held.values()]),
     installUrl: () =>
       Effect.sync(() => {
-        approve(next);
+        held.set(next.teamId, workspace(next.teamId, ++clock, next.botUserId));
         return "https://slack.com/oauth/v2/authorize";
       }),
     accountLinkUrl: () => Effect.succeed("https://slack.com/openid/connect/authorize"),
   };
-  return { cloud, held, approveNext: (teamId: string) => (next = teamId) };
+  return {
+    cloud,
+    held,
+    approveNext: (teamId: string, botUserId: string) => (next = { teamId, botUserId }),
+  };
 }
 
 function said(teamId: string, text: string) {
@@ -155,10 +158,6 @@ describe("two Slack workspaces on one Rome", () => {
         if (event.kind === "disconnected") records.vacate(tx, event.connection.id);
       },
     });
-    // Several workspaces are allowed here before the descriptor allows them.
-    const register = registry.register.bind(registry);
-    registry.register = (kind) =>
-      register(kind.connectionKind === SLACK_APP_KIND ? { ...kind, severalAccounts: true } : kind);
     registerBuiltinConnections(registry, {
       listAgents: () => [],
       gatewayUrls: {},
@@ -220,16 +219,24 @@ describe("two Slack workspaces on one Rome", () => {
       registry,
       records,
       channels,
-      connect: async (teamId: string) => {
-        approveNext(teamId);
+      /** Runs a setup in which `teamId` is approved: Add, or the reconnect of
+       *  a connection. */
+      connect: async (
+        teamId: string,
+        {
+          reconnecting,
+          botUserId = "U_BOT",
+        }: { reconnecting?: ConnectionId; botUserId?: string } = {},
+      ) => {
+        approveNext(teamId, botUserId);
         const { credential, profile } = await runSetup(makeSlackAppSetup(deps), { show() {} });
         const conn = await registry.giveGrant(
           SLACK_APP_KIND,
-          undefined,
+          reconnecting,
           "bot",
           credential,
           profile,
-          { newConnection: true },
+          { newConnection: !reconnecting },
         );
         const channel = channels.find(({ name }) => name === records.idOf(conn.id));
         if (!channel) throw new Error(`no channel for ${teamId}`);
@@ -292,23 +299,30 @@ describe("two Slack workspaces on one Rome", () => {
     expect([...held.keys()]).toEqual(["T_HOME"]);
   });
 
-  it("gives back everything when both are disconnected at once", async () => {
+  it("keeps a workspace still being connected while the last one is disconnected", async () => {
     const { connect, held, registry } = await rome();
     const acme = await connect("T_ACME");
-    const home = await connect("T_HOME");
-    held.set("T_LEFT", workspace("T_LEFT", 9));
-    await Promise.all([registry.disconnect(acme.id), registry.disconnect(home.id)]);
-    expect([...held.keys()]).toEqual([]);
+    // Approved in Slack, and its setup has not seen it yet.
+    held.set("T_HOME", workspace("T_HOME", 9));
+    await registry.disconnect(acme.id);
+    expect([...held.keys()]).toEqual(["T_HOME"]);
   });
 
-  it("gives back a workspace no connection has with the last one disconnected", async () => {
-    const { connect, held, registry } = await rome();
+  it("adds the workspace approved while reconnecting another, which stays", async () => {
+    const { connect, hear, registry } = await rome();
     const acme = await connect("T_ACME");
-    const home = await connect("T_HOME");
-    held.set("T_LEFT", workspace("T_LEFT", 9));
-    await registry.disconnect(home.id);
-    expect([...held.keys()]).toEqual(["T_ACME", "T_LEFT"]);
-    await registry.disconnect(acme.id);
-    expect([...held.keys()]).toEqual([]);
+    const home = await connect("T_HOME", { reconnecting: acme.id });
+    expect(home.id).not.toBe(acme.id);
+    expect(registry.find(SLACK_APP_KIND)).toHaveLength(2);
+    await hear("T_ACME", "to the first");
+    await hear("T_HOME", "to the second");
+  });
+
+  it("keeps one connection for a workspace that a reinstall gave another bot user", async () => {
+    const { connect, registry } = await rome();
+    const acme = await connect("T_ACME");
+    const again = await connect("T_ACME", { botUserId: "U_BOT_2" });
+    expect(again.id).toBe(acme.id);
+    expect(registry.find(SLACK_APP_KIND)).toHaveLength(1);
   });
 });

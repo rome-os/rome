@@ -69,12 +69,6 @@ describe("the Slack gateway Worker and Rome Cloud, as the instance calls them", 
     expect(await run(cloud.workspaces())).toEqual([WORKSPACE, { ...unnamed, teamId: "T_C" }]);
   });
 
-  it("disconnects with DELETE on the same address", async () => {
-    const { cloud, calls } = answering(200, { released: 1 });
-    await run(cloud.disconnect());
-    expect(calls).toMatchObject([{ url: `${WORKER}/v1/connect`, method: "DELETE" }]);
-  });
-
   it("lets go of one workspace with DELETE on its address", async () => {
     const { cloud, calls } = answering(200, { released: ["T_A"] });
     await run(cloud.release("T_A"));

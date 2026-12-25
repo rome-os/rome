@@ -109,7 +109,6 @@ describe("an account nobody holds, through the Slack app connection", () => {
         },
         cloud: {} as never,
         depositUrl: async () => null,
-        othersConnected: () => false,
       }),
     );
     const door = entrance(accountEntryPort({ db: testDb.db }));

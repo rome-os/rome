@@ -3069,8 +3069,10 @@ async function main() {
     slackAppTeam({
       cloud: slackAppCloud,
       requester: requestRomeCloudAccount,
-      isOn: () =>
-        connectionRegistry.all().some((connection) => connection.connectionKind === SLACK_APP_KIND),
+      connected: async () =>
+        new Set(
+          (await connectionRegistry.grantsOf(SLACK_APP_KIND)).map(({ profile }) => profile.teamId),
+        ),
       isTrusted: (installationId) => createAccess(db).isTrusted(installationId),
       person: async () => ownBrowserPerson(db, await currentSessionActor()),
       accounts: {

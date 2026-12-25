@@ -12,13 +12,14 @@ export function slackAppTeam(deps: SlackAppRoutesDeps): KindMount {
   return {
     descriptor: null,
     routes: slackAppRoutes(deps),
-    installations: async () =>
-      deps.isOn()
-        ? (await runSlackEffect(deps.cloud.workspaces())).flatMap((workspace) =>
-            workspace.installationId
-              ? [{ id: workspace.installationId, name: workspace.teamName }]
-              : [],
-          )
-        : [],
+    installations: async () => {
+      const connected = await deps.connected();
+      if (connected.size === 0) return [];
+      return (await runSlackEffect(deps.cloud.workspaces())).flatMap((workspace) =>
+        workspace.installationId && connected.has(workspace.teamId)
+          ? [{ id: workspace.installationId, name: workspace.teamName }]
+          : [],
+      );
+    },
   };
 }

@@ -62,7 +62,6 @@ async function waitFor(cond: () => boolean, timeoutMs = 4000): Promise<void> {
 
 const neverApproved: SlackAppCloud = {
   connect: () => Effect.succeed({ depositKey: "key-1", workspaces: [] }),
-  disconnect: () => Effect.void,
   release: () => Effect.void,
   workspaces: () => Effect.succeed([]),
   installUrl: () => Effect.succeed("https://slack.com/oauth/v2/authorize?client_id=1"),
