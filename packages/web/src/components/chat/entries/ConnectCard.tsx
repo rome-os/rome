@@ -207,6 +207,11 @@ export function ConnectCard({
         ) : again && !connected && row?.account ? (
           <span className="truncate text-aux text-muted-foreground">{row.account}</span>
         ) : null}
+        {service === "shopify" && !connected && !checking ? (
+          <span className="text-aux text-muted-foreground">
+            {t("settings:connections.oauth.shopify.inReview")}
+          </span>
+        ) : null}
       </div>
       {connected ? (
         <span className="flex h-[var(--control-h-sm)] shrink-0 items-center gap-1 text-ui text-muted-foreground">

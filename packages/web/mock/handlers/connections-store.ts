@@ -407,7 +407,7 @@ const ledger: LedgerEntry[] = [
       channel: null,
       agent: null,
       link: null,
-      severalAccounts: service === "github",
+      severalAccounts: service === "github" || service === "shopify",
     }),
   ),
 ];
@@ -512,7 +512,6 @@ function connect(kind: string) {
       [grant]: { displayName: "New account", handle: null, email: null, avatarUrl: null },
     },
     setups: {},
-    connect: null,
     channel: `${kind}-new-${mockSetups}`,
     // Connecting Rome's GitHub App here installs it on a repository too, so
     // the new account needs nothing more.

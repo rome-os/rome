@@ -17,7 +17,7 @@ async function send(method: string, path: string) {
 async function listed() {
   const body = (await (await send("GET", "/api/connections")).json()) as {
     kinds: Kind[];
-    connections: { id: string | null; connectionKind: string; status: unknown }[];
+    connections: { id: string | null; connectionKind: string; status: unknown; connect: unknown }[];
   };
   return body;
 }
@@ -50,6 +50,17 @@ describe("the mock's connections by kind", () => {
     const fixed = (await listed()).kinds.find((kind) => kind.kind === "composio:linear")!;
     expect(fixed.accounts[0]!.status).toEqual({ state: "working" });
     expect(fixed.connect).toBeNull();
+  });
+
+  it("still says how to sign in to Shopify once it holds a store, as core does", async () => {
+    const stores = async () =>
+      (await listed()).connections.filter((entry) => entry.connectionKind === "shopify");
+    const [{ connect }] = await stores();
+    expect(connect).toMatchObject({ available: true });
+
+    await send("POST", "/api/connections/shopify/start");
+    await send("POST", "/api/connections/shopify/start");
+    expect(await stores()).toMatchObject([{ connect }, { connect }]);
   });
 
   it("offers no Composio account of a service Rome connects itself", async () => {

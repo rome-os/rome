@@ -559,14 +559,18 @@ describe("connector_proxy on one of several accounts", () => {
     expect(runAction).toHaveBeenCalledWith(action, expect.anything(), { account: "yu@acme.com" });
   });
 
-  it("calls the store its host names, whatever account stands beside it", async () => {
-    await run({
+  it("refuses a host and an account that name different stores, and calls neither", async () => {
+    const input = {
       toolkit: "shopify",
       path: "/admin/api/2026-10/shop.json",
       method: "GET",
       host: "globex.myshopify.com",
-      account: "acme.myshopify.com",
-    });
+    } as const;
+    const result = await run({ ...input, account: "acme.myshopify.com" });
+    expect(result).toMatchObject({ status: "error", error: expect.stringMatching(/globex.*acme/) });
+    expect(runAction).not.toHaveBeenCalled();
+
+    await run({ ...input, account: "Globex.myshopify.com" });
     expect(runAction).toHaveBeenCalledWith("shopify:call", expect.anything(), {
       account: "globex.myshopify.com",
     });

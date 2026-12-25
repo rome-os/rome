@@ -187,6 +187,19 @@ export function ConnectionsSection({
           className="gap-1 text-aux"
         />
       );
+    } else if (kind.kind === "shopify" && kind.connect && "start" in kind.connect) {
+      // Its page says first which stores can connect while Shopify reviews Rome OS.
+      action = (
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={() => select(kind.kind)}
+          aria-label={t("connections.connectService", { name: kind.name })}
+        >
+          {t("common.connect")}
+        </Button>
+      );
     } else if (kind.connect && "start" in kind.connect) {
       action = (
         <TileConnect

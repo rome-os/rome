@@ -81,9 +81,10 @@ export const shopifyKind: OAuthKind = {
       return record;
     },
   },
-  // One store for now. Rome Cloud keeps one own Shopify app for each person, so saving
-  // another for a second store ends the first store's renewal, and Rome sees neither app.
-  // Both ids are the store's domain, and `read` lets no record through without `login`.
+  // Rome Cloud keeps one own Shopify app for each person, so saving a second ends the first
+  // store's renewal. Its form is not shown; before it is, Rome Cloud must keep one for each store.
+  severalAccounts: true,
+  // Both are the store's domain, and `read` lets no record through without `login`.
   accountIdOf: ({ subject, login }) => {
     const domain = subject ?? login;
     return typeof domain === "string" ? domain : null;

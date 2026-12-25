@@ -37,6 +37,12 @@ describe("connect_service for a kind Rome connects itself", () => {
     expect(ui && checkWidgetUi(ui)).toEqual([]);
   });
 
+  it("says on Shopify's card that Shopify still reviews Rome OS", () => {
+    const text = (kind: string) => JSON.stringify(connectCardUiFromProps({ kind }));
+    expect(text("shopify")).toContain("only connect development stores");
+    expect(text("google")).not.toContain("only connect development stores");
+  });
+
   it("asks the model to send the guardian to Settings where no card shows", async () => {
     expect(await toolOutput("github", false)).toContain("Settings › Connections");
   });

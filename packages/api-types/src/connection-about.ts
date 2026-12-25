@@ -444,17 +444,17 @@ const ABOUT: Readonly<Record<string, Written>> = {
     en: {
       summary: "Rome reads orders, and updates products and inventory.",
       lines: ["Update products and inventory, and read orders, in your store"],
-      note: "You approve access on Shopify; you can disconnect here anytime.",
+      note: "Shopify is still reviewing Rome OS. Until it's approved, Rome OS can only connect development stores. You approve access on Shopify; you can disconnect here anytime.",
     },
     "zh-CN": {
       summary: "Rome 会读取订单，更新商品和库存。",
       lines: ["更新你店铺的商品和库存，并读取订单"],
-      note: "你在 Shopify 上授权访问，随时可以在这里断开。",
+      note: "Shopify 还在审查 Rome OS。通过之前，Rome OS 只能连接开发测试店铺。你在 Shopify 上授权访问，随时可以在这里断开。",
     },
     "zh-TW": {
       summary: "Rome 會讀取訂單，更新商品和庫存。",
       lines: ["更新你商店的商品和庫存，並讀取訂單"],
-      note: "你在 Shopify 上授權存取，隨時可以在這裡中斷連線。",
+      note: "Shopify 還在審查 Rome OS。通過之前，Rome OS 只能連線開發測試商店。你在 Shopify 上授權存取，隨時可以在這裡中斷連線。",
     },
   },
 };

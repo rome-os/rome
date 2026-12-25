@@ -109,6 +109,7 @@ function renderCard(
   icon: string | null = "glyph:gmail",
   count = 1,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  service = "mail",
 ) {
   return render(
     <QueryClientProvider client={client}>
@@ -117,7 +118,7 @@ function renderCard(
         {Array.from({ length: count }, (_, i) => (
           <ConnectCard
             key={i}
-            service="mail"
+            service={service}
             label="Mail"
             icon={icon}
             connect={connect}
@@ -512,6 +513,15 @@ describe("ConnectCard for a Rome connection", () => {
     await waitFor(() =>
       expect(window.open).toHaveBeenCalledWith("https://cloud.test/authorize", "_blank"),
     );
+  });
+
+  it("says on Shopify's card that Shopify still reviews Rome OS", async () => {
+    renderCard(OAUTH, null, 1, undefined, "shopify");
+    expect(await screen.findByText(/only connect development stores/)).toBeTruthy();
+    cleanup();
+    renderCard(OAUTH);
+    await screen.findByRole("button", { name: "Connect" });
+    expect(screen.queryByText(/only connect development stores/)).toBeNull();
   });
 
   it("watches a start with no setup behind it, and tells the chat once it connects", async () => {

@@ -135,9 +135,20 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     schema: inputSchema,
     execute: async ({ toolkit, path, host, account, method, body, query, headers }) => {
       const onAccount = account === undefined ? [] : ([{ account }] as const);
-      // Core holds the store's token and checks the call. A host names the store meant,
-      // over an account.
+      // Core holds the store's token and checks the call. A host names the store as an
+      // account does.
       if (toolkit.toLowerCase() === SHOPIFY_TOOLKIT) {
+        const store = host
+          ?.trim()
+          .replace(/^https?:\/\//i, "")
+          .replace(/\/+$/, "")
+          .toLowerCase();
+        if (store && account && store !== account.trim().toLowerCase()) {
+          return {
+            status: "error",
+            error: `Refusing to proxy: host names the store ${store}, but account names ${account}. Give only the one you mean.`,
+          };
+        }
         return deps.appContext.runAction(
           `${SHOPIFY_TOOLKIT}:call`,
           {
@@ -147,14 +158,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
             ...(body !== undefined ? { body } : {}),
             ...(headers ? { headers } : {}),
           },
-          {
-            account:
-              host
-                ?.trim()
-                .replace(/^https?:\/\//i, "")
-                .replace(/\/+$/, "")
-                .toLowerCase() ?? account,
-          },
+          { account: store ?? account },
         );
       }
 

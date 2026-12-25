@@ -98,7 +98,7 @@ function telegramBot(
 }
 
 function oauth(
-  service: "github" | "github_app" | "google",
+  service: "github" | "github_app" | "google" | "shopify",
   state: GrantState = "unauthorized",
   display: GrantDisplay | null = null,
 ): ApiConnection {
@@ -241,6 +241,13 @@ describe("ConnectionsSection — tiles", () => {
     expect(within(tile("shopify")).queryByText("Shopify is not set up on this host.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Open Shopify" }));
     expect(screen.getByText("Shopify is not set up on this host.")).toBeTruthy();
+  });
+
+  it("opens Shopify's page from Connect, which says first which stores can connect", () => {
+    renderSection([oauth("shopify")]);
+    fireEvent.click(within(tile("shopify")).getByRole("button", { name: "Connect Shopify" }));
+    expect(screen.getByRole("dialog", { name: "Shopify" })).toBeTruthy();
+    expect(screen.getByText(/only connect development stores/)).toBeTruthy();
   });
 
   it("opens a kind's detail from its name, beside its Connect", () => {
