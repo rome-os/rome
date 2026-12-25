@@ -44,7 +44,6 @@ export function fakeSlackCloud(
   const unused = () => Effect.die(new Error("not asked in this test"));
   return {
     connect: unused,
-    disconnect: unused,
     release: unused,
     workspaces: typeof held === "function" ? held : () => Effect.succeed(held),
     installUrl: unused,

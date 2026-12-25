@@ -39,7 +39,6 @@ it.each([
       }),
       cloud: fakeSlackCloud([]),
       depositUrl: async () => null,
-      othersConnected: () => false,
       readBack: accountCodeReadBack({ codes }).messages,
     });
     const client = adapter!.createClient(

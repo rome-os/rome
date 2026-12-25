@@ -40,7 +40,6 @@ function cloud(
   let listed = 0;
   return {
     connect: rs.fn(() => Effect.succeed({ depositKey: "key-1", workspaces: held[0] ?? [] })),
-    disconnect: rs.fn(() => Effect.void),
     release: rs.fn(() => Effect.void),
     workspaces: rs.fn(() => Effect.succeed(held[Math.min(listed++, held.length - 1)] ?? [])),
     installUrl: rs.fn(() => Effect.succeed(INSTALL_URL)),
@@ -100,7 +99,6 @@ function descriptor(overrides: Partial<SlackAppDescriptorDeps> = {}) {
     cloud: cloud({}, [[WORKSPACE]]),
     depositUrl: async () => DEPOSIT_URL,
     approval: fast,
-    othersConnected: () => false,
     ...overrides,
   });
 }
@@ -155,7 +153,6 @@ describe("connecting Rome's Slack app (R1)", () => {
   it("names the account the way the Slack bot kind does", () => {
     const d = descriptor();
     expect(d.link).toBe("own_account");
-    expect(d.severalAccounts).toBeUndefined();
     expect(d.accountIdOf?.({ teamId: "T_A", botUserId: "U_BOT" })).toBe("T_A/U_BOT");
   });
 
@@ -698,19 +695,14 @@ describe("disconnecting the Slack app in Rome (R8)", () => {
   it("asks the Worker to revoke the token at Slack and let go of the workspace", async () => {
     const c = cloud();
     await disconnect({ cloud: c }, MATERIAL);
-    expect(c.disconnect).toHaveBeenCalledTimes(1);
-    expect(c.release).not.toHaveBeenCalled();
-  });
-
-  it("asks the Worker to let go of no other workspace while another is connected", async () => {
-    const c = cloud();
-    const others = { cloud: c, othersConnected: () => true };
-    await disconnect(others, MATERIAL);
-    // A grant from before the Worker that never learned its workspace.
-    await disconnect({ ...others, revokeLegacyToken: async () => null }, { botToken: "xoxb-old" });
     expect(c.release).toHaveBeenCalledTimes(1);
     expect(c.release).toHaveBeenCalledWith("T_A");
-    expect(c.disconnect).not.toHaveBeenCalled();
+  });
+
+  it("lets go of nothing for a grant from before the Worker that never learned its workspace", async () => {
+    const c = cloud();
+    await disconnect({ cloud: c, revokeLegacyToken: async () => null }, { botToken: "xoxb-old" });
+    expect(c.release).not.toHaveBeenCalled();
   });
 
   it("revokes at Slack a token a grant from before the Worker holds, and still disconnects when Slack refuses", async () => {
@@ -728,7 +720,7 @@ describe("disconnecting the Slack app in Rome (R8)", () => {
         { botToken: "xoxb-old", teamId: "T_A" },
       );
       expect(revoked).toEqual(["xoxb-old"]);
-      expect(c.disconnect).toHaveBeenCalledTimes(1);
+      expect(c.release).toHaveBeenCalledTimes(1);
     }
   });
 
@@ -748,11 +740,13 @@ describe("disconnecting the Slack app in Rome (R8)", () => {
 
   it("says the Worker kept the workspace when it could not let go", async () => {
     const c = cloud({
-      disconnect: rs.fn(() =>
+      release: rs.fn(() =>
         Effect.fail(new SlackRefused({ code: "http_503", message: "unavailable" })),
       ),
     });
-    await expect(disconnect({ cloud: c }, MATERIAL)).rejects.toThrow(/did not let go of this Rome/);
+    await expect(disconnect({ cloud: c }, MATERIAL)).rejects.toThrow(
+      /did not let go of this workspace/,
+    );
   });
 });
 

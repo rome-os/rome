@@ -20,10 +20,9 @@ export const slackCase: ServiceCase = {
           const { workspaceName: teamName, ...ids } = workspace(which);
           return { ...ids, teamName, boundAt: 1 };
         }),
-        { disconnect: () => Effect.void },
+        { release: () => Effect.void },
       ),
       depositUrl: async () => null,
-      othersConnected: () => false,
     }),
   account: (which) => {
     const { teamId, botUserId, workspaceName } = workspace(which);
