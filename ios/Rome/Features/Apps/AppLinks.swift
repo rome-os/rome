@@ -109,7 +109,7 @@ enum AppLinks {
         if parts.count == 2, parts[0] == "chat", !parts[1].isEmpty {
             return .chat(id: parts[1], page: page)
         }
-        if let settings = connections(path: path, query: tail, page: page) { return settings }
+        if let settings = connections(path: path, page: page) { return settings }
         if let file = routeFile(decoded, origin: origin) ?? diskFile(decoded, origin: origin) { return .file(file) }
         if let first = parts.first, diskRoots.contains(first) { return .unopenableFile }
         return page.map(ChatLink.page) ?? .system
@@ -117,15 +117,13 @@ enum AppLinks {
 
     private static let segmentAllowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
 
-    /// What a path under Settings → Connections names: nil when it is none, or
-    /// one only the web has. App keys moved to the web's Advanced tab, and
-    /// `?shop=` is a Shopify install, which the web finishes.
-    private static func connections(path: String, query: String, page: URL?) -> ChatLink? {
+    /// What a path under Settings → Connections names; nil when it is none.
+    /// App keys are not a connection: they moved to the web's Advanced tab.
+    private static func connections(path: String, page: URL?) -> ChatLink? {
         let parts = path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
         guard parts.count == 2 || parts.count == 3, parts[0] == "settings", parts[1] == "connections" else { return nil }
         guard parts.count == 3 else { return .connections(service: nil, page: page) }
-        let asksForShop = URLComponents(string: query)?.queryItems?.contains { $0.name == "shop" } ?? false
-        return parts[2] == "app-keys" || asksForShop ? nil : .connections(service: parts[2], page: page)
+        return parts[2] == "app-keys" ? nil : .connections(service: parts[2], page: page)
     }
 
     /// The first folder of a path that is on a disk, never a page of the

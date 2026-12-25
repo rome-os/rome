@@ -139,30 +139,17 @@ final class ServiceConnectionsStore {
         return all.first { $0.kind == id } ?? all.lazy.flatMap(\.otherWays).first { $0.kind == id }
     }
 
-    /// What a link's name opens: a page key, and whether the dashboard's page
-    /// takes its place, as this app's could not do what the link is for.
-    struct Linked: Equatable {
-        let key: String
-        let onTheWeb: Bool
-    }
-
-    /// What a link's `name` opens, as the dashboard reads it: a kind, or an
-    /// account by its id, which has a page of its own only beside other
-    /// accounts. A kind managed on the web opens there. So does another way
-    /// to a kind: the Concierge links `github` to pick the GitHub App's
-    /// repositories, which only the dashboard offers. Nil when the list
+    /// The page key a link's `name` opens, as the dashboard reads it: a kind,
+    /// the kind that holds it as another way, or an account by its id, which
+    /// has a page of its own only beside other accounts. Nil when the list
     /// holds none of these.
-    func linked(_ name: String) -> Linked? {
+    func pageKey(named name: String) -> String? {
         let all = kinds ?? []
-        if let kind = listedKind(name) { return Linked(key: name, onTheWeb: kind.managedOnTheWeb) }
-        if let holder = all.first(where: { $0.otherWays.contains { $0.kind == name } }) { return Linked(key: holder.kind, onTheWeb: true) }
+        if let kind = all.first(where: { $0.kind == name }) ?? all.first(where: { $0.otherWays.contains { $0.kind == name } }) { return kind.kind }
         let id = current(name)
         guard let holder = all.first(where: { $0.accounts.contains { $0.id == id } }) else { return nil }
-        return Linked(key: holder.accounts.count > 1 ? "\(holder.kind)#\(id)" : holder.kind, onTheWeb: holder.managedOnTheWeb)
+        return holder.accounts.count > 1 ? "\(holder.kind)#\(id)" : holder.kind
     }
-
-    /// A kind with an entry of its own in the list.
-    func listedKind(_ id: String) -> ConnectionKind? { kinds?.first { $0.kind == id } }
 
     /// Kinds whose account needs the guardian, in the instance's order.
     var needAttention: [ConnectionKind] {
@@ -526,40 +513,33 @@ struct KindRow: View {
     }
 }
 
-/// The page a link to a connection opens: the app's, or `page`, the
-/// dashboard's, where only that one does what the link is for. The instance's
-/// list tells which, so all but a kind already listed wait for a fresh read of
-/// it; a name the list does not hold goes to `onUnknown`.
+/// The page a link to a connection opens. Only the instance's list tells
+/// whether the link names a kind or an account, so all but a kind already
+/// listed wait for a fresh read of it; a name the list does not hold goes to
+/// `onUnknown`.
 struct LinkedServiceScreen: View {
-    let workspace: Workspace
+    let store: ServiceConnectionsStore
     let name: String
-    let page: URL?
     let onOpen: (String) -> Void
     let onUnknown: () -> Void
     let onClose: () -> Void
     /// Kept once found: the page stays on it as the list changes.
-    @State private var linked: ServiceConnectionsStore.Linked?
+    @State private var key: String?
     @State private var failed = false
     @State private var attempt = 0
 
-    init(workspace: Workspace, name: String, page: URL?, onOpen: @escaping (String) -> Void, onUnknown: @escaping () -> Void, onClose: @escaping () -> Void) {
-        self.workspace = workspace
+    init(store: ServiceConnectionsStore, name: String, onOpen: @escaping (String) -> Void, onUnknown: @escaping () -> Void, onClose: @escaping () -> Void) {
+        self.store = store
         self.name = name
-        self.page = page
         self.onOpen = onOpen
         self.onUnknown = onUnknown
         self.onClose = onClose
-        let store = workspace.services
-        _linked = State(initialValue: store.listedKind(name) == nil ? nil : store.linked(name))
+        _key = State(initialValue: store.kind(name) == nil ? nil : store.pageKey(named: name))
     }
 
     var body: some View {
-        if let linked {
-            if linked.onTheWeb, let page {
-                InstancePageScreen(workspace: workspace, url: page)
-            } else {
-                ServiceConnectionScreen(store: workspace.services, key: linked.key, onOpen: onOpen, onClose: onClose, onGone: onUnknown)
-            }
+        if let key {
+            ServiceConnectionScreen(store: store, key: key, onOpen: onOpen, onClose: onClose, onGone: onUnknown)
         } else {
             Group {
                 if failed {
@@ -578,11 +558,11 @@ struct LinkedServiceScreen: View {
 
     private func find() async {
         failed = false
-        let fresh = await workspace.services.load()
+        let fresh = await store.load()
         guard !Task.isCancelled else { return }
         // An older list could name another account by now.
         guard fresh else { return failed = true }
-        if let found = workspace.services.linked(name) { linked = found } else { onUnknown() }
+        if let found = store.pageKey(named: name) { key = found } else { onUnknown() }
     }
 }
 

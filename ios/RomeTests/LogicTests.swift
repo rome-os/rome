@@ -1091,7 +1091,7 @@ final class StubBackend: RomeBackend {
         #expect(try link("https://me.romeos.cc/settings/connections/github_app?from=brief") == .connections(service: "github_app", page: page("/settings/connections/github_app?from=brief")))
         #expect(try link("/settings/connections/composio%3Anotion") == .connections(service: "composio:notion", page: page("/settings/connections/composio%3Anotion")))
         #expect(try link("/settings/connections/microsoft", origin: nil) == .connections(service: "microsoft", page: nil))
-        for path in ["/settings/connections/app-keys", "/settings/connections/shopify?shop=a.myshopify.com", "/settings/connections/a/b", "/settings"] {
+        for path in ["/settings/connections/app-keys", "/settings/connections/a/b", "/settings"] {
             #expect(try link(path) == .page(page(path)))
         }
         #expect(try link("https://example.com/settings/connections/microsoft") == .external)

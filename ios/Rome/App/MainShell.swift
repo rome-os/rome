@@ -33,9 +33,8 @@ enum SettingsRoute: Hashable {
     case syncHistory(String)
     /// One of the Rome's accounts and services, by its key.
     case service(String)
-    /// The service or account a tapped link names, as the sheet's first page,
-    /// and the link on the instance.
-    case linkedService(String, page: URL?)
+    /// The service or account a tapped link names, as the sheet's first page.
+    case linkedService(String)
     /// The default model and the AI accounts.
     case aiModel
     /// Every share link of the signed-in person.
@@ -714,7 +713,7 @@ struct MainShell: View {
             if let page { openLinkedPage(page) }
             return
         }
-        openSettings(root: service.map { .linkedService($0, page: page) } ?? .connections)
+        openSettings(root: service.map(SettingsRoute.linkedService) ?? .connections)
     }
 
     private func openSettings(_ path: [SettingsRoute] = [], root: SettingsRoute? = nil) {
@@ -997,11 +996,10 @@ struct MainShell: View {
             )
         case .service(let key):
             ServiceConnectionScreen(store: workspace.services, key: key, onOpen: { settingsPath.append(.service($0)) })
-        case .linkedService(let name, let page):
+        case .linkedService(let name):
             LinkedServiceScreen(
-                workspace: workspace,
+                store: workspace.services,
                 name: name,
-                page: page,
                 onOpen: { settingsPath.append(.service($0)) },
                 onUnknown: { settingsRoot = .connections },
                 onClose: { showSettings = false }
