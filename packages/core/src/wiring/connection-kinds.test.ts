@@ -12,6 +12,7 @@ import { BUILTIN_ACCOUNT_LINKS } from "../test/db.js";
 import { feishu, type FeishuDescriptorDeps } from "../connections/kinds/feishu/index.js";
 import { linkedin, type LinkedInDescriptorDeps } from "../connections/kinds/linkedin/index.js";
 import { discordApp } from "../connections/kinds/discord-app/index.js";
+import { line, type LineDescriptorDeps } from "../connections/kinds/line/index.js";
 import { DEVICE_INTROS } from "../device-abilities/intros.js";
 import type { ConnectionIntro } from "../connections/intro.js";
 import { ConnectionRegistry } from "../connections/registry.js";
@@ -78,23 +79,17 @@ describe("kinds whose account is Rome's own", () => {
 });
 
 describe("what agents read of a service", () => {
-  it("comes from each kind that Rome connects with a sign-in of its own", () => {
-    const summarized: string[] = [];
+  it("is written by every kind that Settings offers", () => {
+    const silent: string[] = [];
     registerEveryKind({
-      register: ({ connectionKind, agentSummary }: ConnectionDescriptor) => {
-        if (agentSummary) summarized.push(connectionKind);
+      register: ({ connectionKind, agentSummary, unlisted, deprecated }: ConnectionDescriptor) => {
+        if (!agentSummary && !unlisted && !deprecated) silent.push(connectionKind);
       },
     } as unknown as ConnectionRegistry);
+    // Registered only behind its gate.
+    if (!line({} as unknown as LineDescriptorDeps).descriptor?.agentSummary) silent.push("line");
 
-    expect(summarized.sort()).toEqual([
-      "github",
-      "github_app",
-      "google",
-      "microsoft",
-      "notion",
-      "shopify",
-      "slack_app",
-    ]);
+    expect(silent).toEqual([]);
   });
 });
 

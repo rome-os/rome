@@ -319,6 +319,8 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
   return {
     connectionKind: LINE_KIND,
     label: "LINE",
+    agentSummary:
+      "An official account that people message, and Rome answers. It cannot read the guardian's own LINE chats.",
     // Finished on the dashboard: its setup asks for the channel's id and secret in a form.
     finishesOn: "web",
     reviveProfile: toLineDisplay,

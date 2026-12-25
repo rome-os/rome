@@ -4,7 +4,13 @@ import { collectBriefCalendar } from "./concierge/brief-calendar.js";
 import { ConciergeBriefsRepository } from "./db/repositories/concierge-briefs.js";
 import { continueInterruptedTurns } from "./webchat/restart-continuation.js";
 import { joinHeaders, STICKY_HEADERS } from "./core/sticky-headers.js";
-import { readConnectionsHeader, registryServices } from "./core/connections-header.js";
+import {
+  notConnectedServices,
+  readConnectionsHeader,
+  registryServices,
+} from "./core/connections-header.js";
+import { canStartConnecting, offersKind } from "./connections/offered-kinds.js";
+import { kindOffered } from "./api/kinds-on-trial.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
 import { conciergeOpenTasks } from "./concierge/open-tasks.js";
 import {
@@ -1983,12 +1989,20 @@ async function main() {
             agentName === "concierge" ||
             isCoreMainAgentId(agentName))
             ? await readConnectionsHeader({
-                connections: () =>
-                  registryServices(
+                connections: async () => [
+                  ...(await registryServices(
                     connectionRegistry,
                     (id) => held.all().find(({ connectionId }) => connectionId === id),
                     (id) => channelRecords.byConnection(id),
-                  ),
+                  )),
+                  ...(await notConnectedServices(
+                    connectionRegistry,
+                    (kind) =>
+                      offersKind(connectionRegistry, kind) &&
+                      canStartConnecting(connectionRegistry, kind) &&
+                      kindOffered(kind),
+                  )),
+                ],
                 connectorServices: () => {
                   const services = concierge.hasFollowing
                     ? concierge.following.connectedServices?.()

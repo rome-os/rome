@@ -328,6 +328,7 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
   return {
     connectionKind: "telegram_user",
     label: "Telegram account",
+    agentSummary: "Reads the guardian's own Telegram chats and groups, and sends messages as them.",
     // Finished on the dashboard: its setup asks for the app's id, a phone number and a login code in forms.
     finishesOn: "web",
     reviveProfile: (record) => reviveTelegramUserProfile(record),

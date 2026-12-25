@@ -278,6 +278,8 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
     needsRomeCloud: true,
     romesOwnAccount: true,
     label: "Rome Email",
+    agentSummary:
+      "Rome's own address, which people write to and Rome answers. It is not the guardian's mailbox.",
     reviveProfile: (record) => reviveEmailProfile(record),
     accountIdOf: (record) => (typeof record.address === "string" && record.address) || null,
     grant: "inbox",

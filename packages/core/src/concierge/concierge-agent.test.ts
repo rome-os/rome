@@ -675,7 +675,7 @@ describe("the Concierge agent", () => {
     const connectors = section("# Connectors");
     for (const text of [
       "The `<connections>` header lists each one Rome holds a connection to",
-      "A service it does not list is not connected",
+      "Those it marks `not connected` come last, each with how to connect it",
       "what a call answers counts over it",
       "Before a task that needs an outside service, check the header",
     ])
