@@ -1423,7 +1423,7 @@ final class DemoBackend: RomeBackend {
         let romesOwnAccount = entry.service == "discord_app"
         let connect: JSONValue = if entry.kind == "unavailable" {
             .object(["unavailable": .string(demoText("Rome Cloud 还不能连接 \(entry.label)", "Rome Cloud can't connect \(entry.label) yet"))])
-        } else if retired || (!accounts.isEmpty && romesOwnAccount) {
+        } else if retired || (!accounts.isEmpty && (romesOwnAccount || composio)) {
             .null
         } else {
             .object(["start": .string("/api/connections/\(kind)/start")])

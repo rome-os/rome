@@ -588,7 +588,9 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
       ...kindEntries(connections, {
         offers: (kind) => {
           const { added, romesOwnAccount } = registry.getDescriptor(kind) ?? {};
-          const has = registry.find(kind).some((each) => each.state() !== null);
+          const has = connections.some(
+            (view) => view.connectionKind === kind && view.state !== null,
+          );
           if (romesOwnAccount && has) return false;
           if (!added) return offersKind(registry, kind);
           // One that is being disconnected takes no other account.
