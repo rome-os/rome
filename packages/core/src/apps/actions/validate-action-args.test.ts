@@ -137,6 +137,12 @@ describe("validateActionArgs, by the JSON Schema version a schema declares", () 
     ).toBeNull();
   });
 
+  it.each([7, null])("refuses a schema whose $schema is %s", ($schema) => {
+    expect(validateActionArgs("select", {}, { $schema, type: "object" })).toMatch(
+      /invalid input schema \(\$schema must be a string\)/,
+    );
+  });
+
   it("follows the reference to the whole schema that only 2019-09 has", () => {
     const schema = {
       $schema: "https://json-schema.org/draft/2019-09/schema",

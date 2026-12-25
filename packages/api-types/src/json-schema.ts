@@ -30,10 +30,12 @@ export class UnsupportedSchemaVersion extends Error {
  *  version, and Ajv's error for a schema that breaks the rules of its version. */
 export function compileJsonSchema(schema: object, options: Options = {}): ValidateFunction {
   const { $schema: declared, ...rules } = schema as { $schema?: unknown };
+  if (declared !== undefined && typeof declared !== "string")
+    throw new Error("$schema must be a string");
   const Validator =
-    typeof declared === "string"
-      ? VALIDATORS.get(declared.replace(/^https?:\/\//, "").replace(/#$/, ""))
-      : Ajv2020;
+    declared === undefined
+      ? Ajv2020
+      : VALIDATORS.get(declared.replace(/^https?:\/\//, "").replace(/#$/, ""));
   if (!Validator) throw new UnsupportedSchemaVersion(String(declared));
   // An Ajv of its own, as one Ajv refuses a second schema with the same `$id`, such
   // as the same tool of another account. Without `$schema`, Ajv checks the schema by
