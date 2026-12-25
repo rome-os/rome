@@ -156,13 +156,15 @@ export function ConnectCard({
   }, [service, origin, chatId, t, queryClient]);
 
   // A start with no setup behind it (Shopify's install page) is watched by the
-  // list, and the card tells the chat, as Rome cannot.
+  // list, and the card tells the chat, as Rome cannot. A reconnect watches its
+  // own account, as another one may stay broken.
+  const connectionId = row?.connectionId;
   const watchHandOff = useCallback(async () => {
     run.current?.abort();
     const controller = new AbortController();
     run.current = controller;
     setPhase({ kind: "connecting" });
-    const connected = await waitForService(service, controller.signal, origin);
+    const connected = await waitForService(service, controller.signal, origin, connectionId);
     if (controller.signal.aborted) return;
     if (!connected) {
       setPhase({ kind: "failed", reason: null });
@@ -174,7 +176,7 @@ export function ConnectCard({
       told.current = true;
       void notifyServiceConnected(chatId, service);
     }
-  }, [service, origin, chatId, queryClient]);
+  }, [service, origin, connectionId, chatId, queryClient]);
 
   // A Rome connection runs its setup here, as Settings does; Rome tells the
   // chat itself once it connects. An entry with no setup to run goes to Settings.
