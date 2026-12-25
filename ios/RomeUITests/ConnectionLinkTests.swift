@@ -55,7 +55,8 @@ final class ConnectionLinkTests: XCTestCase {
         keep("link-service")
         close(app, backTo: gmail)
 
-        // One account of two: that account's page, not the list of both.
+        // One account of two: that account's page, not the list of both. The
+        // demo has no dashboard, where a real Telegram link opens.
         follow("Telegram", in: app, to: "@family_helper_bot")
         XCTAssertFalse(app.staticTexts["@rome_helper_bot"].exists, "the other account shows")
         keep("link-account")

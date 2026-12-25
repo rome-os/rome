@@ -139,16 +139,30 @@ final class ServiceConnectionsStore {
         return all.first { $0.kind == id } ?? all.lazy.flatMap(\.otherWays).first { $0.kind == id }
     }
 
-    /// The page key a link's `name` opens, as the dashboard reads it: a kind,
-    /// or an account by its id, which has a page of its own only beside other
-    /// accounts. Nil when the list holds neither.
-    func pageKey(named name: String) -> String? {
-        if kind(name) != nil { return name }
-        let id = current(name)
-        let holder = (kinds ?? []).lazy.flatMap { [$0] + $0.otherWays }.first { $0.accounts.contains { $0.id == id } }
-        guard let holder else { return nil }
-        return holder.accounts.count > 1 ? "\(holder.kind)#\(id)" : holder.kind
+    /// What a link's name opens: a page key, and whether the dashboard's page
+    /// takes its place, as this app's could not do what the link is for.
+    struct Linked: Equatable {
+        let key: String
+        let onTheWeb: Bool
     }
+
+    /// What a link's `name` opens, as the dashboard reads it: a kind, or an
+    /// account by its id, which has a page of its own only beside other
+    /// accounts. A kind managed on the web opens there. So does another way
+    /// to a kind: the Concierge links `github` to pick the GitHub App's
+    /// repositories, which only the dashboard offers. Nil when the list
+    /// holds none of these.
+    func linked(_ name: String) -> Linked? {
+        let all = kinds ?? []
+        if let kind = listedKind(name) { return Linked(key: name, onTheWeb: kind.managedOnTheWeb) }
+        if let holder = all.first(where: { $0.otherWays.contains { $0.kind == name } }) { return Linked(key: holder.kind, onTheWeb: true) }
+        let id = current(name)
+        guard let holder = all.first(where: { $0.accounts.contains { $0.id == id } }) else { return nil }
+        return Linked(key: holder.accounts.count > 1 ? "\(holder.kind)#\(id)" : holder.kind, onTheWeb: holder.managedOnTheWeb)
+    }
+
+    /// A kind with an entry of its own in the list.
+    func listedKind(_ id: String) -> ConnectionKind? { kinds?.first { $0.kind == id } }
 
     /// Kinds whose account needs the guardian, in the instance's order.
     var needAttention: [ConnectionKind] {
@@ -512,32 +526,40 @@ struct KindRow: View {
     }
 }
 
-/// The page a link to a connection opens. Only the instance's list tells
-/// whether the link names a kind or an account, so an account's waits for a
-/// fresh read of it; a name the list does not hold goes to `onUnknown`.
+/// The page a link to a connection opens: the app's, or `page`, the
+/// dashboard's, where only that one does what the link is for. The instance's
+/// list tells which, so all but a kind already listed wait for a fresh read of
+/// it; a name the list does not hold goes to `onUnknown`.
 struct LinkedServiceScreen: View {
-    let store: ServiceConnectionsStore
+    let workspace: Workspace
     let name: String
+    let page: URL?
     let onOpen: (String) -> Void
     let onUnknown: () -> Void
     let onClose: () -> Void
     /// Kept once found: the page stays on it as the list changes.
-    @State private var key: String?
+    @State private var linked: ServiceConnectionsStore.Linked?
     @State private var failed = false
     @State private var attempt = 0
 
-    init(store: ServiceConnectionsStore, name: String, onOpen: @escaping (String) -> Void, onUnknown: @escaping () -> Void, onClose: @escaping () -> Void) {
-        self.store = store
+    init(workspace: Workspace, name: String, page: URL?, onOpen: @escaping (String) -> Void, onUnknown: @escaping () -> Void, onClose: @escaping () -> Void) {
+        self.workspace = workspace
         self.name = name
+        self.page = page
         self.onOpen = onOpen
         self.onUnknown = onUnknown
         self.onClose = onClose
-        _key = State(initialValue: store.kind(name) == nil ? nil : name)
+        let store = workspace.services
+        _linked = State(initialValue: store.listedKind(name) == nil ? nil : store.linked(name))
     }
 
     var body: some View {
-        if let key {
-            ServiceConnectionScreen(store: store, key: key, onOpen: onOpen, onClose: onClose)
+        if let linked {
+            if linked.onTheWeb, let page {
+                InstancePageScreen(workspace: workspace, url: page)
+            } else {
+                ServiceConnectionScreen(store: workspace.services, key: linked.key, onOpen: onOpen, onClose: onClose, onGone: onUnknown)
+            }
         } else {
             Group {
                 if failed {
@@ -556,15 +578,11 @@ struct LinkedServiceScreen: View {
 
     private func find() async {
         failed = false
-        let fresh = await store.load()
+        let fresh = await workspace.services.load()
         guard !Task.isCancelled else { return }
-        if let found = store.pageKey(named: name) {
-            key = found
-        } else if fresh {
-            onUnknown()
-        } else {
-            failed = true
-        }
+        // An older list could name another account by now.
+        guard fresh else { return failed = true }
+        if let found = workspace.services.linked(name) { linked = found } else { onUnknown() }
     }
 }
 
@@ -578,6 +596,8 @@ struct ServiceConnectionScreen: View {
     let onOpen: (String) -> Void
     /// Set on a sheet's first page, which has Close in place of Back.
     var onClose: (() -> Void)? = nil
+    /// Where to go when what this page shows leaves the list; nil goes back.
+    var onGone: (() -> Void)? = nil
     @State private var confirming: ConnectionAccount?
     /// A disconnect was started from this page, which then leaves by its
     /// own rule (`leavesPage`).
@@ -661,7 +681,8 @@ struct ServiceConnectionScreen: View {
         // page, rather than say what is not known. A disconnect made here
         // leaves the page by its own rule (`leavesPage`).
         .onChange(of: shownIsListed) { was, now in
-            if was, !now, store.kinds != nil, !disconnectedHere { dismiss() }
+            guard was, !now, store.kinds != nil, !disconnectedHere else { return }
+            if let onGone { onGone() } else { dismiss() }
         }
         // Back from the platform's page, where a setting may have changed.
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in

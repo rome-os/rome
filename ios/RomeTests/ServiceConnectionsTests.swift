@@ -201,38 +201,57 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.available.map(\.kind) == ["github"])
     }
 
-    /// A link names a kind, another way to one, or an account by its id. An
-    /// account opens its own page only beside others, and never another's.
+    /// A link names a kind or an account by its id. An account opens its own
+    /// page only beside others, and never another's.
     @Test func aLinkNamesAKindOrAnAccount() async {
+        typealias Linked = ServiceConnectionsStore.Linked
         let backend = FakeBackend()
-        var github = kind("github_app", "GitHub", status: working, accounts: [account("g-1", "lin-dev")])
-        if case .object(var fields) = github {
-            fields["otherWays"] = .array([kind("github", "GitHub (whole account)", status: broken, accounts: [account("g-2", "lin-dev", broken)])])
-            github = .object(fields)
-        }
         backend.replies["/api/connections"] = [list(
             kind("microsoft", "Outlook", status: broken, accounts: [account("m-1", "lin@example.com"), account("m-2", "work@example.com", broken)]),
-            github,
+            kind("google", "Gmail", status: working, accounts: [account("g-1", "lin@example.com")]),
             kind("composio:notion", "Notion", origin: "composio", status: working, accounts: [account("composio:notion", "Lin")])
         )]
         let store = store(backend)
-        #expect(store.pageKey(named: "microsoft") == nil, "nothing read yet")
+        #expect(store.linked("microsoft") == nil, "nothing read yet")
         #expect(await store.load())
-        #expect(store.pageKey(named: "microsoft") == "microsoft")
-        #expect(store.pageKey(named: "m-2") == "microsoft#m-2")
-        #expect(store.pageKey(named: "g-1") == "github_app")
-        #expect(store.pageKey(named: "github") == "github")
-        #expect(store.pageKey(named: "g-2") == "github")
-        #expect(store.pageKey(named: "composio:notion") == "composio:notion")
-        #expect(store.pageKey(named: "gone") == nil)
+        #expect(store.linked("microsoft") == Linked(key: "microsoft", onTheWeb: false))
+        #expect(store.linked("m-2") == Linked(key: "microsoft#m-2", onTheWeb: false))
+        #expect(store.linked("g-1") == Linked(key: "google", onTheWeb: false))
+        #expect(store.linked("composio:notion") == Linked(key: "composio:notion", onTheWeb: false))
+        #expect(store.linked("gone") == nil)
     }
 
-    /// A failed read is told apart from a list without the link's account.
-    @Test func aFailedReadSaysSo() async {
+    /// The Concierge's link to pick the GitHub App's repositories, and links
+    /// to a kind managed on the web, open the dashboard's page.
+    @Test func aLinkOnlyTheDashboardServesOpensThere() async {
+        typealias Linked = ServiceConnectionsStore.Linked
+        func with(_ field: String, _ value: JSONValue, _ kind: JSONValue) -> JSONValue {
+            guard case .object(var fields) = kind else { return kind }
+            fields[field] = value
+            return .object(fields)
+        }
         let backend = FakeBackend()
-        backend.replies["/api/connections"] = [ConnectReply(ok: false, body: .object([:]))]
+        backend.replies["/api/connections"] = [list(
+            with("otherWays", .array([kind("github", "GitHub (whole account)")]), kind("github_app", "GitHub", status: working, accounts: [account("g-1", "lin-dev")])),
+            with("finishesOn", .string("web"), kind("telegram", "Telegram", status: broken, accounts: [account("t-1", "@a", broken), account("t-2", "@b")]))
+        )]
         let store = store(backend)
+        await store.load()
+        #expect(store.linked("github") == Linked(key: "github_app", onTheWeb: true))
+        #expect(store.linked("github_app") == Linked(key: "github_app", onTheWeb: false))
+        #expect(store.linked("telegram") == Linked(key: "telegram", onTheWeb: true))
+        #expect(store.linked("t-1") == Linked(key: "telegram#t-1", onTheWeb: true))
+    }
+
+    /// A failed read says so with an older list still shown, so a link's
+    /// account is not looked up in it.
+    @Test func aFailedReadSaysSoOverAnOlderList() async {
+        let backend = FakeBackend()
+        backend.replies["/api/connections"] = [list(kind("google", "Gmail")), ConnectReply(ok: false, body: .object([:]))]
+        let store = store(backend)
+        #expect(await store.load())
         #expect(await !store.load())
+        #expect(store.kinds?.count == 1)
     }
 
     /// An instance without the list shows the failure, not an empty page.
