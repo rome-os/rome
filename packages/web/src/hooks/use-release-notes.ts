@@ -25,6 +25,10 @@ export function useReleaseNotes(from: string | null, to: string | null) {
     // seconds, so an answer without notes is read again on every open.
     staleTime: ({ state: { data } }) =>
       !data || !hasReleaseNotes(data) ? 0 : data.status === "partial" ? 60_000 : 60 * 60_000,
+    // Only opening the dialog reads again. A read while it is open would swap a
+    // short message for the taller placeholder, and move the buttons.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
     queryFn: ({ signal }) => {
       const params = new URLSearchParams({ to: to ?? "" });
       if (from) params.set("from", from);

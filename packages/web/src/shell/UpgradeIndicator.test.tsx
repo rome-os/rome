@@ -45,6 +45,23 @@ function available(current: string, latest: string): Scripted {
   };
 }
 
+function notesAnswer(overrides: Partial<ReleaseNotesRange>): Scripted {
+  return {
+    status: 200,
+    body: {
+      status: "complete",
+      from: "1.1.0",
+      to: "1.2.0",
+      releases: [],
+      coveredFrom: null,
+      highlights: { en: [], zh: [] },
+      releaseUrl: "https://example.test/notes",
+      compareUrl: null,
+      ...overrides,
+    } satisfies ReleaseNotesRange,
+  };
+}
+
 const GUARDIAN = { kind: "guardian", userId: "g", displayName: "Ray", avatarUrl: null };
 
 /**
@@ -198,24 +215,10 @@ describe("UpgradeIndicator", () => {
     "failed",
     "missing",
   ] as const)("reads the notes again when the dialog opens on an early answer of %s", async (status) => {
-    const answer = (overrides: Partial<ReleaseNotesRange>): Scripted => ({
-      status: 200,
-      body: {
-        status: "complete",
-        from: "1.1.0",
-        to: "1.2.0",
-        releases: [],
-        coveredFrom: null,
-        highlights: { en: [], zh: [] },
-        releaseUrl: "https://example.test/notes",
-        compareUrl: null,
-        ...overrides,
-      } satisfies ReleaseNotesRange,
-    });
     const highlight = { text: "Connect Freshdesk.", pr: 1, version: "1.2.0", breaking: false };
     const backend = mockBackend({
       check: [available("1.1.0", "1.2.0")],
-      notes: [answer({ status }), answer({ highlights: { en: [highlight], zh: [] } })],
+      notes: [notesAnswer({ status }), notesAnswer({ highlights: { en: [highlight], zh: [] } })],
     });
     renderIndicator();
     const row = await screen.findByRole("button", { name: OFFER });
@@ -226,6 +229,27 @@ describe("UpgradeIndicator", () => {
 
     expect(await screen.findByText("Connect Freshdesk.")).toBeTruthy();
     expect(backend.notesRequests).toHaveLength(2);
+  });
+
+  it.each([
+    ["the tab comes back into view", ["visibilitychange"]],
+    ["the network comes back", ["offline", "online"]],
+  ])("keeps an open dialog's message in place when %s", async (_when, events) => {
+    const backend = mockBackend({
+      check: [available("1.1.0", "1.2.0")],
+      notes: [notesAnswer({ status: "missing" })],
+    });
+    renderIndicator();
+    await userEvent.setup().click(await screen.findByRole("button", { name: OFFER }));
+    const message = "Release notes for 1.2.0 are not available.";
+    await screen.findByText(message);
+    const reads = backend.notesRequests.length;
+
+    for (const event of events) act(() => void window.dispatchEvent(new Event(event)));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+
+    expect(backend.notesRequests).toHaveLength(reads);
+    expect(screen.getByText(message)).toBeTruthy();
   });
 
   it("hides the offer while the nightly upgrade banner is up", async () => {
