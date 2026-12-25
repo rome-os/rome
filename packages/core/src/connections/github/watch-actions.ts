@@ -74,7 +74,7 @@ export function registerGithubWatchActions(
 
   register(
     GITHUB_SUBSCRIBE_ACTION,
-    "Have a GitHub repository's or organization's events, such as push, pull_request and issues, reach Rome's event bus. Pass exactly one of repo ('owner/name') and org, and the events, or ['*'] for all. Answers with topics, one provider:event:github.<event> for each event, which a routine binds to. Rome makes a webhook there. On GitHub by repository the events of a repo come through Rome's GitHub App instead, with no webhook and no admin access, but only where the app is installed: github_app_not_installed names the page where the guardian installs it.",
+    "Have a GitHub repository's or organization's events, such as push, pull_request and issues, reach Rome's event bus. Pass exactly one of repo ('owner/name') and org, and the events, or ['*'] for all. Answers with topics, one provider:event:github.<event> for each event, which a routine binds to. With ['*'] topics is null: bind to the one event you need, such as provider:event:github.push. Rome makes a webhook there. On GitHub by repository the events of a repo come through Rome's GitHub App instead, with no webhook and no admin access, but only where the app is installed: github_app_not_installed names the page where the guardian installs it.",
     subscribeSchema,
     (github, input) => github.subscribe(targetOf(input), input.events, input.account),
   );
