@@ -694,6 +694,7 @@
   },
   "slashSkill": {
     "menuTitle": "选择要使用的技能",
+    "searchPlaceholder": "搜索技能…",
     "loading": "正在加载技能…",
     "loadFailed": "加载技能失败。",
     "empty": "没有可用的技能。",

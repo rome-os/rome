@@ -694,6 +694,7 @@
   },
   "slashSkill": {
     "menuTitle": "Pick a skill to run",
+    "searchPlaceholder": "Search skills…",
     "loading": "Loading skills…",
     "loadFailed": "Failed to load skills.",
     "empty": "No skills available.",

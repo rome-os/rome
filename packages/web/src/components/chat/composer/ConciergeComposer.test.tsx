@@ -243,10 +243,10 @@ describe("ConciergeComposer", () => {
 
   const openMenu = () =>
     userEvent.click(screen.getByRole("button", { name: "Add files or use a skill" }));
-  const chooseSkillRow = async () => {
+  const openSkillSearch = async () => {
     await openMenu();
     await userEvent.click(await screen.findByRole("menuitem", { name: "Use a skill" }));
-    await screen.findByText("/identity_probe");
+    return screen.findByRole("textbox", { name: "Search skills…" });
   };
 
   it("opens the file picker from the + menu, and adds what is picked", async () => {
@@ -263,28 +263,49 @@ describe("ConciergeComposer", () => {
 
   it("picks a skill from the + menu and keeps the text already written", async () => {
     const { onSend } = renderComposer();
-    const box = screen.getByRole("textbox") as HTMLTextAreaElement;
-    await userEvent.type(box, "inspect this");
-    await chooseSkillRow();
-    expect(document.activeElement).toBe(box);
-    await userEvent.keyboard("identity");
-    fireEvent.mouseDown(screen.getByText("/identity_probe"));
-    expect(box.value).toBe("inspect this");
+    const box = screen.getByPlaceholderText("Message") as HTMLTextAreaElement;
+    await userEvent.type(box, "/etc/hosts looks wrong");
+    const search = await openSkillSearch();
+    await screen.findByText("/identity_probe");
+    await userEvent.type(search, "identity{Enter}{Enter}");
+    expect(await screen.findByRole("button", { name: "Remove skill" })).toBeTruthy();
+    expect(box.value).toBe("/etc/hosts looks wrong");
+    expect(onSend).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(box));
     await userEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(onSend.mock.calls[0][0]).toMatchObject({
-      text: "inspect this",
+      text: "/etc/hosts looks wrong",
       skillName: "@ray/scoped-app:identity_probe",
     });
   });
 
-  it.each(["", "inspect this"])("leaves %j as it was when no skill is picked", async (text) => {
+  it("forgets the search on Escape, and the message stays as it was", async () => {
     renderComposer();
-    const box = screen.getByRole("textbox") as HTMLTextAreaElement;
-    if (text) await userEvent.type(box, text);
-    await chooseSkillRow();
-    await userEvent.keyboard("{Escape}");
-    await waitFor(() => expect(box.value).toBe(text));
-    expect(screen.queryByText("/identity_probe")).toBeNull();
+    const box = screen.getByPlaceholderText("Message") as HTMLTextAreaElement;
+    await userEvent.type(box, "inspect this");
+    await userEvent.type(await openSkillSearch(), "identity{Escape}");
+    await waitFor(() => expect(screen.queryByText("Pick a skill to run")).toBeNull());
+    expect(box.value).toBe("inspect this");
+    expect(((await openSkillSearch()) as HTMLInputElement).value).toBe("");
+  });
+
+  it.each([
+    ["no skill matches", {}, "No matching skills."],
+    [
+      "the skills fail to load",
+      { "/api/skills": () => Response.json({}, { status: 500 }) },
+      "Failed to load skills.",
+    ],
+  ])("never sends on Enter in the skill search when %s", async (_case, routes, shown) => {
+    const { onSend } = renderComposer({}, undefined, undefined, undefined, routes);
+    const box = screen.getByPlaceholderText("Message") as HTMLTextAreaElement;
+    await userEvent.type(box, "plan the trip");
+    const search = await openSkillSearch();
+    await userEvent.type(search, "zzzz");
+    await screen.findByText(shown);
+    await userEvent.type(search, "{Enter}");
+    expect(onSend).not.toHaveBeenCalled();
+    expect(box.value).toBe("plan the trip");
   });
 });
 
