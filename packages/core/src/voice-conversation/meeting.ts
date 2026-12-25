@@ -13,10 +13,11 @@ import { createLogger } from "../logger.js";
 const log = createLogger("voice-meeting");
 
 /** Tells the agent that a meeting begins, and how to talk on it. Said once. */
-export const MEETING_START_PROMPT = "用户正在和你语音通话，你的回复会被念出来，用简短的口语回答。";
+export const MEETING_START_PROMPT =
+  "The user is on a voice call with you and your replies are read aloud, so answer in short, spoken language.";
 
 /** Tells the agent that the meeting ended. */
-export const MEETING_END_PROMPT = "会议结束，恢复平时的工作方式。";
+export const MEETING_END_PROMPT = "The meeting is over, so go back to the way you normally work.";
 
 /**
  * How long a meeting whose connection was lost waits for its client. A client
