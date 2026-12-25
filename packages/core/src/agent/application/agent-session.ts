@@ -382,6 +382,12 @@ export interface AgentSession {
    * before: a model overload swap lasts one turn.
    */
   selectModelForOneTurn?(selectionId: ModelSelectionId): void;
+  /**
+   * Whether a fork can branch from `position`. It cannot once the session's
+   * thread was replaced, as by a move to another provider or login: the
+   * position is on a thread the session no longer runs.
+   */
+  canForkAt?(position: { provider: string; modelThreadId: string }): boolean;
   fork(input: ForkedAgentTurnInput): AsyncIterable<StreamAgentEvent>;
   onStatusChange(listener: AgentSessionStatusListener): () => void;
   /** Stops the session's running turn, if it has one, and the subagent calls it waits on. */
@@ -2197,6 +2203,8 @@ async function openSession(
   // Whether the provider continues a thread it already has, rather than
   // starting one that has seen nothing of this chat.
   let threadResumed = false;
+  // Whether the recorded thread belongs to another login of its provider.
+  let loginChanged = false;
   if (config.codeBacked) {
     modelSession = createNullModelSession({
       ...buildSessionParams(
@@ -2228,8 +2236,15 @@ async function openSession(
       unconfirmedLimit: "pass",
     });
     modelSession = await openModelSession(initialResolution, resumed?.provider, modelThreadId);
+    loginChanged = modelSession.needsNewThread === true;
+    if (loginChanged) {
+      await modelSession.close();
+      modelSession = await openModelSession(initialResolution);
+    }
     threadResumed =
-      modelThreadId !== undefined && resumed?.provider === initialResolution.modelProvider.id;
+      modelThreadId !== undefined &&
+      resumed?.provider === initialResolution.modelProvider.id &&
+      !loginChanged;
   }
   if (renewing) {
     // The fresh backend opened: only now is the successor written and the
@@ -2285,7 +2300,7 @@ async function openSession(
     sessionPin,
     threadResumed,
     // The row recorded a thread this open does not resume: another provider
-    // now runs the chat, and its new thread has seen none of it.
+    // or login now runs the chat, and its new thread has seen none of it.
     replacedThread: (!threadResumed && !!resumed?.modelThreadId) || continuesChat,
     renewal,
     // Shown with the continuation notice until a turn of this session succeeds.
@@ -2325,10 +2340,10 @@ async function openSession(
   });
 
   impl.startModelSessionEvents();
-  // The session reopened on another provider than its recorded thread: the
-  // new thread's first turn carries the chat.
+  // The session reopened on another provider or login than its recorded
+  // thread: the new thread's first turn carries the chat.
   if (!threadResumed && resumed?.modelThreadId && !continuesChat) {
-    await impl.carryChatAcrossProviders();
+    await impl.carryChatAcrossProviders({ loginChanged });
   }
 
   log.info("agent session opened", {
@@ -3116,14 +3131,16 @@ class AgentSessionImpl implements AgentSession {
     if (
       this.modelSessionAvailable &&
       resolution.modelProvider.id === this.modelSession.providerId &&
-      resolution.model === this.modelSession.model
+      resolution.model === this.modelSession.model &&
+      !this.modelSession.needsNewThread
     ) {
       return;
     }
 
     const previous = this.modelSession;
     const sameProvider = previous.providerId === resolution.modelProvider.id;
-    const resumeThreadId = sameProvider ? previous.modelThreadId : undefined;
+    const loginChanged = sameProvider && previous.needsNewThread === true;
+    const resumeThreadId = sameProvider && !loginChanged ? previous.modelThreadId : undefined;
     this.replacingModelSession = previous;
     this.modelSessionAvailable = false;
     try {
@@ -3138,7 +3155,7 @@ class AgentSessionImpl implements AgentSession {
       this.modelSession = next;
       this.modelSessionAvailable = true;
       if (resumeThreadId === undefined) {
-        // Another provider: the new thread has seen nothing of this chat.
+        // Another provider or login: the new thread has seen nothing of this chat.
         this.threadFresh = true;
         this.threadContextInjected = false;
         this.threadsRead = new Map();
@@ -3148,7 +3165,7 @@ class AgentSessionImpl implements AgentSession {
         if (previous.modelThreadId !== undefined) {
           this.continuationPending = true;
           this.previousModel = previous.model;
-          await this.carryChatAcrossProviders();
+          await this.carryChatAcrossProviders({ loginChanged });
         }
       }
       this.toolCount =
@@ -3179,6 +3196,7 @@ class AgentSessionImpl implements AgentSession {
         }
         if (event.type === "model_turn_started") {
           sink.modelTurnId = event.modelTurnId;
+          await this.recordReplacedThread(session);
           continue;
         }
         if (event.type === "model_context_compacted") {
@@ -3476,22 +3494,38 @@ class AgentSessionImpl implements AgentSession {
   }
 
   /**
-   * The thread moved to another provider, which has seen none of the chat.
+   * Records a thread that replaced the recorded one of the same provider as
+   * its first turn starts. The turn may fail, and the next open must still
+   * resume the thread that read its input rather than the old one.
+   */
+  private async recordReplacedThread(session: ModelSession): Promise<void> {
+    const threadId = session.modelThreadId;
+    if (!threadId || this.session.provider !== session.providerId) return;
+    if (this.session.modelThreadId === threadId) return;
+    this.session.continueInThread(threadId);
+    await this.touchSession();
+  }
+
+  /**
+   * The thread moved to another provider, or to another login of the same one,
+   * and the new thread has seen none of the chat.
    * Its first turn carries the chat's recent text messages (the guardian's
    * whole, long agent replies cut), its open tasks and the continuation
    * notice, for every agent. When the old provider can still run, the old
    * model first writes a handoff note on its own thread, while the chat says
    * it is tidying up. When it cannot, the first turn carries the tools the
-   * latest turns called instead, so the new model does not redo them. Tool
-   * results are not carried. docs/concepts/sessions.md#continuation
+   * latest turns called instead, so the new model does not redo them. After a
+   * login change the old thread is never asked: its turn would be billed to
+   * the login the chat left. Tool results are not carried.
+   * docs/concepts/sessions.md#continuation
    */
-  async carryChatAcrossProviders(): Promise<void> {
+  async carryChatAcrossProviders({ loginChanged }: { loginChanged: boolean }): Promise<void> {
     const chatId = this.threadContext?.romeSessionId;
     if (this.isSubagent || this.config.codeBacked || !this.deps.handoffs || !chatId) return;
     this.carriesMessages = "recent";
     const old = this.session;
     const oldRuns =
-      old.provider && old.model && old.modelThreadId
+      !loginChanged && old.provider && old.model && old.modelThreadId
         ? await this.deps.modelResolver
             .resolve({ kind: "exact", providerId: old.provider as ProviderId, model: old.model })
             .then(
@@ -3990,6 +4024,15 @@ class AgentSessionImpl implements AgentSession {
         ...(sink.contextCompactions ? { contextCompactions: sink.contextCompactions } : {}),
       },
       originOf(sink),
+    );
+  }
+
+  canForkAt(position: { provider: string; modelThreadId: string }): boolean {
+    const { providerId, modelThreadId, needsNewThread } = this.modelSession;
+    return (
+      !needsNewThread &&
+      position.provider === providerId &&
+      position.modelThreadId === modelThreadId
     );
   }
 

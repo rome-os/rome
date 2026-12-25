@@ -71,6 +71,8 @@ export interface CodexAppServerConnection {
 export interface CodexThreadHandle {
   threadId: string;
   historyMode: ThreadHistoryMode | null;
+  /** The login every turn of the thread is billed to. Codex never changes it. */
+  loginKind: CodexLoginChoice["kind"];
 }
 
 export interface CodexAppServerManagerOptions {
@@ -94,7 +96,7 @@ function defaultCodexEnvironment(): Record<string, string> {
   return env;
 }
 
-function threadFromResponse(result: unknown, method: string): CodexThreadHandle {
+function threadFromResponse(result: unknown, method: string): Omit<CodexThreadHandle, "loginKind"> {
   const thread = (result as { thread?: { id?: unknown; historyMode?: unknown } } | undefined)
     ?.thread;
   const threadId = thread?.id;
@@ -106,6 +108,15 @@ function threadFromResponse(result: unknown, method: string): CodexThreadHandle 
       ? thread.historyMode
       : null;
   return { threadId, historyMode };
+}
+
+/**
+ * The login a resumed thread is billed to. Any provider but Rome credits is the
+ * guardian's own login, such as one from their config.toml.
+ */
+function loginOfResumed(result: unknown): CodexLoginChoice["kind"] {
+  const provider = (result as { modelProvider?: unknown } | undefined)?.modelProvider;
+  return provider === ROME_CREDITS_MODEL_PROVIDER_ID ? "rome_credits" : "subscription";
 }
 
 function threadIdFromParams(params: unknown): string | null {
@@ -260,7 +271,10 @@ export class CodexAppServerManager {
       method,
       resumeThreadId ? buildThreadResumeParams(resumeThreadId, config) : config,
     );
-    const handle = threadFromResponse(result, method);
+    const handle: CodexThreadHandle = {
+      ...threadFromResponse(result, method),
+      loginKind: resumeThreadId ? loginOfResumed(result) : connection.loginKind,
+    };
     const threadId = handle.threadId;
     if (resumeThreadId && threadId !== resumeThreadId) {
       throw new Error(
@@ -288,9 +302,9 @@ export class CodexAppServerManager {
   }
 
   /**
-   * `expectedLogin` refuses the request when the process that would serve it
-   * runs on another kind of login, so a queued turn cannot start on a process
-   * that replaced the one its caller resolved against.
+   * `expectedLogin` refuses the request when the thread, or the process that
+   * would serve it, is on another kind of login, so no turn is billed to a
+   * login other than the one its caller resolved against.
    */
   async requestForThread<T>(
     threadId: string,
@@ -298,10 +312,13 @@ export class CodexAppServerManager {
     params: unknown,
     options: { expectedLogin?: CodexLoginChoice["kind"] } = {},
   ): Promise<T> {
-    const connection = await this.ensureThreadSubscribed(threadId);
-    if (options.expectedLogin !== undefined && connection.loginKind !== options.expectedLogin) {
+    const { expectedLogin } = options;
+    const threadLogin = this.bindings.get(threadId)?.handle.loginKind;
+    if (expectedLogin && threadLogin && threadLogin !== expectedLogin) {
       throw new LoginChangedError();
     }
+    const connection = await this.ensureThreadSubscribed(threadId);
+    if (expectedLogin && connection.loginKind !== expectedLogin) throw new LoginChangedError();
     return (await connection.client.request(method, params)) as T;
   }
 

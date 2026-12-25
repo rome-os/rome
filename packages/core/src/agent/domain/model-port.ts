@@ -238,6 +238,13 @@ export interface ModelSession {
   /** The kind of login a turn that ends now runs on. Unset when Rome cannot tell. */
   readonly loginKind?: ModelLoginKind;
 
+  /**
+   * True once the thread can take no more turns because the provider's login
+   * changed: Codex bills a thread to the login it started on. The session's
+   * next turn runs on a new thread, which has seen none of the chat.
+   */
+  readonly needsNewThread?: boolean;
+
   /** Push a new user turn. Resolves once the provider accepts it. */
   sendUserInput(input: ModelUserInput): Promise<void>;
 

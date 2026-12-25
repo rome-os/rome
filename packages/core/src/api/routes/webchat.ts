@@ -2411,7 +2411,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         source.sessionId,
         input.turnId,
       );
-      if (!storedCheckpoint) {
+      // A chat that moved to another provider or login goes on in a new
+      // thread, and an answer from before the move is on the old one.
+      if (!storedCheckpoint || source.canForkAt?.(storedCheckpoint) === false) {
         log.warn("turn fork skipped: source turn checkpoint is unavailable", {
           sessionId: input.session.id,
           sourceSessionId: source.sessionId,
@@ -2419,8 +2421,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           label: input.label,
         });
         // Distinguishable so the branch route can tell the user this turn has
-        // no branch point (a promoted fork chat's own first answer is the
-        // common case) rather than implying a transient failure.
+        // no branch point (a promoted fork chat's own first answer, or an
+        // answer from before a move) rather than implying a transient failure.
         letSourceGo();
         return "no_turn_checkpoint";
       }
@@ -4237,8 +4239,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       continuable: true,
     });
     if (started === "no_turn_checkpoint") {
-      // Not transient: this turn persisted no provider checkpoint to fork
-      // from. A follow-up answer in the same conversation is branchable.
+      // Not transient: this turn has no provider checkpoint on the chat's
+      // current thread. A follow-up answer in the same conversation is branchable.
       return c.json({ error: "This answer has no branch point", code: "turn_not_branchable" }, 409);
     }
     if (!started) {
