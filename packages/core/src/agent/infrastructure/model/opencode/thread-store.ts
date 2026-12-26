@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, realpath, rmdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
 
-interface ThreadRequest {
+export interface ThreadRequest {
   /** Private parent-owned directory for one profile, outside any project. */
   root: string;
   workingDir: string;
