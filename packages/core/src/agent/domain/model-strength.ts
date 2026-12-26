@@ -93,7 +93,7 @@ export function followingSelection(
   defaultProvider: DefaultProvider | null,
   codexAccount?: ModelAccountReport["account"],
 ): ModelSelectionId {
-  if (!defaultProvider) return stored;
+  if (!defaultProvider || MODEL_SELECTIONS[stored].providerId === "opencode") return stored;
   const provider = providerOfDefault(defaultProvider);
   if (MODEL_SELECTIONS[stored].providerId === provider) return stored;
   return selectionOfStrength(provider, strengthOfSelection(stored, codexAccount), codexAccount);

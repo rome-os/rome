@@ -1,4 +1,4 @@
-import { canonicalModelSelection, knownModelName } from "@rome/api-types/models";
+import { canonicalModelSelection, knownModelName, openCodeCandidate } from "@rome/api-types/models";
 // What a dashboard chat shows when the provider its turn needed cannot run.
 // Rome never moves a chat to another provider on its own. It recovers by
 // itself only when no context is lost, no money is spent and nobody's pick is
@@ -1311,7 +1311,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     switchCard: (messageId, change, clicked) => {
       if (change.kind === "model") {
         const id = canonicalModelSelection(change.selection);
-        if (!id) return Promise.reject(new Error("Unknown model"));
+        if (!id || openCodeCandidate(id)) return Promise.reject(new Error("Unknown model"));
         change = { ...change, selection: id };
       }
       return runFromCard(

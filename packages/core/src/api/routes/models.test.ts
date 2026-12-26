@@ -35,6 +35,27 @@ describe("GET /models", () => {
     });
   });
 
+  it("lists only the exact OpenCode candidates that can run", async () => {
+    const app = modelsRoutes({
+      nextModel: {
+        forNewChat: async () => null,
+        forChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async (model) => model === "google/gemini-3.8-flash",
+      },
+    });
+    const body = (await (await app.request("/models")).json()) as ModelOptionsResponse;
+    expect(body.models.filter((row) => row.provider === "opencode")).toEqual([
+      {
+        id: "opencode/google/gemini-3.8-flash",
+        name: "Gemini 3.8 Flash",
+        provider: "opencode",
+        common: false,
+        available: true,
+      },
+    ]);
+  });
+
   it("marks the common models", async () => {
     const { models } = await read();
     expect(models.filter((model) => model.common).map((model) => model.name)).toEqual([

@@ -5,7 +5,7 @@ import {
   CLAUDE_SONNET_SELECTIONS,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
-  MODEL_CATALOG,
+  KNOWN_MODELS,
   isModelSelectionId,
   canonicalModelSelection,
   type ModelSelectionId,
@@ -30,7 +30,7 @@ export interface ModelSelection {
 }
 
 export const MODEL_SELECTIONS = Object.fromEntries(
-  MODEL_CATALOG.map(({ id, providerId, modelId }) => [id, { id, providerId, model: modelId }]),
+  KNOWN_MODELS.map(({ id, providerId, modelId }) => [id, { id, providerId, model: modelId }]),
 ) as Record<ModelSelectionId, ModelSelection>;
 
 export const CODEX_SOL_MODEL = MODEL_SELECTIONS["openai/gpt-6.2-sol"].model;

@@ -1,4 +1,8 @@
-import { modelDisplayName, readModelSelectionInput } from "@rome/api-types/models";
+import {
+  modelDisplayName,
+  openCodeCandidate,
+  readModelSelectionInput,
+} from "@rome/api-types/models";
 import { withTaskCards } from "../../concierge/task-cards.js";
 import { withConnectCardMarks } from "../../webchat/connect-card-marks.js";
 import {
@@ -2624,11 +2628,22 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   };
 
+  const readChatModel = async (value: unknown) => {
+    const selection = readModelSelectionInput(value);
+    const candidate = openCodeCandidate(selection);
+    if (candidate && !(await deps.nextModel?.canSelectOpenCode?.(candidate.modelId))) {
+      throw new Error("The selected model is unavailable");
+    }
+    return selection;
+  };
+
   const resolveRequestedInitialModelSelection = async (
     requested: unknown,
   ): Promise<ModelSelection | null> => {
     const stored =
       requested ?? (await deps.settingsRepo.get<string>(WEBCHAT_LARGE_MODEL_SETTING_KEY));
+    if (requested == null && openCodeCandidate(stored))
+      throw new Error("OpenCode requires an explicit chat selection");
     return resolveWebchatLargeModelSelection(stored);
   };
 
@@ -3403,7 +3418,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   /** Start a dashboard chat owned by `ownerKey`, as `POST /chat/sessions` does. */
   const startChat = async (body: NewChatBody, ownerKey: string | null): Promise<RouteAnswer> => {
     try {
-      body.largeModelSelection = readModelSelectionInput(body.largeModelSelection);
+      body.largeModelSelection = await readChatModel(body.largeModelSelection);
     } catch (error) {
       return answer({ error: String(error) }, 400);
     }
@@ -3807,7 +3822,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const body = await c.req.json<unknown>().catch(() => undefined);
     let requested;
     try {
-      requested = readModelSelectionInput(
+      requested = await readChatModel(
         body && typeof body === "object"
           ? (body as { largeModelSelection?: unknown }).largeModelSelection
           : undefined,
@@ -4735,7 +4750,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } = {},
   ): Promise<RouteAnswer> => {
     try {
-      body.largeModelSelection = readModelSelectionInput(body.largeModelSelection);
+      body.largeModelSelection = await readChatModel(body.largeModelSelection);
     } catch (error) {
       return answer({ error: String(error) }, 400);
     }
@@ -4814,6 +4829,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     const session = await findContinuableSession(sessionId);
     if (!session) return answer({ error: "Session not found" }, 404);
+
+    const savedCandidate = openCodeCandidate(session.largeModelSelection);
+    if (savedCandidate && !(await deps.nextModel?.canSelectOpenCode?.(savedCandidate.modelId))) {
+      return answer({ error: "The selected model is unavailable" }, 409);
+    }
+    if (
+      openCodeCandidate(body.largeModelSelection) &&
+      body.largeModelSelection !== session.largeModelSelection
+    ) {
+      return answer({ error: "Select the model on the chat before sending" }, 409);
+    }
 
     // Defense in depth: an archived top-level chat is read-only. The composer is
     // hidden client-side, but the server must also refuse turns so a stale tab or

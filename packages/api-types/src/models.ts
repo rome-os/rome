@@ -76,7 +76,29 @@ export const MODEL_CATALOG = [
   },
 ] as const;
 
-export type ModelSelectionId = (typeof MODEL_CATALOG)[number]["id"];
+// A candidate has a fixed identity for validation and recovery. It stays out of
+// the default menus and task tool schemas. Only a ready model may be picked.
+export const OPEN_CODE_CANDIDATES = [
+  {
+    id: "opencode/google/gemini-3.8-flash",
+    providerId: "opencode",
+    modelId: "google/gemini-3.8-flash",
+    name: "Gemini 3.8 Flash",
+  },
+  {
+    id: "opencode/qwen/qwen3-32b",
+    providerId: "opencode",
+    modelId: "qwen/qwen3-32b",
+    name: "Qwen3 32B",
+  },
+] as const;
+
+export const KNOWN_MODELS = [...MODEL_CATALOG, ...OPEN_CODE_CANDIDATES] as const;
+export type ModelSelectionId = (typeof KNOWN_MODELS)[number]["id"];
+
+export function openCodeCandidate(id: unknown) {
+  return OPEN_CODE_CANDIDATES.find((entry) => entry.id === id);
+}
 
 export const LEGACY_MODEL_SELECTIONS = {
   "claude-opus": "anthropic/claude-opus-5-6[1m]",
@@ -175,7 +197,7 @@ export interface ModelOptionsResponse {
 }
 
 export function isModelSelectionId(value: unknown): value is ModelSelectionId {
-  return typeof value === "string" && MODEL_CATALOG.some((entry) => entry.id === value);
+  return typeof value === "string" && KNOWN_MODELS.some((entry) => entry.id === value);
 }
 
 /** Read-only compatibility for saved choices, never a floating alias resolver. */
@@ -216,8 +238,7 @@ const HISTORICAL_MODEL_NAMES: Record<string, string> = {
 /** The name of a model Rome knows, else undefined. */
 export function knownModelName(modelId: string): string | undefined {
   return (
-    MODEL_CATALOG.find((entry) => entry.modelId === modelId)?.name ??
-    HISTORICAL_MODEL_NAMES[modelId]
+    KNOWN_MODELS.find((entry) => entry.modelId === modelId)?.name ?? HISTORICAL_MODEL_NAMES[modelId]
   );
 }
 

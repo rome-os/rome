@@ -115,6 +115,8 @@ export interface ModelPreview {
 export interface CreateModelResolverOptions {
   accounts: Pick<ModelAccounts, "read"> & { refresh(provider?: ProviderId): Promise<unknown> };
   providers: ModelProvider[];
+  /** The ready subset of the approved models, read afresh for each OpenCode ask. */
+  openCodeModels?: ReadonlySet<string>;
   tierModels?: TierModelsSetting;
   codexLogins?: Pick<CodexLogins, "login">;
   /** Absent, a tier resolves in the order Rome used before the default existed. */
@@ -128,6 +130,7 @@ const PROVIDER_DISPLAY_NAMES: Record<ProviderId, string> = {
   anthropic: "Claude",
   openai: "Codex (ChatGPT)",
   mock: "Mock",
+  opencode: "OpenCode",
 };
 
 function providerDisplayName(id: ProviderId): string {
@@ -159,6 +162,12 @@ function resolutionError(failure: ModelResolutionFailure): ModelResolutionError 
         code: "model_unavailable",
         provider: failure.provider,
         reason: "model_access_denied",
+        model: failure.model,
+      });
+    case "open_code_unavailable":
+      return new ModelResolutionError("The selected model is unavailable on OpenCode", {
+        code: "model_unavailable",
+        reason: "no_available_provider",
         model: failure.model,
       });
     case "none_usable":
@@ -233,6 +242,7 @@ export function createModelResolver(
   };
 
   const factsOf = (reports: ModelAccountReports, tierModels?: TierModels) => ({
+    openCodeModels: options.openCodeModels,
     providers: [...providers.keys()],
     reports,
     logins: { openai: options.codexLogins?.login() },
@@ -253,7 +263,8 @@ export function createModelResolver(
     }
     const outcome = resolveModel(ask, factsOf(reports, tierModels));
     if (!outcome.ok) {
-      refreshAfterFailure(refreshScope(outcome.failure));
+      if (outcome.failure.kind !== "open_code_unavailable")
+        refreshAfterFailure(refreshScope(outcome.failure));
       throw resolutionError(outcome.failure);
     }
     const resolution = { modelProvider: known(outcome.providerId), model: outcome.model };
@@ -272,15 +283,12 @@ export function createModelResolver(
 
   return {
     async resolve(request) {
-      if (request.kind === "exact") {
-        known(request.providerId);
-        return decide(request);
-      }
+      if (request.providerId && request.providerId !== "opencode") known(request.providerId);
+      if (request.kind === "exact") return decide(request);
       // Tier models are read first, so the reports and the login this ask
       // reads are the ones current after the read.
       const tierModels = (await options.tierModels?.read()) ?? {};
       await options.defaults?.ready();
-      if (request.providerId) known(request.providerId);
       return decide(request, tierModels);
     },
     async preview(request) {

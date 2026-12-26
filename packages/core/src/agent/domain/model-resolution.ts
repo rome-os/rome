@@ -4,6 +4,7 @@
 // Claude the model's stand-in.
 // docs/domains/agents.md carries the language.
 
+import { OPEN_CODE_CANDIDATES } from "@rome/api-types/models";
 import {
   accountAllowsModel,
   type AccountedProviderId,
@@ -86,6 +87,8 @@ export interface TierModelsSetting {
 export interface ModelResolutionFacts {
   /** The providers this Rome runs. The order they are tried in is the rule's. */
   providers: readonly ProviderId[];
+  /** Exact models the OpenCode adapter can run now. Missing means none. */
+  openCodeModels?: ReadonlySet<string>;
   reports: ModelAccountReports;
   /** The login in effect per provider, where it changes resolution. Only Codex's does today. */
   logins: { openai?: CodexLogin };
@@ -109,6 +112,7 @@ export type ModelResolutionFailure =
       followsDefault?: boolean;
     }
   | { kind: "model_not_allowed"; provider: AccountedProviderId; model: string }
+  | { kind: "open_code_unavailable"; model?: string }
   | { kind: "none_usable"; allAtUsageLimit: boolean };
 
 export type ModelResolutionOutcome =
@@ -173,7 +177,7 @@ function codexTierModel(tier: ModelTier, terms: CodexTerms): string {
 }
 
 function tierModel(
-  providerId: ProviderId,
+  providerId: AccountedProviderId | "mock",
   tier: ModelTier,
   tierModels: TierModels | undefined,
   codex: CodexTerms,
@@ -189,7 +193,7 @@ function unusable(
   reports: ModelAccountReports,
   login: CodexLogin | undefined,
 ): ModelResolutionFailure | undefined {
-  if (providerId === "mock") return undefined;
+  if (providerId === "mock" || providerId === "opencode") return undefined;
   const report = reports[providerId];
   if (!report) return undefined;
   const availability = providerAvailability(report, providerId === "openai" ? login : undefined);
@@ -293,6 +297,30 @@ function resolveOn(
   facts: ModelResolutionFacts,
   reports: ModelResolutionFacts["reports"],
 ): ModelResolutionOutcome {
+  // An OpenCode pin names the upstream model. Falling through to the
+  // default would send the conversation to a different account.
+  if (request.providerId === "opencode") {
+    return openCode(request.kind === "exact" ? request.model : undefined);
+  }
+  if (request.kind === "tier" && !request.providerId && request.pin?.providerId === "opencode") {
+    return openCode(request.pin.model);
+  }
+
+  function openCode(model: string | undefined): ModelResolutionOutcome {
+    const override = request.kind === "tier" && request.override;
+    if (
+      model &&
+      !request.credits &&
+      !override &&
+      facts.providers.includes("opencode") &&
+      facts.openCodeModels?.has(model) &&
+      OPEN_CODE_CANDIDATES.some((entry) => entry.modelId === model)
+    ) {
+      return { ok: true, providerId: "opencode", model };
+    }
+    return { ok: false, failure: { kind: "open_code_unavailable", model } };
+  }
+
   // A Rome credits login serves Codex only while credits are the default, or,
   // with no default set, while no AI account is logged in. Any other ask reads
   // the guardian's own ChatGPT account, which shows its card.
@@ -336,7 +364,7 @@ function resolveOn(
     return onModel(providerId, model, terms);
   }
 
-  const onTier = (providerId: ProviderId, on = terms): ModelResolutionOutcome =>
+  const onTier = (providerId: AccountedProviderId | "mock", on = terms): ModelResolutionOutcome =>
     onModel(providerId, tierModel(providerId, request.tier, facts.tierModels, on.codex), on);
 
   // A tier restricted to one provider asks about the guardian's own account,
