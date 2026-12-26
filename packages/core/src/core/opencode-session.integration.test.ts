@@ -84,7 +84,9 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
   const identity = { legacyBindings: createEmptyLegacyArtifactBindings() };
   const loader = new AgentLoader(identity);
   const controller = new AbortController();
-  const ready = new Set([model]);
+  const alternate = "qwen/qwen3-32b";
+  const ready = new Set([model, alternate]);
+  let billingScope = "fixture";
   const managers: Sessions[] = [];
   let count = 0;
   let started!: () => void;
@@ -98,11 +100,11 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
     signal: controller.signal,
     allowed: (group, name) => group === "skills" && name === "list_skills",
     route: (selected) =>
-      selected !== model || !ready.has(model)
+      !ready.has(selected)
         ? undefined
         : {
-            model,
-            billingScope: "fixture",
+            model: selected,
+            billingScope,
             async *stream(body, signal) {
               count++;
               expect(body.model).toBe(model);
@@ -206,7 +208,23 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
     expect(stopped).toBe(true);
     await first.shutdown();
     managers.pop();
-    const resumed = await manager().open(key, { workingDir: root });
+    // The exact same native thread must not be reopened for another model
+    // or payer. Neither refusal consumes the original thread's clean marker.
+    const cold = manager();
+    await expect(
+      cold.open(key, { workingDir: root, selectionId: "opencode/qwen/qwen3-32b" }),
+    ).rejects.toThrow("OpenCode session stopped unexpectedly");
+    billingScope = "replacement";
+    await expect(cold.open(key, { workingDir: root })).rejects.toThrow(
+      "OpenCode session stopped unexpectedly",
+    );
+    billingScope = "fixture";
+    await expect(cold.open(key, { workingDir: root, reasoningEffort: "low" })).rejects.toThrow(
+      "Unsupported OpenCode session",
+    );
+    expect(count).toBe(3);
+    expect((await repository.session(session.sessionId))?.modelThreadId).toBe(saved?.modelThreadId);
+    const resumed = await cold.open(key, { workingDir: root });
     expect(resumed.sessionId).toBe(session.sessionId);
     const second = await collect(
       (await startAfter(resumed, { prompt: "again", inputId: "two" })).events(),
@@ -215,7 +233,7 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
       { content: "resumed answer" },
     ]);
     expect((await repository.session(session.sessionId))?.modelThreadId).toBe(saved?.modelThreadId);
-    ready.clear();
+    ready.delete(model); // Another approved route remains available.
     const blocked = await collect(
       (await startAfter(resumed, { prompt: "blocked", inputId: "three" })).events(),
     );
