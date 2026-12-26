@@ -1,0 +1,355 @@
+import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import { z } from "zod";
+import type { ModelSessionEvent, ModelTurnResultEvent } from "../../../domain/model-port.js";
+import type { RomeToolResult } from "../../../domain/rome-tools.js";
+import type { OpenCodeProcess, ToolDefinition } from "./worker-process.js";
+
+const count = z.int().nonnegative();
+const content = z.string().max(1_000_000);
+const fn = z.literal("function");
+const name = z.string().regex(/^rome_(actions|skills|ask_user|subagents)_[a-zA-Z0-9_-]+$/);
+const call = z.strictObject({
+  id: z.string(),
+  type: fn,
+  function: z.strictObject({ name, arguments: content }),
+});
+const request = z.strictObject({
+  model: z.string(),
+  tools: z
+    .array(
+      z.strictObject({
+        type: fn,
+        function: z.strictObject({
+          name,
+          description: z.string(),
+          parameters: z.record(z.string(), z.json()),
+          strict: z.literal(false).optional(),
+        }),
+      }),
+    )
+    .min(1)
+    .optional(),
+  messages: z
+    .array(
+      z.union([
+        z.strictObject({ role: z.enum(["system", "user", "assistant"]), content }),
+        z.strictObject({
+          role: z.literal("assistant"),
+          content: content.nullable(),
+          tool_calls: z.array(call).min(1),
+        }),
+        z.strictObject({ role: z.literal("tool"), tool_call_id: z.string(), content }),
+      ]),
+    )
+    .min(2),
+  stream: z.literal(true),
+  stream_options: z.strictObject({ include_usage: z.literal(true) }),
+  max_completion_tokens: z.int().positive().max(32000),
+});
+const id = z.string();
+const tokens = z.strictObject({
+  input: count,
+  output: count,
+  reasoning: count,
+  cache: z.strictObject({ read: count, write: count }),
+});
+const event = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("accepted"), id }),
+  z.strictObject({ type: z.literal("consumed"), id }),
+  z.strictObject({
+    type: z.literal("request"),
+    id,
+    body: request,
+    step: z.int().min(2).max(8).optional(),
+  }),
+  z.strictObject({ type: z.literal("paused"), id, tokens }),
+  z.strictObject({
+    type: z.literal("tool"),
+    id,
+    callID: z.string(),
+    messageID: z.string(),
+    name,
+    input: z.record(z.string(), z.json()),
+  }),
+  z.strictObject({ type: z.literal("delta"), id, text: z.string() }),
+  z.strictObject({ type: z.literal("interrupted"), id }),
+  z.strictObject({
+    type: z.literal("result"),
+    id,
+    text: z.string().min(1),
+    tokens,
+  }),
+]);
+
+/** The parent binds this to one account and exact model. No retries or substitutes. */
+export type OpenCodeStream = (
+  body: z.infer<typeof request>,
+  signal: AbortSignal,
+) => AsyncIterable<string>;
+
+interface ToolGrant {
+  definitions: readonly ToolDefinition[];
+  readonly settled: boolean;
+  readonly paused: boolean;
+  execute(call: unknown): Promise<RomeToolResult>;
+  canRequest(): boolean;
+}
+
+interface Turn {
+  grant?(inputID: string, signal: AbortSignal): ToolGrant;
+  model: string;
+  system: string;
+  inputId?: string;
+  text: string;
+  stream: OpenCodeStream;
+  stop: AbortSignal;
+  accepted(): void;
+  emit(event: ModelSessionEvent): void;
+}
+
+function invalid(): never {
+  throw new Error("Unexpected OpenCode turn state");
+}
+
+/** A rejection ends the worker lifetime. Only a confirmed terminal permits another input. */
+export async function runOpenCodeTurn(
+  worker: OpenCodeProcess,
+  turn: Turn,
+): Promise<ModelTurnResultEvent> {
+  const { text, model, inputId, stop } = turn;
+  const id =
+    "msg_" +
+    (inputId === undefined ? randomUUID() : createHash("sha256").update(inputId).digest("hex"));
+  const lifetime = new AbortController();
+  const signal = AbortSignal.any([worker.signal, stop, lifetime.signal]);
+  const grant = turn.grant?.(id, signal);
+  let step = 0;
+  const calls = new Set<string>();
+  const effects = new Map<string, { name: string; input: unknown; text?: string }>();
+  let accepted = false;
+  let consumed = false;
+  let interrupted = false;
+  let body: z.infer<typeof request> | undefined;
+  let relay: Promise<void> | undefined;
+  let size = 0;
+  let rejectTurn!: (error: Error) => void;
+  const failure = new Promise<never>((_, reject) => {
+    rejectTurn = reject;
+  });
+  const fail = () => {
+    lifetime.abort();
+    rejectTurn(new Error("OpenCode turn did not settle"));
+  };
+  let timer = setTimeout(fail, 120_000);
+  function interrupt() {
+    if (!consumed || interrupted) return;
+    interrupted = true;
+    clearTimeout(timer);
+    timer = setTimeout(fail, 10_000);
+    worker.send({ type: "interrupt", id }).catch(fail);
+  }
+  async function forward(body: z.infer<typeof request>, step: number) {
+    try {
+      for await (const text of turn.stream(body, signal)) {
+        if (signal.aborted) return;
+        size += text.length;
+        if (text.length > 262144 || size > 8_000_000) invalid();
+        await worker.send({ type: "chunk", id, text, step });
+      }
+      if (!signal.aborted) await worker.send({ type: "end", id, step });
+    } catch {
+      if (!signal.aborted) fail();
+    }
+  }
+  async function run(): Promise<ModelTurnResultEvent> {
+    worker.signal.throwIfAborted();
+    await worker.send({ type: "prompt", id, text });
+    for (;;) {
+      const parsed = event.safeParse(await worker.next());
+      if (!parsed.success || parsed.data.id !== id || lifetime.signal.aborted) invalid();
+      const item = parsed.data;
+      if (item.type === "accepted") {
+        if (accepted) invalid();
+        accepted = true;
+        turn.accepted();
+        continue;
+      }
+      if (!accepted) invalid();
+      switch (item.type) {
+        case "consumed":
+          if (consumed) invalid();
+          consumed = true;
+          if (inputId !== undefined)
+            turn.emit({ type: "input_status", inputId, state: "consumed" });
+          if (stop.aborted) interrupt();
+          break;
+        case "tool": {
+          if (
+            !grant ||
+            !consumed ||
+            !relay ||
+            calls.has(item.callID) ||
+            signal.aborted ||
+            !grant.definitions.some((tool) => tool.name === item.name)
+          )
+            invalid();
+          await relay;
+          signal.throwIfAborted();
+          const { name, input, callID, messageID } = item;
+          const tool = name.replace(/^rome_(actions|skills|ask_user|subagents)_/, "");
+          calls.add(callID);
+          turn.emit({ type: "tool_use", id: callID, tool, input });
+          let output: RomeToolResult;
+          if (grant.paused) {
+            output = { isError: true, content: [{ type: "text", text: "Turn paused" }] };
+          } else {
+            output = await grant.execute({
+              sessionID: worker.sessionID,
+              inputID: id,
+              messageID,
+              callID,
+              name,
+              input,
+            });
+          }
+          signal.throwIfAborted();
+          if (!grant.settled) invalid();
+          turn.emit({
+            type: "tool_result",
+            toolUseId: callID,
+            tool,
+            output,
+            isError: output.isError,
+          });
+          const text = output.content.map((block) => block.text).join("\n");
+          effects.set(callID, { name, input, text: output.isError ? undefined : text });
+          await worker.send({
+            type: "tool_reply",
+            id,
+            callID,
+            messageID,
+            error: output.isError === true,
+            pause: grant.paused,
+            text,
+          });
+          break;
+        }
+        case "request": {
+          const first = item.body.messages[0];
+          const last = item.body.messages.at(-1);
+          const catalog = grant?.definitions ?? [];
+          const tools = item.body.tools ?? [];
+          if (
+            item.body.model !== model ||
+            first.role !== "system" ||
+            first.content !== turn.system ||
+            item.body.messages.slice(1).some((m) => m.role === "system") ||
+            (item.step ?? 1) !== step + 1 ||
+            tools.length !== catalog.length ||
+            catalog.some(
+              (t) =>
+                !tools.some(
+                  ({ function: f }) =>
+                    f.name === t.name &&
+                    f.description === t.description &&
+                    isDeepStrictEqual(t.input, f.parameters),
+                ),
+            ) ||
+            (grant && !grant.canRequest() && !stop.aborted)
+          )
+            invalid();
+          if (!body) {
+            if (last?.role !== "user" || last.content !== text) invalid();
+          } else {
+            if (
+              !effects.size ||
+              !isDeepStrictEqual(item.body.messages.slice(0, body.messages.length), body.messages)
+            )
+              invalid();
+            const [assistant, ...results] = item.body.messages.slice(body.messages.length);
+            if (
+              !assistant ||
+              !("tool_calls" in assistant) ||
+              assistant.tool_calls.length !== effects.size ||
+              results.length !== effects.size
+            )
+              invalid();
+            for (const c of assistant.tool_calls) {
+              const sent = effects.get(c.id);
+              const answer = results.find((m) => m.role === "tool" && m.tool_call_id === c.id);
+              if (
+                !sent ||
+                sent.name !== c.function.name ||
+                !answer ||
+                (sent.text !== undefined && answer.content !== sent.text)
+              )
+                invalid();
+              try {
+                if (!isDeepStrictEqual(sent.input, JSON.parse(c.function.arguments))) invalid();
+              } catch {
+                invalid();
+              }
+              effects.delete(c.id);
+            }
+          }
+          body = item.body;
+          step++;
+          relay = undefined;
+          break;
+        }
+        case "delta":
+          if (!relay) invalid();
+          if (!interrupted) turn.emit({ type: "text_delta", content: item.text });
+          break;
+        case "paused":
+        case "interrupted":
+        case "result": {
+          const stopped = item.type === "interrupted";
+          if (
+            !consumed ||
+            (stopped ? !interrupted : !relay) ||
+            Boolean(grant?.paused) !== (item.type === "paused") ||
+            (grant && !grant.settled) ||
+            (item.type === "result" && effects.size)
+          )
+            invalid();
+          await relay;
+          if (lifetime.signal.aborted || worker.signal.aborted) invalid();
+          const content = item.type === "result" ? item.text : "";
+          const tokens = stopped ? undefined : item.tokens;
+          if (content) turn.emit({ type: "text", content, turnPhase: "final" });
+          return {
+            type: "result",
+            content,
+            reasoningEffort: "default",
+            accounting: {
+              provider: "opencode",
+              model,
+              stop: { reason: stopped ? "interrupted" : "completed" },
+              usage: {
+                inputTokens: tokens?.input ?? 0,
+                // OpenCode 2.6.7 counts visible output and reasoning separately.
+                outputTokens: tokens ? tokens.output + tokens.reasoning : 0,
+                reasoningTokens: tokens?.reasoning,
+                cacheReadTokens: tokens?.cache.read ?? 0,
+                cacheWriteTokens: tokens?.cache.write ?? 0,
+              },
+            },
+          };
+        }
+      }
+      if (body && consumed && !relay && !signal.aborted) relay = forward(body, step);
+    }
+  }
+  stop.addEventListener("abort", interrupt, { once: true });
+  worker.signal.addEventListener("abort", fail, { once: true });
+  try {
+    return await Promise.race([run(), failure]);
+  } finally {
+    clearTimeout(timer);
+    lifetime.abort();
+    stop.removeEventListener("abort", interrupt);
+    worker.signal.removeEventListener("abort", fail);
+  }
+}

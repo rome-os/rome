@@ -1,0 +1,155 @@
+import { expect, it, rs } from "@rstest/core";
+import type { ModelSessionEvent } from "../../../domain/model-port.js";
+import { type OpenCodeStream, runOpenCodeTurn } from "./turn.js";
+import type { OpenCodeProcess } from "./worker-process.js";
+
+const model = "qwen/qwen3-32b";
+const messages = [
+  { role: "system", content: "Rome" },
+  { role: "user", content: "Hello" },
+];
+const body = {
+  model,
+  messages,
+  stream: true,
+  stream_options: { include_usage: true },
+  max_completion_tokens: 32000,
+};
+const request = { type: "request", body };
+const accepted = { type: "accepted" };
+const consumed = { type: "consumed" };
+const result = {
+  type: "result",
+  text: "answer",
+  tokens: { input: 10, output: 4, reasoning: 3, cache: { read: 5, write: 2 } },
+};
+
+function fixture(
+  events: object[],
+  stream: OpenCodeStream = async function* () {
+    yield "chunk";
+  },
+) {
+  const sent: object[] = [];
+  const seen: ModelSessionEvent[] = [];
+  const stop = new AbortController();
+  const owner = new AbortController();
+  const call = rs.fn(stream);
+  const ack = rs.fn();
+  let id = "";
+  const worker: OpenCodeProcess = {
+    signal: owner.signal,
+    sessionID: "ses_test",
+    async send(message) {
+      if (!sent.length && "id" in message) id = String(message.id);
+      sent.push(message);
+    },
+    async next() {
+      const item = events.shift();
+      if (!item) return new Promise<never>(() => {});
+      return { id, ...item };
+    },
+  };
+  return {
+    stop,
+    owner,
+    sent,
+    seen,
+    call,
+    ack,
+    run: () =>
+      runOpenCodeTurn(worker, {
+        model,
+        system: "Rome",
+        text: "Hello",
+        inputId: "original input",
+        stream: call,
+        stop: stop.signal,
+        accepted: ack,
+        emit: (event) => seen.push(event),
+      }),
+  };
+}
+
+it("waits for delivery and translates usage without a price estimate", async () => {
+  const f = fixture([accepted, request, consumed, { type: "delta", text: "an" }, result]);
+  const terminal = await f.run();
+  expect(f.ack).toHaveBeenCalledTimes(1);
+  expect(f.call).toHaveBeenCalledTimes(1);
+  expect(f.seen).toEqual([
+    { type: "input_status", inputId: "original input", state: "consumed" },
+    { type: "text_delta", content: "an" },
+    { type: "text", content: "answer", turnPhase: "final" },
+  ]);
+  expect(terminal.accounting).toEqual({
+    provider: "opencode",
+    model,
+    stop: { reason: "completed" },
+    usage: {
+      inputTokens: 10,
+      outputTokens: 7,
+      reasoningTokens: 3,
+      cacheReadTokens: 5,
+      cacheWriteTokens: 2,
+    },
+  });
+  expect(f.sent).toMatchObject([
+    { type: "prompt", id: expect.stringMatching(/^msg_[a-f0-9]{64}$/) },
+    { type: "chunk" },
+    { type: "end" },
+  ]);
+});
+
+it.each(
+  [
+    [request],
+    [accepted, request, result],
+    [accepted, consumed, { ...request, id: "stale" }],
+    [accepted, consumed, { ...request, body: { ...body, model: "different" } }],
+    [accepted, consumed, { ...request, body: { ...body, tools: [] } }],
+    [accepted, consumed, { ...request, body: { ...body, messages: messages.slice().reverse() } }],
+    [accepted, consumed, { ...request, body: { ...body, messages: [...messages, ...messages] } }],
+    [accepted, accepted],
+    [accepted, consumed, consumed],
+    [accepted, consumed, { type: "interrupted" }],
+  ].map((events) => ({ events })),
+)("rejects invalid ownership or request %# before sending", async ({ events }) => {
+  const f = fixture(events);
+  await expect(f.run()).rejects.toThrow("Unexpected");
+  expect(f.call).not.toHaveBeenCalled();
+});
+
+it("never pays for a second dispatch", async () => {
+  const f = fixture([accepted, consumed, request, request]);
+  await expect(f.run()).rejects.toThrow("Unexpected");
+  expect(f.call).toHaveBeenCalledTimes(1);
+});
+
+it("interrupts after consumption without starting a stopped request", async () => {
+  const f = fixture([accepted, request, consumed, { type: "interrupted" }]);
+  f.stop.abort();
+  expect((await f.run()).accounting?.stop?.reason).toBe("interrupted");
+  expect(f.sent).toMatchObject([{ type: "prompt" }, { type: "interrupt" }]);
+  expect(f.call).not.toHaveBeenCalled();
+});
+
+it("aborts a live stream when the worker dies", async () => {
+  let aborted = false;
+  const f = fixture([accepted, consumed, request], async function* (_body, signal) {
+    yield "first";
+    f.owner.abort();
+    aborted = signal.aborted;
+  });
+  await expect(f.run()).rejects.toThrow("did not settle");
+  expect(aborted).toBe(true);
+  expect(f.sent).toHaveLength(2);
+});
+
+it("does not expose the gateway error or retry it", async () => {
+  const f = fixture([accepted, consumed, request], async function* () {
+    yield "first";
+    throw new Error("sensitive upstream payload");
+  });
+  await expect(f.run()).rejects.toThrow(/^OpenCode turn did not settle$/);
+  expect(f.call).toHaveBeenCalledTimes(1);
+});
