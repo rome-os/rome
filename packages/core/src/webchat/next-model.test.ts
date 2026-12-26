@@ -65,6 +65,27 @@ const chat = (largeModelSelection: string | null = null): NextModelChat => ({
 });
 
 describe("the model a chat's next turn runs", () => {
+  it("requires the same upstream model and never offers it on Rome credits", async () => {
+    const model = "google/gemini-3.8-flash";
+    const preview = rs.fn(async () => ({ providerId: "opencode" as const, model }));
+    const options = nextModel({}, { preview });
+    expect(await options.canSelectOpenCode?.(model)).toBe(true);
+    expect(await options.canSelectOpenCode?.("qwen/qwen3-32b")).toBe(false);
+    const credits = nextModel({ defaultProvider: "rome_credits" }, { preview });
+    expect(await credits.canSelectOpenCode?.(model)).toBe(false);
+    expect(preview).toHaveBeenCalledTimes(2);
+  });
+
+  it("previews Auto without an OpenCode pin", async () => {
+    const options = nextModel(
+      {},
+      { sessionPin: async () => ({ providerId: "opencode", model: "google/gemini-3.8-flash" }) },
+    );
+    expect(await options.forChatOnAuto(picked("opencode/google/gemini-3.8-flash"), "main")).toBe(
+      "claude-opus-5-6[1m]",
+    );
+  });
+
   it("is a new chat's large tier on the default", async () => {
     await expect(nextModel().forNewChat()).resolves.toBe("claude-opus-5-6[1m]");
     await expect(nextModel({ defaultProvider: "openai" }).forNewChat()).resolves.toBe(

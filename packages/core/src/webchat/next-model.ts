@@ -54,6 +54,8 @@ export interface NextModelChat {
 }
 
 export interface NextModel {
+  /** True only for a ready, exact OpenCode model with its own billing route. */
+  canSelectOpenCode?(model: string): Promise<boolean>;
   /** The model a new chat on Auto runs, at its large tier, or null when Rome cannot name it. */
   forNewChat(): Promise<string | null>;
   /** The model `chat`'s next turn runs on its agent `agentName`, or null when Rome cannot name it. */
@@ -61,7 +63,7 @@ export interface NextModel {
   /**
    * The model `chat`'s next turn would run once its owner picks Auto
    * (`ChatProviders.pick`): Rome's choice for the chat replaces its stored
-   * model, its hold goes and its session's pin stays. Null when Rome cannot
+   * model and its hold goes. Only an OpenCode pin clears. Null when Rome cannot
    * name it.
    */
   forChatOnAuto(chat: NextModelChat, agentName: string): Promise<string | null>;
@@ -81,6 +83,7 @@ export function createNextModel(deps: NextModelDeps): NextModel {
     chat: NextModelChat,
     agentName: string,
     held: AccountedProviderId | undefined,
+    onAuto = false,
   ): Promise<string | null> => {
     const agent = deps.agent(agentName);
     if (!agent || agent.codeBacked) return null;
@@ -89,7 +92,7 @@ export function createNextModel(deps: NextModelDeps): NextModel {
     try {
       request = modelResolutionRequest(
         resolveWebchatLargeModelSelection(deps.storedModel(chat, held ?? null))?.id,
-        pin,
+        onAuto && pin?.providerId === "opencode" ? undefined : pin,
         agent,
         deps.onRomeCredits(),
         held,
@@ -103,6 +106,11 @@ export function createNextModel(deps: NextModelDeps): NextModel {
   };
 
   return {
+    canSelectOpenCode: async (model) => {
+      if (deps.onRomeCredits()) return false;
+      const available = await preview({ kind: "exact", providerId: "opencode", model });
+      return available?.providerId === "opencode" && available.model === model;
+    },
     forNewChat: async () => named(await preview({ kind: "tier", tier: "large" })),
     forChat: (chat, agentName) => forChat(chat, agentName, deps.heldProvider(chat)),
     forChatOnAuto: (chat, agentName) =>
@@ -110,6 +118,7 @@ export function createNextModel(deps: NextModelDeps): NextModel {
         { ...chat, largeModelSelection: deps.autoSelection(chat), largeModelSelectionBy: "auto" },
         agentName,
         undefined,
+        true,
       ),
   };
 }

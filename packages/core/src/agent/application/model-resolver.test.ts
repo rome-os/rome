@@ -13,8 +13,8 @@ function provider(id: ProviderId): ModelProvider {
   };
 }
 
-const gemini = { kind: "exact", providerId: "opencode", model: "google/gemini-test" } as const;
-const openModel = "fixture/open-model";
+const gemini = { kind: "exact", providerId: "opencode", model: "google/gemini-3.8-flash" } as const;
+const openModel = "qwen/qwen3-32b";
 function fixture(registered = true) {
   const refresh = rs.fn(async () => true);
   const ready = new Set([gemini.model, openModel]);
@@ -65,11 +65,18 @@ describe("OpenCode model resolution", () => {
     await expect(resolver.resolve(ask)).rejects.toMatchObject({ code: "model_unavailable" });
   });
   it("never runs an unknown name, a tier or a Rome credits request on OpenCode", async () => {
-    const { resolver } = fixture();
+    const { resolver, ready } = fixture();
+    ready.add("unknown");
     const requests: ModelResolutionRequest[] = [
       { ...gemini, model: "unknown" },
       { kind: "tier", tier: "large", providerId: "opencode" },
       { ...gemini, credits: true },
+      modelResolutionRequest(
+        "opencode/google/gemini-3.8-flash",
+        undefined,
+        { tier: "large" },
+        true,
+      ),
     ];
     for (const ask of requests) {
       expect(await resolver.preview(ask)).toBeNull();

@@ -4,6 +4,7 @@
 // Claude the model's stand-in.
 // docs/domains/agents.md carries the language.
 
+import { OPEN_CODE_CANDIDATES } from "@rome/api-types/models";
 import {
   accountAllowsModel,
   type AccountedProviderId,
@@ -312,7 +313,8 @@ function resolveOn(
       !request.credits &&
       !override &&
       facts.providers.includes("opencode") &&
-      facts.openCodeModels?.has(model)
+      facts.openCodeModels?.has(model) &&
+      OPEN_CODE_CANDIDATES.some((entry) => entry.modelId === model)
     ) {
       return { ok: true, providerId: "opencode", model };
     }

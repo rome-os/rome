@@ -5666,6 +5666,39 @@ describe("Webchat API", () => {
       }
     });
 
+    it("checks OpenCode on create, pick and send without rewriting a saved choice", async () => {
+      const candidate = "opencode/google/gemini-3.8-flash";
+      let ready = false;
+      deps.nextModel = {
+        forChat: async () => null,
+        forNewChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async (model) => ready && model === "google/gemini-3.8-flash",
+      };
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      const send = (path: string, body: object, method = "POST") =>
+        app.request("/chat/sessions" + path, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const pick = (largeModelSelection: string) =>
+        send(`/${id}/model`, { largeModelSelection }, "PATCH");
+      expect((await send("", { largeModelSelection: candidate })).status).toBe(400);
+      expect((await pick(candidate)).status).toBe(400);
+      expect(
+        (await send(`/${id}/turns`, { text: "hi", largeModelSelection: candidate })).status,
+      ).toBe(400);
+      ready = true;
+      expect((await pick("opencode/qwen/qwen3-32b")).status).toBe(400);
+      expect((await pick(candidate)).status).toBe(200);
+      ready = false;
+      expect((await send(`/${id}/turns`, { text: "hi" })).status).toBe(409);
+      expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(candidate);
+      expect((await pick("auto")).status).toBe(200);
+    });
+
     it("stores one qualified key, freezes legacy picks, and retains unknown saved values", async () => {
       const app = createWebchatRuntime(deps).routes;
       const id = await newSession(app);

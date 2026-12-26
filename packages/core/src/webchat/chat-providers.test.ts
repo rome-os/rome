@@ -393,6 +393,15 @@ describe("an unchecked move keeps every existing chat", () => {
     expect(providers.heldProvider("webchat:empty")).toBeUndefined();
   });
 
+  it("an exact OpenCode pick releases a login hold and Auto forgets the OpenCode pin", async () => {
+    const { providers, forgot } = await setup();
+    await providers.beforeDefaultChange(unchecked);
+    await providers.pick("fast", "opencode/google/gemini-3.8-flash");
+    expect(providers.heldProvider("webchat:fast")).toBeUndefined();
+    await providers.pick("fast", null);
+    expect(forgot).toEqual(["fast"]);
+  });
+
   it("Auto takes a kept chat back to the default", async () => {
     const { providers, row, webchatRepo } = await setup();
     await providers.beforeDefaultChange(unchecked);
