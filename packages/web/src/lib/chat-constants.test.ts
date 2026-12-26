@@ -25,6 +25,14 @@ describe("runnable models", () => {
     expect(canRunModel("auto", signedIn(false, false, false))).toBe(true);
   });
 
+  it("can name a saved OpenCode model without offering it on another login", () => {
+    const id = "opencode/google/gemini-3.8-flash";
+    expect(canRunModel(id, null)).toBe(false);
+    expect(canRunModel(id, signedIn(true, true, true))).toBe(false);
+    expect(runnableLargeModelOptions(null, id).map((option) => option.id)).toContain(id);
+    expect(runnableLargeModelOptions(null, "auto").map((option) => option.id)).not.toContain(id);
+  });
+
   it("hides nothing while the sign-ins are unknown", () => {
     expect(canRunModel("anthropic/claude-opus-5-6[1m]", null)).toBe(true);
   });

@@ -77,7 +77,7 @@ export const MODEL_CATALOG = [
 ] as const;
 
 // A candidate has a fixed identity for validation and recovery. It stays out of
-// static menus and agent tool schemas until the server approves it for use.
+// the default menus and task tool schemas. Only a ready model may be picked.
 export const OPEN_CODE_CANDIDATES = [
   {
     id: "opencode/google/gemini-3.8-flash",
@@ -163,7 +163,7 @@ export const CODEX_MEDIUM_SELECTIONS = [
  * The models a model picker shows first, before "show all": the newest flagship
  * of each provider family, hand-picked. Auto comes before them.
  */
-export const COMMON_MODEL_SELECTIONS: ReadonlyArray<(typeof MODEL_CATALOG)[number]["id"]> = [
+export const COMMON_MODEL_SELECTIONS: readonly ModelSelectionId[] = [
   CLAUDE_OPUS_SELECTION,
   CODEX_STRONG_SELECTIONS[0],
 ];
