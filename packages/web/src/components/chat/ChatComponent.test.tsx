@@ -9,11 +9,13 @@ import { romeNewsConfig } from "@/config/quick-entries";
 import { LAST_CONCIERGE_KEY, seedChatListMode } from "@/test/chat-list-mode";
 import { loadNewChatDraft, saveNewChatDraft } from "@/lib/new-chat-draft-storage";
 import {
+  clearAllChatDrafts,
   currentAuthEpoch,
   loadChatDraft,
   NEW_TOPIC_DRAFT,
   saveChatDraft,
 } from "@/lib/chat-draft-storage";
+import { resetVoiceCallForTests } from "@/lib/voice-conversation/call";
 import i18n from "@/i18n";
 import { ChatComponent, type ChatComponentProps, GREETING_ONLY_HOME_KEY } from "./ChatComponent";
 import * as chatModule from "./Chat" with { rstest: "importActual" };
@@ -81,6 +83,15 @@ function StubChat({
   );
 }
 
+// The voice conversation: it makes the chat a draft's call talks in, as the real one does.
+const voiceCall = rs.hoisted(() => ({ made: null as Promise<string> | null }));
+rs.mock("@/lib/voice-conversation/conversation", () => ({
+  startVoiceConversation: (chat: string | (() => Promise<string>)) => {
+    voiceCall.made = typeof chat === "string" ? Promise.resolve(chat) : chat();
+    return { end: () => {}, setMuted: () => {} };
+  },
+}));
+
 rs.mock("./Chat", () => ({
   Chat: (props: ChatProps) => {
     // The app the latest render's chat is with.
@@ -145,6 +156,8 @@ beforeAll(async () => {
 
 afterEach(async () => {
   cleanup();
+  // The conversation belongs to the page, so it outlives a test's chat.
+  resetVoiceCallForTests();
   chatStub.enabled = false;
   romeNewsConfig.enabled = false;
   localStorage.clear();
@@ -252,6 +265,8 @@ function renderChatComponent(
     apps?: Array<Record<string, unknown>>;
     // What `GET /api/chat/sessions/:id` answers for a chat; any other is not found.
     sessionReads?: Record<string, Record<string, unknown>>;
+    // Voice conversations are offered.
+    voiceConversation?: boolean;
   },
   initialEntry: string | { pathname: string; state: Record<string, unknown> } = "/chat",
 ) {
@@ -295,6 +310,9 @@ function renderChatComponent(
           ...(homeData?.conciergeChats ?? []),
         ],
       });
+    }
+    if (url === "/api/voice-conversation" && homeData?.voiceConversation) {
+      return Response.json({ available: true });
     }
     if (url === "/api/apps") {
       return Response.json({ apps: homeData?.apps ?? [] });
@@ -679,6 +697,93 @@ describe("ChatComponent new topic draft hand-off", () => {
 
     await waitFor(() => expect(onSessionCreated).toHaveBeenCalledWith("topic-9"));
     expect(loadChatDraft(NEW_TOPIC_DRAFT)?.text).toBe("another idea");
+  });
+});
+
+describe("ChatComponent new topic draft called from", () => {
+  beforeEach(() => {
+    clearAllChatDrafts();
+    chatStub.enabled = false;
+  });
+
+  /** Writes and attaches a file in a new topic, then calls. `made` answers the request that makes its chat. */
+  async function callFromDraft() {
+    const user = userEvent.setup();
+    saveChatDraft(
+      NEW_TOPIC_DRAFT,
+      { workingFolders: [{ kind: "project", path: "website" }] },
+      currentAuthEpoch(),
+    );
+    const view = renderChatComponent(
+      {},
+      { sessions: [], projects: [], voiceConversation: true },
+      { pathname: "/chat", state: { conciergeTopic: true } },
+    );
+    let made: () => void = () => {};
+    const original = view.fetchSpy.getMockImplementation()!;
+    view.fetchSpy.mockImplementation((async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (init?.method === "POST" && String(input) === "/api/concierge/chats") {
+        await new Promise<void>((resolve) => {
+          made = resolve;
+        });
+        return Response.json({ id: "topic-9", name: "New Chat", main: false, unread: 0 });
+      }
+      return original(input, init);
+    }) as typeof fetch);
+    await user.type(await screen.findByRole("textbox"), "Plan my week");
+    await user.upload(
+      document.querySelector<HTMLInputElement>('form input[type="file"]')!,
+      new File(["x"], "notes.txt"),
+    );
+    await user.click(await screen.findByRole("button", { name: "Voice conversation" }));
+    return {
+      ...view,
+      user,
+      made: () =>
+        act(async () => {
+          made();
+          await voiceCall.made;
+        }),
+    };
+  }
+  const kept = (key: string) => {
+    const draft = loadChatDraft(key);
+    return draft && { text: draft.text, files: draft.uploads.map(({ file }) => file.name) };
+  };
+
+  it("keeps what was typed and attached in the new chat when left before the chat is made", async () => {
+    const call = await callFromDraft();
+    cleanup();
+    await call.made();
+
+    expect(kept("topic-9")).toEqual({ text: "Plan my week", files: ["notes.txt"] });
+    // The chat was made with the folders, so its draft holds none.
+    expect(loadChatDraft("topic-9")?.workingFolders).toEqual([]);
+    expect(loadChatDraft(NEW_TOPIC_DRAFT)).toBeNull();
+  });
+
+  it("keeps what was typed and attached in the field while the new chat is open", async () => {
+    const call = await callFromDraft();
+    await call.made();
+
+    expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("Plan my week");
+    expect(kept("topic-9")).toEqual({ text: "Plan my week", files: ["notes.txt"] });
+    expect(loadChatDraft(NEW_TOPIC_DRAFT)).toBeNull();
+  });
+
+  it("leaves nothing behind of a message sent while the chat is made", async () => {
+    const upload = rs.spyOn(XMLHttpRequest.prototype, "open");
+    rs.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(() => {});
+    const call = await callFromDraft();
+    await call.user.click(screen.getByRole("button", { name: "Send" }));
+    cleanup();
+    await call.made();
+
+    await waitFor(() =>
+      expect(upload).toHaveBeenCalledWith("POST", "/api/chat/sessions/topic-9/turns"),
+    );
+    expect(loadChatDraft(NEW_TOPIC_DRAFT)).toBeNull();
+    expect(loadChatDraft("topic-9")).toBeNull();
   });
 });
 

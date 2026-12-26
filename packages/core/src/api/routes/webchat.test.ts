@@ -1,7 +1,6 @@
 import { type Action, withAccounts } from "../../apps/actions/types.js";
 import { getProjectsRoot } from "../../paths.js";
 import { canVacuumTraces } from "../../webchat/trace-archive-maintenance.js";
-import { SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
 import { ConciergeService, type ConciergeDeps } from "../../concierge/service.js";
 import { askQuestionToolOutput, type Question, questionCardUi } from "../../agent/index.js";
 import { connectCardUiFromProps } from "../../core/connect-service-tool.js";
@@ -3674,7 +3673,7 @@ describe("Webchat API", () => {
     }
   });
 
-  it("puts the voice conversation's note after the spoken note, for that turn only, and stores only the words", async () => {
+  it("opens a spoken turn's prompt with what its meeting says first, for that turn only, and stores only the words", async () => {
     const prompts: string[] = [];
     deps.agentSessionManager = fakeSessionManager(async () => ({
       key: { agentName: "main", channelThreadKey: "webchat:test" },
@@ -3697,22 +3696,14 @@ describe("Webchat API", () => {
     rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
     const { runtime } = createWebchatRuntime(deps);
     const id = await conciergeTopic();
-    await runtime.sendSpoken(
-      id,
-      "念一下",
-      undefined,
-      undefined,
-      "<voice_offer>asked</voice_offer>",
-    );
-    expect(prompts[0]).toMatch(
-      typedByGuardian("念一下", `${SPOKEN_TURN_NOTE}\n<voice_offer>asked</voice_offer>\n\n`),
-    );
+    await runtime.sendSpoken(id, "念一下", undefined, undefined, "The meeting begins.");
+    expect(prompts[0]).toMatch(typedByGuardian("念一下", "The meeting begins.\n\n"));
     const words = (await deps.webchatRepo.getMessages(id)).filter((m) => m.role === "user");
     expect(JSON.parse(words.at(-1)?.content ?? "[]")).toEqual([
       { type: "text", content: "念一下" },
     ]);
     await runtime.sendSpoken(id, "明天呢");
-    expect(prompts[1]).toMatch(typedByGuardian("明天呢", `${SPOKEN_TURN_NOTE}\n\n`));
+    expect(prompts[1]).toMatch(typedByGuardian("明天呢"));
   });
 
   it("rejects a spoken input whose agent cannot be opened, rather than waiting for a turn", async () => {
@@ -3984,6 +3975,27 @@ describe("Webchat API", () => {
     expect(generateTitle).toHaveBeenCalledOnce();
     expect((await deps.webchatRepo.getSession("concierge"))?.name).toBe("Concierge");
     expect((await deps.webchatRepo.getSession("topic-2"))?.name).toBe("Trips");
+
+    // Rome spoke there first, as when a voice conversation starts the chat.
+    await deps.webchatRepo.createSession(
+      "topic-3",
+      "",
+      undefined,
+      undefined,
+      null,
+      undefined,
+      "core:concierge",
+    );
+    await deps.webchatRepo.addBackendReplyMessage("topic-3", "start-turn", "I'm here.");
+    await app.request("/chat/sessions/topic-3/turns", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Plan my week" }),
+    });
+    await rs.waitFor(async () =>
+      expect((await deps.webchatRepo.getSession("topic-3"))?.name).toBe("Calendar"),
+    );
+    expect(generateTitle).toHaveBeenLastCalledWith("Plan my week");
   });
 
   it("does not delay the turn terminal event while conversation naming is still running", async () => {
@@ -11266,15 +11278,6 @@ describe("Webchat API", () => {
       expect(prompts[1].startsWith("<workspace_context/>\n\n")).toBe(true);
       expect(prompts[2]).not.toContain("workspace_context");
       expect(prompts[3]).toContain("surfaces open in their workspace");
-    });
-
-    it("opens a spoken turn's prompt with the voice note, for that turn only, and stores only the words", async () => {
-      const { send, lastUser } = await setup();
-      await send({ text: "明天几点开会", spoken: true });
-      expect(prompts[0]).toMatch(typedByGuardian("明天几点开会", `${SPOKEN_TURN_NOTE}\n\n`));
-      expect(await lastUser()).toEqual([{ type: "text", content: "明天几点开会" }]);
-      await send({ text: "typed" });
-      expect(prompts[1]).toMatch(typedByGuardian("typed"));
     });
 
     it("rejects an id that is not a message of this chat", async () => {

@@ -2939,34 +2939,6 @@ describe("Concierge tools", () => {
     expect(await s.tasks.repo.get("task-1")).toMatchObject({ title: clipped });
   });
 
-  it("chat_start keeps how the task is said aloud, and leaves out one too long", async () => {
-    const s = setup();
-    const started = await s.tool("chat_start", {
-      title: "Voice bug",
-      spokenName: "查语音第二句不念的事",
-      brief: "查一下语音第二句为什么不念",
-    });
-    expect(started.isError).not.toBe(true);
-    expect(await s.tasks.repo.get("task-1")).toMatchObject({
-      title: "Voice bug",
-      spokenName: "查语音第二句不念的事",
-    });
-
-    const long = await s.tool("chat_start", {
-      title: "Hotels",
-      spokenName: "找".repeat(51),
-      brief: "Find a hotel",
-    });
-    expect(long.isError).not.toBe(true);
-    expect(await s.tasks.repo.get("task-2")).toMatchObject({ title: "Hotels", spokenName: null });
-  });
-
-  it("chat_start leaves a task it gave no spoken name without one", async () => {
-    const s = setup();
-    await s.tool("chat_start", { title: "Build", brief: "Build it", spokenName: " " });
-    expect((await s.tasks.repo.get("task-1"))?.spokenName).toBeNull();
-  });
-
   it("chat_start names the chat with a title of exactly 50 characters, counted in graphemes", async () => {
     const s = setup();
     // 49 letters and one emoji of several code points: 50 characters as a person counts them.
@@ -8278,6 +8250,16 @@ describe("Concierge provider recovery", () => {
 });
 
 describe("Concierge chats", () => {
+  it("runs a turn that concerns one chat alone in that chat or nowhere", async () => {
+    const s = setup({ startEvents: false });
+    expect(await s.service.runTurnInChat(TOPIC_CHAT, "The call is over", {})).toBe(true);
+    expect(s.backendTurns.at(-1)).toMatchObject({ threadId: TOPIC_CHAT });
+    const ran = s.backendTurns.length;
+    s.deps.webchatRepo.getSession = (async () => null) as never;
+    expect(await s.service.runTurnInChat(TOPIC_CHAT, "The call is over", {})).toBe(false);
+    expect(s.backendTurns).toHaveLength(ran);
+  });
+
   it("opens a topic chat's runtime before its first background turn, as its first message would", async () => {
     const s = setup({ startEvents: false });
     s.deps.sessionRepository.current = (async (key: string) =>

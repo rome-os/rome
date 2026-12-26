@@ -1,10 +1,11 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import { ChevronLeft } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { cn } from "@/lib/utils";
 import type { ConciergeActivity } from "@rome/api-types/concierge-activity";
 import { RomeMascot } from "./RomeMascot";
+import { VoiceCallBadge, VoiceCallCard, VoiceCallClock } from "./VoiceCallHeader";
 
 /** The kinds that are work under way, whose status line shimmers. */
 const WORKING = new Set<ConciergeActivity["kind"]>(["working", "tool", "tasks"]);
@@ -48,6 +49,10 @@ export const CONCIERGE_TITLEBAR_SLOT = "conciergeTitlebar";
  * columns, so its width is a share of the header's and does not widen the
  * middle column the buttons are placed around. Without the badge, the name
  * tag takes the first row and the status the second.
+ *
+ * While a voice conversation talks in the chat (`call`), the badge grows into
+ * its card, and the name and the status step aside. Folded, the badge is the
+ * call: it opens the card, and the clock takes the name's place.
  */
 export function ConciergeHeaderStatus({
   name,
@@ -55,6 +60,7 @@ export function ConciergeHeaderStatus({
   badge = true,
   avatar,
   showsActivity = true,
+  call,
 }: {
   name: ReactNode;
   /** What the Concierge is doing; an ordinary chat leaves it idle. */
@@ -68,28 +74,40 @@ export function ConciergeHeaderStatus({
    * ordinary chat's header has none, and its name tag may run longer.
    */
   showsActivity?: boolean;
+  /** The voice conversation talking in this chat, as its card or folded into the badge. */
+  call?: "open" | "folded";
 }) {
   const { t } = useTranslation("chat");
   const status = statusText(activity, t);
   const busy = activity.kind !== "idle";
-  const badgeEl = (
-    <div
-      data-concierge-header-badge
-      className={cn(
-        "pointer-events-auto col-start-2 row-start-1 flex size-11 items-center justify-center justify-self-center rounded-full",
-        FLOATING_SURFACE,
-      )}
-    >
-      {avatar ?? (
-        // About 60% of the badge, so the bob and the squash keep inside it.
-        <RomeMascot
-          alive={busy && activity.kind !== "needsYou"}
-          // A touch lighter than the text it sits beside.
-          className="h-6.5 w-auto text-foreground/80"
-        />
-      )}
-    </div>
-  );
+  // A badge that was the call's card a moment ago shrinks back into place.
+  const [cardShown, setCardShown] = useState(false);
+  if (call === "open" && !cardShown) setCardShown(true);
+  const shrinks = cardShown && call !== "open";
+  const badgeEl =
+    call === "open" ? (
+      <VoiceCallCard name={name} avatar={avatar} />
+    ) : (
+      <div
+        data-concierge-header-badge
+        className={cn(
+          "pointer-events-auto col-start-2 row-start-1 flex size-11 items-center justify-center justify-self-center rounded-full",
+          FLOATING_SURFACE,
+          // Solid, so the mascot's screen can take the same colour.
+          "bg-surface supports-[backdrop-filter]:bg-surface [--mascot-screen:var(--surface)]",
+          shrinks && "voice-call-badge",
+        )}
+      >
+        {call ? (
+          <VoiceCallBadge avatar={avatar} />
+        ) : (
+          (avatar ?? (
+            // About 60% of the badge, so the bob and the squash keep inside it.
+            <RomeMascot alive={busy && activity.kind !== "needsYou"} className="h-6.5 w-auto" />
+          ))
+        )}
+      </div>
+    );
   const nameEl = (
     <div
       data-concierge-header-name
@@ -98,6 +116,7 @@ export function ConciergeHeaderStatus({
         // Above the badge, so the tag covers the badge's edge, not the reverse.
         "pointer-events-auto relative z-10 col-start-2 flex h-5 min-w-0 max-w-full items-center justify-self-center rounded-full px-2",
         FLOATING_SURFACE,
+        call === "open" && "invisible",
       )}
     >
       {/* Eight CJK characters at the tag's own size, then an ellipsis. */}
@@ -108,7 +127,7 @@ export function ConciergeHeaderStatus({
           showsActivity ? "max-w-[8em]" : "max-w-[min(16em,calc(100cqw-16rem))]",
         )}
       >
-        {name}
+        {call === "folded" ? <VoiceCallClock /> : name}
       </span>
     </div>
   );
@@ -123,7 +142,7 @@ export function ConciergeHeaderStatus({
           className={cn(
             badge ? "row-start-3" : "row-start-2",
             "col-span-3 col-start-1 mt-1 flex h-6 min-w-0 max-w-[70%] items-center justify-self-center rounded-full px-3",
-            status ? cn("pointer-events-auto", FLOATING_SURFACE) : "sr-only",
+            status && call !== "open" ? cn("pointer-events-auto", FLOATING_SURFACE) : "sr-only",
           )}
         >
           <span

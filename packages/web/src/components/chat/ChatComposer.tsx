@@ -169,6 +169,8 @@ export interface ChatComposerHandle {
    * hide the composer.
    */
   stopVoiceInput: () => void;
+  /** Starts a voice conversation in this chat, from the guardian's click. Only a Concierge chat's field holds one. */
+  startVoiceConversation?: () => void;
 }
 
 export interface ChatComposerProps {

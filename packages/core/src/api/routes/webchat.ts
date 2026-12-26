@@ -202,7 +202,7 @@ import { EMPTY_WORKSPACE_CONTEXT } from "../../core/sticky-headers.js";
 import { appPagePath } from "../../concierge/app-context.js";
 import { visitorChatRoutes } from "./visitor-chat.js";
 import { APP_VISITOR_AGENT_ID, CONCIERGE_AGENT_ID, isVisitorChat } from "../../webchat/privacy.js";
-import { type ReplyTurn, SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
+import type { ReplyTurn } from "../../voice-conversation/conversation.js";
 import { gatherDelivered } from "../../voice-conversation/delivered-reply.js";
 import type {
   BackendEmitOptions,
@@ -1240,21 +1240,21 @@ export interface WebchatRuntime {
   sendAsGuardian(chatId: string, text: string): Promise<void>;
   /**
    * Sends what the guardian said aloud in a voice conversation as their message,
-   * marked spoken, ending any turn the chat is running. Resolves with the reply:
+   * ending any turn the chat is running. Resolves with the reply:
    * the turn that answers it, or, for an agent whose text is private, the
    * messages that turn adds to the chat. Throws the route's error, and also for
    * a chat the guardian may not open or a send that started no turn. Once
    * `signal` aborts, it lets go of what it gathered and rejects. `inputId`
-   * names the stored message, as a composer's send does. `note`, from the
-   * voice conversation, follows the spoken note in the turn's prompt, for that
-   * turn only, and is never stored.
+   * names the stored message, as a composer's send does. `opening`, from the
+   * voice conversation, opens the turn's prompt, for that turn only, and is
+   * never stored.
    */
   sendSpoken(
     chatId: string,
     text: string,
     signal?: AbortSignal,
     inputId?: string,
-    note?: string,
+    opening?: string,
   ): Promise<ReplyTurn>;
   /** Whether `sendSpoken` would take a turn for `chatId`: one the ambient session actor may open. */
   canSendSpoken(chatId: string): Promise<boolean>;
@@ -4608,12 +4608,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
      * turn only; never persisted.
      */
     workspace?: WorkspaceContextSnapshot;
-    /**
-     * The guardian said this aloud in a voice conversation. Adds a line to the
-     * model's prompt for this turn only, asking for a short spoken answer. It
-     * is never persisted. Rome's voice conversation sets it.
-     */
-    spoken?: boolean;
     /** How the input treats a running turn. See `InputPriority`. */
     priority?: unknown;
     /**
@@ -4730,8 +4724,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       taskInput?: TaskInputClaim;
       /** Gets the turn this input starts or joins, once the input is submitted. */
       onTurn?: (turn: Promise<AgentTurnHandle>) => void;
-      /** The voice conversation's note for a spoken input, after the spoken note. */
-      spokenNote?: string;
+      /** Opens the model's prompt for this turn only, never persisted: a call's start prompt. */
+      opening?: string;
     } = {},
   ): Promise<RouteAnswer> => {
     try {
@@ -5098,10 +5092,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       ...(comments ? commentsSection(comments.prompt) : []),
       ...currentMessageSection(turnPrompt, writer),
     ].join("\n");
-    const repliedPrompt =
-      body.spoken === true
-        ? `${[SPOKEN_TURN_NOTE, said.spokenNote].filter(Boolean).join("\n")}\n\n${quotedPrompt}`
-        : quotedPrompt;
+    const repliedPrompt = said.opening ? `${said.opening}\n\n${quotedPrompt}` : quotedPrompt;
     // A Concierge turn opens with the chat it runs in and the person whose
     // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
     const conciergeChat = isConciergeChat(session)
@@ -5136,8 +5127,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
 
+    // Rome may speak in a topic chat before the guardian does, as when a voice
+    // conversation starts it: it is named by the message that finds it unnamed.
+    const unnamedTopic =
+      isConciergeChat(session) && !isMainConciergeChat(session) && session.name === "";
     const firstMessageForTitle =
-      messageCount === 0
+      messageCount === 0 || unnamedTopic
         ? body.text?.trim() || (savedUploads[0] ? `Upload: ${savedUploads[0].name}` : displayText)
         : undefined;
 
@@ -5234,9 +5229,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // A task chat is named by the task that started it, so its first message
     // does not rename it.
     const autoTitle =
-      session.triggerKind !== TASK_CHAT_TRIGGER_KIND &&
-      (policy.autoTitle ||
-        (isConciergeChat(session) && !isMainConciergeChat(session) && session.name === ""));
+      session.triggerKind !== TASK_CHAT_TRIGGER_KIND && (policy.autoTitle || unnamedTopic);
 
     // Build the durable transcript payload before acquiring the AgentSession.
     // A recoverable model-resolution failure is still an accepted user turn:
@@ -6455,7 +6448,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       }
     },
     canSendSpoken: async (chatId) => (await spokenRefusal(chatId)) === null,
-    async sendSpoken(chatId, text, signal, inputId = randomUUID(), note) {
+    async sendSpoken(chatId, text, signal, inputId = randomUUID(), opening) {
       const refusal = await spokenRefusal(chatId);
       if (refusal) throw new Error(refusal);
       // An agent whose text is private answers with the messages its tools add,
@@ -6472,8 +6465,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       try {
         const sent = await handleChatSend(
           chatId,
-          { inputId, text, spoken: true, priority: "now" },
-          { onTurn: (turn) => (started.turn = turn), ...(note ? { spokenNote: note } : {}) },
+          { inputId, text, priority: "now" },
+          { onTurn: (turn) => (started.turn = turn), ...(opening ? { opening } : {}) },
         );
         if (sent.status >= 400) throw new Error(routeError(sent));
         // A send whose agent could not be opened records a failed turn and submits none.

@@ -159,7 +159,10 @@ export const UserMessage = memo(
             {bubble}
             {actions}
           </div>
-          <AgentAvatar label={name} mark={<RomeMascot className="h-1/2 w-auto" />} />
+          <AgentAvatar
+            label={name}
+            mark={<RomeMascot className="h-1/2 w-auto [--mascot-screen:var(--surface-muted)]" />}
+          />
         </div>
       );
     }
