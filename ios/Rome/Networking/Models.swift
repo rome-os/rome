@@ -1080,9 +1080,6 @@ struct InstalledApp: Codable, Identifiable, Hashable, Sendable {
     var description: String?
     /// `/api/apps/<id>/icon` when the app has one.
     var iconUrl: String?
-    /// The icon's glyph alone, black on nothing, which a chat row tints. An
-    /// older server leaves it out.
-    var markUrl: String?
     /// The installed version: a new one may bring a new icon.
     var version: String?
     /// `/full/apps/<id>`, set only when the app is running and has a page.

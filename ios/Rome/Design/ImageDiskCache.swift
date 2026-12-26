@@ -167,11 +167,6 @@ enum CachedImage {
         return image
     }
 
-    /// Whether what is stored for `key` was drawn from `version` of its source.
-    static func isStored(instance: String, key: String, version: String, cache: ImageDiskCache = .shared) -> Bool {
-        cache.entry(instance: instance, key: key)?.stamp.version == version
-    }
-
     /// Fetches the source and, when it differs from what is stored, draws and
     /// stores it and answers the new image; nil when nothing changed or it
     /// failed. `account`: whose image it is; once that account has ended, it
