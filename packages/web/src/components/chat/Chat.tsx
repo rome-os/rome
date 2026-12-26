@@ -486,9 +486,11 @@ export interface ChatProps {
   onSessionCreated?: (sessionId: string) => void;
   /**
    * Creates the session a draft's first send goes to, in place of an ordinary
-   * dashboard chat, as a Concierge topic chat does. Answers its id.
+   * dashboard chat, as a Concierge topic chat does. A voice conversation
+   * started in the draft creates it too. Answers its id. `sending` says
+   * whether a message of the draft is on its way to it.
    */
-  startSession?: () => Promise<string>;
+  startSession?: (sending: () => boolean) => Promise<string>;
   /** A topic chat draft's working folders, shown with its suggestions until its first send. */
   draftFolders?: ReactNode;
   /**
@@ -2522,7 +2524,8 @@ export function Chat({
   // left: the chat is made, but nothing moves to it.
   const startConversationChat = useCallback(async () => {
     if (!startSession) throw new Error("This draft cannot start a chat");
-    const id = await ensureSession(startSession);
+    // A message sent meanwhile waits for the same chat.
+    const id = await ensureSession(() => startSession(() => creatingSessionRef.current));
     if (isMountedRef.current) adoptSession(id);
     return id;
   }, [startSession, ensureSession, adoptSession]);
@@ -2542,7 +2545,7 @@ export function Chat({
         try {
           sendingSessionId = await ensureSession(async () =>
             startSession
-              ? startSession()
+              ? startSession(() => true)
               : (
                   await createSession({
                     name: t("sidebar.newChat"),

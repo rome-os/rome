@@ -7,6 +7,7 @@ import {
   clearAllChatDrafts,
   clearChatDraft,
   clearSentChatDraft,
+  clearUnchangedChatDraft,
   currentAuthEpoch,
   forgetChatDraftsForTests,
   holdsUnsavedDrafts,
@@ -16,6 +17,7 @@ import {
   MAX_STORED_ATTACHMENT_BYTES,
   MAX_STORED_ATTACHMENTS,
   NEW_CHAT_DRAFT,
+  NEW_TOPIC_DRAFT,
   reloadChatDraftsForTests,
   settleChatDraftWritesForTests,
   restoreUnsentChatDraft,
@@ -158,6 +160,24 @@ describe("a chat draft in IndexedDB", () => {
 
     expect(loadChatDraft("chat-a")?.uploads).toHaveLength(MAX_STORED_ATTACHMENTS);
     expect(loadChatDraft("old")).toBeNull();
+  });
+
+  it("moves to the chat it became with its files, which a reload keeps", async () => {
+    save(NEW_TOPIC_DRAFT, {
+      text: "half a thought",
+      uploads: [{ id: "u1", file: new File(["fixture"], "plan.txt") }],
+    });
+    await settleChatDraftWritesForTests();
+    const seen = loadChatDraft(NEW_TOPIC_DRAFT)!;
+    save(NEW_TOPIC_DRAFT, { text: "newer" });
+
+    save("chat-a", clearUnchangedChatDraft(NEW_TOPIC_DRAFT, seen));
+    await reloadChatDraftsForTests();
+
+    expect(loadChatDraft(NEW_TOPIC_DRAFT)).toMatchObject({ text: "newer", uploads: [] });
+    const moved = loadChatDraft("chat-a");
+    expect(moved?.text).toBe("");
+    expect(await moved?.uploads[0].file.text()).toBe("fixture");
   });
 
   it("is gone after a logout, in this tab and after a reload", async () => {
