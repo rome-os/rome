@@ -80,6 +80,8 @@ export function openCodeToolGrant(grant: Grant) {
       const name = "rome_" + group + "_" + tool.name;
       if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name) || catalog.has(name)) denied();
       const input = structuredClone(tool.inputSchema);
+      // Rome subagent schemas imply an object. The SDK adds that type on the wire.
+      if (input.type === undefined && input.properties) input.type = "object";
       const validate = schemas.compile(input);
       if ("$async" in validate) denied();
       catalog.set(name, { group, name: tool.name, endsTurn: tool.endsTurn === true, validate });

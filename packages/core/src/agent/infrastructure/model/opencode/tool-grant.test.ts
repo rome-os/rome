@@ -170,3 +170,20 @@ it("revocation during an effect blocks the queued sibling and a clean restart", 
   expect(grant.settled).toBe(false);
   expect(grant.canRequest()).toBe(false);
 });
+
+it("makes the implicit subagent object explicit without changing Rome's schema", () => {
+  const inputSchema = { properties: { prompt: { type: "string" } }, required: ["prompt"] };
+  const grant = openCodeToolGrant({
+    ...binding,
+    signal: new AbortController().signal,
+    allowed: () => true,
+    usedIDs: new Set(),
+    tools: {
+      listTools: (group) =>
+        group === "subagents" ? [{ name: "child", description: "child", inputSchema }] : [],
+      callTool: async () => result(),
+    },
+  });
+  expect(grant.definitions[0].input).toEqual({ ...inputSchema, type: "object" });
+  expect(inputSchema).not.toHaveProperty("type");
+});
