@@ -34,8 +34,8 @@ internal class ComposerState(
     /** A text was put in from outside ([prefill]): the field takes the keyboard once, then [focusTaken]. */
     var wantsFocus by mutableStateOf(false)
         private set
-    /** What was put in before the draft was read: it goes after what the draft holds. */
-    private val waiting = mutableListOf<() -> Unit>()
+    /** What was put in before the draft was read, or while the field was [held]: it goes after what the draft holds. */
+    private val waiting = mutableListOf<(ComposerState) -> Unit>()
     val files = ComposerFiles(discard = { drafts?.discard(it) })
     val draft get() = Draft(text, files.picked, replyTo)
 
@@ -47,7 +47,7 @@ internal class ComposerState(
      * A voice conversation is making the blank page's chat, whose page then takes this one's place:
      * the field takes no edits until then, as on iOS, for they would go with the page.
      */
-    var held by mutableStateOf(false)
+    private var held by mutableStateOf(false)
     val canEdit get() = restored && !held
     private var failure by mutableStateOf<DraftStore.ReadFailure?>(null)
     val failed get() = failure != null
@@ -81,8 +81,7 @@ internal class ComposerState(
                         replace(live)
                         lastSnapshot = live
                     }
-                    waiting.forEach { it() }
-                    waiting.clear()
+                    if (canEdit) putIn(this@ComposerState)
                     scope.launch { snapshotFlow { draft }.collect(::save) }
                 }
                 // The live draft works offline. Only the server's first page can confirm a send.
@@ -108,6 +107,23 @@ internal class ComposerState(
         lastSnapshot = value
     }
 
+    /** Takes no edits until [release]. */
+    fun hold() {
+        held = true
+    }
+
+    /** What was put in meanwhile goes into the made chat's composer, or in here when no chat was made. */
+    fun release(made: ComposerState?) {
+        held = false
+        if (made != null) putIn(made) else if (canEdit) putIn(this)
+    }
+
+    private fun putIn(to: ComposerState) {
+        val all = waiting.toList()
+        waiting.clear()
+        all.forEach { it(to) }
+    }
+
     /** A recovered send or a take-back can change the draft even while the field is read-only. */
     fun dictationWriter(): (String) -> Boolean {
         val base = text
@@ -122,21 +138,21 @@ internal class ComposerState(
 
     /**
      * Puts a starting text (an app idea, a quote from an app) into the field, unsent, after what
-     * it holds, for the guardian to finish. Before the draft is read it waits for it.
+     * it holds, for the guardian to finish. While the field takes no edits it waits.
      */
     fun prefill(value: String) {
         if (!canEdit) {
-            waiting += { prefill(value) }
+            waiting += { it.prefill(value) }
             return
         }
         text = cc.romeos.mobile.apps.ComposerPrefill.merged(text, value)
         wantsFocus = true
     }
 
-    /** Puts in what another app shared, unsent, after what the composer holds. Before the draft is read it waits for it. */
+    /** Puts in what another app shared, unsent, after what the composer holds. While the field takes no edits it waits. */
     fun <T> receive(text: String?, photos: List<T>, files: List<T>, read: suspend (T, photo: Boolean) -> Picked) {
         if (!canEdit) {
-            waiting += { receive(text, photos, files, read) }
+            waiting += { it.receive(text, photos, files, read) }
             return
         }
         if (photos.isNotEmpty()) pick(photos, photos = true) { read(it, true) }

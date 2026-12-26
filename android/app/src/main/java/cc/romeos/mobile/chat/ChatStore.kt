@@ -974,17 +974,17 @@ class ChatStore(
             publish { it.copy(startFailure = null) }
             makeChat()
         }
-        composer.held = true
+        composer.hold()
         try {
             making?.join()
         } finally {
-            composer.held = false
+            composer.release(made?.composer)
         }
-        return made
+        return made?.sessionId
     }
 
     /** The chat [makeChat] made. */
-    private var made: String? = null
+    private var made: ChatStore? = null
 
     /**
      * Makes the blank page's chat, once: every send waiting then goes to it in order. When it
@@ -1020,7 +1020,7 @@ class ChatStore(
                 publish { it.copy(startFailure = reason) }
                 return@launch
             }
-            made = chat.sessionId
+            made = chat
             val sends = pending
             for (send in sends) chat.carry(send, pendingFiles[send.id].orEmpty())
         }

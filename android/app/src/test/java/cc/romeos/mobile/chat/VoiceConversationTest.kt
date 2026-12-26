@@ -200,12 +200,14 @@ class VoiceConversationTest {
         tap { page.composer.text = "typed too early" }
         assertFalse(page.composer.canEdit)
         assertEquals("", page.composer.text)
+        // What another app shares to the page meanwhile goes to the chat it becomes.
+        tap { page.prefill("shared") }
         making.countDown()
         waitFor { space.current.value!!.sessionId == "topic-1" }
         // The made chat's field takes a draft while the conversation runs.
         val chat = space.current.value!!
         tap { chat.composer.open() }
-        waitFor { chat.composer.canEdit }
+        waitFor { chat.composer.text == "shared" }
         tap { chat.composer.text = "typed now" }
         assertEquals("typed now", chat.composer.text)
         tap { space.close() }
@@ -213,16 +215,21 @@ class VoiceConversationTest {
 
     @Test fun aBlankPageWhoseChatCannotBeMadeSaysWhyAndCanTryAgain() {
         startFails = true
+        making = CountDownLatch(1)
         val space = workspace()
         tap { space.newChat() }
         val page = space.current.value!!
+        tap { page.composer.open() }
+        waitFor { page.composer.ready }
         tap { space.startConversation(page) }
+        waitFor { !page.composer.canEdit }
+        tap { page.prefill("shared") }
+        making.countDown()
         waitFor { !space.calls!!.call.value.active }
         assertEquals("No room", page.state.value.startFailure)
         assertNull(space.calls!!.call.value.notice)
-        // The field takes edits again.
-        tap { page.composer.open() }
-        waitFor { page.composer.canEdit }
+        // The field takes edits again, and what was shared meanwhile.
+        waitFor { page.composer.canEdit && page.composer.text == "shared" }
         startFails = false
         space.talk()
         waitFor { space.current.value!!.sessionId == "topic-1" }
