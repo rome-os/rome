@@ -197,7 +197,7 @@ describe("UpgradeIndicator", () => {
     const user = userEvent.setup();
 
     await user.click(await screen.findByRole("button", { name: OFFER }));
-    expect(await screen.findByText("Upgrade Milo to 1.2.0?")).toBeTruthy();
+    expect(await screen.findByText("Upgrade Milo to 1.2.0? (current version 1.1.0)")).toBeTruthy();
     expect(backend.upgradeRequests).toHaveLength(0);
     // The Rome logo marks the dialog, not a lettered placeholder tile.
     const dialog = screen.getByRole("dialog");
@@ -257,7 +257,7 @@ describe("UpgradeIndicator", () => {
     const user = userEvent.setup();
     await confirm(user);
 
-    expect(await screen.findByText("Upgrade Milo to 1.3.0?")).toBeTruthy();
+    expect(await screen.findByText("Upgrade Milo to 1.3.0? (current version 1.1.0)")).toBeTruthy();
     expect(
       screen.getByText(
         "A newer version (1.3.0) was published in the meantime — confirm again to upgrade to it.",
