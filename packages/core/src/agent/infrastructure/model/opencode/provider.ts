@@ -5,7 +5,7 @@ import type {
   ModelSessionEvent,
   ModelTurnResultEvent,
 } from "../../../domain/model-port.js";
-import { ROME_TOOL_GROUPS } from "../../../domain/rome-tools.js";
+import { ROME_TOOL_GROUPS, type RomeTools } from "../../../domain/rome-tools.js";
 import { AsyncMessageQueue } from "../anthropic/async-message-queue.js";
 
 interface Turn {
@@ -36,7 +36,11 @@ interface Pending {
   reject(error: Error): void;
 }
 
-export function openCodeProvider(driver: OpenCodeDriver): ModelProvider {
+/** A text driver cannot silently drop a tool surface. Bind the live callbacks
+ * in the parent, once per session, never in shared provider state. */
+export function openCodeProvider(
+  source: OpenCodeDriver | { bindTools(tools: RomeTools): OpenCodeDriver },
+): ModelProvider {
   return {
     id: "opencode",
     builtinTools: new Set(),
@@ -52,9 +56,11 @@ export function openCodeProvider(driver: OpenCodeDriver): ModelProvider {
         config.outputSchema ||
         config.reasoningEffort ||
         Object.keys(config.externalMcpServers ?? {}).length ||
-        ROME_TOOL_GROUPS.some((group) => tools.listTools(group).length)
+        (typeof source === "function" &&
+          ROME_TOOL_GROUPS.some((group) => tools.listTools(group).length))
       )
         throw new Error("Unsupported OpenCode session");
+      const driver = typeof source === "function" ? source : source.bindTools(tools);
       const resume = thread.kind === "resume" ? thread.modelThreadId : undefined;
       const events = new AsyncMessageQueue<ModelSessionEvent>();
       const inbox = new AsyncMessageQueue<Pending>();

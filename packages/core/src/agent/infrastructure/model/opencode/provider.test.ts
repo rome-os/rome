@@ -142,3 +142,35 @@ it("never silently drops a requested capability or changes a model", async () =>
   }
   await session.close();
 });
+
+it("keeps concurrent tool callbacks on their own session", async () => {
+  const provider = openCodeProvider({
+    bindTools(tools) {
+      return async (_request, use) => {
+        await use({
+          sessionID: tools.listTools("actions")[0].name,
+          async run(turn) {
+            turn.accepted();
+            const output = await tools.callTool("actions", "read", {});
+            return { ...result, content: output.content[0].text };
+          },
+        });
+      };
+    },
+  });
+  async function run(name: string) {
+    const session = await provider.openSession({
+      ...params,
+      tools: {
+        listTools: () => [{ name, description: name, inputSchema: {} }],
+        callTool: async () => ({ content: [{ type: "text", text: name }] }),
+      },
+    });
+    expect(session.modelThreadId).toBe(name);
+    await session.sendUserInput(input);
+    const event = await session.events[Symbol.asyncIterator]().next();
+    expect(event.value).toEqual({ ...result, content: name });
+    await session.close();
+  }
+  await Promise.all([run("one"), run("two")]);
+});
