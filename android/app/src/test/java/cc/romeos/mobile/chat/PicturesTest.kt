@@ -21,6 +21,18 @@ class PicturesTest {
         assertEquals(pictures.map { it.link }, pictures.map { it.thumb })
     }
 
+    /** A video or audio file written as an image plays from its tile: the viewer has no page for it. */
+    @Test fun aVideoOrRecordingIsNoPicture() {
+        val text = "![Clip](/api/assets/a.mp4)\n![b](/api/assets/b.png)\n| ![Memo](</projects/my trip/c.M4A>) |\n```pictures\n![D](https://x.example/d.webm?v=2)\n![e](https://x.example/e.jpg)\n```"
+        assertEquals(listOf("/api/assets/b.png", "https://x.example/e.jpg"), Pictures.ofMarkdown(text, "Image").map { it.link })
+        assertEquals(FileOpening.Video, ChatLinks.media("/api/assets/a.mp4"))
+        assertEquals(FileOpening.Audio, ChatLinks.media("</projects/my trip/c.M4A>"))
+        assertEquals(FileOpening.Audio, ChatLinks.media("$origin/projects/a%20b.mp3#t=5"))
+        assertEquals(FileOpening.Video, ChatLinks.media("https://x.example/d.webm?v=2"))
+        assertEquals(null, ChatLinks.media("https://x.example/a.png?from=a.mp4"))
+        assertEquals(null, ChatLinks.media("/api/assets/a"))
+    }
+
     @Test fun picturesInCodeAreText() {
         val text = "```\n![a](https://x.example/a.jpg)\n```\n`![b](https://x.example/b.jpg)` ![c](https://x.example/c.jpg)\n~~~~\n![d](https://x.example/d.jpg)\n```\n~~~~"
         assertEquals(listOf("https://x.example/c.jpg"), Pictures.ofMarkdown(text, "Image").map { it.link })
