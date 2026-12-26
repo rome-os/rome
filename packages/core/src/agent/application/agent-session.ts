@@ -1941,7 +1941,10 @@ async function openSession(
       ...(setup.source.definition.policy?.delegatesWork || onConnection
         ? { imageReader: false as const }
         : {}),
-      reasoningEffort: reasoningEffortOf(setup),
+      // OpenCode uses the upstream default, not the agent's Claude/Codex
+      // effort. Pass an explicit pick through so unsupported picks fail.
+      reasoningEffort:
+        resolution.modelProvider.id === "opencode" ? openedEffort : reasoningEffortOf(setup),
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
       externalMcpServers: setup.source.externalMcpServers,

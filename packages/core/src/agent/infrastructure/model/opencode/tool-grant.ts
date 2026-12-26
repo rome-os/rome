@@ -51,13 +51,11 @@ function denied(): never {
   throw new Error("OpenCode tool call not authorized");
 }
 
-/** Parent only. Revoke before handing control to another input, even on failure. */
-export function openCodeToolGrant(grant: Grant) {
-  const { sessionID, inputID, tools, signal, usedIDs, allowed } = grant;
-  const mutex = new Mutex();
-  const calls = new Map<string, { call: Call; result: RomeToolResult }>();
-  let paused = false;
-  let failed = false;
+export function openCodeToolCatalog({
+  tools,
+  signal,
+  allowed,
+}: Pick<Grant, "tools" | "signal" | "allowed">) {
   const catalog = new Map<
     string,
     {
@@ -88,6 +86,17 @@ export function openCodeToolGrant(grant: Grant) {
       definitions.push({ name, description: tool.description, input });
     }
   }
+  return { catalog, definitions };
+}
+
+/** Parent only. Revoke before handing control to another input, even on failure. */
+export function openCodeToolGrant(grant: Grant) {
+  const { sessionID, inputID, tools, signal, usedIDs, allowed } = grant;
+  const mutex = new Mutex();
+  const calls = new Map<string, { call: Call; result: RomeToolResult }>();
+  let paused = false;
+  let failed = false;
+  const { catalog, definitions } = openCodeToolCatalog({ tools, signal, allowed });
   const active = () => !paused && !failed && !signal.aborted;
   async function execute(raw: unknown) {
     const parsed = invocation.safeParse(raw);
