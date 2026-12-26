@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.15](https://github.com/rome-os/rome/compare/ui-v0.3.14...ui-v0.3.15) (2026-12-26)
+
+
+### Features
+
+* **web:** preview text on shared file links ([#3907](https://github.com/rome-os/rome/issues/3907)) ([99aa308](https://github.com/rome-os/rome/commit/99aa308e96b39bbfb6a4a5d2ce67f71de3e92fa8))
+
 ## [0.3.14](https://github.com/rome-os/rome/compare/ui-v0.3.13...ui-v0.3.14) (2026-11-27)
 
 

@@ -1,5 +1,30 @@
 # @rome-os/app-runtime
 
+## [0.12.0](https://github.com/rome-os/rome/compare/app-runtime-v0.11.10...app-runtime-v0.12.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **apps:** ctx.connections.invoke no longer deduplicates writes by requestId. A retried write may repeat its effect. The duplicate result and the request_id_conflict, request_in_progress and rate_limited codes are no longer returned.
+* **app-runtime:** let every app use every connection ([#3762](https://github.com/rome-os/rome/issues/3762))
+
+### Features
+
+* **app-runtime:** add medium reasoning effort ([#3825](https://github.com/rome-os/rome/issues/3825)) ([d7ed42d](https://github.com/rome-os/rome/commit/d7ed42d9a9bcfc181f9266ce85618f3d663e3535))
+* **app-runtime:** let every app use every connection ([#3762](https://github.com/rome-os/rome/issues/3762)) ([d20eef4](https://github.com/rome-os/rome/commit/d20eef4925ecec92b28510c6bef0399ec2397837))
+* **apps:** call connections directly from the app broker ([#3899](https://github.com/rome-os/rome/issues/3899)) ([40343ba](https://github.com/rome-os/rome/commit/40343ba1a8b6224282642f881fee43b7405f0773))
+* **chats:** show who said each message in platform chats ([#3828](https://github.com/rome-os/rome/issues/3828)) ([d90e699](https://github.com/rome-os/rome/commit/d90e699c3ee894520a539c6a1d339d3b75bdf853))
+* **devices:** give agents each device tool as its own action ([#4092](https://github.com/rome-os/rome/issues/4092)) ([c0690c3](https://github.com/rome-os/rome/commit/c0690c361116249180027b705fb44d5974ffad25))
+* **dream:** keep what people outside the team said out of memory ([#3816](https://github.com/rome-os/rome/issues/3816)) ([f24bd95](https://github.com/rome-os/rome/commit/f24bd955e6b302967f5a798c609609ee86033709))
+* **events:** ask for one account's events in a catalog search ([#4230](https://github.com/rome-os/rome/issues/4230)) ([0ea439a](https://github.com/rome-os/rome/commit/0ea439a3cf89cd8e92d27982770482fa23b336cf))
+* **routines:** name the account an event routine listens to ([#4176](https://github.com/rome-os/rome/issues/4176)) ([08a083b](https://github.com/rome-os/rome/commit/08a083b41ff620d2d44377d3222a640ae05892ce))
+* **system:** show on the approval card which account sends ([#4205](https://github.com/rome-os/rome/issues/4205)) ([cf8ec61](https://github.com/rome-os/rome/commit/cf8ec6144ea14bb3aa9faf6c265d5fdde8ba1ea9))
+
+
+### Bug Fixes
+
+* **system:** keep messages to the guardian where they went after a connect ([#4227](https://github.com/rome-os/rome/issues/4227)) ([5bd7d76](https://github.com/rome-os/rome/commit/5bd7d7656cb4e594a29e5c0557c68aabe5a7abd3))
+
 ## [0.11.10](https://github.com/rome-os/rome/compare/app-runtime-v0.11.9...app-runtime-v0.11.10) (2026-12-05)
 
 

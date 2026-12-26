@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.17](https://github.com/rome-os/rome/compare/node-core-v0.1.16...node-core-v0.1.17) (2026-12-26)
+
+
+### Features
+
+* **agent:** teach device actions in place of rome-node ([#4127](https://github.com/rome-os/rome/issues/4127)) ([c6c234d](https://github.com/rome-os/rome/commit/c6c234d2ae328bc17c502df7002555d7b1fc7124))
+* **devices:** give files and screenshots of a computer as files on Rome's disk ([#4124](https://github.com/rome-os/rome/issues/4124)) ([620aa9c](https://github.com/rome-os/rome/commit/620aa9ce1ab2f119e132c5a10f9bc34b6f20338e))
+* **devices:** let a computer describe its own tools ([#4123](https://github.com/rome-os/rome/issues/4123)) ([029fa10](https://github.com/rome-os/rome/commit/029fa10de6ca6facbe0364080043eb91efd9450b))
+* **devices:** offer a computer's commands and windows as actions ([#4116](https://github.com/rome-os/rome/issues/4116)) ([f197c3c](https://github.com/rome-os/rome/commit/f197c3c69ca75c8dea5239d8b87cdc92b7492f35))
+* **devices:** say whether an ability reads personal data ([#4137](https://github.com/rome-os/rome/issues/4137)) ([1eb99c4](https://github.com/rome-os/rome/commit/1eb99c47013fd0c6f7718356b058085a5841b796))
+* **devices:** say which computer needs an update ([#4155](https://github.com/rome-os/rome/issues/4155)) ([7436592](https://github.com/rome-os/rome/commit/74365926891d94f16797666a9ef45ae5b14f4d15))
+* **devices:** say why a device's ability is off ([#4135](https://github.com/rome-os/rome/issues/4135)) ([ae1d7c8](https://github.com/rome-os/rome/commit/ae1d7c8632e8438d8f5ca58d15c043f89ed8dc8e))
+
+
+### Bug Fixes
+
+* **computer-use:** keep working under other apps' windows ([#4204](https://github.com/rome-os/rome/issues/4204)) ([cf7c932](https://github.com/rome-os/rome/commit/cf7c9324117b1ff9d66d8026ba296dfa883fde49))
+
 ## [0.1.16](https://github.com/rome-os/rome/compare/node-core-v0.1.15...node-core-v0.1.16) (2026-12-05)
 
 
