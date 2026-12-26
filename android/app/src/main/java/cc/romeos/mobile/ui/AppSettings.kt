@@ -133,6 +133,7 @@ fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) 
                     SettingsPage.Team -> TeamPage(workspace)
                     SettingsPage.AiData -> AiDataPage(workspace)
                     SettingsPage.ClaudeLogin -> ClaudeLoginPage(workspace)
+                    SettingsPage.Voice -> VoiceSettingsPage(workspace)
                     SettingsPage.SharedLinks -> SharedLinksPage(workspace)
                 }
             }
@@ -190,6 +191,16 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
             val language = LocalConfiguration.current.locales[0]?.language
             SettingsRow(RomeIcons.Language, stringResource(R.string.settings_language), value = languageName(language), outside = true) {
                 openLanguageSettings(context)
+            }
+            // The microphone, and how Rome speaks in a voice conversation; only where there is either.
+            val listens by workspace.voiceInput.collectAsStateWithLifecycle()
+            val speaks by workspace.voiceConversation.collectAsStateWithLifecycle()
+            if (listens || speaks) {
+                val voice = workspace.conversationVoice?.state?.collectAsStateWithLifecycle()?.value
+                FormDivider(start = RowTextStart)
+                SettingsRow(RomeIcons.Voice, stringResource(R.string.settings_voice), value = voice?.speaking?.summary.takeIf { speaks }) {
+                    workspace.openSettingsPage(SettingsPage.Voice)
+                }
             }
         }
         FormSection(header = stringResource(R.string.settings_data_privacy)) {
@@ -320,7 +331,7 @@ internal val RowTextStart = 54.dp
  * Settings) or ↗ (leaves the app); none for a row that only shows its value.
  */
 @Composable
-private fun SettingsRow(
+internal fun SettingsRow(
     icon: ImageVector,
     title: String,
     value: String? = null,

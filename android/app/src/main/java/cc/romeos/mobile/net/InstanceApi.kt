@@ -5,6 +5,7 @@ import cc.romeos.mobile.romeupdate.UpgradeBackend
 import cc.romeos.mobile.romeupdate.UpgradeCheck
 import cc.romeos.mobile.romeupdate.UpgradeStarted
 import cc.romeos.mobile.settings.LanguageSync
+import cc.romeos.mobile.voice.VoiceSpeaking
 import java.io.File
 import java.io.IOException
 import java.util.Locale
@@ -24,6 +25,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl
@@ -38,6 +40,7 @@ import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import okio.BufferedSink
@@ -153,7 +156,10 @@ class InstanceApi(
         call(path, method, body?.toString()?.toRequestBody(JSON), query, slow)
 
     /** Runs a request with any body, renewing the session once on a 401. Returns the body text. */
-    suspend fun call(path: String, method: String, requestBody: RequestBody?, query: Map<String, String?> = emptyMap(), slow: Boolean = false): String {
+    suspend fun call(path: String, method: String, requestBody: RequestBody?, query: Map<String, String?> = emptyMap(), slow: Boolean = false): String =
+        call(path, method, requestBody, query, slow) { it.string() }
+
+    private suspend fun <T> call(path: String, method: String, requestBody: RequestBody?, query: Map<String, String?>, slow: Boolean, read: (ResponseBody) -> T): T {
         // A preview's session: the call waits here, holding no thread, and takes the open's token after.
         session.ready()
         return withContext(callDispatcher) {
@@ -167,13 +173,13 @@ class InstanceApi(
                 val requestBody = requestBody ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
                 val request = signed(Request.Builder().url(url(path, query)).method(method, requestBody), token).build()
                 client.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) return@withContext read(response.body)
                     val text = response.body.string()
                     if (response.code == 401 && attempt == 0) {
                         token = session.renewed(token) ?: throw ApiException(401, "session expired")
                         return@repeat
                     }
-                    if (!response.isSuccessful) throw ApiException(response.code, text.take(4000))
-                    return@withContext text
+                    throw ApiException(response.code, text.take(4000))
                 }
             }
             throw ApiException(401, "session expired")
@@ -458,6 +464,25 @@ class InstanceApi(
     }
 
     suspend fun voiceInput(): VoiceInputInfo = RomeJson.decodeFromString(call("/voice-input"))
+
+    suspend fun voiceConversation(): VoiceConversationInfo = RomeJson.decodeFromString(call("/voice-conversation"))
+
+    suspend fun voiceSpeaking(): VoiceSpeaking = RomeJson.decodeFromString(call("/voice-conversation/settings"))
+
+    suspend fun saveVoiceSpeaking(speaking: VoiceSpeaking): VoiceSpeaking =
+        RomeJson.decodeFromString(call("/voice-conversation/settings", "PUT", RomeJson.encodeToJsonElement(speaking)))
+
+    /** A sample sentence in that voice, at that speed, in the app's language, as a WAV file. */
+    suspend fun voiceSample(speaking: VoiceSpeaking): ByteArray {
+        val body = JsonObject(
+            mapOf(
+                "voice" to JsonPrimitive(speaking.voice),
+                "speed" to JsonPrimitive(speaking.speed),
+                "language" to JsonPrimitive(if (language().startsWith("zh")) "zh" else "en"),
+            ),
+        )
+        return call("/voice-conversation/preview", "POST", body.toString().toRequestBody(JSON), emptyMap(), slow = false) { it.bytes() }
+    }
 
     suspend fun activeTurns(sessionId: String): List<ActiveTurn> =
         RomeJson.decodeFromString(call("/chat/sessions/${seg(sessionId)}/turns"))

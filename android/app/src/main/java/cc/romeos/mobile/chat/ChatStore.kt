@@ -13,6 +13,7 @@ import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
 import cc.romeos.mobile.net.VaultGrant
 import cc.romeos.mobile.net.RoutineRef
+import cc.romeos.mobile.voice.ConversationWords
 import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -142,7 +143,7 @@ class ChatStore(
     private val make: (suspend (ChatStore) -> ChatStore)? = null,
     private val cache: TranscriptCache? = null,
     private val onRead: (String) -> Unit = {},
-) {
+) : ConversationWords {
     /** A new topic chat's blank page: no chat on the server yet. */
     val blank: Boolean get() = make != null
 
@@ -174,6 +175,8 @@ class ChatStore(
     private var thread: ThreadFocus? = null
     /** The blank page's chat being made; the sends meanwhile go to it too. */
     private var making: Job? = null
+    /** The turns a voice conversation sent here, until it ends. */
+    private val voiceSent = mutableSetOf<String>()
     /** The read of the kept messages [showCached] started; one per store. */
     private var cacheRead: Job? = null
     /**
@@ -922,6 +925,67 @@ class ChatStore(
         }
     }
 
+    // A voice conversation in this chat shows the guardian's words as Rome hears them, faint at the
+    // end of the chat, then as the message Rome sent them as, which the stored message replaces by
+    // its id (iOS `TranscriptStore: VoiceConversationWords`).
+
+    override fun voiceHeard(words: String) {
+        val text = words.trim()
+        if (stopped || pending.firstOrNull { it.id == HEARD }?.text.orEmpty() == text) return
+        pending = pending.filter { it.id != HEARD } + listOfNotNull(
+            PendingSend(HEARD, text, SendState.Heard, keepsDraft = false).takeIf { text.isNotEmpty() },
+        )
+        publish { it }
+    }
+
+    override fun voiceTurnSent(text: String, inputId: String) {
+        if (stopped) return
+        val held = messages.any { it.id == inputId } || pending.any { it.id == inputId }
+        pending = pending.filter { it.id != HEARD } + listOfNotNull(
+            PendingSend(inputId, text.trim(), SendState.Sent, keepsDraft = false).takeIf { !held && text.isNotBlank() },
+        )
+        voiceSent += inputId
+        publish { if (concierge) it.copy(running = true) else it }
+        // Rome stores the turn just after it says so, and never announces it: read now, then again,
+        // so the reply never draws above the words it answers.
+        refresh()
+        scope.launch {
+            for (wait in VOICE_TURN_CHECKS) {
+                delay(wait)
+                if (stopped || pending.none { it.id == inputId }) return@launch
+                refresh()
+            }
+        }
+    }
+
+    override fun voiceTurnsRefused() {
+        pending = pending.filter { it.id !in voiceSent }
+        voiceSent.clear()
+        publish { it }
+        refresh()
+    }
+
+    /**
+     * Makes the blank page's chat for a voice conversation started on it, as a first send would,
+     * and answers its id; null when it cannot be made, and the page says why.
+     */
+    suspend fun makeForVoice(): String? {
+        if (making?.isActive != true) {
+            publish { it.copy(startFailure = null) }
+            makeChat()
+        }
+        composer.hold()
+        try {
+            making?.join()
+        } finally {
+            composer.release(made?.composer)
+        }
+        return made?.sessionId
+    }
+
+    /** The chat [makeChat] made. */
+    private var made: ChatStore? = null
+
     /**
      * Makes the blank page's chat, once: every send waiting then goes to it in order. When it
      * cannot be made (a picked computer is offline, a project is gone, an app stopped), no
@@ -939,6 +1003,12 @@ class ChatStore(
                 if (e is CancellationException) throw e
                 val sends = pending
                 pending = emptyList()
+                val reason = (e as? ApiException)?.let { FolderPicking.errorText(it.body) }.orEmpty()
+                // A voice conversation started it: nothing to take back.
+                if (sends.isEmpty()) {
+                    if (!stopped) publish { it.copy(startFailure = reason) }
+                    return@launch
+                }
                 val taken = DraftStore.combined(sends.map { Draft(it.text, pendingFiles.remove(it.id).orEmpty(), it.replyTo) })
                 if (stopped) {
                     for (send in sends) drafts?.release(send.id)
@@ -947,10 +1017,10 @@ class ChatStore(
                 }
                 composer.takeBack(taken)
                 drafts?.takeBack(sessionId, sends.map { it.id }, composer.draft)
-                val reason = (e as? ApiException)?.let { FolderPicking.errorText(it.body) }.orEmpty()
                 publish { it.copy(startFailure = reason) }
                 return@launch
             }
+            made = chat
             val sends = pending
             for (send in sends) chat.carry(send, pendingFiles[send.id].orEmpty())
         }
@@ -1291,6 +1361,12 @@ class ChatStore(
 
 /** After a stop, the waits before each read of whether the turn still runs (iOS: 0.5, 1, 2, 4 s). */
 private val STOP_CHECKS = listOf(500L, 1_000L, 2_000L, 4_000L)
+
+/** The pending row that holds a voice conversation's words while Rome hears them. */
+private const val HEARD = "voice-heard"
+
+/** After a spoken turn, the waits before the chat is read again until it holds the turn (iOS: 1.5, then 3 s). */
+private val VOICE_TURN_CHECKS = listOf(1_500L, 3_000L)
 
 /** How long a notice stays over the chat. */
 private const val NOTICE_MILLIS = 4_000L

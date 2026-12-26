@@ -1,5 +1,6 @@
 package cc.romeos.mobile.ui
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.SharedTransitionLayout
@@ -120,6 +121,12 @@ fun ChatShell(workspace: Workspace, app: AppModel, listShown: MutableState<Boole
             scope.launch { drawerNotices.showSnackbar(resources.getString(message)) }
         }
     }
+    val calling = workspace.voiceCall().active
+    KeepScreenOn(calling)
+    // Before Android 12, Back from the first page closes the app, and the voice conversation with it.
+    // First here, so every page's own Back comes before it.
+    val activity = LocalActivity.current
+    BackHandler(enabled = calling && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) { activity?.moveTaskToBack(true) }
     Box(Modifier.fillMaxSize()) {
         ChatPanes(workspace, app, actions, listShown)
         TopicActionDialogs(actions)
@@ -332,6 +339,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                     entry<Screen.Search>(metadata = ScreenMotion.drawerPage) { (open) ->
                                         SearchPage(
                                             search = open,
+                                            workspace = workspace,
                                             drawerVisible = drawerVisible,
                                             mainId = chats.firstOrNull { it.main }?.id,
                                             onMenu = onMenu,
@@ -457,6 +465,7 @@ fun ChatScreen(
     mainChatApp: InstalledApp? = null,
 ) {
     val page = MaterialTheme.colorScheme.background
+    val call = workspace.voiceCall()
     val state by store.state.collectAsStateWithLifecycle()
     // Where the transcript stands, kept by this screen's place on the back stack while it is covered.
     val place = rememberTranscriptPlace()
@@ -502,7 +511,10 @@ fun ChatScreen(
         // The load bar's height with its gap, while it shows: what is under the header starts below it.
         var barMeasured by remember { mutableStateOf(0.dp) }
         val barHeight = if (LoadBar.of(state) != null) barMeasured else 0.dp
-        val chatTop = top + barHeight
+        // The way back to a voice conversation in another chat, first under the header.
+        var returnMeasured by remember { mutableStateOf(0.dp) }
+        val underHeader = top + if (call.runsElsewhere(store.sessionId) && !compactEditing) returnMeasured else 0.dp
+        val chatTop = underHeader + barHeight
         val chatTopPx = with(density) { chatTop.roundToPx() }
         BoxWithConstraints(modifier.imePadding()) {
             // The conversation keeps one centered column of the readable width at most; the lists
@@ -524,7 +536,7 @@ fun ChatScreen(
                             .fillMaxSize()
                             .readableColumn()
                             .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }
-                            .padding(top = top, bottom = composerHeight),
+                            .padding(top = underHeader, bottom = composerHeight),
                     ) {
                         // A new topic chat starts in the working folders, and with the app, picked here.
                         if (store.blank) NewTopicRow(workspace, state.startFailure)
@@ -599,6 +611,14 @@ fun ChatScreen(
                         modifier = Modifier.align(Alignment.TopEnd).padding(top = chatTop + 4.dp, end = side),
                     )
                 }
+                if (!compactEditing) VoiceReturnBanner(
+                    workspace,
+                    chat = store.sessionId,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = top + 8.dp, start = side, end = side)
+                        .onSizeChanged { if (it.height > 0) returnMeasured = with(density) { it.height.toDp() } + 8.dp },
+                )
                 // Why the newest messages could not be read, under the header; the rows, the reply chain and the pill move below it.
                 LoadBarView(
                     bar = LoadBar.of(state),
@@ -606,11 +626,11 @@ fun ChatScreen(
                     onRetry = store::retryLoad,
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = top + 8.dp, start = side, end = side)
+                        .padding(top = underHeader + 8.dp, start = side, end = side)
                         .onSizeChanged { if (it.height > 0) barMeasured = with(density) { it.height.toDp() } + 8.dp },
                 )
                 // A failed action's notice slides down under the header for a few seconds, below the load bar (iOS `TranscriptBanners`).
-                ChatNoticeBanner(state.notice, Modifier.align(Alignment.TopCenter).padding(top = top + 8.dp + barHeight, start = side, end = side))
+                ChatNoticeBanner(state.notice, Modifier.align(Alignment.TopCenter).padding(top = chatTop + 8.dp, start = side, end = side))
                 // Notices sit over the composer, over the back-to-bottom button while one shows.
                 SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight).widthIn(max = Layout.ReadableWidth))
             }

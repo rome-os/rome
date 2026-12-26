@@ -26,7 +26,12 @@ data class PendingSend(
     val keepsDraft: Boolean = true,
 )
 
-enum class SendState { Sent, Sending, Failed, Unknown }
+enum class SendState {
+    Sent, Sending, Failed, Unknown,
+
+    /** A voice conversation's words as Rome hears them, not sent yet: a faint bubble that still grows. */
+    Heard,
+}
 
 /** Where a bubble sits in a run of agent bubbles, which squares the corners it shares. */
 enum class Position { Single, First, Middle, Last }
