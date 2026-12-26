@@ -72,10 +72,6 @@ sealed interface Row {
     data class ProviderFailure(override val key: String, val part: ProviderFailurePart, val messageId: String) : Row
     /** The main Chat's notice of the tasks one provider failure stopped, with their links. */
     data class ProviderOutage(override val key: String, val part: ProviderOutagePart) : Row
-    /** The chat's last row while it does not follow the default: where it runs, and Back to default. */
-    data class PinnedHint(val hint: cc.romeos.mobile.chat.PinnedHint) : Row {
-        override val key = "pinned-hint"
-    }
     data class WebOnly(override val key: String) : Row
     /** A card to connect a service; `sessionId` is the chat its card tells once it connects. */
     data class Connect(override val key: String, val part: ConnectCardPart, val sessionId: String) : Row

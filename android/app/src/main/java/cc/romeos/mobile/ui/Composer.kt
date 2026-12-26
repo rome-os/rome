@@ -155,6 +155,7 @@ fun Composer(
     var notice by remember { mutableStateOf<Int?>(null) }
     var menu by remember { mutableStateOf(false) }
     var dictation by remember { mutableStateOf<Dictation?>(null) }
+    val model = rememberComposerModel(store, workspace)
     // Send's place (SendPlace): whether it took room as listening began, the last send until its
     // turn's Stop shows, and the last tap on it.
     var roomAtListen by remember { mutableStateOf(false) }
@@ -334,6 +335,7 @@ fun Composer(
         notice = null
         onSent()
     }
+    val showsModel = rows && store.concierge && !store.blank && !listening
 
     Column(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp).navigationBarsPadding(),
@@ -343,6 +345,7 @@ fun Composer(
         // Glass over the chat, which scrolls on under it (Backdrop.kt).
         GlassSurface(shape = RoundedCornerShape(25.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.animateContentSize()) {
+                ComposerModelMenu(model, store, workspace, shown = showsModel, Modifier.align(Alignment.End))
                 if (composer.failed) {
                     DraftRecovery(onRetry = { composer.retry() }, onContinue = { composer.retry(setAside = true) })
                 }
@@ -418,7 +421,7 @@ fun Composer(
                             ),
                         )
                     }
-                    Row(Modifier.align(Alignment.BottomEnd).padding(end = 7.dp, bottom = 7.dp)) {
+                    Row(Modifier.align(Alignment.BottomEnd).padding(start = 51.dp, end = 7.dp, bottom = 7.dp)) {
                         val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
                         val scale = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
                         val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
@@ -436,6 +439,7 @@ fun Composer(
                                 Icon(if (expanded) RomeIcons.Collapse else RomeIcons.Expand, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                             }
                         }
+                        if (showsModel) ComposerModelButton(model, store, workspace, Modifier.weight(1f, fill = false))
                         if (voiceInput) {
                             val press = {
                                 val active = dictation

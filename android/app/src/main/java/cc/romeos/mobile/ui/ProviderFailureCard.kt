@@ -52,9 +52,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,7 +61,6 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.FailureAction
 import cc.romeos.mobile.chat.FailureCopy
-import cc.romeos.mobile.chat.PinnedHint
 import cc.romeos.mobile.chat.ProviderFailurePart
 import cc.romeos.mobile.chat.ProviderOutagePart
 import cc.romeos.mobile.chat.TaskLinks
@@ -84,26 +81,29 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import kotlinx.coroutines.delay
 
-// A turn whose provider could not run, as iOS's ProviderFailureCard.swift and PinnedHint.swift
-// draw it (docs/domains/agents.md#provider-failure, #pinned-chat).
+// A turn whose provider could not run, as iOS's ProviderFailureCard.swift draws it
+// (docs/domains/agents.md#provider-failure).
 
 /** Words resolved for the screen: a provider by the name the guardian reads, a time in the phone's locale. */
 @Composable
 fun wordsText(words: Words): String {
-    val locale = LocalConfiguration.current.locales[0]
-    val credits = stringResource(R.string.ai_rome_credits)
-    val args = words.args.map { arg ->
-        when (arg) {
-            is Words.Arg.Text -> arg.text
-            is Words.Arg.Provider -> when (arg.wire) {
-                ROME_CREDITS -> credits
-                else -> AiAccount.of(arg.wire)?.brand ?: arg.wire
-            }
-            is Words.Arg.Time -> DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(arg.at.atZone(ZoneId.systemDefault()))
-            is Words.Arg.Day -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMd"), locale).format(arg.at.atZone(ZoneId.systemDefault()))
-        }
-    }
+    val args = words.args.map { argText(it) }
     return stringResource(words.res, *args.toTypedArray())
+}
+
+/** One argument of [Words], or a name that stands alone. */
+@Composable
+fun argText(arg: Words.Arg): String {
+    val locale = LocalConfiguration.current.locales[0]
+    return when (arg) {
+        is Words.Arg.Text -> arg.text
+        is Words.Arg.Provider -> when (arg.wire) {
+            ROME_CREDITS -> stringResource(R.string.ai_rome_credits)
+            else -> AiAccount.of(arg.wire)?.brand ?: arg.wire
+        }
+        is Words.Arg.Time -> DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(arg.at.atZone(ZoneId.systemDefault()))
+        is Words.Arg.Day -> DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, "MMMd"), locale).format(arg.at.atZone(ZoneId.systemDefault()))
+    }
 }
 
 /**
@@ -332,58 +332,5 @@ fun ProviderOutageNotice(part: ProviderOutagePart) {
                 )
             }
         }
-    }
-}
-
-/**
- * The chat's last row while it does not follow the default: "On ChatGPT · Back to default", or
- * "You picked Haiku 5.5 · Back to default". Back to default asks first, naming where the chat
- * goes; the default it names is read as the question opens.
- */
-@Composable
-fun PinnedHintLine(hint: PinnedHint, store: ChatStore, workspace: Workspace) {
-    val state by store.state.collectAsStateWithLifecycle()
-    var asking by remember { mutableStateOf(false) }
-    val faint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
-    Row(
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
-    ) {
-        Text(
-            wordsText(hint.text) + " ·",
-            style = MaterialTheme.typography.labelMedium,
-            color = faint,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        Text(
-            stringResource(R.string.pinned_back_to_default),
-            style = MaterialTheme.typography.labelMedium,
-            color = faint,
-            textDecoration = TextDecoration.Underline,
-            maxLines = 1,
-            modifier = Modifier
-                // A 48 dp target that takes no more room than the words.
-                .clickable(enabled = !state.followingDefault, role = Role.Button) { asking = true }
-                .padding(horizontal = 4.dp, vertical = 14.dp),
-        )
-    }
-    if (asking) {
-        val ai by workspace.aiModel.state.collectAsStateWithLifecycle()
-        LaunchedEffect(Unit) { workspace.aiModel.refresh() }
-        AlertDialog(
-            onDismissRequest = { asking = false },
-            title = { Text(stringResource(R.string.pinned_back_question)) },
-            text = { Text(wordsText(PinnedHint.confirm(state.chat, ai.defaultProvider))) },
-            confirmButton = {
-                TextButton(onClick = {
-                    asking = false
-                    store.followDefault()
-                }) { Text(stringResource(R.string.pinned_back_to_default)) }
-            },
-            dismissButton = { TextButton(onClick = { asking = false }) { Text(stringResource(R.string.action_cancel)) } },
-        )
     }
 }

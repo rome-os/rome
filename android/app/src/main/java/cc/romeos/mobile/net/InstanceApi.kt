@@ -466,13 +466,16 @@ class InstanceApi(
         call("/chat/turns/${seg(turnId)}/interrupt", "POST")
     }
 
-    /** One chat as the server shows it: its read mark, and whether it follows the default provider. */
+    /** One chat as the server shows it: its read mark, and the model it runs. */
     suspend fun chatSession(sessionId: String): ChatSession =
         RomeJson.decodeFromString(call("/chat/sessions/${seg(sessionId)}"))
 
-    /** "Back to default": a pinned chat follows the default again from its next turn. */
-    suspend fun followDefault(sessionId: String): ChatSession =
-        RomeJson.decodeFromString(call("/chat/sessions/${seg(sessionId)}/model/follow-default", "POST"))
+    /** The models a chat can be set to; not found on an older instance. */
+    suspend fun modelOptions(): ModelOptions = RomeJson.decodeFromString(call("/models"))
+
+    /** Sets the model a chat runs from its next turn: an option's id, or [ModelOptions.AUTO] to follow the default. */
+    suspend fun setModel(sessionId: String, selection: String): ChatSession =
+        RomeJson.decodeFromString(call("/chat/sessions/${seg(sessionId)}/model", "PATCH", JsonObject(mapOf("largeModelSelection" to JsonPrimitive(selection)))))
 
     /**
      * A provider failure card's switch (`change` as the web sends it): the chat moves and the

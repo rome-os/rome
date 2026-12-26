@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -31,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,6 +62,8 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.agent.ActivityLine
 import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.chat.ChatStore
+import cc.romeos.mobile.chat.runsOn
+import cc.romeos.mobile.net.ChatSession
 
 /** The Concierge's name, or "Rome" when the guardian named it nothing. */
 @Composable
@@ -363,5 +367,43 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
                 )
             }
         }
+    }
+}
+
+/**
+ * A task chat's ⋮ menu, as iOS's: the model and effort it runs at, for reading only, then Archive
+ * and Delete. An archived one reads only and offers Delete.
+ */
+@Composable
+internal fun TaskChatMenu(actions: TopicActions, chatId: String, name: String, session: ChatSession?) {
+    var menu by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    val runsAt = session?.runsOn?.let { listOfNotNull(argText(it), session.savedReasoningEffort).joinToString(" · ") }
+    Box {
+        IconButton(onClick = { menu = true }) { Icon(RomeIcons.MoreVert, contentDescription = stringResource(R.string.more_options)) }
+        RomeMenu(
+            expanded = menu,
+            onDismiss = { menu = false },
+            label = runsAt,
+            actions = listOfNotNull(
+                MenuAction(stringResource(R.string.archive), RomeIcons.Archive, enabled = actions.enabled) { actions.archiveTask(chatId) }
+                    .takeIf { session?.archivedAt == null },
+                MenuAction(stringResource(R.string.delete), RomeIcons.Delete, destructive = true, enabled = actions.enabled) { deleting = true },
+            ),
+        )
+    }
+    if (deleting) {
+        AlertDialog(
+            onDismissRequest = { deleting = false },
+            title = { Text(stringResource(R.string.delete_chat_title, name)) },
+            text = { Text(stringResource(R.string.delete_chat_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleting = false
+                    actions.deleteTask(chatId)
+                }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = false }) { Text(stringResource(R.string.action_cancel)) } },
+        )
     }
 }

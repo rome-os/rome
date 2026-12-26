@@ -79,8 +79,10 @@ class DrawerRenameTest {
                 hold(row)
                 item("Pin").assertExists()
                 item("Rename").assertDoesNotExist()
-                // Closes the menu.
-                item("Settings").performClick()
+                // A chat's Settings are in its header's menu only.
+                item("Settings").assertDoesNotExist()
+                item("Pin").performClick()
+                compose.waitUntil(5_000) { actions.enabled }
             }
             hold("Trips")
             item("Rename").performClick()

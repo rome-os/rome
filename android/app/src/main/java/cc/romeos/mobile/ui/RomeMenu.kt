@@ -2,7 +2,9 @@ package cc.romeos.mobile.ui
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
@@ -54,6 +56,10 @@ class MenuAction(
     val checked: Boolean? = null,
     /** Off when it cannot be done now, such as a photo when four are picked: shown dimmed. */
     val enabled: Boolean = true,
+    /** Smaller and muted after the label: the model behind Auto. */
+    val detail: String? = null,
+    /** Opens more choices in the menu itself, which stays. */
+    val opensInPlace: Boolean = false,
     val onClick: () -> Unit,
 )
 
@@ -113,20 +119,36 @@ fun RomeMenu(
 
 /** One choice: a destructive one in the error color, a checked one with a check after it. */
 @Composable
-private fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
+internal fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
     val activate = {
-        onDismiss()
+        if (!action.opensInPlace) onDismiss()
         action.onClick()
     }
     DropdownMenuItem(
         onClick = activate,
-        text = { Text(action.label) },
+        text = {
+            if (action.detail == null) {
+                Text(action.label)
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(action.label, maxLines = 1, modifier = Modifier.alignByBaseline())
+                    Text(
+                        action.detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false).alignByBaseline(),
+                    )
+                }
+            }
+        },
         shape = shape,
         enabled = action.enabled,
         // Material's grouped menu exposes even a plain action as an unchecked choice.
         modifier = Modifier.clearAndSetSemantics {
             role = Role.Button
-            contentDescription = action.label
+            contentDescription = listOfNotNull(action.label, action.detail).joinToString(" ")
             action.checked?.let { selected = it }
             if (!action.enabled) disabled()
             onClick {
@@ -136,10 +158,14 @@ private fun MenuItem(action: MenuAction, shape: Shape, onDismiss: () -> Unit) {
         },
         // No tint of its own: the item's colors dim it with the label when the item is off.
         leadingIcon = action.icon?.let { icon -> { Icon(icon, contentDescription = null) } },
-        trailingContent = if (action.checked == true) {
-            { Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
-        } else {
-            null
+        trailingContent = when {
+            action.checked == true -> {
+                { Icon(RomeIcons.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary) }
+            }
+            action.opensInPlace -> {
+                { Icon(RomeIcons.ChevronDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            else -> null
         },
         colors = if (action.destructive) {
             MenuDefaults.itemColors(textColor = MaterialTheme.colorScheme.error, leadingIconColor = MaterialTheme.colorScheme.error)
@@ -197,7 +223,7 @@ internal class AnchoredMenuPosition(private val gap: Int, private val margin: In
 
 /** An item's corners by where it sits in its group: a label above it takes the group's top corners. */
 @Composable
-private fun itemShape(index: Int, count: Int, labelled: Boolean): Shape {
+internal fun itemShape(index: Int, count: Int, labelled: Boolean): Shape {
     val first = index == 0 && !labelled
     val last = index == count - 1
     return when {
