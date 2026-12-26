@@ -79,8 +79,7 @@
     "messageDetails": "消息详情",
     "draftFolders": "话题工作目录",
     "addWorkingFolder": "添加工作目录",
-    "composerMenu": "添加文件或使用技能",
-    "useSkill": "使用技能",
+    "addFiles": "添加文件",
     "placeholder": "发消息",
     "placeholderIn": "在「{{name}}」中发消息",
     "activity": {
@@ -694,7 +693,6 @@
   },
   "slashSkill": {
     "menuTitle": "选择要使用的技能",
-    "searchPlaceholder": "搜索技能…",
     "loading": "正在加载技能…",
     "loadFailed": "加载技能失败。",
     "empty": "没有可用的技能。",

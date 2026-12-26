@@ -18,9 +18,6 @@ export interface SlashSkillMenuProps {
   onSelect: (skill: SkillSummary) => void;
   // Rendered as the popover anchor — typically a wrapper around the textarea.
   anchor: React.ReactNode;
-  // Set by a menu with its own search field; see AppGroupedPickerMenu.
-  searchField?: React.ReactNode;
-  onCloseAutoFocus?: (event: Event) => void;
 }
 
 function tokensMatch(haystack: string, query: string): boolean {
@@ -90,10 +87,7 @@ function groupAndFilter(
  * a field, not as parsed slash text.
  */
 export const SlashSkillMenu = forwardRef<SlashSkillMenuHandle, SlashSkillMenuProps>(
-  function SlashSkillMenu(
-    { open, onOpenChange, query, onSelect, anchor, searchField, onCloseAutoFocus },
-    ref,
-  ) {
+  function SlashSkillMenu({ open, onOpenChange, query, onSelect, anchor }, ref) {
     const { t } = useTranslation("chat");
     const [skills, setSkills] = useState<SkillSummary[] | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -142,8 +136,6 @@ export const SlashSkillMenu = forwardRef<SlashSkillMenuHandle, SlashSkillMenuPro
         renderItemLabel={(skill) => <span className="font-mono">/{skill.localName}</span>}
         getItemDescription={(skill) => skill.description}
         onSelect={(_group, skill) => onSelect(skill)}
-        searchField={searchField}
-        onCloseAutoFocus={onCloseAutoFocus}
       />
     );
   },
