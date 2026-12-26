@@ -6,6 +6,9 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Dictation: audio goes to the instance as it is heard, and is never stored. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Calendar in Settings › Connections: asked for when the guardian connects it (node/CalendarStore.kt). -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <!-- The app installs its own updates from its GitHub releases (update/AppUpdater.kt). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Android 12 and later install those updates without asking, once Rome installed the app itself. -->

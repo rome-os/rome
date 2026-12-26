@@ -122,6 +122,8 @@ class InstanceApi(
     private val callDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** The language the app shows, as the instance names it ("en" or "zh-CN"). */
     private val language: () -> String = { LanguageSync.code(Locale.getDefault().language) },
+    /** This phone's rome-node device id, if it has one. */
+    private val deviceId: () -> String? = { null },
 ) : UpgradeBackend {
     val originUrl: HttpUrl = session.origin.toHttpUrl()
 
@@ -165,7 +167,11 @@ class InstanceApi(
             var token = session.token
             repeat(2) { attempt ->
                 val requestBody = requestBody ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
-                val request = signed(Request.Builder().url(url(path, query)).method(method, requestBody), token).build()
+                val request = signed(Request.Builder().url(url(path, query)).method(method, requestBody), token)
+                    // Every POST can start a turn (a message, a card's answer, an approval), so each names
+                    // this phone, and a live read in that turn asks this phone.
+                    .apply { if (method == "POST") deviceId()?.let { header(DEVICE_HEADER, it) } }
+                    .build()
                 client.newCall(request).execute().use { response ->
                     val text = response.body.string()
                     if (response.code == 401 && attempt == 0) {
@@ -703,6 +709,11 @@ class InstanceApi(
         call("/settings", "PUT", JsonObject(mapOf("guardianLanguage" to JsonPrimitive(code))))
     }
 
+    /** `PUT /device-connections`: what this phone lets the Rome reach, in full (`node/DeviceConnections.kt`). */
+    suspend fun reportDeviceConnections(report: JsonObject) {
+        call("/device-connections", "PUT", report)
+    }
+
     /** The Concierge's connector list (`GET /concierge/connectors`), as a chat's connect card reads it. */
     suspend fun connectors(): List<ConnectorState> =
         ConnectorState.list(RomeJson.parseToJsonElement(call("/concierge/connectors")))
@@ -727,6 +738,7 @@ class InstanceApi(
 
     companion object {
         const val PAGE = 50
+        private const val DEVICE_HEADER = "x-rome-device"
         private const val VAULT_GRANTS = "/vault/grants"
         private val JSON = "application/json".toMediaType()
 

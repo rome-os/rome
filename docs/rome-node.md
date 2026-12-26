@@ -1061,6 +1061,34 @@ Signing out, and a sign-in to Rome Cloud, empty the log, turn every switch off
 again and leave every connection not connected, Sync with Rome included, so
 nothing of one account carries over to the next. The Health data already on the Rome stays there until Delete uploaded data.
 
+## Android phone
+
+The Android app (`android/`) connects the phone the same way as the
+[iPhone](#iphone): the same sign-in, Gateway connection, limits, errors, Live access
+switches, audit log and report, with `platform: "android"`. Its settings say
+**This phone**, or **This tablet** on a tablet. It has two capabilities, Calendar and Device.
+
+`device.status` answers with the iPhone's fields. Android differs in three values:
+
+- `batteryState` can also be `not_charging`: plugged in, but held at a charge limit.
+- `constrained` means that Data Saver holds back a metered network.
+- `thermalState` is left out before Android 10, which does not tell it.
+
+The `calendar.*` actions take the iPhone's arguments and answer with its fields. Android
+differs in these ways:
+
+- Connecting asks for Android's calendar permission. Without it the calendar stays
+  unconnected, and taking it away later disconnects it.
+- Android's events have no URL field, so `url` goes at the end of the notes.
+- An invitation the guardian declined counts as `free`.
+- `future` cannot move a series that repeats on several days to another day. Occurrences
+  that were changed on their own go back to the series, and deleted ones stay deleted.
+- In a calendar kept on the phone alone, changing one occurrence makes it an event of its
+  own, with a new `id` and no `occurrence`.
+
+The calendar syncs with the Rome as the iPhone's does, but only while the app is open:
+Android has no background sync yet.
+
 ## Binary frames
 
 Gateway also relays binary WebSocket messages. One binary message is one frame,

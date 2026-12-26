@@ -19,8 +19,17 @@ sealed interface SettingsPage {
     /** Log in to Claude: its sign-in page, then the code it shows, over AI Tools. */
     data object ClaudeLogin : SettingsPage
 
-    /** Connections: the Rome's accounts and services. */
+    /** Connections: this phone's own, then the Rome's accounts and services. */
     data object Connections : SettingsPage
+
+    /** One of this phone's connections, by its capability's id. */
+    data class PhoneConnection(val id: String) : SettingsPage
+
+    /** The live reads one of this phone's connections answered. */
+    data class LiveReads(val id: String) : SettingsPage
+
+    /** The syncs of one of this phone's connections, by its capability's id. */
+    data class SyncHistory(val id: String) : SettingsPage
 
     /** One service's page, by its key: a kind's id, or `kind#account` for one account of several. */
     data class Service(val key: String) : SettingsPage

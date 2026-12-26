@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -100,6 +101,7 @@ fun WidgetCard(
     }
     val scope = rememberCoroutineScope()
     val open = openLink()
+    val connectDevice = LocalDeviceConnect.current
     val failed = stringResource(R.string.card_press_failed)
     val context = Draw(
         model = model,
@@ -111,8 +113,17 @@ fun WidgetCard(
             busy = true
             error = null
             scope.launch {
-                val reply = onEvent(name, eventContext)
+                var reply = onEvent(name, eventContext)
                 busy = false
+                // A device connection's link is this app's own sheet, not a page. Its card stays
+                // usable meanwhile, and once connected checks: core reads the phone's report.
+                val connected = reply.open?.let { connectDevice(it) }
+                if (connected != null) {
+                    if (!connected || busy || locked) return@launch
+                    busy = true
+                    reply = onEvent("check", eventContext)
+                    busy = false
+                }
                 when {
                     !reply.ok -> error = reply.error ?: failed
                     // Only an answer ends the card: a link (Connect) leaves it open for its next press.
@@ -140,6 +151,12 @@ fun WidgetCard(
         }
     }
 }
+
+/**
+ * Connects this phone for a card whose link names one of its connections (`/connections/device/…`):
+ * whether the guardian did. Null for any other link, which opens as a page. The app sets it.
+ */
+val LocalDeviceConnect = staticCompositionLocalOf<suspend (link: String) -> Boolean?> { { null } }
 
 /** What drawing one card needs: its components, its data, and what a press does. */
 private class Draw(

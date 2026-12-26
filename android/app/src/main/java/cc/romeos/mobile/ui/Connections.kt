@@ -60,6 +60,9 @@ import cc.romeos.mobile.net.ConnectionAccount
 import cc.romeos.mobile.net.ConnectionAbout
 import cc.romeos.mobile.net.ConnectionKind
 import cc.romeos.mobile.net.ConnectionStatus
+import cc.romeos.mobile.node.DeviceConnections
+import cc.romeos.mobile.node.NodeHost
+import cc.romeos.mobile.personaldata.CalendarSync
 import cc.romeos.mobile.settings.ConnectPhase
 import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
@@ -67,18 +70,18 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 
 // Settings › Connections: the Rome's accounts and services, and a page for each, as iOS's
-// ServiceConnections.swift draws them. The phone's own connections (rome-node, Health,
-// Calendar) are iOS-only: this page lists only what the Rome reaches.
+// ServiceConnections.swift draws them. This phone's own connections come first (PhoneConnections.kt).
 
 /** Settings › Connections: one row per kind; Composio's services wait behind More services. */
 @Composable
-internal fun ConnectionsPage(workspace: Workspace) {
+internal fun ConnectionsPage(workspace: Workspace, node: NodeHost, connections: DeviceConnections, sync: CalendarSync) {
     val store = workspace.connections
     val state by store.state.collectAsStateWithLifecycle()
     var showsMore by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { store.keepFresh() }
     SettingsPageScaffold(title = stringResource(R.string.settings_connections), onBack = workspace::settingsBack) {
+        PhoneConnections(node, connections, sync) { workspace.openSettingsPage(SettingsPage.PhoneConnection(it)) }
         FormSection(header = stringResource(R.string.accounts_and_services)) {
             Column(Modifier.animateContentSize()) {
                 when {
@@ -139,10 +142,10 @@ private fun KindRow(workspace: Workspace, kind: ConnectionKind, onOpen: () -> Un
     ) { ConnectorMark(workspace, kind, size = 30.dp) }
 }
 
-/** One row of Connections, a kind's or an account's: its 30 dp mark, its name, its state's dot, and a chevron. */
+/** One row of Connections, a kind's or an account's: its 30 dp mark, its name, its state's dot, and a chevron. `off`: it is set up, with everything it does turned off. */
 @Composable
-internal fun ConnectionRow(name: String, status: ConnectionStatus?, faded: Boolean = false, onClick: () -> Unit, mark: @Composable () -> Unit) {
-    val words = statusWords(status)
+internal fun ConnectionRow(name: String, status: ConnectionStatus?, faded: Boolean = false, off: Boolean = false, onClick: () -> Unit, mark: @Composable () -> Unit) {
+    val words = if (off && status != null) stringResource(R.string.off) else statusWords(status)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -162,7 +165,7 @@ internal fun ConnectionRow(name: String, status: ConnectionStatus?, faded: Boole
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
-        status?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(dotColor(it))) }
+        status?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(if (off) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else dotColor(it))) }
         if (!faded) Icon(RomeIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 }
@@ -266,7 +269,7 @@ internal fun ServicePage(workspace: Workspace, key: String) {
                 }
                 // What it lets the agent do, as the instance writes it: the account's own lines where they name it, else the kind's.
                 (account?.about ?: kind.about)?.let { ServiceAbout(it, connected = account != null || kind.accounts.isNotEmpty()) }
-                DataFlow(kind.name)
+                DataFlow(RomeIcons.Language, kind.name, stringResource(R.string.connection_flow_label, kind.name), stringResource(R.string.connection_flow_text))
             }
             state.kinds == null -> Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(22.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -455,11 +458,10 @@ private fun ServiceAbout(about: ConnectionAbout, connected: Boolean) {
     }
 }
 
-/** Where a service's data goes: the service, the Rome, the AI model. */
+/** Where a connection's data goes: what it is read from, the Rome, the AI model, and `text` on when. `label` reads the flow out. */
 @Composable
-private fun DataFlow(name: String) {
+internal fun DataFlow(icon: ImageVector, name: String, label: String, text: String) {
     val context = LocalContext.current
-    val label = stringResource(R.string.connection_flow_label, name)
     FormSection(header = stringResource(R.string.connection_data_flow)) {
         Row(
             verticalAlignment = Alignment.Top,
@@ -468,7 +470,7 @@ private fun DataFlow(name: String) {
                 .semantics(mergeDescendants = true) { contentDescription = label }
                 .padding(horizontal = 12.dp, vertical = 16.dp),
         ) {
-            FlowNode(RomeIcons.Language, name, Modifier.weight(1f))
+            FlowNode(icon, name, Modifier.weight(1f))
             FlowArrow()
             FlowNode(RomeIcons.Server, stringResource(R.string.connection_your_rome), Modifier.weight(1f))
             FlowArrow()
@@ -476,7 +478,7 @@ private fun DataFlow(name: String) {
         }
         FormDivider(start = 0.dp)
         Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-            Text(stringResource(R.string.connection_flow_text), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(
                 stringResource(R.string.privacy_policy),
                 style = MaterialTheme.typography.bodyMedium,
