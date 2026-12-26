@@ -43,6 +43,19 @@ struct CalendarListItem: Equatable, Sendable {
     var account: String
     var writable: Bool
     var isDefault: Bool
+
+    /// The calendar with this id, or the only one with this title in any case.
+    /// Two accounts can each have a "Work", and a guess could put an event on
+    /// a shared one.
+    static func named(_ name: String, in lists: [CalendarListItem]) throws -> CalendarListItem {
+        if let match = lists.first(where: { $0.id == name }) { return match }
+        let titled = lists.filter { $0.title.localizedCaseInsensitiveCompare(name) == .orderedSame }
+        guard let match = titled.first else { throw CalendarFailure.unknownList(name) }
+        guard titled.count == 1 else {
+            throw CalendarFailure.invalid("\(titled.count) calendars are named \"\(name)\", in \(titled.map(\.account).joined(separator: ", ")). Pass the id of the one the user means, from calendar.calendars.")
+        }
+        return match
+    }
 }
 
 /// Whether iOS lets the app read the calendars.
@@ -234,7 +247,7 @@ actor LiveCalendar: CalendarReading {
     }
 
     private static func set(_ rule: RepeatRule, on event: EKEvent) throws {
-        if let problem = rule.problem(start: event.startDate, calendar: HealthDates.wire(.current)) { throw CalendarFailure.invalid("repeat: \(problem)") }
+        if let problem = rule.problem(start: event.startDate, zone: event.timeZone ?? .current) { throw CalendarFailure.invalid("repeat: \(problem)") }
         event.recurrenceRules = [rule.eventKit]
     }
 
@@ -283,10 +296,8 @@ actor LiveCalendar: CalendarReading {
             guard let main = store.defaultCalendarForNewEvents else { throw CalendarFailure.unknownList("default") }
             return main
         }
-        let all = store.calendars(for: .event)
-        guard let match = all.first(where: { $0.calendarIdentifier == name })
-            ?? all.first(where: { $0.title.localizedCaseInsensitiveCompare(name) == .orderedSame })
-        else { throw CalendarFailure.unknownList(name) }
+        let id = try CalendarListItem.named(name, in: lists()).id
+        guard let match = store.calendar(withIdentifier: id) else { throw CalendarFailure.unknownList(name) }
         guard match.allowsContentModifications else { throw CalendarFailure.readOnly(match.title) }
         return match
     }

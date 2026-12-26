@@ -291,6 +291,23 @@ enum CalendarFixtures {
     }
 }
 
+@Suite struct CalendarNameTests {
+    private let lists = [
+        CalendarListItem(id: "a", title: "Work", account: "iCloud", writable: true, isDefault: true),
+        CalendarListItem(id: "b", title: "work", account: "Exchange", writable: true, isDefault: false),
+        CalendarListItem(id: "c", title: "Home", account: "iCloud", writable: true, isDefault: false),
+    ]
+
+    @Test func aTitleTwoCalendarsShareIsRefusedAndAnIdPicksOne() throws {
+        let refusal = #expect(throws: CalendarFailure.self) { try CalendarListItem.named("Work", in: lists) }
+        guard case .invalid(let reason) = refusal else { Issue.record("Not refused as invalid"); return }
+        #expect(reason.contains("iCloud, Exchange"))
+        #expect(try CalendarListItem.named("b", in: lists).account == "Exchange")
+        #expect(try CalendarListItem.named("home", in: lists).id == "c")
+        #expect(throws: CalendarFailure.unknownList("Gym")) { try CalendarListItem.named("Gym", in: lists) }
+    }
+}
+
 @Suite struct RepeatRuleTests {
     private func parse(_ text: String) throws -> RepeatRule { try RepeatRule.parse(text, calendar: CalendarFixtures.calendar) }
 
@@ -314,10 +331,19 @@ enum CalendarFixtures {
     @Test func theFirstOccurrenceMustFitTheRule() throws {
         // A Wednesday.
         let start = CalendarFixtures.tomorrow(9)
-        #expect(try parse("FREQ=WEEKLY;BYDAY=WE").problem(start: start, calendar: CalendarFixtures.calendar) == nil)
-        #expect(try parse("FREQ=WEEKLY;BYDAY=MO").problem(start: start, calendar: CalendarFixtures.calendar) != nil)
-        #expect(try parse("FREQ=DAILY;UNTIL=20261118").problem(start: start, calendar: CalendarFixtures.calendar) == nil)
-        #expect(try parse("FREQ=DAILY;UNTIL=20261117").problem(start: start, calendar: CalendarFixtures.calendar) != nil)
+        #expect(try parse("FREQ=WEEKLY;BYDAY=WE").problem(start: start, zone: CalendarFixtures.zone) == nil)
+        #expect(try parse("FREQ=WEEKLY;BYDAY=MO").problem(start: start, zone: CalendarFixtures.zone) != nil)
+        #expect(try parse("FREQ=DAILY;UNTIL=20261118").problem(start: start, zone: CalendarFixtures.zone) == nil)
+        #expect(try parse("FREQ=DAILY;UNTIL=20261117").problem(start: start, zone: CalendarFixtures.zone) != nil)
+    }
+
+    @Test func aDayInTheRuleIsADayInTheEventsZone() throws {
+        // Monday 00:30 in Tokyo, still Sunday in Shanghai.
+        let start = try #require(ISO8601DateFormatter().date(from: "2026-11-15T15:30:00Z"))
+        let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        #expect(try parse("FREQ=WEEKLY;BYDAY=MO").problem(start: start, zone: tokyo) == nil)
+        #expect(try parse("FREQ=WEEKLY;BYDAY=SU").problem(start: start, zone: tokyo) != nil)
+        #expect(try parse("FREQ=WEEKLY;BYDAY=SU").problem(start: start, zone: CalendarFixtures.zone) == nil)
     }
 }
 

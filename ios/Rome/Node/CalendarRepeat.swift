@@ -27,11 +27,14 @@ struct RepeatRule: Equatable, Sendable {
     var end: End?
 
     /// What the rule would do wrong for an event that starts at `start`, or nil.
-    func problem(start: Date, calendar: Calendar) -> String? {
+    /// `zone` is the event's own time zone, which BYDAY goes by.
+    func problem(start: Date, zone: TimeZone) -> String? {
         if case .until(let last) = end, last < start { return "UNTIL is before the event starts." }
         // EventKit adds the event on its start day too, one more than the rule asks for.
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
         if !weekdays.isEmpty, !weekdays.contains(calendar.component(.weekday, from: start)) {
-            return "The event must start on one of the days in BYDAY."
+            return "The event must start on one of the days in BYDAY, in its time zone (\(zone.identifier))."
         }
         return nil
     }
