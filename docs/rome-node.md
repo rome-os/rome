@@ -972,9 +972,13 @@ also writes, and its write operations are reported with access `write`:
 - `calendar.create_event`, `calendar.update_event`, `calendar.delete_event` —
   writes, which an agent runs only when the guardian asked for the change. An
   edit or delete of a repeating event names its `occurrence`, and `future: true`
-  takes in the later ones too. A write answers with the event as saved, or as it
-  was before the delete, and the phone then syncs the change to the Rome open on
-  it. Calendar asks iOS for full access to calendars.
+  takes in the later ones too. A create or an edit can set `alerts` (minutes
+  before the start, which the phone's Calendar app shows), `repeat` (an RRULE
+  with `FREQ`, `INTERVAL`, `BYDAY` for a weekly rule, and `COUNT` or `UNTIL`) and
+  `availability`. `calendar.events` answers with the alerts and the rule of each
+  event, and the synced events leave both out. A write answers with the event as
+  saved, or as it was before the delete, and the phone then syncs the change to
+  the Rome open on it. Calendar asks iOS for full access to calendars.
 
 ```sh
 # From a shell. An agent calls `device:health.stats` with the same arguments.

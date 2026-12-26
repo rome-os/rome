@@ -23,12 +23,13 @@ struct CalendarActions: Sendable {
     static func usage(_ device: DeviceKind = .iPhone) -> [String: String] {
         let name = device.name
         let window = "start, end: ISO 8601 time, with or without offset (without = the \(name)'s time zone), or YYYY-MM-DD (an end date means the end of that day); default today."
+        let extras = "alerts (minutes before the start, such as [0, 10], for the \(name)'s own alerts; an all-day event counts from midnight, so 900 is 09:00 the day before and -540 is 09:00 on the day), repeat (an RRULE with FREQ, INTERVAL, BYDAY for WEEKLY, and COUNT or UNTIL, such as \"FREQ=DAILY;UNTIL=20270110\"), availability (\(LiveCalendar.availabilityNames.joined(separator: ", ")); free keeps the time open)"
         return [
-            "calendar.events": "Events in a window, from every calendar on the \(name), each occurrence of a repeating one on its own. Args: \(window) search (words in title, location, notes or attendees), calendars (array of calendar titles or ids), limit (default \(defaultLimit)). Each event has id, occurrence (repeating only), title, start, end, allDay, location, notes, calendar, availability, status, attendees. Example: {\"start\":\"2026-11-18\",\"end\":\"2026-11-18\"}",
+            "calendar.events": "Events in a window, from every calendar on the \(name), each occurrence of a repeating one on its own. Args: \(window) search (words in title, location, notes or attendees), calendars (array of calendar titles or ids), limit (default \(defaultLimit)). Each event has id, occurrence (repeating only), title, start, end, allDay, location, notes, url, calendar, availability, status, attendees, alerts (minutes before the start; left out when it has none), repeat (its RRULE). The synced events have no alerts or repeat. Example: {\"start\":\"2026-11-18\",\"end\":\"2026-11-18\"}",
             "calendar.free_busy": "Busy and free times in a window. Args: \(window) dayStart, dayEnd (HH:mm, optional: free time only between them each day), includeTentative (default true). Busy counts events that are not free and not canceled; all-day events are listed apart in allDay, not as busy. Example: {\"start\":\"2026-11-18T12:00\",\"end\":\"2026-11-18T18:00\"}",
             "calendar.calendars": "The \(name)'s calendars: id, title, account, writable, isDefault. No arguments.",
-            "calendar.create_event": "Adds an event. \(writeRule) Args: title (required), start (required), end (default an hour after start), allDay, location, notes, url, calendar (a title or id from calendar.calendars; default the \(name)'s default calendar). Returns the event. Example: {\"title\":\"Dentist\",\"start\":\"2026-11-20T15:00\",\"end\":\"2026-11-20T16:00\"}",
-            "calendar.update_event": "Changes an event. \(writeRule) Args: id (required, from calendar.events or the synced events), occurrence (required for a repeating event: the one to change), and what changes: title, start, end (a new start alone keeps the length), allDay, location, notes (an empty string clears it), future (true: this and later occurrences). Example: {\"id\":\"…\",\"start\":\"2026-11-20T16:00\"}",
+            "calendar.create_event": "Adds an event. \(writeRule) Args: title (required), start (required), end (default an hour after start), allDay, location, notes, url, calendar (a title or id from calendar.calendars; default the \(name)'s default calendar), \(extras). For something that happens again and again, add one event with repeat, not many. Returns the event. Example: {\"title\":\"Dentist\",\"start\":\"2026-11-20T15:00\",\"end\":\"2026-11-20T16:00\",\"alerts\":[60]}",
+            "calendar.update_event": "Changes an event. \(writeRule) Args: id (required, from calendar.events or the synced events), occurrence (required for a repeating event: the one to change), and what changes: title, start, end (a new start alone keeps the length), allDay, location, notes, url (an empty string clears it), calendar (moves it there; a repeating event moves whole, earlier occurrences included, and needs future: true), \(extras), future (true: this and later occurrences). alerts replaces all its alerts, and [] removes them. An empty repeat ends the series here, and a repeating event needs future: true to change repeat. Example: {\"id\":\"…\",\"start\":\"2026-11-20T16:00\"}",
             "calendar.delete_event": "Deletes an event. \(writeRule) Args: id (required, from calendar.events or the synced events), occurrence (required for a repeating event: the one to delete), future (true: this and later occurrences; from the first occurrence, the whole series). Returns the event it deleted. Example: {\"id\":\"…\"}",
         ]
     }
@@ -37,7 +38,7 @@ struct CalendarActions: Sendable {
         "calendar.events": [.object(["start": .string("2026-11-18"), "end": .string("2026-11-18")])],
         "calendar.free_busy": [.object(["start": .string("2026-11-18T12:00"), "end": .string("2026-11-18T18:00")])],
         "calendar.calendars": [.object([:])],
-        "calendar.create_event": [.object(["title": .string("Dentist"), "start": .string("2026-11-20T15:00"), "end": .string("2026-11-20T16:00")])],
+        "calendar.create_event": [.object(["title": .string("Dentist"), "start": .string("2026-11-20T15:00"), "end": .string("2026-11-20T16:00"), "alerts": .array([.number(60)])])],
     ]
 
     func run(_ action: String, args: JSONValue?) async -> NodeActionResult {
@@ -72,6 +73,8 @@ struct CalendarActions: Sendable {
             return .failed(code: "invalid_args", message: name == "default" ? "The \(device.name) has no default calendar. Name one from calendar.calendars." : "No calendar is named \"\(name)\". Use a title or id from calendar.calendars.")
         case .needsOccurrence(let id):
             return .failed(code: "invalid_args", message: "\"\(id)\" repeats. Pass the occurrence you mean, from calendar.events, and future: true for the series from it on.")
+        case .invalid(let reason):
+            return .failed(code: "invalid_args", message: reason)
         case .failed(let reason):
             return .failed(code: "calendar_failed", message: "The calendar refused the change: \(reason)")
         }
@@ -134,7 +137,7 @@ struct CalendarActions: Sendable {
     // MARK: Writes
 
     private func createEvent(_ args: JSONValue?) async throws -> NodeActionResult {
-        let fields = try object(args, allowed: ["title", "start", "end", "allDay", "location", "notes", "url", "calendar"])
+        let fields = try object(args, allowed: ["title", "start", "end", "allDay", "location", "notes", "url", "calendar", "alerts", "repeat", "availability"])
         let calendar = HealthDates.wire(self.calendar())
         guard let title = try string(fields["title"], "title") else { throw ActionFailure.invalid("title is required.") }
         guard let startText = try string(fields["start"], "start") else { throw ActionFailure.invalid("start is required.") }
@@ -146,14 +149,17 @@ struct CalendarActions: Sendable {
         let draft = EventDraft(
             title: title, start: start, end: end, allDay: allDay,
             location: try string(fields["location"], "location"), notes: try string(fields["notes"], "notes"),
-            url: try string(fields["url"], "url"), calendar: try string(fields["calendar"], "calendar")
+            url: try link(string(fields["url"], "url")), calendar: try string(fields["calendar"], "calendar"),
+            alerts: try alerts(fields["alerts"]),
+            rule: try string(fields["repeat"], "repeat").map { try RepeatRule.parse($0, calendar: calendar) },
+            availability: try availability(fields["availability"])
         )
         let event = try await reader.createEvent(draft)
         return .ok(.object(["event": Self.json(event, calendar)]), count: 1)
     }
 
     private func updateEvent(_ args: JSONValue?) async throws -> NodeActionResult {
-        let fields = try object(args, allowed: ["id", "occurrence", "title", "start", "end", "allDay", "location", "notes", "future"])
+        let fields = try object(args, allowed: ["id", "occurrence", "title", "start", "end", "allDay", "location", "notes", "url", "calendar", "alerts", "repeat", "availability", "future"])
         let calendar = HealthDates.wire(self.calendar())
         guard let id = try string(fields["id"], "id") else { throw ActionFailure.invalid("id is required.") }
         let occurrence = try string(fields["occurrence"], "occurrence").map { try date($0, "occurrence", endOfDay: false, calendar: calendar) }
@@ -164,6 +170,11 @@ struct CalendarActions: Sendable {
         changes.end = try string(fields["end"], "end").map { try date($0, "end", endOfDay: changes.allDay == true, calendar: calendar) }
         changes.location = try clearable(fields["location"], "location")
         changes.notes = try clearable(fields["notes"], "notes")
+        changes.url = try link(clearable(fields["url"], "url"))
+        changes.calendar = try string(fields["calendar"], "calendar")
+        changes.alerts = try alerts(fields["alerts"])
+        changes.rule = try clearable(fields["repeat"], "repeat").map { $0.isEmpty ? .stop : .set(try RepeatRule.parse($0, calendar: calendar)) }
+        changes.availability = try availability(fields["availability"])
         changes.future = try flag(fields["future"], "future") ?? false
         if let start = changes.start, let end = changes.end, start >= end { throw ActionFailure.invalid("start must be before end.") }
         guard changes != EventChanges(future: changes.future) else { throw ActionFailure.invalid("Send at least one field to change.") }
@@ -216,6 +227,30 @@ struct CalendarActions: Sendable {
             throw ActionFailure.invalid("\(name) must be an array of strings.")
         }
         return list
+    }
+
+    private func link(_ text: String?) throws -> String? {
+        guard let text, !text.isEmpty else { return text }
+        guard URL(string: text) != nil else { throw ActionFailure.invalid("url is not a valid URL.") }
+        return text
+    }
+
+    /// Minutes before the start, from a day after it to four weeks before.
+    private func alerts(_ value: JSONValue?) throws -> [Int]? {
+        guard let value, value != .null else { return nil }
+        // A null in the list is refused: dropped, it would remove an alert.
+        guard let list = value.array, !list.contains(.null) else {
+            throw ActionFailure.invalid("alerts must be an array of minutes before the start.")
+        }
+        return try list.compactMap { try integer($0, "Each of alerts", in: -1439...40_320) }
+    }
+
+    private func availability(_ value: JSONValue?) throws -> String? {
+        guard let name = try string(value, "availability") else { return nil }
+        guard LiveCalendar.availabilityNames.contains(name) else {
+            throw ActionFailure.invalid("availability must be one of \(LiveCalendar.availabilityNames.joined(separator: ", ")).")
+        }
+        return name
     }
 
     private func flag(_ value: JSONValue?, _ name: String) throws -> Bool? {
@@ -288,6 +323,8 @@ struct CalendarActions: Sendable {
         if let notes = event.notes { fields["notes"] = .string(notes) }
         if !event.attendees.isEmpty { fields["attendees"] = .array(event.attendees.map(JSONValue.string)) }
         if let url = event.url { fields["url"] = .string(url) }
+        if !event.alerts.isEmpty { fields["alerts"] = .array(event.alerts.map { .number(Double($0)) }) }
+        if let rule = event.rule { fields["repeat"] = .string(rule) }
         return .object(fields)
     }
 
