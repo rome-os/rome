@@ -3538,7 +3538,7 @@ class AgentSessionImpl implements AgentSession {
     const old = this.session;
     // Switching a separately billed route must not start a hidden turn on
     // the previous account. Use the existing message and action history.
-    if (old.provider === "opencode" || this.modelProvider.id === "opencode") {
+    if (old.provider === "opencode" || this.modelSession.providerId === "opencode") {
       this.carriesActions = true;
       return;
     }
