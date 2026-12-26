@@ -4,7 +4,14 @@ import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { type ThreadRequest, withOpenCodeThread } from "./thread-store.js";
 
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  input: Record<string, unknown>;
+}
+
 export interface OpenCodeProcess {
+  usedIDs?: Set<string>;
   sessionID: string;
   signal: AbortSignal;
   send(message: object): Promise<void>;
@@ -17,7 +24,12 @@ export interface OpenCodeProcess {
  * caller abandoning the entire session aborts it, not just the active turn.
  */
 export async function runOpenCodeProcess(
-  request: ThreadRequest & { entry: string; system: string; signal: AbortSignal },
+  request: ThreadRequest & {
+    entry: string;
+    system: string;
+    signal: AbortSignal;
+    tools?: readonly ToolDefinition[];
+  },
   interact: (worker: OpenCodeProcess) => Promise<"settled">,
 ): Promise<void> {
   request.signal.throwIfAborted();
@@ -62,14 +74,22 @@ export async function runOpenCodeProcess(
         resume: thread.resume,
         model: request.model,
         system: request.system,
+        tools: request.tools,
       });
-      z.strictObject({ type: z.literal("ready"), sessionID: z.literal(thread.sessionID) }).parse(
-        await next(),
-      );
+      const ready = z
+        .strictObject({
+          type: z.literal("ready"),
+          sessionID: z.literal(thread.sessionID),
+          usedIDs: z.array(z.string().min(1).max(256)).optional(),
+        })
+        .safeParse(await next());
+      if (!ready.success || Boolean(request.tools?.length) !== (ready.data.usedIDs !== undefined))
+        throw new Error("Invalid OpenCode worker startup");
       clearTimeout(deadline);
       const outcome = await Promise.race([
         interact({
           sessionID: thread.sessionID,
+          usedIDs: new Set(ready.data.usedIDs),
           signal: lifetime.signal,
           send,
           next,
