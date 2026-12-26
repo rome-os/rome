@@ -6,6 +6,8 @@ import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.ModelOptions
 import cc.romeos.mobile.net.RomeJson
+import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -26,6 +28,7 @@ import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -121,7 +124,19 @@ class ChatModelTest {
     @Volatile private var chat = """{"id":"c1","followsDefault":true}"""
     @Volatile private var pickFails = false
     @Volatile private var holdPick: CountDownLatch? = null
+    /** The next messages wait for it. */
+    @Volatile private var holdSend: CountDownLatch? = null
+    /** The start of a topic chat waits for it. */
+    @Volatile private var holdStart: CountDownLatch? = null
+    /** The reads of a message's file wait for it. */
+    @Volatile private var holdFile: CountDownLatch? = null
+    @Volatile private var fileCode = 200
+    @Volatile private var page = """{"messages":[]}"""
+    @Volatile private var defaultProvider = "anthropic"
+    /** Off for a workspace, whose live socket would keep the server from closing. */
+    @Volatile private var socketWorks = true
     @Volatile private var socket: WebSocket? = null
+    private val dir: File = Files.createTempDirectory("chat-model").toFile()
 
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
@@ -129,6 +144,7 @@ class ChatModelTest {
                 val path = request.url.encodedPath
                 val body = request.body?.utf8().orEmpty()
                 return when {
+                    path == "/ws/events" && !socketWorks -> json("{}", 404)
                     path == "/ws/events" -> MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
                         override fun onOpen(webSocket: WebSocket, response: Response) {
                             socket = webSocket
@@ -143,13 +159,32 @@ class ChatModelTest {
                         json(chat)
                     }
                     path == "/api/chat/sessions/c1/turns" && request.method == "POST" -> {
+                        val gate = holdSend
                         log += "send " + listOf("One", "Two", "Three").first { it in body }
+                        gate?.await(10, TimeUnit.SECONDS)
                         json("{}")
                     }
                     path == "/api/chat/sessions/c1" -> {
                         log += "read"
                         json(chat)
                     }
+                    path == "/api/chat/sessions/c1/messages" -> json(page)
+                    path == FILE -> {
+                        log += "file"
+                        holdFile?.await(10, TimeUnit.SECONDS)
+                        json("PNG", fileCode)
+                    }
+                    path == "/api/concierge/chats" && request.method == "POST" -> {
+                        log += "start"
+                        holdStart?.await(10, TimeUnit.SECONDS)
+                        json("""{"id":"c1"}""")
+                    }
+                    path == "/api/ai-tools/default" -> {
+                        defaultProvider = "openai"
+                        chat = """{"id":"c1","followsDefault":true,"nextModel":"gpt-6.3-astra"}"""
+                        json("{}")
+                    }
+                    path == "/api/ai-tools/status" -> json("""{"defaultProvider":{"provider":"$defaultProvider"}}""")
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
                     path.endsWith("/turns") -> json("[]")
                     else -> json("{}")
@@ -160,17 +195,38 @@ class ChatModelTest {
     }
 
     @After fun stop() {
-        holdPick?.countDown()
+        listOfNotNull(holdPick, holdSend, holdStart, holdFile).forEach { it.countDown() }
         scope.cancel()
         server.close()
+        dir.deleteRecursively()
     }
 
     private fun json(body: String, code: Int = 200) = MockResponse.Builder().code(code).body(body).build()
 
-    private fun store(concierge: Boolean = true): ChatStore {
-        val api = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
-        return ChatStore("c1", api, LiveEvents(api, scope), scope, concierge = concierge)
+    private fun api() = InstanceApi(InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null }))
+
+    private fun drafts() = DraftStore(File(dir, "Drafts"), "rome", scope, File(dir, "shown"))
+
+    private fun store(concierge: Boolean = true, drafts: DraftStore? = null): ChatStore {
+        val api = api()
+        return ChatStore("c1", api, LiveEvents(api, scope), scope, concierge = concierge, drafts = drafts)
     }
+
+    private fun workspace(): Workspace {
+        socketWorks = false
+        return Workspace("Mine", api(), scope, drafts = drafts())
+    }
+
+    /** Opens `chat` and answers its store. */
+    private fun Workspace.goTo(chat: String): ChatStore = on {
+        open(chat)
+        current.value!!
+    }
+
+    private fun ChatStore.bubbles() = state.value.rows.filterIsInstance<Row.UserText>().map { it.text to it.state }
+
+    /** What left the app, in order, without the reads. */
+    private fun sent() = log.filter { it.startsWith("send") || it.startsWith("pick") }
 
     /** On the store's own thread, as the app calls it. */
     private fun <T> on(act: () -> T): T = runBlocking { withContext(scope.coroutineContext) { act() } }
@@ -265,7 +321,127 @@ class ChatModelTest {
         on { store.stop() }
     }
 
+    @Test fun aChatLeftWithAPickOnItsWayKeepsItAndItsOrderWhenOpenedAgain() {
+        val space = workspace()
+        val first = space.goTo("c1")
+        waitFor { first.state.value.chat != null }
+        holdPick = CountDownLatch(1)
+        on { first.pickModel("a") }
+        waitFor { picks().isNotEmpty() }
+        space.goTo("other")
+        val again = space.goTo("c1")
+        // The model picked still shows, and a message sent now waits for it.
+        assertEquals("a", again.state.value.pickingModel)
+        on { again.send("One") }
+        runBlocking { delay(80) }
+        assertEquals(listOf("pick a"), sent())
+        holdPick!!.countDown()
+        waitFor { sent().size == 2 && !again.sending.value }
+        assertEquals(listOf("pick a", "send One"), sent())
+        assertEquals("a", again.state.value.chat?.pinnedModel?.selection)
+        // With nothing on its way, a chat left stops: it opens afresh.
+        space.goTo("other")
+        assertNotSame(again, space.goTo("c1"))
+        on { space.close() }
+    }
+
+    @Test fun aChatLeftWithAMessageOnItsWaySendsALaterPickAfterIt() {
+        val space = workspace()
+        val first = space.goTo("c1")
+        waitFor { first.state.value.loaded }
+        holdSend = CountDownLatch(1)
+        on { first.send("One") }
+        waitFor { sent().size == 1 }
+        space.goTo("other")
+        val again = space.goTo("c1")
+        assertEquals(listOf("One" to SendState.Sending), again.bubbles())
+        on {
+            again.pickModel("b")
+            again.send("Two")
+        }
+        runBlocking { delay(80) }
+        assertEquals(listOf("send One"), sent())
+        // Left once more, it all still goes, in order, and then the chat stops.
+        space.goTo("other")
+        holdSend!!.countDown()
+        waitFor { sent().size == 3 && !again.sending.value }
+        assertEquals(listOf("send One", "pick b", "send Two"), sent())
+        waitFor { space.goTo("c1") !== again }
+        on { space.close() }
+    }
+
+    @Test fun aNewChatLeftBeforeItWasMadeKeepsTheOrderToo() {
+        val space = workspace()
+        on { space.newChat() }
+        holdStart = CountDownLatch(1)
+        holdSend = CountDownLatch(1)
+        on { space.current.value!!.send("One") }
+        waitFor { "start" in log }
+        space.goTo("other")
+        holdStart!!.countDown()
+        waitFor { sent().size == 1 }
+        val made = space.goTo("c1")
+        assertEquals(listOf("One" to SendState.Sending), made.bubbles())
+        on { made.pickModel("a") }
+        runBlocking { delay(80) }
+        assertEquals(listOf("send One"), sent())
+        holdSend!!.countDown()
+        waitFor { sent().size == 2 }
+        on { space.close() }
+    }
+
+    @Test fun sendAgainOfAMessageWithFilesTakesItsPlaceBeforeALaterPick() {
+        page = FAILED_WITH_FILE
+        val store = store(drafts = drafts())
+        on { store.refresh() }
+        waitFor { store.bubbles().isNotEmpty() }
+        holdFile = CountDownLatch(1)
+        on { store.retry(store.state.value.rows.filterIsInstance<Row.UserText>().single().key) }
+        waitFor { "file" in log }
+        on {
+            store.pickModel("a")
+            store.send("Two")
+        }
+        runBlocking { delay(80) }
+        assertTrue(sent().isEmpty())
+        holdFile!!.countDown()
+        waitFor { sent().size == 3 }
+        assertEquals(listOf("send One", "pick a", "send Two"), sent())
+    }
+
+    @Test fun aFileThatCannotBeReadBackHoldsNothingUp() {
+        page = FAILED_WITH_FILE
+        fileCode = 503
+        val store = store(drafts = drafts())
+        on { store.refresh() }
+        waitFor { store.bubbles().isNotEmpty() }
+        on {
+            store.retry(store.state.value.rows.filterIsInstance<Row.UserText>().single().key)
+            store.pickModel("a")
+        }
+        waitFor { store.settled() && !store.sending.value }
+        assertEquals(listOf("pick a"), sent())
+        assertEquals(ChatNotice.ResendFailed, store.state.value.notice)
+        assertEquals(listOf("One" to SendState.Failed), store.bubbles().map { (text, state) -> text.take(3) to state })
+    }
+
+    @Test fun aNewDefaultInSettingsIsReadIntoTheChatUnderThem() {
+        chat = """{"id":"c1","followsDefault":true,"nextModel":"claude-opus-5-6[1m]"}"""
+        val space = workspace()
+        val store = space.goTo("c1")
+        on { space.openSettings() }
+        waitFor { space.aiModel.state.value.defaultProvider == "anthropic" && store.state.value.chat != null }
+        runBlocking { delay(150) }
+        on { space.aiModel.setDefault("openai", moveExisting = false) }
+        waitFor { space.aiModel.state.value.let { it.defaultProvider == "openai" && it.settingDefault == null } }
+        waitFor { store.state.value.chat?.nextModel == "gpt-6.3-astra" }
+        on { space.close() }
+    }
+
     private companion object {
+        const val FILE = "/api/assets/0123456789abcdef0123456789abcdef.png"
+        const val FAILED_WITH_FILE = """{"messages":[{"id":"u1","sessionId":"c1","turnId":"t1","role":"user","createdAt":"2026-12-15T10:00:00Z","inputState":"failed",
+            "content":"[{\"type\":\"text\",\"content\":\"One\\n\\n- File 1: [map.png](<$FILE>)\"}]"}]}"""
         const val RUNNING = """{"type":"event","topic":"chat.session:c1","event":"session_running","data":{"sessionId":"c1","running":true}}"""
     }
 }

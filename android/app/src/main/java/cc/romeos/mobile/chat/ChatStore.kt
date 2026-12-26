@@ -163,6 +163,9 @@ class ChatStore(
     private val resending = mutableSetOf<String>()
     private var cursor: String? = null
     private var subscription: Any? = null
+    /** [start] was called: a store the chat is opened in again goes on as it is. */
+    var started = false
+        private set
     /** Only one read of the newest page is in flight; a request during it runs once after it. */
     private var refreshing: Job? = null
     private var refreshAgain = false
@@ -227,6 +230,7 @@ class ChatStore(
      * shows read, and tries a failed read again by itself. Out of view, it does none of that.
      */
     fun start(empty: Boolean = false, visibility: Flow<Boolean> = flowOf(true)) {
+        started = true
         if (blank || empty) publish { it.copy(loaded = true, readOnce = true) }
         if (blank) return
         showCached()
@@ -701,29 +705,50 @@ class ChatStore(
         val parts = Part.parse(message.content)
         val (text, uploads) = Upload.fromParts(parts)
         val quote = parts.firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
-        scope.launch {
-            // Keep the original visible while reading its files. A second tap must not create another copy.
-            if (messageId in resent || !resending.add(messageId)) return@launch
-            var targets = emptyList<File>()
-            val files = try {
-                if (uploads.isNotEmpty()) targets = checkNotNull(drafts).reserveFiles(uploads.size)
-                var remaining = OutgoingFile.MESSAGE_LIMIT
-                uploads.mapIndexed { index, upload ->
-                    val file = api.downloadForResend(upload.link, targets[index], remaining, upload.name, mimeOf(upload.name))
-                    remaining -= file.size
-                    PickedFile(file, upload.link)
-                }
-            } catch (e: Exception) {
-                drafts?.discardFiles(targets)
-                if (e is CancellationException) throw e
-                say(ChatNotice.ResendFailed)
-                return@launch
-            } finally {
-                resending.remove(messageId)
-            }
+        // Its files are being read back already: a second tap must not create another copy.
+        if (messageId in resent || messageId in resending) return
+        // The stored message stays in the chat whatever happens to the copy: no draft.
+        val copy = PendingSend(UUID.randomUUID().toString(), text.trim(), uploads = uploads, replyTo = quote, keepsDraft = false)
+        if (uploads.isEmpty()) {
             resent += messageId
-            // The stored message stays in the chat whatever happens to the copy: no draft.
-            go(PendingSend(UUID.randomUUID().toString(), text.trim(), uploads = uploads, replyTo = quote, keepsDraft = false), files)
+            go(copy, emptyList())
+            return
+        }
+        // It takes its place in the line now, and reads its files there, so a model picked meanwhile
+        // goes after it. The original shows until they are read, and stays when they cannot be.
+        resending += messageId
+        waiting += Outgoing.Send { refused ->
+            val files = try {
+                if (refused) null else readBack(uploads)
+            } finally {
+                resending -= messageId
+            }
+            if (files != null) {
+                resent += messageId
+                hold(copy, files)
+                publish { it }
+                post(copy, files, refused = false)
+            }
+        }
+        advance()
+    }
+
+    /** The files of a stored message, read back to go again; null when they cannot be, which the chat says. */
+    private suspend fun readBack(uploads: List<Upload>): List<PickedFile>? {
+        var targets = emptyList<File>()
+        return try {
+            targets = checkNotNull(drafts).reserveFiles(uploads.size)
+            var remaining = OutgoingFile.MESSAGE_LIMIT
+            uploads.mapIndexed { index, upload ->
+                val file = api.downloadForResend(upload.link, targets[index], remaining, upload.name, mimeOf(upload.name))
+                remaining -= file.size
+                PickedFile(file, upload.link)
+            }
+        } catch (e: Exception) {
+            drafts?.discardFiles(targets)
+            if (e is CancellationException) throw e
+            say(ChatNotice.ResendFailed)
+            null
         }
     }
 
@@ -732,9 +757,13 @@ class ChatStore(
 
     /** Sends a new message. `fromComposer`: it left the composer just now, whose draft goes at once. */
     private fun go(send: PendingSend, files: List<PickedFile>, fromComposer: Boolean = false) {
+        hold(send, files)
+        deliver(send, files, fromComposer)
+    }
+
+    private fun hold(send: PendingSend, files: List<PickedFile>) {
         pending = pending + send
         pendingFiles[send.id] = files
-        deliver(send, files, fromComposer)
     }
 
     /**
@@ -813,8 +842,20 @@ class ChatStore(
     private var sendsOut = 0
     private var pickOut = false
 
-    /** Starts what can go: messages side by side, a pick on its own. */
+    private val _sending = MutableStateFlow(false)
+    /**
+     * A message or a pick is on its way, or waits for its turn. Only this store knows it, so the
+     * workspace keeps a chat left meanwhile in its store until this ends.
+     */
+    val sending: StateFlow<Boolean> = _sending.asStateFlow()
+
     private fun advance() {
+        startWaiting()
+        _sending.value = pickOut || sendsOut > 0 || waiting.isNotEmpty()
+    }
+
+    /** Starts what can go: messages side by side, a pick on its own. */
+    private fun startWaiting() {
         while (!pickOut) {
             when (val next = waiting.firstOrNull() ?: return) {
                 is Outgoing.Send -> {

@@ -687,6 +687,11 @@ internal class TopicActions(
         if (!workspace.restoreTopic(chatId, movingFollowsBack = false)) onFailure()
     }
 
+    /** A task chat's, from its own menu: held here, so a failure is still said once the guardian has left the chat. */
+    fun archiveTask(chatId: String) = run { if (!workspace.archiveTask(chatId)) failed(R.string.archive_failed) }
+
+    fun deleteTask(chatId: String) = run { if (!workspace.deleteTask(chatId)) failed(R.string.delete_chat_failed) }
+
     fun confirm(action: suspend () -> Boolean) {
         val message = when (asking) {
             null -> return

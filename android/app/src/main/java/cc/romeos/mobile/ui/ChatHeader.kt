@@ -38,7 +38,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,7 +45,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -64,10 +62,8 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.agent.ActivityLine
 import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.chat.ChatStore
-import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.chat.runsOn
 import cc.romeos.mobile.net.ChatSession
-import kotlinx.coroutines.launch
 
 /** The Concierge's name, or "Rome" when the guardian named it nothing. */
 @Composable
@@ -379,23 +375,9 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
  * and Delete. An archived one reads only and offers Delete.
  */
 @Composable
-fun TaskChatMenu(workspace: Workspace, chatId: String, name: String, session: ChatSession?) {
-    val scope = rememberCoroutineScope()
-    val notices = LocalNotices.current
-    val resources = LocalResources.current
+internal fun TaskChatMenu(actions: TopicActions, chatId: String, name: String, session: ChatSession?) {
     var menu by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
-    // Sent once: a second tap while the first is on its way does nothing.
-    var working by remember { mutableStateOf(false) }
-    fun run(failed: Int, act: suspend () -> Boolean) {
-        if (working) return
-        working = true
-        scope.launch {
-            val done = act()
-            working = false
-            if (!done) notices.showSnackbar(resources.getString(failed))
-        }
-    }
     val runsAt = session?.runsOn?.let { listOfNotNull(argText(it), session.savedReasoningEffort).joinToString(" · ") }
     Box {
         IconButton(onClick = { menu = true }) { Icon(RomeIcons.MoreVert, contentDescription = stringResource(R.string.more_options)) }
@@ -404,9 +386,9 @@ fun TaskChatMenu(workspace: Workspace, chatId: String, name: String, session: Ch
             onDismiss = { menu = false },
             label = runsAt,
             actions = listOfNotNull(
-                MenuAction(stringResource(R.string.archive), RomeIcons.Archive) { run(R.string.archive_failed) { workspace.archiveTask(chatId) } }
+                MenuAction(stringResource(R.string.archive), RomeIcons.Archive, enabled = actions.enabled) { actions.archiveTask(chatId) }
                     .takeIf { session?.archivedAt == null },
-                MenuAction(stringResource(R.string.delete), RomeIcons.Delete, destructive = true) { deleting = true },
+                MenuAction(stringResource(R.string.delete), RomeIcons.Delete, destructive = true, enabled = actions.enabled) { deleting = true },
             ),
         )
     }
@@ -418,7 +400,7 @@ fun TaskChatMenu(workspace: Workspace, chatId: String, name: String, session: Ch
             confirmButton = {
                 TextButton(onClick = {
                     deleting = false
-                    run(R.string.delete_chat_failed) { workspace.deleteTask(chatId) }
+                    actions.deleteTask(chatId)
                 }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { deleting = false }) { Text(stringResource(R.string.action_cancel)) } },

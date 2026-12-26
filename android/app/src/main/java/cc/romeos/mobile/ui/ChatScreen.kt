@@ -124,7 +124,7 @@ fun ChatShell(workspace: Workspace, app: AppModel, listShown: MutableState<Boole
         ChatPanes(workspace, app, actions, listShown)
         TopicActionDialogs(actions)
         val page = LocalFold.current?.page ?: PaddingValues()
-        SnackbarHost(drawerNotices, Modifier.align(Alignment.BottomCenter).inPane(page).navigationBarsPadding().widthIn(max = Layout.ReadableWidth))
+        SnackbarHost(drawerNotices, Modifier.align(Alignment.BottomCenter).inPane(page).navigationBarsPadding().imePadding().widthIn(max = Layout.ReadableWidth))
     }
 }
 
@@ -399,7 +399,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                             navigation = {
                                                 IconButton(onClick = workspace::back) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
                                             },
-                                            actions = { TaskChatMenu(workspace, openTask.sessionId, name ?: stringResource(R.string.task_chat), session) },
+                                            actions = { TaskChatMenu(actions, openTask.sessionId, name ?: stringResource(R.string.task_chat), session) },
                                         )
                                     }
                                 },
