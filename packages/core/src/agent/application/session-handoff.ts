@@ -69,6 +69,9 @@ export async function writeRenewalHandoff(
   input: WriteHandoffInput,
   deps: WriteHandoffDeps,
 ): Promise<string | null> {
+  // A background handoff may neither reopen this route nor send its
+  // transcript to a small model on the default account.
+  if (input.retired.provider === "opencode") return null;
   const started = Date.now();
   const work = async (): Promise<string | null> => {
     if (input.thread !== null) {

@@ -119,7 +119,7 @@ import {
   type ModelResolver,
 } from "./model-resolver.js";
 import { type ModelLoginKind } from "../domain/model-login.js";
-import { type ModelSelectionId } from "../domain/model-selection.js";
+import { MODEL_SELECTIONS, type ModelSelectionId } from "../domain/model-selection.js";
 import { isTerminalEvent, isTransientDelta } from "../domain/turn-events.js";
 import {
   buildRequiredTiming,
@@ -1649,9 +1649,11 @@ async function openSession(
       // Written at send time, before the fresh session opens, so the message
       // that caused the cold open is answered by a session that has read it.
       const written = opts.writtenHandoffs?.get(resumed.id);
+      const openCodePick =
+        init.selectionId && MODEL_SELECTIONS[init.selectionId]?.providerId === "opencode";
       const handoff =
         written ??
-        (!light && handsOff && deps.handoffs
+        (!light && handsOff && !openCodePick && deps.handoffs
           ? await writeRenewalHandoff(
               {
                 retired: resumed,
@@ -3531,6 +3533,12 @@ class AgentSessionImpl implements AgentSession {
     if (this.isSubagent || this.config.codeBacked || !this.deps.handoffs || !chatId) return;
     this.carriesMessages = "recent";
     const old = this.session;
+    // Switching a separately billed route must not start a hidden turn on
+    // the previous account. Use the existing message and action history.
+    if (old.provider === "opencode" || this.modelProvider.id === "opencode") {
+      this.carriesActions = true;
+      return;
+    }
     const oldRuns =
       !threadRetired && old.provider && old.model && old.modelThreadId
         ? await this.deps.modelResolver
