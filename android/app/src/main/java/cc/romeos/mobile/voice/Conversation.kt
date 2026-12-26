@@ -219,17 +219,16 @@ internal class Conversation(
     }
 
     /** The app came to the front: an interruption that never said it ended may be over. */
-    fun cameToFront() {
-        if (interruption != null) resumeAudio()
-    }
+    fun cameToFront() = resumeAudio()
 
     /** The phone call ended. If the audio cannot start yet, the conversation waits on. */
     fun resumeAudio() {
-        if (done) return
+        // A short sound over it, such as a navigation prompt, also says it ended, but paused nothing:
+        // starting the audio again would drop the rest of the reply.
+        if (done || interruption == null) return
         try {
             audio.resume()
         } catch (_: Exception) {
-            if (interruption == null) interrupted()
             return
         }
         interruption?.cancel()

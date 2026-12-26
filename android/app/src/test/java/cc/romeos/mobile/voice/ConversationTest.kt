@@ -193,6 +193,17 @@ class ConversationTest {
         assertTrue(ends.isEmpty())
     }
 
+    @Test fun aShortSoundThatPausedNothingLeavesTheAudioAlone() = runTest {
+        val conversation = running()
+        conversation.resumeAudio()
+        assertEquals(listOf("start"), audio.log)
+        // Nor does it once a phone call is over.
+        conversation.interrupted()
+        conversation.resumeAudio()
+        conversation.resumeAudio()
+        assertEquals(listOf("start", "pause", "resume"), audio.log)
+    }
+
     @Test fun aPauseThatNeverEndsEndsIt() = runTest {
         val conversation = running()
         conversation.interrupted()
