@@ -20,6 +20,11 @@ object ConversationWire {
     const val QUIET_MS = 3_000L
     /** Opening the socket on a slow mobile network gets this long first. */
     const val OPEN_MS = 10_000L
+    /**
+     * The most audio that waits for the socket, 3 seconds of it. Rome ends a conversation whose audio
+     * runs more than 5 seconds ahead of its `start` (`AUDIO_SLACK_MS`), and takes the wait in at once.
+     */
+    const val MAX_WAITING_BYTES = SAMPLE_RATE * 2 * 3L
     /** After the connection drops, the phone calls Rome again for this long. */
     const val RECONNECT_WINDOW_MS = 30_000L
     /** How long it waits between two calls. */

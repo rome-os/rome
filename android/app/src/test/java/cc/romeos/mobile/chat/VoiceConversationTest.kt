@@ -12,6 +12,7 @@ import cc.romeos.mobile.voice.SamplePlayer
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,6 +46,8 @@ class VoiceConversationTest {
     private val requests = CopyOnWriteArrayList<RecordedRequest>()
     @Volatile private var available = true
     @Volatile private var startFails = false
+    /** Holds the answer to making a topic chat until it opens. */
+    @Volatile private var making = CountDownLatch(0)
     /** The guardian's messages the server holds. */
     @Volatile private var stored = listOf<Pair<String, String>>()
     /** Rome's side of the open conversation, and what it was told. */
@@ -71,7 +74,7 @@ class VoiceConversationTest {
                     path == "/api/voice-conversation" -> json("""{"available":$available}""")
                     path == "/api/voice-conversation/settings" -> json("""{"voice":"Iris","speed":1.1}""")
                     path == "/api/voice-input" -> json("""{"available":true,"placeUnknown":"rome-cloud-signed-out"}""")
-                    path == "/api/concierge/chats" && request.method == "POST" -> if (startFails) json("""{"error":"No room"}""", 400) else json("""{"id":"topic-1","name":""}""")
+                    path == "/api/concierge/chats" && request.method == "POST" -> making.await().let { if (startFails) json("""{"error":"No room"}""", 400) else json("""{"id":"topic-1","name":""}""") }
                     path == "/api/concierge/chats" -> json("""{"chats":[{"id":"main","main":true},{"id":"t2","name":"Trip"}]}""")
                     path == "/api/chat/sessions/main/messages" -> json("""{"messages":[${stored.joinToString(",") { (id, text) -> """{"id":"$id","sessionId":"main","turnId":"t","role":"user","content":"$text","createdAt":"2026-12-22T10:00:00Z"}""" }}]}""")
                     path.endsWith("/messages") -> json("""{"messages":[]}""")
@@ -133,6 +136,7 @@ class VoiceConversationTest {
         val space = workspace()
         val chat = space.talk()
         assertTrue(told.first().contains("\"chatId\":\"main\""))
+        assertEquals("phone", requests.first { it.url.encodedPath == "/ws/voice-conversation" }.headers["x-rome-client"])
         rome!!.send("""{"type":"heard","settled":"What is ","pending":""}""")
         waitFor { bubbles(chat) == listOf("What is" to SendState.Heard) }
         rome!!.send("""{"type":"heard","settled":"What is ","pending":"next?"}""")
@@ -184,6 +188,29 @@ class VoiceConversationTest {
         tap { space.close() }
     }
 
+    @Test fun theBlankPagesFieldWaitsForItsChatSoNothingTypedIsLost() {
+        making = CountDownLatch(1)
+        val space = workspace()
+        tap { space.newChat() }
+        val page = space.current.value!!
+        tap { page.composer.open() }
+        waitFor { page.composer.ready }
+        tap { space.startConversation(page) }
+        waitFor { requests.any { it.method == "POST" && it.url.encodedPath == "/api/concierge/chats" } }
+        tap { page.composer.text = "typed too early" }
+        assertFalse(page.composer.canEdit)
+        assertEquals("", page.composer.text)
+        making.countDown()
+        waitFor { space.current.value!!.sessionId == "topic-1" }
+        // The made chat's field takes a draft while the conversation runs.
+        val chat = space.current.value!!
+        tap { chat.composer.open() }
+        waitFor { chat.composer.canEdit }
+        tap { chat.composer.text = "typed now" }
+        assertEquals("typed now", chat.composer.text)
+        tap { space.close() }
+    }
+
     @Test fun aBlankPageWhoseChatCannotBeMadeSaysWhyAndCanTryAgain() {
         startFails = true
         val space = workspace()
@@ -193,6 +220,9 @@ class VoiceConversationTest {
         waitFor { !space.calls!!.call.value.active }
         assertEquals("No room", page.state.value.startFailure)
         assertNull(space.calls!!.call.value.notice)
+        // The field takes edits again.
+        tap { page.composer.open() }
+        waitFor { page.composer.canEdit }
         startFails = false
         space.talk()
         waitFor { space.current.value!!.sessionId == "topic-1" }

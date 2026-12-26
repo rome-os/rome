@@ -13,9 +13,11 @@ internal class FakeSocket(private val listener: WebSocketListener) : WebSocket {
     val sent = mutableListOf<Any>()
     var canceled = false
     var closed = false
+    /** Still opening: what is sent waits in the queue. */
+    var opening = false
 
     override fun request() = Request.Builder().url("https://example.com/ws/voice-conversation").build()
-    override fun queueSize() = 0L
+    override fun queueSize() = if (opening) chunks.sumOf { it.size.toLong() } else 0L
     override fun send(text: String) = sent.add(text)
     override fun send(bytes: ByteString) = sent.add(bytes)
     override fun close(code: Int, reason: String?) = true.also { closed = true }

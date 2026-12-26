@@ -40,7 +40,7 @@ class ConversationService : Service() {
             // Refused when the app left the front in the moment before: the conversation then
             // goes on while the app shows.
             else -> runCatching {
-                ServiceCompat.startForeground(this, NOTIFICATION, notification(this, muted = false), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                ServiceCompat.startForeground(this, NOTIFICATION, notification(this, muted), ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             }
         }
         return START_NOT_STICKY
@@ -56,10 +56,12 @@ class ConversationService : Service() {
         /** The conversation that runs, which the notification's buttons reach. */
         private var control: ConversationControl? = null
         private var startedAt = 0L
+        private var muted = false
 
         /** The app is in front, so a plain start does: it may stop at once, which a foreground start may not. */
         fun show(context: Context, running: ConversationControl) {
             control = running
+            muted = false
             startedAt = System.currentTimeMillis()
             NotificationManagerCompat.from(context).createNotificationChannel(
                 // The lock screen leaves out a quieter channel. This one makes no sound of its own.
@@ -74,7 +76,11 @@ class ConversationService : Service() {
 
         @SuppressLint("MissingPermission") // Without it the system keeps the notification out of the shade.
         fun setMuted(context: Context, muted: Boolean) {
-            if (control != null) NotificationManagerCompat.from(context).notify(NOTIFICATION, notification(context, muted))
+            this.muted = muted
+            // Only one that shows changes. The system refuses a service with an error or silently, and
+            // without one a call's notification crashes the app.
+            val manager = NotificationManagerCompat.from(context)
+            if (manager.activeNotifications.any { it.id == NOTIFICATION }) manager.notify(NOTIFICATION, notification(context, muted))
         }
 
         fun hide(context: Context) {

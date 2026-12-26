@@ -974,7 +974,12 @@ class ChatStore(
             publish { it.copy(startFailure = null) }
             makeChat()
         }
-        making?.join()
+        composer.held = true
+        try {
+            making?.join()
+        } finally {
+            composer.held = false
+        }
         return made
     }
 

@@ -41,9 +41,14 @@ internal class ComposerState(
 
     private var opened = false
     private var lastSnapshot = Draft("", emptyList())
-    /** Edits are safe once the live draft is readable, even while interrupted sends wait for the server. */
-    var canEdit by mutableStateOf(drafts == null)
-        private set
+    /** The live draft is read: edits are safe, even while interrupted sends wait for the server. */
+    private var restored by mutableStateOf(drafts == null)
+    /**
+     * A voice conversation is making the blank page's chat, whose page then takes this one's place:
+     * the field takes no edits until then, as on iOS, for they would go with the page.
+     */
+    var held by mutableStateOf(false)
+    val canEdit get() = restored && !held
     private var failure by mutableStateOf<DraftStore.ReadFailure?>(null)
     val failed get() = failure != null
     var ready by mutableStateOf(drafts == null)
@@ -69,9 +74,9 @@ internal class ComposerState(
                 return@launch
             }
             try {
-                if (!canEdit) {
+                if (!restored) {
                     val live = store.live(chat.sessionId)
-                    canEdit = true
+                    restored = true
                     if (live != null) {
                         replace(live)
                         lastSnapshot = live

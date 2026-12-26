@@ -62,7 +62,7 @@ internal class Conversation(
     /** The reply's rate, once Rome names it in `ready`. */
     private var replyRate: Int? = null
     /** Rome said `ready` on some socket: only then is a drop called again. */
-    private var established = false
+    @Volatile private var established = false
     private var done = false
     private var online = true
     private val window = ReconnectWindow()
@@ -92,9 +92,13 @@ internal class Conversation(
         }
     }
 
-    /** One chunk of the microphone, on its own thread. The socket keeps chunks in order, behind `start`. */
+    /**
+     * One chunk of the microphone, on its own thread. The socket keeps chunks in order, behind
+     * `start`; what no longer fits while it opens is dropped, so the first words are the ones kept.
+     */
     private fun microphone(chunk: ByteString) {
-        if (!muted) uplink?.send(chunk)
+        val to = uplink ?: return
+        if (!muted && (established || to.queueSize() + chunk.size <= ConversationWire.MAX_WAITING_BYTES)) to.send(chunk)
     }
 
     /** Opens a socket to Rome and starts the conversation on it. */

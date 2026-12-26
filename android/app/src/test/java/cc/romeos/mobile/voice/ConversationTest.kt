@@ -5,6 +5,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -55,6 +56,23 @@ class ConversationTest {
         audio.microphone(sound("a"))
         audio.microphone(sound("b"))
         assertEquals(listOf(ConversationWire.start("chat-1"), sound("a"), sound("b")), sockets.single().sent)
+    }
+
+    @Test fun aSlowFirstConnectionKeepsOnlyTheFirstSeconds() = runTest {
+        conversation().start()
+        runCurrent()
+        val rome = sockets.single()
+        rome.opening = true
+        // 100 ms at a time, for the 8 seconds the socket takes to open.
+        val chunks = List(80) { ByteArray(VoiceWire.CHUNK_BYTES) { _ -> it.toByte() }.toByteString() }
+        chunks.forEach(audio.microphone)
+        assertEquals(chunks.take(30), rome.chunks)
+        rome.opening = false
+        rome.ready()
+        runCurrent()
+        audio.microphone(sound("now"))
+        assertEquals(chunks.take(30) + sound("now"), rome.chunks)
+        assertTrue(ends.isEmpty())
     }
 
     @Test fun aTurnIsHeardSentAndAnswered() = runTest {

@@ -79,7 +79,8 @@ class ConversationController internal constructor(
     constructor(api: InstanceApi, scope: CoroutineScope, phone: ConversationPhone, front: StateFlow<Boolean>, words: (String) -> ConversationWords?) :
         this(scope, phone, front, words, { listener ->
             val url = api.url("").newBuilder().encodedPath(ConversationWire.PATH).build()
-            api.http.newWebSocket(api.signed(Request.Builder().url(url)).build(), listener)
+            // Told it is a phone, Rome does not also push the replies it speaks here to the guardian's other phones.
+            api.http.newWebSocket(api.signed(Request.Builder().url(url)).header("x-rome-client", "phone").build(), listener)
         })
 
     private val _call = MutableStateFlow(Call())
