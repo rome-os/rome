@@ -26,6 +26,11 @@ struct CalendarEventItem: Equatable, Sendable {
     var status: String
     var attendees: [String] = []
     var url: String?
+    /// Minutes before the start, longest first. Below 0 is after it, which an
+    /// all-day event uses. Alerts at a place are left out.
+    var alerts: [Int] = []
+    /// The series' RRULE, for one of a repeating series.
+    var rule: String?
 
     var recurring: Bool { occurrence != nil }
 }
@@ -38,6 +43,19 @@ struct CalendarListItem: Equatable, Sendable {
     var account: String
     var writable: Bool
     var isDefault: Bool
+
+    /// The calendar with this id, or the only one with this title in any case.
+    /// Two accounts can each have a "Work", and a guess could put an event on
+    /// a shared one.
+    static func named(_ name: String, in lists: [CalendarListItem]) throws -> CalendarListItem {
+        if let match = lists.first(where: { $0.id == name }) { return match }
+        let titled = lists.filter { $0.title.localizedCaseInsensitiveCompare(name) == .orderedSame }
+        guard let match = titled.first else { throw CalendarFailure.unknownList(name) }
+        guard titled.count == 1 else {
+            throw CalendarFailure.invalid("\(titled.count) calendars are named \"\(name)\", in \(titled.map(\.account).joined(separator: ", ")). Pass the id of the one the user means, from calendar.calendars.")
+        }
+        return match
+    }
 }
 
 /// Whether iOS lets the app read the calendars.
@@ -57,6 +75,9 @@ struct EventDraft: Equatable, Sendable {
     var url: String?
     /// A calendar's id or title; nil for the default calendar.
     var calendar: String?
+    var alerts: [Int]?
+    var rule: RepeatRule?
+    var availability: String?
 }
 
 /// What an edit changes; nil keeps the field.
@@ -67,8 +88,19 @@ struct EventChanges: Equatable, Sendable {
     var allDay: Bool?
     var location: String?
     var notes: String?
+    var url: String?
+    var calendar: String?
+    /// All its alerts; empty removes them.
+    var alerts: [Int]?
+    var rule: RuleChange?
+    var availability: String?
     /// The whole series from this occurrence on, not only this one.
     var future = false
+}
+
+enum RuleChange: Equatable, Sendable {
+    case stop
+    case set(RepeatRule)
 }
 
 enum CalendarFailure: Error, Equatable {
@@ -78,6 +110,8 @@ enum CalendarFailure: Error, Equatable {
     case unknownList(String)
     /// An edit or delete of a repeating event that names no occurrence.
     case needsOccurrence(String)
+    /// An argument the event or its calendar cannot take, and why.
+    case invalid(String)
     case failed(String)
 }
 
@@ -140,7 +174,14 @@ actor LiveCalendar: CalendarReading {
         event.location = draft.location
         event.notes = draft.notes
         event.url = draft.url.flatMap(URL.init(string:))
-        do { try store.save(event, span: .thisEvent, commit: true) } catch { throw CalendarFailure.failed(error.localizedDescription) }
+        if let availability = draft.availability { try Self.set(availability, on: event) }
+        if let alerts = draft.alerts { try Self.set(alerts, on: event) }
+        if let rule = draft.rule { try Self.set(rule, on: event) }
+        do {
+            try store.save(event, span: draft.rule == nil ? .thisEvent : .futureEvents, commit: true)
+        } catch {
+            throw CalendarFailure.failed(error.localizedDescription)
+        }
         guard let item = Self.item(event) else { throw CalendarFailure.failed("The event was saved without an id.") }
         return item
     }
@@ -152,6 +193,28 @@ actor LiveCalendar: CalendarReading {
         // the edit would land on a meeting long past, or re-anchor the series.
         if occurrence == nil, Self.repeats(event) { throw CalendarFailure.needsOccurrence(id) }
         guard event.calendar.allowsContentModifications else { throw CalendarFailure.readOnly(event.calendar.title) }
+        if changes.rule != nil, Self.repeats(event), !changes.future {
+            throw CalendarFailure.invalid("A new repeat applies to this and later occurrences: pass future: true.")
+        }
+        // EventKit moves every occurrence, whichever one it is asked to move.
+        if changes.calendar != nil, Self.repeats(event), !changes.future {
+            throw CalendarFailure.invalid("A repeating event moves to another calendar whole, earlier occurrences included: pass future: true if the user wants that.")
+        }
+        do {
+            try apply(changes, to: event)
+            // A rule on an event that did not repeat makes the later occurrences.
+            try store.save(event, span: changes.future || changes.rule != nil ? .futureEvents : .thisEvent, commit: true)
+        } catch {
+            // The store hands out the same object again: a refused change must not stay on it.
+            event.rollback()
+            throw (error as? CalendarFailure) ?? CalendarFailure.failed(error.localizedDescription)
+        }
+        guard let item = Self.item(event) else { throw CalendarFailure.failed("The event has no id.") }
+        return item
+    }
+
+    private func apply(_ changes: EventChanges, to event: EKEvent) throws {
+        if let name = changes.calendar { event.calendar = try calendar(name) }
         if let title = changes.title { event.title = title }
         if let allDay = changes.allDay { event.isAllDay = allDay }
         if let start = changes.start {
@@ -163,13 +226,42 @@ actor LiveCalendar: CalendarReading {
         if let end = changes.end { event.endDate = end }
         if let location = changes.location { event.location = location.isEmpty ? nil : location }
         if let notes = changes.notes { event.notes = notes.isEmpty ? nil : notes }
-        do {
-            try store.save(event, span: changes.future ? .futureEvents : .thisEvent, commit: true)
-        } catch {
-            throw CalendarFailure.failed(error.localizedDescription)
+        if let url = changes.url { event.url = url.isEmpty ? nil : URL(string: url) }
+        if let availability = changes.availability { try Self.set(availability, on: event) }
+        if let alerts = changes.alerts { try Self.set(alerts, on: event) }
+        switch changes.rule {
+        case .stop: event.recurrenceRules = nil
+        case .set(let rule): try Self.set(rule, on: event)
+        case nil: break
         }
-        guard let item = Self.item(event) else { throw CalendarFailure.failed("The event has no id.") }
-        return item
+    }
+
+    // MARK: Fields that need a check
+
+    private static func set(_ alerts: [Int], on event: EKEvent) throws {
+        guard event.isAllDay || alerts.allSatisfy({ $0 >= 0 }) else {
+            throw CalendarFailure.invalid("Only an all-day event takes an alert after its start.")
+        }
+        let places = (event.alarms ?? []).filter { $0.proximity != .none }
+        event.alarms = places + Set(alerts).sorted(by: >).map { EKAlarm(relativeOffset: TimeInterval(-$0 * 60)) }
+    }
+
+    private static func set(_ rule: RepeatRule, on event: EKEvent) throws {
+        if let problem = rule.problem(start: event.startDate, zone: event.timeZone ?? .current) { throw CalendarFailure.invalid("repeat: \(problem)") }
+        event.recurrenceRules = [rule.eventKit]
+    }
+
+    private static let availabilities: [(name: String, value: EKEventAvailability, mask: EKCalendarEventAvailabilityMask)] = [
+        ("busy", .busy, .busy), ("free", .free, .free), ("tentative", .tentative, .tentative), ("unavailable", .unavailable, .unavailable),
+    ]
+    static var availabilityNames: [String] { availabilities.map(\.name) }
+
+    private static func set(_ name: String, on event: EKEvent) throws {
+        // EventKit drops a value the calendar does not support without an error.
+        guard let match = availabilities.first(where: { $0.name == name }), event.calendar.supportedEventAvailabilities.contains(match.mask) else {
+            throw CalendarFailure.invalid("The calendar \"\(event.calendar.title)\" does not support availability \"\(name)\".")
+        }
+        event.availability = match.value
     }
 
     func deleteEvent(id: String, occurrence: Date?, future: Bool) throws -> CalendarEventItem {
@@ -204,10 +296,8 @@ actor LiveCalendar: CalendarReading {
             guard let main = store.defaultCalendarForNewEvents else { throw CalendarFailure.unknownList("default") }
             return main
         }
-        let all = store.calendars(for: .event)
-        guard let match = all.first(where: { $0.calendarIdentifier == name })
-            ?? all.first(where: { $0.title.localizedCaseInsensitiveCompare(name) == .orderedSame })
-        else { throw CalendarFailure.unknownList(name) }
+        let id = try CalendarListItem.named(name, in: lists()).id
+        guard let match = store.calendar(withIdentifier: id) else { throw CalendarFailure.unknownList(name) }
         guard match.allowsContentModifications else { throw CalendarFailure.readOnly(match.title) }
         return match
     }
@@ -236,18 +326,21 @@ actor LiveCalendar: CalendarReading {
             availability: availability(event.availability),
             status: status(event.status),
             attendees: (event.attendees ?? []).compactMap { $0.name?.nilIfEmpty },
-            url: event.url?.absoluteString
+            url: event.url?.absoluteString,
+            alerts: alerts(event, start: start),
+            rule: event.recurrenceRules?.first.map(RepeatRule.text)
         )
     }
 
+    private static func alerts(_ event: EKEvent, start: Date) -> [Int] {
+        (event.alarms ?? []).filter { $0.proximity == .none }.map { alarm in
+            let before = alarm.absoluteDate.map { start.timeIntervalSince($0) } ?? -alarm.relativeOffset
+            return Int((before / 60).rounded())
+        }.sorted(by: >)
+    }
+
     private static func availability(_ value: EKEventAvailability) -> String {
-        switch value {
-        case .busy: return "busy"
-        case .free: return "free"
-        case .tentative: return "tentative"
-        case .unavailable: return "unavailable"
-        default: return "none"
-        }
+        availabilities.first { $0.value == value }?.name ?? "none"
     }
 
     private static func status(_ value: EKEventStatus) -> String {
