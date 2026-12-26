@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ProviderOperationError } from "./errors.js";
-import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
+import { compileJsonSchema, UnsupportedSchemaVersion } from "@rome/api-types/json-schema";
+import type { ValidateFunction } from "ajv";
 import type {
   AppConnectionDescription,
   AppConnectionErrorBody,
@@ -138,7 +139,6 @@ export class BoundAppConnections implements AppConnectionsCapability {
 /** Every installed App may use every connection, through the operations each
  *  connection kind opens to Apps (`appAccess`). */
 export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnectionsContextFactory {
-  private readonly ajv = new Ajv2020({ allErrors: true, strict: false });
   private readonly validators = new WeakMap<Record<string, unknown>, ValidateFunction>();
   private readonly isAppActive: (appId: string) => boolean;
   private readonly connections: Pick<RomeConnections, "callToolOn">;
@@ -395,10 +395,15 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     let validator = this.validators.get(operation.inputSchema);
     if (!validator) {
       try {
-        validator = this.ajv.compile(operation.inputSchema);
+        validator = compileJsonSchema(operation.inputSchema);
         this.validators.set(operation.inputSchema, validator);
-      } catch {
-        return failure("invalid_input", "The operation has an invalid input schema.");
+      } catch (error) {
+        return failure(
+          "invalid_input",
+          error instanceof UnsupportedSchemaVersion
+            ? `The operation cannot be checked: ${error.message}.`
+            : "The operation has an invalid input schema.",
+        );
       }
     }
     if (!validator(input)) {
