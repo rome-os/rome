@@ -25,6 +25,8 @@ preferWorkspacePackages: true
 # fails the install, so unneeded scripts must be listed with `false` rather
 # than omitted.
 allowBuilds:
+  # The OpenCode worker disables file watching. No native build is needed.
+  "@parcel/watcher": false
   bcrypt: true
   esbuild: true
   fsevents: false
