@@ -104,7 +104,7 @@ describe("UpgradeWhatsNew", () => {
     }
   });
 
-  it("names a range by both ends and its release count, and links the comparison", async () => {
+  it("keeps the same heading for several releases, and links the comparison", async () => {
     backend(() => ({
       status: 200,
       body: range({
@@ -120,9 +120,8 @@ describe("UpgradeWhatsNew", () => {
     }));
     renderNotes("1.1.205", "1.1.210");
 
-    expect(
-      await screen.findByRole("heading", { name: "What's new since 1.1.205 (3 releases)" }),
-    ).toBeTruthy();
+    expect(await screen.findByText(/^Released /)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What's new" })).toBeTruthy();
     expect(
       screen.getByRole("link", { name: "See full changes on GitHub" }).getAttribute("href"),
     ).toBe("https://github.com/rome-os/rome/compare/v1.1.205...v1.1.210");
@@ -197,9 +196,9 @@ describe("UpgradeWhatsNew", () => {
     renderNotes("1.1.180", "1.1.210");
 
     expect(
-      await screen.findByRole("heading", { name: "What's new since 1.1.209 (1 release)" }),
+      await screen.findByText(/Notes for releases before 1\.1\.209 are not available/),
     ).toBeTruthy();
-    expect(screen.getByText(/Notes for releases before 1\.1\.209 are not available/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What's new" })).toBeTruthy();
   });
 
   it("says the notes cover part of the upgrade when a release does not name its predecessor", async () => {
@@ -209,8 +208,8 @@ describe("UpgradeWhatsNew", () => {
     }));
     renderNotes("1.1.180", "1.1.210");
 
-    expect(await screen.findByRole("heading", { name: "What's new (1 release)" })).toBeTruthy();
-    expect(screen.getByText(/Notes for earlier releases are not available/)).toBeTruthy();
+    expect(await screen.findByText(/Notes for earlier releases are not available/)).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What's new" })).toBeTruthy();
   });
 
   it("says the notes are missing, or could not load, and links GitHub either way", async () => {

@@ -399,7 +399,7 @@ describe("SystemVersionRow", () => {
     await user.click(await screen.findByRole("button", { name: "Upgrade and restart" }));
 
     // The stale target was rejected; the dialog now pins the re-fetched latest.
-    expect(await screen.findByText("Upgrade Rome to 1.3.0?")).toBeTruthy();
+    expect(await screen.findByText("Upgrade Rome to 1.3.0? (current version 1.1.0)")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Upgrade and restart" }));
 
@@ -518,7 +518,7 @@ describe("SystemVersionRow", () => {
     expect(backend.upgradeRequests).toEqual([{ target: "1.2.0" }]);
 
     release();
-    expect(await screen.findByText("Upgrade Rome to 1.3.0?")).toBeTruthy();
+    expect(await screen.findByText("Upgrade Rome to 1.3.0? (current version 1.1.0)")).toBeTruthy();
     await waitFor(() => expect((confirm as HTMLButtonElement).disabled).toBe(false));
 
     await user.click(confirm);

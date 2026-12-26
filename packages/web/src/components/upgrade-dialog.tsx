@@ -13,7 +13,7 @@ interface UpgradeDialogProps {
   name: string;
   /** The newer release on offer. */
   latest: string | null;
-  /** The running release, where "What's new" counts from. */
+  /** The running release, named in the title. "What's new" counts from it. */
   current: string | null;
   /** The upgrade check is re-running (after a 409, `latest` is still the rejected target). */
   rechecking: boolean;
@@ -39,7 +39,7 @@ export function UpgradeDialog({
   const confirmRef = useRef<HTMLButtonElement | null>(null);
   // Once the request is out there is nothing to cancel.
   const locked = upgrade.pending;
-  const title = t("system.confirmTitle", { name, version: latest });
+  const title = t("system.confirmTitle", { name, version: latest, current });
 
   return (
     <Dialog

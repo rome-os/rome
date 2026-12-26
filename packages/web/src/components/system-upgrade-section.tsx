@@ -95,14 +95,14 @@ function useVersionCheck() {
 type VersionCheck = ReturnType<typeof useVersionCheck>;
 
 function UpgradeConfirmDialog({ versionCheck }: { versionCheck: VersionCheck }) {
-  const { t, name, latest, confirmOpen, setConfirmOpen, upgrade, checkQuery } = versionCheck;
-  if (!latest) return null;
+  const { t, name, check, latest, confirmOpen, setConfirmOpen, upgrade, checkQuery } = versionCheck;
+  if (!check || !latest) return null;
   return (
     <RomeConfirmDialog
       // A failed request closes the confirmation and reports inline. An
       // accepted one closes it too, so Confirm cannot send a second request.
       open={confirmOpen && upgrade.error === null && upgrade.restartingTo === null}
-      title={t("system.confirmTitle", { name, version: latest })}
+      title={t("system.confirmTitle", { name, version: latest, current: check.current.version })}
       description={t("system.confirmDescription", { name })}
       confirmLabel={t("system.confirmButton")}
       // Disabled while the POST is in flight (a second activation would
