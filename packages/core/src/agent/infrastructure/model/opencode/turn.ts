@@ -1,0 +1,189 @@
+import { createHash, randomUUID } from "node:crypto";
+import { z } from "zod";
+import type { ModelSessionEvent, ModelTurnResultEvent } from "../../../domain/model-port.js";
+import type { OpenCodeProcess } from "./worker-process.js";
+
+const count = z.int().nonnegative();
+const request = z.strictObject({
+  model: z.string(),
+  messages: z
+    .array(
+      z.strictObject({
+        role: z.enum(["system", "user", "assistant"]),
+        content: z.string().max(1_000_000),
+      }),
+    )
+    .min(2),
+  stream: z.literal(true),
+  stream_options: z.strictObject({ include_usage: z.literal(true) }),
+  max_completion_tokens: z.int().positive().max(32000),
+});
+const id = z.string();
+const event = z.discriminatedUnion("type", [
+  z.strictObject({ type: z.literal("accepted"), id }),
+  z.strictObject({ type: z.literal("consumed"), id }),
+  z.strictObject({ type: z.literal("request"), id, body: request }),
+  z.strictObject({ type: z.literal("delta"), id, text: z.string() }),
+  z.strictObject({ type: z.literal("interrupted"), id }),
+  z.strictObject({
+    type: z.literal("result"),
+    id,
+    text: z.string().min(1),
+    tokens: z.strictObject({
+      input: count,
+      output: count,
+      reasoning: count,
+      cache: z.strictObject({ read: count, write: count }),
+    }),
+  }),
+]);
+
+/** The parent binds this to one account and exact model. No retries or substitutes. */
+export type OpenCodeStream = (
+  body: z.infer<typeof request>,
+  signal: AbortSignal,
+) => AsyncIterable<string>;
+
+interface Turn {
+  model: string;
+  system: string;
+  inputId?: string;
+  text: string;
+  stream: OpenCodeStream;
+  stop: AbortSignal;
+  accepted(): void;
+  emit(event: ModelSessionEvent): void;
+}
+
+function invalid(): never {
+  throw new Error("Unexpected OpenCode turn state");
+}
+
+/** A rejection ends the worker lifetime. Only a confirmed terminal permits another input. */
+export async function runOpenCodeTurn(
+  worker: OpenCodeProcess,
+  turn: Turn,
+): Promise<ModelTurnResultEvent> {
+  const { text, model, inputId, stop } = turn;
+  const id =
+    "msg_" +
+    (inputId === undefined ? randomUUID() : createHash("sha256").update(inputId).digest("hex"));
+  const lifetime = new AbortController();
+  const signal = AbortSignal.any([worker.signal, stop, lifetime.signal]);
+  let accepted = false;
+  let consumed = false;
+  let interrupted = false;
+  let body: z.infer<typeof request> | undefined;
+  let relay: Promise<void> | undefined;
+  let size = 0;
+  let rejectTurn!: (error: Error) => void;
+  const failure = new Promise<never>((_, reject) => {
+    rejectTurn = reject;
+  });
+  const fail = () => rejectTurn(new Error("OpenCode turn did not settle"));
+  let timer = setTimeout(fail, 120_000);
+  function interrupt() {
+    if (!consumed || interrupted) return;
+    interrupted = true;
+    clearTimeout(timer);
+    timer = setTimeout(fail, 10_000);
+    worker.send({ type: "interrupt", id }).catch(fail);
+  }
+  async function forward(body: z.infer<typeof request>) {
+    try {
+      for await (const text of turn.stream(body, signal)) {
+        if (signal.aborted) return;
+        size += text.length;
+        if (text.length > 262144 || size > 8_000_000) invalid();
+        await worker.send({ type: "chunk", id, text });
+      }
+      if (!signal.aborted) await worker.send({ type: "end", id });
+    } catch {
+      if (!signal.aborted) fail();
+    }
+  }
+  async function run(): Promise<ModelTurnResultEvent> {
+    worker.signal.throwIfAborted();
+    await worker.send({ type: "prompt", id, text });
+    for (;;) {
+      const parsed = event.safeParse(await worker.next());
+      if (!parsed.success || parsed.data.id !== id || lifetime.signal.aborted) invalid();
+      const item = parsed.data;
+      if (item.type === "accepted") {
+        if (accepted) invalid();
+        accepted = true;
+        turn.accepted();
+        continue;
+      }
+      if (!accepted) invalid();
+      switch (item.type) {
+        case "consumed":
+          if (consumed) invalid();
+          consumed = true;
+          if (inputId !== undefined)
+            turn.emit({ type: "input_status", inputId, state: "consumed" });
+          if (stop.aborted) interrupt();
+          break;
+        case "request": {
+          const first = item.body.messages[0];
+          const last = item.body.messages.at(-1);
+          if (
+            body ||
+            item.body.model !== model ||
+            first.role !== "system" ||
+            first.content !== turn.system ||
+            item.body.messages.slice(1).some((m) => m.role === "system") ||
+            last?.role !== "user" ||
+            last.content !== text
+          )
+            invalid();
+          body = item.body;
+          break;
+        }
+        case "delta":
+          if (!relay) invalid();
+          if (!interrupted) turn.emit({ type: "text_delta", content: item.text });
+          break;
+        case "interrupted":
+        case "result": {
+          const stopped = item.type === "interrupted";
+          if (!consumed || (stopped ? !interrupted : !relay)) invalid();
+          await relay;
+          if (lifetime.signal.aborted || worker.signal.aborted) invalid();
+          const content = stopped ? "" : item.text;
+          const tokens = stopped ? undefined : item.tokens;
+          if (content) turn.emit({ type: "text", content, turnPhase: "final" });
+          return {
+            type: "result",
+            content,
+            reasoningEffort: "default",
+            accounting: {
+              provider: "opencode",
+              model,
+              stop: { reason: stopped ? "interrupted" : "completed" },
+              usage: {
+                inputTokens: tokens?.input ?? 0,
+                // OpenCode 2.6.7 counts visible output and reasoning separately.
+                outputTokens: tokens ? tokens.output + tokens.reasoning : 0,
+                reasoningTokens: tokens?.reasoning,
+                cacheReadTokens: tokens?.cache.read ?? 0,
+                cacheWriteTokens: tokens?.cache.write ?? 0,
+              },
+            },
+          };
+        }
+      }
+      if (body && consumed && !relay && !signal.aborted) relay = forward(body);
+    }
+  }
+  stop.addEventListener("abort", interrupt, { once: true });
+  worker.signal.addEventListener("abort", fail, { once: true });
+  try {
+    return await Promise.race([run(), failure]);
+  } finally {
+    clearTimeout(timer);
+    lifetime.abort();
+    stop.removeEventListener("abort", interrupt);
+    worker.signal.removeEventListener("abort", fail);
+  }
+}
