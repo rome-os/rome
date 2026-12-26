@@ -7,15 +7,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowUp, Paperclip, Plus, SquareSlash, X } from "lucide-react";
+import { ArrowUp, Paperclip, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import type {
   ChatComposerHandle,
   ChatComposerSendControls,
@@ -43,7 +37,6 @@ import { uploadsTooLarge, usePendingAttachments } from "./use-pending-attachment
 import { useFittedPlaceholder } from "./use-fitted-placeholder";
 import { useSlashSkill } from "./use-slash-skill";
 import { SkillCommandChip, type SkillSelection } from "./SkillCommandChip";
-import { SkillSearchMenu } from "./SkillSearchMenu";
 import { SlashSkillMenu } from "./SlashSkillMenu";
 import { useChatDraft, useSaveDraftField } from "./use-chat-draft";
 import { useSlotTap } from "./use-slot-tap";
@@ -91,7 +84,7 @@ export interface ConciergeComposerProps {
    */
   voiceControlsHidden?: boolean;
   /**
-   * A box for plain text only, as a visitor chat's: no `+` menu, files, `/`
+   * A box for plain text only, as a visitor chat's: no files, `/`
    * skills or voice conversation. Dictation stays, where the person may use it.
    */
   textOnly?: boolean;
@@ -102,10 +95,10 @@ export interface ConciergeComposerProps {
 }
 
 /**
- * The Concierge chat's composer: one line of text between a `+` and Send,
+ * The Concierge chat's composer: one line of text between a paperclip and Send,
  * which shows once there is something to send. While the field is empty its
  * place starts a voice conversation.
- * The `+` menu adds files or a skill. The chat's model is in the quick bar
+ * The paperclip opens the file picker. The chat's model is in the quick bar
  * below. It sends what `ChatComposer` sends, so the chat posts its turns the
  * same way.
  */
@@ -165,10 +158,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     );
     const fileInputRef = useRef<HTMLInputElement>(null);
     const textareaFocusedAtPressRef = useRef(false);
-    const [addMenuOpen, setAddMenuOpen] = useState(false);
-    const touchedAddRef = useRef(false);
-    const skillChosenRef = useRef(false);
-    const [skillSearchOpen, setSkillSearchOpen] = useState(false);
     const skillPicker = useSlashSkill({
       inputText,
       setInputText,
@@ -475,98 +464,33 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
             )}
           >
             {textOnly ? null : (
-              <SkillSearchMenu
-                open={skillSearchOpen}
-                onOpenChange={setSkillSearchOpen}
-                onSelect={(skill) => {
-                  if (uploadInFlightRef.current) return;
-                  setDraftSkill({
-                    name: skill.name,
-                    localName: skill.localName,
-                    description: skill.description,
-                    iconUrl: skill.iconUrl,
-                  });
-                }}
-                // Back to the message, unless a click outside already put the
-                // focus elsewhere. On touch that would raise the keyboard.
-                onCloseAutoFocus={(event) => {
-                  event.preventDefault();
-                  const focused = document.activeElement;
-                  if (!coarsePointer && (!focused || focused === document.body)) {
-                    textareaRef.current?.focus();
-                  }
-                }}
-                anchor={
-                  <div className="flex">
-                    <DropdownMenu open={addMenuOpen} onOpenChange={setAddMenuOpen}>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          disabled={uploadInFlight}
-                          aria-label={t("concierge.composerMenu")}
-                          title={t("concierge.composerMenu")}
-                          className="touch-target"
-                          // The menu opens on the press and takes the focus from the
-                          // field, which on a phone brings the quick bar back under
-                          // the finger, and the tap would end on it. So a touch opens
-                          // the menu once the tap is over.
-                          onPointerDown={(event) => {
-                            touchedAddRef.current = event.pointerType === "touch";
-                            if (touchedAddRef.current) event.preventDefault();
-                          }}
-                          onClick={() => {
-                            if (touchedAddRef.current) setAddMenuOpen(true);
-                            touchedAddRef.current = false;
-                          }}
-                        >
-                          <Plus aria-hidden />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent
-                        side="top"
-                        align="start"
-                        sideOffset={8}
-                        className="w-44"
-                        // The skill menu opens once this one has let go of the focus,
-                        // which it would otherwise take back to the +.
-                        onCloseAutoFocus={(event) => {
-                          if (!skillChosenRef.current) return;
-                          skillChosenRef.current = false;
-                          event.preventDefault();
-                          setSkillSearchOpen(true);
-                        }}
-                      >
-                        <DropdownMenuItem onSelect={() => fileInputRef.current?.click()}>
-                          <Paperclip aria-hidden />
-                          {t("composer.uploadFiles")}
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onSelect={() => {
-                            skillChosenRef.current = true;
-                          }}
-                        >
-                          <SquareSlash aria-hidden />
-                          {t("concierge.useSkill")}
-                        </DropdownMenuItem>
-                      </DropdownMenuContent>
-                    </DropdownMenu>
-                  </div>
-                }
-              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                disabled={uploadInFlight}
+                aria-label={t("concierge.addFiles")}
+                title={t("concierge.addFiles")}
+                className="touch-target"
+                // Keep focus in the textarea: on a phone, losing it brings the quick
+                // bar back under the finger, and the tap would end on it.
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <Paperclip aria-hidden />
+              </Button>
             )}
             {/* At least as tall as the buttons beside it, with one line of text
                 centered, so the text sits on their center line until it wraps.
                 `--row-h` follows the buttons: `icon-sm`, raised to the touch
                 floor where `touch-target` applies it. On its own row while
-                voice input is on, the text starts where the + below draws:
-                the + is centered in a `--row-h` wide button and its strokes
-                begin about 4px left of that center. */}
+                voice input is on, the text starts where the paperclip below
+                draws: it is centered in a `--row-h` wide button and its strokes
+                begin about 5px left of that center. */}
             <div
               className={cn(
                 "relative flex min-w-0 flex-1 items-center [--row-h:var(--control-h-sm)] [@media(hover:none)]:[--row-h:max(var(--control-h-sm),var(--rome-size-44,2.75rem))]",
-                voice.active && "order-first basis-full pl-[calc(var(--row-h)/2-0.25rem)]",
+                voice.active && "order-first basis-full pl-[calc(var(--row-h)/2-0.3125rem)]",
               )}
               style={{ minHeight: "var(--row-h)" }}
             >
