@@ -40,13 +40,7 @@ describe("recentMessagesOf", () => {
         null,
       ] as const
     ).map((inputState, i) => ({ ...row("user", "line" + i, "t" + i), inputState }));
-    expect(recentMessagesOf(rows).map((m) => m.text)).toEqual([
-      "line3",
-      "line4",
-      "line5",
-      "line6",
-      "line7",
-    ]);
+    expect(recentMessagesOf(rows).map((m) => m.text)).toEqual(["line4", "line5", "line6", "line7"]);
   });
   it("names who said each line, and leaves out traces and the running turn's rows", () => {
     const rows = [
@@ -121,6 +115,21 @@ describe("createRenewalHandoffs", () => {
     });
     expect(await handoffs.fallback(undefined, "concierge")).toBeNull();
     expect(await handoffs.fallback("chat-1", "concierge")).toBeNull();
+  });
+
+  it("cancels a fallback before dispatch if the owner changes route during history lookup", async () => {
+    const controller = new AbortController();
+    const handoffs = createRenewalHandoffs({
+      timeoutMs: 30000,
+      fallbackTimeoutMs: 1000,
+      modelResolver: unusedResolver,
+      page: async () => {
+        controller.abort();
+        return { rows: [row("user", "message", "t1")], next: null };
+      },
+      openTasks: async () => null,
+    });
+    await expect(handoffs.fallback("chat", "main", controller.signal)).rejects.toThrow(/abort/i);
   });
 
   it("gives up on the small model at its deadline, even when its session never closes", async () => {

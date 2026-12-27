@@ -97,7 +97,7 @@ export async function writeRenewalHandoff(
     }
     try {
       if (input.signal?.aborted) return null;
-      const handoff = await deps.handoffs.fallback(input.chatId, input.agentName);
+      const handoff = await deps.handoffs.fallback(input.chatId, input.agentName, input.signal);
       if (input.signal?.aborted) return null;
       deps.log.info("session_handoff.written", {
         agentName: input.agentName,

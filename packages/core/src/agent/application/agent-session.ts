@@ -4473,15 +4473,22 @@ class AgentSessionImpl implements AgentSession {
 
   submit(input: AgentTurnInput, options: SubmitOptions = {}): AgentInputReceipt {
     if (this.status === "closed") throw new Error(`AgentSession ${this.sessionId} is closed`);
-    const { priority = "next", onInputStatus, ...asked } = options;
+    const { priority = "next", onInputStatus, expectedOpenCodeRoute, ...asked } = options;
     // The input's tier is settled here, once: a continuation's from the
     // record of the turn it carries on (docs/design/access.md).
     const tier =
       asked.tier ?? tierOf(asked.actor, asked.tierSource, (id) => this.turnTiers.tierOf(id));
+    const route = this.selectedOpenCodeModel();
+    if (
+      input.inputId &&
+      expectedOpenCodeRoute !== undefined &&
+      (expectedOpenCodeRoute ?? undefined) !== route
+    )
+      throw new Error("The chat model changed before this input started. Send it again.");
     const turnOptions: SendTurnOptions = {
       ...asked,
       tier,
-      openCodeRoute: this.selectedOpenCodeModel(),
+      openCodeRoute: route,
     };
     // Observe before the queue synchronously stops a superseded turn. A changed
     // scope revokes old callbacks even if another input restores it before delivery.
@@ -4667,8 +4674,14 @@ class AgentSessionImpl implements AgentSession {
       .runExclusive(
         async () => {
           try {
-            if (options && options.openCodeRoute !== this.selectedOpenCodeModel())
+            if (
+              input.inputId &&
+              options &&
+              options.openCodeRoute !== this.selectedOpenCodeModel()
+            ) {
+              await this.inputs.rejectRoute(turnId);
               throw new Error("The chat model changed before this input started. Send it again.");
+            }
             await context.with(turnCtx, () => this.runOneTurn(turnId, input, sink, turnCtx));
           } catch (err) {
             // Safety net: if runOneTurn threw before reaching its own finally

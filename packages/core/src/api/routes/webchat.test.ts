@@ -5759,7 +5759,7 @@ describe("Webchat API", () => {
       expect(sentTurns).toEqual([]);
       expect(
         (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.inputState,
-      ).toBe("failed");
+      ).toBe("cancelled");
     });
 
     it("does not overwrite a newer OpenCode choice with a first-send default", async () => {
