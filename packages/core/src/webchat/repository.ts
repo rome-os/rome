@@ -2590,11 +2590,15 @@ export class WebChatRepository {
       .get();
   }
 
-  /** Only a queued input may fail before admission. Never changes a submitted or consumed input. */
-  async failQueuedUserInput(sessionId: string, inputId: string): Promise<void> {
+  /** Only a queued input may be refused before admission. Never changes a submitted or consumed input. */
+  async settleQueuedUserInput(
+    sessionId: string,
+    inputId: string,
+    state: "cancelled" | "failed" = "failed",
+  ): Promise<void> {
     await this.db
       .update(romeAgentMessages)
-      .set({ inputState: "failed" })
+      .set({ inputState: state })
       .where(
         and(
           eq(romeAgentMessages.id, inputId),

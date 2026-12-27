@@ -5354,6 +5354,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       const latest = await deps.webchatRepo.getSession(sessionId).catch(() => null);
       routeChanged ||=
         !latest || openCodeCandidate(latest.largeModelSelection)?.id !== savedCandidate?.id;
+      if (said.taskInput && routeChanged)
+        return deps.webchatRepo.settleQueuedUserInput(sessionId, inputId, "cancelled");
       // A recorded agent post stays queued after a transient opening failure.
       if (saidBy && !turnId && !routeChanged) return;
       return deps.webchatRepo.updateUserInput(sessionId, {
@@ -5583,10 +5585,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
         return answer({ turnId, sessionId, startedAt: stream.startedAt, content: userContent });
       }
-      // A posted task has its own admission contract. Its caller alone
-      // may settle a still-queued claim; never overwrite a later receipt.
+      // A task's caller handles ordinary opening failures. Only a changed
+      // route cancels the queued claim here, before history can reuse it.
       routeChanged ||= err instanceof ChatSelectionChanged;
-      if (!said.taskInput) await persistUserMessage();
+      await persistUserMessage();
       const message = err instanceof Error ? err.message : "Failed to open agent session";
       return answer({ error: message }, 500);
     }
@@ -6101,11 +6103,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         assertTaskInputCurrent(said.taskInput);
       } catch {
         agentSess.release();
-        await deps.webchatRepo.updateUserInput(sessionId, {
-          type: "input_status",
-          inputId,
-          state: "failed",
-        });
+        // A switch can also race the last attribution check. The caller
+        // fails an unchanged queued claim, preserving any later receipt.
+        await persistUserMessage();
         return answer({ error: "Task input attribution is unavailable" }, 409);
       }
     }
@@ -6117,11 +6117,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } catch {
       log.warn("chat input refused before dispatch", { sessionId, inputId });
       agentSess.release();
-      await deps.webchatRepo.updateUserInput(sessionId, {
-        type: "input_status",
-        inputId,
-        state: "cancelled",
-      });
+      if (said.taskInput)
+        await deps.webchatRepo.settleQueuedUserInput(sessionId, inputId, "cancelled");
+      else
+        await deps.webchatRepo.updateUserInput(sessionId, {
+          type: "input_status",
+          inputId,
+          state: "cancelled",
+        });
       return answer(
         { error: "The chat changed before this message could start. Send it again." },
         409,
@@ -6532,7 +6535,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       if (sent.status >= 400) {
         // A refused attributed input never reached submit, even if recorded.
         if (claim) {
-          await deps.webchatRepo.failQueuedUserInput(chatId, inputId);
+          await deps.webchatRepo.settleQueuedUserInput(chatId, inputId);
           return { ok: false, error: `${routeError(sent)}; task input was not admitted` };
         }
         // Once the input is recorded it is said, even when the agent could not

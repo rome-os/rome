@@ -738,10 +738,14 @@ export class ChatsWebChatRepository extends WebChatRepository {
       : undefined;
   }
 
-  override async failQueuedUserInput(sessionId: string, inputId: string): Promise<void> {
+  override async settleQueuedUserInput(
+    sessionId: string,
+    inputId: string,
+    state: "cancelled" | "failed" = "failed",
+  ): Promise<void> {
     const line = this.lineIn(sessionId, inputId);
-    if (line === undefined) return super.failQueuedUserInput(sessionId, inputId);
-    if (line !== null) this.links.failQueuedPrompt(sessionId, line);
+    if (line === undefined) return super.settleQueuedUserInput(sessionId, inputId, state);
+    if (line !== null) this.links.settleQueuedPrompt(sessionId, line, state);
   }
 
   override async updateUserInput(sessionId: string, status: InputStatusEvent): Promise<void> {

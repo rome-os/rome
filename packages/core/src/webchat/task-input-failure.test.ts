@@ -17,7 +17,10 @@ for (const kind of ["legacy", "chats"] as const) {
     "unknown",
     "failed",
   ] as const) {
-    it(`${kind}: only fails a queued input, preserving the ${state} state's turn link`, async () => {
+    it.each([
+      "failed",
+      "cancelled",
+    ] as const)(`${kind}: only settles a queued input as %s, preserving the ${state} state's turn link`, async (result) => {
       const testDb = createTestDb();
       const repo = makeRepo(testDb.db);
       try {
@@ -29,10 +32,10 @@ for (const kind of ["legacy", "chats"] as const) {
           state,
           turnId: "existing-turn",
         });
-        await repo.failQueuedUserInput("synthetic-task", "synthetic-input");
-        await repo.failQueuedUserInput("synthetic-task", "synthetic-input");
+        await repo.settleQueuedUserInput("synthetic-task", "synthetic-input", result);
+        await repo.settleQueuedUserInput("synthetic-task", "synthetic-input");
         expect(await repo.getUserInput("synthetic-task", "synthetic-input")).toEqual({
-          inputState: state === "queued" ? "failed" : state,
+          inputState: state === "queued" ? result : state,
           turnId: "existing-turn",
         });
       } finally {
@@ -48,8 +51,8 @@ for (const kind of ["legacy", "chats"] as const) {
       await repo.createSession("synthetic-task", "Synthetic");
       await repo.createSession("other-task", "Other");
       await repo.recordUserInput("synthetic-input", "synthetic-task", "[]");
-      await repo.failQueuedUserInput("other-task", "synthetic-input");
-      await repo.failQueuedUserInput("synthetic-task", "absent");
+      await repo.settleQueuedUserInput("other-task", "synthetic-input");
+      await repo.settleQueuedUserInput("synthetic-task", "absent");
       expect(await repo.getUserInput("synthetic-task", "synthetic-input")).toEqual({
         inputState: "queued",
         turnId: null,
@@ -75,7 +78,7 @@ for (const kind of ["legacy", "chats"] as const) {
         state: "consumed",
         turnId: "existing-turn",
       });
-      await repo.failQueuedUserInput("synthetic-task", "synthetic-input");
+      await repo.settleQueuedUserInput("synthetic-task", "synthetic-input");
       expect(await repo.getUserInput("synthetic-task", "synthetic-input")).toEqual({
         inputState: "consumed",
         turnId: "existing-turn",
@@ -113,7 +116,7 @@ for (const kind of ["legacy", "chats"] as const) {
             ),
           );
       }
-      await repo.failQueuedUserInput("synthetic-task", "synthetic-assistant");
+      await repo.settleQueuedUserInput("synthetic-task", "synthetic-assistant");
       const row =
         kind === "legacy"
           ? await testDb.db

@@ -729,6 +729,76 @@ describe("agent model pins through Sessions", () => {
     expect(anthropic.calls[0]?.prompt).toContain("third");
   });
 
+  it.each([
+    "lost",
+    "acknowledged",
+    "success",
+  ])("distinguishes Claude acceptance from platform delivery: %s", async (outcome) => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let sent: string | undefined;
+    anthropic.provider.openSession = async (params) => {
+      const backend = createSessionFromRun(
+        "anthropic",
+        async function* () {
+          await gate;
+          if (outcome === "acknowledged" && sent)
+            yield { type: "input_status", inputId: sent, state: "consumed" } as const;
+          if (outcome === "success") yield { type: "result", content: "ok" } as const;
+          else yield { type: "error", error: "worker failed" } as const;
+        },
+        params,
+      );
+      return {
+        ...backend,
+        async sendUserInput(input) {
+          sent = input.inputId;
+          void backend.sendUserInput(input);
+        },
+      };
+    };
+    const session = await createManager().open(key, {
+      workingDir: directory,
+      selectionId: "anthropic/claude-sonnet-5-5",
+    });
+    const states: string[] = [];
+    const link = platformPrompt(
+      { romeSessionId: "chat", promptPersisted: true },
+      "platform",
+      null,
+      undefined,
+      {
+        async assignConversationMessageTurn(_chat, _key, _turn, state) {
+          if (state) states.push(state);
+        },
+      },
+    )!;
+    const turn = await startAfter(
+      session,
+      { prompt: "hi" },
+      { onPlatformInput: link.onPlatformInput },
+    );
+    const drain = collect(turn.events());
+    try {
+      await rs.waitFor(() => expect(states).toEqual(["queued", "submitted", "accepted"]));
+      expect(sent).toBe(turn.id);
+    } finally {
+      finish();
+    }
+    await drain;
+    await rs.waitFor(() =>
+      expect(states).toEqual([
+        "queued",
+        "submitted",
+        "accepted",
+        outcome === "lost" ? "unknown" : "consumed",
+      ]),
+    );
+  });
+
   it("does not steer a newly selected unavailable OpenCode input into Claude", async () => {
     await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
     const steer = rs.fn(async () => "accepted" as const);

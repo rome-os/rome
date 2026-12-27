@@ -366,11 +366,16 @@ describe("continuation notice through Sessions", () => {
     true,
   ])("records platform consumption only on a worker receipt (delivered: %s)", async (delivered) => {
     const oc = createProvider("opencode");
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
     let sent: string | undefined;
     oc.provider.openSession = async (params) => {
       const backend = createSessionFromRun(
         "opencode",
         async function* () {
+          await gate;
           if (delivered && sent)
             yield { type: "input_status", inputId: sent, state: "consumed" } as const;
           yield { type: "error", error: "worker stopped" } as const;
@@ -407,12 +412,22 @@ describe("continuation notice through Sessions", () => {
       { prompt: "test" },
       { onPlatformInput: link.onPlatformInput, threadContext, romeSessionId: CHAT },
     );
+    try {
+      await rs.waitFor(() => expect(states).toEqual(["queued", "submitted", "accepted"]));
+    } finally {
+      release();
+    }
     for await (const _ of turn.events()) {
       /* drain */
     }
     expect(sent).toBe(turn.id);
     await rs.waitFor(() =>
-      expect(states).toEqual(["queued", "submitted", delivered ? "consumed" : "unknown"]),
+      expect(states).toEqual([
+        "queued",
+        "submitted",
+        "accepted",
+        delivered ? "consumed" : "unknown",
+      ]),
     );
     expect((await sessionRepository.session(session.sessionId))?.modelThreadId).toBe("thread");
   });

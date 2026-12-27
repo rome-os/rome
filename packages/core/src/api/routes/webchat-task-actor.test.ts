@@ -53,7 +53,9 @@ function harness(owner = "guardian") {
     submit,
     release,
   };
-  const open = rs.fn(async () => session);
+  const open = rs.fn(
+    async (_key: unknown, _init: { verifySelection?: () => Promise<void> }) => session,
+  );
   const updateUserInput = rs.fn(async (_chat: string, status: InputStatusEvent) => {
     if (inputs.has(status.inputId)) {
       inputs.set(status.inputId, {
@@ -62,11 +64,13 @@ function harness(owner = "guardian") {
       });
     }
   });
-  const failQueuedUserInput = rs.fn(async (_chat: string, inputId: string) => {
-    if (inputs.get(inputId)?.inputState === "queued") {
-      inputs.set(inputId, { ...inputs.get(inputId)!, inputState: "failed" });
-    }
-  });
+  const settleQueuedUserInput = rs.fn(
+    async (_chat: string, inputId: string, state: "failed" | "cancelled" = "failed") => {
+      if (inputs.get(inputId)?.inputState === "queued") {
+        inputs.set(inputId, { ...inputs.get(inputId)!, inputState: state });
+      }
+    },
+  );
   const repo = {
     onMessageInserted: () => () => {},
     getSession: async (id: string) => rows.get(id) ?? null,
@@ -86,7 +90,7 @@ function harness(owner = "guardian") {
     }),
     getUserInput: async (_chat: string, id: string) => inputs.get(id) ?? null,
     updateUserInput,
-    failQueuedUserInput,
+    settleQueuedUserInput,
   };
   const agent = {
     name: "core:concierge",
@@ -138,7 +142,7 @@ function harness(owner = "guardian") {
     release,
     open,
     updateUserInput,
-    failQueuedUserInput,
+    settleQueuedUserInput,
     revoke: () => {
       active = false;
     },
@@ -211,6 +215,25 @@ describe("webchat task actor admission without a database or provider", () => {
     expect(s.submit.mock.calls[0]![1]).not.toHaveProperty("actor");
   });
 
+  it("cancels an attributed task when its route changes during acquisition", async () => {
+    const s = harness();
+    s.open.mockImplementation(async (_key, init) => {
+      s.rows.set(
+        "target",
+        Object.assign(
+          { ...s.rows.get("target")! },
+          { largeModelSelection: "opencode/google/gemini-3.8-flash" },
+        ),
+      );
+      await init.verifySelection?.();
+      throw new Error("unexpected admission");
+    });
+    expect(await s.send()).toMatchObject({ ok: false });
+    expect([...s.inputs.values()]).toEqual([{ inputState: "cancelled" }]);
+    expect(s.settleQueuedUserInput).toHaveBeenCalledWith("target", expect.any(String), "cancelled");
+    expect(s.submit).not.toHaveBeenCalled();
+  });
+
   it("reports a refused admission after Stop rather than claiming delivery", async () => {
     const s = harness();
     s.open.mockImplementation(async () => {
@@ -225,10 +248,8 @@ describe("webchat task actor admission without a database or provider", () => {
     expect(await s.send()).toMatchObject({ ok: false });
     expect(s.submit).not.toHaveBeenCalled();
     expect(s.release).toHaveBeenCalledTimes(1);
-    expect(s.updateUserInput).toHaveBeenCalledWith(
-      "target",
-      expect.objectContaining({ state: "failed" }),
-    );
+    expect([...s.inputs.values()]).toEqual([{ inputState: "failed" }]);
+    expect(s.updateUserInput).not.toHaveBeenCalled();
   });
 
   it("reports lease expiry during a cold open without submitting or claiming success", async () => {
@@ -248,10 +269,8 @@ describe("webchat task actor admission without a database or provider", () => {
       expect(await s.send()).toMatchObject({ ok: false });
       expect(s.submit).not.toHaveBeenCalled();
       expect(s.release).toHaveBeenCalledTimes(1);
-      expect(s.updateUserInput).toHaveBeenCalledWith(
-        "target",
-        expect.objectContaining({ state: "failed" }),
-      );
+      expect([...s.inputs.values()]).toEqual([{ inputState: "failed" }]);
+      expect(s.updateUserInput).not.toHaveBeenCalled();
     } finally {
       clock.mockRestore();
     }
@@ -270,10 +289,8 @@ describe("webchat task actor admission without a database or provider", () => {
     });
     expect(await s.send()).toMatchObject({ ok: false });
     expect(s.submit).not.toHaveBeenCalled();
-    expect(s.updateUserInput).toHaveBeenCalledWith(
-      "target",
-      expect.objectContaining({ state: "failed" }),
-    );
+    expect([...s.inputs.values()]).toEqual([{ inputState: "failed" }]);
+    expect(s.updateUserInput).not.toHaveBeenCalled();
   });
 
   it("marks a recorded attributed input failed after a generic open error, without resending", async () => {
@@ -281,7 +298,7 @@ describe("webchat task actor admission without a database or provider", () => {
     s.open.mockRejectedValue(new Error("synthetic setup failure"));
     expect(await s.send()).toMatchObject({ ok: false });
     expect([...s.inputs.values()]).toEqual([{ inputState: "failed" }]);
-    expect(s.failQueuedUserInput).toHaveBeenCalledTimes(1);
+    expect(s.settleQueuedUserInput).toHaveBeenCalledTimes(1);
     expect(s.updateUserInput).not.toHaveBeenCalled();
     expect(s.open).toHaveBeenCalledTimes(1);
     expect(s.repo.recordUserInput).toHaveBeenCalledTimes(1);

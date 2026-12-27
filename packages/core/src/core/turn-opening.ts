@@ -122,8 +122,16 @@ export function platformPrompt(
       if (!pending) return Promise.resolve();
       state = pending === "submitted" ? "unknown" : openCode ? "cancelled" : "failed";
     }
+    // A provider can acknowledge consumption or even finish synchronously
+    // before sendUserInput resolves. Acceptance must not undo that receipt.
+    if ((state === "accepted" || state === "consumed") && !pending) return Promise.resolve();
     if (state === "queued") openCode = !!model;
-    pending = state === "queued" || state === "submitted" ? state : undefined;
+    pending =
+      state === "accepted"
+        ? "submitted"
+        : state === "queued" || state === "submitted"
+          ? state
+          : undefined;
     const write = link(turnId, state, model);
     if (state === "queued") queued = write;
     return write;

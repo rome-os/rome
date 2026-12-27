@@ -155,10 +155,10 @@ export class TurnLinks {
     `);
   }
 
-  /** Fails only a queued prompt, preserving any later dispatch or consumption state. */
-  failQueuedPrompt(sessionId: string, messageId: number): void {
+  /** Settles only a queued prompt, preserving any later dispatch or consumption state. */
+  settleQueuedPrompt(sessionId: string, messageId: number, state: "failed" | "cancelled"): void {
     this.db.run(sql`
-      UPDATE agent_turn_messages SET input_state = 'failed'
+      UPDATE agent_turn_messages SET input_state = ${state}
       WHERE session_id = ${sessionId} AND message_id = ${messageId}
         AND role = 'prompt' AND input_state = 'queued'
     `);

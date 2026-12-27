@@ -2605,7 +2605,7 @@ const originOf = (sink: Pick<TurnSink, "actor" | "tier">): TurnOrigin => ({
 });
 
 interface TurnSink {
-  /** Only OpenCode signals platform delivery separately from accepting the send. */
+  /** A platform prompt uses its turn id to correlate delivery, outside the input queue. */
   platformReceipt?: SendTurnOptions["onPlatformInput"];
   turnId: string;
   /** The turn's prompt carries the `<continuation>` notice, which stays due
@@ -3380,6 +3380,14 @@ class AgentSessionImpl implements AgentSession {
     }
   }
 
+  private async platformConsumed(sink: TurnSink) {
+    const receipt = sink.platformReceipt;
+    if (!receipt) return;
+    await receipt(sink.turnId, "consumed").catch(() => {
+      this.log.warn("platform prompt receipt not recorded", { turnId: sink.turnId });
+    });
+  }
+
   private async runEventsLoop(session: ModelSession): Promise<void> {
     let failure: string | undefined;
     try {
@@ -3418,11 +3426,7 @@ class AgentSessionImpl implements AgentSession {
         const { msg, reasoningEffort, position } = splitProviderFacts(event);
         if (msg.type === "input_status") {
           if (sink.platformReceipt && msg.inputId === sink.turnId) {
-            if (msg.state === "consumed") {
-              await sink.platformReceipt(sink.turnId, "consumed").catch(() => {
-                this.log.warn("platform prompt receipt not recorded", { turnId: sink.turnId });
-              });
-            }
+            if (msg.state === "consumed") await this.platformConsumed(sink);
             continue;
           }
           if (msg.state === "queued") this.keptSteers.add(msg.inputId);
@@ -3541,6 +3545,8 @@ class AgentSessionImpl implements AgentSession {
             const interrupted =
               turnStatus({ terminal: outbound, stoppedByRome: sink.lifecycleInterrupted }) ===
               "interrupted";
+            if (!interrupted && sink.platformReceipt && session.providerId !== "opencode")
+              await this.platformConsumed(sink);
             if (!interrupted) this.lastPosition = position;
             await this.persistTurn(
               session,
@@ -5366,10 +5372,7 @@ class AgentSessionImpl implements AgentSession {
               throw err;
             }
             if (input.inputId) this.keptSteers.delete(input.inputId);
-            // Platform prompts have no queue id. Use the unique turn id to
-            // correlate the worker's consumption event without steering it.
-            if (this.modelSession.providerId === "opencode")
-              sink.platformReceipt = options?.onPlatformInput;
+            sink.platformReceipt = options?.onPlatformInput;
             await this.modelSession.sendUserInput({
               inputId: sink.platformReceipt ? turnId : input.inputId,
               text: mwInput.prompt,
@@ -5408,8 +5411,8 @@ class AgentSessionImpl implements AgentSession {
             }
             if (injectThread) this.threadContextInjected = true;
             // Do not abandon an accepted turn when its receipt cannot be written.
-            if (!sink.platformReceipt && options?.onPlatformInput)
-              await options.onPlatformInput(turnId, "consumed").catch(() => {
+            if (options?.onPlatformInput)
+              await options.onPlatformInput(turnId, "accepted").catch(() => {
                 this.log.warn("platform prompt receipt not recorded", { turnId });
               });
             // Taking the input may have replaced a Claude query, and its login kind.
@@ -5474,11 +5477,7 @@ class AgentSessionImpl implements AgentSession {
         if (!modelRan && options?.onPlatformInput) {
           await options.onPlatformInput(
             turnId,
-            sink.lifecycleInterrupted
-              ? "cancelled"
-              : emittedTerminal?.type === "error"
-                ? "failed"
-                : "consumed",
+            emittedTerminal?.type === "error" ? "failed" : "consumed",
           );
         }
         if (!modelRan && input.inputId) {
