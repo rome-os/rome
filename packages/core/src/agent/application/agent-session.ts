@@ -3619,7 +3619,9 @@ class AgentSessionImpl implements AgentSession {
           .context(sink.romeSessionId, sink.turnId, held.since)
           .catch(failed);
         return handoffSections(held.handoff, context, {
-          all: true,
+          // The transcript can grow after the setup check, for example
+          // when an oversized first input fails and the owner retries.
+          all: this.modelSession.providerId !== "opencode",
           executedActions: await actions(),
         });
       }
@@ -4819,6 +4821,7 @@ class AgentSessionImpl implements AgentSession {
       await this.ensureModelSessionForTurn(true, sink);
     }
     if (sink.lifecycleInterrupted) {
+      await this.inputs.stoppedBeforeSend(turnId);
       await this.modelSession.interrupt("user-stop");
       this.ensureTurnStart(sink);
       this.finalizeTurn(sink, { type: "result", content: "" });
@@ -5163,6 +5166,7 @@ class AgentSessionImpl implements AgentSession {
           return;
         }
         if (sink.lifecycleInterrupted) {
+          await this.inputs.stoppedBeforeSend(turnId);
           await this.modelSession.interrupt("user-stop");
           this.finalizeTurn(sink, { type: "result", content: "" });
           return;
@@ -5184,7 +5188,7 @@ class AgentSessionImpl implements AgentSession {
             // Stop can arrive during the durable write, before a worker request
             // exists to abort. A superseded turn hands its inputs to its successor.
             if (sink.lifecycleInterrupted && this.modelSession.providerId === "opencode") {
-              if (sink.stoppedByGuardian) await this.inputs.cancelUnsent(turnId);
+              await this.inputs.stoppedBeforeSend(turnId);
               this.finalizeTurn(sink, { type: "result", content: "" });
               return;
             }

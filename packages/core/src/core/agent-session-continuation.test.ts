@@ -491,13 +491,51 @@ describe("continuation notice through Sessions", () => {
     expect(oc.calls[0]?.prompt).not.toContain("stop me");
   });
 
-  it("bounds OpenCode transcript replay on a setup reset without renewal handoffs", async () => {
+  it("cancels an unsent prompt when Stop arrives during the continuation read", async () => {
+    const oc = createProvider("opencode");
+    let stop!: () => Promise<void>;
+    const manager = createManager({
+      opencode: oc.provider,
+      handoffs: (resolver) => ({
+        ...handoffsOver()(resolver),
+        async context() {
+          await stop();
+          return { openTasks: null, recent: [] };
+        },
+      }),
+    });
+    await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "earlier");
+    const session = await acquire(manager, "opencode/google/gemini-3.8-flash");
+    stop = () => session.stop();
+    const states: string[] = [];
+    const receipt = session.submit(
+      { prompt: "stop me", inputId: "pending" },
+      {
+        romeSessionId: CHAT,
+        threadContext,
+        onInputStatus(event) {
+          states.push(event.state);
+        },
+      },
+    );
+    for await (const _event of (await receipt.turn).events()) {
+      // Drain the interrupted turn.
+    }
+    expect(states.at(-1)).toBe("cancelled");
+    expect(states).not.toContain("submitted");
+    expect(oc.calls).toHaveLength(0);
+  });
+
+  it.each([
+    false,
+    true,
+  ])("bounds OpenCode transcript replay after setup renewal (handoff: %s)", async (handoffOnRenewal) => {
     const first = createManager();
     await chatTurn(await acquire(first, "openai/gpt-6-luna"), "recent request");
     await first.shutdown();
     managers.pop();
     Object.assign(loader.find(AGENT)!.definition, {
-      policy: { freshSessionOnSetupChange: true, handoffOnRenewal: false },
+      policy: { freshSessionOnSetupChange: true, handoffOnRenewal },
     });
     const oc = createProvider("opencode");
     const manager = createManager({
@@ -514,7 +552,7 @@ describe("continuation notice through Sessions", () => {
                 {
                   senderName: "guardian",
                   at: new Date(START),
-                  text: "old request " + "a".repeat(100000),
+                  text: "old request " + "a".repeat(1_000_001),
                 },
                 ...context.recent,
               ],
