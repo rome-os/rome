@@ -1587,7 +1587,9 @@ async function storeContextSuccessor(
     setup: still.setup ?? undefined,
     reason: "context",
     workingDir: still.workingDir ?? undefined,
-    handoff: handoff ?? undefined,
+    // OpenCode does not write a private summary. Keep an earlier note
+    // instead of losing it when it falls outside the recent transcript.
+    handoff: handoff ?? (await heldBy(deps.sessionRepository, still)).handoff ?? undefined,
   });
   await deps.sessionRepository.replace(still, successor);
   log.info("provider_session.rotated", {
@@ -3697,7 +3699,7 @@ class AgentSessionImpl implements AgentSession {
         return handoffSections(held.handoff, context, {
           // The transcript can grow after the setup check, for example
           // when an oversized first input fails and the owner retries.
-          all: this.modelSession.providerId !== "opencode",
+          all: !this.carriesActions && this.modelSession.providerId !== "opencode",
           executedActions: await actions(),
         });
       }

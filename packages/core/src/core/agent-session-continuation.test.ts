@@ -867,17 +867,24 @@ describe("continuation notice through Sessions", () => {
   });
 
   it.each([
-    false,
-    true,
-  ])("bounds OpenCode transcript replay after setup renewal (handoff: %s)", async (handoffOnRenewal) => {
-    const first = createManager();
-    await chatTurn(await acquire(first, "openai/gpt-6-luna"), "recent request");
+    { handoffOnRenewal: false, leaving: false },
+    { handoffOnRenewal: true, leaving: false },
+    { handoffOnRenewal: false, leaving: true },
+    { handoffOnRenewal: true, leaving: true },
+  ])("bounds OpenCode transcript replay on setup renewal %j", async ({
+    handoffOnRenewal,
+    leaving,
+  }) => {
+    const oc = createProvider("opencode");
+    const gemini = "opencode/google/gemini-3.8-flash";
+    const gpt = "openai/gpt-6-luna";
+    const first = createManager({ opencode: oc.provider });
+    await chatTurn(await acquire(first, leaving ? gemini : gpt), "recent request");
     await first.shutdown();
     managers.pop();
     Object.assign(loader.find(AGENT)!.definition, {
       policy: { freshSessionOnSetupChange: true, handoffOnRenewal },
     });
-    const oc = createProvider("opencode");
     const manager = createManager({
       opencode: oc.provider,
       handoffs: (resolver) => {
@@ -901,9 +908,10 @@ describe("continuation notice through Sessions", () => {
         };
       },
     });
-    await chatTurn(await acquire(manager, "opencode/google/gemini-3.8-flash"), "continue");
-    expect(oc.calls[0]?.prompt).toContain("recent request");
-    expect(oc.calls[0]?.prompt).not.toContain("old request");
+    await chatTurn(await acquire(manager, leaving ? gpt : gemini), "continue");
+    const destination = leaving ? openai : oc;
+    expect(destination.calls[0]?.prompt).toContain("recent request");
+    expect(destination.calls[0]?.prompt).not.toContain("old request");
   });
 
   it("keeps a no-handoff reset fresh across an OpenCode setup change", async () => {
