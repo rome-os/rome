@@ -5190,7 +5190,7 @@ describe("AgentRunner", () => {
             },
             context: async (_chatId, _turnId, from) => {
               asked.context += 1;
-              if (from) since.push(from);
+              if (from instanceof Date) since.push(from);
               return {
                 openTasks: "- t-1 · Book dinner · active",
                 recent: [{ senderName: "Guardian", text: "Friday at 7 then", at: new Date(0) }],

@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { TurnLinks } from "../sessions/turn-links.js";
-import { platformPrompt } from "./turn-opening.js";
+import type { SaidMessage } from "../chats/storage/message.js";
+import { cancelRefusedPrompt, platformPrompt } from "./turn-opening.js";
 import { romeToolPorts } from "./rome-tool-ports.js";
 import { ChatSessionSettings } from "../webchat/chat-session-settings.js";
 import { createLogger } from "../logger.js";
@@ -240,13 +241,14 @@ describe("continuation notice through Sessions", () => {
 
   /** One chat turn the way webchat runs it: the input row first, the reply
    *  row after the turn has ended. */
-  async function chatTurn(session: AgentSession, text: string): Promise<void> {
-    const inputId = randomUUID();
-    await webchatRepo.recordUserInput(
-      inputId,
-      CHAT,
-      JSON.stringify([{ type: "text", content: text }]),
-    );
+  async function chatTurn(session: AgentSession, text: string, recorded?: string): Promise<void> {
+    const inputId = recorded ?? randomUUID();
+    if (!recorded)
+      await webchatRepo.recordUserInput(
+        inputId,
+        CHAT,
+        JSON.stringify([{ type: "text", content: text }]),
+      );
     at((now - START) / 1000 + 1);
     const handle = await startAfter(
       session,
@@ -948,6 +950,13 @@ describe("continuation notice through Sessions", () => {
     const pick = "opencode/google/gemini-3.8-flash";
     await chatTurn(await acquire(make(), pick), "pre-reset request");
     await managers.pop()!.shutdown();
+    at(895);
+    const opener = randomUUID();
+    await webchatRepo.recordUserInput(
+      opener,
+      CHAT,
+      JSON.stringify([{ type: "text", content: "start fresh" }]),
+    );
     at(900);
     const reset = await make().open(key, {
       workingDir: directory,
@@ -955,7 +964,7 @@ describe("continuation notice through Sessions", () => {
       selectionId: pick,
       resetPolicy: { mode: "idle", idleMinutes: 5 },
     });
-    await chatTurn(reset, "start fresh");
+    await chatTurn(reset, "start fresh", opener);
     await managers.pop()!.shutdown();
     Object.assign(loader.find(AGENT)!.definition, { systemPromptPrefix: "Now answer concisely." });
     const renewed = await acquire(make(), switchProvider ? "openai/gpt-6-luna" : pick);
@@ -965,7 +974,7 @@ describe("continuation notice through Sessions", () => {
     expect(prompt).toContain("after setup change");
     expect(prompt).not.toContain("pre-reset");
     if (switchProvider) {
-      expect(prompt).toContain("start fresh");
+      expect(prompt?.match(/start fresh/g)).toHaveLength(2);
       expect(prompt).toContain("recent action");
     }
   });
@@ -1196,6 +1205,54 @@ describe("continuation notice through Sessions", () => {
     expect(oc.calls).toHaveLength(1);
     expect(anthropic.calls).toHaveLength(0);
     expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it("cancels an unsupported platform image before receipt even without a pick change", async () => {
+    const oc = createProvider("opencode");
+    const manager = createManager({ opencode: oc.provider, handoffs: handoffsOver() });
+    const model = "opencode/google/gemini-3.8-flash";
+    const session = await acquire(manager, model);
+    await chatTurn(session, "already delivered");
+    const prompt = "private image caption";
+    await webchatRepo.addMessage(
+      "image-key",
+      CHAT,
+      "user",
+      JSON.stringify([{ type: "text", content: prompt }]),
+    );
+    const line = testDb.db.all<{ id: number }>(
+      sql`SELECT id FROM chat_messages WHERE key = 'image-key'`,
+    )[0]!;
+    const links = new TurnLinks(testDb.db);
+    try {
+      session.submit(
+        { prompt, images: ["x.png"] },
+        {
+          priority: "after",
+          initiatedBy: "user",
+          expectedOpenCodeRoute: "google/gemini-3.8-flash",
+        },
+      );
+      throw new Error("unexpected admission");
+    } catch (error) {
+      expect(error).toMatchObject({ message: "Unsupported OpenCode input" });
+      await cancelRefusedPrompt(
+        error,
+        { model, opening: null },
+        CHAT,
+        "image-key",
+        {
+          links,
+          lines: { stands: () => true, recorded: async () => ({ id: line.id }) as SaidMessage },
+        },
+        webchatRepo,
+      );
+    }
+    expect(links.linkOf(CHAT, line.id)).toMatchObject({ turnId: null, inputState: "cancelled" });
+    await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "continue");
+    expect(openai.calls[0]?.prompt).toContain("already delivered");
+    expect(openai.calls[0]?.prompt).not.toContain(prompt);
+    expect(oc.calls).toHaveLength(1);
   });
 
   it("omits a refused platform prompt from the replacement model's continuation", async () => {

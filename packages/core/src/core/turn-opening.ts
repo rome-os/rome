@@ -6,7 +6,12 @@
 // the turn catches up on, never inside the message of who wrote the prompt
 // (SendTurnOptions.opening).
 import { openCodeCandidate } from "@rome/api-types/models";
-import { ChatRouteChanged, ModelResolutionError, type ModelSelectionId } from "../agent/index.js";
+import {
+  ChatRouteChanged,
+  OpenCodeInputRefused,
+  ModelResolutionError,
+  type ModelSelectionId,
+} from "../agent/index.js";
 import { channelChatId } from "../db/session-kind.js";
 import type { RunLineDeps } from "../connections/speaker-messages.js";
 import type { WebChatRepository } from "../webchat/repository.js";
@@ -161,7 +166,11 @@ export async function cancelRefusedPrompt(
     error instanceof ModelResolutionError &&
     (openCodeCandidate(setup?.model) ||
       (error.model && openCodeCandidate("opencode/" + error.model)));
-  if (!(error instanceof ChatRouteChanged) && !unavailable) {
+  if (
+    !(error instanceof ChatRouteChanged) &&
+    !(error instanceof OpenCodeInputRefused) &&
+    !unavailable
+  ) {
     try {
       await setup?.verifySelection?.();
       return;

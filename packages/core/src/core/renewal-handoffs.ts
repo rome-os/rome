@@ -314,11 +314,15 @@ export function createRenewalHandoffs(sources: RenewalHandoffSources): RenewalHa
     }
     return rowsSince(pages.flat(), since);
   };
-  const recent = async (chatId: string, exceptTurnId?: string, since?: Date) => {
-    const rows = since
-      ? await rowsFrom(chatId, since)
-      : (await sources.page(chatId, RECENT_MESSAGES)).rows;
-    return recentMessagesOf(rows, exceptTurnId);
+  const recent = async (
+    chatId: string,
+    exceptTurnId?: string,
+    window?: Date | { recentSince: Date },
+  ) => {
+    if (window instanceof Date)
+      return recentMessagesOf(await rowsFrom(chatId, window), exceptTurnId);
+    const { rows } = await sources.page(chatId, RECENT_MESSAGES);
+    return recentMessagesOf(window ? rowsSince(rows, window.recentSince) : rows, exceptTurnId);
   };
   return {
     timeoutMs: sources.timeoutMs,
@@ -354,9 +358,9 @@ export function createRenewalHandoffs(sources: RenewalHandoffSources): RenewalHa
       const page = await sources.page(chatId, RECENT_MESSAGES);
       return executedActionsOf(since ? rowsSince(page.rows, since) : page.rows);
     },
-    async context(chatId, turnId, since) {
+    async context(chatId, turnId, window) {
       const [messages, openTasks] = await Promise.all([
-        recent(chatId, turnId, since),
+        recent(chatId, turnId, window),
         sources.openTasks(chatId).catch((err: unknown) => {
           log.warn("open tasks read failed", {
             chatId,

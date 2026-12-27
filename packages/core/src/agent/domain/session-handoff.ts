@@ -106,10 +106,14 @@ export interface RenewalHandoffs {
     signal?: AbortSignal,
   ): Promise<string | null>;
   /**
-   * What turn `turnId` of chat `chatId` shows beside the handoff: with
-   * `since`, every message said since then, else the latest ones.
+   * A date reads every turn since then for a full replay. Otherwise read
+   * the latest page only, excluding whole turns before `recentSince` on reset.
    */
-  context(chatId: string, turnId: string, since?: Date): Promise<HandoffContext>;
+  context(
+    chatId: string,
+    turnId: string,
+    window?: Date | { recentSince: Date },
+  ): Promise<HandoffContext>;
   /**
    * What chat `chatId`'s latest turns did: the tools called, with their key
    * arguments, one per line, and no results. Null for none. Absent, a thread

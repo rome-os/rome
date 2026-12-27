@@ -284,6 +284,13 @@ export class ChatRouteChanged extends Error {
   }
 }
 
+/** Refused synchronously, before the platform can record a receipt. */
+export class OpenCodeInputRefused extends Error {
+  constructor() {
+    super("Unsupported OpenCode input");
+  }
+}
+
 export interface SendTurnOptions {
   /** Stamped by submit. Never steer, combine or re-route a queued OpenCode input. */
   openCodeRoute?: string;
@@ -3735,13 +3742,12 @@ class AgentSessionImpl implements AgentSession {
       }
     }
     const [context, executedActions] = await Promise.all([
-      handoffs.context(sink.romeSessionId, sink.turnId).catch(failed),
+      handoffs
+        .context(sink.romeSessionId, sink.turnId, since ? { recentSince: since } : undefined)
+        .catch(failed),
       actions(),
     ]);
-    const bounded = since
-      ? { ...context, recent: context.recent.filter((m) => m.at >= since) }
-      : context;
-    return handoffSections(this.handoff ?? null, bounded, { executedActions });
+    return handoffSections(this.handoff ?? null, context, { executedActions });
   }
 
   /**
@@ -4713,7 +4719,7 @@ class AgentSessionImpl implements AgentSession {
     // combined prompt has the first input's effort and capabilities.
     const internal = asked.initiatedBy === "system" && !input.inputId;
     if (route && ((!internal && input.reasoningEffort) || input.images?.length))
-      throw new Error("Unsupported OpenCode input");
+      throw new OpenCodeInputRefused();
     const turnOptions: SendTurnOptions = {
       ...asked,
       tier,
@@ -5378,7 +5384,7 @@ class AgentSessionImpl implements AgentSession {
                 mwInput.reasoningEffort ||
                 input.images?.length)
             )
-              throw new Error("Unsupported OpenCode input");
+              throw new OpenCodeInputRefused();
             await this.inputs.beforeSend(turnId);
             if (options?.onPlatformInput) await options.onPlatformInput(turnId, "submitted");
             // Stop can arrive during the durable write, before a worker request

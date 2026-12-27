@@ -201,6 +201,31 @@ describe("every message since a time", () => {
     );
   });
 
+  it("keeps the reset opener with its answer without expanding the recent page", async () => {
+    const limits: number[] = [];
+    const handoffs = createRenewalHandoffs({
+      timeoutMs: 30_000,
+      fallbackTimeoutMs: 30_000,
+      modelResolver: unusedResolver,
+      page: async (_chat, limit, before) => {
+        expect(before).toBeUndefined();
+        limits.push(limit);
+        return {
+          rows: [
+            at("user", "Old", "t1", 10),
+            at("user", "Question", "t2", 18),
+            at("assistant", "Answer", "t2", 20),
+          ],
+          next: 1,
+        };
+      },
+      openTasks: async () => null,
+    });
+    const context = await handoffs.context("chat-1", "t3", { recentSince: new Date(20_500) });
+    expect(context.recent.map((m) => m.text)).toEqual(["Question", "Answer"]);
+    expect(limits).toEqual([200]);
+  });
+
   it("pages back only until a page reaches before the time", async () => {
     const pages: ChatRow[][] = [
       [at("user", "Newest", "t3", 30)],
