@@ -3,6 +3,7 @@
 // fallback that writes the handoff from those messages with a small model, and
 // the chat's "tidying up" activity while it is written.
 
+import { visibleInHistory } from "../sessions/turn-links.js";
 import { memberEmail, type SessionActor } from "../access/session-actor.js";
 import type { ModelSession } from "./agent-runner.js";
 import {
@@ -121,17 +122,7 @@ const SENDER: Record<string, string> = {
 /** The chat's said messages in `rows`, oldest first, leaving out turn `exceptTurnId`'s. */
 export function recentMessagesOf(rows: readonly ChatRow[], exceptTurnId?: string): RecentMessage[] {
   return rows.flatMap((row) => {
-    // Pending messages may belong to a later turn on another route.
-    // Keep settled history: an explicit retry after a provider refusal
-    // refers back to the failed message rather than repeating its text.
-    if (
-      row.role === "user" &&
-      (row.inputState === "cancelled" ||
-        row.inputState === "queued" ||
-        row.inputState === "submitted" ||
-        row.inputState === "accepted")
-    )
-      return [];
+    if (row.role === "user" && !visibleInHistory(row.inputState)) return [];
     const email = memberEmail(row.actor);
     const senderName =
       row.who ??

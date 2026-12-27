@@ -3838,7 +3838,10 @@ describe("AgentRunner", () => {
       }
     });
 
-    it("does not restore a stale Gemini pick after Auto wins during reset lookup", async () => {
+    it.each([
+      true,
+      false,
+    ])("excludes a refused Gemini prompt from catch-up (Auto wins during reset: %s)", async (changed) => {
       const repo = new ChatsWebChatRepository(testDb.db);
       const id = "channel:telegram:thread-reset";
       await repo.createSession(id, "Reset");
@@ -3865,7 +3868,7 @@ describe("AgentRunner", () => {
         },
         async readReset() {
           await Promise.resolve();
-          picked = false;
+          picked = !changed;
           return null;
         },
       });
@@ -3884,7 +3887,7 @@ describe("AgentRunner", () => {
             },
           }),
         ),
-      ).rejects.toThrow("model changed");
+      ).rejects.toThrow(changed ? "model changed" : "unavailable");
       expect(links.linkOf(id, line.id)).toMatchObject({ inputState: "cancelled", turnId: null });
       expect(recentMessagesOf(await repo.getMessages(id))).toEqual([]);
       const facts = chatPromptFacts({

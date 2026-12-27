@@ -10,7 +10,7 @@ import type { SaidMessage as StoredLine } from "../chats/storage/message.js";
 import { MessageRepository as ChatLines } from "../chats/storage/message-repository.js";
 import { placeIn as placeInChat } from "../chats/storage/place.js";
 import type { DrizzleDb } from "../db/index.js";
-import { TurnLinks, type TurnLink } from "../sessions/turn-links.js";
+import { TurnLinks, type TurnLink, visibleInHistory } from "../sessions/turn-links.js";
 import { DASHBOARD_PLATFORM, WEBCHAT_CHANNEL } from "../webchat/dashboard-account.js";
 import type { SaidMessage } from "../chats/message.js";
 import type { MessagePage, MessageRepository } from "../chats/message-repository.js";
@@ -232,7 +232,10 @@ export function chatsTaskChatMessages(db: DrizzleDb): TaskChatMessages {
     );
     const links = turns.turnsOf(read.messages.map((line) => line.id));
     return {
-      messages: read.messages.map((line) => saidIn(place, line, links.get(line.id))),
+      messages: read.messages.flatMap((line) => {
+        const link = links.get(line.id);
+        return visibleInHistory(link?.inputState) ? [saidIn(place, line, link)] : [];
+      }),
       older: read.older ? { at: read.older.at, id: String(read.older.id) } : null,
     };
   };
