@@ -336,6 +336,46 @@ describe("agent model pins through Sessions", () => {
     );
   });
 
+  it.each([
+    "user",
+    "system",
+  ] as const)("keeps the original route for an ID-less platform input but not an approval (%s)", async (initiatedBy) => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    const manager = createManager(false, false, undefined, oc.provider);
+    let unblock!: () => void;
+    const held = new Promise<void>((resolve) => {
+      unblock = resolve;
+    });
+    const running = rs.fn();
+    const open = oc.provider.openSession;
+    oc.provider.openSession = async (params) => {
+      const session = await open(params);
+      return {
+        ...session,
+        async sendUserInput(input) {
+          running();
+          await held;
+          await session.sendUserInput(input);
+        },
+      };
+    };
+    const session = await manager.open(key, {
+      workingDir: directory,
+      selectionId: "opencode/google/gemini-3.8-flash",
+    });
+    const first = session.submit({ prompt: "first" }, { priority: "after" });
+    const drain = collect((await first.turn).events());
+    await rs.waitFor(() => expect(running).toHaveBeenCalled());
+    const next = session.submit({ prompt: "next" }, { priority: "after", initiatedBy });
+    manager.pickModel(key, "openai/gpt-6-luna");
+    unblock();
+    await drain;
+    const events = await collect((await next.turn).events());
+    expect(events.some((e) => e.type === "error")).toBe(initiatedBy === "user");
+    expect(openai.calls).toHaveLength(initiatedBy === "user" ? 0 : 1);
+  });
+
   it("does not steer a newly selected unavailable OpenCode input into Claude", async () => {
     await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
     const steer = rs.fn(async () => "accepted" as const);

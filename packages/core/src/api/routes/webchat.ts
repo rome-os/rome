@@ -5537,7 +5537,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
         return answer({ turnId, sessionId, startedAt: stream.startedAt, content: userContent });
       }
-      await persistUserMessage();
+      // A posted task has its own admission contract. Its caller alone
+      // may settle a still-queued claim; never overwrite a later receipt.
+      if (!saidBy) await persistUserMessage();
       const message = err instanceof Error ? err.message : "Failed to open agent session";
       return answer({ error: message }, 500);
     }
