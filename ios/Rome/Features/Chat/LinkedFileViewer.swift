@@ -257,11 +257,15 @@ struct StreamPlayer: UIViewControllerRepresentable {
     // rotation flag that could outlive a failed or dismissed video.
     static func orientations(for idiom: UIUserInterfaceIdiom, root: UIViewController?) -> UIInterfaceOrientationMask {
         guard idiom == .phone else { return .all }
-        var top = root
-        while let next = top?.presentedViewController, !next.isBeingDismissed {
-            top = next
+        // Controls presented over a video do not end full-screen playback.
+        var current = root
+        while let shown = current, !shown.isBeingDismissed {
+            if let player = shown as? ClosingPlayer, player.kind == .video {
+                return .allButUpsideDown
+            }
+            current = shown.presentedViewController
         }
-        return (top as? ClosingPlayer)?.kind == .video ? .allButUpsideDown : .portrait
+        return .portrait
     }
 
     let item: MediaItem
@@ -313,7 +317,7 @@ struct StreamPlayer: UIViewControllerRepresentable {
 
     /// Says when it closed: by the person, or by itself when the file
     /// cannot be played (a refused request, a format it cannot read).
-    final class ClosingPlayer: AVPlayerViewController {
+    class ClosingPlayer: AVPlayerViewController {
         var kind: FileKind = .audio
         var onClose: ((Bool) -> Void)?
         private weak var presenter: UIViewController?
