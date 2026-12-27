@@ -1,12 +1,10 @@
+import { createLogger } from "../../../../logger.js";
 import { openCodeCandidate } from "@rome/api-types/models";
-import type {
-  ModelProvider,
-  ModelSession,
-  ModelSessionEvent,
-  ModelTurnResultEvent,
-} from "../../../domain/model-port.js";
+import type { ModelProvider, ModelSession, ModelSessionEvent } from "../../../domain/model-port.js";
 import { ROME_TOOL_GROUPS, type RomeTools } from "../../../domain/rome-tools.js";
 import { AsyncMessageQueue } from "../anthropic/async-message-queue.js";
+
+const log = createLogger("opencode-provider");
 
 interface Turn {
   inputId?: string;
@@ -18,7 +16,7 @@ interface Turn {
 
 interface Thread {
   sessionID: string;
-  run(turn: Turn): Promise<ModelTurnResultEvent>;
+  run(turn: Turn): Promise<Extract<ModelSessionEvent, { type: "result" | "error" }>>;
 }
 
 /** Owns a single worker on a bound route. Losing the worker rejects even when idle. */
@@ -79,6 +77,9 @@ export function openCodeProvider(
         model,
         modelThreadId,
         events: events.iter(),
+        get needsNewThread() {
+          return failed;
+        },
         async sendUserInput(input) {
           if (closed || pending) throw new Error("OpenCode session is closed or busy");
           if (
@@ -107,7 +108,6 @@ export function openCodeProvider(
         async close() {
           close();
           await lifetime;
-          if (failed) throw new Error("OpenCode session did not close cleanly");
         },
       });
       return new Promise<ModelSession>((resolve, reject) => {
@@ -147,6 +147,16 @@ export function openCodeProvider(
             if (!closed || pending) throw new Error("Unexpected OpenCode exit");
           })
           .catch(() => {
+            // Never log raw driver errors: they can contain upstream request data.
+            log.warn("opencode.driver_stopped", {
+              phase: closed
+                ? "closing"
+                : pending?.accepted
+                  ? "running"
+                  : pending
+                    ? "sending"
+                    : "opening_or_idle",
+            });
             failed = true;
             close();
             const error = new Error("OpenCode session stopped unexpectedly");

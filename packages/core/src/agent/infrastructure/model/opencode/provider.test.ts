@@ -73,7 +73,8 @@ it("fails a send before acceptance without a duplicate terminal", async () => {
     /^OpenCode session stopped unexpectedly$/,
   );
   expect((await session.events[Symbol.asyncIterator]().next()).done).toBe(true);
-  await expect(session.close()).rejects.toThrow("cleanly");
+  expect(session.needsNewThread).toBe(true);
+  await Promise.all([session.close(), session.close()]);
 });
 
 it("fails an accepted send with one terminal and ends the stream", async () => {

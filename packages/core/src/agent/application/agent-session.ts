@@ -764,8 +764,12 @@ export function createSessions(
         if (!stillCurrent() || !sess.isQuiescentForRotation) return;
         if (await deps.heldMidTurn?.(sess.sessionId)) return;
         if (!stillCurrent()) return;
-        const handoff = await sess.writeContextHandoff(handoffs, abort.signal);
-        if (!handoff || !stillCurrent()) return;
+        // OpenCode renews from the transcript, without an extra model request.
+        const transcriptOnly = sess.providerId === "opencode";
+        const handoff = transcriptOnly
+          ? null
+          : await sess.writeContextHandoff(handoffs, abort.signal);
+        if ((!handoff && !transcriptOnly) || !stillCurrent()) return;
         if (await deps.heldMidTurn?.(sess.sessionId)) return;
         // Nothing awaits between this check and the close, so no caller gets
         // the session in between.
@@ -1494,7 +1498,7 @@ async function lightReplayTooLarge(
 async function storeContextSuccessor(
   deps: ManagerDeps,
   closed: AgentSessionImpl,
-  handoff: string,
+  handoff: string | null,
 ): Promise<void> {
   const { log } = deps;
   const { key } = closed;
@@ -1506,7 +1510,7 @@ async function storeContextSuccessor(
     setup: still.setup ?? undefined,
     reason: "context",
     workingDir: still.workingDir ?? undefined,
-    handoff,
+    handoff: handoff ?? undefined,
   });
   await deps.sessionRepository.replace(still, successor);
   log.info("provider_session.rotated", {
@@ -1728,7 +1732,7 @@ async function openSession(
   // next one.
   // A session this open just created has no predecessor to look up.
   const predecessor = renewing
-    ? { supersededFor: renewing.reason }
+    ? { supersededFor: renewing.reason, provider: renewing.retired.provider }
     : session.modelThreadId || (!prepared && !resumed)
       ? null
       : await deps.sessionRepository.predecessorOf(sessionId);
@@ -2341,6 +2345,9 @@ async function openSession(
           ? "held"
           : "recent"
         : undefined,
+    carriesActions:
+      continuesChat &&
+      (predecessor?.provider === "opencode" || modelSession.providerId === "opencode"),
     previousModel: resumed?.model ?? undefined,
     openModelSession,
     modelProvider: initialResolution?.modelProvider,
@@ -2431,6 +2438,7 @@ interface ImplArgs {
    * latest ones (`recent`).
    */
   carriesMessages?: "held" | "recent";
+  carriesActions?: boolean;
   /** The model the row's thread ran on. */
   previousModel?: string;
   openModelSession: (
@@ -2849,6 +2857,7 @@ class AgentSessionImpl implements AgentSession {
     this.renewalPending = args.renewal;
     this.handoff = args.handoff;
     this.carriesMessages = args.carriesMessages;
+    this.carriesActions = args.carriesActions === true;
     this.previousModel = args.previousModel;
     this.openModelSession = args.openModelSession;
     this.toolCount = args.toolCount;
@@ -3515,20 +3524,26 @@ class AgentSessionImpl implements AgentSession {
       });
       return { openTasks: null, recent: [] };
     };
+    const chatId = sink.romeSessionId;
+    const actions = () =>
+      this.carriesActions && handoffs.executedActions
+        ? handoffs.executedActions(chatId).catch(() => null)
+        : null;
     if (this.carriesMessages === "held") {
       const held = await this.heldByPredecessor().catch(() => null);
       if (held) {
         const context = await handoffs
           .context(sink.romeSessionId, sink.turnId, held.since)
           .catch(failed);
-        return handoffSections(held.handoff, context, { all: true });
+        return handoffSections(held.handoff, context, {
+          all: true,
+          executedActions: await actions(),
+        });
       }
     }
     const [context, executedActions] = await Promise.all([
       handoffs.context(sink.romeSessionId, sink.turnId).catch(failed),
-      this.carriesActions && handoffs.executedActions
-        ? handoffs.executedActions(sink.romeSessionId).catch(() => null)
-        : null,
+      actions(),
     ]);
     return handoffSections(this.handoff ?? null, context, { executedActions });
   }
@@ -4866,8 +4881,9 @@ class AgentSessionImpl implements AgentSession {
       }
       // A thread that starts in this session, the first one or one that
       // replaced it on another provider, has not seen the block yet.
-      if (!this.isSubagent && this.threadFresh && !this.threadContextInjected && tc) {
-        this.threadContextInjected = true;
+      const injectThread =
+        !this.isSubagent && this.threadFresh && !this.threadContextInjected && tc;
+      if (injectThread) {
         const workingPath = this.workingDir?.trim();
         const accountName = tc.connectionId
           ? await this.deps.ownAccountName?.(tc.connectionId).catch(() => null)
@@ -5010,6 +5026,7 @@ class AgentSessionImpl implements AgentSession {
               images: input.images,
               reasoningEffort: mwInput.reasoningEffort,
             });
+            if (injectThread) this.threadContextInjected = true;
             // Taking the input may have replaced a Claude query, and its login kind.
             sink.loginKind = this.modelSession.loginKind;
             this.inputs.ready(turnId);

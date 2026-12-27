@@ -158,7 +158,8 @@ A session remembers the concrete model that produced its history — the **sessi
 
 Rome's transcript is the conversation, and a model thread is a cache of it. When a chat moves to another provider, the new provider starts a thread that has seen none of the chat. Its first turn carries a `<continuation>` notice with the chat's recent text messages (about 16,000 tokens: the guardian's whole, long agent replies cut) and its open tasks, for every agent.
 
-- When the old provider can still run, as after the guardian changes the default with both accounts healthy, the old model first writes a [handoff](#handoff) note on its own thread, while the chat says it is tidying up, and the notice carries it.
+- Moves to or from OpenCode use recent messages and the executed-actions list, without asking another model for a private summary.
+- For other moves, when the old provider can still run, as after the guardian changes the default with both accounts healthy, the old model first writes a [handoff](#handoff) note on its own thread, while the chat says it is tidying up, and the notice carries it.
 - When it cannot, as after a quota or a lost login and a card's switch, the notice carries an **executed-actions list** instead: the tools the latest turns called, with their key arguments, and none of their results, so the new model does not redo what was done.
 - Tool results are not carried, so a task in the middle of its work may read files again.
 
