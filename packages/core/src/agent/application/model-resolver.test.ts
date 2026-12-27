@@ -53,12 +53,18 @@ describe("OpenCode model resolution", () => {
       await expect(r.resolve(gemini)).rejects.toMatchObject({ code: "model_unavailable" });
     }
   });
-  it("does not turn an unavailable pin into a default-provider turn", async () => {
+  it.each([
+    undefined,
+    "anthropic",
+    "openai",
+  ] as const)("never redirects a fork with an OpenCode pin (hold: %s)", async (held) => {
     const { resolver, ready } = fixture();
     const ask = modelResolutionRequest(
       undefined,
       { providerId: "opencode", model: gemini.model },
       { tier: "large" },
+      false,
+      held,
     );
     expect(await resolver.preview(ask)).toEqual({ providerId: "opencode", model: gemini.model });
     ready.clear();

@@ -470,7 +470,8 @@ export function modelResolutionRequest(
   credits = false,
   held?: AccountedProviderId,
 ): ModelResolutionRequest {
-  if (held) {
+  // An implicit hold from a default change cannot replace a fork’s OpenCode pin.
+  if (held && (selectionId || pin?.providerId !== "opencode")) {
     // An agent that names its own provider keeps it; one that does not runs
     // its tier where the conversation is held. Either way the ask stays on
     // the guardian's own account, and Rome credits never stand in.
