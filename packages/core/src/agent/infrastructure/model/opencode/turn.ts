@@ -22,7 +22,9 @@ const name = z.string().regex(/^rome_(actions|skills|ask_user|subagents)_[a-zA-Z
 const call = z.strictObject({
   id: z.string(),
   type: fn,
-  function: z.strictObject({ name, arguments: content }),
+  // History can include refusals of unregistered tools. Only definitions
+  // and live calls authorize execution; current results must match effects.
+  function: z.strictObject({ name: z.string(), arguments: content }),
   extra_content: z
     .strictObject({ google: z.strictObject({ thought_signature: content }) })
     .optional(),
@@ -41,7 +43,6 @@ const request = z.strictObject({
         }),
       }),
     )
-    .min(1)
     .optional(),
   messages: z
     .array(
@@ -90,7 +91,7 @@ const event = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("blocked"),
     id,
-    reason: z.enum(["step_limit", "invalid_tool_input"]),
+    reason: z.enum(["step_limit", "invalid_tool_input", "empty_response"]),
     tokens: tokens.optional(),
   }),
   z.strictObject({
@@ -180,7 +181,8 @@ export async function runOpenCodeTurn(
     // Do not race it, or abandon an effect without a bounded drain.
     if (executing || grant?.paused) {
       clearTimeout(timer);
-      timer = setTimeout(fail, 10_000);
+      // A dispatched connector call may itself have a 180s timeout.
+      timer = setTimeout(fail, executing ? 300_000 : 10_000);
       return;
     }
     interrupted = true;
@@ -262,7 +264,8 @@ export async function runOpenCodeTurn(
             invalid();
           await relay;
           if (interrupted) break;
-          signal.throwIfAborted();
+          worker.signal.throwIfAborted();
+          lifetime.signal.throwIfAborted();
           if (partial) {
             turn.emit({ type: "text", content: partial, turnPhase: "commentary" });
             partial = "";
@@ -303,6 +306,7 @@ export async function runOpenCodeTurn(
           let text =
             output.content.map((block) => block.text).join("\n") ||
             (output.isError ? "Tool failed" : "(no tool output)");
+          text = text.replace(/\p{Surrogate}/gu, "\uFFFD");
           if (text.length > 1_000_000 || (output.isError && JSON.stringify(text).length > 999_900))
             text = output.isError
               ? "Tool failed; error too large to display"
@@ -336,6 +340,7 @@ export async function runOpenCodeTurn(
             item.body.messages.slice(1).some((m) => m.role === "system") ||
             (item.step ?? 1) !== step + 1 ||
             tools.length !== catalog.length ||
+            (item.body.tools?.length === 0 && !item.body.messages.some((m) => m.role === "tool")) ||
             catalog.some(
               (t) =>
                 !tools.some(
@@ -439,7 +444,9 @@ export async function runOpenCodeTurn(
               error:
                 item.reason === "step_limit"
                   ? "OpenCode step limit reached"
-                  : "OpenCode rejected tool arguments",
+                  : item.reason === "empty_response"
+                    ? "OpenCode returned an empty response"
+                    : "OpenCode rejected tool arguments",
               accounting,
             };
           return { type: "result", content, reasoningEffort: "default", accounting };

@@ -66,7 +66,7 @@ function fixture(events: object[], park = false, stopDuring = false) {
         async next() {
           if (!inbox.length) throw new Error("Missing event");
           const item = inbox.shift();
-          if (item?.type === "result" || item?.type === "interrupted")
+          if (item?.type === "result" || (item?.type === "interrupted" && !stop.signal.aborted))
             await new Promise<void>((r) => setImmediate(r));
           return { id, ...item };
         },
@@ -188,7 +188,7 @@ it("retains commentary before tools and keeps the bounded error's usage", async 
 });
 
 it("does not race a parking reply with Stop", async () => {
-  const f = fixture([request, tool, paused], true, true);
+  const f = fixture([request, tool, sibling, paused], true, true);
   expect(await f.run()).toMatchObject({
     type: "result",
     accounting: { usage: { inputTokens: 10 } },
@@ -197,6 +197,7 @@ it("does not race a parking reply with Stop", async () => {
 });
 it.each([
   ["", "(no tool output)"],
+  ["a\ud800", "a\ufffd"],
   ["x".repeat(1_000_001), "Tool completed; output too large to display"],
 ])("bounds the worker reply but retains the full result %#", async (raw, content) => {
   const f = fixture([request, tool, follow({ ...reply, content }), end]);
@@ -218,4 +219,22 @@ it("retains the first round usage on a failed follow-up", async () => {
     type: "error",
     accounting: { stop: { reason: "error" }, usage: { inputTokens: 10 } },
   });
+});
+
+it("waits for a slow dispatched action rather than killing it after ten seconds", async () => {
+  rs.useFakeTimers();
+  try {
+    const f = fixture([request, tool, { type: "interrupted", tokens }]);
+    f.execute.mockImplementationOnce(async () => {
+      f.stop.abort();
+      rs.advanceTimersByTime(181000);
+      return { content: [{ type: "text", text: "complete" }] };
+    });
+    expect(await f.run()).toMatchObject({
+      type: "result",
+      accounting: { stop: { reason: "interrupted" } },
+    });
+  } finally {
+    rs.useRealTimers();
+  }
 });
