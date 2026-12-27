@@ -83,7 +83,8 @@ export async function runOpenCodeTurn(
   let relay: Promise<void> | undefined;
   let partial = "";
   let upstreamFailed = false;
-  let terminal = false;
+  const upstream = new AbortController();
+  const streamSignal = AbortSignal.any([signal, upstream.signal]);
   let size = 0;
   let rejectTurn!: (error: Error) => void;
   const failure = new Promise<never>((_, reject) => {
@@ -93,28 +94,38 @@ export async function runOpenCodeTurn(
     lifetime.abort();
     rejectTurn(new Error("OpenCode turn did not settle"));
   };
-  let timer = setTimeout(fail, 120_000);
+  let timer = setTimeout(() => {
+    if (!relay || interrupted) return fail();
+    upstreamFailed = true;
+    interrupt();
+  }, 120_000);
   function interrupt() {
     if (!consumed || interrupted) return;
     interrupted = true;
+    upstream.abort();
     clearTimeout(timer);
     timer = setTimeout(fail, 10_000);
     worker.send({ type: "interrupt", id }).catch(fail);
   }
   async function forward(body: z.infer<typeof request>) {
     try {
-      for await (const text of turn.stream(body, signal)) {
-        if (signal.aborted) return;
+      for await (const text of turn.stream(body, streamSignal)) {
+        if (streamSignal.aborted) return;
         if (!interrupted) timer.refresh();
         size += text.length;
         // SSE metadata repeats for every token, not just once per response.
-        if (text.length > 262144 || size > 32_000 * 1024) return fail();
-        await worker.send({ type: "chunk", id, text }).catch(fail);
+        if (size > 32_000 * 1024) return fail();
+        for (let start = 0; start < text.length; ) {
+          if (streamSignal.aborted) return;
+          let end = Math.min(start + 262144, text.length);
+          if (end < text.length && /[\uD800-\uDBFF]/.test(text.charAt(end - 1))) end--;
+          await worker.send({ type: "chunk", id, text: text.slice(start, end) }).catch(fail);
+          start = end;
+        }
       }
-      if (!signal.aborted) await worker.send({ type: "end", id }).catch(fail);
+      if (!streamSignal.aborted) await worker.send({ type: "end", id }).catch(fail);
     } catch {
-      if (signal.aborted) return;
-      if (terminal) return fail();
+      if (streamSignal.aborted) return;
       // Only an acknowledged interrupt can settle a dropped stream.
       upstreamFailed = true;
       interrupt();
@@ -168,13 +179,13 @@ export async function runOpenCodeTurn(
           break;
         case "interrupted":
         case "result": {
-          terminal = true;
           const stopped = item.type === "interrupted";
           if (!consumed || (stopped ? !interrupted : !relay)) invalid();
-          await relay;
+          // The SDK confirms stop, usage and idle before result. An upstream
+          // tail after [DONE] is not part of the answer.
+          upstream.abort();
           if (lifetime.signal.aborted || worker.signal.aborted) invalid();
-          if (upstreamFailed) {
-            if (!stopped) invalid();
+          if (upstreamFailed && stopped) {
             if (partial) turn.emit({ type: "text", content: partial, turnPhase: "final" });
             return { type: "error", error: "OpenCode model request failed" };
           }
