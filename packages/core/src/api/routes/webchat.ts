@@ -6577,6 +6577,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           threadContext,
           contextSuffix: buildWebchatContextSuffix(),
           selectionId: modelSelection?.id ?? null,
+          async verifySelection() {
+            const latest = await deps.webchatRepo.getSession(chatId);
+            if (
+              !latest ||
+              openCodeCandidate(latest.largeModelSelection)?.id !==
+                openCodeCandidate(session.largeModelSelection)?.id
+            )
+              throw new Error("The chat model changed before this background turn started.");
+          },
         },
       );
       // Only its id is wanted: no turn follows, so the session is let go.

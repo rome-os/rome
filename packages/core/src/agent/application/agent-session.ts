@@ -280,6 +280,8 @@ export interface SendTurnOptions {
   openCodeRoute?: string;
   /** Recovery carries user work even when its system prompt has no message ID. */
   recoveringInput?: true;
+  /** Fired only after the recovery has passed admission, never for a synthetic start. */
+  onRecoveryStart?: () => void;
   /**
    * OTel span links to attach to the per-turn `agent:*` root span. Used by
    * the webchat HTTP handler to tie a turn back to its originating POST
@@ -4791,7 +4793,9 @@ class AgentSessionImpl implements AgentSession {
               }
               throw new Error("The chat model changed before this input started. Send it again.");
             }
-            await context.with(turnCtx, () => this.runOneTurn(turnId, input, sink, turnCtx));
+            await context.with(turnCtx, () =>
+              this.runOneTurn(turnId, input, sink, turnCtx, options?.onRecoveryStart),
+            );
           } catch (err) {
             // Safety net: if runOneTurn threw before reaching its own finally
             // (e.g. synchronous failure before the modelSession call), the
@@ -4828,6 +4832,7 @@ class AgentSessionImpl implements AgentSession {
     input: AgentTurnInput,
     sink: TurnSink,
     turnCtx: Context,
+    onRecoveryStart?: () => void,
   ): Promise<void> {
     const span = trace.getSpan(turnCtx)!;
     if (this.status === "closed") {
@@ -4875,6 +4880,7 @@ class AgentSessionImpl implements AgentSession {
     this.currentTurnSkillWritten = false;
     this.currentTurnStartMs = Date.now();
     this.dispatchTurnStarted(sink, input);
+    onRecoveryStart?.();
 
     // `model.turn` aggregates the whole SDK query() for this turn — accounting
     // attrs (tokens/cost/num_turns/stop_reason) are stamped on it when the

@@ -1214,6 +1214,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
         FROM ${sessionLines(sessions)} l JOIN rome_sessions s ON s.id = l.session_id
         WHERE l.created_at >= ${Math.floor(since.getTime() / 1000)}
           AND l.role IN ('user', 'assistant')
+          AND l.input_state IS NOT 'cancelled' AND l.input_state IS NOT 'queued'
         ORDER BY l.created_at, l.session_id, l.seq, l.line_order
       `)
       .map((row) => ({

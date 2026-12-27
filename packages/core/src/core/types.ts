@@ -15,6 +15,8 @@ export interface RunParams extends SdkRunParams {
   shouldRun?: () => boolean;
   /** An automatic recovery of an earlier Claude or GPT request. */
   recoveringInput?: true;
+  /** Fired only after the recovery has passed admission, never for a synthetic start. */
+  onRecoveryStart?: () => void;
   /** Internal continuations should not be treated as guardian-authored turns. */
   initiatedBy?: "user" | "system";
   /** Each message the agent says in this turn goes to the phone of the person
