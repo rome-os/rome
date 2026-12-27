@@ -31,7 +31,7 @@ class ChatSettingsSessionTest {
     private val patches = ConcurrentLinkedQueue<MockResponse>()
     private val sent = ConcurrentLinkedQueue<String>()
 
-    private val first = """{"name":"Trip","workingFolders":[{"kind":"project","path":"site"}],"memory":{"path":"memory/chats/c1.md","content":"- Ask first"}}"""
+    private val first = """{"name":"Trip","workingFolders":[{"kind":"project","path":"site"}]}"""
 
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
@@ -73,7 +73,6 @@ class ChatSettingsSessionTest {
         with(again.state.value) {
             assertEquals(listOf("site", "photos"), folders.map { it.path })
             assertTrue(picking)
-            assertEquals("- Ask first", loaded!!.memoryText)
         }
         workspace.closeChatSettings()
         assertNull(workspace.chatSettings.value)

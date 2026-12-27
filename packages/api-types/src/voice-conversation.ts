@@ -26,6 +26,8 @@ export const voiceConversationClientMessageSchema = z.discriminatedUnion("type",
     type: z.literal("start"),
     chatId: z.string().min(1).max(128),
     sampleRate: z.number().int().min(8_000).max(48_000),
+    /** How long the call has lasted, when it goes on after a lost connection. */
+    elapsedMs: z.number().int().min(0).optional(),
   }),
   z.object({ type: z.literal("stop") }),
 ]);
@@ -125,6 +127,7 @@ export const VOICE_CONVERSATION_ALIVE_INTERVAL_MS = 1_000;
  * - `heard`: the guardian's turn so far: `settled` text and the unsettled `pending` tail.
  * - `turn`: the guardian finished a turn, and Rome sent `text` to the chat as the message `inputId`.
  * - `caption`: the next sentence of the reply, sent before its audio. Plain text, never HTML: show it as text.
+ *   `own` marks a line of Rome's own, such as its goodbye, which is in no message of the chat.
  * - `clear`: the guardian spoke over the reply: drop the audio not played yet.
  * - `alive`: every `VOICE_CONVERSATION_ALIVE_INTERVAL_MS`.
  * - `ended` closes a conversation the client stopped, or the guardian ended by
@@ -137,7 +140,11 @@ export const voiceConversationServerMessageSchema = z.discriminatedUnion("type",
   z.object({ type: z.literal("state"), state: voiceConversationStateSchema }),
   z.object({ type: z.literal("heard"), settled: z.string(), pending: z.string() }),
   z.object({ type: z.literal("turn"), text: z.string(), inputId: z.string() }),
-  z.object({ type: z.literal("caption"), text: z.string() }),
+  z.object({
+    type: z.literal("caption"),
+    text: z.string(),
+    own: z.boolean().optional(),
+  }),
   z.object({ type: z.literal("clear") }),
   z.object({ type: z.literal("alive") }),
   z.object({

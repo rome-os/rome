@@ -4,8 +4,14 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Tells "No network connection" from a Rome that does not answer, when a read fails. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- Dictation: audio goes to the instance as it is heard, and is never stored. -->
+    <!-- Dictation and voice conversations: audio goes to the instance as it is heard, and is never stored. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- A voice conversation plays and records as a call does. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!-- It goes on with the screen locked or another app in front, and its notification mutes and ends it. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The app installs its own updates from its GitHub releases (update/AppUpdater.kt). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Android 12 and later install those updates without asking, once Rome installed the app itself. -->
@@ -57,6 +63,11 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".voice.ConversationService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <service
             android:name=".ui.PdfService"

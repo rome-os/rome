@@ -1,5 +1,6 @@
 import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 import { flushSync } from "react-dom";
+import { PHONE_WIDE } from "@/lib/media-query";
 
 /**
  * On a phone, a swipe right on the page drags the sidebar out under the
@@ -30,7 +31,6 @@ const OPEN_AT = 0.35;
 const FLICK = 0.4;
 /** The settle, and the page's `duration-200` slide when React moves it. */
 export const SLIDE_MS = 200;
-const PHONE = "(width < 48rem)";
 
 /**
  * Whether the touch starts on something that owns sideways movement or lies
@@ -84,7 +84,7 @@ export function useSwipeSidebar({
   useEffect(() => {
     const root = frame.current;
     if (disabled || !root || typeof window.matchMedia !== "function") return;
-    const phone = window.matchMedia(PHONE);
+    const phone = window.matchMedia(PHONE_WIDE);
     const still = window.matchMedia("(prefers-reduced-motion: reduce)");
 
     let start: { x: number; y: number } | null = null;

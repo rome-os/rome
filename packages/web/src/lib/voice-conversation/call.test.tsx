@@ -28,8 +28,6 @@ rs.mock("./conversation", () => ({
         handlers?.onEnded(null, conversation.unsent);
       },
       setMuted: () => {},
-      micLevel: () => 0,
-      replyLevel: () => 0,
     };
   },
 }));

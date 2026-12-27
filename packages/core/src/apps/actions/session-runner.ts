@@ -14,6 +14,8 @@ export interface BackendTurnOptions {
   shouldRun?: () => boolean;
   /** A restart or usage-limit recovery of an earlier Claude or GPT request. */
   recoveringInput?: true;
+  /** Called as the turn starts. */
+  onStart?: () => void;
   /** The turn is housekeeping for the agent: a chat that draws a typing
    *  indicator for a running turn holds it back until the agent speaks. */
   quiet?: boolean;

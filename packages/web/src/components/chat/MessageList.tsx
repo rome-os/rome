@@ -106,6 +106,8 @@ export interface MessageListProps {
   variant?: ChatVariant;
   /** In a `concierge` transcript, the id of the first message that was unread when the chat opened. */
   unreadFrom?: string | null;
+  /** In a `concierge` transcript, the messages a voice conversation spoke, which enter in place. */
+  voiced?: ReadonlySet<string>;
   /**
    * The transcript's last row, after the newest message: it scrolls with the
    * chat, and new messages land above it. The pinned-chat hint is one.
@@ -443,6 +445,7 @@ export function MessageList({
   fork,
   variant = "default",
   unreadFrom,
+  voiced,
   tail,
 }: MessageListProps) {
   if (variant === "concierge") {
@@ -455,6 +458,7 @@ export function MessageList({
         contentRef={contentRef}
         feedback={feedback}
         unreadFrom={unreadFrom}
+        voiced={voiced}
         tail={tail}
       />
     );
@@ -492,7 +496,7 @@ function TranscriptMessageList({
   feedback,
   fork,
   tail,
-}: Omit<MessageListProps, "variant" | "unreadFrom">) {
+}: Omit<MessageListProps, "variant" | "unreadFrom" | "voiced">) {
   const codeBlockDisclosureState = useRef(new Map<string, boolean>()).current;
   const runningTurnId = live.isStreaming ? live.runningTurnId : null;
   const blockKey = runningTurnId ? `${runningTurnId}:${live.blockIx ?? 0}` : null;
