@@ -5263,7 +5263,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return answer({ error: String(error) }, 409);
     }
     // Dashboard defaults are specific to the existing providers. An
-    // explicit effort still reaches OpenCode and is refused before dispatch.
+    // explicit effort is refused before the input is recorded.
     const reasoningEffort =
       modelSelection?.providerId === "opencode" &&
       session.reasoningEffort == null &&

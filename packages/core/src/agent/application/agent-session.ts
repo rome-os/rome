@@ -1793,7 +1793,10 @@ async function openSession(
   const continuesChat =
     renewing !== undefined ||
     (session.setup !== null && predecessor !== null) ||
-    (predecessor?.provider === "opencode" && predecessor.supersededFor === "context");
+    (predecessor !== null &&
+      (predecessor.provider === "opencode" ||
+        session.provider === "opencode" ||
+        !!openCodeCandidate(init.selectionId)));
   // The chat shows where its session changed, on this session's first turn.
   const renewal: SessionRenewal | undefined = predecessor
     ? { reason: predecessor.supersededFor ?? "reset", sessionId }
@@ -4529,7 +4532,8 @@ class AgentSessionImpl implements AgentSession {
     const route = this.selectedOpenCodeModel();
     // Never combine an unsupported input with a compatible one: the
     // combined prompt has the first input's effort and capabilities.
-    if (route && (input.reasoningEffort || input.images?.length))
+    const internal = asked.initiatedBy === "system" && !input.inputId;
+    if (route && ((!internal && input.reasoningEffort) || input.images?.length))
       throw new Error("Unsupported OpenCode input");
     if (
       input.inputId &&
@@ -5035,7 +5039,17 @@ class AgentSessionImpl implements AgentSession {
       // (turn_start/turn_end) and status stay on this wrapper, so a scripted
       // turn closes exactly like a model turn and the downstream SSE/persistence
       // pipeline can't tell them apart.
-      const mwInput = { prompt: userPrompt, reasoningEffort: input.reasoningEffort };
+      // Rome's ID-less system turns (including task reports) carry an
+      // effort default, not a user request. Resolve it after any live switch.
+      const mwInput = {
+        prompt: userPrompt,
+        reasoningEffort:
+          this.modelSession.providerId === "opencode" &&
+          sink.initiatedBy === "system" &&
+          !input.inputId
+            ? undefined
+            : input.reasoningEffort,
+      };
       let emittedTerminal: TurnResultEvent | TurnErrorEvent | undefined;
       let droppedAfterTerminal = false;
       let droppedDuringModel = false;

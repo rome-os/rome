@@ -180,6 +180,8 @@ export interface ChatComposerProps {
   showProjectSelector?: boolean;
   // Whether the large-model picker is shown.
   showModelSelector?: boolean;
+  /** Effective model of a pinned fork that has no picker. */
+  pinnedModel?: string | null;
   // An open chat's own model pick. When set, the picker shows and changes it,
   // and sends carry no selection: the chat stores it. A draft leaves it unset,
   // so the picker edits the default for new chats.
@@ -278,6 +280,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     chatId,
     showProjectSelector = false,
     showModelSelector = false,
+    pinnedModel,
     chatModelSelection,
     taskRunsAt,
     effortLocked = false,
@@ -387,7 +390,9 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       ? chatModelSelection.value
       : showModelSelector
         ? largeModelSelection
-        : undefined,
+        : pinnedModel
+          ? "opencode/" + pinnedModel
+          : undefined,
   );
   const reasoningEffort =
     taskRunsAt?.effort ?? (onOpenCode || effortLocked ? undefined : dashboardEffort);
@@ -1173,11 +1178,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 autoModelName={autoModelName}
               />
             )}
-            {textOnly || taskRunsAt || !reasoningEffort ? null : (
+            {textOnly || taskRunsAt || onOpenCode ? null : (
               <ReasoningEffortMenu
                 open={reasoningMenuOpen}
                 onOpenChange={setReasoningMenuOpen}
-                value={reasoningEffort}
+                value={reasoningEffort ?? dashboardEffort}
                 onChange={(next) => void updateReasoningEffort(next)}
                 disabled={uploadInFlight || effortLocked}
               />

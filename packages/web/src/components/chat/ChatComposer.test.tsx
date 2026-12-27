@@ -1320,15 +1320,21 @@ describe("composer reasoning effort", () => {
     expect(onSend.mock.calls[0][0].reasoningEffort).toBe("medium");
   });
 
-  it("omits the dashboard effort from a chat on OpenCode", async () => {
+  it.each([
+    false,
+    true,
+  ])("omits the dashboard effort from a chat on OpenCode (fork: %s)", async (fork) => {
     stubCoarsePointer(false);
     const onSend = rs.fn().mockResolvedValue(undefined);
     renderComposer(
       {
         onSend,
         chatId: "oc",
-        showModelSelector: true,
-        chatModelSelection: { value: "opencode/google/gemini-3.8-flash", onChange: rs.fn() },
+        showModelSelector: !fork,
+        pinnedModel: fork ? "google/gemini-3.8-flash" : undefined,
+        chatModelSelection: fork
+          ? undefined
+          : { value: "opencode/google/gemini-3.8-flash", onChange: rs.fn() },
       },
       { settings: { webchatReasoningEffort: "high" } },
     );

@@ -3798,6 +3798,7 @@ export function Chat({
                         showProjectSelector={!mainSessionId}
                         showModelSelector={!mainSessionId || chatModelPickable}
                         chatModelSelection={composerModelSelection}
+                        pinnedModel={isForkChat && !chatModelPickable ? nextModel : undefined}
                         // A chat whose depth set its effort shows what its turns run on;
                         // one that stores none, such as a task on another agent, keeps
                         // the menus, whose effort its turns run at.

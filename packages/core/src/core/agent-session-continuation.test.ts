@@ -422,6 +422,22 @@ describe("continuation notice through Sessions", () => {
     expect(oc.calls).toHaveLength(1);
   });
 
+  it("lets a system task report run on OpenCode without Rome's effort default", async () => {
+    const oc = createProvider("opencode");
+    const manager = createManager({ opencode: oc.provider });
+    const session = await acquire(manager, "opencode/google/gemini-3.8-flash");
+    const report = session.submit(
+      { prompt: "report", reasoningEffort: "medium" },
+      { initiatedBy: "system", priority: "after" },
+    );
+    const results = [];
+    for await (const e of (await report.turn).events())
+      if (e.type === "result" || e.type === "error") results.push(e.type);
+    expect(results).toEqual(["result"]);
+    expect(oc.calls).toHaveLength(1);
+    expect(oc.calls[0]?.reasoningEffort).not.toBe("medium");
+  });
+
   it("refuses unsupported effort before an OpenCode input can join a queued turn", async () => {
     const oc = createProvider("opencode");
     const manager = createManager({ opencode: oc.provider });
