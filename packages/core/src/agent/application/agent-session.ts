@@ -280,6 +280,8 @@ export interface AgentTurnHandle extends Turn {
 export interface SendTurnOptions {
   /** Stamped by submit. Never steer, combine or re-route a queued OpenCode input. */
   openCodeRoute?: string;
+  /** A platform prompt runs outside the input queue and owns its own turn link. */
+  onRouteRejected?: (turnId: string) => void | Promise<void>;
   /** Recovery carries user work even when its system prompt has no message ID. */
   recoveringInput?: true;
   /** Fired only after the recovery has passed admission, never for a synthetic start. */
@@ -4151,6 +4153,8 @@ class AgentSessionImpl implements AgentSession {
       return false;
     }
     if (this.config.codeBacked) return true;
+    if (providerId === "opencode")
+      this.verifyOpenCodeDispatch(this.modelSession, this.selectedOpenCodeModel());
     const request = this.modelRequest();
     if (request.kind === "exact" || request.providerId) {
       return request.providerId === position.provider;
@@ -4747,11 +4751,12 @@ class AgentSessionImpl implements AgentSession {
                 }
               } finally {
                 await this.inputs.rejectRoute(turnId);
+                await options.onRouteRejected?.(turnId);
               }
               throw new Error("The chat model changed before this input started. Send it again.");
             }
             await context.with(turnCtx, () =>
-              this.runOneTurn(turnId, input, sink, turnCtx, options?.onRecoveryStart),
+              this.runOneTurn(turnId, input, sink, turnCtx, options),
             );
           } catch (err) {
             // Safety net: if runOneTurn threw before reaching its own finally
@@ -4789,7 +4794,7 @@ class AgentSessionImpl implements AgentSession {
     input: AgentTurnInput,
     sink: TurnSink,
     turnCtx: Context,
-    onRecoveryStart?: () => void,
+    options?: SendTurnOptions,
   ): Promise<void> {
     const span = trace.getSpan(turnCtx)!;
     if (this.status === "closed") {
@@ -4807,7 +4812,12 @@ class AgentSessionImpl implements AgentSession {
     // boundary, before the sink is attached, so a backend replacement cannot
     // leak close events into the new turn.
     if (!sink.lifecycleInterrupted) {
-      await this.ensureModelSessionForTurn(true, sink);
+      try {
+        await this.ensureModelSessionForTurn(true, sink);
+      } catch (err) {
+        if (expectedRoute) await options?.onRouteRejected?.(turnId);
+        throw err;
+      }
     }
     if (sink.lifecycleInterrupted) {
       await this.modelSession.interrupt("user-stop");
@@ -4837,7 +4847,7 @@ class AgentSessionImpl implements AgentSession {
     this.currentTurnSkillWritten = false;
     this.currentTurnStartMs = Date.now();
     this.dispatchTurnStarted(sink, input);
-    onRecoveryStart?.();
+    options?.onRecoveryStart?.();
 
     // `model.turn` aggregates the whole SDK query() for this turn — accounting
     // attrs (tokens/cost/num_turns/stop_reason) are stamped on it when the
@@ -5160,6 +5170,7 @@ class AgentSessionImpl implements AgentSession {
             } catch (err) {
               // Submission was recorded, but the provider never received it.
               await this.inputs.rejectRoute(turnId);
+              await options?.onRouteRejected?.(turnId);
               throw err;
             }
             await this.modelSession.sendUserInput({

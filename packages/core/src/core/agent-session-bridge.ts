@@ -42,6 +42,7 @@ import { resolveProjectWorkingDirWithinRoot } from "../webchat/projects.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
 import {
   messageRoute,
+  platformPrompt,
   modelOpening,
   readTurnSetup,
   threadChatOf,
@@ -311,6 +312,13 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // The worker sends the platform ID separately from the model input.
         // Use the same origin for queue admission and the turn observer.
         const initiatedBy = req.platformMessageId ? "user" : "system";
+        const promptLink = platformPrompt(
+          conversation,
+          req.platformMessageId,
+          lines?.prompt,
+          this.runLineDeps?.links,
+          this.webchatRepo,
+        );
         let receipt;
         try {
           receipt = session.submit(req.input, {
@@ -326,6 +334,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
             replyTo: req.replyTo,
             ...(req.inThread ? { inThread: req.inThread } : {}),
             ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
+            ...(promptLink ? { onRouteRejected: promptLink.onRouteRejected } : {}),
           });
         } catch (err) {
           session.release();
@@ -341,17 +350,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         const workerWatch = interruptTurnOnWorkerDisconnect(rpc, handle, turnLogFields);
         try {
           this.runLineDeps?.replies?.runs(handle.id, req.key.agentName);
-          if (lines && this.runLineDeps) {
-            if (conversation.promptPersisted && lines.prompt !== null) {
-              this.runLineDeps.links.prompt(lines.prompt, romeSessionId, handle.id);
-            }
-          } else if (this.webchatRepo && conversation.promptPersisted && req.platformMessageId) {
-            await this.webchatRepo.assignConversationMessageTurn(
-              romeSessionId,
-              req.platformMessageId,
-              handle.id,
-            );
-          }
+          if (promptLink) await promptLink.link(handle.id);
         } catch (err) {
           // The drain loop below never starts, so nothing would read this
           // turn's events and the worker never learns its turnId.

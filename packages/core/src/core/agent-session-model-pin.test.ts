@@ -35,6 +35,9 @@ import {
   type ArtifactIdentityContext,
 } from "../apps/artifact-id.js";
 import { reportOf, fakeAccounts, loginsOn, RESTRICTED_PLAN } from "../test/kit/model-accounts.js";
+import { WebChatRepository } from "../webchat/repository.js";
+import { platformPrompt } from "./turn-opening.js";
+import { recentMessagesOf } from "./renewal-handoffs.js";
 import { startAfter } from "../test/turn-handle.js";
 
 const AGENT = "pinned_agent";
@@ -220,6 +223,21 @@ describe("agent model pins through Sessions", () => {
     await collect((await startAfter(session, { prompt: "next" })).events());
     expect(openai.calls[0]?.model).toBe("gpt-6-luna");
     expect(anthropic.calls).toHaveLength(0);
+    expect(oc.calls).toHaveLength(0);
+  });
+
+  it("refuses a warm fork checkpoint when readiness lapses", async () => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    const ready = new Set(["google/gemini-3.8-flash"]);
+    const session = await createManager(false, false, undefined, oc.provider, ready).open(key, {
+      workingDir: directory,
+      selectionId: "opencode/google/gemini-3.8-flash",
+    });
+    const checkpoint = { provider: "opencode", modelThreadId: "native-opencode" };
+    expect(await session.canForkAt?.(checkpoint)).toBe(true);
+    ready.clear();
+    await expect(session.canForkAt!(checkpoint)).rejects.toThrow("unavailable");
     expect(oc.calls).toHaveLength(0);
   });
 
@@ -509,13 +527,35 @@ describe("agent model pins through Sessions", () => {
     const first = session.submit({ prompt: "first" }, { priority: "after" });
     const drain = collect((await first.turn).events());
     await rs.waitFor(() => expect(running).toHaveBeenCalled());
-    const next = session.submit({ prompt: "next" }, { priority: "after", initiatedBy });
+    const repo = new WebChatRepository(testDb.db);
+    const chat = "connected-chat";
+    await repo.createSession(chat, "Connected");
+    await repo.addConversationMessage({
+      sessionId: chat,
+      role: "user",
+      platformMessageId: "platform-id",
+      content: JSON.stringify([{ type: "text", content: "next" }]),
+    });
+    const prompt = platformPrompt(
+      { romeSessionId: chat, promptPersisted: true },
+      "platform-id",
+      null,
+      undefined,
+      repo,
+    )!;
+    const next = session.submit(
+      { prompt: "next" },
+      { priority: "after", initiatedBy, onRouteRejected: prompt.onRouteRejected },
+    );
+    await prompt.link((await next.turn).id);
     manager.pickModel(key, "openai/gpt-6-luna");
     unblock();
     await drain;
     const events = await collect((await next.turn).events());
     expect(events.some((e) => e.type === "error")).toBe(initiatedBy === "user");
     expect(openai.calls).toHaveLength(initiatedBy === "user" ? 0 : 1);
+    const history = recentMessagesOf(await repo.getMessages(chat));
+    expect(history.map((m) => m.text)).toEqual(initiatedBy === "user" ? [] : ["next"]);
   });
 
   it.each([
