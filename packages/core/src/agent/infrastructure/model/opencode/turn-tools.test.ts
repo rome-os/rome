@@ -35,7 +35,7 @@ function follow(answer = reply) {
 }
 const end = { type: "result", text: "done", tokens };
 
-function fixture(events: object[], park = false) {
+function fixture(events: object[], park = false, stopDuring = false) {
   const stop = new AbortController();
   const sent: object[] = [];
   const seen: ModelSessionEvent[] = [];
@@ -44,6 +44,7 @@ function fixture(events: object[], park = false) {
   let waiting = false;
   const execute = rs.fn(
     async (): Promise<import("../../../domain/rome-tools.js").RomeToolResult> => {
+      if (stopDuring) stop.abort();
       waiting = park;
       return {
         content: [{ type: "text" as const, text: park ? '{"pendingApproval":true}' : "found" }],
@@ -51,7 +52,7 @@ function fixture(events: object[], park = false) {
     },
   );
   const stream = rs.fn(async function* () {
-    yield "response";
+    yield "data: [DONE]\n\n";
   });
   const run = () =>
     runOpenCodeTurn(
@@ -65,7 +66,8 @@ function fixture(events: object[], park = false) {
         async next() {
           if (!inbox.length) throw new Error("Missing event");
           const item = inbox.shift();
-          if (item?.type === "result") await new Promise<void>((r) => setImmediate(r));
+          if (item?.type === "result" || item?.type === "interrupted")
+            await new Promise<void>((r) => setImmediate(r));
           return { id, ...item };
         },
       },
@@ -183,4 +185,37 @@ it("retains commentary before tools and keeps the bounded error's usage", async 
     accounting: { usage: { inputTokens: 10 } },
   });
   expect(f.seen).toContainEqual({ type: "text", content: "checking", turnPhase: "commentary" });
+});
+
+it("does not race a parking reply with Stop", async () => {
+  const f = fixture([request, tool, paused], true, true);
+  expect(await f.run()).toMatchObject({
+    type: "result",
+    accounting: { usage: { inputTokens: 10 } },
+  });
+  expect(f.sent.at(-1)).toMatchObject({ type: "tool_reply", pause: true });
+});
+it.each([
+  ["", "(no tool output)"],
+  ["x".repeat(1_000_001), "Tool completed; output too large to display"],
+])("bounds the worker reply but retains the full result %#", async (raw, content) => {
+  const f = fixture([request, tool, follow({ ...reply, content }), end]);
+  const output = { content: [{ type: "text" as const, text: raw }] };
+  f.execute.mockResolvedValueOnce(output);
+  expect(await f.run()).toMatchObject({ type: "result" });
+  expect(f.seen).toContainEqual(expect.objectContaining({ type: "tool_result", output }));
+});
+it("retains the first round usage on a failed follow-up", async () => {
+  const f = fixture([request, tool, follow(), { type: "interrupted", tokens }]);
+  f.stream
+    .mockImplementationOnce(async function* () {
+      yield "data: [DONE]\n\n";
+    })
+    .mockImplementationOnce(async function* () {
+      throw new Error("dropped");
+    });
+  expect(await f.run()).toMatchObject({
+    type: "error",
+    accounting: { stop: { reason: "error" }, usage: { inputTokens: 10 } },
+  });
 });

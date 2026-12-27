@@ -76,7 +76,7 @@ const event = z.discriminatedUnion("type", [
     body: request,
     step: z.int().min(2).max(8).optional(),
   }),
-  z.strictObject({ type: z.literal("paused"), id, tokens }),
+  z.strictObject({ type: z.literal("paused"), id, tokens: tokens.optional() }),
   z.strictObject({
     type: z.literal("tool"),
     id,
@@ -91,7 +91,7 @@ const event = z.discriminatedUnion("type", [
     type: z.literal("blocked"),
     id,
     reason: z.enum(["step_limit", "invalid_tool_input"]),
-    tokens,
+    tokens: tokens.optional(),
   }),
   z.strictObject({
     type: z.literal("result"),
@@ -175,7 +175,14 @@ export async function runOpenCodeTurn(
     }, 120_000);
   let timer = watch();
   function interrupt() {
-    if (!consumed || interrupted || executing) return;
+    if (!consumed || interrupted) return;
+    // The pause path interrupts itself after the SDK persists the card.
+    // Do not race it, or abandon an effect without a bounded drain.
+    if (executing || grant?.paused) {
+      clearTimeout(timer);
+      timer = setTimeout(fail, 10_000);
+      return;
+    }
     interrupted = true;
     upstream.abort();
     clearTimeout(timer);
@@ -279,6 +286,7 @@ export async function runOpenCodeTurn(
               input,
             });
             executing = false;
+            clearTimeout(timer);
             timer = watch();
           }
           worker.signal.throwIfAborted();
@@ -290,7 +298,15 @@ export async function runOpenCodeTurn(
             output,
             isError: output.isError,
           });
-          const text = output.content.map((block) => block.text).join("\n");
+          // Keep the complete result in Rome. The SDK normalizes empty
+          // output and serializes errors as JSON, not plain text.
+          let text =
+            output.content.map((block) => block.text).join("\n") ||
+            (output.isError ? "Tool failed" : "(no tool output)");
+          if (text.length > 1_000_000 || (output.isError && JSON.stringify(text).length > 999_900))
+            text = output.isError
+              ? "Tool failed; error too large to display"
+              : "Tool completed; output too large to display";
           // OpenCode 2.6.7 encodes a thrown plugin error as this JSON tool message.
           const expected = output.isError
             ? JSON.stringify({ error: { type: "unknown", message: text }, content: [] })
@@ -388,10 +404,6 @@ export async function runOpenCodeTurn(
             invalid();
           upstream.abort();
           if (lifetime.signal.aborted || worker.signal.aborted) invalid();
-          if (upstreamFailed && stopped) {
-            if (partial) turn.emit({ type: "text", content: partial, turnPhase: "final" });
-            return { type: "error", error: "OpenCode model request failed" };
-          }
           const content = item.type === "result" ? item.text : partial;
           const tokens = item.tokens;
           if (content) turn.emit({ type: "text", content, turnPhase: "final" });
@@ -399,7 +411,12 @@ export async function runOpenCodeTurn(
             provider: "opencode",
             model,
             stop: {
-              reason: item.type === "blocked" ? "error" : stopped ? "interrupted" : "completed",
+              reason:
+                item.type === "blocked" || (upstreamFailed && stopped)
+                  ? "error"
+                  : stopped
+                    ? "interrupted"
+                    : "completed",
             },
             usage: {
               inputTokens: tokens?.input ?? 0,
@@ -410,6 +427,12 @@ export async function runOpenCodeTurn(
               cacheWriteTokens: tokens?.cache.write ?? 0,
             },
           } as const;
+          if (upstreamFailed && stopped)
+            return {
+              type: "error",
+              error: "OpenCode model request failed",
+              ...(tokens ? { accounting } : {}),
+            };
           if (item.type === "blocked")
             return {
               type: "error",
