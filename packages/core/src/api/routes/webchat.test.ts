@@ -5689,6 +5689,12 @@ describe("Webchat API", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: "ordinary chat", reasoningEffort }),
       });
+      if (reasoningEffort) {
+        expect(response.status).toBe(400);
+        expect(deps.agentSessionManager.open).not.toHaveBeenCalled();
+        expect(await deps.webchatRepo.getMessages(id)).toEqual([]);
+        return;
+      }
       expect(response.status).toBe(200);
       expect(deps.agentSessionManager.open).toHaveBeenCalledWith(
         expect.anything(),

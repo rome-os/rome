@@ -5131,6 +5131,16 @@ class AgentSessionImpl implements AgentSession {
         modelRan = true;
         try {
           await context.with(turnCtx, async () => {
+            // Reject the final assembled prompt before the queue marks
+            // any of its constituent inputs as submitted.
+            if (
+              this.modelSession.providerId === "opencode" &&
+              (!mwInput.prompt ||
+                mwInput.prompt.length > 1_000_000 ||
+                mwInput.reasoningEffort ||
+                input.images?.length)
+            )
+              throw new Error("Unsupported OpenCode input");
             await this.inputs.beforeSend(turnId);
             // The login kind this turn is sent under; Codex holds a queued turn to it.
             sink.loginKind = this.modelSession.loginKind;
@@ -5155,7 +5165,17 @@ class AgentSessionImpl implements AgentSession {
                 model,
               });
               this.sessionPin = model ? { providerId: "opencode", model } : undefined;
-              await this.deps.sessionRepository.save(this.session);
+              // A write error is not an input rejection. The worker owns
+              // this turn and must drain. The row keeps its pending change
+              // for the terminal save or the session touch.
+              try {
+                await this.deps.sessionRepository.save(this.session);
+              } catch {
+                this.log.warn("OpenCode thread save pending after acceptance", {
+                  sessionId: this.sessionId,
+                  turnId,
+                });
+              }
             }
             if (injectThread) this.threadContextInjected = true;
             // Taking the input may have replaced a Claude query, and its login kind.

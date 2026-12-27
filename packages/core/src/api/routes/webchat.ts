@@ -5270,6 +5270,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       body.reasoningEffort == null
         ? undefined
         : await chatReasoningEffort(session, body.reasoningEffort);
+    if (modelSelection?.providerId === "opencode" && reasoningEffort)
+      return answer({ error: "This model does not support a reasoning effort setting." }, 400);
     const channelThreadKey = webchatSessionKey(sessionId);
 
     // Session-locked agent (null ⇒ "main"). Validated at creation, but we

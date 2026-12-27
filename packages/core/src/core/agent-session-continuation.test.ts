@@ -356,6 +356,55 @@ describe("continuation notice through Sessions", () => {
         : { ...handoffs, executedActions: async () => executedActions };
     };
 
+  it("drains an accepted OpenCode turn when its first ownership save fails", async () => {
+    const oc = createProvider("opencode");
+    oc.stalling.next = 1;
+    oc.stalling.ms = 50;
+    const manager = createManager({ opencode: oc.provider });
+    const session = await acquire(manager, "opencode/google/gemini-3.8-flash");
+    const save = sessionRepository.save.bind(sessionRepository);
+    let refused = false;
+    rs.spyOn(sessionRepository, "save").mockImplementation(async (row) => {
+      if (!refused && row.provider === "opencode" && row.modelThreadId) {
+        refused = true;
+        throw new Error("temporary write failure");
+      }
+      return save(row);
+    });
+    const handle = await startAfter(session, { prompt: "wait", inputId: "first" });
+    const terminals = [];
+    for await (const e of handle.events())
+      if (e.type === "error" || e.type === "result") terminals.push(e.type);
+    expect(refused).toBe(true);
+    expect(terminals).toEqual(["result"]);
+    expect((await sessionRepository.session(session.sessionId))?.modelThreadId).toBe(
+      "opencode-thread-1",
+    );
+    await chatTurn(await acquire(manager, "opencode/google/gemini-3.8-flash"), "next");
+    expect(oc.calls).toHaveLength(2);
+  });
+
+  it("does not report uncertain delivery for a locally rejected oversized OpenCode prompt", async () => {
+    const oc = createProvider("opencode");
+    const manager = createManager({ opencode: oc.provider });
+    const session = await acquire(manager, "opencode/google/gemini-3.8-flash");
+    const states: string[] = [];
+    const receipt = session.submit(
+      { prompt: "x".repeat(1_000_001), inputId: "oversized" },
+      {
+        onInputStatus: (e) => {
+          states.push(e.state);
+        },
+      },
+    );
+    for await (const _event of (await receipt.turn).events()) {
+      /* drain */
+    }
+    await rs.waitFor(() => expect(states.at(-1)).toBe("failed"));
+    expect(states).not.toContain("submitted");
+    expect(oc.calls).toHaveLength(0);
+  });
+
   it("retains the thread after the first accepted OpenCode input fails", async () => {
     const oc = createProvider("opencode");
     oc.failing.next = 1;
