@@ -1439,6 +1439,11 @@ async function prepareSetup(
   };
 }
 
+async function isTranscriptSuccessor(repository: SessionRepository, id: string): Promise<boolean> {
+  const previous = await repository.predecessorOf(id);
+  return previous?.provider === "opencode" && previous.supersededFor === "context";
+}
+
 /**
  * What session `retired` held: the handoff it started from, if any, and the
  * chat's messages since it opened. One renewed lightly held what its own
@@ -1636,11 +1641,11 @@ async function openSession(
     resumed &&
     !init.resumeSessionId &&
     !opts.isSubagent &&
-    resumed.handoff !== null &&
     !resumed.modelThreadId &&
-    changed
+    changed &&
+    (resumed.handoff !== null || (await isTranscriptSuccessor(deps.sessionRepository, resumed.id)))
   ) {
-    // It started from a handoff and no turn ran on it yet, so there is no
+    // No turn ran on this handoff or transcript-only successor, so there is no
     // thread to hand off from: it takes the new setup in place, and keeps the
     // handoff and the renewal it came from.
     resumed.adoptSetup(setupNow!);
@@ -4742,9 +4747,8 @@ class AgentSessionImpl implements AgentSession {
       // non-subagent session's first turn: a resumed session already carries the
       // block in its provider history (re-injecting would duplicate it), and
       // subagents get no such framing (they get no contextSuffix either). The
-      // one-shot flag flips here regardless — if a brand-new session's first turn
-      // short-circuits (e.g. the not-logged-in gate) we don't carry it forward;
-      // that path means Rome isn't usable yet, so the loss is benign.
+      // one-shot flag flips only after acceptance. A short-circuited
+      // first input leaves the block available for the next turn.
       let userPrompt = input.prompt;
       // The opener's own headers, which no one wrote, stand apart from the
       // prompt, so what the turn catches up on never wraps them.
