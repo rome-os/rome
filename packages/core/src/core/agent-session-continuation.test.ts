@@ -573,6 +573,86 @@ describe("continuation notice through Sessions", () => {
     }
   });
 
+  it("cancels a platform prompt stopped during OpenCode continuation assembly", async () => {
+    const oc = createProvider("opencode");
+    let session: AgentSession;
+    const manager = createManager({
+      opencode: oc.provider,
+      handoffs: (resolver) => ({
+        ...handoffsOver()(resolver),
+        async context() {
+          await session.stop();
+          return { openTasks: null, recent: [] };
+        },
+      }),
+    });
+    await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "first");
+    session = await acquire(manager, "opencode/google/gemini-3.8-flash");
+    await webchatRepo.addMessage(
+      "stopped-platform",
+      CHAT,
+      "user",
+      JSON.stringify([{ type: "text", content: "never send this" }]),
+    );
+    const line = testDb.db.all<{ id: number }>(
+      sql`SELECT id FROM chat_messages WHERE key='stopped-platform'`,
+    )[0]!;
+    const links = new TurnLinks(testDb.db);
+    const prompt = platformPrompt(
+      { romeSessionId: CHAT, promptPersisted: true },
+      "stopped-platform",
+      line.id,
+      links,
+      webchatRepo,
+    )!;
+    const turn = await startAfter(
+      session,
+      { prompt: "never send this" },
+      {
+        threadContext,
+        romeSessionId: CHAT,
+        initiatedBy: "user",
+        onRouteRejected: prompt.onRouteRejected,
+      },
+    );
+    await prompt.link(turn.id);
+    for await (const _ of turn.events()) {
+      // Drain the interrupted turn.
+    }
+    expect(oc.calls).toHaveLength(0);
+    expect(links.linkOf(CHAT, line.id)?.inputState).toBe("cancelled");
+  });
+
+  it("resets a threadless OpenCode setup successor after its idle boundary", async () => {
+    await chatTurn(await acquire(createManager(), "openai/gpt-6-luna"), "old request");
+    await managers.pop()!.shutdown();
+    Object.assign(loader.find(AGENT)!.definition, {
+      policy: { freshSessionOnSetupChange: true, handoffOnRenewal: false },
+    });
+    const oc = createProvider("opencode");
+    const make = () =>
+      createManager({ opencode: oc.provider, handoffs: handoffsOver("- old action") });
+    const pick = "opencode/google/gemini-3.8-flash";
+    const pending = await acquire(make(), pick);
+    const row = await sessionRepository.session(pending.sessionId);
+    expect(row?.modelThreadId).toBeNull();
+    expect((await sessionRepository.predecessorOf(pending.sessionId))?.supersededFor).toBe("setup");
+    pending.release();
+    await managers.pop()!.shutdown();
+    at(900);
+    const fresh = await make().open(key, {
+      workingDir: directory,
+      threadContext,
+      selectionId: pick,
+      resetPolicy: { mode: "idle", idleMinutes: 5 },
+    });
+    expect(fresh.sessionId).not.toBe(pending.sessionId);
+    await chatTurn(fresh, "start over");
+    expect(oc.calls[0]?.prompt).toContain("start over");
+    expect(oc.calls[0]?.prompt).not.toContain("old request");
+    expect(oc.calls[0]?.prompt).not.toContain("old action");
+  });
+
   it("does not carry stopped input into a now turn when the worker fails to open", async () => {
     const oc = createProvider("opencode");
     let entered!: () => void;

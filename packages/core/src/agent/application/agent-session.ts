@@ -1697,6 +1697,10 @@ async function openSession(
   // setup on its next cold open. A resume by id resumes what it names.
   const changed =
     resumed !== undefined && setupNow !== undefined && setupChanged(resumed.setup, setupNow);
+  const resetDecision =
+    resumed && !init.resumeSessionId && !opts.isSubagent && init.resetPolicy
+      ? evaluateProviderSessionReset(init.resetPolicy, resumed, new Date())
+      : undefined;
   let replayTranscript = false;
   let renewing: { retired: Session; successor: Session; reason: string } | undefined;
   if (
@@ -1704,13 +1708,14 @@ async function openSession(
     !init.resumeSessionId &&
     !opts.isSubagent &&
     !resumed.modelThreadId &&
+    (!resetDecision?.due || policy.handoffOnRenewal) &&
     ((changed && resumed.handoff !== null) ||
       (await isTranscriptSuccessor(deps.sessionRepository, resumed, init.selectionId)))
   ) {
     // No turn ran on this handoff or transcript-only successor, so there is no
     // thread to hand off from: it takes the new setup in place, and keeps the
     // handoff and the renewal it came from.
-    // The transcript successor is already fresh even if a reset is due.
+    // A no-handoff reset still has to retire the transcript this successor would read.
     if (changed) {
       resumed.adoptSetup(setupNow!);
       await deps.sessionRepository.save(resumed);
@@ -1722,11 +1727,7 @@ async function openSession(
     // held, its handoff and the chat's messages since.
     // A due reset goes first: its fresh session takes the new setup anyway,
     // and a light handoff would carry over what the reset is meant to drop.
-    let reason: string | undefined;
-    if (init.resetPolicy) {
-      const decision = evaluateProviderSessionReset(init.resetPolicy, resumed, new Date());
-      if (decision.due) reason = decision.reason;
-    }
+    let reason: string | undefined = resetDecision?.due ? resetDecision.reason : undefined;
     if (!reason && changed) reason = "setup";
     if (reason && (await deps.heldMidTurn?.(resumed.id))) {
       log.info("provider_session.reset_held", {
@@ -4902,6 +4903,10 @@ class AgentSessionImpl implements AgentSession {
       return;
     }
     const expectedRoute = this.selectedOpenCodeModel();
+    const stoppedBeforeSend = async () => {
+      await this.inputs.stoppedBeforeSend(turnId, sink.stoppedByGuardian);
+      if (sink.stoppedByGuardian && expectedRoute) await options?.onRouteRejected?.(turnId);
+    };
     // Only this turn's own position is a place to branch at, and it may leave none.
     this.lastPosition = undefined;
     // Turns are FIFO-serialized by turnMutex. Resolve exactly once at this
@@ -4916,7 +4921,7 @@ class AgentSessionImpl implements AgentSession {
       }
     }
     if (sink.lifecycleInterrupted) {
-      await this.inputs.stoppedBeforeSend(turnId, sink.stoppedByGuardian);
+      await stoppedBeforeSend();
       await this.modelSession.interrupt("user-stop");
       this.ensureTurnStart(sink);
       this.finalizeTurn(sink, { type: "result", content: "" });
@@ -5262,7 +5267,7 @@ class AgentSessionImpl implements AgentSession {
           return;
         }
         if (sink.lifecycleInterrupted) {
-          await this.inputs.stoppedBeforeSend(turnId, sink.stoppedByGuardian);
+          await stoppedBeforeSend();
           await this.modelSession.interrupt("user-stop");
           this.finalizeTurn(sink, { type: "result", content: "" });
           return;
@@ -5284,7 +5289,7 @@ class AgentSessionImpl implements AgentSession {
             // Stop can arrive during the durable write, before a worker request
             // exists to abort. A superseded turn hands its inputs to its successor.
             if (sink.lifecycleInterrupted && this.modelSession.providerId === "opencode") {
-              await this.inputs.stoppedBeforeSend(turnId, sink.stoppedByGuardian);
+              await stoppedBeforeSend();
               this.finalizeTurn(sink, { type: "result", content: "" });
               return;
             }
