@@ -5666,6 +5666,35 @@ describe("Webchat API", () => {
       }
     });
 
+    it.each([
+      undefined,
+      "low",
+    ])("does not manufacture an effort on OpenCode (explicit: %s)", async (reasoningEffort) => {
+      mockScriptedManager();
+      deps.nextModel = {
+        forChat: async () => null,
+        forNewChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async () => true,
+      };
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        id,
+        "opencode/google/gemini-3.8-flash",
+        "owner",
+      );
+      const response = await app.request(`/chat/sessions/${id}/turns`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "ordinary chat", reasoningEffort }),
+      });
+      expect(response.status).toBe(200);
+      expect(deps.agentSessionManager.open).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ reasoningEffort }),
+      );
+    });
     it.each([true, false])("uses only a local title on OpenCode (refused: %s)", async (refused) => {
       mockScriptedManager();
       const generate = rs.fn(async () => "wrong provider");

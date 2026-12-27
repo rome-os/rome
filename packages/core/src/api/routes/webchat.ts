@@ -5245,7 +5245,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } catch (error) {
       return answer({ error: String(error) }, 409);
     }
-    const reasoningEffort = await chatReasoningEffort(session, body.reasoningEffort);
+    // Dashboard defaults are specific to the existing providers. An
+    // explicit effort still reaches OpenCode and is refused before dispatch.
+    const reasoningEffort =
+      modelSelection?.providerId === "opencode" &&
+      session.reasoningEffort == null &&
+      body.reasoningEffort == null
+        ? undefined
+        : await chatReasoningEffort(session, body.reasoningEffort);
     const channelThreadKey = webchatSessionKey(sessionId);
 
     // Session-locked agent (null ⇒ "main"). Validated at creation, but we
