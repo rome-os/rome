@@ -2037,7 +2037,7 @@ async function openSession(
         resolution.modelProvider.id === "opencode"
           ? impl
             ? undefined
-            : openedEffort
+            : init.reasoningEffort
           : reasoningEffortOf(setup),
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
@@ -2373,6 +2373,9 @@ async function openSession(
     await deps.sessionRepository.save(resumed);
   }
 
+  const transcriptOnly =
+    continuesChat &&
+    (predecessor?.provider === "opencode" || modelSession.providerId === "opencode");
   impl = new AgentSessionImpl({
     key,
     toolEnv: init.toolEnv,
@@ -2408,14 +2411,15 @@ async function openSession(
     // open tasks and its messages, whether or not a handoff was written: all
     // its predecessor held after a setup change, else the recent ones.
     carriesMessages:
-      continuesChat && !opts.isSubagent && !config.codeBacked && policy.handoffOnRenewal
+      continuesChat &&
+      !opts.isSubagent &&
+      !config.codeBacked &&
+      (policy.handoffOnRenewal || transcriptOnly)
         ? session.handoff === LIGHT_HANDOFF
           ? "held"
           : "recent"
         : undefined,
-    carriesActions:
-      continuesChat &&
-      (predecessor?.provider === "opencode" || modelSession.providerId === "opencode"),
+    carriesActions: transcriptOnly,
     previousModel: resumed?.model ?? undefined,
     openModelSession,
     modelProvider: initialResolution?.modelProvider,

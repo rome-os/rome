@@ -417,6 +417,7 @@ describe("continuation notice through Sessions", () => {
     rs.spyOn(ChatSessionSettings.prototype, "savedModelSelection").mockResolvedValue(
       MODEL_SELECTIONS["opencode/google/gemini-3.8-flash"],
     );
+    rs.spyOn(ChatSessionSettings.prototype, "savedReasoningEffort").mockResolvedValue("high");
     const cold = createManager({
       opencode: oc.provider,
       handoffs: handoffsOver("- previous action"),
@@ -427,6 +428,9 @@ describe("continuation notice through Sessions", () => {
     );
     await chatTurn(session, "what next?");
     expect(oc.calls[0]?.prompt).toContain("<continuation");
+    expect(oc.opened[0]?.config.reasoningEffort).toBeUndefined();
+    expect(oc.calls[0]?.prompt).toContain("remember the hike");
+    expect(oc.calls[0]?.prompt).toContain("- previous action");
   });
 
   it("retains the thread after the first accepted OpenCode input fails", async () => {

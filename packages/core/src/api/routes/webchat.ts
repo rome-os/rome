@@ -4954,8 +4954,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // changing workspace state. Dashboard defaults do not apply here.
     if (
       (savedCandidate || forkSelection) &&
-      (session.reasoningEffort != null ||
-        (!isConciergeChat(session) && body.reasoningEffort != null))
+      session.reasoningEffort == null &&
+      !isConciergeChat(session) &&
+      body.reasoningEffort != null
     )
       return answer({ error: "This model does not support a reasoning effort setting." }, 400);
 
