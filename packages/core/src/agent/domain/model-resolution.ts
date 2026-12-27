@@ -470,13 +470,13 @@ export function modelResolutionRequest(
   credits = false,
   held?: AccountedProviderId,
 ): ModelResolutionRequest {
-  // A pin-only fork has no menu selection. Neither a hold nor an agent
-  // default may send its history to another provider.
-  if (!selectionId && pin?.providerId === "opencode") {
+  // Neither a hold nor an agent default can change an OpenCode route or payer.
+  const chosen = selectionId ? MODEL_SELECTIONS[selectionId] : pin;
+  if (chosen?.providerId === "opencode") {
     return {
       kind: "exact",
-      providerId: pin.providerId,
-      model: pin.model,
+      providerId: chosen.providerId,
+      model: chosen.model,
       ...(credits ? { credits: true as const } : {}),
     };
   }

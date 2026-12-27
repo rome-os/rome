@@ -2882,13 +2882,16 @@ class AgentSessionImpl implements AgentSession {
    */
   private steering(): Pick<ModelSession, "steerUserInput"> {
     const session = this.modelSession;
-    if (!session.steerUserInput) return {};
+    // A queued model switch must go through resolution, not into the running provider.
+    const openCodePick = () =>
+      this.selectionId && MODEL_SELECTIONS[this.selectionId].providerId === "opencode";
+    if (!session.steerUserInput || session.providerId === "opencode" || openCodePick()) return {};
     return {
       steerUserInput: async (input) => {
         const sink = this.currentSink;
         const headers = sink ? await this.romeHeaders(sink, true) : null;
         // The turn ended while its headers were read: the input waits for the next.
-        if (this.currentSink !== sink) return "deferred";
+        if (this.currentSink !== sink || openCodePick()) return "deferred";
         this.sentHeaders = new Map();
         if (sink) sink.sentHeaders = new Map();
         return session.steerUserInput!(

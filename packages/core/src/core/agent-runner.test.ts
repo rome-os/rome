@@ -5072,6 +5072,29 @@ describe("AgentRunner", () => {
           );
         }
 
+        it("never sends a retired OpenCode thread to a fallback handoff model", async () => {
+          const provider = threadedProvider(3);
+          const { handoffs, asked } = fakeHandoffs();
+          const runner = renewingRunner(provider, undefined, { handoffs });
+          await coldTurn(runner);
+          await evict(runner);
+          const retired = await sessionRepository.current(key, "core:test-renewing");
+          if (!retired) throw new Error("Expected a session");
+          retired.recordTurn({
+            provider: "opencode",
+            model: "google/gemini-3.8-flash",
+            modelThreadId: "oc-thread",
+          });
+          await sessionRepository.save(retired);
+          await resetDue();
+          await coldTurn(runner);
+          expect(asked.fallback).toBe(0);
+          expect(asked.tidying).toEqual([]);
+          expect(provider.calls.every((call) => !call.prompt.includes("<handoff_request>"))).toBe(
+            true,
+          );
+        });
+
         it("asks the retired session for a handoff, stores it, and opens the successor with it", async () => {
           const provider = threadedProvider(4);
           // The second call is the handoff turn: it answers with the note.

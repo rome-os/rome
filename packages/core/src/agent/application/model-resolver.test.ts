@@ -101,6 +101,14 @@ describe("OpenCode model resolution", () => {
         undefined,
         { tier: "large" },
         true,
+        "anthropic",
+      ),
+      modelResolutionRequest(undefined, gemini, { tier: "large" }, true, "anthropic"),
+      modelResolutionRequest(
+        "opencode/google/gemini-3.8-flash",
+        undefined,
+        { tier: "large" },
+        true,
       ),
     ];
     for (const ask of requests) {
