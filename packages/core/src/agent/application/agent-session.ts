@@ -4495,9 +4495,13 @@ class AgentSessionImpl implements AgentSession {
     // Observe before the queue synchronously stops a superseded turn. A changed
     // scope revokes old callbacks even if another input restores it before delivery.
     const sameScope = this.observeTaskInputScope(turnOptions);
+    // The selected route can change while an earlier turn is still running.
+    const sameRoute =
+      route === (this.modelSession.providerId === "opencode" ? this.modelSession.model : undefined);
     if (
       priority === "now" &&
       sameScope &&
+      sameRoute &&
       this.currentSink &&
       !this.currentSink.stoppedByGuardian
     ) {
@@ -4531,6 +4535,7 @@ class AgentSessionImpl implements AgentSession {
       !sink.done &&
       sink.turnId !== receipt.turnId &&
       !this.inputs.owns(sink.turnId) &&
+      sameRoute &&
       sameTools(tier, sink.tier)
     ) {
       void this.stopRunning(SUPERSEDED_INTERRUPT_REASON, sink.turnId).catch((error) =>

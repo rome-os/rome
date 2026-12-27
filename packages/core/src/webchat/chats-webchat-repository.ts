@@ -433,6 +433,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
           SELECT 1 FROM agent_turn_messages l
           JOIN ${CHAT_MESSAGES} m ON m.id = l.message_id
           WHERE l.session_id = s.id AND l.turn_id = ${turn.turnId} AND l.role = 'prompt'
+            AND l.input_state IS NOT 'cancelled'
             AND m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
             AND m.sender_account_id = 'guardian' AND m.sender_agent IS NULL
         )
@@ -443,6 +444,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
             AND m.id > (
               SELECT min(l.message_id) FROM agent_turn_messages l
               WHERE l.session_id = s.id AND l.turn_id = ${turn.turnId} AND l.role = 'prompt'
+                AND l.input_state IS NOT 'cancelled'
             )
             AND NOT EXISTS (
               SELECT 1 FROM agent_turn_messages l2
@@ -509,7 +511,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
       JOIN ${CHAT_MESSAGES} m ON m.id = l.message_id
         AND m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
       WHERE l.session_id = ${turn.sessionId} AND l.turn_id = ${turn.turnId}
-        AND l.role IN ('prompt', 'answer')
+        AND l.role IN ('prompt', 'answer') AND l.input_state IS NOT 'cancelled'
       UNION ALL
       SELECT coalesce(json_extract(b.content, '$.endedAt'), json_extract(b.content, '$.startedAt'))
       FROM ${romeAgentTraceBlocks} b
@@ -540,6 +542,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
       JOIN ${CHAT_MESSAGES} m ON m.id = l.message_id
         AND m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
       WHERE l.session_id = ${turn.sessionId} AND l.turn_id = ${turn.turnId} AND l.role = 'prompt'
+        AND l.input_state IS NOT 'cancelled'
         AND m.sender_account_id = 'guardian' AND m.sender_agent IS NULL
       ORDER BY m.id
     `)
@@ -568,6 +571,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
       JOIN ${CHAT_MESSAGES} m ON m.id = l.message_id
         AND m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
       WHERE l.session_id = ${turn.sessionId} AND l.turn_id = ${turn.turnId} AND l.role = 'prompt'
+        AND l.input_state IS NOT 'cancelled'
         AND m.sender_agent IS NULL AND m.sender_account_id IS NOT NULL
     `)
       .map((row) => row.sender);
@@ -588,6 +592,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
       JOIN ${CHAT_MESSAGES} m ON m.id = l.message_id
         AND m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
       WHERE l.session_id = ${turn.sessionId} AND l.turn_id = ${turn.turnId} AND l.role = 'prompt'
+        AND l.input_state IS NOT 'cancelled'
         AND m.sender_account_id IS NOT NULL
         AND (m.sender_agent IS NULL OR m.sender_agent = ${CONCIERGE_AGENT_ID})
       LIMIT 1
