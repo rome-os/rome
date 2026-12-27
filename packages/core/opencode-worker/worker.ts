@@ -319,7 +319,13 @@ async function start(init: Extract<Command, { type: "open" }>) {
         turn.text.push(event.data.text);
         break;
       case "session.step.ended":
-        if (turn.complete || (!event.data.tokens.output && !event.data.tokens.reasoning)) fail();
+        const usage = event.data.tokens;
+        if (
+          turn.complete ||
+          !usage.output ||
+          !(usage.input || usage.cache.read || usage.cache.write)
+        )
+          fail();
         if (event.data.finish === "stop") turn.complete = true;
         else if (event.data.finish === "tool-calls" && allowed.size) turn.text = [];
         else fail();

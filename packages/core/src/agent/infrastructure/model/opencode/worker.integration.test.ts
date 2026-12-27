@@ -1,7 +1,7 @@
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { on, once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,11 @@ const entry = fileURLToPath(new URL("../../../../../opencode-worker/worker.ts", 
 const model = "google/gemini-3.8-flash";
 const system = "Fixture system message";
 
-function chunk(content: string | null, tool_calls?: object[], report = true) {
+function chunk(
+  content: string | null,
+  tool_calls?: object[],
+  report: boolean | "output-only" = true,
+) {
   const delta =
     content === null ? {} : { role: "assistant", ...(tool_calls ? { tool_calls } : { content }) };
   return (
@@ -23,7 +27,7 @@ function chunk(content: string | null, tool_calls?: object[], report = true) {
       model,
       usage:
         report && content === null
-          ? { prompt_tokens: 17, completion_tokens: 3, total_tokens: 20 }
+          ? { prompt_tokens: report === "output-only" ? undefined : 17, completion_tokens: 3 }
           : undefined,
       choices: [
         {
@@ -40,7 +44,7 @@ function chunk(content: string | null, tool_calls?: object[], report = true) {
 it("streams from the parent, stops one turn and retains history after a clean close", async () => {
   const home = await mkdtemp(join(tmpdir(), "rome-worker-"));
   const sessionID = "ses_" + randomUUID();
-  async function run(resume: boolean, usage = true) {
+  async function run(resume: boolean, usage: boolean | "output-only" = true) {
     const child = fork(entry, [], {
       cwd: home,
       execArgv: [],
@@ -58,7 +62,7 @@ it("streams from the parent, stops one turn and retains history after a clean cl
       if (id) expect(event.id).toBe(id);
       return event;
     }
-    async function turn(id: string, stop = false, usage = true) {
+    async function turn(id: string, stop = false, usage: boolean | "output-only" = true) {
       child.send({ type: "prompt", id, text: "test" });
       const pending = new Set(["request", "consumed", "accepted"]);
       while (pending.size) {
@@ -95,7 +99,7 @@ it("streams from the parent, stops one turn and retains history after a clean cl
       child.send({ type: "chunk", id, text: "\n" });
       child.send({ type: "end", id });
       expect((await next("delta", id)).text).toBe(" second");
-      if (!usage) return;
+      if (usage !== true) return;
       expect(await next("result", id)).toMatchObject({
         text: id + " second",
         tokens: { input: 17, output: 3 },
@@ -104,7 +108,7 @@ it("streams from the parent, stops one turn and retains history after a clean cl
     try {
       child.send({ type: "open", sessionID, model, system, resume });
       expect((await next("ready")).sessionID).toBe(sessionID);
-      if (!resume) {
+      if (!resume && usage === true) {
         const id = "msg_early";
         child.send({ type: "prompt", id, text: "cancel" });
         child.send({ type: "interrupt", id });
@@ -121,8 +125,8 @@ it("streams from the parent, stops one turn and retains history after a clean cl
         }
         expect(seen.has("consumed")).toBe(true);
       }
-      if (!usage) {
-        await turn("msg_missing", false, false);
+      if (usage !== true) {
+        await turn("msg_missing" + String(usage), false, usage);
         expect(await exit).toEqual([1, null]);
         return;
       }
@@ -147,10 +151,13 @@ it("streams from the parent, stops one turn and retains history after a clean cl
     await run(false);
     await run(true);
     await run(true, false);
+    await rm(home, { recursive: true });
+    await mkdir(home, { mode: 0o700 });
+    await run(false, "output-only");
   } finally {
     await rm(home, { recursive: true, force: true });
   }
-}, 100000);
+}, 180000);
 
 it("binds direct calls, parks a card and refuses a replay on restart", async () => {
   const home = await mkdtemp(join(tmpdir(), "rome-tool-worker-"));

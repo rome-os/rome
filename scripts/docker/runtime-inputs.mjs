@@ -70,6 +70,9 @@ export const excludedDocsPaths = [
   "docs/ui-kit.md",
 ];
 
+// This development workspace is nested inside core, which is copied recursively.
+export const excludedPaths = [...excludedDocsPaths, "packages/core/opencode-worker"];
+
 export const ignoredNames = new Set([
   ".git",
   ".next",
@@ -94,7 +97,7 @@ const within = (file, root) => file === root || file.startsWith(`${root}/`);
 /** Whether a copied path's file is dropped on the way into the image. */
 export function droppedFromCopy(file) {
   if (file.split("/").some((part) => ignoredNames.has(part))) return true;
-  if (excludedDocsPaths.some((excluded) => within(file, excluded))) return true;
+  if (excludedPaths.some((excluded) => within(file, excluded))) return true;
   return ignoredFileSuffixes.some((suffix) => file.endsWith(suffix));
 }
 
