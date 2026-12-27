@@ -350,6 +350,25 @@ describe("continuation notice through Sessions", () => {
         : { ...handoffs, executedActions: async () => executedActions };
     };
 
+  it("does not start a warm handoff after an OpenCode pick during replacement", async () => {
+    const oc = createProvider("opencode");
+    const fallback = rs.fn(async () => "unexpected");
+    const manager = createManager({
+      opencode: oc.provider,
+      handoffs: (resolver) => ({ ...handoffsOver("- recorded action")(resolver), fallback }),
+    });
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
+    await chatTurn(session, "first");
+    const open = openai.provider.openSession;
+    openai.provider.openSession = async (params) => {
+      session.selectModel("opencode/google/gemini-3.8-flash");
+      return open(params);
+    };
+    await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "next");
+    expect(anthropic.calls).toHaveLength(1);
+    expect(fallback).not.toHaveBeenCalled();
+  });
+
   it.each([
     "live",
     "cold",

@@ -255,6 +255,36 @@ describe("agent model pins through Sessions", () => {
     expect((await sessionRepository.session(session.sessionId))?.model).toBe("gpt-6-luna");
   });
 
+  it("clears the copied pin when Auto arrives before the OpenCode successor is stored", async () => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    const manager = createManager(false, false, undefined, oc.provider);
+    const first = await manager.open(key, {
+      workingDir: directory,
+      selectionId: "opencode/google/gemini-3.8-flash",
+    });
+    await collect((await startAfter(first, { prompt: "first" })).events());
+    await first.close("idle");
+    const original = oc.provider.openSession;
+    oc.provider.openSession = async (params) => {
+      manager.pickModel(key, null);
+      return original(params);
+    };
+    const renewed = await manager.open(key, {
+      workingDir: directory,
+      resetPolicy: { mode: "idle", idleMinutes: 0 },
+    });
+    expect(renewed.sessionId).not.toBe(first.sessionId);
+    expect(oc.openSession).toHaveBeenCalledTimes(2);
+    renewed.release();
+    await renewed.close("idle");
+    expect((await sessionRepository.session(renewed.sessionId))?.model).toBeNull();
+    const cold = await manager.open(key, { workingDir: directory });
+    await collect((await startAfter(cold, { prompt: "cold" })).events());
+    expect(oc.openSession).toHaveBeenCalledTimes(2);
+    expect(openai.calls.length + anthropic.calls.length).toBe(1);
+  });
+
   it("applies Auto while a cold OpenCode session is opening", async () => {
     await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
     const oc = createProvider("opencode");

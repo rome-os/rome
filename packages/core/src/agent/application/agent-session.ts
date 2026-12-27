@@ -985,6 +985,16 @@ export function createSessions(
         try {
           const opened = await acquireInner(canonicalKey, span, opening);
           if (picked !== undefined) opened.pickModel(picked);
+          // Auto may have cleared the retired row before the opening
+          // renewal stored its successor. Clear that copy as well.
+          if (picked === null) {
+            try {
+              await opened.forgetModel("opencode");
+            } catch (error) {
+              opened.release();
+              throw error;
+            }
+          }
           return opened;
         } finally {
           pending.delete(update);
@@ -3645,7 +3655,11 @@ class AgentSessionImpl implements AgentSession {
     const old = this.session;
     // Switching a separately billed route must not start a hidden turn on
     // the previous account. Use the existing message and action history.
-    if (old.provider === "opencode" || this.modelSession.providerId === "opencode") {
+    if (
+      old.provider === "opencode" ||
+      this.modelSession.providerId === "opencode" ||
+      (this.selectionId && MODEL_SELECTIONS[this.selectionId]?.providerId === "opencode")
+    ) {
       this.carriesActions = true;
       return;
     }
