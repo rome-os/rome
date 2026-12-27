@@ -91,6 +91,7 @@ it("waits for delivery and translates usage without a price estimate", async () 
     provider: "opencode",
     model,
     stop: { reason: "completed" },
+    context: { usedTokens: 17 },
     usage: {
       inputTokens: 10,
       outputTokens: 7,
@@ -276,7 +277,8 @@ it("interrupts a stalled request and waits for the worker acknowledgement", asyn
 it("splits a large upstream batch on code point boundaries", async () => {
   const large = "x".repeat(262143) + "🌊";
   const f = fixture([accepted, consumed, request, result], async function* () {
-    yield large + "\n\ndata: [DONE]\n\n";
+    yield large.slice(0, -1);
+    yield large.slice(-1) + "\n\ndata: [DONE]\n\n";
   });
   const next = f.worker.next;
   f.worker.next = async () => {
