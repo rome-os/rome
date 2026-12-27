@@ -1214,6 +1214,38 @@ describe("Webchat API", () => {
     }
   });
 
+  it("rejects OpenCode effort before a multipart send publishes any asset", async () => {
+    const home = mkdtempSync(join(tmpdir(), "rome-oc-uploads-"));
+    rs.stubEnv("HOME", home);
+    rs.stubEnv("ROME_PROFILE", "webchat-assets-test");
+    try {
+      deps.nextModel = {
+        forChat: async () => null,
+        forNewChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async () => true,
+      };
+      const app = createWebchatRuntime(deps).routes;
+      const id = "oc-upload";
+      await deps.webchatRepo.createSession(id, "OpenCode uploads");
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        id,
+        "opencode/google/gemini-3.8-flash",
+        "owner",
+      );
+      const body = new FormData();
+      body.set("reasoningEffort", "high");
+      body.append("files", new File(["data"], "file.txt"));
+      expect(
+        (await app.request(`/chat/sessions/${id}/turns`, { method: "POST", body })).status,
+      ).toBe(400);
+      expect(existsSync(join(home, ".rome", "webchat-assets-test", "assets"))).toBe(false);
+    } finally {
+      rs.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
   it("stores uploads in the asset store, naming the local file to the model only", async () => {
     const home = mkdtempSync(join(tmpdir(), "rome-webchat-assets-"));
     rs.stubEnv("HOME", home);

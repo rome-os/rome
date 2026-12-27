@@ -405,6 +405,30 @@ describe("continuation notice through Sessions", () => {
     expect(oc.calls).toHaveLength(0);
   });
 
+  it("restores a webchat-only OpenCode selection on an unstarted reset successor", async () => {
+    const oc = createProvider("opencode");
+    const first = createManager();
+    await chatTurn(await acquire(first, "openai/gpt-6-luna"), "remember the hike");
+    await first.shutdown();
+    managers.pop();
+    const retired = (await sessionRepository.current(key.channelThreadKey, `core:${AGENT}`))!;
+    const successor = retired.replace({ reason: "idle", workingDir: directory });
+    await sessionRepository.replace(retired, successor);
+    rs.spyOn(ChatSessionSettings.prototype, "savedModelSelection").mockResolvedValue(
+      MODEL_SELECTIONS["opencode/google/gemini-3.8-flash"],
+    );
+    const cold = createManager({
+      opencode: oc.provider,
+      handoffs: handoffsOver("- previous action"),
+    });
+    const session = await cold.resume(
+      { id: successor.id, agent: retired.agentName },
+      { threadContext },
+    );
+    await chatTurn(session, "what next?");
+    expect(oc.calls[0]?.prompt).toContain("<continuation");
+  });
+
   it("retains the thread after the first accepted OpenCode input fails", async () => {
     const oc = createProvider("opencode");
     oc.failing.next = 1;

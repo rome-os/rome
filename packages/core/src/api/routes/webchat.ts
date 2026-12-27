@@ -4950,6 +4950,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       }
     }
 
+    // Reject an explicit effort before saving files, settling a card or
+    // changing workspace state. Dashboard defaults do not apply here.
+    if (
+      (savedCandidate || forkSelection) &&
+      (session.reasoningEffort != null ||
+        (!isConciergeChat(session) && body.reasoningEffort != null))
+    )
+      return answer({ error: "This model does not support a reasoning effort setting." }, 400);
+
     // The session's open interactions gate resolution: a resolution turn is
     // honored only when it cites the toolUseId of a card still awaiting a
     // result. Several inline components can be open at once, so this is a set
@@ -5262,16 +5271,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } catch (error) {
       return answer({ error: String(error) }, 409);
     }
-    // Dashboard defaults are specific to the existing providers. An
-    // explicit effort is refused before the input is recorded.
     const reasoningEffort =
-      modelSelection?.providerId === "opencode" &&
-      session.reasoningEffort == null &&
-      body.reasoningEffort == null
+      modelSelection?.providerId === "opencode"
         ? undefined
         : await chatReasoningEffort(session, body.reasoningEffort);
-    if (modelSelection?.providerId === "opencode" && reasoningEffort)
-      return answer({ error: "This model does not support a reasoning effort setting." }, 400);
     const channelThreadKey = webchatSessionKey(sessionId);
 
     // Session-locked agent (null ⇒ "main"). Validated at creation, but we

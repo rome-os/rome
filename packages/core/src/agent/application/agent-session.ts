@@ -1790,13 +1790,6 @@ async function openSession(
     : session.modelThreadId || (!prepared && !resumed)
       ? null
       : await deps.sessionRepository.predecessorOf(sessionId);
-  const continuesChat =
-    renewing !== undefined ||
-    (session.setup !== null && predecessor !== null) ||
-    (predecessor !== null &&
-      (predecessor.provider === "opencode" ||
-        session.provider === "opencode" ||
-        !!openCodeCandidate(init.selectionId)));
   // The chat shows where its session changed, on this session's first turn.
   const renewal: SessionRenewal | undefined = predecessor
     ? { reason: predecessor.supersededFor ?? "reset", sessionId }
@@ -1816,6 +1809,13 @@ async function openSession(
       ? await deps.sessionSettings?.savedModelSelection(sessionId)
       : undefined;
   const selectionId = init.selectionId ?? persistedSelection?.id;
+  const continuesChat =
+    renewing !== undefined ||
+    (session.setup !== null && predecessor !== null) ||
+    (predecessor !== null &&
+      (predecessor.provider === "opencode" ||
+        session.provider === "opencode" ||
+        !!openCodeCandidate(selectionId)));
   const credits = deps.onRomeCredits?.() === true;
   // A cold resume runs at the effort its web chat saved when the open names
   // none, as a message to that chat does; a turn that names one still wins.
