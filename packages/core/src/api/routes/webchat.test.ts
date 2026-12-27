@@ -1439,6 +1439,25 @@ describe("Webchat API", () => {
       });
       await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
       await expect(runtime.sendAsGuardian(id, "cancelled send")).rejects.toThrow("cancelled");
+      deps.sessionOpeningFor = opening;
+      await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
+      deps.agentSessionManager = fakeSessionManager(async (_key, init) => {
+        await deps.webchatRepo.updateSessionLargeModelSelection(
+          id,
+          "opencode/google/gemini-3.8-flash",
+          "owner",
+        );
+        await init?.verifySelection?.();
+        throw new Error("Stale opening");
+      });
+      expect(await runtime.post(id, { text: "late pick" }, concierge)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("cancelled"),
+      });
+      expect(
+        (await deps.webchatRepo.getMessages(id)).find((m) => m.content.includes("late pick"))
+          ?.inputState,
+      ).toBe("cancelled");
       await expect(runtime.sendAsGuardian("no-such-chat", "hi")).rejects.toThrow(
         "Session not found",
       );
@@ -8283,7 +8302,11 @@ describe("Webchat API", () => {
       );
     });
 
-    it("resumes the source, runs an exact fork, and returns the branch session id", async () => {
+    it.each([
+      "openai",
+      "opencode",
+    ] as const)("resumes the source and runs an exact fork from a %s pin", async (provider) => {
+      const pinned = provider === "opencode" ? "google/gemini-3.8-flash" : null;
       await testDb.db
         .update(romeAgentMessages)
         .set({ traceArchiveId: "archive" })
@@ -8318,12 +8341,14 @@ describe("Webchat API", () => {
       };
       const acquireSource = rs.spyOn(deps.agentSessionManager, "open").mockResolvedValue({
         release: () => {},
+        runningModel: pinned ?? "gpt-6-luna",
+        providerId: provider,
         sessionId: "live-source-session",
       } as AgentSession);
       rs.spyOn(deps.sessionRepository, "deprecatedCheckpoint").mockResolvedValue({
         sessionId: "live-source-session",
         turnId: TURN_ID,
-        provider: "openai",
+        provider,
         modelThreadId: "source-model-thread",
         checkpointId: "provider-turn-t2",
       });
@@ -8353,8 +8378,9 @@ describe("Webchat API", () => {
         parentTurnId: TURN_ID,
         label: "branch",
         mode: "exact",
+        expectedOpenCodeRoute: pinned,
         sourceCheckpoint: {
-          providerId: "openai",
+          providerId: provider,
           providerThreadId: "source-model-thread",
           checkpointId: "provider-turn-t2",
         },
