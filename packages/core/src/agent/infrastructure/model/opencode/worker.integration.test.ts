@@ -246,6 +246,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
               ...Array.from({ length: 8 }, (_, i) => "limit" + (i + 1)),
               "output",
               "read",
+              "reasoning",
               "repaired",
               "sibling",
               "truncated",
@@ -304,6 +305,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
       for (const [callID, answer, reason] of [
         ["empty", "  ", "empty_response"],
         ["output", "part", "output_limit"],
+        ["reasoning", "", "output_limit"],
         ["filtered", "safe", "content_filter"],
       ] as const) {
         await begin("msg_" + callID, [callID]);
@@ -319,12 +321,17 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
         });
         const follow = await next();
         expect(follow.body.messages.at(-1).content).toBe("(no tool output)");
-        const last =
+        let last =
           reason === "content_filter"
             ? chunk(null).replace('"stop"', '"content_filter"')
             : reason === "output_limit"
               ? chunk(null).replace('"stop"', '"length"')
               : chunk(null);
+        if (callID === "reasoning")
+          last = last.replace(
+            '"completion_tokens":3',
+            '"completion_tokens":3,"completion_tokens_details":{"reasoning_tokens":3}',
+          );
         child.send({
           type: "chunk",
           id: call.id,
@@ -337,7 +344,12 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
         expect(event).toMatchObject({
           type: "blocked",
           reason,
-          tokens: { input: 34, output: 6, lastInput: 17 },
+          tokens: {
+            input: 34,
+            output: callID === "reasoning" ? 3 : 6,
+            reasoning: callID === "reasoning" ? 3 : 0,
+            lastInput: 17,
+          },
         });
       }
       await begin("msg_committed", ["committed"]);

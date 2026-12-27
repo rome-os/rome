@@ -376,7 +376,7 @@ async function start(init: Extract<Command, { type: "open" }>) {
         const usage = event.data.tokens;
         if (
           turn.complete ||
-          !usage.output ||
+          !(usage.output || usage.reasoning) ||
           !(usage.input || usage.cache.read || usage.cache.write)
         )
           fail();
@@ -475,6 +475,7 @@ async function dispatch(message: Command) {
   if (!turn || message.id !== turn.id) return;
   if (turn.stopped) return;
   if (message.type === "tool_reply") {
+    if (turn.stopRequested) return;
     const pending = turn.pending.get(message.callID);
     if (!pending?.sent || pending.messageID !== message.messageID) fail();
     turn.pending.delete(message.callID);
