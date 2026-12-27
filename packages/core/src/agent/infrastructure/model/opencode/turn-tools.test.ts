@@ -278,3 +278,19 @@ it("sends the known outcome before a tool-result listener can interrupt", async 
     { type: "interrupt" },
   ]);
 });
+
+it("retains trailing commentary and accounts a filtered follow-up", async () => {
+  const f = fixture([
+    request,
+    tool,
+    { type: "delta", text: "checking" },
+    follow(),
+    { type: "blocked", reason: "content_filter", tokens },
+  ]);
+  expect(await f.run()).toMatchObject({
+    type: "error",
+    error: "OpenCode response was filtered",
+    accounting: { usage: { inputTokens: 10 } },
+  });
+  expect(f.seen).toContainEqual({ type: "text", turnPhase: "commentary", content: "checking" });
+});

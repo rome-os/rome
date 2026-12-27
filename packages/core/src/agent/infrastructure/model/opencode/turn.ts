@@ -92,7 +92,13 @@ const event = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("blocked"),
     id,
-    reason: z.enum(["step_limit", "invalid_tool_input", "empty_response", "output_limit"]),
+    reason: z.enum([
+      "step_limit",
+      "invalid_tool_input",
+      "empty_response",
+      "output_limit",
+      "content_filter",
+    ]),
     tokens: tokens.optional(),
   }),
   z.strictObject({
@@ -391,6 +397,10 @@ export async function runOpenCodeTurn(
               effects.delete(c.id);
             }
           }
+          if (body && partial) {
+            turn.emit({ type: "text", content: partial, turnPhase: "commentary" });
+            partial = "";
+          }
           body = item.body;
           step++;
           relay = undefined;
@@ -456,14 +466,13 @@ export async function runOpenCodeTurn(
           if (item.type === "blocked")
             return {
               type: "error",
-              error:
-                item.reason === "step_limit"
-                  ? "OpenCode step limit reached"
-                  : item.reason === "output_limit"
-                    ? "OpenCode response reached the output limit"
-                    : item.reason === "empty_response"
-                      ? "OpenCode returned an empty response"
-                      : "OpenCode rejected tool arguments",
+              error: {
+                step_limit: "OpenCode step limit reached",
+                output_limit: "OpenCode response reached the output limit",
+                empty_response: "OpenCode returned an empty response",
+                content_filter: "OpenCode response was filtered",
+                invalid_tool_input: "OpenCode rejected tool arguments",
+              }[item.reason],
               accounting,
             };
           return { type: "result", content, reasoningEffort: "default", accounting };
