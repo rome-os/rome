@@ -4527,6 +4527,10 @@ class AgentSessionImpl implements AgentSession {
     const tier =
       asked.tier ?? tierOf(asked.actor, asked.tierSource, (id) => this.turnTiers.tierOf(id));
     const route = this.selectedOpenCodeModel();
+    // Never combine an unsupported input with a compatible one: the
+    // combined prompt has the first input's effort and capabilities.
+    if (route && (input.reasoningEffort || input.images?.length))
+      throw new Error("Unsupported OpenCode input");
     if (
       input.inputId &&
       expectedOpenCodeRoute !== undefined &&
@@ -5136,6 +5140,23 @@ class AgentSessionImpl implements AgentSession {
               images: input.images,
               reasoningEffort: mwInput.reasoningEffort,
             });
+            // Acceptance, not a successful answer, transfers ownership:
+            // even the first input can have effects before the worker dies.
+            const accepted = this.modelSession;
+            if (
+              accepted.providerId === "opencode" &&
+              accepted.modelThreadId &&
+              this.session.modelThreadId !== accepted.modelThreadId
+            ) {
+              const model = this.autoPicked || this.pinForgotten ? undefined : accepted.model;
+              this.session.recordTurn({
+                provider: "opencode",
+                modelThreadId: accepted.modelThreadId,
+                model,
+              });
+              this.sessionPin = model ? { providerId: "opencode", model } : undefined;
+              await this.deps.sessionRepository.save(this.session);
+            }
             if (injectThread) this.threadContextInjected = true;
             // Taking the input may have replaced a Claude query, and its login kind.
             sink.loginKind = this.modelSession.loginKind;

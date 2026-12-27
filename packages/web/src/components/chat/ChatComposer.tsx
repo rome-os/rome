@@ -389,7 +389,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
         ? largeModelSelection
         : undefined,
   );
-  const reasoningEffort = taskRunsAt?.effort ?? (onOpenCode ? undefined : dashboardEffort);
+  const reasoningEffort =
+    taskRunsAt?.effort ?? (onOpenCode || effortLocked ? undefined : dashboardEffort);
   const seededFromSettingsRef = useRef(false);
   useEffect(() => {
     if (!settings || seededFromSettingsRef.current) return;

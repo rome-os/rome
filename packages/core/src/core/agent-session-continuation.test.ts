@@ -356,6 +356,34 @@ describe("continuation notice through Sessions", () => {
         : { ...handoffs, executedActions: async () => executedActions };
     };
 
+  it("retains the thread after the first accepted OpenCode input fails", async () => {
+    const oc = createProvider("opencode");
+    oc.failing.next = 1;
+    const first = createManager({ opencode: oc.provider });
+    const session = await acquire(first, "opencode/google/gemini-3.8-flash");
+    await chatTurn(session, "one");
+    await first.shutdown();
+    managers.pop();
+    const cold = createManager({ opencode: oc.provider });
+    await acquire(cold, "opencode/google/gemini-3.8-flash");
+    expect(oc.opened.map((p) => p.thread)).toEqual([
+      { kind: "new" },
+      { kind: "resume", modelThreadId: "opencode-thread-1" },
+    ]);
+    expect(oc.calls).toHaveLength(1);
+  });
+
+  it("refuses unsupported effort before an OpenCode input can join a queued turn", async () => {
+    const oc = createProvider("opencode");
+    const manager = createManager({ opencode: oc.provider });
+    const session = await acquire(manager, "opencode/google/gemini-3.8-flash");
+    expect(() =>
+      session.submit({ prompt: "no", reasoningEffort: "high" }, { priority: "now" }),
+    ).toThrow("Unsupported OpenCode input");
+    session.release();
+    expect(oc.calls).toHaveLength(0);
+  });
+
   it("does not start a warm handoff after an OpenCode pick during replacement", async () => {
     const oc = createProvider("opencode");
     const fallback = rs.fn(async () => "unexpected");
