@@ -63,7 +63,6 @@ export function openCodeToolGrant(grant: Grant) {
     {
       name: string;
       group: RomeToolGroup;
-      endsTurn: boolean;
       validate: (input: unknown) => boolean;
     }
   >();
@@ -84,7 +83,7 @@ export function openCodeToolGrant(grant: Grant) {
       if (input.type === undefined && input.properties) input.type = "object";
       const validate = schemas.compile(input);
       if ("$async" in validate) denied();
-      catalog.set(name, { group, name: tool.name, endsTurn: tool.endsTurn === true, validate });
+      catalog.set(name, { group, name: tool.name, validate });
       definitions.push({ name, description: tool.description, input });
     }
   }
@@ -102,15 +101,20 @@ export function openCodeToolGrant(grant: Grant) {
         if (!isDeepStrictEqual(prior.call, call)) denied();
         return structuredClone(prior.result);
       }
-      if (usedIDs.has(call.callID) || !tool.validate(call.input)) denied();
+      if (usedIDs.has(call.callID)) denied();
       // Reserve before the first await. A lost reply is not permission to repeat a write.
       usedIDs.add(call.callID);
       try {
-        const result = await tools.callTool(tool.group, tool.name, structuredClone(call.input), {
-          toolUseId: call.callID,
-        });
+        const result: RomeToolResult = tool.validate(call.input)
+          ? await tools.callTool(tool.group, tool.name, structuredClone(call.input), {
+              toolUseId: call.callID,
+            })
+          : {
+              isError: true,
+              content: [{ type: "text", text: "Invalid arguments for " + tool.name }],
+            };
         calls.set(call.callID, { call, result: structuredClone(result) });
-        paused = tool.endsTurn || suspended(result);
+        paused = suspended(result);
         if (signal.aborted) denied();
         return result;
       } catch {

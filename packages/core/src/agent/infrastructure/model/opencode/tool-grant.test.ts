@@ -69,7 +69,7 @@ it("refuses ambiguous names before opening the grant", () => {
   expect(() => setup({ duplicate: true })).toThrow("not authorized");
 });
 
-it("refuses unowned, indirect and out-of-schema calls", async () => {
+it("refuses unowned and indirect calls", async () => {
   const { grant, callTool } = setup();
   for (const change of [
     { sessionID: "other" },
@@ -78,8 +78,6 @@ it("refuses unowned, indirect and out-of-schema calls", async () => {
     { name: "rome_actions_old" },
     { codemode: true },
     { automation: {} },
-    { input: { value: "wrong" } },
-    { input: { value: 1, sessionID: "other" } },
   ]) {
     await expect(grant.execute({ ...call, ...change })).rejects.toThrow("not authorized");
   }
@@ -128,10 +126,25 @@ it.each([
   expect(grant.canRequest()).toBe(false);
 });
 
-it("parks even without a card when the tool ends the turn", async () => {
+it("continues when a conditional tool returns without a card", async () => {
   const { grant } = setup({ endsTurn: true });
   await grant.execute(call);
-  expect(grant.paused).toBe(true);
+  expect(grant.canRequest()).toBe(true);
+});
+
+it("returns a recoverable error for invalid arguments and reserves the call ID", async () => {
+  const { grant, callTool } = setup();
+  const invalid = { ...call, input: { value: "wrong" } };
+  const error = await grant.execute(invalid);
+  expect(error.isError).toBe(true);
+  expect(await grant.execute(invalid)).toEqual(error);
+  await expect(grant.execute(call)).rejects.toThrow("not authorized");
+  expect(
+    (await grant.execute({ ...call, callID: "extra", input: { value: 1, sessionID: "other" } }))
+      .isError,
+  ).toBe(true);
+  expect(callTool).not.toHaveBeenCalled();
+  expect(await grant.execute({ ...call, callID: "retry" })).toEqual(result());
 });
 
 it("preserves a tool's error result", async () => {
