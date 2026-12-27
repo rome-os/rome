@@ -287,7 +287,7 @@ describe("startup restart continuation", () => {
     "queued",
     "accepted",
     "consumed",
-  ] as const)("continues with a %s steered prompt linked to the interrupted turn", async (state) => {
+  ] as const)("recovers only dispatched input after a %s steer", async (state) => {
     await interrupted();
     await repo.recordUserInput(
       "steered",
@@ -300,10 +300,28 @@ describe("startup restart continuation", () => {
       turnId: "chat-turn",
       state,
     });
+    await repo.recoverInterruptedInputs();
     const { agent, runner } = backend();
     await continueInterruptedTurns(await repo.endInterruptedTurns(DAY), repo, runner);
     expect(agent.calls).toHaveLength(1);
-    expect(agent.calls[0]?.prompt).toContain("Finish the work\n\nAlso run tests");
+    expect(agent.calls[0]?.prompt).toContain("Finish the work");
+    expect(agent.calls[0]?.prompt.includes("Also run tests")).toBe(state !== "queued");
+  });
+
+  it("does not recover a system turn from a cancelled guardian input", async () => {
+    await interrupted();
+    await repo.updateUserInput("chat", {
+      type: "input_status",
+      inputId: "chat-input",
+      turnId: "chat-turn",
+      state: "queued",
+    });
+    await repo.recoverInterruptedInputs();
+    const [turn] = await repo.endInterruptedTurns(DAY);
+    expect(repo.canContinueAfterRestart(turn!)).toBe(false);
+    expect(repo.getRestartGuardianPrompt(turn!)).toBe("");
+    expect(repo.getTurnPromptSenders(turn!)).toEqual([]);
+    expect(repo.turnAnswersRequest(turn!)).toBe(false);
   });
 
   it("quotes the guardian's chat line instead of the composed model prompt", async () => {

@@ -386,6 +386,49 @@ describe("agent model pins through Sessions", () => {
     expect(openai.calls).toHaveLength(initiatedBy === "user" ? 0 : 1);
   });
 
+  it("waits for a Claude system turn when an urgent input selects OpenCode", async () => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    const manager = createManager(false, false, undefined, oc.provider);
+    const open = anthropic.provider.openSession;
+    const interrupt = rs.fn(async () => {});
+    const running = rs.fn();
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    anthropic.provider.openSession = async (params) => {
+      const model = await open(params);
+      return {
+        ...model,
+        interrupt,
+        async sendUserInput(input) {
+          running();
+          await gate;
+          await model.sendUserInput(input);
+        },
+      };
+    };
+    const session = await manager.open(key, {
+      workingDir: directory,
+      selectionId: "anthropic/claude-sonnet-5-5",
+    });
+    const first = session.submit(
+      { prompt: "system" },
+      { priority: "after", initiatedBy: "system" },
+    );
+    const done = collect((await first.turn).events());
+    await rs.waitFor(() => expect(running).toHaveBeenCalled());
+    manager.pickModel(key, "opencode/google/gemini-3.8-flash");
+    const second = session.submit({ prompt: "urgent" }, { priority: "now" });
+    expect(oc.calls).toHaveLength(0);
+    finish();
+    await done;
+    await collect((await second.turn).events());
+    expect(interrupt).not.toHaveBeenCalled();
+    expect(oc.calls).toHaveLength(1);
+  });
+
   it("retires Claude's retained steer before an unrelated turn switches back", async () => {
     await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
     const open = anthropic.provider.openSession;
