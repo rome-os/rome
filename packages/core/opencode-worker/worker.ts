@@ -185,7 +185,15 @@ async function start(init: Extract<Command, { type: "open" }>) {
       case "session.step.ended":
         if (event.data.finish !== "stop" || turn.tokens) fail();
         // The SDK reports missing usage as zeroes. A text reply cannot cost zero tokens.
-        if (!event.data.tokens.output && !event.data.tokens.reasoning) fail();
+        if (
+          !event.data.tokens.output ||
+          !(
+            event.data.tokens.input ||
+            event.data.tokens.cache.read ||
+            event.data.tokens.cache.write
+          )
+        )
+          fail();
         turn.tokens = event.data.tokens;
         break;
       case "session.execution.interrupted":
