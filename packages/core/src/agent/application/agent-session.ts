@@ -4398,6 +4398,7 @@ class AgentSessionImpl implements AgentSession {
         forkLoginKind = forkSession.loginKind;
         // A limited fork opens with its tier line, as any limited turn does.
         const forkTierBlock = turnTierBlock(forkTier);
+        this.verifyOpenCodeDispatch(forkSession, expectedRoute);
         await forkSession.sendUserInput({
           text: forkTierBlock ? `${forkTierBlock}\n\n${input.prompt}` : input.prompt,
           reasoningEffort: input.reasoningEffort,
@@ -4581,6 +4582,16 @@ class AgentSessionImpl implements AgentSession {
       turnId: linked.call.turnId,
       ...(use.startedAt ? { startedAt: use.startedAt } : {}),
     });
+  }
+
+  // Opening a backend and recording submission can both outlast readiness.
+  private verifyOpenCodeDispatch(session: ModelSession, expected: string | undefined): void {
+    const actual = session.providerId === "opencode" ? session.model : undefined;
+    if (actual !== expected) throw new Error("The chat model changed before delivery.");
+    if (!actual) return;
+    const resolver = this.deps.modelResolver;
+    if (!resolver.assertOpenCodeReady) throw new Error("OpenCode readiness is unknown.");
+    resolver.assertOpenCodeReady(actual, this.deps.onRomeCredits?.() === true);
   }
 
   private selectedOpenCodeModel(): string | undefined {
@@ -4881,6 +4892,7 @@ class AgentSessionImpl implements AgentSession {
       this.failTurn(sink, "AgentSession closed");
       return;
     }
+    const expectedRoute = this.selectedOpenCodeModel();
     // Only this turn's own position is a place to branch at, and it may leave none.
     this.lastPosition = undefined;
     // Turns are FIFO-serialized by turnMutex. Resolve exactly once at this
@@ -5264,6 +5276,13 @@ class AgentSessionImpl implements AgentSession {
             }
             // The login kind this turn is sent under; Codex holds a queued turn to it.
             sink.loginKind = this.modelSession.loginKind;
+            try {
+              this.verifyOpenCodeDispatch(this.modelSession, expectedRoute);
+            } catch (err) {
+              // Submission was recorded, but the provider never received it.
+              await this.inputs.cancelUnsent(turnId);
+              throw err;
+            }
             await this.modelSession.sendUserInput({
               inputId: input.inputId,
               text: mwInput.prompt,
@@ -5321,7 +5340,11 @@ class AgentSessionImpl implements AgentSession {
           // Provider failed before completing the turn (e.g. mock that throws,
           // or a real SDK transport error). Close the sink with a synthetic
           // error so the consumer's iterator terminates cleanly.
-          this.failTurn(sink, err instanceof Error ? err.message : String(err));
+          this.failTurn(
+            sink,
+            toModelResolutionErrorPayload(err) ??
+              (err instanceof Error ? err.message : String(err)),
+          );
         }
 
         await waitForSinkClose();

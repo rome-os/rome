@@ -111,6 +111,7 @@ describe("agent model pins through Sessions", () => {
     useRomeCredits: boolean | (() => boolean) = false,
     turnLifecycle: TurnLifecycle = new TurnListeners(new AppTurnHooks()),
     openCode?: ModelProvider,
+    openCodeModels = new Set(["google/gemini-3.8-flash", "qwen/qwen3-32b"]),
   ): ReturnType<typeof createSessions> {
     const actionRegistry = new ActionRegistryImpl();
     const systemPrompts = createTestSystemPrompts();
@@ -122,7 +123,7 @@ describe("agent model pins through Sessions", () => {
         systemPrompts,
         modelResolver: createModelResolver({
           providers: [openai.provider, anthropic.provider, ...(openCode ? [openCode] : [])],
-          openCodeModels: new Set(["google/gemini-3.8-flash", "qwen/qwen3-32b"]),
+          openCodeModels,
           accounts: fakeAccounts(() => state),
           codexLogins: {
             login: () =>
@@ -220,6 +221,66 @@ describe("agent model pins through Sessions", () => {
     expect(openai.calls[0]?.model).toBe("gpt-6-luna");
     expect(anthropic.calls).toHaveLength(0);
     expect(oc.calls).toHaveLength(0);
+  });
+
+  it.each([
+    "turn",
+    "fork",
+  ])("refuses a %s if OpenCode readiness lapses during open", async (kind) => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    const model = "google/gemini-3.8-flash";
+    const ready = new Set([model]);
+    const manager = createManager(false, false, undefined, oc.provider, ready);
+    const selectionId = "opencode/google/gemini-3.8-flash";
+    const session = await manager.open(key, {
+      workingDir: directory,
+      selectionId: kind === "fork" ? selectionId : "openai/gpt-6-luna",
+    });
+    const open = oc.provider.openSession;
+    const send = rs.fn();
+    oc.provider.openSession = async (params) => {
+      const backend = await open({ ...params, thread: { kind: "new" } });
+      ready.clear();
+      return {
+        ...backend,
+        async sendUserInput(input) {
+          send();
+          await backend.sendUserInput(input);
+        },
+      };
+    };
+    const statuses: string[] = [];
+    if (kind === "turn") manager.pickModel(key, selectionId);
+    const events = await collect(
+      kind === "turn"
+        ? (
+            await session.submit(
+              { inputId: "guard", prompt: "private" },
+              {
+                onInputStatus: (e) => {
+                  statuses.push(e.state);
+                },
+              },
+            ).turn
+          ).events()
+        : session.fork({
+            prompt: "private fork",
+            checkpoint: {
+              providerId: "opencode",
+              providerThreadId: "native-opencode",
+              checkpointId: "checkpoint",
+            },
+          }),
+    );
+    expect(ready.size).toBe(0);
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "error", error: expect.stringContaining("unavailable") }),
+    );
+    if (kind === "turn") expect(statuses.at(-1)).toBe("cancelled");
+    expect(send).not.toHaveBeenCalled();
+    expect(openai.calls).toHaveLength(0);
+    expect(anthropic.calls).toHaveLength(0);
   });
 
   it("rejects a queued fork if another ready model shares the provider and thread", async () => {

@@ -2308,6 +2308,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     };
   };
 
+  class ChatSelectionChanged extends Error {}
   // A pick may change during project, effort or checkpoint setup. Check
   // once acquisition is watching for all subsequent picks.
   const verifyChatSelection = (session: StoredWebchatSession) => async () => {
@@ -2317,7 +2318,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       openCodeCandidate(latest.largeModelSelection)?.id !==
         openCodeCandidate(session.largeModelSelection)?.id
     )
-      throw new Error("The chat model changed before this turn started.");
+      throw new ChatSelectionChanged("The chat model changed before this turn started.");
   };
 
   /**
@@ -2355,6 +2356,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     let sourceSessionId: string;
     let threadContext: ThreadContext;
     let sourceCheckpoint: ForkSourceCheckpoint | null = null;
+    let expectedOpenCodeRoute =
+      openCodeCandidate(input.session.largeModelSelection)?.modelId ?? null;
     // The source session is held from its acquire until the fork's own turn
     // holds it, or until this route gives up on the fork.
     let heldSource: AgentSession | undefined;
@@ -2445,6 +2448,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         letSourceGo();
         return "no_turn_checkpoint";
       }
+      // A promoted branch can have only a session pin. Capture it now,
+      // before the fork waits for an actor or the source turn mutex.
+      if (!input.session.largeModelSelection && storedCheckpoint.provider === "opencode") {
+        const pin = openCodeCandidate("opencode/" + source.runningModel);
+        if (!pin) {
+          letSourceGo();
+          return "no_turn_checkpoint";
+        }
+        expectedOpenCodeRoute = pin.modelId;
+      }
       sourceCheckpoint = {
         providerId: storedCheckpoint.provider,
         providerThreadId: storedCheckpoint.modelThreadId,
@@ -2478,8 +2491,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         label: input.label,
         mode: "exact",
         sourceCheckpoint,
-        expectedOpenCodeRoute:
-          openCodeCandidate(input.session.largeModelSelection)?.modelId ?? null,
+        expectedOpenCodeRoute,
         // The fork acts for the person who asked for it.
         ...(forkActor ? { actor: forkActor } : {}),
         // Keyed by the fork's own id, exactly what `handleChatSend` will
@@ -5342,6 +5354,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       const latest = await deps.webchatRepo.getSession(sessionId).catch(() => null);
       routeChanged ||=
         !latest || openCodeCandidate(latest.largeModelSelection)?.id !== savedCandidate?.id;
+      // A recorded agent post stays queued after a transient opening failure.
+      if (saidBy && !turnId && !routeChanged) return;
       return deps.webchatRepo.updateUserInput(sessionId, {
         type: "input_status",
         inputId,
@@ -5571,7 +5585,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       }
       // A posted task has its own admission contract. Its caller alone
       // may settle a still-queued claim; never overwrite a later receipt.
-      if (!saidBy) await persistUserMessage();
+      routeChanged ||= err instanceof ChatSelectionChanged;
+      if (!said.taskInput) await persistUserMessage();
       const message = err instanceof Error ? err.message : "Failed to open agent session";
       return answer({ error: message }, 500);
     }

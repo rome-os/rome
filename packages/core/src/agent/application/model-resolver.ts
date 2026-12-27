@@ -98,6 +98,8 @@ export interface ModelResolution {
 export interface ModelResolver {
   /** Rejects with ModelResolutionError when none can serve, and a plain Error for an unknown provider. */
   resolve(request: ModelResolutionRequest): Promise<ModelResolution>;
+  /** Synchronous so readiness cannot change between the check and dispatch. */
+  assertOpenCodeReady?(model: string, credits: boolean): void;
 }
 
 /** What an ask resolves to now, for the model menu to name. */
@@ -282,6 +284,14 @@ export function createModelResolver(
   };
 
   return {
+    assertOpenCodeReady(model, credits) {
+      decide({
+        kind: "exact",
+        providerId: "opencode",
+        model,
+        ...(credits ? { credits: true as const } : {}),
+      });
+    },
     async resolve(request) {
       if (request.providerId && request.providerId !== "opencode") known(request.providerId);
       if (request.kind === "exact") return decide(request);
