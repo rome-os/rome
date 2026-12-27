@@ -3230,6 +3230,7 @@ export class WebChatRepository {
       .where(
         and(
           eq(romeAgentMessages.id, messageId),
+          sql`${romeAgentMessages.inputState} IS NOT 'cancelled'`,
           eq(romeAgentMessages.sessionId, sessionId),
           inArray(romeAgentMessages.role, ["user", "assistant"]),
         ),
@@ -3245,9 +3246,8 @@ export class WebChatRepository {
     const predicates = [
       gte(romeAgentMessages.createdAt, since),
       inArray(romeAgentMessages.role, ["user", "assistant"]),
-      sql`${romeAgentMessages.inputState} IS NOT 'cancelled' AND (
-        ${romeAgentMessages.inputState} IS NOT 'queued' OR
-        (${romeAgentMessages.inputOpenCodeModel} IS NULL AND coalesce(${romeSessions.largeModelSelection}, '') NOT LIKE 'opencode/%'))`,
+      // The reader may still be on the previous route after a pick.
+      sql`coalesce(${romeAgentMessages.inputState}, '') NOT IN ('queued','submitted','accepted','cancelled')`,
     ];
     if (threadId !== null) {
       predicates.push(eq(romeAgentMessages.sessionId, threadId));

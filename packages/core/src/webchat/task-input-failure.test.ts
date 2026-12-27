@@ -4,11 +4,51 @@ import { agentTurnMessages, romeAgentMessages } from "../db/schema.js";
 import type { DrizzleDb } from "../db/index.js";
 import { createTestDb } from "../test/db.js";
 import { ChatsWebChatRepository } from "./chats-webchat-repository.js";
+import { readWebchatMessages } from "./adapter.js";
 import { WebChatRepository } from "./repository.js";
 
 for (const kind of ["legacy", "chats"] as const) {
   const makeRepo = (db: DrizzleDb) =>
     kind === "legacy" ? new WebChatRepository(db) : new ChatsWebChatRepository(db);
+  it(`${kind}: a running model cannot read pending GPT input or quote a cancelled OpenCode reply`, async () => {
+    const testDb = createTestDb();
+    const repo = makeRepo(testDb.db);
+    try {
+      const chat = "switch";
+      const text = (content: string) => JSON.stringify([{ type: "text", content }]);
+      await repo.createSession(chat, "Switch");
+      await repo.addMessage("root", chat, "assistant", text("question"));
+      await repo.updateSessionLargeModelSelection(
+        chat,
+        "opencode/google/gemini-3.8-flash",
+        "owner",
+      );
+      await repo.recordUserInput(
+        "old",
+        chat,
+        text("refused reply"),
+        undefined,
+        undefined,
+        "root",
+        "google/gemini-3.8-flash",
+      );
+      await repo.settleQueuedUserInput(chat, "old", "cancelled");
+      await repo.updateSessionLargeModelSelection(chat, "openai/gpt-6-luna", "owner");
+      expect(await repo.getReplyTarget(chat, "old")).toBeNull();
+      expect(await repo.getReplyTarget(chat, "root")).not.toBeNull();
+      await repo.recordUserInput("new", chat, text("GPT only"), undefined, undefined, "root");
+      for (const state of ["queued", "submitted", "accepted", "consumed"] as const) {
+        await repo.updateUserInput(chat, { type: "input_status", inputId: "new", state });
+        const history = await readWebchatMessages(repo, chat, new Date(0));
+        expect(history.map((m) => m.text).sort()).toEqual(
+          state === "consumed" ? ["GPT only", "question"] : ["question"],
+        );
+      }
+    } finally {
+      testDb.close();
+    }
+  });
+
   for (const state of [
     "queued",
     "submitted",
