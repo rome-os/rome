@@ -343,6 +343,7 @@ export class AgentRunner {
         ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
         initiatedBy: params.initiatedBy ?? "user",
         ...(params.initiatedBy === "system" ? {} : messageRoute(setup)),
+        ...(params.recoveringInput ? { recoveringInput: true as const } : {}),
         ...(params.pushLevel ? { pushLevel: params.pushLevel } : {}),
         ...(params.actor ? { actor: params.actor } : {}),
         ...(params.severalPeople ? { severalPeople: true as const } : {}),

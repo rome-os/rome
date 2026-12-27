@@ -276,6 +276,8 @@ export interface AgentTurnHandle extends Turn {
 export interface SendTurnOptions {
   /** Stamped by submit. Never steer, combine or re-route a queued OpenCode input. */
   openCodeRoute?: string;
+  /** Recovery carries user work even when its system prompt has no message ID. */
+  recoveringInput?: true;
   /**
    * OTel span links to attach to the per-turn `agent:*` root span. Used by
    * the webchat HTTP handler to tie a turn back to its originating POST
@@ -4543,6 +4545,7 @@ class AgentSessionImpl implements AgentSession {
     const internal = asked.initiatedBy === "system" && !input.inputId;
     if (route && ((!internal && input.reasoningEffort) || input.images?.length))
       throw new Error("Unsupported OpenCode input");
+    if (asked.recoveringInput && route) throw new Error("Cannot recover this turn on OpenCode.");
     if (
       (input.inputId || asked.initiatedBy !== "system") &&
       expectedOpenCodeRoute !== undefined &&
@@ -4747,7 +4750,8 @@ class AgentSessionImpl implements AgentSession {
             if (
               options &&
               options.openCodeRoute !== route &&
-              (input.inputId ||
+              (options.recoveringInput ||
+                input.inputId ||
                 options.initiatedBy !== "system" ||
                 !this.inputs.followSystemRoute(turnId, route))
             ) {

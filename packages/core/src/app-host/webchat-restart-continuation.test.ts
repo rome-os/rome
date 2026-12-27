@@ -99,6 +99,7 @@ describe("startup restart continuation", () => {
       sessionId: "chat-runtime",
       initiatedBy: "system",
       inputLabel: "Restart recovery",
+      recoveringInput: true,
       prompt: expect.stringContaining(RESTART_CONTINUATION_PROMPT),
       threadContext: { channel: "webchat", threadId: "chat" },
     });
@@ -335,6 +336,35 @@ describe("startup restart continuation", () => {
     expect(repo.canContinueAfterRestart(turn!)).toBe(true);
     expect(repo.getRestartGuardianPrompt(turn!)).toBe("Finish the work");
     expect((await repo.getUserInput("chat", "queued"))?.inputState).toBe("cancelled");
+  });
+
+  it("rechecks the route after startup cleanup and before recovery dispatch", async () => {
+    await interrupted();
+    await repo.recordUserInput(
+      "later",
+      "chat",
+      JSON.stringify([{ type: "text", content: "Claude only" }]),
+    );
+    await repo.updateUserInput("chat", {
+      type: "input_status",
+      inputId: "later",
+      turnId: "chat-turn",
+      state: "queued",
+    });
+    await repo.recoverInterruptedInputs();
+    const turns = await repo.endInterruptedTurns(DAY);
+    expect(repo.getRestartGuardianPrompt(turns[0]!)).toContain("Claude only");
+    const { agent, runner } = backend(async () => {
+      await repo.updateSessionLargeModelSelection(
+        "chat",
+        "opencode/google/gemini-3.8-flash",
+        "owner",
+      );
+    });
+    await continueInterruptedTurns(turns, repo, runner);
+    expect(agent.calls).toHaveLength(0);
+    expect(repo.canContinueAfterRestart(turns[0]!)).toBe(false);
+    expect(repo.getRestartGuardianPrompt(turns[0]!)).toBe("");
   });
 
   it("does not move a queued first prompt to OpenCode on restart", async () => {

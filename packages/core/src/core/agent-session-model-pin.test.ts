@@ -386,6 +386,28 @@ describe("agent model pins through Sessions", () => {
     expect(openai.calls).toHaveLength(initiatedBy === "user" ? 0 : 1);
   });
 
+  it.each([
+    "after",
+    "continue",
+  ] as const)("keeps an ID-less %s recovery off OpenCode through dispatch", async (priority) => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    const manager = createManager(false, false, undefined, oc.provider);
+    const session = await manager.open(key, {
+      workingDir: directory,
+      selectionId: "openai/gpt-6-luna",
+    });
+    const options = { priority, initiatedBy: "system", recoveringInput: true } as const;
+    const recovery = session.submit({ prompt: "interrupted request" }, options);
+    manager.pickModel(key, "opencode/google/gemini-3.8-flash");
+    const events = await collect((await recovery.turn).events());
+    expect(events.some((event) => event.type === "error")).toBe(true);
+    expect(() => session.submit({ prompt: "recovery after pick" }, options)).toThrow(
+      "Cannot recover",
+    );
+    expect(oc.calls).toHaveLength(0);
+  });
+
   it("waits for a Claude system turn when an urgent input selects OpenCode", async () => {
     await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
     const oc = createProvider("opencode");

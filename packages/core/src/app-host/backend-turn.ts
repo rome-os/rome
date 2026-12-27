@@ -164,6 +164,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
       | "reasoningEffort"
       | "askedByGuardian"
       | "continues"
+      | "recoveringInput"
     > &
       Pick<RunParams, "shouldRun"> = {},
     deviceFolder?: ThreadContext["deviceFolder"],
@@ -312,6 +313,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
           let turnId: string | undefined;
           const trace = {
             shouldRun: options?.shouldRun,
+            ...(options?.recoveringInput ? { recoveringInput: true as const } : {}),
             persistTrace: true,
             persistTranscript: false,
             // A caller's label wins; else the one resolving the turn found, as a check's.
