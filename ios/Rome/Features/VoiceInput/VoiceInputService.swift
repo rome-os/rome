@@ -205,6 +205,9 @@ final class VoiceInputController {
     enum State { case idle, listening, finishing }
 
     private(set) var state: State = .idle
+    /// Whether the microphone runs, which it does a moment after `state` says
+    /// listening, until `state` says something else.
+    private(set) var capturing = false
     /// Why listening last stopped on its own; it goes away on the next edit
     /// or send. A stop without a fault also goes once it has been on screen
     /// for `VoiceNoticeTimer.lifetime`, or when the field leaves.
@@ -263,6 +266,7 @@ final class VoiceInputController {
             request: request,
             source: MeteredAudioSource(makeSource(), meter: meter),
             handlers: .init(
+                onCapture: { [weak self] in self?.capturing = true },
                 onText: { [weak self] heard in
                     let insertion = SpokenText.insertion(before: before, heard: heard, after: after)
                     self?.show(insertion, before: before, after: after, text: text, handle: handle)
@@ -292,6 +296,7 @@ final class VoiceInputController {
     func stop() {
         guard state == .listening, let dictation else { return }
         state = .finishing
+        capturing = false
         dictation.stop()
     }
 
@@ -438,6 +443,7 @@ final class VoiceInputController {
         draftSync.finish()
         dictation = nil
         state = .idle
+        capturing = false
         UIApplication.shared.isIdleTimerDisabled = false
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []

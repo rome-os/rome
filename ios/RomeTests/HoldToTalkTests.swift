@@ -155,6 +155,45 @@ import UIKit
         #expect(surface.hitTest(CGPoint(x: 100, y: 60), with: nil) == nil)
     }
 
+    /// The Taptic Engine wakes while the finger waits out the delay.
+    @Test func theFieldTellsOfAFingerBeforeItIsAHold() {
+        let surface = HoldField.Surface(frame: CGRect(x: 0, y: 0, width: 200, height: 50))
+        var downs = 0
+        surface.onDown = { downs += 1 }
+        surface.touchesBegan([], with: nil)
+        #expect(downs == 1)
+    }
+
+    /// The first haptic of a hold waits for `capturing`.
+    @Test func capturingLastsFromTheMicrophonesStartToTheStop() async {
+        let field = Field("")
+        let microphone = SlowSource()
+        let voice = VoiceInputController(source: { microphone })
+        voice.start(service: field.service, chat: "chat", field: .chat, text: field.binding, handle: field.handle)
+        await waitUntil { microphone.asked != nil }
+        #expect(voice.state == .listening)
+        #expect(!voice.capturing)
+        microphone.asked?.resume(returning: true)
+        await waitUntil { voice.capturing }
+        #expect(voice.capturing)
+        #expect(microphone.started)
+        voice.stop()
+        #expect(!voice.capturing)
+        voice.discard(service: field.service, chat: "chat", text: field.binding, handle: field.handle)
+    }
+
+    @Test func aMicrophoneThatCannotStartNeverCaptures() async {
+        let field = Field("")
+        let microphone = SlowSource(fails: true)
+        let voice = VoiceInputController(source: { microphone })
+        voice.start(service: field.service, chat: "chat", field: .chat, text: field.binding, handle: field.handle)
+        await waitUntil { microphone.asked != nil }
+        microphone.asked?.resume(returning: true)
+        await waitUntil { !voice.active }
+        #expect(voice.state == .idle)
+        #expect(!voice.capturing)
+    }
+
     /// It would be sent with the words.
     @Test func aDraftThatComesBackUnderTheFingerStartsNoHold() {
         let surface = HoldField.Surface(frame: CGRect(x: 0, y: 0, width: 200, height: 50))
@@ -447,6 +486,22 @@ private final class UnansweredSource: VoiceAudioSource {
         return false
     }
     func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws {}
+    func finish() {}
+    func close() {}
+}
+
+/// The microphone, which starts, or fails to, once the test resumes `asked`.
+@MainActor
+private final class SlowSource: VoiceAudioSource {
+    private let fails: Bool
+    private(set) var asked: CheckedContinuation<Bool, Never>?
+    private(set) var started = false
+    init(fails: Bool = false) { self.fails = fails }
+    func requestAccess() async -> Bool { await withCheckedContinuation { asked = $0 } }
+    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws {
+        if fails { throw VoiceAudioError.noInput }
+        started = true
+    }
     func finish() {}
     func close() {}
 }

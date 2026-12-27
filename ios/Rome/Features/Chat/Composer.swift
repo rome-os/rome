@@ -70,6 +70,7 @@ struct Composer: View {
     @State private var overflows = false
     @State private var voice = VoiceInputController()
     @State private var press = HoldPress()
+    @State private var haptic = UIImpactFeedbackGenerator(style: .light)
     /// The touch on the microphone went down while it listened: it stops it.
     @State private var pressStops = false
     /// The keyboard was up as listening began, or Edit asked for it.
@@ -118,6 +119,10 @@ struct Composer: View {
     /// A finger holds the microphone or the field: the field has moved up, and
     /// `HoldArcView` is under it.
     private var holding: Bool { press.target != nil }
+    /// The target the finger feels: none until the microphone runs. A hold on
+    /// the field starts the microphone itself, and a haptic played as the audio
+    /// session changes to recording can get lost.
+    private var feltTarget: ReleaseTarget? { voice.capturing ? press.target : nil }
     /// Holding the field talks while it is empty and no keyboard is up, with
     /// or without attachments. Otherwise a long press there is the system's:
     /// paste, selection, moving the cursor. On an iPad it always is, for the
@@ -268,9 +273,11 @@ struct Composer: View {
             keepsKeyboard = false
         }
         .onChange(of: press.target) { _, target in voice.cancelling = target == .cancel }
-        .sensoryFeedback(trigger: press.target) { _, target in
-            guard target != nil else { return nil }
-            return .impact(weight: .light)
+        // Not `sensoryFeedback`, which cannot wake the Taptic Engine ahead of time.
+        .onChange(of: feltTarget) { _, target in
+            guard target != nil else { return }
+            haptic.impactOccurred()
+            haptic.prepare()
         }
         .onChange(of: stopVisible) { _, shows in if shows { sentAt = nil } }
         .task(id: sentAt) {
@@ -429,7 +436,7 @@ struct Composer: View {
         )
         .frame(height: editorHeight)
         .overlay {
-            HoldField(holds: fieldHolds, onTap: { focused = true }) { touch in
+            HoldField(holds: fieldHolds, onDown: { haptic.prepare() }, onTap: { focused = true }) { touch in
                 if let voiceInput { touched(touch, voiceInput, onField: true) }
             }
         }
@@ -586,6 +593,7 @@ struct Composer: View {
                           safeBottom: window?.safeAreaInsets.bottom ?? 0, finger: finger.start)
         pressStops = !onField && voice.active
         guard !pressStops else { return press.begin(at: finger.time, arc: arc) }
+        if !onField { haptic.prepare() }
         // The system's question takes the touch, so a first tap asks as it
         // lifts, and a first hold asks instead of listening.
         let asks = VoiceAudioSources.asksFirst
@@ -607,7 +615,6 @@ struct Composer: View {
             }
             guard voice.state == .listening else { return false }
             voice.holding = true
-            MicrophoneChoice.allowHaptics()
             return true
         }
     }
