@@ -3221,41 +3221,43 @@ class AgentSessionImpl implements AgentSession {
     const sameProvider = previous.providerId === resolution.modelProvider.id;
     const threadRetired = sameProvider && previous.needsNewThread === true;
     const resumeThreadId = sameProvider && !threadRetired ? previous.modelThreadId : undefined;
-    this.replacingModelSession = previous;
+    await this.retireBackend();
+    this.modelProvider = resolution.modelProvider;
+    const next = await this.openModelSession(
+      resolution,
+      sameProvider ? previous.providerId : undefined,
+      resumeThreadId,
+    );
+    this.modelSession = next;
+    this.modelSessionAvailable = true;
+    if (resumeThreadId === undefined) {
+      // Another provider, or a retired thread: the new one has seen nothing of this chat.
+      this.threadFresh = true;
+      this.threadContextInjected = false;
+      this.threadsRead = new Map();
+      this.sentHeaders = new Map();
+      this.lastContextTokens = undefined;
+      this.lastPosition = undefined;
+      if (previous.modelThreadId !== undefined) {
+        this.continuationPending = true;
+        this.previousModel = previous.model;
+        await this.carryChatAcrossProviders({ threadRetired });
+      }
+    }
+    this.toolCount =
+      this.config.tools.filter((name) => resolution.modelProvider.builtinTools.has(name)).length +
+      subagentsOf(this.deps.agentLoader, this.config).length;
+    this.startModelSessionEvents();
+  }
+
+  private async retireBackend(): Promise<void> {
+    this.replacingModelSession = this.modelSession;
     this.modelSessionAvailable = false;
     try {
-      await previous.close();
+      await this.modelSession.close();
       await this.modelEventsLoop;
-      this.modelProvider = resolution.modelProvider;
-      const next = await this.openModelSession(
-        resolution,
-        sameProvider ? previous.providerId : undefined,
-        resumeThreadId,
-      );
-      this.modelSession = next;
-      this.modelSessionAvailable = true;
-      if (resumeThreadId === undefined) {
-        // Another provider, or a retired thread: the new one has seen nothing of this chat.
-        this.threadFresh = true;
-        this.threadContextInjected = false;
-        this.threadsRead = new Map();
-        this.sentHeaders = new Map();
-        this.lastContextTokens = undefined;
-        this.lastPosition = undefined;
-        if (previous.modelThreadId !== undefined) {
-          this.continuationPending = true;
-          this.previousModel = previous.model;
-          await this.carryChatAcrossProviders({ threadRetired });
-        }
-      }
-      this.toolCount =
-        this.config.tools.filter((name) => resolution.modelProvider.builtinTools.has(name)).length +
-        subagentsOf(this.deps.agentLoader, this.config).length;
+    } finally {
       this.replacingModelSession = null;
-      this.startModelSessionEvents();
-    } catch (err) {
-      this.replacingModelSession = null;
-      throw err;
     }
   }
 
@@ -4480,7 +4482,7 @@ class AgentSessionImpl implements AgentSession {
       asked.tier ?? tierOf(asked.actor, asked.tierSource, (id) => this.turnTiers.tierOf(id));
     const route = this.selectedOpenCodeModel();
     if (
-      input.inputId &&
+      (input.inputId || asked.initiatedBy !== "system") &&
       expectedOpenCodeRoute !== undefined &&
       (expectedOpenCodeRoute ?? undefined) !== route
     )
@@ -4681,7 +4683,18 @@ class AgentSessionImpl implements AgentSession {
               (input.inputId || options.initiatedBy !== "system") &&
               options.openCodeRoute !== this.selectedOpenCodeModel()
             ) {
-              await this.inputs.rejectRoute(turnId);
+              try {
+                // Claude can already own the next response. Never release it
+                // into an unrelated turn if the chat switches back.
+                if (input.inputId && this.keptSteers.delete(input.inputId)) {
+                  await this.retireBackend();
+                  throw new Error(
+                    "The chat model changed. The previous model may have received this message.",
+                  );
+                }
+              } finally {
+                await this.inputs.rejectRoute(turnId);
+              }
               throw new Error("The chat model changed before this input started. Send it again.");
             }
             await context.with(turnCtx, () => this.runOneTurn(turnId, input, sink, turnCtx));

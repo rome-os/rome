@@ -261,10 +261,23 @@ describe("AgentSessionBridge turn setup", () => {
 });
 
 describe("AgentSessionBridge when a turn cannot open", () => {
-  it("tells the chat of the platform message whose session failed to open", async () => {
+  it.each([
+    "open",
+    "submit",
+  ])("returns the undelivered platform message on %s refusal", async (stage) => {
+    const release = rs.fn();
+    const submit = rs.fn(() => {
+      throw new Error("model changed");
+    });
     const manager = {
       open: async () => {
-        throw new Error("model_provider_unavailable");
+        if (stage === "open") throw new Error("model_provider_unavailable");
+        return {
+          sessionId: "session-1",
+          key: { agentName: "core:concierge", channelThreadKey: "discord_app:900" },
+          release,
+          submit,
+        };
       },
       find: () => undefined,
     } as unknown as Sessions;
@@ -282,7 +295,7 @@ describe("AgentSessionBridge when a turn cannot open", () => {
       undefined,
       undefined,
       undefined,
-      undefined,
+      async () => ({ opening: null, model: "opencode/google/gemini-3.8-flash" }),
       async (turn) => {
         told.push(turn);
       },
@@ -315,7 +328,17 @@ describe("AgentSessionBridge when a turn cannot open", () => {
         messageKey: "800000000000000001",
       },
     ]);
-    expect(JSON.stringify(child.sent)).toContain("model_provider_unavailable");
+    if (stage === "submit") {
+      expect(submit).toHaveBeenCalledWith(
+        { prompt: "hi" },
+        expect.objectContaining({
+          initiatedBy: "user",
+          expectedOpenCodeRoute: "google/gemini-3.8-flash",
+        }),
+      );
+      expect(release).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(child.sent)).toContain("model changed");
+    } else expect(JSON.stringify(child.sent)).toContain("model_provider_unavailable");
   });
 });
 

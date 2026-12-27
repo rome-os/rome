@@ -41,6 +41,7 @@ import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import { resolveProjectWorkingDirWithinRoot } from "../webchat/projects.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
 import {
+  messageRoute,
   modelOpening,
   readTurnSetup,
   threadChatOf,
@@ -310,19 +311,28 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // The worker sends the platform ID separately from the model input.
         // Use the same origin for queue admission and the turn observer.
         const initiatedBy = req.platformMessageId ? "user" : "system";
-        const handle = await session.submit(req.input, {
-          ...(opening ? { opening } : {}),
-          priority: "after",
-          initiatedBy,
-          ...(actor ? { actor } : {}),
-          tierSource,
-          threadContext: req.init?.threadContext,
-          sharedContext: req.init?.sharedContext,
-          romeSessionId,
-          replyTo: req.replyTo,
-          ...(req.inThread ? { inThread: req.inThread } : {}),
-          ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
-        }).turn;
+        let receipt;
+        try {
+          receipt = session.submit(req.input, {
+            ...(req.platformMessageId ? messageRoute(setup) : {}),
+            ...(opening ? { opening } : {}),
+            priority: "after",
+            initiatedBy,
+            ...(actor ? { actor } : {}),
+            tierSource,
+            threadContext: req.init?.threadContext,
+            sharedContext: req.init?.sharedContext,
+            romeSessionId,
+            replyTo: req.replyTo,
+            ...(req.inThread ? { inThread: req.inThread } : {}),
+            ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
+          });
+        } catch (err) {
+          session.release();
+          await this.unopened(req, namedChat);
+          throw err;
+        }
+        const handle = await receipt.turn;
         const turnLogFields = {
           ...baseLogFields,
           sessionId: session.sessionId,
