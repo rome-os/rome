@@ -167,7 +167,11 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
     {
       name,
       description: "Probe",
-      input: { type: "object", properties: {}, additionalProperties: false },
+      input: {
+        type: "object",
+        properties: { limit: { type: "integer" } },
+        additionalProperties: false,
+      },
     },
   ];
   async function run(resume: boolean) {
@@ -185,7 +189,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
       if (value.done) throw new Error("Unexpected exit");
       return value.value[0];
     }
-    async function begin(id: string, calls: string[]) {
+    async function begin(id: string, calls: string[], args = "{}") {
       child.send({ type: "prompt", id, text: "test" });
       const remaining = new Set(["accepted", "consumed", "request"]);
       while (remaining.size) {
@@ -201,7 +205,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
         index,
         id,
         type: "function",
-        function: { name, arguments: "{}" },
+        function: { name, arguments: args },
       }));
       const text = chunk("", tool_calls) + chunk(null, tool_calls) + "data: [DONE]\n\n";
       child.send({ type: "chunk", id, text });
@@ -211,13 +215,56 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
       child.send({ type: "open", sessionID, model, system, tools, resume });
       const ready = await next();
       expect(ready).toMatchObject({ type: "ready", sessionID });
-      expect(ready.usedIDs.sort()).toEqual(resume ? ["card", "read", "sibling"] : []);
+      expect(ready.usedIDs.sort()).toEqual(
+        resume
+          ? [
+              "cancel",
+              "card",
+              "error",
+              "invalid",
+              ...Array.from({ length: 8 }, (_, i) => "limit" + (i + 1)),
+              "read",
+              "repaired",
+              "sibling",
+            ]
+          : [],
+      );
       if (resume) {
         await begin("msg_replay", ["card"]);
         expect((await events.next()).done).toBe(true);
         expect(await exit).toEqual([1, null]);
         return;
       }
+      await begin("msg_cancel", ["cancel"]);
+      expect(await next()).toMatchObject({ type: "tool", callID: "cancel" });
+      child.send({ type: "interrupt", id: "msg_cancel" });
+      expect(await next()).toMatchObject({ type: "interrupted", id: "msg_cancel" });
+      for (const [key, limit] of [
+        ["invalid", "bad"],
+        ["repaired", "20"],
+      ] as const) {
+        await begin("msg_" + key, [key], JSON.stringify({ limit }));
+        expect(await next()).toMatchObject({ type: "blocked", reason: "invalid_tool_input" });
+      }
+      await begin("msg_error", ["error"]);
+      const errorCall = await next();
+      child.send({
+        type: "tool_reply",
+        id: errorCall.id,
+        messageID: errorCall.messageID,
+        callID: "error",
+        error: true,
+        pause: false,
+        text: "Not found",
+      });
+      const retry = await next();
+      expect(retry.type).toBe("request");
+      expect(JSON.parse(retry.body.messages.at(-1).content)).toEqual({
+        error: { type: "unknown", message: "Not found" },
+        content: [],
+      });
+      child.send({ type: "interrupt", id: "msg_error" });
+      expect(await next()).toMatchObject({ type: "interrupted", tokens: { input: 17, output: 3 } });
       await begin("msg_read", ["read"]);
       const read = await next();
       expect(read).toMatchObject({ type: "tool", id: "msg_read", name, input: {}, callID: "read" });
@@ -228,11 +275,11 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
         callID: "read",
         error: false,
         pause: false,
-        text: "found",
+        text: "found".repeat(14000),
       });
       const follow = await next();
       expect(follow).toMatchObject({ type: "request", id: read.id, step: 2 });
-      expect(JSON.stringify(follow.body.messages)).toContain("found");
+      expect(follow.body.messages.at(-1).content).toBe("found".repeat(14000));
       child.send({ type: "chunk", id: read.id, text: chunk("stale") });
       child.send({
         type: "chunk",
@@ -246,6 +293,41 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
         type: "result",
         text: "final",
         tokens: { input: 34, output: 6 },
+      });
+      await begin("msg_limit", ["limit1"]);
+      for (let step = 1; step < 8; step++) {
+        const call = await next();
+        expect(call).toMatchObject({ type: "tool", callID: "limit" + step });
+        child.send({
+          type: "tool_reply",
+          id: call.id,
+          messageID: call.messageID,
+          callID: call.callID,
+          error: false,
+          pause: false,
+          text: "ok",
+        });
+        expect(await next()).toMatchObject({ type: "request", step: step + 1 });
+        const calls = [
+          {
+            index: 0,
+            id: "limit" + (step + 1),
+            type: "function",
+            function: { name, arguments: "{}" },
+          },
+        ];
+        child.send({
+          type: "chunk",
+          id: call.id,
+          step: step + 1,
+          text: chunk("", calls) + chunk(null, calls) + "data: [DONE]\n\n",
+        });
+        child.send({ type: "end", id: call.id, step: step + 1 });
+      }
+      expect(await next()).toMatchObject({
+        type: "blocked",
+        reason: "step_limit",
+        tokens: { input: 136, output: 24 },
       });
       await begin("msg_card", ["card", "sibling"]);
       const pair = [await next(), await next()];

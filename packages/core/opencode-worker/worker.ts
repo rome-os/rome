@@ -52,6 +52,7 @@ interface Turn {
   round: number;
   messageID?: string;
   paused?: boolean;
+  blocked?: "invalid_tool_input" | "step_limit";
   followup?: boolean;
   complete?: boolean;
   names: Map<string, string>;
@@ -99,12 +100,26 @@ function match(turn: Turn, callID: string) {
     dispatched.has(callID) ||
     plugin.messageID !== record.messageID ||
     plugin.name !== record.name ||
-    !isDeepStrictEqual(plugin.input, record.input) ||
     turn.stopped ||
     !turn.delivered ||
     turn !== current
   )
     fail();
+  // Never authorize a repaired input against different recorded arguments.
+  if (!isDeepStrictEqual(plugin.input, record.input) || turn.round >= 8) {
+    turn.blocked = turn.round >= 8 ? "step_limit" : "invalid_tool_input";
+    turn.pending.delete(callID);
+    plugin.resolve({
+      type: "tool_reply",
+      id: turn.id,
+      callID,
+      messageID: plugin.messageID,
+      text: "Tool call refused",
+      error: true,
+      pause: false,
+    });
+    return;
+  }
   dispatched.add(callID);
   plugin.sent = true;
   emit({ type: "tool", id: turn.id, callID, ...record });
@@ -137,6 +152,9 @@ async function start(init: Extract<Command, { type: "open" }>) {
       content: JSON.stringify({
         automations: false,
         snapshots: false,
+        // A parent reply is at most a million UTF-16 code units. Avoid a
+        // second, lossy truncation before the parent verifies the follow-up.
+        tool_output: { max_lines: 1_000_001, max_bytes: 4_000_000 },
         model: "rome/" + model,
         providers: {
           rome: {
@@ -167,14 +185,13 @@ async function start(init: Extract<Command, { type: "open" }>) {
                   if (
                     !turn ||
                     !turn.sent ||
-                    turn.stopped ||
                     call.codemode ||
                     call.automation ||
                     call.sessionID !== sessionID ||
                     turn.pending.has(call.id)
                   )
                     fail();
-                  if (turn.paused) throw new Error("Turn paused");
+                  if (turn.paused || turn.stopped || turn.blocked) throw new Error("Turn stopped");
                   const reply = await new Promise<Reply>((resolve) => {
                     turn.pending.set(call.id, {
                       messageID: call.messageID,
@@ -199,7 +216,13 @@ async function start(init: Extract<Command, { type: "open" }>) {
         return new Response(null, { status: 403 });
       const turn = current;
       if (!turn || turn.pending.size) fail();
-      if (turn.paused) {
+      if (turn.stopped) throw new Error("Stopped");
+      if (turn.round >= 8) turn.blocked = "step_limit";
+      // An SDK-side validation failure can skip execute entirely. No new
+      // request is allowed for a call the parent never settled.
+      if (turn.sent && [...turn.names.keys()].some((key) => !dispatched.has(key)))
+        turn.blocked ??= "invalid_tool_input";
+      if (turn.paused || turn.blocked) {
         turn.stopped = true;
         setImmediate(() => void sdk.sessions.interrupt({ sessionID, resume: false }).catch(fail));
         return new Promise<Response>((_, reject) => {
@@ -208,10 +231,9 @@ async function start(init: Extract<Command, { type: "open" }>) {
           });
         });
       }
-      if (turn.round >= 8 || (turn.sent && !turn.followup)) fail();
+      if (turn.sent && !turn.followup) fail();
       turn.followup = false;
       const round = ++turn.round;
-      if (turn.stopped) throw new Error("Stopped");
       turn.sent = true;
       await turn.accepted;
       const body = await request.json();
@@ -312,6 +334,9 @@ async function start(init: Extract<Command, { type: "open" }>) {
         match(turn, data.id);
         break;
       }
+      case "session.tool.failed":
+        if (!turn.stopped && !dispatched.has(event.data.id)) turn.blocked ??= "invalid_tool_input";
+        break;
       case "session.text.delta":
         if (!turn.stopped) emit({ type: "delta", id, text: event.data.delta });
         break;
@@ -355,9 +380,11 @@ async function start(init: Extract<Command, { type: "open" }>) {
         emit(
           turn.paused
             ? { type: "paused", id, tokens: turn.tokens }
-            : stopped
-              ? { type: "interrupted", id }
-              : { type: "result", id, text: turn.text.join(""), tokens: turn.tokens },
+            : turn.blocked
+              ? { type: "blocked", id, reason: turn.blocked, tokens: turn.tokens }
+              : stopped
+                ? { type: "interrupted", id, tokens: turn.tokens }
+                : { type: "result", id, text: turn.text.join(""), tokens: turn.tokens },
         );
         break;
       }
@@ -415,6 +442,7 @@ async function dispatch(message: Command) {
   }
   const turn = current;
   if (!turn || message.id !== turn.id) return;
+  if (turn.stopped) return;
   if (message.type === "tool_reply") {
     const pending = turn.pending.get(message.callID);
     if (!pending?.sent || pending.messageID !== message.messageID) fail();
@@ -434,6 +462,18 @@ async function dispatch(message: Command) {
       await turn.accepted;
       if (current !== turn || turn.stopped) return;
       turn.stopped = true;
+      for (const [callID, pending] of turn.pending) {
+        pending.resolve({
+          type: "tool_reply",
+          id: turn.id,
+          callID,
+          messageID: pending.messageID,
+          error: true,
+          pause: false,
+          text: "Stopped",
+        });
+      }
+      turn.pending.clear();
       await host.sessions.interrupt({ sessionID, resume: false });
     }
     return;
