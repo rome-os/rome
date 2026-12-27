@@ -189,7 +189,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
       if (value.done) throw new Error("Unexpected exit");
       return value.value[0];
     }
-    async function begin(id: string, calls: string[], args = "{}") {
+    async function begin(id: string, calls: string[], args = "{}", tool = name) {
       child.send({ type: "prompt", id, text: "test" });
       const remaining = new Set(["accepted", "consumed", "request"]);
       while (remaining.size) {
@@ -205,9 +205,15 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
         index,
         id,
         type: "function",
-        function: { name, arguments: args },
+        function: { name: tool, arguments: args },
       }));
-      const text = chunk("", tool_calls) + chunk(null, tool_calls) + "data: [DONE]\n\n";
+      const text =
+        chunk("", tool_calls) +
+        chunk(null, tool_calls).replace(
+          '"tool_calls"',
+          args === "{" ? '"length"' : '"tool_calls"',
+        ) +
+        "data: [DONE]\n\n";
       child.send({ type: "chunk", id, text });
       child.send({ type: "end", id });
     }
@@ -226,6 +232,8 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
               "read",
               "repaired",
               "sibling",
+              "truncated",
+              "unknown",
             ]
           : [],
       );
@@ -238,7 +246,19 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
       await begin("msg_cancel", ["cancel"]);
       expect(await next()).toMatchObject({ type: "tool", callID: "cancel" });
       child.send({ type: "interrupt", id: "msg_cancel" });
-      expect(await next()).toMatchObject({ type: "interrupted", id: "msg_cancel" });
+      expect(await next()).toMatchObject({
+        type: "interrupted",
+        id: "msg_cancel",
+        tokens: { input: 17, output: 3 },
+      });
+      await begin("msg_unknown", ["unknown"], "{}", "unregistered");
+      expect(await next()).toMatchObject({ type: "blocked", reason: "invalid_tool_input" });
+      await begin("msg_truncated", ["truncated"], "{");
+      expect(await next()).toMatchObject({
+        type: "blocked",
+        reason: "invalid_tool_input",
+        tokens: { input: 17, output: 3 },
+      });
       for (const [key, limit] of [
         ["invalid", "bad"],
         ["repaired", "20"],

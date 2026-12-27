@@ -52,7 +52,7 @@ interface Turn {
   round: number;
   messageID?: string;
   paused?: boolean;
-  blocked?: "invalid_tool_input" | "step_limit";
+  blocked?: "invalid_tool_input" | "step_limit" | "empty_response";
   followup?: boolean;
   complete?: boolean;
   names: Map<string, string>;
@@ -67,6 +67,18 @@ interface Turn {
   stream?: ReadableStreamDefaultController<Uint8Array>;
   text: string[];
   tokens?: Extract<OpenCodeEvent, { type: "session.step.ended" }>["data"]["tokens"];
+}
+
+function accumulate(turn: Turn, t: Turn["tokens"]) {
+  if (!t) return;
+  if (!turn.tokens) turn.tokens = structuredClone(t);
+  else {
+    turn.tokens.input += t.input;
+    turn.tokens.output += t.output;
+    turn.tokens.reasoning += t.reasoning;
+    turn.tokens.cache.read += t.cache.read;
+    turn.tokens.cache.write += t.cache.write;
+  }
 }
 
 let host: OpenCode.Interface | undefined;
@@ -310,12 +322,8 @@ async function start(init: Extract<Command, { type: "open" }>) {
         break;
       case "session.tool.input.started": {
         const data = event.data;
-        if (
-          !allowed.has(data.name) ||
-          used.has(data.id) ||
-          turn.messageID !== data.assistantMessageID
-        )
-          fail();
+        if (used.has(data.id) || turn.messageID !== data.assistantMessageID) fail();
+        if (!allowed.has(data.name)) turn.blocked = "invalid_tool_input";
         used.add(data.id);
         turn.names.set(data.id, data.name);
         break;
@@ -343,6 +351,9 @@ async function start(init: Extract<Command, { type: "open" }>) {
       case "session.text.ended":
         turn.text.push(event.data.text);
         break;
+      case "session.step.failed":
+        accumulate(turn, event.data.tokens);
+        break;
       case "session.step.ended":
         const usage = event.data.tokens;
         if (
@@ -351,18 +362,18 @@ async function start(init: Extract<Command, { type: "open" }>) {
           !(usage.input || usage.cache.read || usage.cache.write)
         )
           fail();
-        if (event.data.finish === "stop") turn.complete = true;
-        else if (event.data.finish === "tool-calls" && allowed.size) turn.text = [];
+        if (
+          event.data.finish === "stop" ||
+          (event.data.finish === "length" &&
+            [...turn.names.keys()].some((key) => !dispatched.has(key)))
+        ) {
+          turn.complete = true;
+          if (event.data.finish === "length") turn.blocked = "invalid_tool_input";
+          else if (!turn.text.join("")) turn.blocked ??= "empty_response";
+        } else if (event.data.finish === "tool-calls" && (allowed.size || turn.blocked))
+          turn.text = [];
         else fail();
-        const t = event.data.tokens;
-        if (!turn.tokens) turn.tokens = structuredClone(t);
-        else {
-          turn.tokens.input += t.input;
-          turn.tokens.output += t.output;
-          turn.tokens.reasoning += t.reasoning;
-          turn.tokens.cache.read += t.cache.read;
-          turn.tokens.cache.write += t.cache.write;
-        }
+        accumulate(turn, usage);
         break;
       case "session.execution.interrupted":
       case "session.execution.succeeded": {
@@ -371,7 +382,9 @@ async function start(init: Extract<Command, { type: "open" }>) {
           !turn.delivered ||
           turn.pending.size > 0 ||
           (!stopped && !turn.complete) ||
-          (stopped ? !turn.stopped : !turn.sent || !turn.tokens || !turn.text.length)
+          (stopped
+            ? !turn.stopped
+            : !turn.sent || !turn.tokens || (!turn.text.length && !turn.blocked))
         )
           fail();
         await sdk.experimental.session.wait({ sessionID });
