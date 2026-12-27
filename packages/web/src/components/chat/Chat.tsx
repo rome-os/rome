@@ -206,7 +206,7 @@ import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDial
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
 import { foldersStored } from "@/components/concierge/chat-settings-saves";
 import { ConciergeQuickBar } from "@/components/concierge/quick-bar/ConciergeQuickBar";
-import { chatSettingsKey } from "@/components/concierge/quick-bar/use-working-folders";
+import { refreshChatSettings } from "@/components/concierge/quick-bar/use-working-folders";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
 import { useConciergeActivity } from "@/components/concierge/use-concierge-activity";
 import { type TurnPollOutcome, useTurnPoll } from "@/components/chat/use-turn-poll";
@@ -1652,7 +1652,7 @@ export function Chat({
         let page = await fetchPage();
         if (page === null && (await recoverMissingSessionRef.current?.(id))) {
           // The quick bar asked for its folders before the chat was there too.
-          void queryClient.invalidateQueries({ queryKey: chatSettingsKey(id) });
+          refreshChatSettings(queryClient, id);
           page = await fetchPage();
         }
         if (page === null) {
@@ -1818,7 +1818,7 @@ export function Chat({
       // Its Outputs hear no live change either: the next look reads them again.
       void queryClient.invalidateQueries({ queryKey: chatOutputsKey(mainSessionId) });
       // Nor its working folders and its model, which anyone on the team may change.
-      void queryClient.invalidateQueries({ queryKey: chatSettingsKey(mainSessionId) });
+      refreshChatSettings(queryClient, mainSessionId);
       void pickSettled.current.then(refreshModels);
     };
     const timer = window.setInterval(reread, CONNECTION_CHAT_REREAD_MS);
@@ -2244,7 +2244,7 @@ export function Chat({
       // task's change of state sends this too, with no turn ended.
       else {
         resyncSessionMessages(event.sessionId);
-        void queryClient.invalidateQueries({ queryKey: chatSettingsKey(event.sessionId) });
+        refreshChatSettings(queryClient, event.sessionId);
         void pickSettled.current.then(refreshModels);
       }
     },
@@ -2270,7 +2270,7 @@ export function Chat({
       if (sid === mainSessionIdRef.current) {
         kickTurnPoll();
         // A turn may have ended meanwhile. `turnEnds` stays: it says one did.
-        void queryClient.invalidateQueries({ queryKey: chatSettingsKey(sid) });
+        refreshChatSettings(queryClient, sid);
         void pickSettled.current.then(refreshModels);
       }
     },
@@ -3091,7 +3091,7 @@ export function Chat({
   useEffect(() => {
     if (turnEnds === 0 || !mainSessionId) return;
     // The Concierge may have changed the working folders in it.
-    void queryClient.invalidateQueries({ queryKey: chatSettingsKey(mainSessionId) });
+    refreshChatSettings(queryClient, mainSessionId);
     let current = true;
     void pickSettled.current.then(() => {
       if (current) void refreshModels();

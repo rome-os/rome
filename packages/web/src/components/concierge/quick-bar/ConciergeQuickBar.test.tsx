@@ -17,7 +17,7 @@ import { isReloadHeld } from "@/lib/reload-holds";
 import { ConciergeQuickBar, type ConciergeQuickBarProps } from "./ConciergeQuickBar";
 import { joinMemory, splitMemory } from "./memory-text";
 import { quickTasks } from "./quick-tasks";
-import { chatSettingsKey } from "./use-working-folders";
+import { refreshChatSettings } from "./use-working-folders";
 
 rs.mock("@/lib/chat-api", () => ({
   ...chatApiModule,
@@ -79,7 +79,8 @@ const settings = (over: Partial<ConciergeChatSettings> = {}): ConciergeChatSetti
   ...over,
 });
 
-const client = new QueryClient();
+// The dashboard's stale time, within which a remount reads nothing by default.
+const client = new QueryClient({ defaultOptions: { queries: { staleTime: 10_000 } } });
 const bar = (props: Partial<ConciergeQuickBarProps>) => (
   <QueryClientProvider client={client}>
     <ThemeProvider>
@@ -466,8 +467,32 @@ describe("ConciergeQuickBar", () => {
     await within(layer).findByText("Saved");
     expect((await foldersEntry()).textContent).toBe("Add folder");
     server.paths = ["garden"];
-    void client.invalidateQueries({ queryKey: chatSettingsKey("topic-1") });
+    refreshChatSettings(client, "topic-1");
     await waitFor(async () => expect((await foldersEntry()).textContent).toBe("garden"));
+  });
+
+  it("reads the folders again when the chat is opened again right away", async () => {
+    const server = serve(["rome"]);
+    show();
+    await screen.findByText("rome");
+    cleanup();
+    server.paths = ["garden"];
+    show();
+    expect(await screen.findByText("garden")).toBeTruthy();
+  });
+
+  it("drops a first read that started before a change", async () => {
+    let answerOld = (_old: ConciergeChatSettings) => {};
+    rs.mocked(getChatSettings).mockReturnValueOnce(new Promise((resolve) => (answerOld = resolve)));
+    show();
+    await waitFor(() => expect(getChatSettings).toHaveBeenCalledTimes(1));
+    rs.mocked(getChatSettings).mockResolvedValue(
+      settings({ workingFolders: [{ kind: "project", path: "kitchen" }] }),
+    );
+    refreshChatSettings(client, "topic-1");
+    answerOld(settings({ workingFolders: [] }));
+    expect(await screen.findByText("kitchen")).toBeTruthy();
+    expect(screen.queryByText("Add folder")).toBeNull();
   });
 
   it("holds only the working folders, with no name and no owner", async () => {

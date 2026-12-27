@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { ConciergeChatSettings, WorkingFolder } from "@rome/api-types/concierge";
@@ -12,8 +12,19 @@ type FolderEdit = (current: WorkingFolder[]) => WorkingFolder[];
 /** How often one folder edit is made again on a list someone else keeps changing. */
 const EDIT_TRIES = 3;
 
-/** A Concierge chat's settings, which the open chat marks stale when a turn or a teammate may have changed them. */
-export const chatSettingsKey = (chatId: string) => ["chat-settings", chatId] as const;
+const chatSettingsKey = (chatId: string) => ["chat-settings", chatId] as const;
+
+/**
+ * Reads a Concierge chat's settings again, once a turn or a teammate may have
+ * changed them. A read under way may have started before the change, so it is
+ * dropped: a first read would otherwise be reused.
+ */
+export function refreshChatSettings(queryClient: QueryClient, chatId: string): void {
+  const queryKey = chatSettingsKey(chatId);
+  void queryClient
+    .cancelQueries({ queryKey })
+    .then(() => queryClient.invalidateQueries({ queryKey }));
+}
 
 /**
  * A Concierge chat's working folders, for the quick bar's entry and its layer.
@@ -41,6 +52,8 @@ export function useWorkingFolders({
       await foldersStored(chatId);
       return getChatSettings(chatId);
     },
+    // A list kept from an earlier visit may have missed a change made since.
+    refetchOnMount: "always",
   });
   const show = (answer: ConciergeChatSettings) => queryClient.setQueryData(queryKey, answer);
   // Edits not stored yet. The list shows them made on the stored one, so each
@@ -104,7 +117,7 @@ export function useWorkingFolders({
         return false;
       } finally {
         setEdits((current) => current.filter((other) => other !== edit));
-        void queryClient.invalidateQueries({ queryKey });
+        refreshChatSettings(queryClient, chatId);
       }
     });
   };
