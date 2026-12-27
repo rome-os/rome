@@ -2485,6 +2485,7 @@ async function openSession(
           : "recent"
         : undefined,
     carriesActions: transcriptOnly,
+    handoffOnRenewal: policy.handoffOnRenewal,
     previousModel: resumed?.model ?? undefined,
     openModelSession,
     modelProvider: initialResolution?.modelProvider,
@@ -2576,6 +2577,7 @@ interface ImplArgs {
    */
   carriesMessages?: "held" | "recent";
   carriesActions?: boolean;
+  handoffOnRenewal: boolean;
   /** The model the row's thread ran on. */
   previousModel?: string;
   openModelSession: (
@@ -2898,6 +2900,7 @@ class AgentSessionImpl implements AgentSession {
    * also carries what the latest turns did, so the new model does not redo it.
    */
   private carriesActions = false;
+  private readonly handoffOnRenewal: boolean;
   /** The header blocks the current thread has read, by name (`stickyHeaders`). */
   private sentHeaders: SentHeaders = new Map();
   /** Steers the provider kept past their turn, which it never takes again. */
@@ -2971,6 +2974,7 @@ class AgentSessionImpl implements AgentSession {
   constructor(args: ImplArgs) {
     this.key = args.key;
     this.session = args.session;
+    this.handoffOnRenewal = args.handoffOnRenewal;
     this.sessionId = args.session.id;
     this.modelSession = args.modelSession;
     this.modelProvider = args.modelProvider;
@@ -3672,6 +3676,22 @@ class AgentSessionImpl implements AgentSession {
     );
   }
 
+  // Setup, context and folder renewals may follow a reset. A change
+  // of provider must not read across the generation that reset started.
+  private async lastReset(): Promise<Date | undefined> {
+    let current = this.session;
+    const seen = new Set<string>();
+    while (!seen.has(current.id)) {
+      seen.add(current.id);
+      const previous = await this.deps.sessionRepository.predecessorOf(current.id);
+      if (!previous) return undefined;
+      const reason = previous.supersededFor ?? "reset";
+      if (reason === "daily" || reason === "idle" || reason === "reset") return current.createdAt;
+      current = previous;
+    }
+    throw new Error("Invalid session renewal chain");
+  }
+
   /**
    * The handoff sections of the continuation notice, with the open tasks and
    * recent messages read now. Undefined when the session carries neither a
@@ -3692,9 +3712,11 @@ class AgentSessionImpl implements AgentSession {
       return { openTasks: null, recent: [] };
     };
     const chatId = sink.romeSessionId;
+    const since =
+      this.carriesActions && !this.handoffOnRenewal ? await this.lastReset() : undefined;
     const actions = () =>
       this.carriesActions && handoffs.executedActions
-        ? handoffs.executedActions(chatId).catch(() => null)
+        ? handoffs.executedActions(chatId, since).catch(() => null)
         : null;
     if (this.carriesMessages === "held") {
       const held = await this.heldByPredecessor().catch(() => null);
@@ -3702,10 +3724,12 @@ class AgentSessionImpl implements AgentSession {
         const context = await handoffs
           .context(sink.romeSessionId, sink.turnId, held.since)
           .catch(failed);
+        // A cold retry of a light successor can have a different
+        // destination from the one the setup check ran for.
+        const limit = handoffs.contextLimitTokens;
+        const fits = !limit || replayTokens(held.handoff, context.recent) <= lightHandoffCap(limit);
         return handoffSections(held.handoff, context, {
-          // The transcript can grow after the setup check, for example
-          // when an oversized first input fails and the owner retries.
-          all: !this.carriesActions && this.modelSession.providerId !== "opencode",
+          all: fits && !this.carriesActions && this.modelSession.providerId !== "opencode",
           executedActions: await actions(),
         });
       }
@@ -3714,7 +3738,10 @@ class AgentSessionImpl implements AgentSession {
       handoffs.context(sink.romeSessionId, sink.turnId).catch(failed),
       actions(),
     ]);
-    return handoffSections(this.handoff ?? null, context, { executedActions });
+    const bounded = since
+      ? { ...context, recent: context.recent.filter((m) => m.at >= since) }
+      : context;
+    return handoffSections(this.handoff ?? null, bounded, { executedActions });
   }
 
   /**
@@ -4960,7 +4987,9 @@ class AgentSessionImpl implements AgentSession {
     const expectedRoute = this.selectedOpenCodeModel();
     const stoppedBeforeSend = async () => {
       await this.inputs.stoppedBeforeSend(turnId, sink.stoppedByGuardian);
-      if (sink.stoppedByGuardian) await options?.onPlatformInput?.(turnId, "cancelled");
+      // Unlike a queue entry, an after-priority platform prompt is not
+      // handed to the superseding turn.
+      await options?.onPlatformInput?.(turnId, "cancelled");
     };
     // Only this turn's own position is a place to branch at, and it may leave none.
     this.lastPosition = undefined;

@@ -359,9 +359,9 @@ export function createRenewalHandoffs(sources: RenewalHandoffSources): RenewalHa
         signal,
       );
     },
-    async executedActions(chatId) {
+    async executedActions(chatId, since) {
       const page = await sources.page(chatId, RECENT_MESSAGES);
-      return executedActionsOf(page.rows);
+      return executedActionsOf(since ? rowsSince(page.rows, since) : page.rows);
     },
     async context(chatId, turnId, since) {
       const [messages, openTasks] = await Promise.all([

@@ -929,12 +929,22 @@ describe("continuation notice through Sessions", () => {
     expect(destination.calls[0]?.prompt).not.toContain("old request");
   });
 
-  it("keeps a no-handoff reset fresh across an OpenCode setup change", async () => {
+  it.each([
+    false,
+    true,
+  ])("keeps a no-handoff reset fresh across setup (switch: %s)", async (switchProvider) => {
     const policy = { freshSessionOnSetupChange: true, handoffOnRenewal: false };
     Object.assign(loader.find(AGENT)!.definition, { policy });
     const oc = createProvider("opencode");
     const make = () =>
-      createManager({ opencode: oc.provider, handoffs: handoffsOver("- pre-reset action") });
+      createManager({
+        opencode: oc.provider,
+        handoffs: (resolver) => ({
+          ...handoffsOver()(resolver),
+          executedActions: async (_chat, since) =>
+            since && since.getTime() >= START + 900000 ? "- recent action" : "- pre-reset action",
+        }),
+      });
     const pick = "opencode/google/gemini-3.8-flash";
     await chatTurn(await acquire(make(), pick), "pre-reset request");
     await managers.pop()!.shutdown();
@@ -948,11 +958,111 @@ describe("continuation notice through Sessions", () => {
     await chatTurn(reset, "start fresh");
     await managers.pop()!.shutdown();
     Object.assign(loader.find(AGENT)!.definition, { systemPromptPrefix: "Now answer concisely." });
-    const renewed = await acquire(make(), pick);
+    const renewed = await acquire(make(), switchProvider ? "openai/gpt-6-luna" : pick);
     expect(renewed.sessionId).not.toBe(reset.sessionId);
     await chatTurn(renewed, "after setup change");
-    expect(oc.calls[2]?.prompt).toContain("after setup change");
-    expect(oc.calls[2]?.prompt).not.toContain("pre-reset");
+    const prompt = (switchProvider ? openai : oc).calls.at(-1)?.prompt;
+    expect(prompt).toContain("after setup change");
+    expect(prompt).not.toContain("pre-reset");
+    if (switchProvider) {
+      expect(prompt).toContain("start fresh");
+      expect(prompt).toContain("recent action");
+    }
+  });
+
+  it("bounds a light setup replay when OpenCode failed before accepting and GPT reopens it", async () => {
+    const gpt = "openai/gpt-6-luna";
+    await chatTurn(await acquire(createManager(), gpt), "recent request");
+    await managers.pop()!.shutdown();
+    Object.assign(loader.find(AGENT)!.definition, {
+      policy: { freshSessionOnSetupChange: true, handoffOnRenewal: true },
+    });
+    const oc = createProvider("opencode");
+    const open = oc.provider.openSession;
+    oc.provider.openSession = async (params) => ({
+      ...(await open(params)),
+      async sendUserInput() {
+        throw new Error("not accepted");
+      },
+    });
+    const make = () =>
+      createManager({
+        opencode: oc.provider,
+        handoffs: (resolver) => {
+          const handoffs = handoffsOver()(resolver);
+          return {
+            ...handoffs,
+            contextLimitTokens: 90000,
+            async context(chat, turn, since) {
+              const context = await handoffs.context(chat, turn, since);
+              return {
+                ...context,
+                recent: [
+                  {
+                    senderName: "guardian",
+                    at: new Date(START),
+                    text: "too old " + "x".repeat(1000001),
+                  },
+                  ...context.recent,
+                ],
+              };
+            },
+          };
+        },
+      });
+    const pending = await acquire(make(), "opencode/google/gemini-3.8-flash");
+    const turn = await startAfter(
+      pending,
+      { prompt: "first try" },
+      { threadContext, romeSessionId: CHAT },
+    );
+    for await (const _ of turn.events()) {
+      /* drain */
+    }
+    await managers.pop()!.shutdown();
+    expect((await sessionRepository.session(pending.sessionId))?.modelThreadId).toBeNull();
+    await chatTurn(await acquire(make(), gpt), "retry");
+    const text = openai.calls.at(-1)?.prompt;
+    expect(text).toContain("recent request");
+    expect(text).not.toContain("too old");
+  });
+
+  it("cancels a platform prompt superseded during the submitted write", async () => {
+    const oc = createProvider("opencode");
+    const session = await acquire(
+      createManager({ opencode: oc.provider }),
+      "opencode/google/gemini-3.8-flash",
+    );
+    const states: string[] = [];
+    let next: ReturnType<AgentSession["submit"]> | undefined;
+    const link = platformPrompt(
+      { romeSessionId: CHAT, promptPersisted: true },
+      "p",
+      null,
+      undefined,
+      {
+        async assignConversationMessageTurn(_chat, _key, _turn, state) {
+          if (state) states.push(state);
+          if (state === "submitted")
+            next = session.submit({ prompt: "replacement" }, { priority: "now" });
+        },
+      },
+    )!;
+    const turn = await startAfter(
+      session,
+      { prompt: "unsent" },
+      { onPlatformInput: link.onPlatformInput, threadContext, romeSessionId: CHAT },
+    );
+    for await (const _ of turn.events()) {
+      /* drain */
+    }
+    for await (const _ of (await next!.turn).events()) {
+      /* drain */
+    }
+    expect(states).toEqual(["queued", "submitted", "cancelled"]);
+    expect(oc.calls).toHaveLength(1);
+    expect(oc.calls[0]?.prompt).toContain("replacement");
+    expect(oc.calls[0]?.prompt).not.toContain("unsent");
   });
 
   it("refuses a route change before checking an image against the replacement model", async () => {

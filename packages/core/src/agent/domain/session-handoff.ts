@@ -115,7 +115,7 @@ export interface RenewalHandoffs {
    * arguments, one per line, and no results. Null for none. Absent, a thread
    * that moved to another provider carries no such list.
    */
-  executedActions?(chatId: string): Promise<string | null>;
+  executedActions?(chatId: string, since?: Date): Promise<string | null>;
 }
 
 /**

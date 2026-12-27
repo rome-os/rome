@@ -267,6 +267,24 @@ describe("the executed-actions list", () => {
     createdAt: new Date("2026-11-19T10:00:00Z"),
   });
 
+  it("does not list actions before the reset boundary", async () => {
+    const old = trace("t1", [{ type: "tool_use", tool: "old_action", input: {} }]);
+    const current = {
+      ...trace("t2", [{ type: "tool_use", tool: "new_action", input: {} }]),
+      createdAt: new Date(old.createdAt.getTime() + 60000),
+    };
+    const handoffs = createRenewalHandoffs({
+      timeoutMs: 30000,
+      fallbackTimeoutMs: 30000,
+      modelResolver: unusedResolver,
+      page: async () => ({ rows: [old, current], next: null }),
+      openTasks: async () => null,
+    });
+    const list = await handoffs.executedActions!("chat", current.createdAt);
+    expect(list).toContain("new_action");
+    expect(list).not.toContain("old_action");
+  });
+
   it("lists the tools the latest turns called, with key arguments and no results", () => {
     const list = executedActionsOf([
       { role: "user", content: "[]", turnId: "t1", createdAt: new Date() },
