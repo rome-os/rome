@@ -5666,6 +5666,67 @@ describe("Webchat API", () => {
       }
     });
 
+    it.each([true, false])("uses only a local title on OpenCode (refused: %s)", async (refused) => {
+      mockScriptedManager();
+      const generate = rs.fn(async () => "wrong provider");
+      deps.conversationTitleGenerator = { generate };
+      deps.nextModel = {
+        forChat: async () => null,
+        forNewChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async () => true,
+      };
+      if (refused)
+        deps.agentSessionManager = fakeSessionManager(async () => {
+          throw new ModelResolutionError("OpenCode unavailable", {
+            code: "model_unavailable",
+            reason: "no_available_provider",
+          });
+        });
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        id,
+        "opencode/google/gemini-3.8-flash",
+        "owner",
+      );
+      const response = await app.request(`/chat/sessions/${id}/turns`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "Local title" }),
+      });
+      expect(response.status).toBe(200);
+      expect(generate).not.toHaveBeenCalled();
+      await rs.waitFor(async () =>
+        expect((await deps.webchatRepo.getSession(id))?.name).toBe("Local title"),
+      );
+    });
+    it("refuses to apply a stale model after an OpenCode switch during send preparation", async () => {
+      const { sentTurns } = mockScriptedManager();
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
+      const opening = deps.sessionOpeningFor;
+      deps.sessionOpeningFor = async (...args) => {
+        await deps.webchatRepo.updateSessionLargeModelSelection(
+          id,
+          "opencode/google/gemini-3.8-flash",
+          "owner",
+        );
+        return opening(...args);
+      };
+      const response = await app.request(`/chat/sessions/${id}/turns`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "test" }),
+      });
+      expect(response.status).toBe(200);
+      expect(sentTurns).toEqual([]);
+      expect(
+        (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.inputState,
+      ).toBe("failed");
+    });
+
     it("checks OpenCode on create, pick and send without rewriting a saved choice", async () => {
       const candidate = "opencode/google/gemini-3.8-flash";
       let ready = false;

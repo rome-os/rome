@@ -144,6 +144,7 @@ import {
 import {
   tierOf,
   type TierSource,
+  ModelResolutionError,
   toModelResolutionErrorPayload,
   type TurnActor,
   type TurnTier,
@@ -2520,7 +2521,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           current.name,
           fallbackTitle,
         );
-        void generateAndPersistConversationTitle(forkSessionId, fallbackTitle, input.prompt);
+        if (
+          sourceCheckpoint?.providerId !== "opencode" &&
+          !openCodeCandidate(input.session.largeModelSelection)
+        ) {
+          void generateAndPersistConversationTitle(forkSessionId, fallbackTitle, input.prompt);
+        }
       }
       await deps.webchatRepo.promoteForkToChat(forkSessionId);
     }
@@ -3023,14 +3029,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     sessionId: string,
     currentName: string,
     firstMessage: string | undefined,
+    localOnly = false,
   ): Promise<void> => {
     if (!firstMessage) return;
 
     let title: string | null = null;
     try {
-      title = normalizeConversationTitle(
-        await deps.conversationTitleGenerator.generate(firstMessage),
-      );
+      if (!localOnly)
+        title = normalizeConversationTitle(
+          await deps.conversationTitleGenerator.generate(firstMessage),
+        );
     } catch (err) {
       log.warn("conversation title generation failed; using first-message fallback", {
         sessionId,
@@ -5377,11 +5385,24 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     let agentSess;
     try {
       const opening = await deps.sessionOpeningFor(channelThreadKey, threadContext);
-      if (!forkSelection && modelSelection?.providerId === "opencode") {
+      if (session.parentSessionId === null) {
         // An Auto pick can supersede this send while uploads and context are prepared.
         const latest = await deps.webchatRepo.getSession(sessionId);
         if (!latest) return answer({ error: "Session not found" }, 404);
-        modelSelection = resolveStoredModelSelection(latest.largeModelSelection);
+        const refreshed = resolveStoredModelSelection(latest.largeModelSelection);
+        if (
+          refreshed?.id !== modelSelection?.id &&
+          (modelSelection?.providerId === "opencode" || refreshed?.providerId === "opencode")
+        ) {
+          // The input is already durable. Finish it through the failed-turn
+          // path, with a local title; do not leave a queued orphan.
+          modelSelection = refreshed;
+          throw new ModelResolutionError(
+            "The chat model changed while preparing this message. Send it again.",
+            { code: "model_unavailable", reason: "no_available_provider" },
+          );
+        }
+        modelSelection = refreshed;
       }
       agentSess = await deps.agentSessionManager.open(
         {
@@ -5421,7 +5442,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         const stream = await createStream(sessionId, turnId, channelThreadKey, agentName);
         enqueueStream(sessionId, stream);
         if (autoTitle) {
-          void generateAndPersistConversationTitle(sessionId, session.name, firstMessageForTitle);
+          void generateAndPersistConversationTitle(
+            sessionId,
+            session.name,
+            firstMessageForTitle,
+            Boolean(savedCandidate) || modelSelection?.providerId === "opencode",
+          );
         }
         // The chat shows why, and what the guardian can do, beside the error,
         // which older clients read.
@@ -5530,7 +5556,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       }
       enqueueStream(sessionId, stream);
       if (autoTitle) {
-        void generateAndPersistConversationTitle(sessionId, session.name, firstMessageForTitle);
+        void generateAndPersistConversationTitle(
+          sessionId,
+          session.name,
+          firstMessageForTitle,
+          Boolean(savedCandidate) || modelSelection?.providerId === "opencode",
+        );
       }
 
       const unsubscribeStatus = agentSess.onStatusChange((evt) => {

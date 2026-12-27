@@ -475,18 +475,20 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         const stored = selection ?? autoSelection(chat);
         const key = chatSessionKey(chat);
         const agentName = chat.type === "channel" ? CONCIERGE_AGENT_ID : (chat.agentName ?? null);
-        if (!selection) {
-          // A pick can change before a turn replaces the session's actual pin.
-          if ((await deps.lastModel?.(chatId, agentName, key))?.providerId === "opencode") {
-            await deps.forgetModel?.(chatId, agentName, key);
-          }
-        }
         await deps.webchatRepo.updateSessionLargeModelSelection(
           chatId,
           stored,
           selection ? "owner" : "auto",
         );
         deps.selectModel(chatId, agentName, stored, key);
+        // Suppress an in-flight pin before reading the last completed turn.
+        if (
+          !selection &&
+          (await deps.lastModel?.(chatId, agentName, key))?.providerId === "opencode"
+        ) {
+          await deps.forgetModel?.(chatId, agentName, key);
+          if (stored) deps.selectModel(chatId, agentName, stored, key);
+        }
         const provider = selection ? MODEL_SELECTIONS[selection].providerId : null;
         await changeHeld((map) => {
           if (provider === null || provider === "opencode") map.delete(key);
