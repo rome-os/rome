@@ -12,7 +12,7 @@ export interface BackendTurnOptions {
   sharedContext?: Record<string, unknown>;
   /** Checked immediately before the turn runs. False drops a stale wake-up. */
   shouldRun?: () => boolean;
-  /** A restart or usage-limit recovery of an earlier Claude or GPT request. */
+  /** An automatic recovery of an earlier Claude or GPT request. */
   recoveringInput?: true;
   /** Called as the turn starts. */
   onStart?: () => void;

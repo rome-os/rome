@@ -16,6 +16,7 @@ export interface TurnSetup {
   opening: string | null;
   /** The model the turn runs; null to run by its agent's tier. */
   model: ModelSelectionId | null;
+  verifySelection?: () => Promise<void>;
 }
 
 /** The setup of a turn in chat `romeSessionId`, or null to leave the turn as it is. */
@@ -24,6 +25,8 @@ export type TurnOpening = (turn: {
   romeSessionId: string;
   /** The channel the turn's thread is on; absent for a turn with no thread. */
   channel: string | undefined;
+  /** Only read the current model. Do not rebuild headers or save a default. */
+  checkOnly?: true;
 }) => Promise<TurnSetup | null>;
 
 /**
@@ -41,11 +44,21 @@ export async function readTurnSetup(
 ): Promise<TurnSetup | null> {
   const thread = turn.threadContext;
   if (!turnOpening || !thread) return null;
-  return await turnOpening({
+  const chat = {
     agentName: turn.agentName,
     romeSessionId: threadChatOf(thread, turn.namedChat),
     channel: thread.channel,
-  });
+  };
+  const setup = await turnOpening(chat);
+  if (!setup) return null;
+  return {
+    ...setup,
+    async verifySelection() {
+      const current = await turnOpening({ ...chat, checkOnly: true });
+      if (openCodeCandidate(setup.model)?.id !== openCodeCandidate(current?.model)?.id)
+        throw new Error("The chat model changed before this input started. Send it again.");
+    },
+  };
 }
 
 /** The chat a turn on `thread` runs in: the one its caller names, else its thread's. */
@@ -65,8 +78,8 @@ export type TurnUnopened = (turn: {
 }) => Promise<void>;
 
 /** What the session's open takes from `setup`: the model its next turn runs. */
-export function modelOpening(setup: TurnSetup | null): { selectionId?: ModelSelectionId | null } {
-  return setup ? { selectionId: setup.model } : {};
+export function modelOpening(setup: TurnSetup | null) {
+  return setup ? { selectionId: setup.model, verifySelection: setup.verifySelection } : {};
 }
 
 /** Keep a connection message on the route its chat named before acquisition. */

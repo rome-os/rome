@@ -362,6 +362,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
     // must not read as said, and one that was must not be said twice.
     const trace = {
       shouldRun: options?.shouldRun,
+      ...(options?.recoveringInput ? { recoveringInput: true as const } : {}),
       persistAnswer: false,
       ...(inputLabel ? { inputLabel } : {}),
       ...(inputSource ? { inputSource } : {}),

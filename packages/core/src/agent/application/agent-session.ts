@@ -196,6 +196,8 @@ export interface SessionOpening {
    * turn and null clears it; undefined leaves it as it is.
    */
   selectionId?: ModelSelectionId | null;
+  /** Recheck a connection's pick after the reset policy and resume lookup. */
+  verifySelection?: () => Promise<void>;
   reasoningEffort?: ModelReasoningEffort;
   /**
    * The reset policy of the chat whose message this acquire answers, which
@@ -984,6 +986,8 @@ export function createSessions(
         pending.add(update);
         openingPicks.set(k, pending);
         try {
+          // Register for later picks before rechecking the earlier snapshot.
+          if (opening.verifySelection) await opening.verifySelection();
           const opened = await acquireInner(canonicalKey, span, opening);
           if (picked !== undefined) opened.pickModel(picked);
           // Auto may have cleared the retired row before the opening

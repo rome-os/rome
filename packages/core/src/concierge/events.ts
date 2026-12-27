@@ -5,6 +5,7 @@
 
 import { RESOLVED_BY_EXPIRY, RESOLVED_BY_STOP } from "./approval-expiry.js";
 import type { AgentTurnFailure, AgentTurnFinishedEvent } from "@rome-os/app-runtime";
+import { openCodeCandidate } from "@rome/api-types/models";
 import { CONCIERGE_DONE_DAYS } from "@rome/api-types/concierge";
 import type { AgentTurnFailedBeforeStart, EndedAgentTurn, TurnListeners } from "../agent/index.js";
 import { createLogger } from "../logger.js";
@@ -644,10 +645,12 @@ export function startConciergeEvents(
           sameThread: boolean,
         ): Promise<AgentTurnFinishedEvent | undefined> => {
           chain.finished = undefined;
+          const chat = await webchatRepo.getSession(chatId);
+          if (openCodeCandidate(chat?.largeModelSelection)) return;
           await service.runSystemTurn(
             chatId,
             quotaRecoveryPrompt(input.provider === "openai" ? "Codex" : "Claude", kind, sameThread),
-            continuing(event.turn.turnId),
+            { ...continuing(event.turn.turnId), recoveringInput: true },
           );
           return chain.finished;
         };

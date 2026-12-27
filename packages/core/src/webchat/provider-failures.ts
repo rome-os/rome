@@ -495,6 +495,11 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     failedTurn?: string,
   ): Promise<void> => {
     const asked = now().getTime();
+    const chat = await deps.webchatRepo.getSession(chatId);
+    if (!chat || openCodeCandidate(chat.largeModelSelection)) {
+      await decided?.(false);
+      return;
+    }
     const sessionId = await deps.runtimeOf(chatId, agentName).catch(() => null);
     if (!sessionId) {
       log.warn("provider recovery has no session to run in", { chatId });
@@ -513,6 +518,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       },
       {
         inputLabel: "Provider recovery",
+        recoveringInput: true,
         ...(actor ? { actor } : {}),
         ...(severalPeople ? { severalPeople: true as const } : {}),
         // At the tier of the turn it carries on (docs/design/access.md).
@@ -525,9 +531,14 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
           // Another recovery ran it meanwhile, or a newer failure replaced the card.
           if (forCard && openCardOf.get(chatId) !== forCard) return false;
           const runs = !(deps.movedOnSince?.(chatId, asked) ?? false);
-          if (runs) resuming.add(chatId);
-          void decided?.(runs).catch(() => undefined);
+          if (!runs) void decided?.(false).catch(() => undefined);
           return runs;
+        },
+        // The backend checks eligibility twice. A refused send never
+        // starts a turn, so it must not leave the card busy.
+        onStart: () => {
+          resuming.add(chatId);
+          void decided?.(true).catch(() => undefined);
         },
       },
     );

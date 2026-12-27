@@ -13,7 +13,7 @@ export interface RunParams extends SdkRunParams {
   /** Whether an app's hook starts the turn. */
   fromHook?: boolean;
   shouldRun?: () => boolean;
-  /** A restart or usage-limit recovery of an earlier Claude or GPT request. */
+  /** An automatic recovery of an earlier Claude or GPT request. */
   recoveringInput?: true;
   /** Internal continuations should not be treated as guardian-authored turns. */
   initiatedBy?: "user" | "system";

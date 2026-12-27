@@ -2113,9 +2113,14 @@ async function main() {
   // A Concierge turn in a chat on a connection opens with that chat's
   // settings, and runs the model Rome chose for it, as a dashboard Concierge
   // chat's turns do.
-  const conciergeConnectionOpening: TurnOpening = async ({ agentName, romeSessionId, channel }) =>
+  const conciergeConnectionOpening: TurnOpening = async ({
+    agentName,
+    romeSessionId,
+    channel,
+    checkOnly,
+  }) =>
     channel && channel !== WEBCHAT_CHANNEL && isConciergeAgent(agentName)
-      ? concierge.connectionTurnSetup(romeSessionId)
+      ? concierge.connectionTurnSetup(romeSessionId, checkOnly)
       : null;
   const agentSessionBridge = new AgentSessionBridge(
     agentSessionManager,
