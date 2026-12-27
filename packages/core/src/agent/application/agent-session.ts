@@ -4727,8 +4727,10 @@ class AgentSessionImpl implements AgentSession {
         async () => {
           try {
             if (
-              input.inputId &&
               options &&
+              // Platform messages can be ID-less. Only Rome's own
+              // continuations (e.g. an approval result) follow the new pick.
+              (input.inputId || options.initiatedBy !== "system") &&
               options.openCodeRoute !== this.selectedOpenCodeModel()
             ) {
               await this.inputs.rejectRoute(turnId);
