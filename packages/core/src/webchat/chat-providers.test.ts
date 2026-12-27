@@ -52,6 +52,7 @@ async function setup(
   await said("picked");
   // Never said anything.
   await webchatRepo.createSession("empty", "Empty");
+  const forgottenKeys: unknown[] = [];
   const selected: Array<[string, string | null]> = [];
   const forgot: string[] = [];
   const settings = options.settings ?? new Map<string, unknown>();
@@ -76,7 +77,8 @@ async function setup(
     lastModel: async (chatId) => lastModel[chatId] ?? null,
     agentTier: () => options.tier,
     romeModel: (chat) => options.romeModel?.[chat.id] ?? null,
-    forgetModel: async (chatId) => {
+    forgetModel: async (chatId, agent, key) => {
+      forgottenKeys.push([agent, key]);
       forgot.push(chatId);
     },
     settings: {
@@ -101,7 +103,7 @@ async function setup(
     const chat = await webchatRepo.getSession(id);
     return { selection: chat?.largeModelSelection, by: chat?.largeModelSelectionBy };
   };
-  return { providers, row, selected, forgot, webchatRepo, settings };
+  return { providers, row, selected, forgot, forgottenKeys, webchatRepo, settings };
 }
 
 describe("which provider a chat that follows the default runs on", () => {
@@ -436,7 +438,10 @@ describe("an unchecked move keeps every existing chat", () => {
   });
 
   it("a pick on a chat on a connection moves the hold its platform conversation runs under", async () => {
-    const { providers, webchatRepo, row } = await setup({
+    const { providers, webchatRepo, row, forgottenKeys } = await setup({
+      lastModel: {
+        "channel:discord_app:900": { providerId: "opencode", model: "google/gemini-3.8-flash" },
+      },
       ran: { anthropic: ["discord_app:900"] },
     });
     await webchatRepo.ensureRomeSession({
@@ -458,6 +463,7 @@ describe("an unchecked move keeps every existing chat", () => {
     expect(providers.heldProvider("webchat:channel:discord_app:900")).toBeUndefined();
     // Auto lets the conversation go.
     await providers.pick("channel:discord_app:900", null);
+    expect(forgottenKeys).toEqual([["core:concierge", "discord_app:900"]]);
     expect(providers.heldProvider("discord_app:900")).toBeUndefined();
   });
 

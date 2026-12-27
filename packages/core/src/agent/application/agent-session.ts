@@ -3866,7 +3866,8 @@ class AgentSessionImpl implements AgentSession {
       // The pin becomes readable only once recorded: later turns of this live
       // session now resolve exactly this model, matching what a cold resume
       // of the row would do.
-      if (!swapped && !forgotten) {
+      if (forgotten) this.sessionPin = undefined;
+      else if (!swapped) {
         this.sessionPin = { providerId: session.providerId, model: session.model };
       }
     } catch (err) {
