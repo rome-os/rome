@@ -30,7 +30,7 @@ final class FakeCalendar: CalendarReading, @unchecked Sendable {
 
     func createEvent(_ draft: EventDraft) async throws -> CalendarEventItem {
         lock.withLock { created.append(draft) }
-        return CalendarEventItem(id: "new-1", title: draft.title, start: draft.start, end: draft.end, allDay: draft.allDay, calendar: "Home", calendarId: "cal-1", availability: "busy", status: "none")
+        return CalendarEventItem(id: "new-1", title: draft.title, start: draft.start, end: draft.end, allDay: draft.allDay, calendar: "Home", calendarId: "cal-1", availability: draft.availability ?? "busy", status: "none", url: draft.url, alerts: draft.alerts ?? [], rule: draft.rule.map { RepeatRule.text($0.eventKit) })
     }
 
     func updateEvent(id: String, occurrence: Date?, changes: EventChanges) async throws -> CalendarEventItem {
@@ -176,6 +176,45 @@ enum CalendarFixtures {
         #expect(draft.end.timeIntervalSince(draft.start) == 86_400)
     }
 
+    @Test func createEventTakesAlertsRepeatAndAvailability() async throws {
+        let fake = FakeCalendar()
+        let answer = try result(await CalendarFixtures.actions(fake).run("calendar.create_event", args: .object([
+            "title": .string("Medicine"), "start": .string("2026-11-20T22:00"), "alerts": .array([.number(10), .number(0)]),
+            "repeat": .string("FREQ=DAILY;COUNT=15"), "availability": .string("free"),
+        ])))
+        let draft = try #require(fake.created.first)
+        #expect(draft.alerts == [10, 0])
+        #expect(draft.rule == RepeatRule(frequency: .daily, end: .count(15)))
+        #expect(answer["event"]?["alerts"]?.array?.compactMap(\.number) == [10, 0])
+        #expect(answer["event"]?["repeat"]?.string == "FREQ=DAILY;COUNT=15")
+        #expect(answer["event"]?["availability"]?.string == "free")
+    }
+
+    @Test(arguments: [
+        ("alerts", JSONValue.number(10)), ("alerts", .array([.string("10")])), ("alerts", .array([.null])), ("alerts", .array([.number(50_000)])),
+        ("repeat", .string("FREQ=HOURLY")), ("availability", .string("away")),
+    ])
+    func createEventRefusesWhatItCannotKeep(name: String, value: JSONValue) async throws {
+        let fake = FakeCalendar()
+        let answer = await CalendarFixtures.actions(fake).run("calendar.create_event", args: .object([
+            "title": .string("Medicine"), "start": .string("2026-11-20T22:00"), name: value,
+        ]))
+        guard case .failed(let code, let message) = answer else { throw Failure(answer) }
+        #expect(code == "invalid_args")
+        #expect(message.contains(name))
+        #expect(fake.created.isEmpty)
+    }
+
+    @Test func updateEventClearsWithEmptyValues() async throws {
+        let fake = FakeCalendar()
+        fake.events = [CalendarFixtures.event("a", 9, 10)]
+        _ = try result(await CalendarFixtures.actions(fake).run("calendar.update_event", args: .object([
+            "id": .string("a"), "alerts": .array([]), "repeat": .string(""), "url": .string(""), "calendar": .string("Work"),
+        ])))
+        let changes = try #require(fake.updated.first?.changes)
+        #expect(changes == EventChanges(url: "", calendar: "Work", alerts: [], rule: .stop))
+    }
+
     @Test func updateEventNamesTheOccurrenceAndNeedsAChange() async throws {
         let fake = FakeCalendar()
         fake.events = [CalendarFixtures.event("a", 9, 10)]
@@ -249,6 +288,62 @@ enum CalendarFixtures {
         guard case .failed(let code, let message) = answer else { throw Failure(answer) }
         #expect(code == "permission_denied")
         #expect(message.contains("iOS Settings → Rome → Calendars"))
+    }
+}
+
+@Suite struct CalendarNameTests {
+    private let lists = [
+        CalendarListItem(id: "a", title: "Work", account: "iCloud", writable: true, isDefault: true),
+        CalendarListItem(id: "b", title: "work", account: "Exchange", writable: true, isDefault: false),
+        CalendarListItem(id: "c", title: "Home", account: "iCloud", writable: true, isDefault: false),
+    ]
+
+    @Test func aTitleTwoCalendarsShareIsRefusedAndAnIdPicksOne() throws {
+        let refusal = #expect(throws: CalendarFailure.self) { try CalendarListItem.named("Work", in: lists) }
+        guard case .invalid(let reason) = refusal else { Issue.record("Not refused as invalid"); return }
+        #expect(reason.contains("iCloud, Exchange"))
+        #expect(try CalendarListItem.named("b", in: lists).account == "Exchange")
+        #expect(try CalendarListItem.named("home", in: lists).id == "c")
+        #expect(throws: CalendarFailure.unknownList("Gym")) { try CalendarListItem.named("Gym", in: lists) }
+    }
+}
+
+@Suite struct RepeatRuleTests {
+    private func parse(_ text: String) throws -> RepeatRule { try RepeatRule.parse(text, calendar: CalendarFixtures.calendar) }
+
+    @Test func aDateInUntilIncludesThatDayInThePhonesZone() throws {
+        let rule = try parse("FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20270110")
+        // 2027-01-10 23:59:59 in Shanghai.
+        let last = try #require(ISO8601DateFormatter().date(from: "2027-01-10T15:59:59Z"))
+        #expect(rule == RepeatRule(frequency: .weekly, interval: 2, weekdays: [2, 4], end: .until(last)))
+        #expect(RepeatRule.text(rule.eventKit) == "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,WE;UNTIL=20270110T155959Z")
+        #expect(try parse(RepeatRule.text(rule.eventKit)) == rule)
+    }
+
+    @Test(arguments: [
+        "", "DAILY", "FREQ=HOURLY", "FREQ=DAILY;INTERVAL=0", "FREQ=DAILY;COUNT=2;UNTIL=20270110", "FREQ=DAILY;UNTIL=20270230",
+        "FREQ=WEEKLY;BYDAY=1MO", "FREQ=MONTHLY;BYDAY=MO", "FREQ=MONTHLY;BYMONTHDAY=5", "FREQ=DAILY;FREQ=WEEKLY",
+    ])
+    func aPartItDoesNotSupportIsRefused(_ text: String) {
+        #expect(throws: CalendarFailure.self) { try parse(text) }
+    }
+
+    @Test func theFirstOccurrenceMustFitTheRule() throws {
+        // A Wednesday.
+        let start = CalendarFixtures.tomorrow(9)
+        #expect(try parse("FREQ=WEEKLY;BYDAY=WE").problem(start: start, zone: CalendarFixtures.zone) == nil)
+        #expect(try parse("FREQ=WEEKLY;BYDAY=MO").problem(start: start, zone: CalendarFixtures.zone) != nil)
+        #expect(try parse("FREQ=DAILY;UNTIL=20261118").problem(start: start, zone: CalendarFixtures.zone) == nil)
+        #expect(try parse("FREQ=DAILY;UNTIL=20261117").problem(start: start, zone: CalendarFixtures.zone) != nil)
+    }
+
+    @Test func aDayInTheRuleIsADayInTheEventsZone() throws {
+        // Monday 00:30 in Tokyo, still Sunday in Shanghai.
+        let start = try #require(ISO8601DateFormatter().date(from: "2026-11-15T15:30:00Z"))
+        let tokyo = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        #expect(try parse("FREQ=WEEKLY;BYDAY=MO").problem(start: start, zone: tokyo) == nil)
+        #expect(try parse("FREQ=WEEKLY;BYDAY=SU").problem(start: start, zone: tokyo) != nil)
+        #expect(try parse("FREQ=WEEKLY;BYDAY=SU").problem(start: start, zone: CalendarFixtures.zone) == nil)
     }
 }
 

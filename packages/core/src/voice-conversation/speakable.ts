@@ -8,6 +8,10 @@ const POINTER_SENTENCE = { zh: "详细内容在聊天里。", en: "The details a
 
 export type ReplyLanguage = keyof typeof POINTER_SENTENCE;
 
+/** Whether `sentence` is what a reply says instead of a code block or a table. */
+export const isPointer = (sentence: string): boolean =>
+  Object.values(POINTER_SENTENCE).includes(sentence);
+
 // A line's first characters are enough to tell prose from a fence or a table.
 const DECIDED_AT = 4;
 const FENCE = /^(```|~~~)/;

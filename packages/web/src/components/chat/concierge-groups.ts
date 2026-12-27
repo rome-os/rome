@@ -1,5 +1,5 @@
 import type { SystemInputSource } from "@rome/api-types/trace-segments";
-import type { ProviderOutagePart, QuotaSwitchPart } from "@rome/api-types/chat";
+import type { ProviderOutagePart, QuotaSwitchPart, VoiceCallPart } from "@rome/api-types/chat";
 import { parseMessageEntries } from "@/components/chat/entries/parse-entries";
 import { hasComments, userMessageText } from "@/components/chat/chat-view";
 import { replyTarget } from "@/components/chat/reply/reply-drawing";
@@ -42,7 +42,8 @@ export type ConciergeItem =
   | { kind: "separator"; key: string; at: string }
   /**
    * A centered line: the chat moved to another model, or, with `outage`,
-   * unattended chats wait on a provider that stopped working.
+   * unattended chats wait on a provider that stopped working, or, with
+   * `call`, a voice conversation took place.
    */
   | {
       kind: "notice";
@@ -52,6 +53,7 @@ export type ConciergeItem =
       fromModel?: string;
       quota?: QuotaSwitchPart;
       outage?: ProviderOutagePart;
+      call?: VoiceCallPart;
     }
   /** Line above the first message that was unread when the chat opened. */
   | { kind: "unread"; key: string }
@@ -180,7 +182,8 @@ function sameItem(a: ConciergeItem, b: ConciergeItem): boolean {
       a.fromModel === b.fromModel &&
       a.quota?.from === b.quota?.from &&
       a.quota?.to === b.quota?.to &&
-      a.outage === b.outage
+      a.outage === b.outage &&
+      a.call === b.call
     );
   return (
     b.kind === "group" &&
@@ -226,6 +229,7 @@ export function buildConciergeItems(
         fromModel?: string;
         quota?: QuotaSwitchPart;
         outage?: ProviderOutagePart;
+        call?: VoiceCallPart;
       }
     | { kind: "unread" }
     | { kind: "group"; sender: ConciergeSender; who?: string; messages: ChatMessage[] };
@@ -322,6 +326,12 @@ export function buildConciergeItems(
         );
         if (outage) {
           slots.push({ kind: "notice", key: message.id, model: "", outage });
+          group = null;
+          continue;
+        }
+        const call = parts.find((part): part is VoiceCallPart => part.type === "voice_call");
+        if (call) {
+          slots.push({ kind: "notice", key: message.id, model: "", call });
           group = null;
         } else if (isRenderable(message)) add(message, "agent");
       }

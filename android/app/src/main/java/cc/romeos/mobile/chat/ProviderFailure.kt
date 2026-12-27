@@ -352,41 +352,6 @@ object FailureCopy {
         text(part.provider, part.reason, part.until, continues = false, card = part.card, model = null, now = now, zone = zone)
 }
 
-/**
- * What a chat that does not follow the default says in its last row (docs/domains/agents.md#pinned-chat):
- * "You picked Haiku 5.5" for its owner's pick, "On ChatGPT" for a kept chat.
- */
-data class PinnedHint(val text: Words) {
-    companion object {
-        /** Null while the chat follows the default, or the server does not say. */
-        fun of(session: ChatSession?): PinnedHint? {
-            if (session?.followsDefault != false) return null
-            val pin = session.pinnedModel
-            val model = pin?.model?.let { ModelNames.display(it, pin.modelName) }?.takeIf { it.isNotEmpty() }
-            if (pin?.by == "owner") {
-                val name = model?.let(Words.Arg::Text) ?: Words.Arg.Provider(pin.providerId)
-                return PinnedHint(Words(R.string.pinned_you_picked, name))
-            }
-            // A held fork names only its provider.
-            pin ?: return null
-            return PinnedHint(Words(R.string.pinned_on, Words.Arg.Provider(pin.providerId)))
-        }
-
-        /** What the confirm before Back to default says: where the chat moves from, and the default it follows. */
-        fun confirm(session: ChatSession?, defaultProvider: String?): Words {
-            defaultProvider ?: return Words(R.string.pinned_confirm_follows)
-            val pin = session?.pinnedModel
-            val to = Words.Arg.Provider(defaultProvider)
-            if (pin?.by == "owner") {
-                val name = pin.model?.let { ModelNames.display(it, pin.modelName) }?.takeIf { it.isNotEmpty() }?.let(Words.Arg::Text) ?: Words.Arg.Provider(pin.providerId)
-                return Words(R.string.pinned_confirm_stops, name, to)
-            }
-            val from = pin?.let { Words.Arg.Provider(it.providerId) } ?: to
-            return Words(R.string.pinned_confirm_moves, from, to)
-        }
-    }
-}
-
 private fun JsonObject?.stringMap(): Map<String, String> =
     this?.mapNotNull { (k, v) -> (v as? JsonPrimitive)?.takeIf { it.isString }?.content?.let { k to it } }?.toMap().orEmpty()
 

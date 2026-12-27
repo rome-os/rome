@@ -66,6 +66,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isUnspecified
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.painter.Painter
@@ -84,6 +85,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -97,6 +99,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.ChatLinks
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.Picture
 import cc.romeos.mobile.chat.Pictures
@@ -107,6 +110,8 @@ import coil3.request.ImageRequest
 import com.mikepenz.markdown.coil3.Coil3ImageTransformerImpl
 import com.mikepenz.markdown.model.ImageData
 import com.mikepenz.markdown.model.ImageTransformer
+import com.mikepenz.markdown.model.ImageWidth
+import com.mikepenz.markdown.model.PlaceholderConfig
 import java.io.File
 import java.util.UUID
 import kotlin.math.abs
@@ -153,15 +158,36 @@ fun PictureViewerHost(content: @Composable () -> Unit) {
 /**
  * A reply's pictures: what opens the viewer at a picture, for [ReplyPicture] and
  * [ReplyPictureSet]. A picture in a line of text is drawn by Coil, at the width the chat loads.
+ * A video or audio file written as an image is a [MediaTile] and loads nothing.
  */
 class ViewerImages(val onOpen: (String) -> Unit) : ImageTransformer {
     @Composable
-    override fun transform(link: String): ImageData =
-        Coil3ImageTransformerImpl.transform(Pictures.address(link, ImageAuth.session?.origin, Pictures.CHAT_WIDTH))
+    override fun transform(link: String): ImageData {
+        if (ChatLinks.media(link) != null) return ImageData(MediaSpace)
+        return Coil3ImageTransformerImpl.transform(Pictures.address(link, ImageAuth.session?.origin, Pictures.CHAT_WIDTH))
             .copy(modifier = Modifier.clickable { onOpen(link) })
+    }
 
     @Composable
-    override fun intrinsicSize(painter: Painter): Size = Coil3ImageTransformerImpl.intrinsicSize(painter)
+    override fun intrinsicSize(painter: Painter): Size =
+        if (painter === MediaSpace) painter.intrinsicSize else Coil3ImageTransformerImpl.intrinsicSize(painter)
+
+    override fun placeholderConfig(
+        link: String,
+        density: Density,
+        containerSize: Size,
+        imageWidth: ImageWidth,
+        imageSize: Size,
+        imageSizeChanged: ((link: String, Size) -> Unit)?,
+    ): PlaceholderConfig =
+        if (ChatLinks.media(link) != null) PlaceholderConfig(InlineMediaSize)
+        else super.placeholderConfig(link, density, containerSize, imageWidth, imageSize, imageSizeChanged)
+
+    /** Stands for a video or audio file: tall enough that the library lifts it out of a line of text, as it does a picture. */
+    private object MediaSpace : Painter() {
+        override val intrinsicSize = Size(2000f, 1200f)
+        override fun DrawScope.onDraw() = Unit
+    }
 }
 
 /** What a page tells the viewer: it drew its picture, and the size of an original it shows a copy of. */

@@ -6,6 +6,8 @@ import Network
 @MainActor
 final class VoiceDictation {
     struct Handlers {
+        /// Called once the microphone runs; never when it could not start.
+        var onCapture: () -> Void = {}
         /// Everything heard so far, settled and pending, each time it changes.
         var onText: (String) -> Void
         /// Called once, last: everything heard, and why listening stopped,
@@ -59,6 +61,7 @@ final class VoiceDictation {
             } catch {
                 return finish(VoiceInputStop(reason: .microphoneFailed))
             }
+            handlers.onCapture()
             // The first word from the instance also waits for the handshake.
             heardFromRome(within: VoiceInputWire.quietLimit + .seconds(5))
             receive(socket)

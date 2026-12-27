@@ -21,10 +21,6 @@ export function queueSave(chatId: string, of: SaveOf, save: () => Promise<boolea
   running.set(key, queued);
 }
 
-/** Once no save of the chat is left running, so its settings read as they will stay. */
-export const savesDone = (chatId: string) =>
-  Promise.all([running.get(`name:${chatId}`), running.get(`folders:${chatId}`)]);
-
 /** Once no folder edit of the chat is left running: whether they were all stored. */
 export const foldersStored = (chatId: string) =>
   running.get(`folders:${chatId}`) ?? Promise.resolve(true);

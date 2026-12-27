@@ -64,6 +64,7 @@ object RomeIcons {
     val MenuBook @Composable get() = icon(R.drawable.ic_menu_book)
     val Messages @Composable get() = icon(R.drawable.ic_forum)
     val Mic @Composable get() = icon(R.drawable.ic_mic)
+    val MicOff @Composable get() = icon(R.drawable.ic_mic_off)
     val MoreVert @Composable get() = icon(R.drawable.ic_more_vert)
     val NewFolder @Composable get() = icon(R.drawable.ic_create_new_folder)
     val Notifications @Composable get() = icon(R.drawable.ic_notifications)
@@ -80,6 +81,7 @@ object RomeIcons {
     val PinFilled @Composable get() = icon(R.drawable.ic_keep_fill)
     val PinOff @Composable get() = icon(R.drawable.ic_keep_off)
     val Play @Composable get() = icon(R.drawable.ic_play_arrow)
+    val PlayFilled @Composable get() = icon(R.drawable.ic_play_arrow_fill)
     val Remix @Composable get() = icon(R.drawable.ic_call_split)
     val Refresh @Composable get() = icon(R.drawable.ic_refresh)
     val RemoveCircle @Composable get() = icon(R.drawable.ic_do_not_disturb_on)
@@ -96,6 +98,7 @@ object RomeIcons {
     val Sparkles @Composable get() = icon(R.drawable.ic_auto_awesome)
     /** Three filled stars drawn for the app, for the chat's AI tools card to read as iOS's `sparkles`. */
     val SparklesFill @Composable get() = icon(R.drawable.ic_sparkles)
+    val Stop @Composable get() = icon(R.drawable.ic_stop)
     val StopCircle @Composable get() = icon(R.drawable.ic_stop_circle)
     val Game @Composable get() = icon(R.drawable.ic_sports_esports)
     val Swap @Composable get() = icon(R.drawable.ic_swap_horiz)

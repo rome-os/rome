@@ -391,30 +391,38 @@ export function ChatComponent({
   // Until its kind is known any chat might be a Concierge chat. A known kind
   // rules every other chat out, and those do no pre-read work.
   const mayBeConcierge = isConcierge || openKind === undefined;
-  const startTopicChat = useCallback(async () => {
-    setStartingTopic(true);
-    const handed = loadChatDraft(NEW_TOPIC_DRAFT);
-    try {
-      const chat = await startConciergeTopicChat(
-        draftFolders.map((folder) =>
-          folder.kind === "project"
-            ? { kind: "project", path: folder.path }
-            : { kind: "device", deviceId: folder.deviceId, path: folder.path },
-        ),
-        draftAppId,
-      );
-      // The history state that named the app is gone once the chat's address
-      // replaces the draft's, so the new chat keeps it until the list has it.
-      setCreatedAppId(draftAppId);
-      // The chat holds what the draft held. A part changed while the chat was
-      // made, as by a newer topic draft, stays.
-      if (handed) clearUnchangedChatDraft(NEW_TOPIC_DRAFT, handed);
-      void refreshTopicChats(queryClient);
-      return chat.id;
-    } finally {
-      setStartingTopic(false);
-    }
-  }, [queryClient, draftFolders, draftAppId]);
+  const startTopicChat = useCallback(
+    async (sending: () => boolean) => {
+      setStartingTopic(true);
+      const handed = loadChatDraft(NEW_TOPIC_DRAFT);
+      try {
+        const chat = await startConciergeTopicChat(
+          draftFolders.map((folder) =>
+            folder.kind === "project"
+              ? { kind: "project", path: folder.path }
+              : { kind: "device", deviceId: folder.deviceId, path: folder.path },
+          ),
+          draftAppId,
+        );
+        // The history state that named the app is gone once the chat's address
+        // replaces the draft's, so the new chat keeps it until the list has it.
+        setCreatedAppId(draftAppId);
+        // The chat holds what the draft held. A part changed while the chat was
+        // made, as by a newer topic draft, stays.
+        const taken = handed && clearUnchangedChatDraft(NEW_TOPIC_DRAFT, handed);
+        // A message being sent takes the draft with it. A chat made for a voice
+        // conversation sends none of it, so the draft becomes the chat's, also
+        // when its field is gone by now. The folders are the chat's already.
+        if (taken && !sending())
+          saveChatDraft(chat.id, { ...taken, workingFolders: undefined }, currentAuthEpoch());
+        void refreshTopicChats(queryClient);
+        return chat.id;
+      } finally {
+        setStartingTopic(false);
+      }
+    },
+    [queryClient, draftFolders, draftAppId],
+  );
 
   const recoverMissingSession = useCallback(
     async (missingSessionId: string) => {

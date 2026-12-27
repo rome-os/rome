@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -121,7 +122,8 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                 modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
             )
         }
-        Box(Modifier.notePress(press)) {
+        // Words a voice conversation still hears are faint until they are sent.
+        Box(Modifier.notePress(press).alpha(if (row.state == SendState.Heard) 0.55f else 1f)) {
             Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (images.isNotEmpty()) {
                     // Held to its widest line, so its start corner is the first photo's, where a mark of photos sent alone goes.
@@ -145,7 +147,7 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                         color = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary,
                         shape = RoundedCornerShape(BubbleRadius),
-                        modifier = Modifier.clip(RoundedCornerShape(BubbleRadius)).pressMenu(!selecting) { menu = true },
+                        modifier = Modifier.clip(RoundedCornerShape(BubbleRadius)).pressMenu(!selecting && row.state != SendState.Heard) { menu = true },
                     ) {
                         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                             row.quote?.let { QuoteLine(it, onPrimary = true, onJump = onJump) }

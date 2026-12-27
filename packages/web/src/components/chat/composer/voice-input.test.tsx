@@ -34,8 +34,6 @@ rs.mock("@/lib/voice-conversation/conversation", () => ({
   ) => ({
     end: () => handlers.onEnded(null, ""),
     setMuted: () => {},
-    micLevel: () => 0,
-    replyLevel: () => 0,
   }),
 }));
 rs.mock("@/lib/voice-input/microphone", () => ({

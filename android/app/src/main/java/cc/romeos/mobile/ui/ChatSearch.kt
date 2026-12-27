@@ -77,6 +77,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.MessageSearch
 import cc.romeos.mobile.chat.SearchSnippet
+import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.SearchHit
 import java.time.Instant
@@ -92,6 +93,7 @@ import java.time.Instant
 @Composable
 fun SearchPage(
     search: MessageSearch,
+    workspace: Workspace,
     /** The main Chat's id: its hits are named "Chat". */
     mainId: String?,
     drawerVisible: Boolean,
@@ -119,6 +121,7 @@ fun SearchPage(
             .imePadding(),
     ) {
         PageHeader(onMenu, menuDot)
+        VoiceReturnBanner(workspace, chat = null, Modifier.align(Alignment.CenterHorizontally).padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp))
         // A wide window keeps the field and the hits in the chat's readable column.
         Column(Modifier.fillMaxSize().readableColumn()) {
             SearchCapsule(

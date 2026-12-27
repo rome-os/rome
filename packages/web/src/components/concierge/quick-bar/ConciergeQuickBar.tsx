@@ -1,23 +1,25 @@
 import { type ComponentProps, type ReactNode, useState } from "react";
-import { Brain, ChevronDown, Cpu, FileOutput, Info, ListChecks } from "lucide-react";
+import { Brain, ChevronDown, Cpu, FileOutput, Folder, ListChecks } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { WorkingFolder } from "@rome/api-types/concierge";
 import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
 import { DEFAULT_LARGE_MODEL_SELECTION, LARGE_MODEL_OPTIONS } from "@/lib/chat-constants";
+import { getProjectDisplayName } from "@/lib/chat-helpers";
+import { deviceFolderName } from "@/lib/device-folder";
 import { modelDisplayName } from "@/lib/model-display";
 import { modelOptionLabel } from "@/lib/model-options";
 import { cn } from "@/lib/utils";
-import { ChatInfoLayer } from "./ChatInfoLayer";
 import { ChatMemoryLayer } from "./ChatMemoryLayer";
 import { LayerFooter } from "./QuickListParts";
 import { QuickOutputList } from "./QuickOutputList";
 import { QuickTaskList } from "./QuickTaskList";
+import { useWorkingFolders } from "./use-working-folders";
+import { WorkingFoldersLayer } from "./WorkingFoldersLayer";
 
 export interface ConciergeQuickBarProps {
   chatId: string;
-  /** The name of a chat that keeps it: the main chat or an app main chat. */
-  keptName?: string;
   /** The chat's model pick, or undefined while it cannot be changed. */
   model?: {
     value: string;
@@ -46,18 +48,17 @@ export interface ConciergeQuickBarProps {
 
 const MODELS_SHOWN = 5;
 
-type LayerKey = "chat" | "model" | "memory" | "tasks" | "outputs";
+type LayerKey = "folders" | "model" | "memory" | "tasks" | "outputs";
 
 /**
- * The row under a Concierge chat's composer: the chat itself and its model at
- * the start, its tasks, its outputs and its memory at the end. Each opens a
+ * The row under a Concierge chat's composer: its model and its working
+ * folders at the start, its tasks, its outputs and its memory at the end. Each opens a
  * small layer in place, one at a time. Memory shows only its icon. On a narrow
  * composer only the model keeps its text, and a long model name is cut.
  * docs/domains/chats.md#quick-bar
  */
 export function ConciergeQuickBar({
   chatId,
-  keptName,
   model,
   tasksNeedYou = false,
   onOpenTasks,
@@ -83,18 +84,8 @@ export function ConciergeQuickBar({
       className="@container pointer-events-auto mt-1"
     >
       <div className="flex min-w-0 items-center gap-1 px-1">
-        <QuickLayer
-          {...layer("chat")}
-          icon={<Info aria-hidden />}
-          text={t("concierge.quickBar.info")}
-          label={t("concierge.quickBar.chat")}
-          align="start"
-          iconOnlyWhenNarrow
-          className="shrink-0"
-        >
-          {() => <ChatInfoLayer chatId={chatId} keptName={keptName} />}
-        </QuickLayer>
         {model ? <ModelChip {...layer("model")} model={model} /> : null}
+        <FoldersEntry {...layer("folders")} chatId={chatId} />
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {onOpenTasks ? (
             <QuickLayer
@@ -236,12 +227,15 @@ function QuickLayer({
   children,
   align,
   label,
+  layerLabel = label,
   ...chip
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   children: (close: () => void) => ReactNode;
   align: "start" | "end";
+  /** The layer's name, where the entry's own says more. */
+  layerLabel?: string;
 } & Omit<ComponentProps<typeof QuickChip>, "children">) {
   return (
     <Popover open={open} onOpenChange={onOpenChange}>
@@ -253,7 +247,7 @@ function QuickLayer({
         align={align}
         sideOffset={8}
         collisionPadding={12}
-        aria-label={label}
+        aria-label={layerLabel}
         data-quick-layer
         // Focus goes to the layer, not into its first field, so a phone's
         // keyboard stays down.
@@ -273,6 +267,51 @@ function QuickLayer({
         {children(() => onOpenChange(false))}
       </PopoverContent>
     </Popover>
+  );
+}
+
+const folderName = (folder: WorkingFolder) =>
+  folder.kind === "project" ? getProjectDisplayName(folder.path) : deviceFolderName(folder.path);
+
+/** The chat's working folders: the first one's name and how many more there are, or Add folder. */
+function FoldersEntry({
+  chatId,
+  open,
+  onOpenChange,
+}: {
+  chatId: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { t } = useTranslation("chat");
+  const working = useWorkingFolders({ chatId, open });
+  const names = working.folders?.map(folderName);
+  const heading = t("chatSettings.folders");
+  // Only the icon until the list is read, so it never offers Add folder on a guess.
+  const none = names && (working.canEdit ? t("chatSettings.addFolder") : heading);
+  return (
+    <QuickLayer
+      open={open}
+      onOpenChange={onOpenChange}
+      icon={<Folder aria-hidden />}
+      text={names?.[0] ?? none}
+      label={
+        names?.length
+          ? t("concierge.quickBar.foldersNow", { folders: names.join(", ") })
+          : (none ?? heading)
+      }
+      layerLabel={heading}
+      mark={
+        names && names.length > 1 ? (
+          <span className="hidden shrink-0 @md:inline">+{names.length - 1}</span>
+        ) : null
+      }
+      align="start"
+      iconOnlyWhenNarrow
+      className="shrink-0 @md:max-w-48 @md:min-w-0 @md:shrink"
+    >
+      {() => <WorkingFoldersLayer {...working} />}
+    </QuickLayer>
   );
 }
 
