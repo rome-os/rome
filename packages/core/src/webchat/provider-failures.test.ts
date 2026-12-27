@@ -611,6 +611,29 @@ describe("the three cards", () => {
     expect(part?.replacement?.selection).not.toBe("openai/gpt-6.1-sol");
   });
 
+  it("does not blame the default login for an unavailable model without a login", async () => {
+    const h = harness({ chat: {} }, {}, { defaultProvider: "openai" });
+    expect(
+      await h.failures.cardFor(
+        {
+          chatId: "chat",
+          agentName: "main",
+          failure: {
+            kind: "resolution",
+            payload: {
+              error: "Unavailable on OpenCode",
+              code: "model_unavailable",
+              reason: "no_available_provider",
+              model: "google/gemini-3.8-flash",
+            },
+          },
+        },
+        "m-card",
+        [],
+      ),
+    ).toBeNull();
+  });
+
   it("learns a quota card's reset time from the account read that follows", async () => {
     const reports: ModelAccountReports = { openai: reportOf("available") };
     const h = harness({ chat: {} }, reports, { defaultProvider: "openai" });
