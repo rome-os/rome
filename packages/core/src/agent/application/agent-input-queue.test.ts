@@ -97,7 +97,7 @@ describe("conversational input lane", () => {
     await tick();
     expect(s.landedIn).toEqual({ a: "turn-1", b: "turn-2" });
     expect(s.statuses.at(-1)).toMatchObject({ inputId: "b", turnId: "turn-2", state: "accepted" });
-    await s.queue.rejectRoute("turn-2");
+    await s.queue.cancelUnsent("turn-2");
     expect(s.statuses.at(-1)).toMatchObject({ inputId: "b", state: "unknown" });
   });
 

@@ -1320,16 +1320,16 @@ describe("composer reasoning effort", () => {
     expect(onSend.mock.calls[0][0].reasoningEffort).toBe("medium");
   });
 
-  it.each([
-    false,
-    true,
-  ])("omits the dashboard effort from a chat on OpenCode (fork: %s)", async (fork) => {
+  it.each(["fork", "chat", "task"])("omits stored effort from an OpenCode %s", async (kind) => {
+    const fork = kind === "fork";
     stubCoarsePointer(false);
     const onSend = rs.fn().mockResolvedValue(undefined);
     renderComposer(
       {
         onSend,
         chatId: "oc",
+        taskRunsAt:
+          kind === "task" ? { effort: "medium", depth: "standard", model: "Gemini" } : undefined,
         showModelSelector: !fork,
         pinnedModel: fork ? "google/gemini-3.8-flash" : undefined,
         chatModelSelection: fork
@@ -1339,6 +1339,8 @@ describe("composer reasoning effort", () => {
       { settings: { webchatReasoningEffort: "high" } },
     );
     expect(screen.queryByRole("button", { name: "Reasoning effort" })).toBeNull();
+    if (kind === "task")
+      expect(document.querySelector("[data-task-runs-at]")?.textContent).toBe("Gemini");
     const textarea = screen.getByRole("textbox");
     fireEvent.input(textarea, { target: { value: "hello" } });
     fireEvent.keyDown(textarea, { key: "Enter" });

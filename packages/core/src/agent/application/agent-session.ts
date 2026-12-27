@@ -2415,7 +2415,7 @@ async function openSession(
       !opts.isSubagent &&
       !config.codeBacked &&
       (policy.handoffOnRenewal || transcriptOnly)
-        ? session.handoff === LIGHT_HANDOFF
+        ? policy.handoffOnRenewal && session.handoff === LIGHT_HANDOFF
           ? "held"
           : "recent"
         : undefined,
@@ -4758,7 +4758,7 @@ class AgentSessionImpl implements AgentSession {
                   );
                 }
               } finally {
-                await this.inputs.rejectRoute(turnId);
+                await this.inputs.cancelUnsent(turnId);
               }
               throw new Error("The chat model changed before this input started. Send it again.");
             }
@@ -5180,6 +5180,13 @@ class AgentSessionImpl implements AgentSession {
             )
               throw new Error("Unsupported OpenCode input");
             await this.inputs.beforeSend(turnId);
+            // Stop can arrive during the durable write, before a worker request
+            // exists to abort. A superseded turn hands its inputs to its successor.
+            if (sink.lifecycleInterrupted && this.modelSession.providerId === "opencode") {
+              if (sink.stoppedByGuardian) await this.inputs.cancelUnsent(turnId);
+              this.finalizeTurn(sink, { type: "result", content: "" });
+              return;
+            }
             // The login kind this turn is sent under; Codex holds a queued turn to it.
             sink.loginKind = this.modelSession.loginKind;
             await this.modelSession.sendUserInput({

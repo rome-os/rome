@@ -394,8 +394,9 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           ? "opencode/" + pinnedModel
           : undefined,
   );
-  const reasoningEffort =
-    taskRunsAt?.effort ?? (onOpenCode || effortLocked ? undefined : dashboardEffort);
+  const reasoningEffort = onOpenCode
+    ? undefined
+    : (taskRunsAt?.effort ?? (effortLocked ? undefined : dashboardEffort));
   const seededFromSettingsRef = useRef(false);
   useEffect(() => {
     if (!settings || seededFromSettingsRef.current) return;
@@ -1159,7 +1160,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
             {taskRunsAt ? (
               <TaskRunsAt
                 model={taskRunsAt.model ?? runsOnModel(chatModelSelection?.value, autoModelName, t)}
-                effort={taskRunsAt.effort}
+                effort={reasoningEffort}
                 depth={taskRunsAt.depth ?? null}
               />
             ) : null}

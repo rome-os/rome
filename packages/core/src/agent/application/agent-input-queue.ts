@@ -262,8 +262,8 @@ export class AgentInputQueue {
     for (const part of turn.prompted) void this.update(part, "queued").catch(this.reportError);
   }
 
-  /** A route mismatch is a cancellation, not a retry on the new account. */
-  async rejectRoute(turnId: string): Promise<void> {
+  /** Cancel the prompts of a turn stopped before dispatch. */
+  async cancelUnsent(turnId: string): Promise<void> {
     const active = this.active;
     if (active?.handle.id !== turnId) return;
     await Promise.all(active.turn.prompted.map((entry) => this.update(entry, "cancelled")));

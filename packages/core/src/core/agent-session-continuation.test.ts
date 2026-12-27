@@ -466,6 +466,68 @@ describe("continuation notice through Sessions", () => {
     expect(oc.calls[0]?.reasoningEffort).not.toBe("medium");
   });
 
+  it("honors Stop during the submitted write without starting OpenCode", async () => {
+    const oc = createProvider("opencode");
+    const manager = createManager({ opencode: oc.provider });
+    const session = await acquire(manager, "opencode/google/gemini-3.8-flash");
+    const states: string[] = [];
+    const receipt = session.submit(
+      { prompt: "stop me", inputId: "stopped" },
+      {
+        async onInputStatus(event) {
+          states.push(event.state);
+          if (event.state === "submitted") await session.stop();
+        },
+      },
+    );
+    const handle = await receipt.turn;
+    for await (const _event of handle.events()) {
+      // Drain the interrupted turn.
+    }
+    expect(states.slice(-2)).toEqual(["submitted", "cancelled"]);
+    expect(oc.calls).toHaveLength(0);
+    await chatTurn(await acquire(manager, "opencode/google/gemini-3.8-flash"), "next");
+    expect(oc.calls).toHaveLength(1);
+    expect(oc.calls[0]?.prompt).not.toContain("stop me");
+  });
+
+  it("bounds OpenCode transcript replay on a setup reset without renewal handoffs", async () => {
+    const first = createManager();
+    await chatTurn(await acquire(first, "openai/gpt-6-luna"), "recent request");
+    await first.shutdown();
+    managers.pop();
+    Object.assign(loader.find(AGENT)!.definition, {
+      policy: { freshSessionOnSetupChange: true, handoffOnRenewal: false },
+    });
+    const oc = createProvider("opencode");
+    const manager = createManager({
+      opencode: oc.provider,
+      handoffs: (resolver) => {
+        const handoffs = handoffsOver()(resolver);
+        return {
+          ...handoffs,
+          async context(chatId, turnId, since) {
+            const context = await handoffs.context(chatId, turnId, since);
+            return {
+              ...context,
+              recent: [
+                {
+                  senderName: "guardian",
+                  at: new Date(START),
+                  text: "old request " + "a".repeat(100000),
+                },
+                ...context.recent,
+              ],
+            };
+          },
+        };
+      },
+    });
+    await chatTurn(await acquire(manager, "opencode/google/gemini-3.8-flash"), "continue");
+    expect(oc.calls[0]?.prompt).toContain("recent request");
+    expect(oc.calls[0]?.prompt).not.toContain("old request");
+  });
+
   it("refuses unsupported effort before an OpenCode input can join a queued turn", async () => {
     const oc = createProvider("opencode");
     const manager = createManager({ opencode: oc.provider });
