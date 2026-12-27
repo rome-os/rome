@@ -44,7 +44,8 @@ export interface TurnRun {
   provider: string;
   modelThreadId?: string;
   model?: string;
-  reasoningEffort?: string;
+  /** Null clears a previous provider’s effort when the new route has no such setting. */
+  reasoningEffort?: string | null;
   /** Where the turn left the provider's thread, so a fork can branch at it.
    *  Recorded only with a `modelThreadId`. */
   checkpoint?: { turnId: string; checkpointId: string };

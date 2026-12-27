@@ -1495,7 +1495,7 @@ async function isTranscriptSuccessor(
       openCodeCandidate(selection)
     )
       return true;
-    if (current.handoff !== null || previous.supersededFor !== "setup") return false;
+    if (current.handoff || previous.supersededFor !== "setup") return false;
     current = previous;
   }
   return false;
@@ -1738,7 +1738,7 @@ async function openSession(
     replayTranscript =
       reason === "setup" &&
       handsOff &&
-      resumed.handoff === null &&
+      !resumed.handoff &&
       (await isTranscriptSuccessor(deps.sessionRepository, resumed, init.selectionId));
     const light =
       reason === "setup" &&
@@ -1842,7 +1842,7 @@ async function openSession(
     continuesChat &&
     predecessor instanceof Session &&
     predecessor.supersededFor === "setup" &&
-    session.handoff === null &&
+    !session.handoff &&
     policy.handoffOnRenewal
   ) {
     replayTranscript = await isTranscriptSuccessor(deps.sessionRepository, predecessor);
@@ -5250,12 +5250,14 @@ class AgentSessionImpl implements AgentSession {
             if (
               accepted.providerId === "opencode" &&
               accepted.modelThreadId &&
-              this.session.modelThreadId !== accepted.modelThreadId
+              (this.session.provider !== "opencode" ||
+                this.session.modelThreadId !== accepted.modelThreadId)
             ) {
               const model = this.autoPicked || this.pinForgotten ? undefined : accepted.model;
               this.session.recordTurn({
                 provider: "opencode",
                 modelThreadId: accepted.modelThreadId,
+                reasoningEffort: null,
                 model,
               });
               this.sessionPin = model ? { providerId: "opencode", model } : undefined;
