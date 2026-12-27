@@ -36,7 +36,7 @@ function follow(answer = reply) {
 const end = { type: "result", text: "done", tokens };
 
 function fixture(
-  events: object[],
+  events: Array<{ type: string; [key: string]: unknown }>,
   park = false,
   stopDuring = false,
   stopOn?: "tool_use" | "tool_result",
@@ -256,7 +256,11 @@ it("separates last context size from all steps billed at the output limit", asyn
   ]);
   expect(await f.run()).toMatchObject({
     type: "error",
-    accounting: { context: { usedTokens: 7 }, usage: { inputTokens: 10 } },
+    accounting: {
+      stop: { reason: "max_tokens" },
+      context: { usedTokens: 7 },
+      usage: { inputTokens: 10 },
+    },
   });
 });
 

@@ -445,11 +445,13 @@ export async function runOpenCodeTurn(
             model,
             stop: {
               reason:
-                item.type === "blocked" || (upstreamFailed && stopped)
-                  ? "error"
-                  : stopped
-                    ? "interrupted"
-                    : "completed",
+                item.type === "blocked" && item.reason === "output_limit"
+                  ? "max_tokens"
+                  : item.type === "blocked" || (upstreamFailed && stopped)
+                    ? "error"
+                    : stopped
+                      ? "interrupted"
+                      : "completed",
             },
             context:
               tokens?.lastInput !== undefined
