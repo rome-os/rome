@@ -17,6 +17,7 @@ import { isReloadHeld } from "@/lib/reload-holds";
 import { ConciergeQuickBar, type ConciergeQuickBarProps } from "./ConciergeQuickBar";
 import { joinMemory, splitMemory } from "./memory-text";
 import { quickTasks } from "./quick-tasks";
+import { chatSettingsKey } from "./use-working-folders";
 
 rs.mock("@/lib/chat-api", () => ({
   ...chatApiModule,
@@ -443,10 +444,12 @@ describe("ConciergeQuickBar", () => {
     show();
     expect((await screen.findByText("Rome")).closest("button")?.textContent).toBe("Rome+1");
     cleanup();
+    client.clear();
     holds([mac]);
     show();
     expect((await screen.findByText("Rome")).closest("button")?.textContent).toBe("Rome");
     cleanup();
+    client.clear();
     holds([]);
     show();
     // Not offered before the list is read.
@@ -454,16 +457,16 @@ describe("ConciergeQuickBar", () => {
     expect(await screen.findByText("Add folder")).toBeTruthy();
   });
 
-  it("follows a folder removed in its layer, and one the Concierge adds in a turn", async () => {
+  it("follows a folder removed in its layer, and one added elsewhere", async () => {
     const server = serve(["rome"]);
     const user = userEvent.setup();
-    const { rerender } = render(bar({ turnEnds: 0 }));
+    show();
     const layer = await openFolders(user);
     await user.click(await within(layer).findByRole("button", { name: "Remove rome" }));
     await within(layer).findByText("Saved");
     expect((await foldersEntry()).textContent).toBe("Add folder");
     server.paths = ["garden"];
-    rerender(bar({ turnEnds: 1 }));
+    void client.invalidateQueries({ queryKey: chatSettingsKey("topic-1") });
     await waitFor(async () => expect((await foldersEntry()).textContent).toBe("garden"));
   });
 

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { ConciergeChatSettings, WorkingFolder } from "@rome/api-types/concierge";
@@ -12,82 +12,60 @@ type FolderEdit = (current: WorkingFolder[]) => WorkingFolder[];
 /** How often one folder edit is made again on a list someone else keeps changing. */
 const EDIT_TRIES = 3;
 
+/** A Concierge chat's settings, which the open chat marks stale when a turn or a teammate may have changed them. */
+export const chatSettingsKey = (chatId: string) => ["chat-settings", chatId] as const;
+
 /**
  * A Concierge chat's working folders, for the quick bar's entry and its layer.
- * Each edit is stored as it is made. The list is read again as the layer opens
- * and after each turn, as the Concierge can change it in one.
+ * Each edit is stored as it is made. The list is read again as the layer opens.
  */
 export function useWorkingFolders({
   chatId,
   open,
-  turnEnds,
 }: {
   chatId: string;
   /** Whether the layer shows, which tells a failed save itself. */
   open: boolean;
-  /** Counts the chat's finished turns. */
-  turnEnds: number;
 }) {
   const { t } = useTranslation("chat");
-  // The last answer stays cached, so a chat opened again names its folders at once.
   const queryClient = useQueryClient();
-  const [settings, setSettings] = useState<ConciergeChatSettings | null>(
-    () => queryClient.getQueryData<ConciergeChatSettings>(["chat-settings", chatId]) ?? null,
-  );
-  const stored = useRef(settings);
-  // Moves with each read, edit and stored answer, so a read that one of them
-  // overtook is dropped.
-  const version = useRef(0);
-  const show = useCallback(
-    (answer: ConciergeChatSettings) => {
-      version.current++;
-      stored.current = answer;
-      setSettings(answer);
-      queryClient.setQueryData(["chat-settings", chatId], answer);
+  const queryKey = chatSettingsKey(chatId);
+  const {
+    data: settings,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey,
+    // Read once no edit is left running, so the answer holds them all.
+    queryFn: async () => {
+      await foldersStored(chatId);
+      return getChatSettings(chatId);
     },
-    [chatId, queryClient],
-  );
+  });
+  const show = (answer: ConciergeChatSettings) => queryClient.setQueryData(queryKey, answer);
   // Edits not stored yet. The list shows them made on the stored one, so each
   // is one addition or removal that keeps what someone else changed.
   const [edits, setEdits] = useState<FolderEdit[]>([]);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const layerShows = useRef(open);
 
-  const read = useCallback(async () => {
-    await foldersStored(chatId);
-    const at = ++version.current;
-    try {
-      const answer = await getChatSettings(chatId);
-      if (at !== version.current) return;
-      show(answer);
-      setLoadFailed(false);
-    } catch {
-      if (at === version.current) setLoadFailed(true);
-    }
-  }, [chatId, show]);
-
-  // `turnEnds` is why to read again.
-  useEffect(() => {
-    void read();
-  }, [read, turnEnds]);
   useEffect(() => {
     layerShows.current = open;
     if (!open) return;
-    setLoadFailed(false);
     setSaveError(null);
     setSaved(false);
-    void read();
+    void refetch();
     return () => {
       layerShows.current = false;
     };
-  }, [open, read]);
+  }, [open, refetch]);
 
   /** Stores `edit` made on the stored list, and again on the list as it is when someone changed it. */
   const store = async (edit: FolderEdit) => {
     for (let tries = 1; ; tries++) {
-      const before = stored.current?.workingFolders ?? [];
+      const before =
+        queryClient.getQueryData<ConciergeChatSettings>(queryKey)?.workingFolders ?? [];
       const next = edit(before);
       // Someone else made the same change.
       if (next.length === before.length) return;
@@ -108,7 +86,8 @@ export function useWorkingFolders({
     }
   };
   const change = (edit: FolderEdit) => {
-    version.current++;
+    // A read on its way would put back the list from before this edit.
+    void queryClient.cancelQueries({ queryKey });
     setSaveError(null);
     setEdits((current) => [...current, edit]);
     queueSave(chatId, "folders", async () => {
@@ -125,17 +104,18 @@ export function useWorkingFolders({
         return false;
       } finally {
         setEdits((current) => current.filter((other) => other !== edit));
+        void queryClient.invalidateQueries({ queryKey });
       }
     });
   };
 
   return {
     /** The list with the edits under way, or null until it is first read. */
-    folders: settings && edits.reduce((list, edit) => edit(list), settings.workingFolders),
+    folders: settings ? edits.reduce((list, edit) => edit(list), settings.workingFolders) : null,
     canEdit: settings?.canEdit !== false,
     saving: edits.length > 0,
     saved,
-    error: saveError ?? (loadFailed && open ? t("chatSettings.loadFailed") : null),
+    error: saveError ?? (isError && open ? t("chatSettings.loadFailed") : null),
     change,
   };
 }

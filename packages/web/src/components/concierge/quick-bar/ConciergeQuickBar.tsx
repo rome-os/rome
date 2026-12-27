@@ -20,8 +20,6 @@ import { WorkingFoldersLayer } from "./WorkingFoldersLayer";
 
 export interface ConciergeQuickBarProps {
   chatId: string;
-  /** Counts the chat's finished turns, each of which may have changed its working folders. */
-  turnEnds?: number;
   /** The chat's model pick, or undefined while it cannot be changed. */
   model?: {
     value: string;
@@ -61,7 +59,6 @@ type LayerKey = "folders" | "model" | "memory" | "tasks" | "outputs";
  */
 export function ConciergeQuickBar({
   chatId,
-  turnEnds = 0,
   model,
   tasksNeedYou = false,
   onOpenTasks,
@@ -88,7 +85,7 @@ export function ConciergeQuickBar({
     >
       <div className="flex min-w-0 items-center gap-1 px-1">
         {model ? <ModelChip {...layer("model")} model={model} /> : null}
-        <FoldersEntry {...layer("folders")} chatId={chatId} turnEnds={turnEnds} />
+        <FoldersEntry {...layer("folders")} chatId={chatId} />
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {onOpenTasks ? (
             <QuickLayer
@@ -279,17 +276,15 @@ const folderName = (folder: WorkingFolder) =>
 /** The chat's working folders: the first one's name and how many more there are, or Add folder. */
 function FoldersEntry({
   chatId,
-  turnEnds,
   open,
   onOpenChange,
 }: {
   chatId: string;
-  turnEnds: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const { t } = useTranslation("chat");
-  const working = useWorkingFolders({ chatId, open, turnEnds });
+  const working = useWorkingFolders({ chatId, open });
   const names = working.folders?.map(folderName);
   const heading = t("chatSettings.folders");
   // Only the icon until the list is read, so it never offers Add folder on a guess.
