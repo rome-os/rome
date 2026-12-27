@@ -297,7 +297,6 @@ export async function runOpenCodeTurn(
               name,
               input,
             });
-            executing = false;
             clearTimeout(timer);
             timer = watch();
           }
@@ -334,6 +333,7 @@ export async function runOpenCodeTurn(
             pause: grant.paused,
             text,
           });
+          executing = false;
           if (stop.aborted) interrupt();
           break;
         }
