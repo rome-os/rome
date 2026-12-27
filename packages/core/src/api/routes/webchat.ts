@@ -4918,6 +4918,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           409,
         );
       }
+      if (
+        !session.largeModelSelection &&
+        branchThread.provider === "opencode" &&
+        (!branchThread.model || !(await deps.nextModel?.canSelectOpenCode?.(branchThread.model)))
+      ) {
+        return answer({ error: "The selected model is unavailable" }, 409);
+      }
     }
 
     // The session's open interactions gate resolution: a resolution turn is

@@ -129,7 +129,7 @@ A session is in use from the moment a caller acquires it, by opening or resuming
 
 ## Model pin
 
-A session remembers the concrete model that produced its history — the **session model pin**. A chat runs either on the [default provider](../domains/agents.md#default-provider) it follows, or on an [exact selection](../domains/agents.md#exact-selection). Within one provider, the pin keeps the model the chat last ran, so its prompt cache survives an entitlement or setting change mid-thread. The pin never holds a chat on another provider than the one it runs on ([ADR](../adrs/default-provider-over-automatic-failover.md)).
+A session remembers the concrete model that produced its history — the **session model pin**. A chat runs either on the [default provider](../domains/agents.md#default-provider) it follows, or on an [exact selection](../domains/agents.md#exact-selection). Within one provider, the pin keeps the model the chat last ran, so its prompt cache survives an entitlement or setting change mid-thread. An OpenCode pin keeps the exact upstream model even across a default-provider change. An unavailable model stops the turn rather than switching providers. Where the chat allows model selection, choosing Auto releases that pin. A fork without a model picker stays unavailable until its model returns. For Claude and GPT, the pin never holds a chat on another provider than the one it runs on ([ADR](../adrs/default-provider-over-automatic-failover.md)).
 
 **Contracts:**
 

@@ -393,11 +393,23 @@ describe("an unchecked move keeps every existing chat", () => {
     expect(providers.heldProvider("webchat:empty")).toBeUndefined();
   });
 
-  it("an exact OpenCode pick releases a login hold and Auto forgets the OpenCode pin", async () => {
-    const { providers, forgot } = await setup();
+  it("an unrun OpenCode pick releases a login hold but Auto keeps the last Claude pin", async () => {
+    const { providers, forgot } = await setup({
+      lastModel: { fast: { providerId: "anthropic", model: "claude-sonnet-5-5" } },
+    });
     await providers.beforeDefaultChange(unchecked);
     await providers.pick("fast", "opencode/google/gemini-3.8-flash");
     expect(providers.heldProvider("webchat:fast")).toBeUndefined();
+    await providers.pick("fast", null);
+    expect(forgot).toEqual([]);
+  });
+
+  it("Auto drops the last OpenCode pin even after a different pick that never ran", async () => {
+    const { providers, forgot } = await setup({
+      lastModel: { fast: { providerId: "opencode", model: "google/gemini-3.8-flash" } },
+    });
+    await providers.pick("fast", "opencode/google/gemini-3.8-flash");
+    await providers.pick("fast", "anthropic/claude-sonnet-5-5");
     await providers.pick("fast", null);
     expect(forgot).toEqual(["fast"]);
   });

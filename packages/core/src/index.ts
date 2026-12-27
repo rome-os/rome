@@ -2071,9 +2071,10 @@ async function main() {
     currentDefault: () => defaultProviders.current(),
     ranSince: (since) => sessionRepository.continuityKeysSince(since),
     selectModel: (chatId, agentName, selection) =>
-      agentSessionManager
-        .find({ agentName: agentName ?? "main", channelThreadKey: webchatSessionKey(chatId) })
-        ?.selectModel(selection),
+      agentSessionManager.pickModel(
+        { agentName: agentName ?? "main", channelThreadKey: webchatSessionKey(chatId) },
+        selection,
+      ),
     lastModel: async (chatId, agentName) => {
       const agent = agentLoader.find(agentName ?? "main")?.name ?? agentName ?? "main";
       const session = await sessionRepository.current(webchatSessionKey(chatId), agent);

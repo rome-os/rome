@@ -465,12 +465,12 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         const chat = await deps.webchatRepo.getSession(chatId);
         if (!chat) return;
         const stored = selection ?? autoSelection(chat);
-        if (
-          !selection &&
-          isModelSelectionId(chat.largeModelSelection) &&
-          MODEL_SELECTIONS[chat.largeModelSelection].providerId === "opencode"
-        ) {
-          await deps.forgetModel?.(chatId, chat.agentName ?? null);
+        if (!selection) {
+          // A pick can change before a turn replaces the session's actual pin.
+          const agentName = chat.agentName ?? null;
+          if ((await deps.lastModel?.(chatId, agentName))?.providerId === "opencode") {
+            await deps.forgetModel?.(chatId, agentName);
+          }
         }
         await deps.webchatRepo.updateSessionLargeModelSelection(
           chatId,

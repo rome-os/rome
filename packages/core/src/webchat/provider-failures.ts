@@ -429,6 +429,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     const reports = deps.accounts.read();
     if (failure.kind === "resolution") {
       const { payload } = failure;
+      if (payload.code === "model_unavailable" && !payload.provider) return null;
       const provider =
         payload.provider ??
         (() => {
