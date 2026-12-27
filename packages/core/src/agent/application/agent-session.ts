@@ -1466,9 +1466,18 @@ async function prepareSetup(
   };
 }
 
-async function isTranscriptSuccessor(repository: SessionRepository, id: string): Promise<boolean> {
-  const previous = await repository.predecessorOf(id);
-  return previous?.provider === "opencode";
+async function isTranscriptSuccessor(
+  repository: SessionRepository,
+  session: Session,
+  selection?: ModelSelectionId | null,
+): Promise<boolean> {
+  const previous = await repository.predecessorOf(session.id);
+  return (
+    previous !== null &&
+    (previous.provider === "opencode" ||
+      session.provider === "opencode" ||
+      !!openCodeCandidate(selection))
+  );
 }
 
 /**
@@ -1670,7 +1679,7 @@ async function openSession(
     !opts.isSubagent &&
     !resumed.modelThreadId &&
     ((changed && resumed.handoff !== null) ||
-      (await isTranscriptSuccessor(deps.sessionRepository, resumed.id)))
+      (await isTranscriptSuccessor(deps.sessionRepository, resumed, init.selectionId)))
   ) {
     // No turn ran on this handoff or transcript-only successor, so there is no
     // thread to hand off from: it takes the new setup in place, and keeps the
@@ -1709,7 +1718,7 @@ async function openSession(
       !(
         handsOff &&
         resumed.handoff === null &&
-        (await isTranscriptSuccessor(deps.sessionRepository, resumed.id))
+        (await isTranscriptSuccessor(deps.sessionRepository, resumed, init.selectionId))
       ) &&
       !(handsOff && (await lightReplayTooLarge(deps, resumed, init.threadContext?.romeSessionId)));
     if (reason) {
@@ -2017,9 +2026,14 @@ async function openSession(
         ? { imageReader: false as const }
         : {}),
       // OpenCode uses the upstream default, not the agent's Claude/Codex
-      // effort. Pass an explicit pick through so unsupported picks fail.
+      // effort. A live switch leaves the old opening effort behind.
+      // Explicit per-turn effort still reaches sendUserInput and fails.
       reasoningEffort:
-        resolution.modelProvider.id === "opencode" ? openedEffort : reasoningEffortOf(setup),
+        resolution.modelProvider.id === "opencode"
+          ? impl
+            ? undefined
+            : openedEffort
+          : reasoningEffortOf(setup),
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
       externalMcpServers: setup.source.externalMcpServers,

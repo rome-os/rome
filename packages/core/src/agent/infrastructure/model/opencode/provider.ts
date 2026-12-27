@@ -63,7 +63,6 @@ export function openCodeProvider(
       const inbox = new AsyncMessageQueue<Pending>();
       let pending: Pending | undefined;
       let closed = false;
-      let failed = false;
       let lifetime: Promise<void>;
       function close() {
         if (closed) return;
@@ -76,9 +75,8 @@ export function openCodeProvider(
         model,
         modelThreadId,
         events: events.iter(),
-        get needsNewThread() {
-          return failed;
-        },
+        // A failed owner is not authority to replace its thread. End the
+        // stream and reject sends; never advertise needsNewThread.
         async sendUserInput(input) {
           if (closed || pending) throw new Error("OpenCode session is closed or busy");
           if (
@@ -161,7 +159,6 @@ export function openCodeProvider(
                     ? "sending"
                     : "opening_or_idle",
             });
-            failed = true;
             close();
             const error = new Error("OpenCode session stopped unexpectedly");
             reject(error);

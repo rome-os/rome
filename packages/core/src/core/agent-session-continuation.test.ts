@@ -393,7 +393,12 @@ describe("continuation notice through Sessions", () => {
         handoffs: (resolver) => ({ ...handoffsOver("- recorded action")(resolver), fallback }),
       });
     let manager = fresh();
-    let session = await acquire(manager, "openai/gpt-6-luna");
+    let session = await manager.open(key, {
+      workingDir: directory,
+      threadContext,
+      selectionId: "openai/gpt-6-luna",
+      reasoningEffort: "high",
+    });
     await chatTurn(session, "Remember the blue bike.");
     if (mode === "cold") {
       await manager.shutdown();
@@ -403,6 +408,7 @@ describe("continuation notice through Sessions", () => {
     session = await acquire(manager, "opencode/google/gemini-3.8-flash");
     await chatTurn(session, "Which bike?");
     expect(openai.calls).toHaveLength(1);
+    expect(oc.opened[0]?.config.reasoningEffort).toBeUndefined();
     expect(oc.calls[0]?.prompt).toContain("Remember the blue bike.");
     expect(oc.calls[0]?.prompt).toContain("- recorded action");
     if (mode === "cold") {

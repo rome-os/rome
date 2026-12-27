@@ -73,7 +73,7 @@ it("fails a send before acceptance without a duplicate terminal", async () => {
     /^OpenCode session stopped unexpectedly$/,
   );
   expect((await session.events[Symbol.asyncIterator]().next()).done).toBe(true);
-  expect(session.needsNewThread).toBe(true);
+  expect(session.needsNewThread).not.toBe(true);
   await Promise.all([session.close(), session.close()]);
 });
 
@@ -185,4 +185,19 @@ it("sanitizes synchronous binder and driver failures", async () => {
       /^OpenCode session stopped unexpectedly$/,
     );
   }
+});
+
+it("does not authorize a fresh thread after a failed cold resume", async () => {
+  const driver = rs.fn<OpenCodeDriver>(async (request, use) => {
+    void use({ sessionID: request.resume!, run: async () => result });
+    throw new Error("unknown outcome");
+  });
+  const session = await openCodeProvider(driver).openSession({
+    ...params,
+    thread: { kind: "resume", modelThreadId: "original" },
+  });
+  expect((await session.events[Symbol.asyncIterator]().next()).done).toBe(true);
+  expect(session.needsNewThread).not.toBe(true);
+  await expect(session.sendUserInput(input)).rejects.toThrow("closed");
+  expect(driver).toHaveBeenCalledTimes(1);
 });
