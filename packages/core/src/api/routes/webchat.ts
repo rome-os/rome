@@ -4899,6 +4899,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return answer({ inputId, sessionId, turnId: null, disposition: "system_turn" }, 202);
     }
 
+    let forkSelection: ModelSelectionId | undefined;
     // A branch is visible in the sidebar from its 201, but its model thread
     // only exists once persistForkThread lands at first-answer completion.
     // Sending before then (or after a failed first answer) would acquire a
@@ -4918,12 +4919,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           409,
         );
       }
-      if (
-        !session.largeModelSelection &&
-        branchThread.provider === "opencode" &&
-        (!branchThread.model || !(await deps.nextModel?.canSelectOpenCode?.(branchThread.model)))
-      ) {
-        return answer({ error: "The selected model is unavailable" }, 409);
+      if (!session.largeModelSelection && branchThread.provider === "opencode") {
+        const candidate = openCodeCandidate("opencode/" + branchThread.model);
+        if (!candidate || !(await deps.nextModel?.canSelectOpenCode?.(candidate.modelId))) {
+          return answer({ error: "The selected model is unavailable" }, 409);
+        }
+        // Renewal may discard the old session row before model resolution.
+        forkSelection = candidate.id;
       }
     }
 
@@ -5227,7 +5229,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     try {
       modelSelection =
         session.parentSessionId !== null
-          ? resolveStoredModelSelection(largeModelSelection)
+          ? resolveStoredModelSelection(largeModelSelection ?? forkSelection)
           : await resolveSessionModelSelectionForTurn(
               {
                 id: sessionId,
@@ -5374,13 +5376,20 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         : ("warm" as const);
     let agentSess;
     try {
+      const opening = await deps.sessionOpeningFor(channelThreadKey, threadContext);
+      if (!forkSelection && modelSelection?.providerId === "opencode") {
+        // An Auto pick can supersede this send while uploads and context are prepared.
+        const latest = await deps.webchatRepo.getSession(sessionId);
+        if (!latest) return answer({ error: "Session not found" }, 404);
+        modelSelection = resolveStoredModelSelection(latest.largeModelSelection);
+      }
       agentSess = await deps.agentSessionManager.open(
         {
           agentName,
           channelThreadKey,
         },
         {
-          ...(await deps.sessionOpeningFor(channelThreadKey, threadContext)),
+          ...opening,
           kind: "conversation",
           workingDir,
           threadContext,

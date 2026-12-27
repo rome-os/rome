@@ -8714,13 +8714,27 @@ describe("Webchat API", () => {
       });
     });
 
-    it("runs a branch's own stored selection on its next send, not the first message's", async () => {
-      await deps.webchatRepo.updateSessionLargeModelSelection(
-        PROMOTED_ID,
-        "openai/gpt-6-luna",
-        "kept",
-      );
-      rs.spyOn(deps.sessionRepository, "current").mockResolvedValue(withThread(PROMOTED_ID));
+    it.each([
+      false,
+      true,
+    ])("carries a branch's own selection into a renewed session (pin only: %s)", async (pinOnly) => {
+      if (!pinOnly)
+        await deps.webchatRepo.updateSessionLargeModelSelection(
+          PROMOTED_ID,
+          "openai/gpt-6-luna",
+          "kept",
+        );
+      deps.nextModel = {
+        forChat: async () => null,
+        forNewChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async (model) => model === "google/gemini-3.8-flash",
+      };
+      rs.spyOn(deps.sessionRepository, "current").mockResolvedValue({
+        ...withThread(PROMOTED_ID),
+        provider: "opencode",
+        model: "google/gemini-3.8-flash",
+      } as unknown as Session);
       let selectionId: unknown = "unset";
       deps.agentSessionManager = fakeSessionManager(async (_key, init) => {
         selectionId = init?.selectionId;
@@ -8748,7 +8762,7 @@ describe("Webchat API", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: "and then?", largeModelSelection: "claude-opus" }),
       });
-      expect(selectionId).toBe("openai/gpt-6-luna");
+      expect(selectionId).toBe(pinOnly ? "opencode/google/gemini-3.8-flash" : "openai/gpt-6-luna");
     });
 
     it("resumes a branch under its persisted key even when a selection is sent", async () => {

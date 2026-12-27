@@ -2070,22 +2070,22 @@ async function main() {
     settings: settingsRepo,
     currentDefault: () => defaultProviders.current(),
     ranSince: (since) => sessionRepository.continuityKeysSince(since),
-    selectModel: (chatId, agentName, selection) =>
+    selectModel: (chatId, agentName, selection, channelThreadKey = webchatSessionKey(chatId)) =>
       agentSessionManager.pickModel(
-        { agentName: agentName ?? "main", channelThreadKey: webchatSessionKey(chatId) },
+        { agentName: agentName ?? "main", channelThreadKey },
         selection,
       ),
-    lastModel: async (chatId, agentName) => {
+    lastModel: async (chatId, agentName, channelThreadKey = webchatSessionKey(chatId)) => {
       const agent = agentLoader.find(agentName ?? "main")?.name ?? agentName ?? "main";
-      const session = await sessionRepository.current(webchatSessionKey(chatId), agent);
+      const session = await sessionRepository.current(channelThreadKey, agent);
       return session?.provider && session.model
         ? { providerId: session.provider, model: session.model }
         : null;
     },
     agentTier: (agentName) => agentLoader.find(agentName ?? "main")?.definition.tier,
     romeModel: (chat) => concierge.romeModel(chat),
-    forgetModel: async (chatId, agentName) => {
-      const key = { agentName: agentName ?? "main", channelThreadKey: webchatSessionKey(chatId) };
+    forgetModel: async (chatId, agentName, channelThreadKey = webchatSessionKey(chatId)) => {
+      const key = { agentName: agentName ?? "main", channelThreadKey };
       const live = agentSessionManager.find(key);
       if (live?.forgetModel) return live.forgetModel();
       const agent = agentLoader.find(agentName ?? "main")?.name ?? agentName ?? "main";
