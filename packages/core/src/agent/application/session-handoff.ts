@@ -71,7 +71,7 @@ export async function writeRenewalHandoff(
 ): Promise<string | null> {
   // A background handoff may neither reopen this route nor send its
   // transcript to a small model on the default account.
-  if (input.retired.provider === "opencode") return null;
+  if (input.retired.provider === "opencode" || input.signal?.aborted) return null;
   const started = Date.now();
   const work = async (): Promise<string | null> => {
     if (input.thread !== null) {
@@ -96,6 +96,7 @@ export async function writeRenewalHandoff(
       }
     }
     try {
+      if (input.signal?.aborted) return null;
       const handoff = await deps.handoffs.fallback(input.chatId, input.agentName);
       if (input.signal?.aborted) return null;
       deps.log.info("session_handoff.written", {
