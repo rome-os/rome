@@ -151,7 +151,14 @@ it("does not expose the gateway error or retry it", async () => {
     yield "first";
     throw new Error("sensitive upstream payload");
   });
-  await expect(f.run()).rejects.toThrow(/^OpenCode turn did not settle$/);
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (!f.call.mock.calls.length) return next();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(f.sent.at(-1)).toMatchObject({ type: "interrupt" });
+    return { ...f.sent.at(-1), type: "interrupted" };
+  };
+  expect(await f.run()).toEqual({ type: "error", error: "OpenCode model request failed" });
   expect(f.call).toHaveBeenCalledTimes(1);
 });
 

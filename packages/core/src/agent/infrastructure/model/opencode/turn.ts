@@ -83,6 +83,7 @@ export async function runOpenCodeTurn(
   let relay: Promise<void> | undefined;
   let partial = "";
   let upstreamFailed = false;
+  let terminal = false;
   let size = 0;
   let rejectTurn!: (error: Error) => void;
   const failure = new Promise<never>((_, reject) => {
@@ -101,22 +102,20 @@ export async function runOpenCodeTurn(
     worker.send({ type: "interrupt", id }).catch(fail);
   }
   async function forward(body: z.infer<typeof request>) {
-    let started = false;
     try {
       for await (const text of turn.stream(body, signal)) {
         if (signal.aborted) return;
-        started = true;
         if (!interrupted) timer.refresh();
         size += text.length;
-        if (text.length > 262144 || size > 8_000_000) invalid();
-        await worker.send({ type: "chunk", id, text });
+        // SSE metadata repeats for every token, not just once per response.
+        if (text.length > 262144 || size > 32_000 * 1024) return fail();
+        await worker.send({ type: "chunk", id, text }).catch(fail);
       }
       if (!signal.aborted) await worker.send({ type: "end", id }).catch(fail);
     } catch {
       if (signal.aborted) return;
-      if (started) return fail();
-      // No bytes reached the SDK. Ask it to settle the consumed input
-      // before reporting the failure. Never issue a second request.
+      if (terminal) return fail();
+      // Only an acknowledged interrupt can settle a dropped stream.
       upstreamFailed = true;
       interrupt();
     }
@@ -169,12 +168,14 @@ export async function runOpenCodeTurn(
           break;
         case "interrupted":
         case "result": {
+          terminal = true;
           const stopped = item.type === "interrupted";
           if (!consumed || (stopped ? !interrupted : !relay)) invalid();
           await relay;
           if (lifetime.signal.aborted || worker.signal.aborted) invalid();
           if (upstreamFailed) {
             if (!stopped) invalid();
+            if (partial) turn.emit({ type: "text", content: partial, turnPhase: "final" });
             return { type: "error", error: "OpenCode model request failed" };
           }
           const content = stopped ? partial : item.text;
