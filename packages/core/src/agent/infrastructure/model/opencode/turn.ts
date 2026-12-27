@@ -185,8 +185,8 @@ export async function runOpenCodeTurn(
         }
         case "delta":
           if (!relay) invalid();
+          partial += item.text;
           if (!interrupted) {
-            partial += item.text;
             turn.emit({ type: "text_delta", content: item.text });
           }
           break;

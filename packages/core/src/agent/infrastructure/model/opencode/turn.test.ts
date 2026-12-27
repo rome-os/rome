@@ -305,3 +305,20 @@ it("interrupts rather than ending a truncated SSE response", async () => {
   };
   expect(await f.run()).toMatchObject({ type: "error" });
 });
+
+it("keeps a last persisted delta without streaming it after Stop", async () => {
+  const f = fixture([
+    accepted,
+    consumed,
+    request,
+    { type: "delta", text: "tail" },
+    { type: "interrupted" },
+  ]);
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (f.call.mock.calls.length) f.stop.abort();
+    return next();
+  };
+  expect(await f.run()).toMatchObject({ content: "tail" });
+  expect(f.seen.map((e) => e.type)).toEqual(["input_status", "text"]);
+});
