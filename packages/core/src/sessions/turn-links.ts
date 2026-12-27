@@ -30,6 +30,17 @@ export interface TurnLink {
   readonly inputState: AgentInputState | null;
 }
 
+// Both message stores use the same input columns. Check both ends: a pick
+// can change after admission, including a switch back before a restart.
+// Preserve the existing continuation rule for ordinary Claude and GPT chats.
+export const interruptedInputState = sql`CASE
+  WHEN input_state = 'queued' AND (
+    input_opencode_model IS NOT NULL OR session_id IN (
+      SELECT id FROM rome_sessions WHERE large_model_selection LIKE 'opencode/%'
+    )
+  ) THEN 'cancelled'
+  ELSE 'unknown' END`;
+
 export class TurnLinks {
   /**
    * The messages whose wake is still being decided, each with how many of
@@ -111,10 +122,11 @@ export class TurnLinks {
     sessionId: string,
     turnId: string | null = null,
     inputState: AgentInputState | null = null,
+    inputOpenCodeModel?: string,
   ): void {
     this.db.run(sql`
-      INSERT INTO agent_turn_messages (message_id, session_id, turn_id, role, input_state)
-      VALUES (${messageId}, ${sessionId}, ${turnId}, 'prompt', ${inputState})
+      INSERT INTO agent_turn_messages (message_id, session_id, turn_id, role, input_state, input_opencode_model)
+      VALUES (${messageId}, ${sessionId}, ${turnId}, 'prompt', ${inputState}, ${inputOpenCodeModel ?? null})
       ON CONFLICT (message_id, session_id) DO UPDATE SET
         role = 'prompt',
         -- A message only caught up on becomes a prompt of its own turn, queued
@@ -122,7 +134,8 @@ export class TurnLinks {
         turn_id = CASE WHEN agent_turn_messages.role = 'prompt'
           THEN coalesce(excluded.turn_id, agent_turn_messages.turn_id)
           ELSE excluded.turn_id END,
-        input_state = coalesce(excluded.input_state, agent_turn_messages.input_state)
+        input_state = coalesce(excluded.input_state, agent_turn_messages.input_state),
+        input_opencode_model = coalesce(agent_turn_messages.input_opencode_model, excluded.input_opencode_model)
     `);
   }
 
@@ -151,11 +164,10 @@ export class TurnLinks {
     `);
   }
 
-  /** Only submitted or accepted inputs have uncertain delivery. A queued
-   *  input has no dispatcher after a restart and must not enter a handoff. */
+  /** Settle the previous process's pending prompts before recovery. */
   forgetInputsInFlight(): void {
     this.db.run(sql`
-      UPDATE agent_turn_messages SET input_state = CASE WHEN input_state = 'queued' THEN 'cancelled' ELSE 'unknown' END
+      UPDATE agent_turn_messages SET input_state = ${interruptedInputState}
       WHERE input_state IN ('queued', 'submitted', 'accepted')
     `);
   }

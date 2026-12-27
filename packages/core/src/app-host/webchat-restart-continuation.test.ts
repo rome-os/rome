@@ -287,7 +287,7 @@ describe("startup restart continuation", () => {
     "queued",
     "accepted",
     "consumed",
-  ] as const)("recovers only dispatched input after a %s steer", async (state) => {
+  ] as const)("preserves ordinary restart recovery after a %s steer", async (state) => {
     await interrupted();
     await repo.recordUserInput(
       "steered",
@@ -304,12 +304,46 @@ describe("startup restart continuation", () => {
     const { agent, runner } = backend();
     await continueInterruptedTurns(await repo.endInterruptedTurns(DAY), repo, runner);
     expect(agent.calls).toHaveLength(1);
-    expect(agent.calls[0]?.prompt).toContain("Finish the work");
-    expect(agent.calls[0]?.prompt.includes("Also run tests")).toBe(state !== "queued");
+    expect(agent.calls[0]?.prompt).toContain("Finish the work\n\nAlso run tests");
   });
 
-  it("does not recover a system turn from a cancelled guardian input", async () => {
+  it("excludes a queued OpenCode message after the owner switches back before restart", async () => {
     await interrupted();
+    await repo.updateSessionLargeModelSelection(
+      "chat",
+      "opencode/google/gemini-3.8-flash",
+      "owner",
+    );
+    await repo.recordUserInput(
+      "queued",
+      "chat",
+      JSON.stringify([{ type: "text", content: "for Gemini only" }]),
+      undefined,
+      undefined,
+      undefined,
+      "google/gemini-3.8-flash",
+    );
+    await repo.updateUserInput("chat", {
+      type: "input_status",
+      inputId: "queued",
+      turnId: "chat-turn",
+      state: "queued",
+    });
+    await repo.updateSessionLargeModelSelection("chat", "openai/gpt-6-luna", "owner");
+    await repo.recoverInterruptedInputs();
+    const [turn] = await repo.endInterruptedTurns(DAY);
+    expect(repo.canContinueAfterRestart(turn!)).toBe(true);
+    expect(repo.getRestartGuardianPrompt(turn!)).toBe("Finish the work");
+    expect((await repo.getUserInput("chat", "queued"))?.inputState).toBe("cancelled");
+  });
+
+  it("does not move a queued first prompt to OpenCode on restart", async () => {
+    await interrupted();
+    await repo.updateSessionLargeModelSelection(
+      "chat",
+      "opencode/google/gemini-3.8-flash",
+      "owner",
+    );
     await repo.updateUserInput("chat", {
       type: "input_status",
       inputId: "chat-input",
