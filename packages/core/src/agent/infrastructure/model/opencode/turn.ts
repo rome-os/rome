@@ -86,7 +86,13 @@ const event = z.discriminatedUnion("type", [
     input: z.record(z.string(), z.json()),
   }),
   z.strictObject({ type: z.literal("delta"), id, text: z.string() }),
-  z.strictObject({ type: z.literal("interrupted"), id }),
+  z.strictObject({ type: z.literal("interrupted"), id, tokens: tokens.optional() }),
+  z.strictObject({
+    type: z.literal("blocked"),
+    id,
+    reason: z.enum(["step_limit", "invalid_tool_input"]),
+    tokens,
+  }),
   z.strictObject({
     type: z.literal("result"),
     id,
@@ -136,10 +142,13 @@ export async function runOpenCodeTurn(
     (inputId === undefined ? randomUUID() : createHash("sha256").update(inputId).digest("hex"));
   const lifetime = new AbortController();
   const signal = AbortSignal.any([worker.signal, stop, lifetime.signal]);
-  const grant = turn.grant?.(id, signal);
+  // Stop prevents new effects. A dispatched effect must still report its
+  // outcome before the worker can acknowledge interruption.
+  const grant = turn.grant?.(id, AbortSignal.any([worker.signal, lifetime.signal]));
+  let executing = false;
   let step = 0;
   const calls = new Set<string>();
-  const effects = new Map<string, { name: string; input: unknown; text?: string }>();
+  const effects = new Map<string, { name: string; input: unknown; text: string }>();
   let accepted = false;
   let consumed = false;
   let interrupted = false;
@@ -158,13 +167,15 @@ export async function runOpenCodeTurn(
     lifetime.abort();
     rejectTurn(new Error("OpenCode turn did not settle"));
   };
-  let timer = setTimeout(() => {
-    if (!relay || interrupted) return fail();
-    upstreamFailed = true;
-    interrupt();
-  }, 120_000);
+  const watch = () =>
+    setTimeout(() => {
+      if (!relay || interrupted) return fail();
+      upstreamFailed = true;
+      interrupt();
+    }, 120_000);
+  let timer = watch();
   function interrupt() {
-    if (!consumed || interrupted) return;
+    if (!consumed || interrupted || executing) return;
     interrupted = true;
     upstream.abort();
     clearTimeout(timer);
@@ -219,17 +230,23 @@ export async function runOpenCodeTurn(
           if (stop.aborted) interrupt();
           break;
         case "tool": {
+          if (interrupted) break;
           if (
             !grant ||
             !consumed ||
             !relay ||
             calls.has(item.callID) ||
-            signal.aborted ||
+            step >= 8 ||
             !grant.definitions.some((tool) => tool.name === item.name)
           )
             invalid();
           await relay;
+          if (interrupted) break;
           signal.throwIfAborted();
+          if (partial) {
+            turn.emit({ type: "text", content: partial, turnPhase: "commentary" });
+            partial = "";
+          }
           const { name, input, callID, messageID } = item;
           const tool = name.replace(/^rome_(actions|skills|ask_user|subagents)_/, "");
           calls.add(callID);
@@ -238,6 +255,8 @@ export async function runOpenCodeTurn(
           if (grant.paused) {
             output = { isError: true, content: [{ type: "text", text: "Turn paused" }] };
           } else {
+            executing = true;
+            clearTimeout(timer);
             output = await grant.execute({
               sessionID: worker.sessionID,
               inputID: id,
@@ -246,8 +265,10 @@ export async function runOpenCodeTurn(
               name,
               input,
             });
+            executing = false;
+            timer = watch();
           }
-          signal.throwIfAborted();
+          worker.signal.throwIfAborted();
           if (!grant.settled) invalid();
           turn.emit({
             type: "tool_result",
@@ -257,7 +278,11 @@ export async function runOpenCodeTurn(
             isError: output.isError,
           });
           const text = output.content.map((block) => block.text).join("\n");
-          effects.set(callID, { name, input, text: output.isError ? undefined : text });
+          // OpenCode 2.6.7 encodes a thrown plugin error as this JSON tool message.
+          const expected = output.isError
+            ? JSON.stringify({ error: { type: "unknown", message: text }, content: [] })
+            : text;
+          effects.set(callID, { name, input, text: expected });
           await worker.send({
             type: "tool_reply",
             id,
@@ -267,6 +292,7 @@ export async function runOpenCodeTurn(
             pause: grant.paused,
             text,
           });
+          if (stop.aborted) interrupt();
           break;
         }
         case "request": {
@@ -312,12 +338,7 @@ export async function runOpenCodeTurn(
             for (const c of assistant.tool_calls) {
               const sent = effects.get(c.id);
               const answer = results.find((m) => m.role === "tool" && m.tool_call_id === c.id);
-              if (
-                !sent ||
-                sent.name !== c.function.name ||
-                !answer ||
-                (sent.text !== undefined && answer.content !== sent.text)
-              )
+              if (!sent || sent.name !== c.function.name || !answer || answer.content !== sent.text)
                 invalid();
               try {
                 if (!isDeepStrictEqual(sent.input, JSON.parse(c.function.arguments))) invalid();
@@ -339,6 +360,7 @@ export async function runOpenCodeTurn(
             turn.emit({ type: "text_delta", content: item.text });
           }
           break;
+        case "blocked":
         case "paused":
         case "interrupted":
         case "result": {
@@ -346,7 +368,7 @@ export async function runOpenCodeTurn(
           if (
             !consumed ||
             (stopped ? !interrupted : !relay) ||
-            Boolean(grant?.paused) !== (item.type === "paused") ||
+            (!stopped && Boolean(grant?.paused) !== (item.type === "paused")) ||
             (grant && !grant.settled) ||
             (item.type === "result" && effects.size)
           )
@@ -358,26 +380,33 @@ export async function runOpenCodeTurn(
             return { type: "error", error: "OpenCode model request failed" };
           }
           const content = item.type === "result" ? item.text : partial;
-          const tokens = stopped ? undefined : item.tokens;
+          const tokens = item.tokens;
           if (content) turn.emit({ type: "text", content, turnPhase: "final" });
-          return {
-            type: "result",
-            content,
-            reasoningEffort: "default",
-            accounting: {
-              provider: "opencode",
-              model,
-              stop: { reason: stopped ? "interrupted" : "completed" },
-              usage: {
-                inputTokens: tokens?.input ?? 0,
-                // OpenCode 2.6.7 counts visible output and reasoning separately.
-                outputTokens: tokens ? tokens.output + tokens.reasoning : 0,
-                reasoningTokens: tokens?.reasoning,
-                cacheReadTokens: tokens?.cache.read ?? 0,
-                cacheWriteTokens: tokens?.cache.write ?? 0,
-              },
+          const accounting = {
+            provider: "opencode",
+            model,
+            stop: {
+              reason: item.type === "blocked" ? "error" : stopped ? "interrupted" : "completed",
             },
-          };
+            usage: {
+              inputTokens: tokens?.input ?? 0,
+              // OpenCode 2.6.7 counts visible output and reasoning separately.
+              outputTokens: tokens ? tokens.output + tokens.reasoning : 0,
+              reasoningTokens: tokens?.reasoning,
+              cacheReadTokens: tokens?.cache.read ?? 0,
+              cacheWriteTokens: tokens?.cache.write ?? 0,
+            },
+          } as const;
+          if (item.type === "blocked")
+            return {
+              type: "error",
+              error:
+                item.reason === "step_limit"
+                  ? "OpenCode step limit reached"
+                  : "OpenCode rejected tool arguments",
+              accounting,
+            };
+          return { type: "result", content, reasoningEffort: "default", accounting };
         }
       }
       if (body && consumed && !relay && !signal.aborted) relay = forward(body, step);

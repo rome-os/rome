@@ -36,17 +36,20 @@ function follow(answer = reply) {
 const end = { type: "result", text: "done", tokens };
 
 function fixture(events: object[], park = false) {
+  const stop = new AbortController();
   const sent: object[] = [];
   const seen: ModelSessionEvent[] = [];
   const inbox = [{ type: "accepted" }, { type: "consumed" }, ...events];
   let id = "";
   let waiting = false;
-  const execute = rs.fn(async () => {
-    waiting = park;
-    return {
-      content: [{ type: "text" as const, text: park ? '{"pendingApproval":true}' : "found" }],
-    };
-  });
+  const execute = rs.fn(
+    async (): Promise<import("../../../domain/rome-tools.js").RomeToolResult> => {
+      waiting = park;
+      return {
+        content: [{ type: "text" as const, text: park ? '{"pendingApproval":true}' : "found" }],
+      };
+    },
+  );
   const stream = rs.fn(async function* () {
     yield "response";
   });
@@ -61,7 +64,9 @@ function fixture(events: object[], park = false) {
         },
         async next() {
           if (!inbox.length) throw new Error("Missing event");
-          return { id, ...inbox.shift() };
+          const item = inbox.shift();
+          if (item?.type === "result") await new Promise<void>((r) => setImmediate(r));
+          return { id, ...item };
         },
       },
       {
@@ -70,7 +75,7 @@ function fixture(events: object[], park = false) {
         text: "test",
         inputId: "one",
         stream,
-        stop: new AbortController().signal,
+        stop: stop.signal,
         accepted() {},
         emit: (event) => seen.push(event),
         grant: () => ({
@@ -84,7 +89,7 @@ function fixture(events: object[], park = false) {
         }),
       },
     );
-  return { run, execute, stream, seen, sent };
+  return { run, execute, stream, seen, sent, stop };
 }
 
 it("checks a tool round before streaming the next step", async () => {
@@ -133,4 +138,49 @@ it.each(
   await expect(f.run()).rejects.toThrow("Unexpected");
   expect(f.stream.mock.calls.length).toBeLessThanOrEqual(1);
   expect(f.execute.mock.calls.length).toBeLessThanOrEqual(1);
+});
+
+it("settles a dispatched effect before interrupting and never runs a sibling", async () => {
+  const f = fixture([request, tool, sibling, { type: "interrupted", tokens }]);
+  f.execute.mockImplementationOnce(async () => {
+    f.stop.abort();
+    return { content: [{ type: "text", text: "ok" }] };
+  });
+  expect(await f.run()).toMatchObject({
+    accounting: { stop: { reason: "interrupted" }, usage: { inputTokens: 10 } },
+  });
+  expect(f.execute).toHaveBeenCalledTimes(1);
+  expect(f.seen.at(-1)).toMatchObject({ type: "tool_result" });
+  expect(f.sent.at(-1)).toMatchObject({ type: "interrupt" });
+});
+it("checks the SDK error envelope and rejects a replacement success", async () => {
+  const error = { isError: true, content: [{ type: "text" as const, text: "Not found" }] };
+  const refused = fixture([request, tool, follow(), end]);
+  refused.execute.mockResolvedValueOnce(error);
+  await expect(refused.run()).rejects.toThrow("Unexpected");
+  expect(refused.stream).toHaveBeenCalledTimes(1);
+  const valid = fixture([
+    request,
+    tool,
+    follow({
+      ...reply,
+      content: JSON.stringify({ error: { type: "unknown", message: "Not found" }, content: [] }),
+    }),
+    end,
+  ]);
+  valid.execute.mockResolvedValueOnce(error);
+  expect(await valid.run()).toMatchObject({ type: "result" });
+});
+it("retains commentary before tools and keeps the bounded error's usage", async () => {
+  const f = fixture([
+    request,
+    { type: "delta", text: "checking" },
+    tool,
+    { type: "blocked", reason: "invalid_tool_input", tokens },
+  ]);
+  expect(await f.run()).toMatchObject({
+    type: "error",
+    accounting: { usage: { inputTokens: 10 } },
+  });
+  expect(f.seen).toContainEqual({ type: "text", content: "checking", turnPhase: "commentary" });
 });
