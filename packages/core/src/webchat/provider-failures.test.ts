@@ -489,6 +489,30 @@ describe("automatic recovery, the same in every chat", () => {
     expect(await after.failures.cards()).toEqual([]);
   });
 
+  it("reveals a blocked overload retry and releases the one-swap limit", async () => {
+    const chat: Row = {};
+    const queue = held();
+    const h = harness(
+      { chat },
+      { anthropic: reportOf("available") },
+      {
+        queue: queue.wait,
+        movedOnSince: () => chat.largeModelSelection?.startsWith("opencode/") === true,
+      },
+    );
+    await h.fail("chat", opusLimit);
+    chat.largeModelSelection = "opencode/google/gemini-3.8-flash";
+    queue.release();
+    await flush();
+    expect(h.runs).toHaveLength(0);
+    expect(h.shownCards("chat")).toHaveLength(1);
+    chat.largeModelSelection = null;
+    await h.fail("chat", opusLimit);
+    await flush();
+    expect(h.swaps).toEqual(["chat", "chat"]);
+    expect(h.runs).toHaveLength(1);
+  });
+
   it("moves a chat that follows the default to another model of the provider", async () => {
     const h = harness({ chat: {} }, { anthropic: reportOf("available") });
     await h.fail("chat", opusLimit);

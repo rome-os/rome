@@ -474,6 +474,9 @@ export class AgentRunner {
         tier: params.tier,
         mode: params.mode,
         checkpoint: params.sourceCheckpoint,
+        ...(params.expectedOpenCodeRoute !== undefined
+          ? { expectedOpenCodeRoute: params.expectedOpenCodeRoute }
+          : {}),
         threadContext: params.threadContext,
         continuityKey: params.persistThreadKey,
         ...(params.actor ? { actor: params.actor } : {}),

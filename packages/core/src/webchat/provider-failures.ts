@@ -494,62 +494,86 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     /** The failed turn it carries on, at that turn's tier. Absent, unknown: limited. */
     failedTurn?: string,
   ): Promise<void> => {
-    const asked = now().getTime();
-    const chat = await deps.webchatRepo.getSession(chatId);
-    if (openCodeCandidate(chat?.largeModelSelection)) return;
-    if (!chat) {
-      await decided?.(false);
-      return;
-    }
-    const sessionId = await deps.runtimeOf(chatId, agentName).catch(() => null);
-    if (!sessionId) {
-      log.warn("provider recovery has no session to run in", { chatId });
-      await decided?.(false);
-      return;
-    }
-    const actor = await deps.actorOf?.(chatId, failedTurn).catch(() => undefined);
-    const severalPeople = failedTurn ? deps.severalPeopleOf?.(chatId, failedTurn) === true : false;
-    await deps.runner.runAndReport(
-      {
-        agentName,
-        sessionId,
-        channel: "webchat",
-        threadId: chatId,
-        prompt: retryPrompt(provider),
-      },
-      {
-        inputLabel: "Provider recovery",
-        recoveringInput: true,
-        ...(actor ? { actor } : {}),
-        ...(severalPeople ? { severalPeople: true as const } : {}),
-        // At the tier of the turn it carries on (docs/design/access.md).
-        tierSource: { continues: failedTurn ?? null },
-        ...(clicked?.askedByGuardian ? { askedByGuardian: true as const } : {}),
-        shouldRun: () => {
-          // A restart cuts it: the card stays as it is, for a click or a message.
-          // The usage-limit continuation runs the turn already: its outcome settles the card.
-          if (stopped || resuming.has(chatId)) return false;
-          // Another recovery ran it meanwhile, or a newer failure replaced the card.
-          if (forCard && openCardOf.get(chatId) !== forCard) return false;
-          const runs = !(deps.movedOnSince?.(chatId, asked) ?? false);
-          if (!runs && decided) {
-            void deps.webchatRepo
-              .getSession(chatId)
-              .then((latest) =>
-                openCodeCandidate(latest?.largeModelSelection) ? undefined : decided(false),
-              )
-              .catch(() => undefined);
-          }
-          return runs;
+    const retryCard = !forCard && openCardOf.get(chatId);
+    let started = false;
+    try {
+      const asked = now().getTime();
+      const chat = await deps.webchatRepo.getSession(chatId);
+      if (openCodeCandidate(chat?.largeModelSelection)) return;
+      if (!chat) {
+        await decided?.(false);
+        return;
+      }
+      const sessionId = await deps.runtimeOf(chatId, agentName).catch(() => null);
+      if (!sessionId) {
+        log.warn("provider recovery has no session to run in", { chatId });
+        await decided?.(false);
+        return;
+      }
+      const actor = await deps.actorOf?.(chatId, failedTurn).catch(() => undefined);
+      const severalPeople = failedTurn
+        ? deps.severalPeopleOf?.(chatId, failedTurn) === true
+        : false;
+      await deps.runner.runAndReport(
+        {
+          agentName,
+          sessionId,
+          channel: "webchat",
+          threadId: chatId,
+          prompt: retryPrompt(provider),
         },
-        // The backend checks eligibility twice. A refused send never
-        // starts a turn, so it must not leave the card busy.
-        onStart: () => {
-          resuming.add(chatId);
-          void decided?.(true).catch(() => undefined);
+        {
+          inputLabel: "Provider recovery",
+          recoveringInput: true,
+          ...(actor ? { actor } : {}),
+          ...(severalPeople ? { severalPeople: true as const } : {}),
+          // At the tier of the turn it carries on (docs/design/access.md).
+          tierSource: { continues: failedTurn ?? null },
+          ...(clicked?.askedByGuardian ? { askedByGuardian: true as const } : {}),
+          shouldRun: () => {
+            // A restart cuts it: the card stays as it is, for a click or a message.
+            // The usage-limit continuation runs the turn already: its outcome settles the card.
+            if (stopped || resuming.has(chatId)) return false;
+            // Another recovery ran it meanwhile, or a newer failure replaced the card.
+            if (forCard && openCardOf.get(chatId) !== forCard) return false;
+            const runs = !(deps.movedOnSince?.(chatId, asked) ?? false);
+            if (!runs && decided) {
+              void deps.webchatRepo
+                .getSession(chatId)
+                .then((latest) =>
+                  openCodeCandidate(latest?.largeModelSelection) ? undefined : decided(false),
+                )
+                .catch(() => undefined);
+            }
+            return runs;
+          },
+          // The backend checks eligibility twice. A refused send never
+          // starts a turn, so it must not leave the card busy.
+          onStart: () => {
+            started = true;
+            resuming.add(chatId);
+            void decided?.(true).catch(() => undefined);
+          },
         },
-      },
-    );
+      );
+    } finally {
+      if (!started && retryCard && !stopped) {
+        const latest = await deps.webchatRepo.getSession(chatId);
+        if (openCodeCandidate(latest?.largeModelSelection)) {
+          // A model change cancels the retry, not the original failure.
+          await serial(async () => {
+            const cards = await readCards();
+            const card = cards.find((c) => c.messageId === retryCard);
+            if (!card?.part.retrying) return;
+            swapped.delete(chatId);
+            const { retrying: _retrying, ...visible } = card.part;
+            card.part = visible;
+            await deps.webchatRepo.updateMessageContent(card.messageId, content(card));
+            await writeCards(cards);
+          });
+        }
+      }
+    }
   };
 
   /**
@@ -1198,7 +1222,6 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       // Nothing of the turn reads as failed while its one retry waits: a
       // quiet card stands in for the error.
       await quietCard();
-      const retryCard = openCardOf.get(turn.chatId);
       const sessionId = turn.sessionId ?? (await deps.runtimeOf(turn.chatId, turn.agentName));
       if (!sessionId) return null;
       // The wait counts as recovering: a card's button meanwhile leaves the
@@ -1228,26 +1251,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         .finally(() => {
           if (token.started) recovering.delete(turn.chatId);
           if (runs.get(turn.chatId) === retry) runs.delete(turn.chatId);
-        })
-        .then(async () => {
-          // A new OpenCode pick cancels the retry, not the original
-          // failure. Reveal only its own still-pending card.
-          if (!token.started || !retryCard || stopped) return;
-          const latest = await deps.webchatRepo.getSession(turn.chatId);
-          if (!openCodeCandidate(latest?.largeModelSelection)) return;
-          await serial(async () => {
-            const cards = await readCards();
-            const card = cards.find((c) => c.messageId === retryCard);
-            if (!card?.part.retrying) return;
-            const { retrying: _retrying, ...visible } = card.part;
-            card.part = visible;
-            await deps.webchatRepo.updateMessageContent(card.messageId, content(card));
-            await writeCards(cards);
-          });
-        })
-        .catch((err: unknown) =>
-          log.warn("could not show the failed turn", { chatId: turn.chatId, error: String(err) }),
-        );
+        });
       runs.set(turn.chatId, retry);
       return null;
     }

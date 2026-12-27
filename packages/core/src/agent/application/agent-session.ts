@@ -254,6 +254,8 @@ export interface AgentTurnInput {
 
 /** A forked turn: what it says, and what the fork asks of its source (see `openFork`). */
 export interface ForkedAgentTurnInput extends AgentTurnInput, ForkRequest {
+  /** Source route at admission. Null means a Claude or GPT thread. */
+  expectedOpenCodeRoute?: string | null;
   /** Optional capability tier override for the forked turn. */
   tier?: ModelTier;
   /** Who the forked turn acts for: the person who asked for the fork. Absent, no one. */
@@ -3162,7 +3164,10 @@ class AgentSessionImpl implements AgentSession {
    */
   selectModel(selectionId: ModelSelectionId | null): void {
     if (selectionId) this.autoPicked = false;
-    if (openCodeCandidate(selectionId)) this.switchingHandoff?.abort();
+    if (openCodeCandidate(selectionId)) {
+      this.oneTurnSelection = undefined;
+      this.switchingHandoff?.abort();
+    }
     this.selectionId = selectionId ?? undefined;
   }
 
@@ -3183,7 +3188,7 @@ class AgentSessionImpl implements AgentSession {
   }
 
   selectModelForOneTurn(selectionId: ModelSelectionId): void {
-    this.oneTurnSelection = selectionId;
+    if (!this.selectedOpenCodeModel()) this.oneTurnSelection = selectionId;
   }
 
   private modelRequest(oneTurn?: ModelSelectionId): ModelResolutionRequest {
@@ -4139,6 +4144,7 @@ class AgentSessionImpl implements AgentSession {
     const { providerId, modelThreadId, needsNewThread } = this.modelSession;
     if (
       needsNewThread ||
+      (providerId === "opencode" && this.modelSession.model !== this.selectedOpenCodeModel()) ||
       position.provider !== providerId ||
       position.modelThreadId !== modelThreadId
     ) {
@@ -4180,6 +4186,16 @@ class AgentSessionImpl implements AgentSession {
     if (this.status === "closed") {
       throw new Error(`AgentSession ${this.sessionId} is closed`);
     }
+    // A fork may wait behind a source turn. A provider and thread ID
+    // alone do not distinguish two models served by the same adapter.
+    const expectedRoute =
+      input.expectedOpenCodeRoute === undefined
+        ? this.selectedOpenCodeModel()
+        : (input.expectedOpenCodeRoute ?? undefined);
+    const verifyRoute = () => {
+      if (expectedRoute !== this.selectedOpenCodeModel())
+        throw new Error("The chat model changed before this fork started.");
+    };
     this.activeForkedTurnCount++;
     this.lastActiveAt = Date.now();
     // Forked turns bracket their stream like regular turns; the ids are
@@ -4242,8 +4258,16 @@ class AgentSessionImpl implements AgentSession {
             if (this.status === "closed") {
               throw new Error(`AgentSession ${this.sessionId} is closed`);
             }
+            verifyRoute();
             await this.ensureModelSessionForTurn();
+            verifyRoute();
             const sourceModelSession = this.modelSession;
+            if (
+              (sourceModelSession.providerId === "opencode"
+                ? sourceModelSession.model
+                : undefined) !== expectedRoute
+            )
+              throw new Error("The fork source is on another model.");
             sourceLoginKind = sourceModelSession.loginKind;
             sourceModelThreadId = sourceModelSession.modelThreadId;
             if (!this.modelProvider) throw new Error("a code-backed agent session cannot fork");
@@ -4284,7 +4308,9 @@ class AgentSessionImpl implements AgentSession {
           },
         );
         disposeForkResources = forkOpen.dispose;
+        verifyRoute();
         forkSession = await modelProvider.openSession(forkOpen.params);
+        verifyRoute();
         forkLoginKind = forkSession.loginKind;
         // A limited fork opens with its tier line, as any limited turn does.
         const forkTierBlock = turnTierBlock(forkTier);

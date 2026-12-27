@@ -68,6 +68,8 @@ export interface RunParams extends SdkRunParams {
 }
 
 export interface ForkRunParams extends SdkForkRunParams {
+  /** Source route at admission. Null means a Claude or GPT thread. */
+  expectedOpenCodeRoute?: string | null;
   /**
    * Builds the channel-thread key to leave the completed fork resumable under,
    * from the fork session id that `fork` mints. When set, the fork
