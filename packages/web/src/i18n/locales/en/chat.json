@@ -860,10 +860,13 @@
     "mute": "Mute",
     "unmute": "Unmute",
     "end": "End voice conversation",
+    "hangUp": "End",
+    "fold": "Fold the call",
+    "unfold": "Show the call",
+    "took": "Voice conversation {{time}}",
     "state": {
-      "listening": "Listening",
-      "thinking": "Thinking",
-      "speaking": "Speaking",
+      "connecting": "Connecting",
+      "reconnecting": "Reconnecting",
       "muted": "Muted"
     },
     "inProgress": "Voice conversation in progress",

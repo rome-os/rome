@@ -40,6 +40,7 @@ import {
 } from "../db/repositories/settings.js";
 import type { WebChatRepository } from "../webchat/repository.js";
 import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
+import type { SessionActor } from "../access/session-actor.js";
 import type { SkillCatalog, TierSource } from "../agent/index.js";
 import { resolveWebchatLargeModelSelection } from "../core/model-selector.js";
 import type { AgentTurnFailedBeforeStart } from "../agent/index.js";
@@ -635,6 +636,12 @@ export interface SystemTurnOptions {
    *  `{ continues }` when it carries on a turn, such as a reminder or a
    *  recovery. Absent, it is Rome's own work. */
   tierSource?: TierSource;
+  /** Who the turn acts for. Absent, no one. */
+  actor?: SessionActor;
+  /** Checked right before the turn runs. False drops it. */
+  shouldRun?: () => boolean;
+  /** Called as the turn starts. */
+  onStart?: () => void;
 }
 
 /** A system turn's options, at Rome's own tier unless they name another. */
@@ -2447,6 +2454,19 @@ export class ConciergeService {
     options: SystemTurnOptions = {},
   ): Promise<boolean> {
     return (await this.systemTurnOutcome(chatId, prompt, options)) === "completed";
+  }
+
+  /**
+   * {@link runSystemTurn} for what concerns `chatId` alone, such as its voice
+   * conversation: with that chat archived or gone, no turn runs.
+   */
+  async runTurnInChat(
+    chatId: string,
+    prompt: string,
+    options: SystemTurnOptions,
+  ): Promise<boolean> {
+    if (!(await this.conciergeChat(chatId))) return false;
+    return this.runSystemTurn(chatId, prompt, options);
   }
 
   /** {@link runSystemTurn}, telling a turn cut short by a Stop or a newer message from one that failed. */

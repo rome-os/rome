@@ -92,8 +92,8 @@ internal val ROW_SHAPE = RoundedCornerShape(14.dp)
  * folds them, with "+" for a new chat; each row has its mark in an icon column (`#`, a pin, the
  * app's icon or a chat on a connection's platform mark, those two with a small pin on their
  * corner) and its unread count at its end. Channels, Older and Archived open in place under the
- * list. A long press on a row offers Settings, Pin or Unpin, Rename, Archive and Delete (an app's main
- * chat and a chat on a connection Settings and Pin); on an archived one Unarchive and Delete. On a
+ * list. A long press on a row offers Pin or Unpin, Rename, Archive and Delete (an app's main
+ * chat and a chat on a connection only Pin); on an archived one Unarchive and Delete. On a
  * pinned one the finger can move on from there, which moves the chat among the pinned ones ([PinDrag]).
  * The account row is last.
  */
@@ -109,8 +109,6 @@ internal fun ChatDrawer(
     onSearch: () -> Unit,
     /** The account row: the app's Settings. */
     onAppSettings: () -> Unit,
-    /** A row's Settings, as its header's ⋮ opens them. */
-    onSettings: (ConciergeChat) -> Unit = {},
     /** The open Rome's release: its row offers a newer one, and shows a background upgrade. */
     romeUpdate: InstanceUpdater? = null,
     /** The Apps row, the guardian's only: opens the Apps page. */
@@ -205,7 +203,6 @@ internal fun ChatDrawer(
                                 archived = isArchived,
                                 workspace = workspace,
                                 onOpen = { onOpen(chat.id) },
-                                onSettings = { onSettings(chat) },
                                 actions = actions,
                                 pins = if (isArchived || folded) emptyList() else pins,
                                 lifted = lifted,
@@ -407,7 +404,6 @@ private fun TopicRow(
     archived: Boolean,
     workspace: Workspace,
     onOpen: () -> Unit,
-    onSettings: () -> Unit,
     actions: TopicActions,
     /** The pinned chats in list order, which this one moves among when it is one of them. */
     pins: List<ConciergeChat>,
@@ -463,7 +459,7 @@ private fun TopicRow(
             )
             if (unread > 0) UnreadBadge(unread)
         }
-        PressMenu(press, menu, { menu = false }, rowActions(chat, archived, pinned, onSettings, actions))
+        PressMenu(press, menu, { menu = false }, rowActions(chat, archived, pinned, actions))
     }
 }
 
@@ -484,16 +480,15 @@ private fun pinMoves(chat: ConciergeChat, pins: List<ConciergeChat>, place: Int,
 }
 
 /**
- * As the chat's header menu holds them, and Rename: an app's main chat and a chat on a connection,
- * which keeps its platform's name and stays while its platform has it, only Settings and Pin; an
- * archived chat Unarchive and Delete.
+ * An app's main chat, and a chat on a connection, which keeps its platform's name and stays while
+ * its platform has it, only Pin; an archived chat Unarchive and Delete. A chat's Settings are in
+ * its header's menu.
  */
 @Composable
 private fun rowActions(
     chat: ConciergeChat,
     archived: Boolean,
     pinned: Boolean,
-    onSettings: () -> Unit,
     actions: TopicActions,
 ): List<MenuAction> {
     val enabled = actions.enabled
@@ -504,10 +499,8 @@ private fun rowActions(
     } else {
         MenuAction(stringResource(R.string.pin), RomeIcons.Pin, enabled = enabled) { actions.pin(chat) }
     }
-    val settings = MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = onSettings)
-    if (chat.appMain || chat.connection != null) return listOf(settings, pin)
+    if (chat.appMain || chat.connection != null) return listOf(pin)
     return listOf(
-        settings,
         pin,
         MenuAction(stringResource(R.string.rename), RomeIcons.Edit, enabled = enabled) { actions.rename(chat) },
         MenuAction(stringResource(R.string.archive), RomeIcons.Archive, enabled = enabled) { actions.archive(chat) },
@@ -693,6 +686,11 @@ internal class TopicActions(
     fun restoreFromBar(chatId: String, onFailure: () -> Unit) = run {
         if (!workspace.restoreTopic(chatId, movingFollowsBack = false)) onFailure()
     }
+
+    /** A task chat's, from its own menu: held here, so a failure is still said once the guardian has left the chat. */
+    fun archiveTask(chatId: String) = run { if (!workspace.archiveTask(chatId)) failed(R.string.archive_failed) }
+
+    fun deleteTask(chatId: String) = run { if (!workspace.deleteTask(chatId)) failed(R.string.delete_chat_failed) }
 
     fun confirm(action: suspend () -> Boolean) {
         val message = when (asking) {

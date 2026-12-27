@@ -126,10 +126,10 @@ class TranscriptCache(
 
     /**
      * What a Rome's last open read, for a cached launch: the chat list (its activity left out, which
-     * is only true now), whether the Rome takes dictation, and the agent's name.
+     * is only true now), whether the Rome takes dictation and voice conversations, and the agent's name.
      */
     @Serializable
-    data class Launch(val chats: List<ConciergeChat> = emptyList(), val voiceInput: Boolean = false, val agentName: String? = null) {
+    data class Launch(val chats: List<ConciergeChat> = emptyList(), val voiceInput: Boolean = false, val agentName: String? = null, val voiceConversation: Boolean = false) {
         val mainChat: String? get() = chats.firstOrNull { it.main }?.id
     }
 

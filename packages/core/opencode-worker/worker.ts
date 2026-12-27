@@ -61,6 +61,7 @@ interface Turn {
   sent: boolean;
   delivered: boolean;
   stopped: boolean;
+  stopRequested?: boolean;
   accepted?: Promise<void>;
   stream?: ReadableStreamDefaultController<Uint8Array>;
   text: string[];
@@ -280,6 +281,7 @@ async function start(init: Extract<Command, { type: "open" }>) {
         if (event.data.inboxID !== id || turn.delivered) fail();
         turn.delivered = true;
         emit({ type: "consumed", id });
+        if (turn.stopRequested) await dispatch({ type: "interrupt", id });
         break;
       case "session.step.started":
         turn.messageID = event.data.assistantMessageID;
@@ -317,7 +319,7 @@ async function start(init: Extract<Command, { type: "open" }>) {
         turn.text.push(event.data.text);
         break;
       case "session.step.ended":
-        if (turn.complete) fail();
+        if (turn.complete || (!event.data.tokens.output && !event.data.tokens.reasoning)) fail();
         if (event.data.finish === "stop") turn.complete = true;
         else if (event.data.finish === "tool-calls" && allowed.size) turn.text = [];
         else fail();
@@ -417,6 +419,11 @@ async function dispatch(message: Command) {
     return;
   }
   if (message.type === "interrupt") {
+    // Interrupting before delivery can suppress both SDK terminal events.
+    if (!turn.delivered) {
+      turn.stopRequested = true;
+      return;
+    }
     if (!turn.stopped) {
       await turn.accepted;
       if (current !== turn || turn.stopped) return;
@@ -427,7 +434,7 @@ async function dispatch(message: Command) {
   }
   if (turn.stopped || (message.step ?? 1) !== turn.round) return;
   // The SDK can stop reading at [DONE] before the parent sends EOF.
-  if (message.type === "end" && turn.sent && !turn.stream) return;
+  if (turn.sent && !turn.stream) return;
   if (!turn.stream) fail();
   if (message.type === "chunk") turn.stream.enqueue(new TextEncoder().encode(message.text));
   else {

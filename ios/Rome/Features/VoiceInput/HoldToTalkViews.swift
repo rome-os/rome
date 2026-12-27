@@ -30,6 +30,8 @@ struct HoldHintLine: View {
 /// starts late or not at all, and the keyboard or the edit menu may come up.
 struct HoldField: UIViewRepresentable {
     let holds: Bool
+    /// A finger went down, on what may become a tap or a hold.
+    let onDown: () -> Void
     let onTap: () -> Void
     /// Gets the touch of a hold, from when it has stayed for `HoldPress.delay`.
     /// One that lifts or moves away sooner is a tap or a swipe.
@@ -48,6 +50,7 @@ struct HoldField: UIViewRepresentable {
 
     func updateUIView(_ view: Surface, context: Context) {
         context.coordinator.parent = self
+        view.onDown = onDown
         view.holds = holds && context.environment.isEnabled
     }
 
@@ -56,6 +59,12 @@ struct HoldField: UIViewRepresentable {
     /// text view's.
     final class Surface: UIView {
         var holds = false
+        var onDown: (() -> Void)?
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            super.touchesBegan(touches, with: event)
+            onDown?()
+        }
 
         override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
             holds && !UIAccessibility.isVoiceOverRunning && super.point(inside: point, with: event)

@@ -860,10 +860,13 @@
     "mute": "静音",
     "unmute": "取消静音",
     "end": "结束语音对话",
+    "hangUp": "结束",
+    "fold": "收起",
+    "unfold": "展开",
+    "took": "语音对话 {{time}}",
     "state": {
-      "listening": "在听",
-      "thinking": "在想",
-      "speaking": "在说",
+      "connecting": "正在接通",
+      "reconnecting": "重连中",
       "muted": "已静音"
     },
     "inProgress": "语音对话进行中",
