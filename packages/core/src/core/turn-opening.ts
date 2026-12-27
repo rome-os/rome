@@ -8,6 +8,8 @@
 import { openCodeCandidate } from "@rome/api-types/models";
 import type { ModelSelectionId } from "../agent/index.js";
 import { channelChatId } from "../db/session-kind.js";
+import type { RunLineDeps } from "../connections/speaker-messages.js";
+import type { WebChatRepository } from "../webchat/repository.js";
 import type { ThreadContext } from "./types.js";
 
 /** What a turn takes from its chat. */
@@ -85,4 +87,22 @@ export function modelOpening(setup: TurnSetup | null) {
 /** Keep a connection message on the route its chat named before acquisition. */
 export function messageRoute(setup: TurnSetup | null) {
   return setup ? { expectedOpenCodeRoute: openCodeCandidate(setup.model)?.modelId ?? null } : {};
+}
+
+/** Both writes name the same platform prompt. A late turn assignment
+ * leaves an earlier cancellation intact in either message store. */
+export function platformPrompt(
+  conversation: { romeSessionId: string; promptPersisted: boolean },
+  platformId: string | undefined,
+  lineId: number | null | undefined,
+  links: RunLineDeps["links"] | undefined,
+  repo: Pick<WebChatRepository, "assignConversationMessageTurn"> | undefined,
+) {
+  if (!conversation.promptPersisted || !platformId) return;
+  const chat = conversation.romeSessionId;
+  const link = (turnId: string, state?: "cancelled") => {
+    if (!links) return repo?.assignConversationMessageTurn(chat, platformId, turnId, state);
+    if (lineId != null) links.prompt(lineId, chat, turnId, state);
+  };
+  return { link, onRouteRejected: (turnId: string) => link(turnId, "cancelled") };
 }

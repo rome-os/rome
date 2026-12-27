@@ -40,6 +40,7 @@ import { adhocSessionKey } from "./agent-session-key.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
 import {
   messageRoute,
+  platformPrompt,
   modelOpening,
   readTurnSetup,
   type TurnOpening,
@@ -326,6 +327,13 @@ export class AgentRunner {
     // turn_start event.
     const opening = setup?.opening;
     if (params.shouldRun && !params.shouldRun()) return;
+    const promptLink = platformPrompt(
+      conversation,
+      params.platformMessageId,
+      lines?.prompt,
+      this.runLineDeps?.links,
+      this.webchatRepo,
+    );
     const receipt = session.submit(
       {
         prompt: params.prompt,
@@ -341,6 +349,7 @@ export class AgentRunner {
         replyTo: params.replyTo,
         ...(params.inThread ? { inThread: params.inThread } : {}),
         ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
+        ...(promptLink ? { onRouteRejected: promptLink.onRouteRejected } : {}),
         initiatedBy: params.initiatedBy ?? "user",
         ...(params.initiatedBy === "system" ? {} : messageRoute(setup)),
         ...(params.recoveringInput
@@ -358,18 +367,7 @@ export class AgentRunner {
     held.submitted = true;
     const handle = await receipt.turn;
     this.runLineDeps?.replies?.runs(handle.id, agentName);
-    if (lines && this.runLineDeps) {
-      if (conversation.promptPersisted && lines.prompt !== null) {
-        this.runLineDeps.links.prompt(lines.prompt, romeSessionId, handle.id);
-      }
-    } else if (this.webchatRepo && conversation.promptPersisted && params.platformMessageId) {
-      await this.webchatRepo.assignConversationMessageTurn(
-        romeSessionId,
-        params.platformMessageId,
-        handle.id,
-      );
-    }
-
+    if (promptLink) await promptLink.link(handle.id);
     const persistTrace = params.persistTrace ?? shouldPersistAgentTrace(threadContext);
     const recorder =
       this.webchatRepo && persistTrace

@@ -1444,10 +1444,11 @@ export class WebChatRepository {
     sessionId: string,
     platformMessageId: string,
     turnId: string,
+    inputState?: "cancelled",
   ): Promise<void> {
     await this.db
       .update(romeAgentMessages)
-      .set({ turnId })
+      .set({ turnId, ...(inputState ? { inputState } : {}) })
       .where(
         and(
           eq(romeAgentMessages.sessionId, sessionId),

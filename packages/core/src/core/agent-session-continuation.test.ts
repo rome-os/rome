@@ -1,3 +1,6 @@
+import { sql } from "drizzle-orm";
+import { TurnLinks } from "../sessions/turn-links.js";
+import { platformPrompt } from "./turn-opening.js";
 import { romeToolPorts } from "./rome-tool-ports.js";
 import { ChatSessionSettings } from "../webchat/chat-session-settings.js";
 import { createLogger } from "../logger.js";
@@ -168,7 +171,7 @@ describe("continuation notice through Sessions", () => {
       defaultProvider?: () => "openai" | "anthropic";
       onRomeCredits?: () => boolean;
     } = {},
-  ): Sessions {
+  ): ReturnType<typeof createSessions> {
     const actionRegistry = new ActionRegistryImpl();
     actionRegistry.register({
       config: {
@@ -811,6 +814,51 @@ describe("continuation notice through Sessions", () => {
     expect(oc.calls).toHaveLength(1);
     expect(anthropic.calls).toHaveLength(0);
     expect(fallback).not.toHaveBeenCalled();
+  });
+
+  it("omits a refused platform prompt from the replacement model's continuation", async () => {
+    const oc = createProvider("opencode");
+    const manager = createManager({ opencode: oc.provider, handoffs: handoffsOver() });
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
+    await chatTurn(session, "already delivered");
+    await webchatRepo.addMessage(
+      "platform-key",
+      CHAT,
+      "user",
+      JSON.stringify([{ type: "text", content: "refused platform text" }]),
+    );
+    const line = testDb.db.all<{ id: number }>(
+      sql`SELECT id FROM chat_messages WHERE key = 'platform-key'`,
+    )[0]!;
+    const links = new TurnLinks(testDb.db);
+    const prompt = platformPrompt(
+      { romeSessionId: CHAT, promptPersisted: true },
+      "platform-key",
+      line.id,
+      links,
+      webchatRepo,
+    )!;
+    const receipt = session.submit(
+      { prompt: "refused platform text" },
+      {
+        priority: "after",
+        initiatedBy: "user",
+        onRouteRejected: prompt.onRouteRejected,
+        romeSessionId: CHAT,
+        threadContext,
+      },
+    );
+    manager.pickModel(key, "opencode/google/gemini-3.8-flash");
+    const refused = await receipt.turn;
+    for await (const _event of refused.events()) {
+      // drain
+    }
+    await prompt.link(refused.id);
+    expect(links.linkOf(CHAT, line.id)?.inputState).toBe("cancelled");
+    await chatTurn(await acquire(manager, "opencode/google/gemini-3.8-flash"), "continue");
+    expect(oc.calls[0]?.prompt).toContain("already delivered");
+    expect(oc.calls[0]?.prompt).not.toContain("refused platform text");
+    expect(anthropic.calls).toHaveLength(1);
   });
 
   it("has the old model write a handoff when the default moves off a provider that still runs", async () => {
