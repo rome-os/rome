@@ -175,3 +175,14 @@ it("keeps concurrent tool callbacks on their own session", async () => {
   }
   await Promise.all([run("one"), run("two")]);
 });
+
+it("sanitizes synchronous binder and driver failures", async () => {
+  function fail(): never {
+    throw new Error("upstream request details");
+  }
+  for (const source of [fail, { bindTools: fail }]) {
+    await expect(openCodeProvider(source).openSession(params)).rejects.toThrow(
+      /^OpenCode session stopped unexpectedly$/,
+    );
+  }
+});

@@ -58,7 +58,6 @@ export function openCodeProvider(
           ROME_TOOL_GROUPS.some((group) => tools.listTools(group).length))
       )
         throw new Error("Unsupported OpenCode session");
-      const driver = typeof source === "function" ? source : source.bindTools(tools);
       const resume = thread.kind === "resume" ? thread.modelThreadId : undefined;
       const events = new AsyncMessageQueue<ModelSessionEvent>();
       const inbox = new AsyncMessageQueue<Pending>();
@@ -111,38 +110,43 @@ export function openCodeProvider(
         },
       });
       return new Promise<ModelSession>((resolve, reject) => {
-        lifetime = driver({ model, system, workingDir, resume }, async (worker) => {
-          if (!worker.sessionID || (resume !== undefined && worker.sessionID !== resume))
-            throw new Error("OpenCode thread mismatch");
-          resolve(session(worker.sessionID));
-          for await (const item of inbox.iter()) {
-            const terminal = await worker.run({
-              inputId: item.inputId,
-              text: item.text,
-              stop: item.stop.signal,
-              accepted() {
-                if (item !== pending || item.accepted)
-                  throw new Error("Unexpected OpenCode acknowledgement");
-                item.accepted = true;
-                item.resolve();
-              },
-              emit(event) {
-                if (
-                  item !== pending ||
-                  !item.accepted ||
-                  event.type === "result" ||
-                  event.type === "error"
-                )
-                  throw new Error("Unexpected OpenCode event");
-                events.push(event);
-              },
+        lifetime = Promise.resolve()
+          .then(() => {
+            const driver = typeof source === "function" ? source : source.bindTools(tools);
+            return driver({ model, system, workingDir, resume }, async (worker) => {
+              if (!worker.sessionID || (resume !== undefined && worker.sessionID !== resume))
+                throw new Error("OpenCode thread mismatch");
+              resolve(session(worker.sessionID));
+              for await (const item of inbox.iter()) {
+                const terminal = await worker.run({
+                  inputId: item.inputId,
+                  text: item.text,
+                  stop: item.stop.signal,
+                  accepted() {
+                    if (item !== pending || item.accepted)
+                      throw new Error("Unexpected OpenCode acknowledgement");
+                    item.accepted = true;
+                    item.resolve();
+                  },
+                  emit(event) {
+                    if (
+                      item !== pending ||
+                      !item.accepted ||
+                      event.type === "result" ||
+                      event.type === "error"
+                    )
+                      throw new Error("Unexpected OpenCode event");
+                    events.push(event);
+                  },
+                });
+                if (!item.accepted || item !== pending)
+                  throw new Error("Unconfirmed OpenCode input");
+                pending = undefined;
+                events.push(terminal);
+              }
+              return "settled";
             });
-            if (!item.accepted || item !== pending) throw new Error("Unconfirmed OpenCode input");
-            pending = undefined;
-            events.push(terminal);
-          }
-          return "settled";
-        })
+          })
           .then(() => {
             if (!closed || pending) throw new Error("Unexpected OpenCode exit");
           })

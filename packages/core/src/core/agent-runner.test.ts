@@ -5072,7 +5072,10 @@ describe("AgentRunner", () => {
           );
         }
 
-        it("keeps an unstarted OpenCode context successor across a setup change", async () => {
+        it.each([
+          "reset",
+          "setup",
+        ])("keeps an unstarted OpenCode context successor across a %s change", async (kind) => {
           const provider = threadedProvider(3);
           const { handoffs, asked } = fakeHandoffs();
           const runner = renewingRunner(provider, undefined, { handoffs });
@@ -5087,11 +5090,12 @@ describe("AgentRunner", () => {
             reason: "context",
           });
           await sessionRepository.replace(retired, successor);
-          charter.text = "New setup before next input.";
+          if (kind === "setup") charter.text = "New setup before next input.";
+          else await resetDue();
           await coldTurn(runner);
           const current = await sessionRepository.current(key, "core:test-renewing");
           expect(current?.id).toBe(successor.id);
-          expect(current?.setup).not.toBe(retired.setup);
+          if (kind === "setup") expect(current?.setup).not.toBe(retired.setup);
           expect(asked.fallback).toBe(0);
         });
 

@@ -1657,14 +1657,17 @@ async function openSession(
     !init.resumeSessionId &&
     !opts.isSubagent &&
     !resumed.modelThreadId &&
-    changed &&
-    (resumed.handoff !== null || (await isTranscriptSuccessor(deps.sessionRepository, resumed.id)))
+    ((changed && resumed.handoff !== null) ||
+      (await isTranscriptSuccessor(deps.sessionRepository, resumed.id)))
   ) {
     // No turn ran on this handoff or transcript-only successor, so there is no
     // thread to hand off from: it takes the new setup in place, and keeps the
     // handoff and the renewal it came from.
-    resumed.adoptSetup(setupNow!);
-    await deps.sessionRepository.save(resumed);
+    // The transcript successor is already fresh even if a reset is due.
+    if (changed) {
+      resumed.adoptSetup(setupNow!);
+      await deps.sessionRepository.save(resumed);
+    }
   } else if (resumed && !init.resumeSessionId && !opts.isSubagent) {
     // A reset its chat's policy says is due renews with a handoff the retired
     // session writes. Otherwise a setup change renews with a light handoff: no
