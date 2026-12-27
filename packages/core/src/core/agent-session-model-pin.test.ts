@@ -186,6 +186,23 @@ describe("agent model pins through Sessions", () => {
     });
   });
 
+  it.each([
+    "before",
+    "after",
+  ])("ignores an overload swap scheduled %s an OpenCode pick", async (when) => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    const manager = createManager(false, false, undefined, oc.provider);
+    const session = await manager.open(key, { workingDir: directory });
+    const schedule = () => session.selectModelForOneTurn?.("openai/gpt-6-luna");
+    if (when === "before") schedule();
+    manager.pickModel(key, "opencode/google/gemini-3.8-flash");
+    if (when === "after") schedule();
+    await collect((await startAfter(session, { prompt: "test" })).events());
+    expect(oc.calls).toHaveLength(1);
+    expect(openai.calls).toHaveLength(0);
+  });
+
   it("does not restore an OpenCode pin after choosing Auto during the first turn", async () => {
     await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
     const oc = createProvider("opencode", () => manager.pickModel(key, null));

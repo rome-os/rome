@@ -3175,7 +3175,12 @@ class AgentSessionImpl implements AgentSession {
    */
   private async ensureModelSessionForTurn(turn = false, sink?: TurnSink): Promise<void> {
     if (this.config.codeBacked) return;
-    const oneTurn = turn ? this.oneTurnSelection : undefined;
+    // Overload recovery can finish after a model pick. Check at consumption
+    // so neither a queued nor a late swap overrides an exact OpenCode route.
+    const exactOpenCode = this.selectionId
+      ? MODEL_SELECTIONS[this.selectionId]?.providerId === "opencode"
+      : this.sessionPin?.providerId === "opencode";
+    const oneTurn = turn && !exactOpenCode ? this.oneTurnSelection : undefined;
     if (turn) {
       this.oneTurnSelection = undefined;
       this.runsOneTurnSelection = oneTurn !== undefined;

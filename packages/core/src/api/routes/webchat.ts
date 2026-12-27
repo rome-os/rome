@@ -2765,11 +2765,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (!initialSelection) {
       return null;
     }
-    await deps.webchatRepo.updateSessionLargeModelSelection(
-      session.id,
-      initialSelection.id,
-      "owner",
-    );
+    await deps.webchatRepo.setFirstSendModel(session.id, initialSelection.id);
     return initialSelection;
   };
 
@@ -5391,12 +5387,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         if (!latest) return answer({ error: "Session not found" }, 404);
         const refreshed = resolveStoredModelSelection(latest.largeModelSelection);
         if (
-          refreshed?.id !== modelSelection?.id &&
-          (modelSelection?.providerId === "opencode" || refreshed?.providerId === "opencode")
+          (savedCandidate ||
+            modelSelection?.providerId === "opencode" ||
+            refreshed?.providerId === "opencode") &&
+          (session.largeModelSelection !== modelSelection?.id ||
+            refreshed?.id !== modelSelection?.id)
         ) {
           // The input is already durable. Finish it through the failed-turn
           // path, with a local title; do not leave a queued orphan.
-          modelSelection = refreshed;
+          if (refreshed?.providerId === "opencode") modelSelection = refreshed;
           throw new ModelResolutionError(
             "The chat model changed while preparing this message. Send it again.",
             { code: "model_unavailable", reason: "no_available_provider" },
