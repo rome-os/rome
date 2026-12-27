@@ -376,7 +376,7 @@ export interface AgentSession {
    * next turn, live or after a cold resume, resolves its model as a new
    * session's first turn would. A turn running now does not pin its model.
    */
-  forgetModel?(): Promise<void>;
+  forgetModel?(only?: "opencode"): Promise<void>;
   /**
    * The next turn runs `selectionId`, and the turn after it resolves as
    * before: a model overload swap lasts one turn.
@@ -645,6 +645,8 @@ export function createSessions(
 } {
   const { log } = deps;
   const sessions = new Map<string, AgentSessionImpl>();
+  // Picks apply throughout acquisition, including waits before the cold-open lock.
+  const openingPicks = new Map<string, Set<(id: ModelSelectionId | null) => void>>();
   const acquireLocks = new Map<string, Promise<AgentSessionImpl>>();
   const keepAlive = options.keepAliveAcrossTurns === true;
   const idleTtlMs = options.idleTtlMs ?? 30 * 60 * 1000;
@@ -826,7 +828,7 @@ export function createSessions(
     key: AgentSessionKey,
     span: Span,
     init?: OpenRequest,
-  ): Promise<AgentSession> => {
+  ): Promise<AgentSessionImpl> => {
     const k = keyOf(key);
     await meetContextRenewal(k);
     // `reopen` distinguishes a cold open (no live session for this key — the
@@ -964,7 +966,25 @@ export function createSessions(
     return deps.sessionTracing.withSpan(
       "session.acquire",
       { "agent.name": canonicalKey.agentName, is_subagent: init?.isSubagent ?? isSubagent },
-      (span) => acquireInner(canonicalKey, span, init),
+      async (span) => {
+        const k = keyOf(canonicalKey);
+        const pending = openingPicks.get(k) ?? new Set();
+        const opening = { ...init };
+        let picked: ModelSelectionId | null | undefined;
+        const update = (id: ModelSelectionId | null) => {
+          opening.selectionId = picked = id;
+        };
+        pending.add(update);
+        openingPicks.set(k, pending);
+        try {
+          const opened = await acquireInner(canonicalKey, span, opening);
+          if (picked !== undefined) opened.pickModel(picked);
+          return opened;
+        } finally {
+          pending.delete(update);
+          if (!pending.size) openingPicks.delete(k);
+        }
+      },
     );
   };
 
@@ -1011,16 +1031,11 @@ export function createSessions(
       } catch {
         return;
       }
+      if (selection && MODEL_SELECTIONS[selection]?.providerId === "opencode")
+        contextHandoffs.get(k)?.abort.abort();
+      for (const update of openingPicks.get(k) ?? []) update(selection);
       const live = sessions.get(k);
       if (live && !live.closing) live.pickModel(selection);
-      else {
-        // A cold open may already have read the old selection. A failed open
-        // needs no update: the next attempt reads the saved chat choice.
-        void acquireLocks.get(k)?.then(
-          (opened) => opened.pickModel(selection),
-          () => {},
-        );
-      }
     },
     find(continuityKey) {
       let canonicalKey: AgentSessionKey;
@@ -1728,7 +1743,11 @@ async function openSession(
   // next one.
   // A session this open just created has no predecessor to look up.
   const predecessor = renewing
-    ? { supersededFor: renewing.reason }
+    ? {
+        supersededFor: renewing.reason,
+        provider: renewing.retired.provider,
+        model: renewing.retired.model,
+      }
     : session.modelThreadId || (!prepared && !resumed)
       ? null
       : await deps.sessionRepository.predecessorOf(sessionId);
@@ -1740,9 +1759,13 @@ async function openSession(
   const modelThreadId = resumed?.modelThreadId ?? undefined;
   // The session model pin records the model that produced this history.
   // Precedence: docs/concepts/sessions.md#model-pin.
+  // Renewal replaces a thread, not its exact OpenCode model. Reuse the
+  // identity only, never the retired thread or an unrelated provider pin.
+  const pinSource =
+    !session.modelThreadId && predecessor?.provider === "opencode" ? predecessor : resumed;
   const sessionPin =
-    resumed?.provider && resumed.model
-      ? { providerId: resumed.provider as ProviderId, model: resumed.model }
+    pinSource?.provider && pinSource.model
+      ? { providerId: pinSource.provider as ProviderId, model: pinSource.model }
       : undefined;
   // A cold resume restores the model the session's web chat saved. Only a web
   // chat's own session has one; the web chat side decides which that is.
@@ -3132,10 +3155,11 @@ class AgentSessionImpl implements AgentSession {
     if (this.autoPicked && this.sessionPin?.providerId === "opencode") this.sessionPin = undefined;
   }
 
-  async forgetModel(): Promise<void> {
-    this.selectionId = undefined;
+  async forgetModel(only?: "opencode"): Promise<void> {
+    if (only && this.session.provider !== only) return;
+    if (!only) this.selectionId = undefined;
     this.sessionPin = undefined;
-    if (this.runningTurn) this.pinForgotten = true;
+    if (this.runningTurn && !only) this.pinForgotten = true;
     this.session.forgetModel();
     await this.deps.sessionRepository.save(this.session);
   }
@@ -3482,6 +3506,11 @@ class AgentSessionImpl implements AgentSession {
     handoffs: RenewalHandoffs,
     signal: AbortSignal,
   ): Promise<string | null> {
+    if (
+      signal.aborted ||
+      (this.selectionId && MODEL_SELECTIONS[this.selectionId]?.providerId === "opencode")
+    )
+      return null;
     const at = this.lastPosition;
     return await writeRenewalHandoff(
       {

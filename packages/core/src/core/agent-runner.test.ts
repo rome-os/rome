@@ -5087,7 +5087,8 @@ describe("AgentRunner", () => {
           });
           await sessionRepository.save(retired);
           await resetDue();
-          await coldTurn(runner);
+          await expect(coldTurn(runner)).rejects.toThrow();
+          expect(provider.calls).toHaveLength(1);
           expect(asked.fallback).toBe(0);
           expect(asked.tidying).toEqual([]);
           expect(provider.calls.every((call) => !call.prompt.includes("<handoff_request>"))).toBe(
@@ -5621,6 +5622,27 @@ describe("AgentRunner", () => {
           // Quiet long enough: written again, at the latest turn.
           await rs.waitFor(() => expect(branches).toHaveLength(2), { timeout: 2_000 });
           expect(branches[1]!.params.thread).toMatchObject({ at: { checkpointId: "c-3" } });
+        });
+
+        it("cancels a hard-limit handoff when the chat picks OpenCode", async () => {
+          const provider = threadedProvider(3);
+          provider["responses"][0] = fullResult(900);
+          const branches = gatedBranches(provider);
+          const { handoffs, asked } = fakeHandoffs({
+            contextLimitTokens: 500,
+            hardContextLimitTokens: 800,
+          });
+          const runner = renewingRunner(provider, undefined, { handoffs });
+          await turn(runner, { live: true });
+          await rs.waitFor(() => expect(branches).toHaveLength(1));
+          managers
+            .at(-1)!
+            .pickModel(
+              { agentName: "test-renewing", channelThreadKey: key },
+              "opencode/google/gemini-3.8-flash",
+            );
+          await rs.waitFor(() => expect(branches[0]!.interrupted).toBe(true));
+          expect(asked.fallback).toBe(0);
         });
 
         it("makes a message wait for the renewal only when the context is past the hard limit", async () => {

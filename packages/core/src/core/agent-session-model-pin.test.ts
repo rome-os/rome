@@ -219,6 +219,42 @@ describe("agent model pins through Sessions", () => {
     expect(openai.calls.length + anthropic.calls.length).toBeGreaterThan(0);
   });
 
+  it("keeps a pick while an acquisition waits for the previous session to close", async () => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    const manager = createManager(false, false, undefined, oc.provider);
+    const first = await manager.open(key, { workingDir: directory });
+    const closing = first.close("idle");
+    const opening = manager.open(key, {
+      workingDir: directory,
+      selectionId: "opencode/google/gemini-3.8-flash",
+    });
+    manager.pickModel(key, null);
+    await closing;
+    const second = await opening;
+    await collect((await startAfter(second, { prompt: "next" })).events());
+    expect(oc.calls).toHaveLength(0);
+    expect(openai.calls.length + anthropic.calls.length).toBe(1);
+  });
+
+  it("forgetting the last OpenCode pin during GPT preserves the new GPT pin", async () => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    openai = createProvider("openai", () => {
+      manager.pickModel(key, null);
+      void session.forgetModel?.("opencode");
+    });
+    const manager = createManager(false, false, undefined, oc.provider);
+    const session = await manager.open(key, {
+      workingDir: directory,
+      selectionId: "opencode/google/gemini-3.8-flash",
+    });
+    await collect((await startAfter(session, { prompt: "first" })).events());
+    manager.pickModel(key, "openai/gpt-6-luna");
+    await collect((await startAfter(session, { prompt: "next" })).events());
+    expect((await sessionRepository.session(session.sessionId))?.model).toBe("gpt-6-luna");
+  });
+
   it("applies Auto while a cold OpenCode session is opening", async () => {
     await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
     const oc = createProvider("opencode");

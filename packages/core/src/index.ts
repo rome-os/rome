@@ -2084,13 +2084,13 @@ async function main() {
     },
     agentTier: (agentName) => agentLoader.find(agentName ?? "main")?.definition.tier,
     romeModel: (chat) => concierge.romeModel(chat),
-    forgetModel: async (chatId, agentName, channelThreadKey = webchatSessionKey(chatId)) => {
+    forgetModel: async (chatId, agentName, channelThreadKey = webchatSessionKey(chatId), only) => {
       const key = { agentName: agentName ?? "main", channelThreadKey };
       const live = agentSessionManager.find(key);
-      if (live?.forgetModel) return live.forgetModel();
+      if (live?.forgetModel) return live.forgetModel(only);
       const agent = agentLoader.find(agentName ?? "main")?.name ?? agentName ?? "main";
       const stored = await sessionRepository.current(key.channelThreadKey, agent);
-      if (!stored?.model) return;
+      if (!stored?.model || (only && stored.provider !== only)) return;
       stored.forgetModel();
       await sessionRepository.save(stored);
     },
