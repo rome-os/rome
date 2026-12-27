@@ -1755,11 +1755,19 @@ async function openSession(
       reason === "setup" &&
       handsOff &&
       !resumed.handoff &&
-      (await isTranscriptSuccessor(deps.sessionRepository, resumed, init.selectionId));
+      (await isTranscriptSuccessor(deps.sessionRepository, resumed, init.selectionId)) &&
+      // The empty marker inherits the first actual note in a light chain.
+      (resumed.handoff === null ||
+        (await heldBy(deps.sessionRepository, resumed)).handoff === null);
     const light =
       reason === "setup" &&
       !replayTranscript &&
-      !(handsOff && (await lightReplayTooLarge(deps, resumed, init.threadContext?.romeSessionId)));
+      !(
+        handsOff &&
+        !openCodeCandidate(init.selectionId) &&
+        resumed.provider !== "opencode" &&
+        (await lightReplayTooLarge(deps, resumed, init.threadContext?.romeSessionId))
+      );
     if (reason) {
       // Written at send time, before the fresh session opens, so the message
       // that caused the cold open is answered by a session that has read it.
@@ -1858,7 +1866,7 @@ async function openSession(
     continuesChat &&
     predecessor instanceof Session &&
     predecessor.supersededFor === "setup" &&
-    !session.handoff &&
+    session.handoff === null &&
     policy.handoffOnRenewal
   ) {
     replayTranscript = await isTranscriptSuccessor(deps.sessionRepository, predecessor);
@@ -2423,13 +2431,11 @@ async function openSession(
   // A reset without handoff starts fresh, regardless of provider.
   const reset =
     renewal?.reason === "daily" || renewal?.reason === "idle" || renewal?.reason === "reset";
-  // A setup-only renewal on the same provider must not undo an earlier
-  // reset by reading the entire chat. A provider switch still needs context.
-  const sameProviderSetup =
-    renewal?.reason === "setup" && predecessor?.provider === modelSession.providerId;
+  // Renewing on the same provider must not undo an earlier reset.
+  const sameProvider = predecessor?.provider === modelSession.providerId;
   const transcriptOnly =
     continuesChat &&
-    (policy.handoffOnRenewal || (!reset && !sameProviderSetup)) &&
+    (policy.handoffOnRenewal || (!reset && !sameProvider)) &&
     (replayTranscript ||
       predecessor?.provider === "opencode" ||
       modelSession.providerId === "opencode");
@@ -2597,6 +2603,8 @@ const originOf = (sink: Pick<TurnSink, "actor" | "tier">): TurnOrigin => ({
 });
 
 interface TurnSink {
+  /** Only OpenCode signals platform delivery separately from accepting the send. */
+  platformReceipt?: SendTurnOptions["onPlatformInput"];
   turnId: string;
   /** The turn's prompt carries the `<continuation>` notice, which stays due
    *  until the turn returns a result. */
@@ -3407,6 +3415,14 @@ class AgentSessionImpl implements AgentSession {
         }
         const { msg, reasoningEffort, position } = splitProviderFacts(event);
         if (msg.type === "input_status") {
+          if (sink.platformReceipt && msg.inputId === sink.turnId) {
+            if (msg.state === "consumed") {
+              await sink.platformReceipt(sink.turnId, "consumed").catch(() => {
+                this.log.warn("platform prompt receipt not recorded", { turnId: sink.turnId });
+              });
+            }
+            continue;
+          }
           if (msg.state === "queued") this.keptSteers.add(msg.inputId);
           await this.inputs.observe(msg, sink.turnId);
           this.publishOutbound(sink, { ...msg, turnId: sink.turnId });
@@ -5341,8 +5357,12 @@ class AgentSessionImpl implements AgentSession {
               await options?.onPlatformInput?.(turnId, "cancelled");
               throw err;
             }
+            // Platform prompts have no queue id. Use the unique turn id to
+            // correlate the worker's consumption event without steering it.
+            if (this.modelSession.providerId === "opencode")
+              sink.platformReceipt = options?.onPlatformInput;
             await this.modelSession.sendUserInput({
-              inputId: input.inputId,
+              inputId: sink.platformReceipt ? turnId : input.inputId,
               text: mwInput.prompt,
               images: input.images,
               reasoningEffort: mwInput.reasoningEffort,
@@ -5379,7 +5399,7 @@ class AgentSessionImpl implements AgentSession {
             }
             if (injectThread) this.threadContextInjected = true;
             // Do not abandon an accepted turn when its receipt cannot be written.
-            if (options?.onPlatformInput)
+            if (!sink.platformReceipt && options?.onPlatformInput)
               await options.onPlatformInput(turnId, "consumed").catch(() => {
                 this.log.warn("platform prompt receipt not recorded", { turnId });
               });

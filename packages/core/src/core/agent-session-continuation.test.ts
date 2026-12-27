@@ -359,6 +359,94 @@ describe("continuation notice through Sessions", () => {
         : { ...handoffs, executedActions: async () => executedActions };
     };
 
+  it.each([
+    false,
+    true,
+  ])("records platform consumption only on a worker receipt (delivered: %s)", async (delivered) => {
+    const oc = createProvider("opencode");
+    let sent: string | undefined;
+    oc.provider.openSession = async (params) => {
+      const backend = createSessionFromRun(
+        "opencode",
+        async function* () {
+          if (delivered && sent)
+            yield { type: "input_status", inputId: sent, state: "consumed" } as const;
+          yield { type: "error", error: "worker stopped" } as const;
+        },
+        params,
+      );
+      return {
+        ...backend,
+        modelThreadId: "thread",
+        async sendUserInput(input) {
+          sent = input.inputId;
+          void backend.sendUserInput(input);
+        },
+      };
+    };
+    const session = await acquire(
+      createManager({ opencode: oc.provider }),
+      "opencode/google/gemini-3.8-flash",
+    );
+    const states: string[] = [];
+    const link = platformPrompt(
+      { romeSessionId: CHAT, promptPersisted: true },
+      "key",
+      null,
+      undefined,
+      {
+        async assignConversationMessageTurn(_chat, _key, _turn, state) {
+          if (state) states.push(state);
+        },
+      },
+    )!;
+    const turn = await startAfter(
+      session,
+      { prompt: "test" },
+      { onPlatformInput: link.onPlatformInput, threadContext, romeSessionId: CHAT },
+    );
+    for await (const _ of turn.events()) {
+      /* drain */
+    }
+    expect(sent).toBe(turn.id);
+    await rs.waitFor(() =>
+      expect(states).toEqual(["queued", "submitted", delivered ? "consumed" : "unknown"]),
+    );
+    expect((await sessionRepository.session(session.sessionId))?.modelThreadId).toBe("thread");
+  });
+
+  it("retains the original handoff across two light OpenCode setup renewals", async () => {
+    const policy = { freshSessionOnSetupChange: true, handoffOnRenewal: true };
+    Object.assign(loader.find(AGENT)!.definition, { policy });
+    const oc = createProvider("opencode");
+    const make = () => createManager({ opencode: oc.provider, handoffs: handoffsOver() });
+    const gpt = "openai/gpt-6-luna";
+    await chatTurn(await acquire(make(), gpt), "before the note");
+    await managers.pop()!.shutdown();
+    at(60);
+    const retired = (await sessionRepository.current(key.channelThreadKey, `core:${AGENT}`))!;
+    await sessionRepository.replace(
+      retired,
+      retired.replace({
+        reason: "context",
+        workingDir: directory,
+        handoff: "remember the original note",
+        setup: retired.setup ?? undefined,
+      }),
+    );
+    await chatTurn(await acquire(make(), gpt), "after the note");
+    await managers.pop()!.shutdown();
+    for (const [i, prefix] of ["first change", "second change"].entries()) {
+      Object.assign(loader.find(AGENT)!.definition, { systemPromptPrefix: prefix });
+      await chatTurn(await acquire(make(), "opencode/google/gemini-3.8-flash"), prefix);
+      expect(oc.calls[i]?.prompt).toContain("remember the original note");
+      expect(oc.calls[i]?.prompt).toContain("after the note");
+      expect(oc.calls[i]?.prompt).not.toContain("before the note");
+      await managers.pop()!.shutdown();
+    }
+    expect(openai.calls).toHaveLength(2);
+  });
+
   it("drains an accepted OpenCode turn when its first ownership save fails", async () => {
     const oc = createProvider("opencode");
     oc.stalling.next = 1;
