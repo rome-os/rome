@@ -79,6 +79,7 @@ interface Entry {
 
 /** The running turn: its handle, its inputs under the domain rules, and its steer in flight. */
 interface ActiveInputTurn {
+  openCodeRoute?: string;
   handle: AgentTurnHandle;
   turn: InputTurn<Entry>;
   dispatch?: Promise<void>;
@@ -163,7 +164,10 @@ export class AgentInputQueue {
     // An input whose tier has other tools never joins the running turn, nor
     // stops it: it waits for a turn of its own (docs/design/access.md).
     const arrival =
-      active && !sameTools(inputTier(entry), active.tier)
+      active &&
+      (!sameTools(inputTier(entry), active.tier) ||
+        active.openCodeRoute !== options.openCodeRoute ||
+        (options.openCodeRoute && entry.priority !== "now"))
         ? { landing: "queued" as const, supersede: false }
         : arrive(active?.turn, entry.priority, !active && this.sessionHeld());
     if (!active) {
@@ -193,17 +197,18 @@ export class AgentInputQueue {
     // A turn takes in only queued inputs with its first input's tools; the
     // rest keep their places for turns of their own.
     const tier = inputTier(first);
+    const compatible = (entry: Entry) =>
+      sameTools(inputTier(entry), tier) &&
+      entry.options.openCodeRoute === first.options.openCodeRoute;
     // So does what a stopped turn handed on: it waits for an input with its tools.
     const handedOn = this.carried.inputs[0] ?? this.carried.interrupted[0];
-    const takesHandedOn = !handedOn || sameTools(inputTier(handedOn), tier);
+    const takesHandedOn = !handedOn || compatible(handedOn);
     const { turn, queued } = startInputTurn(
       first,
-      this.queued.filter((entry) => sameTools(inputTier(entry), tier)),
+      this.queued.filter(compatible),
       takesHandedOn ? this.carried : NOTHING_CARRIED,
     );
-    this.queued = this.queued.filter(
-      (entry) => queued.includes(entry) || !sameTools(inputTier(entry), tier),
-    );
+    this.queued = this.queued.filter((entry) => queued.includes(entry) || !compatible(entry));
     if (takesHandedOn) this.carried = NOTHING_CARRIED;
     // Inputs from more than one person in one turn leave it acting for no one,
     // so nothing it does is taken as any one of theirs.
@@ -238,7 +243,14 @@ export class AgentInputQueue {
         ...(askedByGuardian && { askedByGuardian: true as const }),
       },
     );
-    this.active = { handle, turn, mixed, actor, tier: turnTier };
+    this.active = {
+      handle,
+      turn,
+      mixed,
+      actor,
+      tier: turnTier,
+      openCodeRoute: first.options.openCodeRoute,
+    };
     // The first input lands before the rest, so its reader sees the turn first.
     for (const part of [first, ...turn.prompted.filter((part) => part !== first)]) {
       part.turnId = handle.id;
@@ -286,12 +298,16 @@ export class AgentInputQueue {
   private flush(): void {
     const active = this.active;
     const provider = this.provider();
-    if (!active || !canSteer(active.turn) || !provider.steerUserInput) return;
+    if (!active || active.openCodeRoute || !canSteer(active.turn) || !provider.steerUserInput)
+      return;
     // A `continue` input waits for a turn of its own; one behind it may go in.
     // So does an input whose tier has other tools: a running turn's tools were
     // settled when it started, so no input runs with another tier's tools.
     const index = this.queued.findIndex(
-      (entry) => isSteerable(entry) && sameTools(inputTier(entry), active.tier),
+      (entry) =>
+        !entry.options.openCodeRoute &&
+        isSteerable(entry) &&
+        sameTools(inputTier(entry), active.tier),
     );
     if (index < 0) return;
     const [entry] = this.queued.splice(index, 1);
@@ -408,7 +424,11 @@ export class AgentInputQueue {
     const handedOn = this.carried.inputs[0] ?? this.carried.interrupted[0];
     if (handedOn) {
       const tier = inputTier(handedOn);
-      const index = this.queued.findIndex((entry) => sameTools(inputTier(entry), tier));
+      const index = this.queued.findIndex(
+        (entry) =>
+          sameTools(inputTier(entry), tier) &&
+          entry.options.openCodeRoute === handedOn.options.openCodeRoute,
+      );
       if (index > 0) {
         this.queued = [this.queued[index]!, ...this.queued.filter((_, at) => at !== index)];
       } else if (index < 0 && this.carried.inputs.length > 0) {

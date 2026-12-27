@@ -27,7 +27,7 @@ const unusedResolver: ModelResolver = {
 const BASIC_CREDENTIAL = "YWxpY2U6" + "aHVudGVyMg";
 
 describe("recentMessagesOf", () => {
-  it("only carries delivered inputs and legacy history across providers", () => {
+  it("excludes pending inputs but keeps failed requests for explicit retries", () => {
     const rows = (
       [
         "queued",
@@ -40,7 +40,13 @@ describe("recentMessagesOf", () => {
         null,
       ] as const
     ).map((inputState, i) => ({ ...row("user", "line" + i, "t" + i), inputState }));
-    expect(recentMessagesOf(rows).map((m) => m.text)).toEqual(["line6", "line7"]);
+    expect(recentMessagesOf(rows).map((m) => m.text)).toEqual([
+      "line3",
+      "line4",
+      "line5",
+      "line6",
+      "line7",
+    ]);
   });
   it("names who said each line, and leaves out traces and the running turn's rows", () => {
     const rows = [
