@@ -30,6 +30,14 @@ export interface TurnLink {
   readonly inputState: AgentInputState | null;
 }
 
+/** Pending inputs may be addressed to another model. Failed and unknown
+ * inputs remain visible so an explicit retry can refer to them. */
+export function visibleInHistory(state: AgentInputState | null | undefined): boolean {
+  return (
+    state !== "queued" && state !== "submitted" && state !== "accepted" && state !== "cancelled"
+  );
+}
+
 // Both message stores use the same input columns. Check both ends: a pick
 // can change after admission, including a switch back before a restart.
 // Preserve the existing continuation rule for ordinary Claude and GPT chats.
@@ -330,7 +338,7 @@ export class TurnLinks {
         .filter(
           (message) =>
             message.at > speaker.joined &&
-            this.linkOf(sessionId, message.id)?.inputState !== "cancelled",
+            visibleInHistory(this.linkOf(sessionId, message.id)?.inputState),
         )
         .map((message) => [message.id, message]),
     );

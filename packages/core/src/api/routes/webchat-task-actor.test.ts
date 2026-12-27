@@ -305,11 +305,12 @@ describe("webchat task actor admission without a database or provider", () => {
     expect(s.submit).not.toHaveBeenCalled();
   });
 
-  it("preserves ordinary unattributed delivery's recorded state on the same open error", async () => {
+  it("keeps ordinary posts readable after an open error without waiting for restart", async () => {
     const s = harness();
     s.open.mockRejectedValue(new Error("synthetic setup failure"));
     expect(await s.runtime.post("target", body, speaker)).toMatchObject({ ok: true });
-    expect([...s.inputs.values()]).toEqual([{ inputState: "queued" }]);
+    expect([...s.inputs.values()]).toEqual([{ inputState: "failed" }]);
+    expect(s.settleQueuedUserInput).toHaveBeenCalledTimes(1);
     expect(s.updateUserInput).not.toHaveBeenCalled();
     expect(s.open).toHaveBeenCalledTimes(1);
     expect(s.submit).not.toHaveBeenCalled();

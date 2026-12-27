@@ -28,7 +28,7 @@ describe("chatsTaskChatMessages", () => {
   });
 
   function say(id: string, at: number, fromRome: boolean, parts: unknown[]) {
-    fixture.say({
+    return fixture.say({
       id,
       chat,
       from: fromRome ? "agent:main" : "guardian",
@@ -68,6 +68,24 @@ describe("chatsTaskChatMessages", () => {
     ]);
     // A person's message names the account that wrote it, and an agent's names none.
     expect(said.map((message) => message.saidBy?.account.id)).toEqual(["guardian", undefined]);
+  });
+
+  it("pages past pending and cancelled inputs without disclosing them in chat_read", async () => {
+    const links = new TurnLinks(testDb.db);
+    links.prompt(say("first", 1, false, [text("delivered")]), "task-1", "earlier", "consumed");
+    const states = ["queued", "submitted", "accepted", "cancelled"] as const;
+    for (let i = 0; i < 50; i++) {
+      const state = states[i % states.length]!;
+      links.prompt(
+        say(`private-${i}`, i + 2, false, [text("not for this model")]),
+        "task-1",
+        null,
+        state,
+        state === "cancelled" ? "google/gemini-3.8-flash" : undefined,
+      );
+    }
+    const said = await latestSaid(messages(), taskChatPlace("task-1"), 5, hasText);
+    expect(said.map((m) => m.body.text)).toEqual(["delivered"]);
   });
 
   it("finds the latest answer behind more than a page of lines without text", async () => {

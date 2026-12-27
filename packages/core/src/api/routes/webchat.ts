@@ -5343,8 +5343,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         !latest || openCodeCandidate(latest.largeModelSelection)?.id !== savedCandidate?.id;
       if (said.taskInput && routeChanged)
         return deps.webchatRepo.settleQueuedUserInput(sessionId, inputId, "cancelled");
-      // A recorded agent post stays queued after a transient opening failure.
-      if (saidBy && !turnId && !routeChanged) return;
+      // A task's caller settles its own claim. An ordinary post has no
+      // owner left to settle it; keep it readable without undoing a receipt.
+      if (saidBy && !turnId && !routeChanged) {
+        if (said.taskInput) return;
+        return deps.webchatRepo.settleQueuedUserInput(sessionId, inputId, "failed");
+      }
       return deps.webchatRepo.updateUserInput(sessionId, {
         type: "input_status",
         inputId,

@@ -6,7 +6,7 @@
 // the turn catches up on, never inside the message of who wrote the prompt
 // (SendTurnOptions.opening).
 import { openCodeCandidate } from "@rome/api-types/models";
-import { ChatRouteChanged, type ModelSelectionId } from "../agent/index.js";
+import { ChatRouteChanged, ModelResolutionError, type ModelSelectionId } from "../agent/index.js";
 import { channelChatId } from "../db/session-kind.js";
 import type { RunLineDeps } from "../connections/speaker-messages.js";
 import type { WebChatRepository } from "../webchat/repository.js";
@@ -157,7 +157,11 @@ export async function cancelRefusedPrompt(
   if (!chat || !platformId) return;
   // The live opener can adopt a different pick after its first check.
   // A failed replacement then throws the provider error, not the pick error.
-  if (!(error instanceof ChatRouteChanged)) {
+  const unavailable =
+    error instanceof ModelResolutionError &&
+    (openCodeCandidate(setup?.model) ||
+      (error.model && openCodeCandidate("opencode/" + error.model)));
+  if (!(error instanceof ChatRouteChanged) && !unavailable) {
     try {
       await setup?.verifySelection?.();
       return;
