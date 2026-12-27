@@ -173,6 +173,7 @@ describe("webchat task actor admission without a database or provider", () => {
       guardian,
       speaker,
       undefined,
+      undefined, // no OpenCode route
     );
   });
 

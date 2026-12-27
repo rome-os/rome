@@ -427,6 +427,21 @@ export class ChatsWebChatRepository extends WebChatRepository {
     return !chat || chat.archived === 1 || chat.wrote === 1;
   }
 
+  // Recovery quotes the interrupted request. A pick can change after
+  // startup cleanup, and a saved pick need not name the thread that ran.
+  private recoveryRoute(turn: InterruptedTurn) {
+    return sql`coalesce(s.large_model_selection, '') NOT LIKE 'opencode/%'
+      AND NOT EXISTS (
+        SELECT 1 FROM ${sessions} r
+        WHERE r.id = ${turn.runtimeSessionId} AND r.provider = 'opencode'
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM agent_turn_messages p
+        WHERE p.session_id = s.id AND p.turn_id = ${turn.turnId} AND p.role = 'prompt'
+          AND p.input_state IS NOT 'cancelled' AND p.input_opencode_model IS NOT NULL
+      )`;
+  }
+
   /** Rechecked at dispatch: only an unchanged guardian root chat can continue. */
   canContinueAfterRestart(turn: InterruptedTurn): boolean {
     return (
@@ -436,6 +451,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
       JOIN ${CHATS} c ON c.id = s.chat_id AND c.platform = 'webchat'
       JOIN ${romeAgentMessages} t ON t.id = ${turn.messageId} AND t.session_id = s.id
       WHERE s.id = ${turn.sessionId} AND s.type = 'channel' AND s.chat_platform = 'webchat'
+        AND ${this.recoveryRoute(turn)}
         AND (s.owner_key IS NULL OR s.owner_key = 'guardian')
         AND s.parent_session_id IS NULL AND s.parent_turn_id IS NULL
         AND s.archived_at IS NULL AND s.trigger_kind IS NULL AND t.trigger_kind IS NULL
@@ -486,6 +502,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
       JOIN ${CHATS} c ON c.id = s.chat_id AND c.platform = 'webchat'
       JOIN ${romeAgentMessages} t ON t.id = ${turn.messageId} AND t.session_id = s.id
       WHERE s.id = ${turn.sessionId} AND s.type = 'channel' AND s.chat_platform = 'webchat'
+        AND ${this.recoveryRoute(turn)}
         AND (s.owner_key IS NULL OR s.owner_key = 'guardian')
         AND s.parent_session_id IS NULL AND s.parent_turn_id IS NULL
         AND s.archived_at IS NULL AND s.trigger_kind = ${TASK_CHAT_TRIGGER_KIND}
@@ -553,6 +570,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
         AND m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
       WHERE l.session_id = ${turn.sessionId} AND l.turn_id = ${turn.turnId} AND l.role = 'prompt'
         AND l.input_state IS NOT 'cancelled'
+        AND ${this.recoveryRoute(turn)}
         AND m.sender_account_id = 'guardian' AND m.sender_agent IS NULL
       ORDER BY m.id
     `)
