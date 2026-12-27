@@ -405,14 +405,17 @@ describe("continuation notice through Sessions", () => {
     expect(oc.calls).toHaveLength(0);
   });
 
-  it("restores a webchat-only OpenCode selection on an unstarted reset successor", async () => {
+  it.each([
+    "daily",
+    "idle",
+  ] as const)("restores the OpenCode selection but not history after a %s reset without handoff", async (reason) => {
     const oc = createProvider("opencode");
     const first = createManager();
     await chatTurn(await acquire(first, "openai/gpt-6-luna"), "remember the hike");
     await first.shutdown();
     managers.pop();
     const retired = (await sessionRepository.current(key.channelThreadKey, `core:${AGENT}`))!;
-    const successor = retired.replace({ reason: "idle", workingDir: directory });
+    const successor = retired.replace({ reason, workingDir: directory });
     await sessionRepository.replace(retired, successor);
     rs.spyOn(ChatSessionSettings.prototype, "savedModelSelection").mockResolvedValue(
       MODEL_SELECTIONS["opencode/google/gemini-3.8-flash"],
@@ -429,8 +432,29 @@ describe("continuation notice through Sessions", () => {
     await chatTurn(session, "what next?");
     expect(oc.calls[0]?.prompt).toContain("<continuation");
     expect(oc.opened[0]?.config.reasoningEffort).toBeUndefined();
-    expect(oc.calls[0]?.prompt).toContain("remember the hike");
-    expect(oc.calls[0]?.prompt).toContain("- previous action");
+    expect(oc.calls[0]?.prompt).not.toContain("remember the hike");
+    expect(oc.calls[0]?.prompt).not.toContain("- previous action");
+  });
+
+  it("restores a cleared pin when the same thread accepts a turn that fails", async () => {
+    const oc = createProvider("opencode");
+    const manager = createManager({ opencode: oc.provider });
+    const pick = "opencode/google/gemini-3.8-flash";
+    const session = await acquire(manager, pick);
+    await chatTurn(session, "first");
+    manager.pickModel(key, null);
+    await session.forgetModel?.("opencode");
+    expect((await sessionRepository.session(session.sessionId))?.model).toBeNull();
+    manager.pickModel(key, pick);
+    oc.failing.next = 1;
+    await chatTurn(await acquire(manager, pick), "second");
+    expect(oc.opened).toHaveLength(1);
+    expect(oc.calls).toHaveLength(2);
+    expect(await sessionRepository.session(session.sessionId)).toMatchObject({
+      provider: "opencode",
+      modelThreadId: "opencode-thread-1",
+      model: "google/gemini-3.8-flash",
+    });
   });
 
   it("retains the thread after the first accepted OpenCode input fails", async () => {

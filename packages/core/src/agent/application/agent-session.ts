@@ -2406,8 +2406,12 @@ async function openSession(
     await deps.sessionRepository.save(resumed);
   }
 
+  // A reset without handoff starts fresh, regardless of provider.
+  const reset =
+    renewal?.reason === "daily" || renewal?.reason === "idle" || renewal?.reason === "reset";
   const transcriptOnly =
     continuesChat &&
+    (!reset || policy.handoffOnRenewal) &&
     (replayTranscript ||
       predecessor?.provider === "opencode" ||
       modelSession.providerId === "opencode");
@@ -5296,7 +5300,8 @@ class AgentSessionImpl implements AgentSession {
               accepted.providerId === "opencode" &&
               accepted.modelThreadId &&
               (this.session.provider !== "opencode" ||
-                this.session.modelThreadId !== accepted.modelThreadId)
+                this.session.modelThreadId !== accepted.modelThreadId ||
+                (!this.autoPicked && !this.pinForgotten && this.session.model !== accepted.model))
             ) {
               const model = this.autoPicked || this.pinForgotten ? undefined : accepted.model;
               this.session.recordTurn({
