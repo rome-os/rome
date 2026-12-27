@@ -63,6 +63,7 @@ const request = z.strictObject({
 });
 const id = z.string();
 const tokens = z.strictObject({
+  lastInput: count.optional(),
   input: count,
   output: count,
   reasoning: count,
@@ -91,7 +92,7 @@ const event = z.discriminatedUnion("type", [
   z.strictObject({
     type: z.literal("blocked"),
     id,
-    reason: z.enum(["step_limit", "invalid_tool_input", "empty_response"]),
+    reason: z.enum(["step_limit", "invalid_tool_input", "empty_response", "output_limit"]),
     tokens: tokens.optional(),
   }),
   z.strictObject({
@@ -159,7 +160,6 @@ export async function runOpenCodeTurn(
   let upstreamFailed = false;
   const upstream = new AbortController();
   const streamSignal = AbortSignal.any([signal, upstream.signal]);
-  let size = 0;
   let rejectTurn!: (error: Error) => void;
   const failure = new Promise<never>((_, reject) => {
     rejectTurn = reject;
@@ -192,6 +192,7 @@ export async function runOpenCodeTurn(
     worker.send({ type: "interrupt", id }).catch(fail);
   }
   async function forward(body: z.infer<typeof request>, step: number) {
+    let size = 0;
     let tailComplete = false;
     try {
       // Stop reading at the protocol boundary, not at transport EOF. Keep
@@ -274,10 +275,14 @@ export async function runOpenCodeTurn(
             turn.emit({ type: "text", content: partial, turnPhase: "commentary" });
             partial = "";
           }
+          if (interrupted) break;
           const { name, input, callID, messageID } = item;
           const tool = name.replace(/^rome_(actions|skills|ask_user|subagents)_/, "");
           calls.add(callID);
           turn.emit({ type: "tool_use", id: callID, tool, input });
+          if (interrupted) break;
+          lifetime.signal.throwIfAborted();
+          worker.signal.throwIfAborted();
           let output: RomeToolResult;
           if (grant.paused) {
             output = { isError: true, content: [{ type: "text", text: "Turn paused" }] };
@@ -428,9 +433,11 @@ export async function runOpenCodeTurn(
                     : "completed",
             },
             context:
-              step === 1 && tokens
-                ? { usedTokens: tokens.input + tokens.cache.read + tokens.cache.write }
-                : undefined,
+              tokens?.lastInput !== undefined
+                ? { usedTokens: tokens.lastInput }
+                : step === 1 && tokens
+                  ? { usedTokens: tokens.input + tokens.cache.read + tokens.cache.write }
+                  : undefined,
             usage: {
               inputTokens: tokens?.input ?? 0,
               // OpenCode 2.6.7 counts visible output and reasoning separately.
@@ -452,9 +459,11 @@ export async function runOpenCodeTurn(
               error:
                 item.reason === "step_limit"
                   ? "OpenCode step limit reached"
-                  : item.reason === "empty_response"
-                    ? "OpenCode returned an empty response"
-                    : "OpenCode rejected tool arguments",
+                  : item.reason === "output_limit"
+                    ? "OpenCode response reached the output limit"
+                    : item.reason === "empty_response"
+                      ? "OpenCode returned an empty response"
+                      : "OpenCode rejected tool arguments",
               accounting,
             };
           return { type: "result", content, reasoningEffort: "default", accounting };

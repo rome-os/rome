@@ -35,7 +35,7 @@ function follow(answer = reply) {
 }
 const end = { type: "result", text: "done", tokens };
 
-function fixture(events: object[], park = false, stopDuring = false) {
+function fixture(events: object[], park = false, stopDuring = false, stopOnUse = false) {
   const stop = new AbortController();
   const sent: object[] = [];
   const seen: ModelSessionEvent[] = [];
@@ -79,7 +79,10 @@ function fixture(events: object[], park = false, stopDuring = false) {
         stream,
         stop: stop.signal,
         accepted() {},
-        emit: (event) => seen.push(event),
+        emit: (event) => {
+          seen.push(event);
+          if (stopOnUse && event.type === "tool_use") stop.abort();
+        },
         grant: () => ({
           definitions: [{ name, description: "probe", input: {} }],
           execute,
@@ -237,4 +240,27 @@ it("waits for a slow dispatched action rather than killing it after ten seconds"
   } finally {
     rs.useRealTimers();
   }
+});
+
+it("separates last context size from all steps billed at the output limit", async () => {
+  const f = fixture([
+    request,
+    tool,
+    follow(),
+    { type: "blocked", reason: "output_limit", tokens: { ...tokens, lastInput: 7 } },
+  ]);
+  expect(await f.run()).toMatchObject({
+    type: "error",
+    accounting: { context: { usedTokens: 7 }, usage: { inputTokens: 10 } },
+  });
+});
+
+it("checks Stop from a tool-use listener before dispatch", async () => {
+  const f = fixture([request, tool, { type: "interrupted", tokens }], false, false, true);
+  expect(await f.run()).toMatchObject({
+    type: "result",
+    accounting: { stop: { reason: "interrupted" } },
+  });
+  expect(f.execute).not.toHaveBeenCalled();
+  expect(f.sent.at(-1)).toMatchObject({ type: "interrupt" });
 });
