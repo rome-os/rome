@@ -213,18 +213,18 @@ export class TurnLinks {
     return links;
   }
 
-  /** Which keys in a live platform page this chat refused. */
+  /** Which prompts a live page must omit until delivered or after refusal. */
   cancelledKeys(sessionId: string, keys: readonly string[]): Set<string> {
     if (!keys.length) return new Set();
     const page = JSON.stringify(keys);
     const rows = this.db.all<{ key: string }>(sql`
       SELECT m.key FROM agent_turn_messages l
       JOIN chat_messages m ON m.id = l.message_id
-      WHERE l.session_id = ${sessionId} AND l.input_state = 'cancelled'
+      WHERE l.session_id = ${sessionId} AND l.input_state IN ('queued', 'submitted', 'accepted', 'cancelled')
         AND m.key IN (SELECT value FROM json_each(${page}))
       UNION ALL
       SELECT platform_message_id AS key FROM rome_agent_messages
-      WHERE session_id = ${sessionId} AND input_state = 'cancelled'
+      WHERE session_id = ${sessionId} AND input_state IN ('queued', 'submitted', 'accepted', 'cancelled')
         AND platform_message_id IN (SELECT value FROM json_each(${page}))
     `);
     return new Set(rows.map((row) => row.key));

@@ -288,7 +288,11 @@ export interface SendTurnOptions {
   /** Stamped by submit. Never steer, combine or re-route a queued OpenCode input. */
   openCodeRoute?: string;
   /** A platform prompt runs outside the input queue and owns its own turn link. */
-  onRouteRejected?: (turnId: string) => void | Promise<void>;
+  onPlatformInput?: (
+    turnId: string,
+    state: import("@rome-os/app-runtime").AgentInputState | "ended",
+    model?: string,
+  ) => Promise<void>;
   /** Recovery carries user work even when its system prompt has no message ID. */
   recoveringInput?: true;
   /** Fired only after the recovery has passed admission, never for a synthetic start. */
@@ -2419,9 +2423,13 @@ async function openSession(
   // A reset without handoff starts fresh, regardless of provider.
   const reset =
     renewal?.reason === "daily" || renewal?.reason === "idle" || renewal?.reason === "reset";
+  // A setup-only renewal on the same provider must not undo an earlier
+  // reset by reading the entire chat. A provider switch still needs context.
+  const sameProviderSetup =
+    renewal?.reason === "setup" && predecessor?.provider === modelSession.providerId;
   const transcriptOnly =
     continuesChat &&
-    (!reset || policy.handoffOnRenewal) &&
+    (policy.handoffOnRenewal || (!reset && !sameProviderSetup)) &&
     (replayTranscript ||
       predecessor?.provider === "opencode" ||
       modelSession.providerId === "opencode");
@@ -4603,7 +4611,8 @@ class AgentSessionImpl implements AgentSession {
   // Opening a backend and recording submission can both outlast readiness.
   private verifyOpenCodeDispatch(session: ModelSession, expected: string | undefined): void {
     const actual = session.providerId === "opencode" ? session.model : undefined;
-    if (actual !== expected) throw new Error("The chat model changed before delivery.");
+    if (actual !== expected || expected !== this.selectedOpenCodeModel())
+      throw new ChatRouteChanged();
     if (!actual) return;
     const resolver = this.deps.modelResolver;
     if (!resolver.assertOpenCodeReady) throw new Error("OpenCode readiness is unknown.");
@@ -4626,11 +4635,6 @@ class AgentSessionImpl implements AgentSession {
     const tier =
       asked.tier ?? tierOf(asked.actor, asked.tierSource, (id) => this.turnTiers.tierOf(id));
     const route = this.selectedOpenCodeModel();
-    // Never combine an unsupported input with a compatible one: the
-    // combined prompt has the first input's effort and capabilities.
-    const internal = asked.initiatedBy === "system" && !input.inputId;
-    if (route && ((!internal && input.reasoningEffort) || input.images?.length))
-      throw new Error("Unsupported OpenCode input");
     if (asked.recoveringInput && route) throw new Error("Cannot recover this turn on OpenCode.");
     if (
       (input.inputId || asked.initiatedBy !== "system") &&
@@ -4638,6 +4642,11 @@ class AgentSessionImpl implements AgentSession {
       (expectedOpenCodeRoute ?? undefined) !== route
     )
       throw new ChatRouteChanged();
+    // Never combine an unsupported input with a compatible one: the
+    // combined prompt has the first input's effort and capabilities.
+    const internal = asked.initiatedBy === "system" && !input.inputId;
+    if (route && ((!internal && input.reasoningEffort) || input.images?.length))
+      throw new Error("Unsupported OpenCode input");
     const turnOptions: SendTurnOptions = {
       ...asked,
       tier,
@@ -4825,6 +4834,11 @@ class AgentSessionImpl implements AgentSession {
     // session is in use while it waits for the turn lock.
     this.admitted += 1;
 
+    // A connection's after-priority message can wait through a restart.
+    // Start the durable write now, not once the preceding turn finishes.
+    const recorded = options?.onPlatformInput?.(turnId, "queued", options.openCodeRoute);
+    recorded?.catch(() => {}); // observed under the mutex, possibly much later
+
     // Hand the turn off to the per-session FIFO turn mutex. Real work
     // (publishing session_init, sending user input, awaiting result) runs
     // asynchronously in `runOneTurn`; the events iterable above stays empty
@@ -4835,6 +4849,7 @@ class AgentSessionImpl implements AgentSession {
       .runExclusive(
         async () => {
           try {
+            if (recorded) await recorded;
             const route = this.selectedOpenCodeModel();
             if (
               options &&
@@ -4855,7 +4870,7 @@ class AgentSessionImpl implements AgentSession {
                 }
               } finally {
                 await this.inputs.cancelUnsent(turnId);
-                await options.onRouteRejected?.(turnId);
+                await options.onPlatformInput?.(turnId, "cancelled");
               }
               throw new ChatRouteChanged();
             }
@@ -4880,6 +4895,11 @@ class AgentSessionImpl implements AgentSession {
               toModelResolutionErrorPayload(err) ??
                 (err instanceof Error ? err.message : String(err)),
             );
+          } finally {
+            if (options?.onPlatformInput)
+              await options.onPlatformInput(turnId, "ended").catch(() => {
+                this.log.warn("platform prompt not settled", { turnId });
+              });
           }
         },
         input.inputId ? 1 : 0,
@@ -4912,7 +4932,7 @@ class AgentSessionImpl implements AgentSession {
     const expectedRoute = this.selectedOpenCodeModel();
     const stoppedBeforeSend = async () => {
       await this.inputs.stoppedBeforeSend(turnId, sink.stoppedByGuardian);
-      if (sink.stoppedByGuardian && expectedRoute) await options?.onRouteRejected?.(turnId);
+      if (sink.stoppedByGuardian) await options?.onPlatformInput?.(turnId, "cancelled");
     };
     // Only this turn's own position is a place to branch at, and it may leave none.
     this.lastPosition = undefined;
@@ -4923,7 +4943,10 @@ class AgentSessionImpl implements AgentSession {
       try {
         await this.ensureModelSessionForTurn(true, sink);
       } catch (err) {
-        if (expectedRoute) await options?.onRouteRejected?.(turnId);
+        await options?.onPlatformInput?.(
+          turnId,
+          expectedRoute || this.selectedOpenCodeModel() ? "cancelled" : "failed",
+        );
         throw err;
       }
     }
@@ -5297,9 +5320,13 @@ class AgentSessionImpl implements AgentSession {
             )
               throw new Error("Unsupported OpenCode input");
             await this.inputs.beforeSend(turnId);
+            if (options?.onPlatformInput) await options.onPlatformInput(turnId, "submitted");
             // Stop can arrive during the durable write, before a worker request
             // exists to abort. A superseded turn hands its inputs to its successor.
-            if (sink.lifecycleInterrupted && this.modelSession.providerId === "opencode") {
+            if (
+              sink.lifecycleInterrupted &&
+              (options?.onPlatformInput || this.modelSession.providerId === "opencode")
+            ) {
               await stoppedBeforeSend();
               this.finalizeTurn(sink, { type: "result", content: "" });
               return;
@@ -5311,7 +5338,7 @@ class AgentSessionImpl implements AgentSession {
             } catch (err) {
               // Submission was recorded, but the provider never received it.
               await this.inputs.cancelUnsent(turnId);
-              await options?.onRouteRejected?.(turnId);
+              await options?.onPlatformInput?.(turnId, "cancelled");
               throw err;
             }
             await this.modelSession.sendUserInput({
@@ -5351,6 +5378,11 @@ class AgentSessionImpl implements AgentSession {
               }
             }
             if (injectThread) this.threadContextInjected = true;
+            // Do not abandon an accepted turn when its receipt cannot be written.
+            if (options?.onPlatformInput)
+              await options.onPlatformInput(turnId, "consumed").catch(() => {
+                this.log.warn("platform prompt receipt not recorded", { turnId });
+              });
             // Taking the input may have replaced a Claude query, and its login kind.
             sink.loginKind = this.modelSession.loginKind;
             this.inputs.ready(turnId);

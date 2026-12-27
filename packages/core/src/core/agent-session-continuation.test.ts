@@ -612,7 +612,7 @@ describe("continuation notice through Sessions", () => {
         threadContext,
         romeSessionId: CHAT,
         initiatedBy: "user",
-        onRouteRejected: prompt.onRouteRejected,
+        onPlatformInput: prompt.onPlatformInput,
       },
     );
     await prompt.link(turn.id);
@@ -816,6 +816,47 @@ describe("continuation notice through Sessions", () => {
     expect(oc.calls[0]?.prompt).not.toContain("old request");
   });
 
+  it("keeps a no-handoff reset fresh across an OpenCode setup change", async () => {
+    const policy = { freshSessionOnSetupChange: true, handoffOnRenewal: false };
+    Object.assign(loader.find(AGENT)!.definition, { policy });
+    const oc = createProvider("opencode");
+    const make = () =>
+      createManager({ opencode: oc.provider, handoffs: handoffsOver("- pre-reset action") });
+    const pick = "opencode/google/gemini-3.8-flash";
+    await chatTurn(await acquire(make(), pick), "pre-reset request");
+    await managers.pop()!.shutdown();
+    at(900);
+    const reset = await make().open(key, {
+      workingDir: directory,
+      threadContext,
+      selectionId: pick,
+      resetPolicy: { mode: "idle", idleMinutes: 5 },
+    });
+    await chatTurn(reset, "start fresh");
+    await managers.pop()!.shutdown();
+    Object.assign(loader.find(AGENT)!.definition, { systemPromptPrefix: "Now answer concisely." });
+    const renewed = await acquire(make(), pick);
+    expect(renewed.sessionId).not.toBe(reset.sessionId);
+    await chatTurn(renewed, "after setup change");
+    expect(oc.calls[2]?.prompt).toContain("after setup change");
+    expect(oc.calls[2]?.prompt).not.toContain("pre-reset");
+  });
+
+  it("refuses a route change before checking an image against the replacement model", async () => {
+    const oc = createProvider("opencode");
+    const manager = createManager({ opencode: oc.provider });
+    const session = await acquire(manager, "openai/gpt-6-luna");
+    manager.pickModel(key, "opencode/google/gemini-3.8-flash");
+    expect(() =>
+      session.submit(
+        { prompt: "private", images: ["x.png"] },
+        { priority: "after", initiatedBy: "user", expectedOpenCodeRoute: null },
+      ),
+    ).toThrow("model changed");
+    session.release();
+    expect(oc.calls).toHaveLength(0);
+  });
+
   it("refuses unsupported effort before an OpenCode input can join a queued turn", async () => {
     const oc = createProvider("opencode");
     const manager = createManager({ opencode: oc.provider });
@@ -848,7 +889,8 @@ describe("continuation notice through Sessions", () => {
     };
     await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "next");
     expect(anthropic.calls).toHaveLength(1);
-    expect(openai.calls[0].prompt).not.toContain("queued for a different provider");
+    expect(openai.calls).toHaveLength(0);
+    expect(oc.calls).toHaveLength(0);
     expect(fallback).not.toHaveBeenCalled();
   });
 
@@ -923,7 +965,7 @@ describe("continuation notice through Sessions", () => {
       {
         priority: "after",
         initiatedBy: "user",
-        onRouteRejected: prompt.onRouteRejected,
+        onPlatformInput: prompt.onPlatformInput,
         romeSessionId: CHAT,
         threadContext,
       },

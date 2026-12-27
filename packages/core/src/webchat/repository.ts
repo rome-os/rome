@@ -1444,11 +1444,12 @@ export class WebChatRepository {
     sessionId: string,
     platformMessageId: string,
     turnId: string | null,
-    inputState?: "cancelled",
+    inputState?: import("@rome-os/app-runtime").AgentInputState,
+    inputOpenCodeModel?: string,
   ): Promise<void> {
     await this.db
       .update(romeAgentMessages)
-      .set({ turnId, ...(inputState ? { inputState } : {}) })
+      .set({ turnId, ...(inputState ? { inputState } : {}), inputOpenCodeModel })
       .where(
         and(
           eq(romeAgentMessages.sessionId, sessionId),
