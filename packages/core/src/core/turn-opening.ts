@@ -5,6 +5,7 @@
 // message, a task's report, a wake-up. The session puts the opening before what
 // the turn catches up on, never inside the message of who wrote the prompt
 // (SendTurnOptions.opening).
+import { openCodeCandidate } from "@rome/api-types/models";
 import type { ModelSelectionId } from "../agent/index.js";
 import { channelChatId } from "../db/session-kind.js";
 import type { ThreadContext } from "./types.js";
@@ -66,4 +67,9 @@ export type TurnUnopened = (turn: {
 /** What the session's open takes from `setup`: the model its next turn runs. */
 export function modelOpening(setup: TurnSetup | null): { selectionId?: ModelSelectionId | null } {
   return setup ? { selectionId: setup.model } : {};
+}
+
+/** Keep a connection message on the route its chat named before acquisition. */
+export function messageRoute(setup: TurnSetup | null) {
+  return setup ? { expectedOpenCodeRoute: openCodeCandidate(setup.model)?.modelId ?? null } : {};
 }

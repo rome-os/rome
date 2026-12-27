@@ -70,6 +70,7 @@ interface Entry {
   options: QueueOptions;
   priority: InputPriority;
   state: AgentInputState;
+  retained?: boolean;
   turnId: string;
   writes: Promise<void>;
   /** The turn the input lands in, resolved once. */
@@ -287,6 +288,7 @@ export class AgentInputQueue {
     const entry = this.entries.get(event.inputId);
     if (!entry) return;
     entry.turnId = turnId;
+    if (event.state === "queued") entry.retained = true;
     await this.update(entry, event.state);
     const active = this.active;
     if (active?.handle.id !== turnId) return;
@@ -314,6 +316,7 @@ export class AgentInputQueue {
     // settled when it started, so no input runs with another tier's tools.
     const index = this.queued.findIndex(
       (entry) =>
+        !entry.retained &&
         !entry.options.openCodeRoute &&
         isSteerable(entry) &&
         sameTools(inputTier(entry), active.tier),
@@ -476,6 +479,12 @@ export class AgentInputQueue {
 
   private update(entry: Entry, state: AgentInputState): Promise<void> {
     entry.state = state;
+    // A late steer is queued locally for adoption, but the provider
+    // already accepted it. A crash or cancellation cannot undo delivery.
+    if (entry.retained) {
+      if (state === "queued") state = "accepted";
+      if (state === "cancelled" || state === "failed") state = "unknown";
+    }
     const event: InputStatusEvent = {
       type: "input_status",
       inputId: entry.input.inputId,

@@ -218,6 +218,16 @@ describe("agent model pins through Sessions", () => {
         { expectedOpenCodeRoute: "google/gemini-3.8-flash" },
       ),
     ).toThrow("model changed");
+    expect(() =>
+      session.submit(
+        { prompt: "platform message" },
+        {
+          initiatedBy: "user",
+          priority: "after",
+          expectedOpenCodeRoute: "google/gemini-3.8-flash",
+        },
+      ),
+    ).toThrow("model changed");
     expect(oc.calls.length + openai.calls.length + anthropic.calls.length).toBe(0);
     session.release();
   });
@@ -374,6 +384,68 @@ describe("agent model pins through Sessions", () => {
     const events = await collect((await next.turn).events());
     expect(events.some((e) => e.type === "error")).toBe(initiatedBy === "user");
     expect(openai.calls).toHaveLength(initiatedBy === "user" ? 0 : 1);
+  });
+
+  it("retires Claude's retained steer before an unrelated turn switches back", async () => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const open = anthropic.provider.openSession;
+    const retired = rs.fn();
+    const steer = rs.fn(async () => "accepted" as const);
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    anthropic.provider.openSession = async (params) => {
+      if (retired.mock.calls.length) return open(params);
+      const backend = createSessionFromRun(
+        "anthropic",
+        async function* () {
+          await gate;
+          yield { type: "input_status", inputId: "late", state: "queued" } as const;
+          yield { type: "result", content: "done" } as const;
+        },
+        params,
+      );
+      return {
+        ...backend,
+        steerUserInput: steer,
+        async sendUserInput(input) {
+          void backend.sendUserInput(input);
+        },
+        async close() {
+          retired();
+          await backend.close();
+        },
+      };
+    };
+    const manager = createManager();
+    const session = await manager.open(key, {
+      workingDir: directory,
+      selectionId: "anthropic/claude-sonnet-5-5",
+    });
+    const first = session.submit({ prompt: "first" });
+    const drained = collect((await first.turn).events());
+    const states: string[] = [];
+    const second = session.submit(
+      { prompt: "second", inputId: "late" },
+      {
+        onInputStatus(e) {
+          states.push(e.state);
+        },
+      },
+    );
+    await rs.waitFor(() => expect(steer).toHaveBeenCalled());
+    manager.pickModel(key, "opencode/google/gemini-3.8-flash");
+    finish();
+    await drained;
+    const events = await collect((await second.turn).events());
+    expect(events.some((e) => e.type === "error")).toBe(true);
+    expect(retired).toHaveBeenCalled();
+    expect(states.at(-1)).toBe("unknown");
+    manager.pickModel(key, "anthropic/claude-sonnet-5-5");
+    await collect((await session.submit({ prompt: "third" }).turn).events());
+    expect(anthropic.calls).toHaveLength(1);
+    expect(anthropic.calls[0]?.prompt).toContain("third");
   });
 
   it("does not steer a newly selected unavailable OpenCode input into Claude", async () => {

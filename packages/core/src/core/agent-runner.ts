@@ -38,7 +38,13 @@ import {
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
 import { adhocSessionKey } from "./agent-session-key.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
-import { modelOpening, readTurnSetup, type TurnOpening, type TurnSetup } from "./turn-opening.js";
+import {
+  messageRoute,
+  modelOpening,
+  readTurnSetup,
+  type TurnOpening,
+  type TurnSetup,
+} from "./turn-opening.js";
 
 const log = createLogger("agent-runner");
 
@@ -336,6 +342,7 @@ export class AgentRunner {
         ...(params.inThread ? { inThread: params.inThread } : {}),
         ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
         initiatedBy: params.initiatedBy ?? "user",
+        ...(params.initiatedBy === "system" ? {} : messageRoute(setup)),
         ...(params.pushLevel ? { pushLevel: params.pushLevel } : {}),
         ...(params.actor ? { actor: params.actor } : {}),
         ...(params.severalPeople ? { severalPeople: true as const } : {}),

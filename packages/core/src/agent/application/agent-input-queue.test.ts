@@ -96,7 +96,9 @@ describe("conversational input lane", () => {
     expect(s.started.map((input) => input.inputId)).toEqual(["a", "b"]);
     await tick();
     expect(s.landedIn).toEqual({ a: "turn-1", b: "turn-2" });
-    expect(s.statuses.at(-1)).toMatchObject({ inputId: "b", turnId: "turn-2", state: "queued" });
+    expect(s.statuses.at(-1)).toMatchObject({ inputId: "b", turnId: "turn-2", state: "accepted" });
+    await s.queue.rejectRoute("turn-2");
+    expect(s.statuses.at(-1)).toMatchObject({ inputId: "b", state: "unknown" });
   });
 
   it("does not replay an accepted but unconfirmed input at the terminal boundary", async () => {
