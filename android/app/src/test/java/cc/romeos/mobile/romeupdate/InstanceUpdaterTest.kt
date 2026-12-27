@@ -69,7 +69,7 @@ class InstanceUpdaterTest {
     private val InstanceUpdater.now get() = status.value
 
     @Test fun aSupportedInstanceIsOnlyOffered() = runTest {
-        val backend = FakeBackend().apply { behind("1.1.280", "1.1.300") }
+        val backend = FakeBackend().apply { behind("1.1.290", "1.1.300") }
         val updater = updater()
         updater.attach(backend, "i1")
         assertFalse(updater.now.blocking)
@@ -86,7 +86,7 @@ class InstanceUpdaterTest {
     }
 
     @Test fun anOptionalUpgradeRunsInTheBackground() = runTest {
-        val backend = FakeBackend().apply { behind("1.1.280", "1.1.300") }
+        val backend = FakeBackend().apply { behind("1.1.290", "1.1.300") }
         val keep = MemoryKeep()
         val updater = updater(keep)
         var finished: Boolean? = null
@@ -141,7 +141,7 @@ class InstanceUpdaterTest {
     }
 
     @Test fun anUpgradeFromThePageStaysOnThePage() = runTest {
-        val backend = FakeBackend().apply { behind("1.1.280", "1.1.300") }
+        val backend = FakeBackend().apply { behind("1.1.290", "1.1.300") }
         val updater = updater()
         updater.attach(backend, "i1")
         updater.updateNow()
@@ -240,11 +240,11 @@ class InstanceUpdaterTest {
     }
 
     @Test fun aFailedStartShowsInTheRowAndRetryStartsTheSameRelease() = runTest {
-        val backend = FakeBackend(startError = ApiException(502, """{"error":"pantheon_unreachable"}""")).apply { behind("1.1.280", "1.1.300") }
+        val backend = FakeBackend(startError = ApiException(502, """{"error":"pantheon_unreachable"}""")).apply { behind("1.1.290", "1.1.300") }
         val updater = updater()
         updater.attach(backend, "i1")
         updater.updateInBackground()
-        val failure = RomeUpdateFailure.Start("1.1.280", "1.1.300", UpdateGate.StartFailure.Unreachable)
+        val failure = RomeUpdateFailure.Start("1.1.290", "1.1.300", UpdateGate.StartFailure.Unreachable)
         assertEquals(RowState.Failed(failure), updater.now.rowState)
         assertFalse(updater.now.blocking)
         backend.startError = null
@@ -254,19 +254,19 @@ class InstanceUpdaterTest {
     }
 
     @Test fun retryNeverStartsAnUnconfirmedRelease() = runTest {
-        val backend = FakeBackend(startError = ApiException(502, """{"error":"pantheon_unreachable"}""")).apply { behind("1.1.280", "1.1.300") }
+        val backend = FakeBackend(startError = ApiException(502, """{"error":"pantheon_unreachable"}""")).apply { behind("1.1.290", "1.1.300") }
         val updater = updater()
         updater.attach(backend, "i1")
         updater.updateInBackground()
         backend.startError = null
-        backend.behind("1.1.280", "1.1.301")
+        backend.behind("1.1.290", "1.1.301")
         updater.retryInBackground()
         assertTrue(backend.started.isEmpty())
         assertEquals(RowState.Offered("1.1.301"), updater.now.rowState)
     }
 
     @Test fun aRetryThatCannotCheckKeepsTheRow() = runTest {
-        val backend = FakeBackend(startError = IOException("offline")).apply { behind("1.1.280", "1.1.300") }
+        val backend = FakeBackend(startError = IOException("offline")).apply { behind("1.1.290", "1.1.300") }
         val updater = updater()
         updater.attach(backend, "i1")
         updater.updateInBackground()
@@ -277,7 +277,7 @@ class InstanceUpdaterTest {
     }
 
     @Test fun aFailedOfferedUpdateCanBeClosed() = runTest {
-        val backend = FakeBackend(startError = ApiException(500, "{}")).apply { behind("1.1.280", "1.1.300") }
+        val backend = FakeBackend(startError = ApiException(500, "{}")).apply { behind("1.1.290", "1.1.300") }
         val updater = updater()
         updater.attach(backend, "i1")
         updater.updateNow()
@@ -289,18 +289,18 @@ class InstanceUpdaterTest {
     }
 
     @Test fun aNewerReleaseAsksAgain() = runTest {
-        val backend = FakeBackend(startError = ApiException(409, """{"error":"target_not_latest"}""")).apply { behind("1.1.280", "1.1.300") }
+        val backend = FakeBackend(startError = ApiException(409, """{"error":"target_not_latest"}""")).apply { behind("1.1.290", "1.1.300") }
         val updater = updater()
         updater.attach(backend, "i1")
-        backend.behind("1.1.280", "1.1.301")
+        backend.behind("1.1.290", "1.1.301")
         updater.updateNow()
-        assertEquals(RomeUpdateState.Required("1.1.280", "1.1.301", latestChanged = true), updater.now.state)
+        assertEquals(RomeUpdateState.Required("1.1.290", "1.1.301", latestChanged = true), updater.now.state)
     }
 
     @Test fun aRelaunchResumesWaitingAndFinishesOnce() = runTest {
         val keep = MemoryKeep()
         val first = updater(keep)
-        val backend = FakeBackend().apply { behind("1.1.280", "1.1.300") }
+        val backend = FakeBackend().apply { behind("1.1.290", "1.1.300") }
         first.attach(backend, "i1")
         first.updateInBackground()
         first.reset()
@@ -320,7 +320,7 @@ class InstanceUpdaterTest {
     @Test fun aRememberedTargetIsDroppedWhenTheCheckSaysUpToDate() = runTest {
         val keep = MemoryKeep()
         val first = updater(keep)
-        val backend = FakeBackend().apply { behind("1.1.280", "1.1.300") }
+        val backend = FakeBackend().apply { behind("1.1.290", "1.1.300") }
         first.attach(backend, "i1")
         first.updateInBackground()
         first.reset()
@@ -337,7 +337,7 @@ class InstanceUpdaterTest {
     }
 
     @Test fun aRolledBackUpgradeFailsEarly() = runTest {
-        val backend = FakeBackend().apply { behind("1.1.280", "1.1.300") }
+        val backend = FakeBackend().apply { behind("1.1.290", "1.1.300") }
         val updater = updater()
         var looks = 0
         updater.cloudStatus = { looks += 1; "running" }
@@ -345,12 +345,12 @@ class InstanceUpdaterTest {
         updater.updateInBackground()
         // Still on the old release, and Rome Cloud no longer holds it as upgrading: two looks end it.
         advanceTimeBy(30_000)
-        assertEquals(RowState.Failed(RomeUpdateFailure.RolledBack("1.1.300", "1.1.280")), updater.now.rowState)
+        assertEquals(RowState.Failed(RomeUpdateFailure.RolledBack("1.1.300", "1.1.290")), updater.now.rowState)
         assertTrue(looks >= 2)
     }
 
     @Test fun anUpgradeThatNeverLandsTimesOut() = runTest {
-        val backend = FakeBackend(reachable = true).apply { behind("1.1.280", "1.1.300") }
+        val backend = FakeBackend(reachable = true).apply { behind("1.1.290", "1.1.300") }
         val updater = updater()
         updater.attach(backend, "i1")
         updater.updateNow()
@@ -363,7 +363,7 @@ class InstanceUpdaterTest {
     @Test fun waitingWithNoRomeOpenReconnectsUntilItRuns() = runTest {
         val keep = MemoryKeep()
         val first = updater(keep)
-        first.attach(FakeBackend().apply { behind("1.1.280", "1.1.300") }, "i1")
+        first.attach(FakeBackend().apply { behind("1.1.290", "1.1.300") }, "i1")
         first.updateInBackground()
         first.reset()
 

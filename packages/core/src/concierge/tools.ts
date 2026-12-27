@@ -216,16 +216,6 @@ function requireChatName(args: Record<string, unknown>, field: string): string {
   return name;
 }
 
-/**
- * The spoken name from `field`, or undefined when left out or longer than a
- * chat name may be. A cut phrase reads badly aloud mid-sentence, and without
- * one Rome names the task by its title.
- */
-function optionalSpokenName(args: Record<string, unknown>, field: string): string | undefined {
-  const name = optionalString(args, field);
-  return name && conversationTitleLength(name) <= CONVERSATION_TITLE_MAX_LENGTH ? name : undefined;
-}
-
 function optionalString(args: Record<string, unknown>, field: string): string | undefined {
   const value = args[field];
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -1648,10 +1638,6 @@ export async function buildConciergeTools(
             type: "string",
             description: `A short name for the chat, which is the task's name: at most ${CONVERSATION_TITLE_MAX_LENGTH} characters. A longer one is cut short.`,
           },
-          spokenName: {
-            type: "string",
-            description: `How you would say the task aloud to the guardian, in their language: a short spoken phrase of what they asked you to do, such as "查语音第二句不念的事" or "find a hotel in Hawaii". When its result comes during a voice call, Rome asks with it, as in "你让我查语音第二句不念的事，有结果了，要听吗？", instead of reading out the title. Always give it. At most ${CONVERSATION_TITLE_MAX_LENGTH} characters: a longer one is left out.`,
-          },
           brief: {
             type: "string",
             description:
@@ -1727,7 +1713,6 @@ export async function buildConciergeTools(
             // task when the model does not retry with a shorter title.
             const requestedTitle = requireString(args, "title");
             const title = clipConversationTitle(requestedTitle);
-            const spokenName = optionalSpokenName(args, "spokenName");
             const brief = requireString(args, "brief");
             const requestedSkill = optionalString(args, "skill");
             const skill = requestedSkill
@@ -1966,7 +1951,6 @@ export async function buildConciergeTools(
               await tasks.repo.create(chatId, {
                 chatId: conciergeChatId,
                 sourceMessageId,
-                ...(spokenName ? { spokenName } : {}),
               });
               made = true;
               if (schedule) {

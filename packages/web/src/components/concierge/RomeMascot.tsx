@@ -5,7 +5,9 @@ import { cn } from "@/lib/utils";
  * Rome's mascot, drawn from the web icon (`public/icon.svg`) without its white
  * backdrop, the same figure the iOS app shows: a head with a screen for a
  * face, two eyes, a body. The head and body take the text colour, the screen
- * the chat canvas, so it reads in both themes.
+ * the chat canvas, or `--mascot-screen` where it stands on another surface, so
+ * it reads in both themes. One solid colour: its shapes overlap, so a
+ * translucent one would draw the outline darker than the fill.
  *
  * It stays still at rest. `alive` makes it bob, blink and glance while
  * something is being done. A press squashes it and makes it blink once, and
@@ -38,7 +40,7 @@ export function RomeMascot({ alive = false, className }: { alive?: boolean; clas
         <path d="M12.3794 47.5269C12.3794 45.5392 12.7709 43.571 13.5315 41.7347C14.2922 39.8983 15.4071 38.2298 16.8126 36.8243C18.218 35.4188 19.8866 34.3039 21.7229 33.5433C23.5593 32.7826 25.5275 32.3911 27.5151 32.3911C29.5028 32.3911 31.471 32.7826 33.3073 33.5433C35.1437 34.3039 36.8122 35.4188 38.2177 36.8243C39.6232 38.2298 40.7381 39.8983 41.4987 41.7347C42.2594 43.571 42.6509 45.5392 42.6509 47.5269L12.3794 47.5269Z" />
         <path
           d="M13.5613 6.47284L15.7849 25.1512C16.0244 27.1632 17.7306 28.6784 19.7568 28.6784H44.6983C47.1437 28.6784 49.0167 26.5036 48.6541 24.0853L45.8536 5.40689C45.56 3.4487 43.8779 2 41.8978 2H17.5333C15.1367 2 13.278 4.09306 13.5613 6.47284Z"
-          className="fill-chat-canvas"
+          className="fill-[var(--mascot-screen,var(--chat-canvas))]"
           stroke="currentColor"
           strokeWidth={4}
           strokeLinecap="round"

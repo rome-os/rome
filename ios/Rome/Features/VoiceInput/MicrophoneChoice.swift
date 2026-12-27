@@ -76,7 +76,8 @@ struct MicrophoneChoice {
     }
 
     /// Lets the phone tap back while it records, which iOS holds off by
-    /// default. `release` puts that back.
+    /// default. Call it before recording starts, so a hold's first haptic does
+    /// not wait on it. `release` puts the default back.
     @MainActor
     static func allowHaptics(_ session: AVAudioSession = .sharedInstance()) {
         try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)

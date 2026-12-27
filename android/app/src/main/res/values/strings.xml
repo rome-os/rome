@@ -411,9 +411,6 @@
     <string name="working_folders">Working folders</string>
     <string name="working_folders_footer">Rome starts this chat\'s tasks in one of these folders.</string>
     <string name="remove_folder">Remove %1$s</string>
-    <string name="chat_memory">Memory</string>
-    <string name="chat_memory_footer">Rome follows this in this chat and its tasks. To change it, tell Rome in the chat.</string>
-    <string name="chat_memory_none">Nothing saved for this chat yet.</string>
     <string name="settings_load_failed">Couldn\'t load this chat\'s settings.</string>
     <string name="settings_changed_meanwhile">These settings changed meanwhile. Check them and save again.</string>
     <string name="settings_save_failed">Couldn\'t save. Try again</string>
@@ -731,7 +728,13 @@
     <string name="routine_turn_on_failed">Could not turn it on</string>
     <string name="routine_turn_on_offline">Could not reach your Rome</string>
 
-    <!-- Provider failure cards and the pinned-model hint (CHAT-GAPS #12) -->
+    <!-- The chat's model, in the composer (CHAT-GAPS #32) -->
+    <string name="model">Model</string>
+    <string name="model_auto">Auto</string>
+    <string name="more_models">More models</string>
+    <string name="model_change_failed">Could not change the model. Try again.</string>
+
+    <!-- Provider failure cards (CHAT-GAPS #12) -->
     <string name="failure_needs_you">Needs you</string>
     <string name="failure_model_unavailable">Model unavailable</string>
     <string name="failure_paused">Paused</string>
@@ -775,14 +778,6 @@
     <string name="failure_credits_body">Every chat runs on Rome credits, and the stopped turn picks up again.</string>
     <string name="failure_switch_body">This chat continues on %1$s, and the stopped turn picks up again.</string>
     <string name="failure_others_move">Your other chats move to %1$s too.</string>
-    <string name="pinned_you_picked">You picked %1$s</string>
-    <string name="pinned_on">On %1$s</string>
-    <string name="pinned_back_to_default">Back to default</string>
-    <string name="pinned_back_question">Back to the default?</string>
-    <string name="pinned_confirm_follows">This chat follows your default from its next reply.</string>
-    <string name="pinned_confirm_stops">This chat stops using %1$s and follows your default, %2$s, from its next reply.</string>
-    <string name="pinned_confirm_moves">This chat moves from %1$s to %2$s, your default, from its next reply.</string>
-    <string name="pinned_follow_failed">Could not go back to the default. Try again.</string>
     <plurals name="failure_tasks_waiting">
         <item quantity="one">%1$d task waiting</item>
         <item quantity="other">%1$d tasks waiting</item>
@@ -847,4 +842,50 @@
     <string name="connect_connecting">Connecting…</string>
     <string name="connect_check_failed">Could not check the connection</string>
     <string name="connect_unavailable">Cannot be connected here</string>
+
+    <!-- Voice conversation, and Settings → Voice. -->
+    <string name="voice_conversation">Voice conversation</string>
+    <string name="mute">Mute</string>
+    <string name="unmute">Unmute</string>
+    <string name="voice_conversation_end">End the voice conversation</string>
+    <string name="voice_conversation_return">Back to the voice conversation</string>
+    <string name="voice_conversation_in_progress">Voice conversation in progress</string>
+    <string name="voice_conversation_listening">Listening</string>
+    <string name="voice_conversation_thinking">Thinking</string>
+    <string name="voice_conversation_speaking">Speaking</string>
+    <string name="voice_conversation_muted">Muted</string>
+    <string name="voice_conversation_unavailable">Voice conversation is not available right now</string>
+    <string name="voice_conversation_listening_failed">Rome could not listen. The voice conversation ended</string>
+    <string name="voice_conversation_speaking_failed">Rome could not speak. The voice conversation ended</string>
+    <string name="voice_conversation_chat_refused">This chat can\'t take a voice conversation</string>
+    <string name="voice_conversation_time_limit">The voice conversation reached its time limit</string>
+    <string name="voice_conversation_error">The voice conversation ended after an error</string>
+    <string name="voice_conversation_idle">No one spoke for a while, so the voice conversation ended</string>
+    <string name="voice_conversation_mic_failed">The microphone could not start</string>
+    <string name="voice_conversation_connection_lost">Connection to Rome lost. The voice conversation ended</string>
+    <string name="voice_conversation_interrupted">The voice conversation ended when another app used the microphone</string>
+    <string name="settings_voice">Voice</string>
+    <string name="voice_input_group">Input</string>
+    <string name="voice_input">Voice input</string>
+    <string name="voice_input_not_configured">Not set up in Rome Cloud</string>
+    <string name="voice_input_signed_out">Sign in to Rome Cloud again</string>
+    <string name="voice_input_unreachable">Rome Cloud can\'t be reached</string>
+    <string name="microphone">Microphone</string>
+    <string name="microphone_default">System default</string>
+    <string name="microphone_phone">Phone microphone</string>
+    <string name="microphone_headset">Headset</string>
+    <string name="conversation_voice">Conversation voice</string>
+    <string name="conversation_voice_hint">Tap a voice to hear a sample.</string>
+    <string name="conversation_speed">Conversation speed</string>
+    <string name="conversation_voice_failed">Failed to load voice conversation settings</string>
+    <string name="conversation_sample_failed">This voice couldn\'t play. Try again.</string>
+    <string name="conversation_sample_loading">Loading the sample</string>
+    <string name="conversation_sample_stop">Stop the sample</string>
+    <string name="conversation_sample_play">Play a sample of %1$s</string>
+    <string name="voice_iris">Female · clear and patient</string>
+    <string name="voice_grace">Female · calm, unhurried American</string>
+    <string name="voice_nina">Female · young and upbeat, British</string>
+    <string name="voice_adrian">Male · deep and composed</string>
+    <string name="voice_daniel">Male · low, steady British baritone</string>
+    <string name="voice_reid">Male · low, unhurried American</string>
 </resources>

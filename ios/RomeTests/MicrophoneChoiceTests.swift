@@ -43,10 +43,12 @@ import Testing
         // Without an input to record from, start throws, and must release the session too.
         if (try? source.start(onChunk: { _ in }, onLost: {})) != nil {
             #expect(session.category == .record)
+            #expect(session.allowHapticsAndSystemSoundsDuringRecording)
         }
         source.close()
         #expect(session.category == .soloAmbient)
         #expect(session.mode == .default)
+        #expect(!session.allowHapticsAndSystemSoundsDuringRecording)
     }
 
     @MainActor

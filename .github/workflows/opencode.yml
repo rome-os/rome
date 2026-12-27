@@ -1,0 +1,28 @@
+name: OpenCode isolation
+
+on:
+  pull_request:
+    paths:
+      - tests/opencode/**
+      - .github/workflows/opencode.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    container: node:24-slim
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: tests/opencode
+      - run: node --test isolation.test.mjs
+        working-directory: tests/opencode

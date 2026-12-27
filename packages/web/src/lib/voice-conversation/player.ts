@@ -2,15 +2,11 @@
 // 16-bit little-endian, mono, at the rate Rome names. Chunks play back to back
 // in the order they came, and `clear` drops everything not played yet at once.
 
-import { loudness } from "@/lib/voice-input/microphone";
-
 export interface PcmPlayer {
   /** Queues one chunk, at `sampleRate`, after those already queued. */
   play(chunk: ArrayBuffer, sampleRate: number): void;
   /** Stops what plays and drops what waits. */
   clear(): void;
-  /** How loud the audio playing right now is, from 0 to 1. */
-  level(): number;
   /** Seconds until the audio queued so far has played. */
   ahead(): number;
   /** Stops and releases the audio output. */
@@ -27,10 +23,6 @@ const LEAD_S = 0.05;
 export function createPcmPlayer(): PcmPlayer {
   const context = new AudioContext();
   void context.resume().catch(() => {});
-  const analyser = context.createAnalyser();
-  analyser.fftSize = 512;
-  analyser.connect(context.destination);
-  const samples = new Float32Array(analyser.fftSize);
   const playing = new Set<AudioBufferSourceNode>();
   let until = 0;
   return {
@@ -42,7 +34,7 @@ export function createPcmPlayer(): PcmPlayer {
       for (let i = 0; i < pcm.length; i++) channel[i] = (pcm[i] ?? 0) / 0x8000;
       const source = context.createBufferSource();
       source.buffer = buffer;
-      source.connect(analyser);
+      source.connect(context.destination);
       until = Math.max(until, context.currentTime + LEAD_S);
       source.start(until);
       until += buffer.duration;
@@ -56,11 +48,6 @@ export function createPcmPlayer(): PcmPlayer {
       }
       playing.clear();
       until = 0;
-    },
-    level() {
-      if (playing.size === 0) return 0;
-      analyser.getFloatTimeDomainData(samples);
-      return loudness(samples);
     },
     ahead() {
       return Math.max(0, until - context.currentTime);

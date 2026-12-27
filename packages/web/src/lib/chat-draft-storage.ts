@@ -477,16 +477,20 @@ export function holdsUnsavedDrafts(): boolean {
 
 /**
  * Empties each part of the draft for `key` that still holds what it held in
- * `seen`, so a part changed since stays.
+ * `seen`, so a part changed since stays. Answers the parts it took out.
  */
-export function clearUnchangedChatDraft(key: string, seen: ChatDraft) {
+export function clearUnchangedChatDraft(key: string, seen: ChatDraft): Partial<ChatDraft> {
   const current = loadChatDraft(key);
-  if (!current) return;
+  const taken: Partial<ChatDraft> = {};
+  if (!current) return taken;
   const patch: Partial<ChatDraft> = {};
   for (const field of Object.keys(EMPTY) as (keyof ChatDraft)[]) {
-    if (current[field] === seen[field]) Object.assign(patch, { [field]: EMPTY[field] });
+    if (current[field] !== seen[field]) continue;
+    Object.assign(taken, { [field]: current[field] });
+    Object.assign(patch, { [field]: EMPTY[field] });
   }
   saveChatDraft(key, patch, memoryEpoch);
+  return taken;
 }
 
 /** The draft kept for `key`, or null. */
