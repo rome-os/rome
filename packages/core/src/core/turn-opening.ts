@@ -109,6 +109,7 @@ export function platformPrompt(
     if (lineId != null) links.prompt(lineId, chat, turnId, state, model);
   };
   let queued: Promise<void> | undefined;
+  let openCode = false;
   let pending: "queued" | "submitted" | undefined;
   const onPlatformInput = (
     turnId: string,
@@ -119,8 +120,9 @@ export function platformPrompt(
     // the normal acceptance path. Never retry an unacknowledged submission.
     if (state === "ended") {
       if (!pending) return Promise.resolve();
-      state = pending === "queued" ? "cancelled" : "unknown";
+      state = pending === "submitted" ? "unknown" : openCode ? "cancelled" : "failed";
     }
+    if (state === "queued") openCode = !!model;
     pending = state === "queued" || state === "submitted" ? state : undefined;
     const write = link(turnId, state, model);
     if (state === "queued") queued = write;
