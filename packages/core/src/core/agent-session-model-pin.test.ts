@@ -662,7 +662,10 @@ describe("agent model pins through Sessions", () => {
     expect(oc.calls).toHaveLength(1);
   });
 
-  it("retires Claude's retained steer before an unrelated turn switches back", async () => {
+  it.each([
+    "waiting",
+    "beforeSend",
+  ])("retires Claude's retained steer when refused at %s", async (stage) => {
     await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
     const open = anthropic.provider.openSession;
     const retired = rs.fn();
@@ -707,11 +710,13 @@ describe("agent model pins through Sessions", () => {
       {
         onInputStatus(e) {
           states.push(e.state);
+          if (stage === "beforeSend" && e.state === "submitted" && states.includes("accepted"))
+            manager.pickModel(key, "opencode/google/gemini-3.8-flash");
         },
       },
     );
     await rs.waitFor(() => expect(steer).toHaveBeenCalled());
-    manager.pickModel(key, "opencode/google/gemini-3.8-flash");
+    if (stage === "waiting") manager.pickModel(key, "opencode/google/gemini-3.8-flash");
     finish();
     await drained;
     const events = await collect((await second.turn).events());

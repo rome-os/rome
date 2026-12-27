@@ -4624,6 +4624,22 @@ class AgentSessionImpl implements AgentSession {
     });
   }
 
+  /** A retained steer belongs to Claude until sendUserInput adopts it.
+   * A refusal at any earlier point must retire the paused stream. */
+  private async refuseRoute(turnId: string, input: AgentTurnInput, options?: SendTurnOptions) {
+    try {
+      if (input.inputId && this.keptSteers.delete(input.inputId)) {
+        await this.retireBackend();
+        throw new Error(
+          "The chat model changed. The previous model may have received this message.",
+        );
+      }
+    } finally {
+      await this.inputs.cancelUnsent(turnId);
+      await options?.onPlatformInput?.(turnId, "cancelled");
+    }
+  }
+
   // Opening a backend and recording submission can both outlast readiness.
   private verifyOpenCodeDispatch(session: ModelSession, expected: string | undefined): void {
     const actual = session.providerId === "opencode" ? session.model : undefined;
@@ -4875,19 +4891,7 @@ class AgentSessionImpl implements AgentSession {
                 options.initiatedBy !== "system" ||
                 !this.inputs.followSystemRoute(turnId, route))
             ) {
-              try {
-                // Claude can already own the next response. Never release it
-                // into an unrelated turn if the chat switches back.
-                if (input.inputId && this.keptSteers.delete(input.inputId)) {
-                  await this.retireBackend();
-                  throw new Error(
-                    "The chat model changed. The previous model may have received this message.",
-                  );
-                }
-              } finally {
-                await this.inputs.cancelUnsent(turnId);
-                await options.onPlatformInput?.(turnId, "cancelled");
-              }
+              await this.refuseRoute(turnId, input, options);
               throw new ChatRouteChanged();
             }
             await context.with(turnCtx, () =>
@@ -4959,10 +4963,9 @@ class AgentSessionImpl implements AgentSession {
       try {
         await this.ensureModelSessionForTurn(true, sink);
       } catch (err) {
-        await options?.onPlatformInput?.(
-          turnId,
-          expectedRoute || this.selectedOpenCodeModel() ? "cancelled" : "failed",
-        );
+        if (expectedRoute !== this.selectedOpenCodeModel())
+          await this.refuseRoute(turnId, input, options);
+        else await options?.onPlatformInput?.(turnId, expectedRoute ? "cancelled" : "failed");
         throw err;
       }
     }
@@ -5058,7 +5061,7 @@ class AgentSessionImpl implements AgentSession {
         userPrompt = kept.prompt;
         // A steer the provider kept past its turn reached the model as it was
         // then, so nothing this turn opens with does.
-        const keptSteer = this.keptSteers.delete(input.inputId ?? "");
+        const keptSteer = this.keptSteers.has(input.inputId ?? "");
         sink.sentHeaders = keptSteer ? new Map() : kept.headers;
         // Until the turn returns a result, the thread is known to have read
         // none: a turn that fails or is cut off may or may not have read its input.
@@ -5138,7 +5141,11 @@ class AgentSessionImpl implements AgentSession {
         userPrompt = catchUpPrompt(userPrompt, {
           unseen: opening ? [...opening, ...unseen] : unseen,
           quoted: byId(sink.quotedId),
-          replyTo: sink.replyTo,
+          replyTo:
+            sink.replyTo &&
+            promptFacts.suppressesReply?.(sink.romeSessionId, sink.quotedId, sink.replyTo.messageId)
+              ? undefined
+              : sink.replyTo,
           current,
           ...(threadRead?.unread
             ? { inThreadUnread: true }
@@ -5353,10 +5360,10 @@ class AgentSessionImpl implements AgentSession {
               this.verifyOpenCodeDispatch(this.modelSession, expectedRoute);
             } catch (err) {
               // Submission was recorded, but the provider never received it.
-              await this.inputs.cancelUnsent(turnId);
-              await options?.onPlatformInput?.(turnId, "cancelled");
+              await this.refuseRoute(turnId, input, options);
               throw err;
             }
+            if (input.inputId) this.keptSteers.delete(input.inputId);
             // Platform prompts have no queue id. Use the unique turn id to
             // correlate the worker's consumption event without steering it.
             if (this.modelSession.providerId === "opencode")
@@ -5462,6 +5469,16 @@ class AgentSessionImpl implements AgentSession {
       if (modelRan) await waitForSinkClose();
 
       if (!sink.done) {
+        if (!modelRan && options?.onPlatformInput) {
+          await options.onPlatformInput(
+            turnId,
+            sink.lifecycleInterrupted
+              ? "cancelled"
+              : emittedTerminal?.type === "error"
+                ? "failed"
+                : "consumed",
+          );
+        }
         if (!modelRan && input.inputId) {
           await this.inputs.observe(
             {

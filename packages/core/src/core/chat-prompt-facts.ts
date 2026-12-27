@@ -151,6 +151,10 @@ export function chatPromptFacts(deps: ChatPromptFactsDeps): PromptFacts {
           .filter((m) => !chat || deps.facts.linkOf(chat, m.id)?.inputState !== "cancelled")
           .map(contextOf),
       ),
+    suppressesReply(chat, id, platformId) {
+      if (id != null && deps.facts.linkOf(chat, id)?.inputState === "cancelled") return true;
+      return deps.facts.cancelledKeys(chat, deps.keysOf(chat, [platformId])).size > 0;
+    },
     seen: (messageIds, chatId, turnId) => deps.facts.seen(messageIds, chatId, turnId),
     async earlier(place, before, first) {
       // Only a direct message: in a group, the platform also holds what was

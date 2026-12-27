@@ -18,7 +18,7 @@ import { agentFolders } from "../paths.js";
 import { privateOwnerOf } from "../webchat/privacy.js";
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { version as uuidVersion } from "uuid";
-import type { TurnOpening } from "./turn-opening.js";
+import { platformPrompt, type TurnOpening } from "./turn-opening.js";
 import { AgentRunner } from "./agent-runner.js";
 import { runDefer } from "../routines/defer.js";
 import { createSubagentCalls, memoryTurnTiers } from "../agent/index.js";
@@ -2576,6 +2576,38 @@ describe("AgentRunner", () => {
     const terminalsOf = (events: AgentEvent[]) =>
       events.filter((event) => event.type === "result" || event.type === "error");
 
+    it.each([
+      "answer",
+      "error",
+      "throw",
+    ])("settles a platform message handled by middleware: %s", async (outcome) => {
+      const session = await openMiddlewareSession(async (ctx) => {
+        if (outcome === "throw") throw new Error("before dispatch");
+        if (outcome === "error") ctx.emit({ type: "error", error: "middleware" });
+        else ctx.emit({ type: "result", content: "handled" });
+      });
+      const states: string[] = [];
+      const prompt = platformPrompt(
+        { romeSessionId: "chat", promptPersisted: true },
+        "p",
+        null,
+        undefined,
+        {
+          async assignConversationMessageTurn(_chat, _key, _turn, state) {
+            if (state) states.push(state);
+          },
+        },
+      )!;
+      await collectMessages(
+        (
+          await startAfter(session, { prompt: "hi" }, { onPlatformInput: prompt.onPlatformInput })
+        ).events(),
+      );
+      await rs.waitFor(() =>
+        expect(states).toEqual(["queued", outcome === "answer" ? "consumed" : "failed"]),
+      );
+    });
+
     it("publishes only the first terminal a middleware emits", async () => {
       const session = await openMiddlewareSession(async (ctx) => {
         ctx.emit({ type: "result", content: "first" });
@@ -3880,6 +3912,25 @@ describe("AgentRunner", () => {
         threadType: "private",
         romeSessionId: id,
       };
+      const provider = new MockModelProvider([[{ type: "result", content: "ok" }]]);
+      await collectMessages(
+        createRunner(provider, undefined, {
+          turnLinks: facts,
+          runLineDeps: {
+            links,
+            lines: { stands: () => true, recorded: async () => ({ id: line.id }) as SaidMessage },
+          },
+        }).run({
+          agentName: "test-main",
+          prompt: "follow up",
+          channelThreadKey: "telegram:thread-reset",
+          romeSessionId: id,
+          threadContext: place,
+          replyTo: { messageId: "m1", senderName: "Ana", content: "do not dispatch" },
+        }),
+      );
+      expect(provider.calls[0]?.prompt).toContain("follow up");
+      expect(provider.calls[0]?.prompt).not.toContain("do not dispatch");
       expect((await facts.earlier?.(place, new Date()))?.map((m) => m.text)).toEqual(["keep me"]);
       expect(
         (await facts.thread?.(place, "thread-reset:root", new Date()))?.messages.map((m) => m.text),

@@ -190,7 +190,9 @@ describe("continuation notice through Sessions", () => {
         anthropic.provider,
         ...(options.opencode ? [options.opencode] : []),
       ],
-      openCodeModels: options.opencode ? new Set(["google/gemini-3.8-flash"]) : undefined,
+      openCodeModels: options.opencode
+        ? new Set(["google/gemini-3.8-flash", "qwen/qwen3-32b"])
+        : undefined,
       accounts: fakeAccounts(() => state),
       codexLogins: loginsOn(options.creditsLogin === true),
       ...(options.defaultProvider
@@ -954,6 +956,43 @@ describe("continuation notice through Sessions", () => {
     ).toThrow("Unsupported OpenCode input");
     session.release();
     expect(oc.calls).toHaveLength(0);
+  });
+
+  it("excludes a dashboard prompt when a replaced OpenCode backend fails to open", async () => {
+    const oc = createProvider("opencode");
+    const manager = createManager({ opencode: oc.provider, handoffs: handoffsOver() });
+    const session = await acquire(manager, "openai/gpt-6-luna");
+    await chatTurn(session, "keep this");
+    const open = oc.provider.openSession;
+    oc.provider.openSession = async () => {
+      oc.provider.openSession = open;
+      manager.pickModel(key, "opencode/qwen/qwen3-32b");
+      throw new Error("old model failed");
+    };
+    manager.pickModel(key, "opencode/google/gemini-3.8-flash");
+    const inputId = randomUUID();
+    await webchatRepo.recordUserInput(
+      inputId,
+      CHAT,
+      JSON.stringify([{ type: "text", content: "never forward" }]),
+    );
+    const receipt = session.submit(
+      { prompt: "never forward", inputId },
+      {
+        threadContext,
+        romeSessionId: CHAT,
+        onInputStatus: async (e) => {
+          await webchatRepo.updateUserInput(CHAT, e);
+        },
+      },
+    );
+    for await (const _ of (await receipt.turn).events()) {
+      /* drain */
+    }
+    expect((await webchatRepo.getUserInput(CHAT, inputId))?.inputState).toBe("cancelled");
+    await chatTurn(await acquire(manager, "opencode/qwen/qwen3-32b"), "continue");
+    expect(oc.calls[0]?.prompt).toContain("keep this");
+    expect(oc.calls[0]?.prompt).not.toContain("never forward");
   });
 
   it("does not start a warm handoff after an OpenCode pick during replacement", async () => {
