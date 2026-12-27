@@ -2266,11 +2266,6 @@ export class WebChatRepository {
       .where(eq(romeSessions.id, id));
   }
 
-  /**
-   * Stores the chat's model, with who chose it: its owner, or Rome. `kept` is
-   * Rome's choice that a change of the default does not move: the chat stays
-   * on that model's provider (docs/domains/agents.md#pinned-chat).
-   */
   /** A first send must not overwrite a pick made while preparing the message. */
   async setFirstSendModel(id: string, selection: string) {
     await this.db
@@ -2279,6 +2274,11 @@ export class WebChatRepository {
       .where(and(eq(romeSessions.id, id), isNull(romeSessions.largeModelSelection)));
   }
 
+  /**
+   * Stores the chat's model, with who chose it: its owner, or Rome. `kept` is
+   * Rome's choice that a change of the default does not move: the chat stays
+   * on that model's provider (docs/domains/agents.md#pinned-chat).
+   */
   async updateSessionLargeModelSelection(
     id: string,
     largeModelSelection: string | null,

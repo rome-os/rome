@@ -142,6 +142,7 @@ export interface ChatProvidersDeps {
     chatId: string,
     agentName: string | null,
     channelThreadKey?: string,
+    only?: "opencode",
   ) => Promise<void>;
   /**
    * The model Rome picks for a chat of its kind on the default now, such as a
@@ -486,8 +487,7 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
           !selection &&
           (await deps.lastModel?.(chatId, agentName, key))?.providerId === "opencode"
         ) {
-          await deps.forgetModel?.(chatId, agentName, key);
-          if (stored) deps.selectModel(chatId, agentName, stored, key);
+          await deps.forgetModel?.(chatId, agentName, key, "opencode");
         }
         const provider = selection ? MODEL_SELECTIONS[selection].providerId : null;
         await changeHeld((map) => {
