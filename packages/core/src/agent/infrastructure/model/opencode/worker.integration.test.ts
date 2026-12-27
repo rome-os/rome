@@ -198,6 +198,18 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
         expect(remaining.delete(message.type)).toBe(true);
         if (message.type === "request") {
           expect(message.body.tools).toMatchObject([{ function: { name } }]);
+          if (id === "msg_read") {
+            expect(
+              message.body.messages.some(
+                (m: { content: unknown }) => m.content === "write succeeded",
+              ),
+            ).toBe(true);
+            expect(
+              message.body.messages
+                .filter((m: { role: string }) => m.role === "user")
+                .every((m: { content: unknown }) => m.content === "test"),
+            ).toBe(true);
+          }
           if (resume) expect(JSON.stringify(message.body.messages)).toContain("pendingApproval");
         }
       }
@@ -226,8 +238,10 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
           ? [
               "cancel",
               "card",
+              "committed",
               "empty",
               "error",
+              "filtered",
               "invalid",
               ...Array.from({ length: 8 }, (_, i) => "limit" + (i + 1)),
               "output",
@@ -290,6 +304,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
       for (const [callID, answer, reason] of [
         ["empty", "  ", "empty_response"],
         ["output", "part", "output_limit"],
+        ["filtered", "safe", "content_filter"],
       ] as const) {
         await begin("msg_" + callID, [callID]);
         const call = await next();
@@ -305,7 +320,11 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
         const follow = await next();
         expect(follow.body.messages.at(-1).content).toBe("(no tool output)");
         const last =
-          reason === "output_limit" ? chunk(null).replace('"stop"', '"length"') : chunk(null);
+          reason === "content_filter"
+            ? chunk(null).replace('"stop"', '"content_filter"')
+            : reason === "output_limit"
+              ? chunk(null).replace('"stop"', '"length"')
+              : chunk(null);
         child.send({
           type: "chunk",
           id: call.id,
@@ -321,6 +340,21 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
           tokens: { input: 34, output: 6, lastInput: 17 },
         });
       }
+      await begin("msg_committed", ["committed"]);
+      const committed = await next();
+      child.send({
+        type: "tool_reply",
+        id: committed.id,
+        messageID: committed.messageID,
+        callID: "committed",
+        error: false,
+        pause: false,
+        text: "write succeeded",
+      });
+      child.send({ type: "interrupt", id: committed.id });
+      let done = await next();
+      if (done.type === "request") done = await next();
+      expect(done.type).toBe("interrupted");
       await begin("msg_read", ["read"]);
       const read = await next();
       expect(read).toMatchObject({ type: "tool", id: "msg_read", name, input: {}, callID: "read" });

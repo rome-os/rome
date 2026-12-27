@@ -52,7 +52,12 @@ interface Turn {
   round: number;
   messageID?: string;
   paused?: boolean;
-  blocked?: "invalid_tool_input" | "step_limit" | "empty_response" | "output_limit";
+  blocked?:
+    | "invalid_tool_input"
+    | "step_limit"
+    | "empty_response"
+    | "output_limit"
+    | "content_filter";
   followup?: boolean;
   complete?: boolean;
   names: Map<string, string>;
@@ -188,6 +193,11 @@ async function start(init: Extract<Command, { type: "open" }>) {
             event.result = "Rome";
           });
           await ctx.session.hook("context", (event) => {
+            // SDK continuation prompts are not owner inputs. Never carry
+            // them from a blocked answer into the next request.
+            event.messages = event.messages.filter(
+              (m) => m.role !== "user" || (m.id !== undefined && seen.has(m.id)),
+            );
             event.system = [{ type: "text", text: system }];
           });
           await ctx.tool.transform((editor) => {
@@ -206,7 +216,8 @@ async function start(init: Extract<Command, { type: "open" }>) {
                     turn.pending.has(call.id)
                   )
                     fail();
-                  if (turn.paused || turn.stopped || turn.blocked) throw new Error("Turn stopped");
+                  if (turn.paused || turn.stopped || turn.stopRequested || turn.blocked)
+                    throw new Error("Turn stopped");
                   const reply = await new Promise<Reply>((resolve) => {
                     turn.pending.set(call.id, {
                       messageID: call.messageID,
@@ -237,7 +248,7 @@ async function start(init: Extract<Command, { type: "open" }>) {
       // request is allowed for a call the parent never settled.
       if (turn.sent && [...turn.names.keys()].some((key) => !dispatched.has(key)))
         turn.blocked ??= "invalid_tool_input";
-      if (turn.paused || turn.blocked) {
+      if (turn.paused || turn.blocked || turn.stopRequested) {
         turn.stopped = true;
         setImmediate(() => void sdk.sessions.interrupt({ sessionID, resume: false }).catch(fail));
         return new Promise<Response>((_, reject) => {
@@ -355,6 +366,10 @@ async function start(init: Extract<Command, { type: "open" }>) {
         turn.text.push(event.data.text);
         break;
       case "session.step.failed":
+        if (event.data.finish === "content-filter") {
+          turn.blocked = "content_filter";
+          turn.complete = true;
+        }
         accumulate(turn, event.data.tokens);
         break;
       case "session.step.ended":
@@ -377,8 +392,10 @@ async function start(init: Extract<Command, { type: "open" }>) {
         else fail();
         accumulate(turn, usage);
         break;
+      case "session.execution.failed":
       case "session.execution.interrupted":
       case "session.execution.succeeded": {
+        if (event.type === "session.execution.failed" && turn.blocked !== "content_filter") fail();
         const stopped = event.type === "session.execution.interrupted";
         if (
           !turn.delivered ||
@@ -403,7 +420,6 @@ async function start(init: Extract<Command, { type: "open" }>) {
         );
         break;
       }
-      case "session.execution.failed":
       case "session.compaction.started":
         fail();
     }
@@ -476,7 +492,9 @@ async function dispatch(message: Command) {
     if (!turn.stopped) {
       await turn.accepted;
       if (current !== turn || turn.stopped) return;
-      turn.stopped = true;
+      // IPC delivery does not mean the SDK has persisted the callback's
+      // result. Drain siblings but stop at fetch once a reply was sent.
+      turn.stopRequested = true;
       for (const [callID, pending] of turn.pending) {
         pending.resolve({
           type: "tool_reply",
@@ -489,6 +507,8 @@ async function dispatch(message: Command) {
         });
       }
       turn.pending.clear();
+      if (turn.followup) return;
+      turn.stopped = true;
       await host.sessions.interrupt({ sessionID, resume: false });
     }
     return;
