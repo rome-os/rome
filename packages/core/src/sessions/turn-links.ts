@@ -151,11 +151,11 @@ export class TurnLinks {
     `);
   }
 
-  /** Every queued or running prompt's input, across sessions, marked as
-   *  unknown: a stopped process can no longer say how it stands. */
+  /** Only submitted or accepted inputs have uncertain delivery. A queued
+   *  input has no dispatcher after a restart and must not enter a handoff. */
   forgetInputsInFlight(): void {
     this.db.run(sql`
-      UPDATE agent_turn_messages SET input_state = 'unknown'
+      UPDATE agent_turn_messages SET input_state = CASE WHEN input_state = 'queued' THEN 'cancelled' ELSE 'unknown' END
       WHERE input_state IN ('queued', 'submitted', 'accepted')
     `);
   }

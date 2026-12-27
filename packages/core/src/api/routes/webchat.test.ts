@@ -5793,6 +5793,38 @@ describe("Webchat API", () => {
       expect(generate).not.toHaveBeenCalled();
     });
 
+    it("cancels a Gemini send if the replacement provider fails during acquisition", async () => {
+      deps.nextModel = {
+        forChat: async () => null,
+        forNewChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async () => true,
+      };
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        id,
+        "opencode/google/gemini-3.8-flash",
+        "owner",
+      );
+      deps.agentSessionManager = fakeSessionManager(async () => {
+        await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
+        throw new ModelResolutionError("Unavailable", {
+          code: "model_unavailable",
+          reason: "no_available_provider",
+        });
+      });
+      const response = await app.request(`/chat/sessions/${id}/turns`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "Gemini only" }),
+      });
+      expect(response.status).toBe(200);
+      expect(
+        (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.inputState,
+      ).toBe("cancelled");
+    });
+
     it("refuses to apply a stale model after an OpenCode switch during send preparation", async () => {
       const { sentTurns } = mockScriptedManager();
       const app = createWebchatRuntime(deps).routes;
