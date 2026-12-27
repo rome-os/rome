@@ -541,6 +541,52 @@ describe("continuation notice through Sessions", () => {
     } else expect(oc.calls).toHaveLength(0);
   });
 
+  it("does not carry stopped input into a now turn when the worker fails to open", async () => {
+    const oc = createProvider("opencode");
+    let entered!: () => void;
+    const opening = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    let reject!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      reject = resolve;
+    });
+    const open = oc.provider.openSession;
+    oc.provider.openSession = async () => {
+      oc.provider.openSession = open;
+      entered();
+      await gate;
+      throw new Error("Worker not ready");
+    };
+    const manager = createManager({ opencode: oc.provider });
+    await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "earlier");
+    const session = await acquire(manager, "opencode/google/gemini-3.8-flash");
+    const states: string[] = [];
+    const receipt = session.submit(
+      { prompt: "stopped", inputId: "a" },
+      {
+        onInputStatus(e) {
+          states.push(e.state);
+        },
+      },
+    );
+    const handle = await receipt.turn;
+    await opening;
+    await handle.stop("user-stop");
+    const next = session.submit({ prompt: "new request", inputId: "b" }, { priority: "now" });
+    reject();
+    for await (const _event of handle.events()) {
+      // Drain the failed open.
+    }
+    for await (const _event of (await next.turn).events()) {
+      // Drain its successor.
+    }
+    expect(states.at(-1)).toBe("cancelled");
+    expect(oc.calls).toHaveLength(1);
+    expect(oc.calls[0]?.prompt).toContain("new request");
+    expect(oc.calls[0]?.prompt).not.toContain("stopped");
+  });
+
   it("does not start a private Codex turn on setup renewal after leaving OpenCode", async () => {
     const oc = createProvider("opencode");
     const first = createManager({ opencode: oc.provider });
@@ -559,7 +605,10 @@ describe("continuation notice through Sessions", () => {
     Object.assign(loader.find(AGENT)!.definition, {
       policy: { freshSessionOnSetupChange: true, handoffOnRenewal: true },
     });
-    const third = createManager({ opencode: oc.provider, handoffs: handoffsOver() });
+    const third = createManager({
+      opencode: oc.provider,
+      handoffs: handoffsOver("- booked trail permits"),
+    });
     const renewed = await acquire(third, "openai/gpt-6-luna");
     expect(renewed.sessionId).not.toBe(successor.id);
     expect(openai.calls).toHaveLength(1);
@@ -567,6 +616,7 @@ describe("continuation notice through Sessions", () => {
     expect(openai.calls).toHaveLength(2);
     expect(openai.calls[1]?.prompt).toContain("remember the hike");
     expect(openai.calls[1]?.prompt).toContain("bring boots");
+    expect(openai.calls[1]?.prompt).toContain("- booked trail permits");
   });
 
   it.each([

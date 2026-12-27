@@ -1680,6 +1680,7 @@ async function openSession(
   // setup on its next cold open. A resume by id resumes what it names.
   const changed =
     resumed !== undefined && setupNow !== undefined && setupChanged(resumed.setup, setupNow);
+  let replayTranscript = false;
   let renewing: { retired: Session; successor: Session; reason: string } | undefined;
   if (
     resumed &&
@@ -1721,7 +1722,7 @@ async function openSession(
     const handsOff = !!deps.handoffs && !config.codeBacked && policy.handoffOnRenewal;
     // A successor that started from chat history has no note to pass
     // along. Read recent history again without paying for a private turn.
-    const replayTranscript =
+    replayTranscript =
       reason === "setup" &&
       handsOff &&
       resumed.handoff === null &&
@@ -1823,6 +1824,16 @@ async function openSession(
       (predecessor.provider === "opencode" ||
         session.provider === "opencode" ||
         !!openCodeCandidate(selectionId)));
+  // A cold reopen of the same unstarted setup successor.
+  if (
+    continuesChat &&
+    predecessor instanceof Session &&
+    predecessor.supersededFor === "setup" &&
+    session.handoff === null &&
+    policy.handoffOnRenewal
+  ) {
+    replayTranscript = await isTranscriptSuccessor(deps.sessionRepository, predecessor);
+  }
   const credits = deps.onRomeCredits?.() === true;
   // A cold resume runs at the effort its web chat saved when the open names
   // none, as a message to that chat does; a turn that names one still wins.
@@ -2382,7 +2393,9 @@ async function openSession(
 
   const transcriptOnly =
     continuesChat &&
-    (predecessor?.provider === "opencode" || modelSession.providerId === "opencode");
+    (replayTranscript ||
+      predecessor?.provider === "opencode" ||
+      modelSession.providerId === "opencode");
   impl = new AgentSessionImpl({
     key,
     toolEnv: init.toolEnv,
@@ -4091,6 +4104,7 @@ class AgentSessionImpl implements AgentSession {
       sink.turnId,
       turnStatus({ terminal: sink.saidTerminal, stoppedByRome: false }) === "completed" ||
         sink.stoppedByGuardian,
+      sink.stoppedByGuardian,
     );
   }
 

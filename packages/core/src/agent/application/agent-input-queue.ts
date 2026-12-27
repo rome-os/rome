@@ -416,12 +416,14 @@ export class AgentInputQueue {
    * `now` input asked to stop it, so a superseded turn hands no interrupted
    * work on.
    */
-  finish(turnId: string, completed = false): void {
+  finish(turnId: string, completed = false, stoppedByGuardian = false): void {
     const active = this.active;
     if (active?.handle.id !== turnId) return;
     active.turn = sealTurn(active.turn);
     this.active = undefined;
-    if (active.turn.superseded) {
+    // A rejected open may bypass the normal pre-send Stop check.
+    const stopped = stoppedByGuardian && !!active.openCodeRoute;
+    if (active.turn.superseded && !stopped) {
       // A continuation's prompt is the system's, which the model already
       // acted on: a turn that supersedes it hands none of it on, as an
       // `after` turn's never was.
@@ -434,7 +436,9 @@ export class AgentInputQueue {
       for (const [entry, state] of endTurn(active.turn, this.queued)) {
         // An input sent but never confirmed is never replayed, so it stays in this turn.
         if (state === "unknown") entry.land(active.handle);
-        void this.update(entry, state).catch(this.reportError);
+        void this.update(entry, stopped && state === "failed" ? "cancelled" : state).catch(
+          this.reportError,
+        );
       }
     }
     this.startNext();
