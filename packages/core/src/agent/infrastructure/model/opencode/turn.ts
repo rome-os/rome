@@ -197,10 +197,14 @@ export async function runOpenCodeTurn(
       // Stop reading at the protocol boundary, not at transport EOF. Keep
       // enough overlap for a split CRLF delimiter and the canonical event.
       let tail = "\n\n";
-      for await (const chunk of turn.stream(body, streamSignal)) {
+      let high = "";
+      for await (const part of turn.stream(body, streamSignal)) {
         if (streamSignal.aborted) return;
         if (!interrupted) timer.refresh();
-        size += chunk.length;
+        size += part.length;
+        let chunk = high + part;
+        high = /[\uD800-\uDBFF]$/.test(chunk) ? chunk.slice(-1) : "";
+        if (high) chunk = chunk.slice(0, -1);
         // SSE metadata repeats for every token, not just once per response.
         if (size > 32_000 * 1024) return fail();
         const window = tail + chunk;
@@ -423,6 +427,10 @@ export async function runOpenCodeTurn(
                     ? "interrupted"
                     : "completed",
             },
+            context:
+              step === 1 && tokens
+                ? { usedTokens: tokens.input + tokens.cache.read + tokens.cache.write }
+                : undefined,
             usage: {
               inputTokens: tokens?.input ?? 0,
               // OpenCode 2.6.7 counts visible output and reasoning separately.
