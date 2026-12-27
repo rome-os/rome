@@ -3031,7 +3031,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     let title: string | null = null;
     try {
-      if (!localOnly)
+      // Opening the provider may have waited on a closing session. A
+      // newer pick applies even when that open failed.
+      const current = !localOnly && (await deps.webchatRepo.getSession(sessionId));
+      if (current && !openCodeCandidate(current.largeModelSelection))
         title = normalizeConversationTitle(
           await deps.conversationTitleGenerator.generate(firstMessage),
         );

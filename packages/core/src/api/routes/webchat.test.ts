@@ -5701,6 +5701,41 @@ describe("Webchat API", () => {
         expect((await deps.webchatRepo.getSession(id))?.name).toBe("Local title"),
       );
     });
+    it.each([
+      true,
+      false,
+    ])("keeps the title local on an OpenCode pick during acquisition (refused: %s)", async (refused) => {
+      mockScriptedManager();
+      const generate = rs.fn(async () => "remote");
+      deps.conversationTitleGenerator = { generate };
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      const open = deps.agentSessionManager.open;
+      deps.agentSessionManager.open = async (...args) => {
+        await deps.webchatRepo.updateSessionLargeModelSelection(
+          id,
+          "opencode/google/gemini-3.8-flash",
+          "owner",
+        );
+        if (refused)
+          throw new ModelResolutionError("Unavailable", {
+            code: "model_unavailable",
+            reason: "no_available_provider",
+          });
+        return open(...args);
+      };
+      const response = await app.request(`/chat/sessions/${id}/turns`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "local title" }),
+      });
+      expect(response.status).toBe(200);
+      await rs.waitFor(async () =>
+        expect((await deps.webchatRepo.getSession(id))?.name).toBe("local title"),
+      );
+      expect(generate).not.toHaveBeenCalled();
+    });
+
     it("refuses to apply a stale model after an OpenCode switch during send preparation", async () => {
       const { sentTurns } = mockScriptedManager();
       const app = createWebchatRuntime(deps).routes;
