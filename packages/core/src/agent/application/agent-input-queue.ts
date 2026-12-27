@@ -282,9 +282,10 @@ export class AgentInputQueue {
 
   /** A superseded turn hands its inputs on. A stopped OpenCode turn
    * must never leave them in the next model's transcript. */
-  async stoppedBeforeSend(turnId: string): Promise<void> {
+  async stoppedBeforeSend(turnId: string, stoppedByGuardian: boolean): Promise<void> {
     const active = this.active;
-    if (active?.openCodeRoute && !active.turn.superseded) await this.cancelUnsent(turnId);
+    if (active?.openCodeRoute && (stoppedByGuardian || !active.turn.superseded))
+      await this.cancelUnsent(turnId);
   }
 
   async beforeSend(turnId: string): Promise<void> {

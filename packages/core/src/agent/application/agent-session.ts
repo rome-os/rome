@@ -1715,15 +1715,16 @@ async function openSession(
       reason = undefined;
     }
     const handsOff = !!deps.handoffs && !config.codeBacked && policy.handoffOnRenewal;
-    // A setup change hands off lightly, unless what the successor would read
-    // is too large for its first turn.
+    // A successor that started from chat history has no note to pass
+    // along. Read recent history again without paying for a private turn.
+    const replayTranscript =
+      reason === "setup" &&
+      handsOff &&
+      resumed.handoff === null &&
+      (await isTranscriptSuccessor(deps.sessionRepository, resumed, init.selectionId));
     const light =
       reason === "setup" &&
-      !(
-        handsOff &&
-        resumed.handoff === null &&
-        (await isTranscriptSuccessor(deps.sessionRepository, resumed, init.selectionId))
-      ) &&
+      !replayTranscript &&
       !(handsOff && (await lightReplayTooLarge(deps, resumed, init.threadContext?.romeSessionId)));
     if (reason) {
       // Written at send time, before the fresh session opens, so the message
@@ -1732,7 +1733,7 @@ async function openSession(
       const openCodePick = openCodeCandidate(init.selectionId);
       const handoff =
         written ??
-        (!light && handsOff && !openCodePick && deps.handoffs
+        (!light && !replayTranscript && handsOff && !openCodePick && deps.handoffs
           ? await writeRenewalHandoff(
               {
                 retired: resumed,
@@ -4648,7 +4649,10 @@ class AgentSessionImpl implements AgentSession {
     const turnId = uuidv7();
     const { turn, writer } = createTurn(turnId, async (reason) => {
       if (sink.done) return;
-      if (reason !== SUPERSEDED_INTERRUPT_REASON) this.taskInputEpoch++;
+      if (reason !== SUPERSEDED_INTERRUPT_REASON) {
+        this.taskInputEpoch++;
+        sink.stoppedByGuardian = true;
+      }
       sink.lifecycleInterrupted = true;
       if (this.currentSink === sink) await this.stopRunning(reason);
     });
@@ -4825,7 +4829,7 @@ class AgentSessionImpl implements AgentSession {
       await this.ensureModelSessionForTurn(true, sink);
     }
     if (sink.lifecycleInterrupted) {
-      await this.inputs.stoppedBeforeSend(turnId);
+      await this.inputs.stoppedBeforeSend(turnId, sink.stoppedByGuardian);
       await this.modelSession.interrupt("user-stop");
       this.ensureTurnStart(sink);
       this.finalizeTurn(sink, { type: "result", content: "" });
@@ -5170,7 +5174,7 @@ class AgentSessionImpl implements AgentSession {
           return;
         }
         if (sink.lifecycleInterrupted) {
-          await this.inputs.stoppedBeforeSend(turnId);
+          await this.inputs.stoppedBeforeSend(turnId, sink.stoppedByGuardian);
           await this.modelSession.interrupt("user-stop");
           this.finalizeTurn(sink, { type: "result", content: "" });
           return;
@@ -5192,7 +5196,7 @@ class AgentSessionImpl implements AgentSession {
             // Stop can arrive during the durable write, before a worker request
             // exists to abort. A superseded turn hands its inputs to its successor.
             if (sink.lifecycleInterrupted && this.modelSession.providerId === "opencode") {
-              await this.inputs.stoppedBeforeSend(turnId);
+              await this.inputs.stoppedBeforeSend(turnId, sink.stoppedByGuardian);
               this.finalizeTurn(sink, { type: "result", content: "" });
               return;
             }

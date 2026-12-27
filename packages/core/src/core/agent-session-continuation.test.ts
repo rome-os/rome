@@ -491,7 +491,10 @@ describe("continuation notice through Sessions", () => {
     expect(oc.calls[0]?.prompt).not.toContain("stop me");
   });
 
-  it("cancels an unsent prompt when Stop arrives during the continuation read", async () => {
+  it.each([
+    false,
+    true,
+  ])("cancels an unsent prompt when Stop arrives during the continuation read (urgent follow-up: %s)", async (urgent) => {
     const oc = createProvider("opencode");
     let stop!: () => Promise<void>;
     const manager = createManager({
@@ -506,7 +509,12 @@ describe("continuation notice through Sessions", () => {
     });
     await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "earlier");
     const session = await acquire(manager, "opencode/google/gemini-3.8-flash");
-    stop = () => session.stop();
+    let next: ReturnType<AgentSession["submit"]> | undefined;
+    stop = async () => {
+      await session.stop();
+      if (urgent) next = session.submit({ prompt: "new request" }, { priority: "now" });
+      stop = async () => {};
+    };
     const states: string[] = [];
     const receipt = session.submit(
       { prompt: "stop me", inputId: "pending" },
@@ -523,7 +531,42 @@ describe("continuation notice through Sessions", () => {
     }
     expect(states.at(-1)).toBe("cancelled");
     expect(states).not.toContain("submitted");
-    expect(oc.calls).toHaveLength(0);
+    if (urgent) {
+      for await (const _event of (await next!.turn).events()) {
+        // Drain the follow-up.
+      }
+      expect(oc.calls).toHaveLength(1);
+      expect(oc.calls[0]?.prompt).toContain("new request");
+      expect(oc.calls[0]?.prompt).not.toContain("stop me");
+    } else expect(oc.calls).toHaveLength(0);
+  });
+
+  it("does not start a private Codex turn on setup renewal after leaving OpenCode", async () => {
+    const oc = createProvider("opencode");
+    const first = createManager({ opencode: oc.provider });
+    await chatTurn(await acquire(first, "opencode/google/gemini-3.8-flash"), "remember the hike");
+    await first.shutdown();
+    managers.pop();
+    const retired = (await sessionRepository.current(key.channelThreadKey, `core:${AGENT}`))!;
+    const successor = retired.replace({ reason: "context", workingDir: directory });
+    await sessionRepository.replace(retired, successor);
+    const second = createManager({ opencode: oc.provider, handoffs: handoffsOver() });
+    await chatTurn(await acquire(second, "openai/gpt-6-luna"), "bring boots");
+    await second.shutdown();
+    managers.pop();
+    expect(openai.calls).toHaveLength(1);
+    expect((await sessionRepository.session(successor.id))?.provider).toBe("openai");
+    Object.assign(loader.find(AGENT)!.definition, {
+      policy: { freshSessionOnSetupChange: true, handoffOnRenewal: true },
+    });
+    const third = createManager({ opencode: oc.provider, handoffs: handoffsOver() });
+    const renewed = await acquire(third, "openai/gpt-6-luna");
+    expect(renewed.sessionId).not.toBe(successor.id);
+    expect(openai.calls).toHaveLength(1);
+    await chatTurn(renewed, "what next?");
+    expect(openai.calls).toHaveLength(2);
+    expect(openai.calls[1]?.prompt).toContain("remember the hike");
+    expect(openai.calls[1]?.prompt).toContain("bring boots");
   });
 
   it.each([
