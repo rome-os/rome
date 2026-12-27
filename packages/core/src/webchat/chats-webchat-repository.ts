@@ -1187,7 +1187,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
   > {
     const row = this.db.all<LineRow>(sql`
       SELECT * FROM ${sessionLines([sessionId])}
-      WHERE id = ${messageId} AND role IN ('user', 'assistant')
+      WHERE id = ${messageId} AND role IN ('user', 'assistant') AND input_state IS NOT 'cancelled'
     `)[0];
     if (!row) return null;
     return {
@@ -1218,9 +1218,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
         FROM ${sessionLines(sessions)} l JOIN rome_sessions s ON s.id = l.session_id
         WHERE l.created_at >= ${Math.floor(since.getTime() / 1000)}
           AND l.role IN ('user', 'assistant')
-          AND l.input_state IS NOT 'cancelled'
-          AND (l.input_state IS NOT 'queued' OR
-            (l.input_opencode_model IS NULL AND coalesce(s.large_model_selection, '') NOT LIKE 'opencode/%'))
+          AND coalesce(l.input_state, '') NOT IN ('queued','submitted','accepted','cancelled')
         ORDER BY l.created_at, l.session_id, l.seq, l.line_order
       `)
       .map((row) => ({
