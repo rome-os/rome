@@ -40,6 +40,8 @@ export {
 } from "../domain/input-queue.js";
 
 export interface SubmitOptions extends SendTurnOptions {
+  /** The model checked before session acquisition. Null names a non-OpenCode route. */
+  expectedOpenCodeRoute?: string | null;
   onInputStatus?(status: InputStatusEvent): Promise<void> | void;
   /** Defaults to `next`. */
   priority?: SubmitPriority;
@@ -257,6 +259,13 @@ export class AgentInputQueue {
       part.land(handle);
     }
     for (const part of turn.prompted) void this.update(part, "queued").catch(this.reportError);
+  }
+
+  /** A route mismatch is a cancellation, not a retry on the new account. */
+  async rejectRoute(turnId: string): Promise<void> {
+    const active = this.active;
+    if (active?.handle.id !== turnId) return;
+    await Promise.all(active.turn.prompted.map((entry) => this.update(entry, "cancelled")));
   }
 
   async beforeSend(turnId: string): Promise<void> {

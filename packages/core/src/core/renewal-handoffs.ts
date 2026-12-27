@@ -126,7 +126,8 @@ export function recentMessagesOf(rows: readonly ChatRow[], exceptTurnId?: string
     // refers back to the failed message rather than repeating its text.
     if (
       row.role === "user" &&
-      (row.inputState === "queued" ||
+      (row.inputState === "cancelled" ||
+        row.inputState === "queued" ||
         row.inputState === "submitted" ||
         row.inputState === "accepted")
     )
@@ -333,7 +334,7 @@ export function createRenewalHandoffs(sources: RenewalHandoffSources): RenewalHa
     contextLimitTokens: sources.contextLimitTokens,
     hardContextLimitTokens: sources.hardContextLimitTokens,
     tidying: (chatId, work) => (chatId && sources.tidying ? sources.tidying(chatId, work) : work()),
-    async fallback(chatId, agentName) {
+    async fallback(chatId, agentName, signal) {
       if (!chatId) return null;
       const [messages, openTasks] = await Promise.all([
         recent(chatId),
@@ -355,6 +356,7 @@ export function createRenewalHandoffs(sources: RenewalHandoffSources): RenewalHa
         input,
         agentName,
         sources.fallbackTimeoutMs,
+        signal,
       );
     },
     async executedActions(chatId) {
@@ -382,12 +384,15 @@ async function askSmallModel(
   input: string,
   agentName: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<string> {
+  signal?.throwIfAborted();
   let session: ModelSession | null = null;
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const turn = (async () => {
     const resolution = await modelResolver.resolve({ kind: "tier", tier: "small" });
+    signal?.throwIfAborted();
     const opened = await resolution.modelProvider.openSession({
       config: {
         model: resolution.model,
@@ -420,7 +425,7 @@ async function askSmallModel(
       thread: { kind: "new" },
     });
     session = opened;
-    if (finished) {
+    if (finished || signal?.aborted) {
       await opened.close().catch(() => undefined);
       throw new Error("Handoff fallback timed out");
     }
@@ -437,16 +442,23 @@ async function askSmallModel(
     }
     throw new Error("Handoff fallback ended without a result");
   })();
+  let cancel!: () => void;
   const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
+    cancel = () => {
       finished = true;
-      void (session as ModelSession | null)?.interrupt("handoff timed out").catch(() => undefined);
-      reject(new Error("Handoff fallback timed out"));
-    }, timeoutMs);
+      void (session as ModelSession | null)?.interrupt("handoff stopped").catch(() => undefined);
+      reject(
+        new Error(signal?.aborted ? "Handoff fallback cancelled" : "Handoff fallback timed out"),
+      );
+    };
+    timer = setTimeout(cancel, timeoutMs);
+    signal?.addEventListener("abort", cancel, { once: true });
+    if (signal?.aborted) cancel();
   });
   try {
     return await Promise.race([turn, deadline]);
   } finally {
+    signal?.removeEventListener("abort", cancel);
     if (timer) clearTimeout(timer);
     finished = true;
     turn.catch(() => undefined);

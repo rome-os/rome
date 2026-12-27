@@ -5321,12 +5321,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       })),
     ];
     const userContent = JSON.stringify(userParts);
+    let routeChanged = false;
     const persistUserMessage = (turnId: string) => {
       return deps.webchatRepo.updateUserInput(sessionId, {
         type: "input_status",
         inputId,
         turnId,
-        state: "failed",
+        state: routeChanged ? "cancelled" : "failed",
       });
     };
 
@@ -5419,6 +5420,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         ) {
           // The input is already durable. Finish it through the failed-turn
           // path, with a local title; do not leave a queued orphan.
+          routeChanged = true;
           if (refreshed?.providerId === "opencode") modelSelection = refreshed;
           throw new ModelResolutionError(
             "The chat model changed while preparing this message. Send it again.",
@@ -6002,6 +6004,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       tierSource: sendTierSource,
       links: turnLinks,
       priority: priority.data,
+      // The validated intent predates open(), which can overlap another pick.
+      expectedOpenCodeRoute:
+        modelSelection?.providerId === "opencode" ? modelSelection.model : null,
       threadContext,
       romeSessionId: sessionId,
       onInputStatus: async (status: import("@rome-os/app-runtime").InputStatusEvent) => {
@@ -6065,9 +6070,23 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         return answer({ error: "Task input attribution is unavailable" }, 409);
       }
     }
-    const receipt = said.taskInput
-      ? admitTaskInput(said.taskInput, () => agentSess.submit(input, options))
-      : agentSess.submit(input, options);
+    let receipt;
+    try {
+      receipt = said.taskInput
+        ? admitTaskInput(said.taskInput, () => agentSess.submit(input, options))
+        : agentSess.submit(input, options);
+    } catch {
+      agentSess.release();
+      await deps.webchatRepo.updateUserInput(sessionId, {
+        type: "input_status",
+        inputId,
+        state: "cancelled",
+      });
+      return answer(
+        { error: "The chat changed before this message could start. Send it again." },
+        409,
+      );
+    }
     // The turn this input started gets its stream here, and so does one a
     // queued input starts later. A turn it was folded or steered into has one.
     said.onTurn?.(receipt.turn);

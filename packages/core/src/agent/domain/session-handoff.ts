@@ -100,7 +100,11 @@ export interface RenewalHandoffs {
    * Writes the handoff from chat `chatId`'s recent messages with a small
    * model, after the retired session could not. Null when that fails too.
    */
-  fallback(chatId: string | undefined, agentName: string): Promise<string | null>;
+  fallback(
+    chatId: string | undefined,
+    agentName: string,
+    signal?: AbortSignal,
+  ): Promise<string | null>;
   /**
    * What turn `turnId` of chat `chatId` shows beside the handoff: with
    * `since`, every message said since then, else the latest ones.
