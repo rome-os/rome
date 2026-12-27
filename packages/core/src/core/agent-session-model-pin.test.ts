@@ -347,12 +347,15 @@ describe("agent model pins through Sessions", () => {
     await rs.waitFor(() => expect(running).toHaveBeenCalled());
     manager.pickModel(key, "opencode/google/gemini-3.8-flash");
     const second = session.submit({ prompt: "private second" }, { priority: "next" });
+    expect(second.landed).toBe("queued");
+    manager.pickModel(key, "anthropic/claude-sonnet-5-5");
+    session.submit({ prompt: "public third" }, { priority: "next" });
     await new Promise<void>((resolve) => setImmediate(resolve));
     release();
     await firstEvents;
     const events = await collect((await second.turn).events());
-    expect(steer).not.toHaveBeenCalled();
-    expect(anthropic.calls).toHaveLength(1);
+    expect(JSON.stringify(steer.mock.calls)).not.toContain("private second");
+    expect(anthropic.calls.every((call) => !call.prompt.includes("private second"))).toBe(true);
     expect(events.some((e) => e.type === "error")).toBe(true);
   });
 

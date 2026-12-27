@@ -274,6 +274,8 @@ export interface AgentTurnHandle extends Turn {
 }
 
 export interface SendTurnOptions {
+  /** Stamped by submit. Never steer, combine or re-route a queued OpenCode input. */
+  openCodeRoute?: string;
   /**
    * OTel span links to attach to the per-turn `agent:*` root span. Used by
    * the webchat HTTP handler to tie a turn back to its originating POST
@@ -3195,9 +3197,7 @@ class AgentSessionImpl implements AgentSession {
     if (this.config.codeBacked) return;
     // Overload recovery can finish after a model pick. Check at consumption
     // so neither a queued nor a late swap overrides an exact OpenCode route.
-    const exactOpenCode = this.selectionId
-      ? openCodeCandidate(this.selectionId)
-      : this.sessionPin?.providerId === "opencode";
+    const exactOpenCode = this.selectedOpenCodeModel();
     const oneTurn = turn && !exactOpenCode ? this.oneTurnSelection : undefined;
     if (turn) {
       this.oneTurnSelection = undefined;
@@ -4463,6 +4463,14 @@ class AgentSessionImpl implements AgentSession {
     });
   }
 
+  private selectedOpenCodeModel(): string | undefined {
+    return this.selectionId
+      ? openCodeCandidate(this.selectionId)?.modelId
+      : this.sessionPin?.providerId === "opencode"
+        ? this.sessionPin.model
+        : undefined;
+  }
+
   submit(input: AgentTurnInput, options: SubmitOptions = {}): AgentInputReceipt {
     if (this.status === "closed") throw new Error(`AgentSession ${this.sessionId} is closed`);
     const { priority = "next", onInputStatus, ...asked } = options;
@@ -4470,7 +4478,11 @@ class AgentSessionImpl implements AgentSession {
     // record of the turn it carries on (docs/design/access.md).
     const tier =
       asked.tier ?? tierOf(asked.actor, asked.tierSource, (id) => this.turnTiers.tierOf(id));
-    const turnOptions: SendTurnOptions = { ...asked, tier };
+    const turnOptions: SendTurnOptions = {
+      ...asked,
+      tier,
+      openCodeRoute: this.selectedOpenCodeModel(),
+    };
     // Observe before the queue synchronously stops a superseded turn. A changed
     // scope revokes old callbacks even if another input restores it before delivery.
     const sameScope = this.observeTaskInputScope(turnOptions);
@@ -4655,6 +4667,8 @@ class AgentSessionImpl implements AgentSession {
       .runExclusive(
         async () => {
           try {
+            if (options && options.openCodeRoute !== this.selectedOpenCodeModel())
+              throw new Error("The chat model changed before this input started. Send it again.");
             await context.with(turnCtx, () => this.runOneTurn(turnId, input, sink, turnCtx));
           } catch (err) {
             // Safety net: if runOneTurn threw before reaching its own finally

@@ -121,9 +121,16 @@ const SENDER: Record<string, string> = {
 /** The chat's said messages in `rows`, oldest first, leaving out turn `exceptTurnId`'s. */
 export function recentMessagesOf(rows: readonly ChatRow[], exceptTurnId?: string): RecentMessage[] {
   return rows.flatMap((row) => {
-    // A queued, failed or uncertain input was not part of the conversation
-    // this provider saw. Older history has no delivery state.
-    if (row.role === "user" && row.inputState != null && row.inputState !== "consumed") return [];
+    // Pending messages may belong to a later turn on another route.
+    // Keep settled history: an explicit retry after a provider refusal
+    // refers back to the failed message rather than repeating its text.
+    if (
+      row.role === "user" &&
+      (row.inputState === "queued" ||
+        row.inputState === "submitted" ||
+        row.inputState === "accepted")
+    )
+      return [];
     const email = memberEmail(row.actor);
     const senderName =
       row.who ??
