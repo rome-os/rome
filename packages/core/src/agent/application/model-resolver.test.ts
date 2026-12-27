@@ -70,6 +70,25 @@ describe("OpenCode model resolution", () => {
     ready.clear();
     await expect(resolver.resolve(ask)).rejects.toMatchObject({ code: "model_unavailable" });
   });
+  it("keeps a fork on its exact upstream even for restricted agents", async () => {
+    const { resolver, ready } = fixture();
+    for (const agent of [
+      { providerId: "openai", tier: "small" },
+      { providerId: "anthropic", modelId: "claude-sonnet-5-5" },
+    ] as const) {
+      const ask = modelResolutionRequest(undefined, gemini, agent, false, "anthropic");
+      expect(await resolver.preview(ask)).toMatchObject({
+        providerId: "opencode",
+        model: gemini.model,
+      });
+      expect(
+        await resolver.preview(modelResolutionRequest(undefined, gemini, agent, true)),
+      ).toBeNull();
+      ready.clear();
+      await expect(resolver.resolve(ask)).rejects.toMatchObject({ code: "model_unavailable" });
+      ready.add(gemini.model);
+    }
+  });
   it("never runs an unknown name, a tier or a Rome credits request on OpenCode", async () => {
     const { resolver, ready } = fixture();
     ready.add("unknown");

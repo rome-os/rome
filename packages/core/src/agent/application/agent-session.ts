@@ -637,7 +637,12 @@ async function waitUntilQuiescent(session: AgentSessionImpl, timeoutMs?: number)
   });
 }
 
-export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}): Sessions {
+export function createSessions(
+  deps: ManagerDeps,
+  options: ManagerOptions = {},
+): Sessions & {
+  pickModel(key: AgentSessionKey, selection: ModelSelectionId | null): void;
+} {
   const { log } = deps;
   const sessions = new Map<string, AgentSessionImpl>();
   const acquireLocks = new Map<string, Promise<AgentSessionImpl>>();
@@ -999,6 +1004,24 @@ export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}):
   return {
     open: (continuityKey, opening) => acquire(continuityKey, opening),
     resume: (session, opening) => acquireBySessionId(session.id, session.agent, opening),
+    pickModel(key, selection) {
+      let k: string;
+      try {
+        k = keyOf(canonicalizeKey(key));
+      } catch {
+        return;
+      }
+      const live = sessions.get(k);
+      if (live && !live.closing) live.pickModel(selection);
+      else {
+        // A cold open may already have read the old selection. A failed open
+        // needs no update: the next attempt reads the saved chat choice.
+        void acquireLocks.get(k)?.then(
+          (opened) => opened.pickModel(selection),
+          () => {},
+        );
+      }
+    },
     find(continuityKey) {
       let canonicalKey: AgentSessionKey;
       try {
@@ -2748,6 +2771,7 @@ class AgentSessionImpl implements AgentSession {
   private sessionPin?: { providerId: ProviderId; model: string };
   /** The pin was forgotten while a turn ran: that turn's model does not pin the session. */
   private pinForgotten = false;
+  private autoPicked = false;
   private openModelSession: ImplArgs["openModelSession"];
   private modelEventsLoop: Promise<void> | null = null;
   private modelSessionAvailable = true;
@@ -3092,11 +3116,15 @@ class AgentSessionImpl implements AgentSession {
    * the selection, so the pin decides again.
    */
   selectModel(selectionId: ModelSelectionId | null): void {
-    // Auto may be picked before the first OpenCode turn writes its pin.
-    if (selectionId === null && this.runningTurn && this.providerId === "opencode") {
-      this.pinForgotten = true;
-    }
+    if (selectionId) this.autoPicked = false;
     this.selectionId = selectionId ?? undefined;
+  }
+
+  // A send without a selection can be a pin-only fork, not an Auto pick.
+  pickModel(selectionId: ModelSelectionId | null): void {
+    this.selectModel(selectionId);
+    this.autoPicked = selectionId === null;
+    if (this.autoPicked && this.sessionPin?.providerId === "opencode") this.sessionPin = undefined;
   }
 
   async forgetModel(): Promise<void> {
@@ -3809,7 +3837,7 @@ class AgentSessionImpl implements AgentSession {
       // provider's thread), and the pin stays as it was, so the next turn and
       // a cold resume resolve what they would have without the swap.
       const swapped = this.runsOneTurnSelection;
-      const forgotten = this.pinForgotten;
+      const forgotten = this.pinForgotten || (this.autoPicked && session.providerId === "opencode");
       this.pinForgotten = false;
       const model = forgotten
         ? undefined

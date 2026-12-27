@@ -8654,6 +8654,22 @@ describe("Webchat API", () => {
       );
     });
 
+    it("refuses an unavailable fork pin before recording the input", async () => {
+      rs.spyOn(deps.sessionRepository, "current").mockResolvedValue({
+        ...withThread(PROMOTED_ID),
+        provider: "opencode",
+        model: "google/gemini-3.8-flash",
+      } as unknown as Session);
+      const app = createWebchatRuntime(deps).routes;
+      const response = await app.request(`/chat/sessions/${PROMOTED_ID}/turns`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "follow up" }),
+      });
+      expect(response.status).toBe(409);
+      expect(await deps.webchatRepo.getMessages(PROMOTED_ID)).toEqual([]);
+    });
+
     it("resumes the branch's own thread for a follow-up turn, with no interactive surface", async () => {
       rs.spyOn(deps.sessionRepository, "current").mockResolvedValue(withThread(PROMOTED_ID));
       const recordSessionInChat = rs.spyOn(deps.webchatRepo, "recordSessionInChat");

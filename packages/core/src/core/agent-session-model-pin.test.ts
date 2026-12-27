@@ -111,7 +111,7 @@ describe("agent model pins through Sessions", () => {
     useRomeCredits: boolean | (() => boolean) = false,
     turnLifecycle: TurnLifecycle = new TurnListeners(new AppTurnHooks()),
     openCode?: ModelProvider,
-  ): Sessions {
+  ): ReturnType<typeof createSessions> {
     const actionRegistry = new ActionRegistryImpl();
     const systemPrompts = createTestSystemPrompts();
     rs.spyOn(systemPrompts, "build").mockReturnValue("Model pin test prompt");
@@ -188,7 +188,7 @@ describe("agent model pins through Sessions", () => {
 
   it("does not restore an OpenCode pin after choosing Auto during the first turn", async () => {
     await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
-    const oc = createProvider("opencode", () => session.selectModel(null));
+    const oc = createProvider("opencode", () => manager.pickModel(key, null));
     const manager = createManager(false, false, undefined, oc.provider);
     const session = await manager.open(key, {
       workingDir: directory,
@@ -200,6 +200,38 @@ describe("agent model pins through Sessions", () => {
     await collect((await startAfter(session, { prompt: "next" })).events());
     expect(oc.calls).toHaveLength(1);
     expect(openai.calls.length + anthropic.calls.length).toBeGreaterThan(0);
+  });
+
+  it("applies Auto while a cold OpenCode session is opening", async () => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    const manager = createManager(false, false, undefined, oc.provider);
+    const original = oc.provider.openSession;
+    oc.provider.openSession = async (params) => {
+      manager.pickModel(key, null);
+      return original(params);
+    };
+    const session = await manager.open(key, {
+      workingDir: directory,
+      selectionId: "opencode/google/gemini-3.8-flash",
+    });
+    await collect((await startAfter(session, { prompt: "first" })).events());
+    expect(oc.calls).toHaveLength(0);
+    expect((await sessionRepository.session(session.sessionId))?.provider).not.toBe("opencode");
+  });
+
+  it("does not drop the pin when an ordinary send carries no selection", async () => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode", () => session.selectModel(null));
+    const manager = createManager(false, false, undefined, oc.provider);
+    const session = await manager.open(key, {
+      workingDir: directory,
+      selectionId: "opencode/google/gemini-3.8-flash",
+    });
+    await collect((await startAfter(session, { prompt: "first" })).events());
+    expect((await sessionRepository.session(session.sessionId))?.model).toBe(
+      "google/gemini-3.8-flash",
+    );
   });
 
   it("pins a credit-funded session to the model ChatGPT would run", async () => {
