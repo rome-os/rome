@@ -3092,6 +3092,10 @@ class AgentSessionImpl implements AgentSession {
    * the selection, so the pin decides again.
    */
   selectModel(selectionId: ModelSelectionId | null): void {
+    // Auto may be picked before the first OpenCode turn writes its pin.
+    if (selectionId === null && this.runningTurn && this.providerId === "opencode") {
+      this.pinForgotten = true;
+    }
     this.selectionId = selectionId ?? undefined;
   }
 

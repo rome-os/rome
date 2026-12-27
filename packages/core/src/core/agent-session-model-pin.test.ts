@@ -50,13 +50,14 @@ const baseConfig = {
 };
 const key = { agentName: AGENT, channelThreadKey: "webchat:model-pin-test" };
 
-function createProvider(id: ProviderId) {
+function createProvider(id: ProviderId, duringTurn?: () => void) {
   const calls: ModelRunParams[] = [];
   const openSession = rs.fn(async (params: ModelSessionParams) => {
     const session = createSessionFromRun(
       id,
       async function* (input): AsyncIterable<AgentEvent> {
         calls.push(input);
+        duringTurn?.();
         yield { type: "result", content: "done" };
       },
       params,
@@ -109,6 +110,7 @@ describe("agent model pins through Sessions", () => {
     isSubagent = false,
     useRomeCredits: boolean | (() => boolean) = false,
     turnLifecycle: TurnLifecycle = new TurnListeners(new AppTurnHooks()),
+    openCode?: ModelProvider,
   ): Sessions {
     const actionRegistry = new ActionRegistryImpl();
     const systemPrompts = createTestSystemPrompts();
@@ -119,7 +121,8 @@ describe("agent model pins through Sessions", () => {
         sessionRepository,
         systemPrompts,
         modelResolver: createModelResolver({
-          providers: [openai.provider, anthropic.provider],
+          providers: [openai.provider, anthropic.provider, ...(openCode ? [openCode] : [])],
+          openCodeModels: new Set(["google/gemini-3.8-flash"]),
           accounts: fakeAccounts(() => state),
           codexLogins: {
             login: () =>
@@ -181,6 +184,22 @@ describe("agent model pins through Sessions", () => {
       model: MODEL,
       modelThreadId: "native-openai",
     });
+  });
+
+  it("does not restore an OpenCode pin after choosing Auto during the first turn", async () => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode", () => session.selectModel(null));
+    const manager = createManager(false, false, undefined, oc.provider);
+    const session = await manager.open(key, {
+      workingDir: directory,
+      selectionId: "opencode/google/gemini-3.8-flash",
+    });
+    await collect((await startAfter(session, { prompt: "first" })).events());
+    expect(oc.calls).toHaveLength(1);
+    expect((await sessionRepository.session(session.sessionId))?.model).toBeFalsy();
+    await collect((await startAfter(session, { prompt: "next" })).events());
+    expect(oc.calls).toHaveLength(1);
+    expect(openai.calls.length + anthropic.calls.length).toBeGreaterThan(0);
   });
 
   it("pins a credit-funded session to the model ChatGPT would run", async () => {
