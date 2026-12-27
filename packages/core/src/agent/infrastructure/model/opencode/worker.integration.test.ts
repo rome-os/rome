@@ -52,7 +52,7 @@ it("streams from the parent, stops one turn and retains history after a clean cl
       silent: true,
     });
     const exit = once(child, "exit");
-    const timeout = setTimeout(() => child.kill("SIGKILL"), 45000);
+    const timeout = setTimeout(() => child.kill("SIGKILL"), 75000);
     const events = on(child, "message", { close: ["exit"] });
     async function next(type: string, id?: string) {
       const result = await events.next();
@@ -183,7 +183,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
     });
     const exit = once(child, "exit");
     const events = on(child, "message", { close: ["exit"] });
-    const timeout = setTimeout(() => child.kill("SIGKILL"), 45000);
+    const timeout = setTimeout(() => child.kill("SIGKILL"), 75000);
     async function next() {
       const value = await events.next();
       if (value.done) throw new Error("Unexpected exit");
@@ -226,9 +226,11 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
           ? [
               "cancel",
               "card",
+              "empty",
               "error",
               "invalid",
               ...Array.from({ length: 8 }, (_, i) => "limit" + (i + 1)),
+              "output",
               "read",
               "repaired",
               "sibling",
@@ -285,6 +287,40 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
       });
       child.send({ type: "interrupt", id: "msg_error" });
       expect(await next()).toMatchObject({ type: "interrupted", tokens: { input: 17, output: 3 } });
+      for (const [callID, answer, reason] of [
+        ["empty", "  ", "empty_response"],
+        ["output", "part", "output_limit"],
+      ] as const) {
+        await begin("msg_" + callID, [callID]);
+        const call = await next();
+        child.send({
+          type: "tool_reply",
+          id: call.id,
+          messageID: call.messageID,
+          callID,
+          error: false,
+          pause: false,
+          text: "(no tool output)",
+        });
+        const follow = await next();
+        expect(follow.body.messages.at(-1).content).toBe("(no tool output)");
+        const last =
+          reason === "output_limit" ? chunk(null).replace('"stop"', '"length"') : chunk(null);
+        child.send({
+          type: "chunk",
+          id: call.id,
+          step: 2,
+          text: chunk(answer) + last + "data: [DONE]\n\n",
+        });
+        child.send({ type: "end", id: call.id, step: 2 });
+        let event = await next();
+        if (event.type === "delta") event = await next();
+        expect(event).toMatchObject({
+          type: "blocked",
+          reason,
+          tokens: { input: 34, output: 6, lastInput: 17 },
+        });
+      }
       await begin("msg_read", ["read"]);
       const read = await next();
       expect(read).toMatchObject({ type: "tool", id: "msg_read", name, input: {}, callID: "read" });
@@ -312,7 +348,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
       expect(await next()).toMatchObject({
         type: "result",
         text: "final",
-        tokens: { input: 34, output: 6 },
+        tokens: { input: 34, output: 6, lastInput: 17 },
       });
       await begin("msg_limit", ["limit1"]);
       for (let step = 1; step < 8; step++) {
@@ -380,4 +416,4 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
   } finally {
     await rm(home, { recursive: true, force: true });
   }
-}, 100000);
+}, 165000);

@@ -52,7 +52,7 @@ interface Turn {
   round: number;
   messageID?: string;
   paused?: boolean;
-  blocked?: "invalid_tool_input" | "step_limit" | "empty_response";
+  blocked?: "invalid_tool_input" | "step_limit" | "empty_response" | "output_limit";
   followup?: boolean;
   complete?: boolean;
   names: Map<string, string>;
@@ -66,7 +66,9 @@ interface Turn {
   accepted?: Promise<void>;
   stream?: ReadableStreamDefaultController<Uint8Array>;
   text: string[];
-  tokens?: Extract<OpenCodeEvent, { type: "session.step.ended" }>["data"]["tokens"];
+  tokens?: Extract<OpenCodeEvent, { type: "session.step.ended" }>["data"]["tokens"] & {
+    lastInput?: number;
+  };
 }
 
 function accumulate(turn: Turn, t: Turn["tokens"]) {
@@ -79,6 +81,7 @@ function accumulate(turn: Turn, t: Turn["tokens"]) {
     turn.tokens.cache.read += t.cache.read;
     turn.tokens.cache.write += t.cache.write;
   }
+  turn.tokens.lastInput = t.input + t.cache.read + t.cache.write;
 }
 
 let host: OpenCode.Interface | undefined;
@@ -362,14 +365,13 @@ async function start(init: Extract<Command, { type: "open" }>) {
           !(usage.input || usage.cache.read || usage.cache.write)
         )
           fail();
-        if (
-          event.data.finish === "stop" ||
-          (event.data.finish === "length" &&
-            [...turn.names.keys()].some((key) => !dispatched.has(key)))
-        ) {
+        if (event.data.finish === "stop" || event.data.finish === "length") {
           turn.complete = true;
-          if (event.data.finish === "length") turn.blocked = "invalid_tool_input";
-          else if (!turn.text.join("")) turn.blocked ??= "empty_response";
+          if (event.data.finish === "length")
+            turn.blocked ??= [...turn.names.keys()].some((key) => !dispatched.has(key))
+              ? "invalid_tool_input"
+              : "output_limit";
+          else if (!turn.text.join("").trim()) turn.blocked ??= "empty_response";
         } else if (event.data.finish === "tool-calls" && (allowed.size || turn.blocked))
           turn.text = [];
         else fail();
