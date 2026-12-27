@@ -129,7 +129,7 @@ private struct LinkedFileViewer: ViewModifier {
                 if file.opening == .media, let origin = backend.origin,
                    let url = APIClient.fileURL(origin: origin, apiPath: file.readPath, percentEncodedQuery: file.query),
                    !DevAccess.stamps(url) {
-                    playing = MediaItem(url: url, cookie: backend.webSessionCookie())
+                    playing = MediaItem(url: url, cookie: backend.webSessionCookie(), kind: file.previewKind)
                     return
                 }
                 let url = try await backend.linkedFile(file)
@@ -214,6 +214,7 @@ struct MediaItem: Identifiable {
     let id = UUID()
     let url: URL
     let cookie: HTTPCookie?
+    let kind: FileKind
 }
 
 /// The audio session while the player is open: `.playback`, so a video or
@@ -251,7 +252,22 @@ final class PlaybackSession {
 /// first. The cover holds a bare controller that presents the player the
 /// standard way, so the player's own close button and swipe down close it,
 /// and then the cover goes.
-private struct StreamPlayer: UIViewControllerRepresentable {
+struct StreamPlayer: UIViewControllerRepresentable {
+    // Read the presentation stack of this window rather than keeping an app-wide
+    // rotation flag that could outlive a failed or dismissed video.
+    static func orientations(for idiom: UIUserInterfaceIdiom, root: UIViewController?) -> UIInterfaceOrientationMask {
+        guard idiom == .phone else { return .all }
+        // Controls presented over a video do not end full-screen playback.
+        var current = root
+        while let shown = current, !shown.isBeingDismissed {
+            if let player = shown as? ClosingPlayer, player.kind == .video {
+                return .allButUpsideDown
+            }
+            current = shown.presentedViewController
+        }
+        return .portrait
+    }
+
     let item: MediaItem
     /// Runs when the player cannot play the file, once the cover is gone.
     let failed: () -> Void
@@ -287,6 +303,7 @@ private struct StreamPlayer: UIViewControllerRepresentable {
             var options: [String: Any] = [:]
             if let cookie = item.cookie { options[AVURLAssetHTTPCookiesKey] = [cookie] }
             let player = ClosingPlayer()
+            player.kind = item.kind
             player.onClose = onClose
             player.watch(AVPlayerItem(asset: AVURLAsset(url: item.url, options: options)))
             player.modalPresentationStyle = .fullScreen
@@ -300,8 +317,18 @@ private struct StreamPlayer: UIViewControllerRepresentable {
 
     /// Says when it closed: by the person, or by itself when the file
     /// cannot be played (a refused request, a format it cannot read).
-    final class ClosingPlayer: AVPlayerViewController {
+    class ClosingPlayer: AVPlayerViewController {
+        var kind: FileKind = .audio
         var onClose: ((Bool) -> Void)?
+        private weak var presenter: UIViewController?
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard kind == .video, UIDevice.current.userInterfaceIdiom == .phone else { return }
+            presenter = presentingViewController
+            setNeedsUpdateOfSupportedInterfaceOrientations()
+        }
+
         let session = PlaybackSession()
         private var failed = false
         private var status: NSKeyValueObservation?
@@ -324,6 +351,7 @@ private struct StreamPlayer: UIViewControllerRepresentable {
             status = nil
             player?.pause()
             session.release()
+            presenter?.setNeedsUpdateOfSupportedInterfaceOrientations()
             onClose?(failed)
             onClose = nil
         }
