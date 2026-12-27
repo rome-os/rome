@@ -5695,6 +5695,34 @@ describe("Webchat API", () => {
         expect.objectContaining({ reasoningEffort }),
       );
     });
+    it("settles a recorded OpenCode input on a driver open failure", async () => {
+      mockScriptedManager();
+      deps.nextModel = {
+        forChat: async () => null,
+        forNewChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async () => true,
+      };
+      deps.agentSessionManager = fakeSessionManager(async () => {
+        throw new Error("OpenCode session stopped unexpectedly");
+      });
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        id,
+        "opencode/google/gemini-3.8-flash",
+        "owner",
+      );
+      const response = await app.request(`/chat/sessions/${id}/turns`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "hello" }),
+      });
+      expect(response.status).toBe(200);
+      expect(
+        (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.inputState,
+      ).toBe("failed");
+    });
     it.each([true, false])("uses only a local title on OpenCode (refused: %s)", async (refused) => {
       mockScriptedManager();
       const generate = rs.fn(async () => "wrong provider");

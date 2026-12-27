@@ -1320,6 +1320,25 @@ describe("composer reasoning effort", () => {
     expect(onSend.mock.calls[0][0].reasoningEffort).toBe("medium");
   });
 
+  it("omits the dashboard effort from a chat on OpenCode", async () => {
+    stubCoarsePointer(false);
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    renderComposer(
+      {
+        onSend,
+        chatId: "oc",
+        showModelSelector: true,
+        chatModelSelection: { value: "opencode/google/gemini-3.8-flash", onChange: rs.fn() },
+      },
+      { settings: { webchatReasoningEffort: "high" } },
+    );
+    expect(screen.queryByRole("button", { name: "Reasoning effort" })).toBeNull();
+    const textarea = screen.getByRole("textbox");
+    fireEvent.input(textarea, { target: { value: "hello" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend.mock.calls[0][0].reasoningEffort).toBeUndefined();
+  });
+
   it("shows a task chat's model and effort as a plain label, and sends its effort", async () => {
     stubCoarsePointer(false);
     const onSend = rs.fn().mockResolvedValue(undefined);

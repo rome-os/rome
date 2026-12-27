@@ -1,4 +1,4 @@
-import { canonicalModelSelection } from "@rome/api-types/models";
+import { canonicalModelSelection, openCodeCandidate } from "@rome/api-types/models";
 import { useVoiceCallSelect } from "@/lib/voice-conversation/call";
 import {
   forwardRef,
@@ -97,7 +97,7 @@ export interface ChatComposerSnapshot {
   text: string;
   uploads: PendingUpload[];
   largeModelSelection?: string;
-  reasoningEffort: ReasoningEffort;
+  reasoningEffort?: ReasoningEffort;
   projectPath: string;
   // Set only in draft mode, and only when no project is: the two exclude each other.
   deviceFolder?: DraftDeviceFolder;
@@ -161,7 +161,7 @@ export interface ChatComposerHandle {
    * the stored reasoning effort.
    */
   getMetadataSnapshot: () => {
-    reasoningEffort: ReasoningEffort;
+    reasoningEffort?: ReasoningEffort;
   };
   /**
    * Stops listening, as the voice control's stop does, and keeps the heard
@@ -382,7 +382,14 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   const [largeModelSelection, setLargeModelSelection] = useState(DEFAULT_LARGE_MODEL_SELECTION);
   const [dashboardEffort, setDashboardEffort] = useState<ReasoningEffort>(DEFAULT_REASONING_EFFORT);
   // What the menu shows and a send carries: the chat's own effort, else the dashboard's.
-  const reasoningEffort = taskRunsAt?.effort ?? dashboardEffort;
+  const onOpenCode = openCodeCandidate(
+    chatModelSelection
+      ? chatModelSelection.value
+      : showModelSelector
+        ? largeModelSelection
+        : undefined,
+  );
+  const reasoningEffort = taskRunsAt?.effort ?? (onOpenCode ? undefined : dashboardEffort);
   const seededFromSettingsRef = useRef(false);
   useEffect(() => {
     if (!settings || seededFromSettingsRef.current) return;
@@ -1146,7 +1153,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
             {taskRunsAt ? (
               <TaskRunsAt
                 model={taskRunsAt.model ?? runsOnModel(chatModelSelection?.value, autoModelName, t)}
-                effort={reasoningEffort}
+                effort={taskRunsAt.effort}
                 depth={taskRunsAt.depth ?? null}
               />
             ) : null}
@@ -1165,7 +1172,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 autoModelName={autoModelName}
               />
             )}
-            {textOnly || taskRunsAt ? null : (
+            {textOnly || taskRunsAt || !reasoningEffort ? null : (
               <ReasoningEffortMenu
                 open={reasoningMenuOpen}
                 onOpenChange={setReasoningMenuOpen}

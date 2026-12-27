@@ -5437,7 +5437,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } catch (err) {
       // A session opened before the failure is let go, since no turn follows.
       agentSess?.release();
-      const modelError = toModelResolutionErrorPayload(err);
+      const modelError =
+        toModelResolutionErrorPayload(err) ??
+        (modelSelection?.providerId === "opencode"
+          ? toModelResolutionErrorPayload(
+              new ModelResolutionError("OpenCode session unavailable", {
+                code: "model_unavailable",
+                reason: "no_available_provider",
+              }),
+            )
+          : undefined);
       if (modelError) {
         const turnId = randomUUID();
         // No turn starts, so the send's tier is kept here, for the card's

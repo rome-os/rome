@@ -2603,7 +2603,7 @@ export function Chat({
           if (snapshot.skillName) formData.set("skillName", snapshot.skillName);
           if (snapshot.largeModelSelection)
             formData.set("largeModelSelection", snapshot.largeModelSelection);
-          formData.set("reasoningEffort", snapshot.reasoningEffort);
+          if (snapshot.reasoningEffort) formData.set("reasoningEffort", snapshot.reasoningEffort);
           if (concierge) formData.set("priority", snapshot.priority ?? "now");
           // An explicit reply wins; otherwise a focused chain supplies its last
           // text message without changing the composer's reply draft.
@@ -2669,7 +2669,7 @@ export function Chat({
       const parts = [{ type: "interaction_result", toolUseId, output }];
       const meta = composerRef.current?.getMetadataSnapshot();
       const body: Record<string, unknown> = { parts };
-      if (meta) body.reasoningEffort = meta.reasoningEffort;
+      if (meta?.reasoningEffort) body.reasoningEffort = meta.reasoningEffort;
       const ws = snapshotWorkspaceForSend(workspaceContextRegistry);
       if (ws) body.workspace = ws;
       await runTurnLifecycle(
@@ -2686,7 +2686,7 @@ export function Chat({
   const widgetTurnFields = useCallback(() => {
     const meta = composerRef.current?.getMetadataSnapshot();
     const turn: Record<string, unknown> = {};
-    if (meta) turn.reasoningEffort = meta.reasoningEffort;
+    if (meta?.reasoningEffort) turn.reasoningEffort = meta.reasoningEffort;
     const ws = snapshotWorkspaceForSend(workspaceContextRegistry);
     if (ws) turn.workspace = ws;
     return turn;

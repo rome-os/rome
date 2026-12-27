@@ -1468,10 +1468,7 @@ async function prepareSetup(
 
 async function isTranscriptSuccessor(repository: SessionRepository, id: string): Promise<boolean> {
   const previous = await repository.predecessorOf(id);
-  return (
-    previous?.provider === "opencode" &&
-    (previous.supersededFor === "context" || previous.supersededFor === "setup")
-  );
+  return previous?.provider === "opencode";
 }
 
 /**
@@ -5053,8 +5050,6 @@ class AgentSessionImpl implements AgentSession {
             sink.outputSchemaSuspended,
           );
           if (outbound.type === "result" || outbound.type === "error") {
-            if (outbound.type === "result" && this.config.codeBacked && injectThread)
-              this.threadContextInjected = true;
             emittedTerminal = outbound;
           }
           this.publishOutbound(sink, outbound);
@@ -5188,6 +5183,13 @@ class AgentSessionImpl implements AgentSession {
           ) as TurnResultEvent | TurnErrorEvent;
           this.publishOutbound(sink, terminal);
         }
+        if (
+          this.config.codeBacked &&
+          injectThread &&
+          terminal.type === "result" &&
+          !sink.lifecycleInterrupted
+        )
+          this.threadContextInjected = true;
         this.finalizeTurn(sink, terminal);
       }
 
