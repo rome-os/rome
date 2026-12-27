@@ -2478,6 +2478,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         label: input.label,
         mode: "exact",
         sourceCheckpoint,
+        expectedOpenCodeRoute:
+          openCodeCandidate(input.session.largeModelSelection)?.modelId ?? null,
         // The fork acts for the person who asked for it.
         ...(forkActor ? { actor: forkActor } : {}),
         // Keyed by the fork's own id, exactly what `handleChatSend` will
@@ -6509,6 +6511,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           },
         ),
       );
+      const recorded = await deps.webchatRepo.getUserInput(chatId, inputId);
+      if (recorded?.inputState === "cancelled")
+        return { ok: false, error: "The message was cancelled before delivery." };
       if (sent.status >= 400) {
         // A refused attributed input never reached submit, even if recorded.
         if (claim) {
@@ -6517,7 +6522,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         }
         // Once the input is recorded it is said, even when the agent could not
         // be woken on it: answering failed would invite a second message.
-        if (!(await deps.webchatRepo.getUserInput(chatId, inputId))) {
+        if (!recorded) {
           return { ok: false, error: routeError(sent) };
         }
         log.warn("dashboard send recorded but its agent was not woken", {
@@ -6658,9 +6663,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       if (!sender) throw new Error("No guardian to send as");
       const inputId = randomUUID();
       const sent = await handleChatSend(chatId, { inputId, text }, { sender });
+      const recorded = await deps.webchatRepo.getUserInput(chatId, inputId);
+      if (recorded?.inputState === "cancelled")
+        throw new Error("The message was cancelled before delivery.");
       if (sent.status < 400) return;
       // Once the input is recorded it is said, even when the agent could not be woken on it.
-      if (!(await deps.webchatRepo.getUserInput(chatId, inputId))) {
+      if (!recorded) {
         throw new Error(routeError(sent));
       }
       log.warn("guardian message recorded but its agent was not woken", {

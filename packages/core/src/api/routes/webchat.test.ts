@@ -1456,6 +1456,21 @@ describe("Webchat API", () => {
       );
       // Recorded before the agent failed to wake, so it counts as said.
       expect(sender ?? "").not.toMatch(/^agent:/);
+      const opening = deps.sessionOpeningFor;
+      deps.sessionOpeningFor = async (...args) => {
+        await deps.webchatRepo.updateSessionLargeModelSelection(
+          id,
+          "opencode/google/gemini-3.8-flash",
+          "owner",
+        );
+        return opening(...args);
+      };
+      expect(await runtime.post(id, { text: "cancelled post" }, concierge)).toMatchObject({
+        ok: false,
+        error: expect.stringContaining("cancelled"),
+      });
+      await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
+      await expect(runtime.sendAsGuardian(id, "cancelled send")).rejects.toThrow("cancelled");
       await expect(runtime.sendAsGuardian("no-such-chat", "hi")).rejects.toThrow(
         "Session not found",
       );

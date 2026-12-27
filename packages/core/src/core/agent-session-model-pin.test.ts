@@ -122,7 +122,7 @@ describe("agent model pins through Sessions", () => {
         systemPrompts,
         modelResolver: createModelResolver({
           providers: [openai.provider, anthropic.provider, ...(openCode ? [openCode] : [])],
-          openCodeModels: new Set(["google/gemini-3.8-flash"]),
+          openCodeModels: new Set(["google/gemini-3.8-flash", "qwen/qwen3-32b"]),
           accounts: fakeAccounts(() => state),
           codexLogins: {
             login: () =>
@@ -201,6 +201,77 @@ describe("agent model pins through Sessions", () => {
     await collect((await startAfter(session, { prompt: "test" })).events());
     expect(oc.calls).toHaveLength(1);
     expect(openai.calls).toHaveLength(0);
+  });
+
+  it.each([
+    "before",
+    "after",
+  ])("discards a swap scheduled %s Gemini even when GPT is picked before the next turn", async (when) => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    const manager = createManager(false, false, undefined, oc.provider);
+    const session = await manager.open(key, { workingDir: directory });
+    const schedule = () => session.selectModelForOneTurn?.("anthropic/claude-sonnet-5-5");
+    if (when === "before") schedule();
+    manager.pickModel(key, "opencode/google/gemini-3.8-flash");
+    if (when === "after") schedule();
+    manager.pickModel(key, "openai/gpt-6-luna");
+    await collect((await startAfter(session, { prompt: "next" })).events());
+    expect(openai.calls[0]?.model).toBe("gpt-6-luna");
+    expect(anthropic.calls).toHaveLength(0);
+    expect(oc.calls).toHaveLength(0);
+  });
+
+  it("rejects a queued fork if another ready model shares the provider and thread", async () => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    const manager = createManager(false, false, undefined, oc.provider);
+    const open = oc.provider.openSession;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const running = rs.fn();
+    oc.provider.openSession = async (params) => {
+      const model = await open(params);
+      return {
+        ...model,
+        async sendUserInput(input) {
+          running();
+          await gate;
+          await model.sendUserInput(input);
+        },
+      };
+    };
+    const session = await manager.open(key, {
+      workingDir: directory,
+      selectionId: "opencode/google/gemini-3.8-flash",
+    });
+    const drain = collect((await startAfter(session, { prompt: "busy" })).events());
+    await rs.waitFor(() => expect(running).toHaveBeenCalled());
+    const fork = session
+      .fork({
+        prompt: "private fork",
+        expectedOpenCodeRoute: "google/gemini-3.8-flash",
+        checkpoint: {
+          providerId: "opencode",
+          providerThreadId: "native-opencode",
+          checkpointId: "checkpoint",
+        },
+      })
+      [Symbol.asyncIterator]();
+    expect((await fork.next()).value?.type).toBe("turn_start");
+    const result = fork.next();
+    manager.pickModel(key, "opencode/qwen/qwen3-32b");
+    release();
+    await drain;
+    expect((await result).value).toMatchObject({
+      type: "error",
+      error: expect.stringContaining("model changed"),
+    });
+    await fork.return?.();
+    expect(oc.openSession).toHaveBeenCalledTimes(1);
+    expect(oc.calls).toHaveLength(1);
   });
 
   it("refuses the original route if Auto wins while an OpenCode send opens", async () => {
