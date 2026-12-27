@@ -74,6 +74,11 @@ function fixture(
 
 it("waits for delivery and translates usage without a price estimate", async () => {
   const f = fixture([accepted, request, consumed, { type: "delta", text: "an" }, result]);
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (f.call.mock.calls.length) await new Promise<void>((resolve) => setImmediate(resolve));
+    return next();
+  };
   const terminal = await f.run();
   expect(f.ack).toHaveBeenCalledTimes(1);
   expect(f.call).toHaveBeenCalledTimes(1);
@@ -151,7 +156,14 @@ it("does not expose the gateway error or retry it", async () => {
     yield "first";
     throw new Error("sensitive upstream payload");
   });
-  await expect(f.run()).rejects.toThrow(/^OpenCode turn did not settle$/);
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (!f.call.mock.calls.length) return next();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(f.sent.at(-1)).toMatchObject({ type: "interrupt" });
+    return { ...f.sent.at(-1), type: "interrupted" };
+  };
+  expect(await f.run()).toEqual({ type: "error", error: "OpenCode model request failed" });
   expect(f.call).toHaveBeenCalledTimes(1);
 });
 
@@ -201,14 +213,14 @@ it("keeps partial text on stop", async () => {
   expect(f.seen.at(-1)).toMatchObject({ type: "text", content: "partial" });
 });
 
-it("does not publish final text if the relay fails after the result", async () => {
+it("keeps an SDK-confirmed complete reply when the trailing stream fails", async () => {
   const f = fixture([accepted, consumed, request, result], async function* () {
     yield "done";
     await Promise.resolve();
     throw new Error("late");
   });
-  await expect(f.run()).rejects.toThrow("did not settle");
-  expect(f.seen.some((e) => e.type === "text")).toBe(false);
+  expect(await f.run()).toMatchObject({ content: "answer" });
+  expect(f.seen.filter((e) => e.type === "text")).toHaveLength(1);
 });
 
 it("bounds inactivity rather than total turn duration", async () => {
@@ -224,4 +236,51 @@ it("bounds inactivity rather than total turn duration", async () => {
   } finally {
     rs.useRealTimers();
   }
+});
+
+it("interrupts a stalled request and waits for the worker acknowledgement", async () => {
+  rs.useFakeTimers();
+  try {
+    let cancelled = false;
+    const f = fixture(
+      [accepted, consumed, request, { type: "interrupted" }],
+      async function* (_, signal) {
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => {
+            cancelled = true;
+            resolve();
+          }),
+        );
+      },
+    );
+    const next = f.worker.next;
+    f.worker.next = async () => {
+      if (f.call.mock.calls.length) rs.advanceTimersByTime(120001);
+      return next();
+    };
+    expect(await f.run()).toMatchObject({ type: "error" });
+    expect(cancelled).toBe(true);
+    expect(f.sent.at(-1)).toMatchObject({ type: "interrupt" });
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+it("splits a large upstream batch on code point boundaries", async () => {
+  const large = "x".repeat(262143) + "🌊";
+  const f = fixture([accepted, consumed, request, result], async function* () {
+    yield large;
+  });
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (f.call.mock.calls.length) await new Promise<void>((r) => setImmediate(r));
+    return next();
+  };
+  await f.run();
+  expect(f.sent).toMatchObject([
+    { type: "prompt" },
+    { type: "chunk", text: large.slice(0, -2) },
+    { type: "chunk", text: "🌊" },
+    { type: "end" },
+  ]);
 });
