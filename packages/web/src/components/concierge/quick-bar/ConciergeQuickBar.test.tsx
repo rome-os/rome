@@ -78,6 +78,16 @@ const settings = (over: Partial<ConciergeChatSettings> = {}): ConciergeChatSetti
   ...over,
 });
 
+const client = new QueryClient();
+const bar = (props: Partial<ConciergeQuickBarProps>) => (
+  <QueryClientProvider client={client}>
+    <ThemeProvider>
+      <MemoryRouter>
+        <ConciergeQuickBar chatId="topic-1" {...props} />
+      </MemoryRouter>
+    </ThemeProvider>
+  </QueryClientProvider>
+);
 const show = (over: Partial<ConciergeQuickBarProps> = {}) => {
   const props: ConciergeQuickBarProps = {
     chatId: "topic-1",
@@ -88,20 +98,16 @@ const show = (over: Partial<ConciergeQuickBarProps> = {}) => {
     onOpenOutputs: rs.fn(),
     ...over,
   };
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <ThemeProvider>
-        <MemoryRouter>
-          <ConciergeQuickBar {...props} />
-        </MemoryRouter>
-      </ThemeProvider>
-    </QueryClientProvider>,
-  );
+  render(bar(props));
   return props;
 };
-const openChat = async (user: ReturnType<typeof userEvent.setup>) => {
-  await user.click(screen.getByRole("button", { name: "Chat info" }));
-  return (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
+const foldersEntry = () =>
+  within(screen.getByRole("toolbar")).findByRole("button", {
+    name: /^(Working folders: |Add folder)/,
+  });
+const openFolders = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(await foldersEntry());
+  return screen.findByRole("dialog", { name: "Working folders" });
 };
 
 beforeAll(async () => {
@@ -109,6 +115,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   groups = [];
+  client.clear();
   rs.mocked(getChatSettings).mockReset().mockResolvedValue(settings());
   rs.mocked(updateChatSettings)
     .mockReset()
@@ -372,14 +379,15 @@ describe("ConciergeQuickBar", () => {
     expect(onChange).toHaveBeenCalledWith("auto");
   });
 
-  it("has no Tasks and Outputs in a chat on a connection", () => {
+  it("has no Tasks and Outputs in a chat on a connection", async () => {
     show({ onOpenTasks: undefined, onOpenOutputs: undefined });
+    await screen.findByText("rome");
     const bar = screen.getByRole("toolbar");
     expect(
       within(bar)
         .getAllByRole("button")
         .map((button) => button.getAttribute("aria-label")),
-    ).toEqual(["Chat info", "Model: Auto · Opus 5.6", "Memory"]);
+    ).toEqual(["Model: Auto · Opus 5.6", "Working folders: rome, garden", "Memory"]);
   });
 
   it("picks a model by keyboard with no search field, from the whole list too", async () => {
@@ -421,36 +429,61 @@ describe("ConciergeQuickBar", () => {
     expect(props.onOpenTasks).toHaveBeenCalledTimes(1);
   });
 
-  it("stores a new name once when Enter saves it and the layer then closes", async () => {
-    const user = userEvent.setup();
+  it("names the first working folder and counts the others, by the last part of a path", async () => {
+    const holds = (workingFolders: ConciergeChatSettings["workingFolders"]) =>
+      rs.mocked(getChatSettings).mockResolvedValue(settings({ workingFolders }));
+    const mac = {
+      kind: "device" as const,
+      deviceId: "mac-1",
+      deviceName: "Mac",
+      platform: null,
+      path: "/Users/ray/code/Rome",
+    };
+    holds([mac, { kind: "project", path: "garden" }]);
     show();
-    const name = await openChat(user);
-    await waitFor(() => expect(name.value).toBe("Trip"));
-    await user.clear(name);
-    await user.type(name, "Lisbon{Enter}");
-    await screen.findByText("Saved");
-    await user.click(document.body);
-    expect(rs.mocked(updateChatSettings).mock.calls).toEqual([["topic-1", { name: "Lisbon" }]]);
+    expect((await screen.findByText("Rome")).closest("button")?.textContent).toBe("Rome+1");
+    cleanup();
+    holds([mac]);
+    show();
+    expect((await screen.findByText("Rome")).closest("button")?.textContent).toBe("Rome");
+    cleanup();
+    holds([]);
+    show();
+    // Not offered before the list is read.
+    expect(screen.queryByText("Add folder")).toBeNull();
+    expect(await screen.findByText("Add folder")).toBeTruthy();
   });
 
-  it("stores no name when Escape closes the layer", async () => {
+  it("follows a folder removed in its layer, and one the Concierge adds in a turn", async () => {
+    const server = serve(["rome"]);
+    const user = userEvent.setup();
+    const { rerender } = render(bar({ turnEnds: 0 }));
+    const layer = await openFolders(user);
+    await user.click(await within(layer).findByRole("button", { name: "Remove rome" }));
+    await within(layer).findByText("Saved");
+    expect((await foldersEntry()).textContent).toBe("Add folder");
+    server.paths = ["garden"];
+    rerender(bar({ turnEnds: 1 }));
+    await waitFor(async () => expect((await foldersEntry()).textContent).toBe("garden"));
+  });
+
+  it("holds only the working folders, with no name and no owner", async () => {
+    rs.mocked(getChatSettings).mockResolvedValue(settings({ owner: "ada@example.com" }));
     const user = userEvent.setup();
     show();
-    const name = await openChat(user);
-    await waitFor(() => expect(name.value).toBe("Trip"));
-    await user.type(name, " to Lisbon{Escape}");
-    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Name" })).toBeNull());
-    expect(updateChatSettings).not.toHaveBeenCalled();
+    const layer = await openFolders(user);
+    await within(layer).findByRole("button", { name: "Remove rome" });
+    expect(within(layer).queryByRole("textbox")).toBeNull();
+    expect(within(layer).queryByText(/ada@example.com/)).toBeNull();
   });
 
   // The server's list, which someone else may change while the layer is open.
   const serve = (paths: string[]) => {
     const folder = (path: string) => ({ kind: "project" as const, path });
-    const server = { name: "Trip", paths };
-    const answer = () => settings({ name: server.name, workingFolders: server.paths.map(folder) });
+    const server = { paths };
+    const answer = () => settings({ workingFolders: server.paths.map(folder) });
     rs.mocked(getChatSettings).mockImplementation(async () => answer());
     rs.mocked(updateChatSettings).mockImplementation(async (_id, update) => {
-      if (update.name) server.name = update.name;
       if (update.workingFolders) {
         const expected = update.expectedWorkingFolders?.map((item) => item.path);
         if (expected?.join() !== server.paths.join()) {
@@ -467,31 +500,26 @@ describe("ConciergeQuickBar", () => {
     const server = serve(["rome", "garden", "kitchen"]);
     const user = userEvent.setup();
     show();
-    await openChat(user);
+    await openFolders(user);
     await user.click(await screen.findByRole("button", { name: "Remove rome" }));
     await user.click(screen.getByRole("button", { name: "Remove garden" }));
     await waitFor(() => expect(server.paths).toEqual(["kitchen"]));
   });
 
-  it("keeps a folder someone else added meanwhile, also after a rename", async () => {
+  it("keeps a folder someone else added meanwhile", async () => {
     const server = serve(["rome", "garden"]);
     const user = userEvent.setup();
     show();
-    const name = await openChat(user);
+    await openFolders(user);
     const remove = await screen.findByRole("button", { name: "Remove rome" });
     server.paths = ["rome", "garden", "kitchen"];
     await user.click(remove);
     expect(await screen.findByRole("button", { name: "Remove kitchen" })).toBeTruthy();
     expect(server.paths).toEqual(["garden", "kitchen"]);
-    server.paths = ["garden", "kitchen", "attic"];
-    await user.type(name, " 2{Enter}");
-    await user.click(await screen.findByRole("button", { name: "Remove garden" }));
-    await waitFor(() => expect(server.paths).toEqual(["kitchen", "attic"]));
-    expect(server.name).toBe("Trip 2");
   });
 
   it("saves in order when the chat is left and opened again during a save", async () => {
-    const server = serve(["rome"]);
+    const server = serve(["rome", "garden"]);
     const user = userEvent.setup();
     show();
     let release = () => {};
@@ -501,24 +529,15 @@ describe("ConciergeQuickBar", () => {
       await held;
       return patch(id, update);
     });
-    const name = await openChat(user);
+    await openFolders(user);
     await user.click(await screen.findByRole("button", { name: "Remove rome" }));
-    await user.clear(name);
-    await user.type(name, "Lisbon");
+    await user.click(screen.getByRole("button", { name: "Remove garden" }));
     cleanup();
     show();
-    const again = await openChat(user);
-    expect(again.value).toBe("");
-    // The rename did not wait, so it cannot land on one made elsewhere since.
-    expect(server.name).toBe("Lisbon");
+    expect(server.paths).toEqual(["rome", "garden"]);
     release();
-    await waitFor(() => expect(again.value).toBe("Lisbon"));
-    await user.clear(again);
-    await user.type(again, "Porto{Enter}");
-    await screen.findByText("Saved");
-    expect([server.name, server.paths]).toEqual(["Porto", []]);
-    await user.type(again, " draft");
-    expect(screen.queryByText("Saved")).toBeNull();
+    expect(await screen.findByText("Add folder")).toBeTruthy();
+    expect(server.paths).toEqual([]);
   });
 
   it("adds a project made meanwhile to the folders as they are then", async () => {
@@ -527,7 +546,7 @@ describe("ConciergeQuickBar", () => {
     let made = (_project: Awaited<ReturnType<typeof createProject>>) => {};
     rs.mocked(createProject).mockReturnValue(new Promise((resolve) => (made = resolve)));
     show();
-    await openChat(user);
+    await openFolders(user);
     await user.click(await screen.findByRole("button", { name: "Add folder" }));
     await user.click(await screen.findByText("Create project"));
     await user.type(await screen.findByPlaceholderText(/name/i), "garden{Enter}");
@@ -553,7 +572,7 @@ describe("ConciergeQuickBar", () => {
     );
     const user = userEvent.setup();
     show();
-    await openChat(user);
+    await openFolders(user);
     const cell = await screen.findByText("rome · Mac");
     expect(cell.getAttribute("title")).toBe("/Users/ray/code/rome on Mac");
   });
@@ -561,22 +580,19 @@ describe("ConciergeQuickBar", () => {
   it("puts a folder back when its removal fails, and says why", async () => {
     const user = userEvent.setup();
     show();
-    await openChat(user);
+    await openFolders(user);
     rs.mocked(updateChatSettings).mockRejectedValue(new Error("offline"));
     await user.click(await screen.findByRole("button", { name: "Remove rome" }));
     expect((await screen.findByRole("alert")).textContent).toBe("offline");
     expect(screen.getByRole("button", { name: "Remove rome" })).toBeTruthy();
   });
 
-  it("keeps the main chat's name, and changes nothing for someone who may not", async () => {
+  it("changes nothing for someone who may not", async () => {
     rs.mocked(getChatSettings).mockResolvedValue(settings({ canEdit: false }));
     const user = userEvent.setup();
-    show({ keptName: "Main chat" });
-    await user.click(screen.getByRole("button", { name: "Chat info" }));
-    const layer = await screen.findByRole("dialog");
-    await within(layer).findByText("These settings can't be changed from here.");
-    const name = within(layer).getByRole("textbox", { name: "Name" }) as HTMLInputElement;
-    expect([name.value, name.disabled]).toEqual(["Main chat", true]);
+    show();
+    const layer = await openFolders(user);
+    await within(layer).findByText("rome");
     expect(within(layer).queryByRole("button")).toBeNull();
   });
 });

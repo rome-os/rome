@@ -222,8 +222,7 @@
     "draftApp": "App",
     "quickBar": {
       "label": "Chat shortcuts",
-      "chat": "Chat info",
-      "info": "Info",
+      "foldersNow": "Working folders: {{folders}}",
       "editMemory": "Edit",
       "openMemory": "Open in Memory",
       "writeMemory": "Write the first note",
@@ -1112,7 +1111,6 @@
     }
   },
   "chatSettings": {
-    "name": "Name",
     "folders": "Working folders",
     "noFolders": "No working folders yet.",
     "addFolder": "Add folder",
@@ -1120,9 +1118,7 @@
     "onDevice": "{{folder}} · {{device}}",
     "pathOnDevice": "{{path}} on {{device}}",
     "loadFailed": "Couldn't load the settings.",
-    "memory": "Memory",
-    "readOnly": "These settings can't be changed from here.",
-    "ownerName": "Owner: {{owner}}"
+    "memory": "Memory"
   },
   "connectionChat": {
     "platform": "its platform",

@@ -3185,7 +3185,7 @@ export function Chat({
   const actions: HeaderMenuItem[] = connection
     ? connectionActions
     : [
-        // A Concierge chat is renamed in its quick bar and the chat list.
+        // A Concierge chat is renamed in the chat list.
         ...(concierge
           ? []
           : [
@@ -3307,13 +3307,7 @@ export function Chat({
       <ConciergeQuickBar
         key={mainSessionId}
         chatId={mainSessionId}
-        keptName={
-          isMainChat
-            ? t("recentChats.mainChat", { ns: "common" })
-            : appMainChat
-              ? (appChatName ?? "")
-              : undefined
-        }
+        turnEnds={turnEnds}
         model={
           chatModelPickable
             ? {
