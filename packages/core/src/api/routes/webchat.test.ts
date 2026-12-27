@@ -8887,6 +8887,48 @@ describe("Webchat API", () => {
       });
     });
 
+    it("allows a renewed OpenCode branch to retry once readiness returns", async () => {
+      const previous = {
+        ...withThread("retired"),
+        provider: "opencode",
+        model: "google/gemini-3.8-flash",
+      } as unknown as Session;
+      rs.spyOn(deps.sessionRepository, "current").mockResolvedValue({
+        ...previous,
+        id: PROMOTED_ID,
+        modelThreadId: null,
+      } as unknown as Session);
+      rs.spyOn(deps.sessionRepository, "predecessorOf").mockResolvedValue(previous);
+      let ready = false;
+      deps.nextModel = {
+        forChat: async () => null,
+        forNewChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async () => ready,
+      };
+      deps.agentSessionManager = fakeSessionManager(async () => {
+        throw new ModelResolutionError("fixture", {
+          code: "model_unavailable",
+          reason: "no_available_provider",
+        });
+      });
+      const app = createWebchatRuntime(deps).routes;
+      const send = () =>
+        app.request(`/chat/sessions/${PROMOTED_ID}/turns`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: "again" }),
+        });
+      expect((await send()).status).toBe(409);
+      expect(deps.agentSessionManager.open).not.toHaveBeenCalled();
+      ready = true;
+      expect((await send()).status).toBe(200);
+      expect(deps.agentSessionManager.open).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({ selectionId: "opencode/google/gemini-3.8-flash" }),
+      );
+    });
+
     it.each([
       false,
       true,

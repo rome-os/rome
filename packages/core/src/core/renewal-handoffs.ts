@@ -75,6 +75,7 @@ const FALLBACK_TURN: TurnFacts = {
 
 /** One stored row of a chat, as the recent messages read it. */
 export interface ChatRow {
+  inputState?: import("@rome-os/app-runtime").AgentInputState | null;
   role: string;
   content: string;
   turnId: string | null;
@@ -120,6 +121,9 @@ const SENDER: Record<string, string> = {
 /** The chat's said messages in `rows`, oldest first, leaving out turn `exceptTurnId`'s. */
 export function recentMessagesOf(rows: readonly ChatRow[], exceptTurnId?: string): RecentMessage[] {
   return rows.flatMap((row) => {
+    // A queued, failed or uncertain input was not part of the conversation
+    // this provider saw. Older history has no delivery state.
+    if (row.role === "user" && row.inputState != null && row.inputState !== "consumed") return [];
     const email = memberEmail(row.actor);
     const senderName =
       row.who ??

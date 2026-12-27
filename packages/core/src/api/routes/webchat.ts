@@ -4916,7 +4916,21 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         webchatSessionKey(session.id),
         session.agentName ?? MAIN_AGENT,
       );
-      if (!branchThread?.modelThreadId) {
+      // A renewed branch can have an exact pin but no native thread
+      // until its first successful turn. An unfinished initial fork cannot.
+      const renewed =
+        branchThread?.provider === "opencode" && !branchThread.modelThreadId
+          ? await deps.sessionRepository.predecessorOf(branchThread.id)
+          : null;
+      if (
+        !branchThread ||
+        (!branchThread.modelThreadId &&
+          !(
+            renewed?.provider === "opencode" &&
+            renewed.modelThreadId &&
+            renewed.model === branchThread.model
+          ))
+      ) {
         return answer(
           {
             error:
