@@ -307,10 +307,13 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         const actor = ctx.callerActionContext?.actor;
         const tierSource = appTurnTierSource(actor, req.key.agentName);
         const opening = setup?.opening;
+        // The worker sends the platform ID separately from the model input.
+        // Use the same origin for queue admission and the turn observer.
+        const initiatedBy = req.platformMessageId ? "user" : "system";
         const handle = await session.submit(req.input, {
           ...(opening ? { opening } : {}),
           priority: "after",
-          initiatedBy: "system",
+          initiatedBy,
           ...(actor ? { actor } : {}),
           tierSource,
           threadContext: req.init?.threadContext,
@@ -388,7 +391,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
             threadId: thread?.threadId,
             chatId: romeSessionId,
             ...(req.platformMessageId ? { messageKey: req.platformMessageId } : {}),
-            initiatedBy: req.platformMessageId ? "user" : "system",
+            initiatedBy,
             // Read at the turn's first event, once the session has its provider.
             providerId: () => session.providerId,
           }) ?? null;
