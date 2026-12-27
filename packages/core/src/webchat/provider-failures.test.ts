@@ -189,6 +189,8 @@ function harness(
       runAndReport: async (params, runOptions) => {
         await options.queue;
         if (runOptions?.shouldRun && !runOptions.shouldRun()) return "completed";
+        expect(runOptions?.recoveringInput).toBe(true);
+        runOptions?.onStart?.();
         runs.push({
           threadId: params.threadId,
           prompt: params.prompt,
@@ -370,6 +372,17 @@ describe("automatic recovery, the same in every chat", () => {
     expect(h.cardIn("chat")?.retrying).toBeUndefined();
     expect(h.shownCards("chat")).toHaveLength(1);
     expect(h.runs).toHaveLength(1);
+  });
+
+  it("drops a delayed retry after a pick changes to OpenCode", async () => {
+    const chat: Row = {};
+    const delay = held();
+    const h = harness({ chat }, { anthropic: reportOf("available") }, { delay: () => delay.wait });
+    await h.fail("chat", temporary);
+    chat.largeModelSelection = "opencode/google/gemini-3.8-flash";
+    delay.release();
+    await flush();
+    expect(h.runs).toEqual([]);
   });
 
   it("settles the quiet card silently once its retry gets past the failure", async () => {

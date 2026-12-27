@@ -8002,7 +8002,24 @@ describe("Concierge provider recovery", () => {
     expect(s.backendTurns).toHaveLength(1);
     expect(s.turnOptions.at(-1)).toMatchObject({
       tierSource: { continues: expect.any(String) },
+      recoveringInput: true,
     });
+  });
+  it("does not retry a failed turn on an OpenCode model picked during the wait", async () => {
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { s } = await prepared({ delay: () => wait });
+    await finish(s, failure("Repeated 529 Overloaded errors"));
+    await s.deps.webchatRepo.updateSessionLargeModelSelection(
+      CONCIERGE_CHAT,
+      "opencode/google/gemini-3.8-flash",
+      "owner",
+    );
+    release();
+    await s.settle();
+    expect(s.backendTurns).toHaveLength(0);
   });
   it("waits about thirty seconds before one same-model retry, then stops on success", async () => {
     let release!: () => void;

@@ -408,13 +408,13 @@ export class ChatsWebChatRepository extends WebChatRepository {
 
   /**
    * Whether dashboard chat `sessionId` moved on after `sinceMs`: a person
-   * wrote in it, it was archived, or it is gone. A card's click then no
+   * wrote in it, it moved to OpenCode, was archived or is gone. A card's click then no
    * longer runs the turn it stopped.
    */
   chatMovedOnSince(sessionId: string, sinceMs: number): boolean {
     const since = Math.floor(sinceMs / 1000);
-    const chat = this.db.get<{ archived: number; wrote: number }>(sql`
-      SELECT (s.archived_at IS NOT NULL) AS archived,
+    const chat = this.db.get<{ unavailable: number; wrote: number }>(sql`
+      SELECT (s.archived_at IS NOT NULL OR coalesce(s.large_model_selection, '') LIKE 'opencode/%') AS unavailable,
         EXISTS (
           SELECT 1 FROM ${CHAT_MESSAGES} m
           WHERE m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
@@ -424,7 +424,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
       FROM ${romeSessions} s
       WHERE s.id = ${sessionId}
     `);
-    return !chat || chat.archived === 1 || chat.wrote === 1;
+    return !chat || chat.unavailable === 1 || chat.wrote === 1;
   }
 
   // Recovery quotes the interrupted request. A pick can change after

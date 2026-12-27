@@ -2448,6 +2448,7 @@ describe("AgentRunner", () => {
       keepAliveAcrossTurns?: boolean;
       appCatalog?: Pick<AppCatalog, "get">;
       resetPolicy?: ProviderSessionResetPolicy;
+      readReset?: () => Promise<null>;
       turnLinks?: PromptFacts;
       runLineDeps?: RunLineDeps;
       sessionTools?: Parameters<typeof romeToolPorts>[0]["sessionTools"];
@@ -2486,7 +2487,7 @@ describe("AgentRunner", () => {
       undefined,
       undefined,
       options.runLineDeps,
-      resetPolicy ? async () => resetPolicy : undefined,
+      options.readReset ?? (resetPolicy ? async () => resetPolicy : undefined),
       sessionOpeningFor({ channelSurface: testChannelSurface }),
       options.turnOpening,
     );
@@ -3801,6 +3802,38 @@ describe("AgentRunner", () => {
         releaseAcquire();
         await manager.shutdown();
       }
+    });
+
+    it("does not restore a stale Gemini pick after Auto wins during reset lookup", async () => {
+      let picked = true;
+      const turnOpening: TurnOpening = async () => ({
+        opening: null,
+        model: picked ? "opencode/google/gemini-3.8-flash" : null,
+      });
+      const runner = createRunner(undefined, undefined, {
+        turnOpening,
+        async readReset() {
+          await Promise.resolve();
+          picked = false;
+          return null;
+        },
+      });
+      await expect(
+        collectMessages(
+          runner.run({
+            agentName: "test-main",
+            prompt: "do not dispatch",
+            platformMessageId: "m1",
+            channelThreadKey: "telegram:thread-reset",
+            romeSessionId: "channel:telegram:thread-reset",
+            threadContext: {
+              channel: "telegram",
+              threadId: "thread-reset",
+              connectionId: "telegram-1",
+            },
+          }),
+        ),
+      ).rejects.toThrow("model changed");
     });
 
     it("resumes an explicit sessionId without a caller-provided channelThreadKey", async () => {
