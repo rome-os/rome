@@ -127,7 +127,13 @@ describe("a new session in a Slack app chat (R13, option b)", () => {
     // channels service reads it, with no record of Rome's own behind them.
     const factsOver = (adapter: SlackAppAdapter) =>
       chatPromptFacts({
-        facts: { unseen: () => [], seen: () => {} },
+        keysOf: (_, ids) => [...ids],
+        facts: {
+          cancelledKeys: () => new Set<string>(),
+          linkOf: () => null,
+          unseen: () => [],
+          seen: () => {},
+        },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: () => "slack_app",
@@ -210,7 +216,13 @@ describe("a new session in a Slack app chat (R13, option b)", () => {
     adapter.onInbound(() => {});
     await adapter.start();
     const facts = chatPromptFacts({
-      facts: { unseen: () => [], seen: () => {} },
+      keysOf: (_, ids) => [...ids],
+      facts: {
+        cancelledKeys: () => new Set<string>(),
+        linkOf: () => null,
+        unseen: () => [],
+        seen: () => {},
+      },
       // Rome's record of the session's first message, by its Slack ts.
       messages: { byIds: () => [{ key: inSecond(500) } as never] },
       labels: new SenderLabels(async () => null),
@@ -276,7 +288,13 @@ describe("a mention inside a Slack thread (R14)", () => {
     );
     const mention = delivered[0];
     const facts = chatPromptFacts({
-      facts: { unseen: () => [], seen: () => {} },
+      keysOf: (_, ids) => [...ids],
+      facts: {
+        cancelledKeys: () => new Set<string>(),
+        linkOf: () => null,
+        unseen: () => [],
+        seen: () => {},
+      },
       messages: { byIds: () => [{ key: mention.messageId }] as never },
       labels: new SenderLabels(async () => null),
       channelOfChat: () => "slack_app",
@@ -344,7 +362,13 @@ describe("a mention inside a Slack thread (R14)", () => {
     // by its message id in the thread.
     const keys: Record<number, string> = { 3: `${root}:${tsOf(3)}`, 30: `${root}:${tsOf(30)}` };
     const facts = chatPromptFacts({
-      facts: { unseen: () => [], seen: () => {} },
+      keysOf: (_, ids) => [...ids],
+      facts: {
+        cancelledKeys: () => new Set<string>(),
+        linkOf: () => null,
+        unseen: () => [],
+        seen: () => {},
+      },
       messages: { byIds: (ids) => ids.map((id) => ({ key: keys[id] })) as never },
       labels: new SenderLabels(async () => null),
       channelOfChat: () => "slack_app",
@@ -423,7 +447,13 @@ describe("a mention inside a Slack thread (R14)", () => {
       2: `${tsOf(200)}:${tsOf(202)}`,
     };
     const facts = chatPromptFacts({
-      facts: { unseen: () => [], seen: () => {} },
+      keysOf: (_, ids) => [...ids],
+      facts: {
+        cancelledKeys: () => new Set<string>(),
+        linkOf: () => null,
+        unseen: () => [],
+        seen: () => {},
+      },
       messages: { byIds: (ids) => ids.map((id) => ({ key: keys[id] })) as never },
       labels: new SenderLabels(async () => null),
       channelOfChat: () => "slack_app",

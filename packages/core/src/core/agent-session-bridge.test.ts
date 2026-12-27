@@ -1,3 +1,4 @@
+import { ChatRouteChanged } from "../agent/index.js";
 import type { RunLineDeps } from "../connections/speaker-messages.js";
 import { testTurnHandle, submitStartingTurn } from "../test/turn-handle.js";
 import { EventEmitter } from "node:events";
@@ -263,14 +264,16 @@ describe("AgentSessionBridge turn setup", () => {
 describe("AgentSessionBridge when a turn cannot open", () => {
   it.each([
     "open",
+    "changed",
     "submit",
   ])("returns the undelivered platform message on %s refusal", async (stage) => {
     const release = rs.fn();
     const submit = rs.fn(() => {
-      throw new Error("model changed");
+      throw new ChatRouteChanged();
     });
     const manager = {
       open: async () => {
+        if (stage === "changed") throw new ChatRouteChanged();
         if (stage === "open") throw new Error("model_provider_unavailable");
         return {
           sessionId: "session-1",
@@ -282,10 +285,15 @@ describe("AgentSessionBridge when a turn cannot open", () => {
       find: () => undefined,
     } as unknown as Sessions;
     const told: unknown[] = [];
+    const assign = rs.fn(async () => {});
+    const repo = {
+      assignConversationMessageTurn: assign,
+      recordSessionInChat: async () => null,
+    } as unknown as WebChatRepository;
     const child = new FakeChild();
     new AgentSessionBridge(
       manager,
-      undefined,
+      repo,
       undefined,
       createAgentTurnStreamRegistry(),
       undefined,
@@ -328,6 +336,8 @@ describe("AgentSessionBridge when a turn cannot open", () => {
         messageKey: "800000000000000001",
       },
     ]);
+    if (stage === "open") expect(assign).not.toHaveBeenCalled();
+    else expect(assign).toHaveBeenCalledWith("chat-900", "800000000000000001", null, "cancelled");
     if (stage === "submit") {
       expect(submit).toHaveBeenCalledWith(
         { prompt: "hi" },
@@ -338,7 +348,10 @@ describe("AgentSessionBridge when a turn cannot open", () => {
       );
       expect(release).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(child.sent)).toContain("model changed");
-    } else expect(JSON.stringify(child.sent)).toContain("model_provider_unavailable");
+    } else
+      expect(JSON.stringify(child.sent)).toContain(
+        stage === "open" ? "model_provider_unavailable" : "model changed",
+      );
   });
 });
 

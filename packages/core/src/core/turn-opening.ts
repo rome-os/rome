@@ -6,7 +6,7 @@
 // the turn catches up on, never inside the message of who wrote the prompt
 // (SendTurnOptions.opening).
 import { openCodeCandidate } from "@rome/api-types/models";
-import type { ModelSelectionId } from "../agent/index.js";
+import { ChatRouteChanged, type ModelSelectionId } from "../agent/index.js";
 import { channelChatId } from "../db/session-kind.js";
 import type { RunLineDeps } from "../connections/speaker-messages.js";
 import type { WebChatRepository } from "../webchat/repository.js";
@@ -58,7 +58,7 @@ export async function readTurnSetup(
     async verifySelection() {
       const current = await turnOpening({ ...chat, checkOnly: true });
       if (openCodeCandidate(setup.model)?.id !== openCodeCandidate(current?.model)?.id)
-        throw new Error("The chat model changed before this input started. Send it again.");
+        throw new ChatRouteChanged();
     },
   };
 }
@@ -100,9 +100,30 @@ export function platformPrompt(
 ) {
   if (!conversation.promptPersisted || !platformId) return;
   const chat = conversation.romeSessionId;
-  const link = (turnId: string, state?: "cancelled") => {
+  const link = (turnId: string | null, state?: "cancelled") => {
     if (!links) return repo?.assignConversationMessageTurn(chat, platformId, turnId, state);
     if (lineId != null) links.prompt(lineId, chat, turnId, state);
   };
   return { link, onRouteRejected: (turnId: string) => link(turnId, "cancelled") };
+}
+
+/** A route may be refused before there is a turn to link, even before
+ * acquisition has looked up the platform message. A null turn still
+ * excludes it from the replacement model's catch-up. */
+export async function cancelRefusedPrompt(
+  error: unknown,
+  chat: string | undefined,
+  platformId: string | undefined,
+  deps: RunLineDeps | undefined,
+  repo: Pick<WebChatRepository, "assignConversationMessageTurn"> | undefined,
+) {
+  if (!(error instanceof ChatRouteChanged) || !chat || !platformId) return;
+  const line = await deps?.lines.recorded(chat, platformId);
+  await platformPrompt(
+    { romeSessionId: chat, promptPersisted: true },
+    platformId,
+    line?.id,
+    deps?.links,
+    repo,
+  )?.link(null, "cancelled");
 }

@@ -26,7 +26,9 @@ const THREAD_WAIT_MS = 90_000;
 
 export interface ChatPromptFactsDeps {
   /** What was said in each chat that a session has not seen. */
-  facts: Pick<TurnLinks, "unseen" | "seen">;
+  facts: Pick<TurnLinks, "unseen" | "seen" | "cancelledKeys" | "linkOf">;
+  /** Translate ids in the account that read the page, not another copy. */
+  keysOf: (chatId: string, ids: readonly string[]) => string[];
   /** The messages Chats holds, by id. */
   messages: Pick<MessageRepository, "byIds">;
   /** Who said each message, as the agent reads it. */
@@ -107,7 +109,19 @@ export function chatPromptFacts(deps: ChatPromptFactsDeps): PromptFacts {
     // Messages the model was shown already, at or before `since`, are cut by
     // the platform's own order too.
     const [below, bound] = olderThan(page, before, key);
-    const said = earlierMessages(newerThan(below, sinceKey), bound);
+    const candidates = newerThan(below, sinceKey);
+    const chat = place.romeSessionId;
+    const keys = chat
+      ? deps.keysOf(
+          chat,
+          candidates.map((message) => message.messageId),
+        )
+      : [];
+    const refused = chat ? deps.facts.cancelledKeys(chat, keys) : null;
+    const said = earlierMessages(
+      candidates.filter((_, i) => !refused?.has(keys[i]!)),
+      bound,
+    );
     // A thread read that does not reach the turn's message stops short of
     // it. The page's length tells nothing: the connection may leave out
     // messages it cannot show, such as a thread's root on each later page.
@@ -130,7 +144,13 @@ export function chatPromptFacts(deps: ChatPromptFactsDeps): PromptFacts {
       if (channel && handsEveryMessage(channel)) return null;
       return deps.labels.readUnseen(deps.facts.unseen(chatId));
     },
-    read: async (messageIds) => deps.labels.read(deps.messages.byIds(messageIds).map(contextOf)),
+    read: async (messageIds, chat) =>
+      deps.labels.read(
+        deps.messages
+          .byIds(messageIds)
+          .filter((m) => !chat || deps.facts.linkOf(chat, m.id)?.inputState !== "cancelled")
+          .map(contextOf),
+      ),
     seen: (messageIds, chatId, turnId) => deps.facts.seen(messageIds, chatId, turnId),
     async earlier(place, before, first) {
       // Only a direct message: in a group, the platform also holds what was

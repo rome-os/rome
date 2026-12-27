@@ -1443,7 +1443,7 @@ export class WebChatRepository {
   async assignConversationMessageTurn(
     sessionId: string,
     platformMessageId: string,
-    turnId: string,
+    turnId: string | null,
     inputState?: "cancelled",
   ): Promise<void> {
     await this.db
