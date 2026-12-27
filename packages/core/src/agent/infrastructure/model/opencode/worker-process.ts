@@ -32,6 +32,7 @@ export async function runOpenCodeProcess(
   },
   interact: (worker: OpenCodeProcess) => Promise<"settled">,
 ): Promise<void> {
+  request = { ...request };
   request.signal.throwIfAborted();
   if (!isAbsolute(request.entry)) throw new Error("Expected an absolute worker entry");
   await withOpenCodeThread(request, async (thread) => {
@@ -47,6 +48,7 @@ export async function runOpenCodeProcess(
       lifetime.abort();
       child.kill("SIGKILL");
     };
+    child.once("disconnect", stop);
     const exit = new Promise<number | null>((resolve) =>
       child.once("close", (code) => {
         lifetime.abort();
@@ -101,6 +103,7 @@ export async function runOpenCodeProcess(
       request.signal.throwIfAborted();
       if (outcome !== "settled") throw new Error("Unsettled OpenCode session");
       deadline = setTimeout(stop, 10000);
+      child.off("disconnect", stop);
       await send({ type: "close" });
       z.strictObject({ type: z.literal("closed") }).parse(await next());
       const exitCode = await exit;
