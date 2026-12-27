@@ -286,6 +286,7 @@ export class AgentRunner {
       if (!held.submitted)
         await cancelRefusedPrompt(
           error,
+          setup,
           params.romeSessionId ?? threadContext?.romeSessionId,
           params.platformMessageId,
           this.runLineDeps,
@@ -361,7 +362,7 @@ export class AgentRunner {
         replyTo: params.replyTo,
         ...(params.inThread ? { inThread: params.inThread } : {}),
         ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
-        ...(promptLink ? { onRouteRejected: promptLink.onRouteRejected } : {}),
+        ...(promptLink ? { onPlatformInput: promptLink.onPlatformInput } : {}),
         initiatedBy: params.initiatedBy ?? "user",
         ...(params.initiatedBy === "system" ? {} : messageRoute(setup)),
         ...(params.recoveringInput

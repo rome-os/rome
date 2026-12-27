@@ -100,11 +100,37 @@ export function platformPrompt(
 ) {
   if (!conversation.promptPersisted || !platformId) return;
   const chat = conversation.romeSessionId;
-  const link = (turnId: string | null, state?: "cancelled") => {
-    if (!links) return repo?.assignConversationMessageTurn(chat, platformId, turnId, state);
-    if (lineId != null) links.prompt(lineId, chat, turnId, state);
+  const link = async (
+    turnId: string | null,
+    state?: import("@rome-os/app-runtime").AgentInputState,
+    model?: string,
+  ) => {
+    if (!links) return repo?.assignConversationMessageTurn(chat, platformId, turnId, state, model);
+    if (lineId != null) links.prompt(lineId, chat, turnId, state, model);
   };
-  return { link, onRouteRejected: (turnId: string) => link(turnId, "cancelled") };
+  let queued: Promise<void> | undefined;
+  let pending: "queued" | "submitted" | undefined;
+  const onPlatformInput = (
+    turnId: string,
+    state: import("@rome-os/app-runtime").AgentInputState | "ended",
+    model?: string,
+  ) => {
+    // A terminal middleware result or failed send need not pass through
+    // the normal acceptance path. Never retry an unacknowledged submission.
+    if (state === "ended") {
+      if (!pending) return Promise.resolve();
+      state = pending === "queued" ? "cancelled" : "unknown";
+    }
+    pending = state === "queued" || state === "submitted" ? state : undefined;
+    const write = link(turnId, state, model);
+    if (state === "queued") queued = write;
+    return write;
+  };
+  return {
+    link: (turnId: string) => queued ?? link(turnId),
+    cancel: () => link(null, "cancelled"),
+    onPlatformInput,
+  };
 }
 
 /** A route may be refused before there is a turn to link, even before
@@ -112,12 +138,23 @@ export function platformPrompt(
  * excludes it from the replacement model's catch-up. */
 export async function cancelRefusedPrompt(
   error: unknown,
+  setup: TurnSetup | null,
   chat: string | undefined,
   platformId: string | undefined,
   deps: RunLineDeps | undefined,
   repo: Pick<WebChatRepository, "assignConversationMessageTurn"> | undefined,
 ) {
-  if (!(error instanceof ChatRouteChanged) || !chat || !platformId) return;
+  if (!chat || !platformId) return;
+  // The live opener can adopt a different pick after its first check.
+  // A failed replacement then throws the provider error, not the pick error.
+  if (!(error instanceof ChatRouteChanged)) {
+    try {
+      await setup?.verifySelection?.();
+      return;
+    } catch (check) {
+      if (!(check instanceof ChatRouteChanged)) return;
+    }
+  }
   const line = await deps?.lines.recorded(chat, platformId);
   await platformPrompt(
     { romeSessionId: chat, promptPersisted: true },
@@ -125,5 +162,5 @@ export async function cancelRefusedPrompt(
     line?.id,
     deps?.links,
     repo,
-  )?.link(null, "cancelled");
+  )?.cancel();
 }

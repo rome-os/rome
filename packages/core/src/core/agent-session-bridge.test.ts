@@ -265,14 +265,21 @@ describe("AgentSessionBridge when a turn cannot open", () => {
   it.each([
     "open",
     "changed",
+    "replacement",
     "submit",
   ])("returns the undelivered platform message on %s refusal", async (stage) => {
     const release = rs.fn();
     const submit = rs.fn(() => {
       throw new ChatRouteChanged();
     });
+    let changed = false;
     const manager = {
-      open: async () => {
+      open: async (_key: unknown, init: SessionOpening) => {
+        if (stage === "replacement") {
+          await init.verifySelection?.();
+          changed = true;
+          throw new Error("model_provider_unavailable");
+        }
         if (stage === "changed") throw new ChatRouteChanged();
         if (stage === "open") throw new Error("model_provider_unavailable");
         return {
@@ -303,7 +310,7 @@ describe("AgentSessionBridge when a turn cannot open", () => {
       undefined,
       undefined,
       undefined,
-      async () => ({ opening: null, model: "opencode/google/gemini-3.8-flash" }),
+      async () => ({ opening: null, model: changed ? null : "opencode/google/gemini-3.8-flash" }),
       async (turn) => {
         told.push(turn);
       },
@@ -337,7 +344,14 @@ describe("AgentSessionBridge when a turn cannot open", () => {
       },
     ]);
     if (stage === "open") expect(assign).not.toHaveBeenCalled();
-    else expect(assign).toHaveBeenCalledWith("chat-900", "800000000000000001", null, "cancelled");
+    else
+      expect(assign).toHaveBeenCalledWith(
+        "chat-900",
+        "800000000000000001",
+        null,
+        "cancelled",
+        undefined,
+      );
     if (stage === "submit") {
       expect(submit).toHaveBeenCalledWith(
         { prompt: "hi" },
@@ -350,7 +364,9 @@ describe("AgentSessionBridge when a turn cannot open", () => {
       expect(JSON.stringify(child.sent)).toContain("model changed");
     } else
       expect(JSON.stringify(child.sent)).toContain(
-        stage === "open" ? "model_provider_unavailable" : "model changed",
+        stage === "open" || stage === "replacement"
+          ? "model_provider_unavailable"
+          : "model changed",
       );
   });
 });

@@ -380,7 +380,8 @@ describe("continuation notice through Sessions", () => {
     };
     await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "next");
     expect(anthropic.calls).toHaveLength(1);
-    expect(openai.calls[0].prompt).not.toContain("queued for a different provider");
+    expect(openai.calls).toHaveLength(0);
+    expect(oc.calls).toHaveLength(0);
     expect(fallback).not.toHaveBeenCalled();
   });
 
@@ -449,7 +450,7 @@ describe("continuation notice through Sessions", () => {
       {
         priority: "after",
         initiatedBy: "user",
-        onRouteRejected: prompt.onRouteRejected,
+        onPlatformInput: prompt.onPlatformInput,
         romeSessionId: CHAT,
         threadContext,
       },

@@ -226,6 +226,32 @@ describe("agent model pins through Sessions", () => {
     expect(oc.calls).toHaveLength(0);
   });
 
+  it.each([
+    null,
+    "opencode/qwen/qwen3-32b",
+  ] as const)("does not deliver to a still-ready model replaced during open by %s", async (replacement) => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const oc = createProvider("opencode");
+    const manager = createManager(false, false, undefined, oc.provider);
+    const session = await manager.open(key, {
+      workingDir: directory,
+      selectionId: "openai/gpt-6-luna",
+    });
+    manager.pickModel(key, "opencode/google/gemini-3.8-flash");
+    const open = oc.provider.openSession;
+    oc.provider.openSession = async (params) => {
+      const backend = await open(params);
+      manager.pickModel(key, replacement);
+      return backend;
+    };
+    const events = await collect((await startAfter(session, { prompt: "private" })).events());
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "error", error: expect.stringContaining("model changed") }),
+    );
+    expect(oc.calls).toHaveLength(0);
+    expect(openai.calls).toHaveLength(0);
+  });
+
   it("refuses a warm fork checkpoint when readiness lapses", async () => {
     await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
     const oc = createProvider("opencode");
@@ -545,10 +571,16 @@ describe("agent model pins through Sessions", () => {
     )!;
     const next = session.submit(
       { prompt: "next" },
-      { priority: "after", initiatedBy, onRouteRejected: prompt.onRouteRejected },
+      { priority: "after", initiatedBy, onPlatformInput: prompt.onPlatformInput },
     );
     await prompt.link((await next.turn).id);
+    expect((await repo.getMessages(chat))[0]?.inputState).toBe("queued");
     manager.pickModel(key, "openai/gpt-6-luna");
+    if (initiatedBy === "user") {
+      await repo.recoverInterruptedInputs();
+      expect((await repo.getMessages(chat))[0]?.inputState).toBe("cancelled");
+      expect(recentMessagesOf(await repo.getMessages(chat))).toEqual([]);
+    }
     unblock();
     await drain;
     const events = await collect((await next.turn).events());

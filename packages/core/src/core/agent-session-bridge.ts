@@ -257,6 +257,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           acquired?.release();
           await cancelRefusedPrompt(
             err,
+            setup,
             namedChat ?? sessionInit.threadContext?.romeSessionId,
             req.platformMessageId,
             this.runLineDeps,
@@ -342,12 +343,13 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
             replyTo: req.replyTo,
             ...(req.inThread ? { inThread: req.inThread } : {}),
             ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
-            ...(promptLink ? { onRouteRejected: promptLink.onRouteRejected } : {}),
+            ...(promptLink ? { onPlatformInput: promptLink.onPlatformInput } : {}),
           });
         } catch (err) {
           session.release();
           await cancelRefusedPrompt(
             err,
+            setup,
             romeSessionId,
             req.platformMessageId,
             this.runLineDeps,
