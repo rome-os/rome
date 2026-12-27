@@ -132,6 +132,7 @@ describe("AgentSessionBridge on a connected chat", () => {
       submit: submitStartingTurn,
       startTurn: () => testTurnHandle({ turnId: "turn-1", events }) as unknown as AgentTurnHandle,
     } as unknown as AgentSession;
+    const submitted = rs.spyOn(session, "submit");
     const manager = { open: async () => session, find: () => session } as unknown as Sessions;
     const seen: { turn: Record<string, unknown>; events: string[]; ended: boolean }[] = [];
     const child = new FakeChild();
@@ -176,6 +177,12 @@ describe("AgentSessionBridge on a connected chat", () => {
       },
     });
     await rs.waitFor(() => expect(seen[0]?.ended).toBe(true));
+    // Even without a model input ID, a waiting platform message must
+    // stay on its original route rather than follow a later model pick.
+    expect(submitted).toHaveBeenCalledWith(
+      expect.not.objectContaining({ inputId: expect.any(String) }),
+      expect.objectContaining({ initiatedBy: "user", priority: "after" }),
+    );
     expect(seen[0]?.turn).toMatchObject({
       channel: "discord_app",
       threadId: "900",
