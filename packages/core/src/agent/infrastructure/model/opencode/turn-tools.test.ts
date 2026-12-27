@@ -304,7 +304,9 @@ it("never promotes a filtered preview to deliverable text", async () => {
     { type: "blocked", reason: "content_filter", tokens },
   ]);
   expect(await f.run()).toMatchObject({ type: "error" });
-  expect(f.seen.filter((e) => e.type === "text")).toEqual([]);
+  expect(f.seen.filter((e) => e.type === "text")).toEqual([
+    { type: "text", content: "", turnPhase: "commentary" },
+  ]);
 });
 it("records trailing text before parking as commentary", async () => {
   const f = fixture([request, tool, { type: "delta", text: "waiting" }, paused], true);

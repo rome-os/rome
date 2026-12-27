@@ -430,9 +430,11 @@ export async function runOpenCodeTurn(
           if (lifetime.signal.aborted || worker.signal.aborted) invalid();
           // Only a completed answer is deliverable. A paused tool step
           // has commentary, and a provider-filtered preview is discarded.
-          if (item.type === "blocked" && item.reason === "content_filter") partial = "";
           if ((item.type === "paused" || item.type === "blocked") && partial) {
-            turn.emit({ type: "text", content: partial, turnPhase: "commentary" });
+            // An explicit empty block clears WebChat's delta buffer before
+            // turn_end could promote the filtered preview to a final reply.
+            const filtered = item.type === "blocked" && item.reason === "content_filter";
+            turn.emit({ type: "text", content: filtered ? "" : partial, turnPhase: "commentary" });
             partial = "";
           }
           const content = item.type === "result" ? item.text : partial;
