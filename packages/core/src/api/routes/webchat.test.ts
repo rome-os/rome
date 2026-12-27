@@ -5727,6 +5727,26 @@ describe("Webchat API", () => {
       ).toBe("failed");
     });
 
+    it("does not overwrite a newer OpenCode choice with a first-send default", async () => {
+      const { sentTurns } = mockScriptedManager();
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      const candidate = "opencode/google/gemini-3.8-flash";
+      const write = deps.webchatRepo.setFirstSendModel.bind(deps.webchatRepo);
+      deps.webchatRepo.setFirstSendModel = async (...args) => {
+        await deps.webchatRepo.updateSessionLargeModelSelection(id, candidate, "owner");
+        return write(...args);
+      };
+      const response = await app.request(`/chat/sessions/${id}/turns`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "test", largeModelSelection: "openai/gpt-6-luna" }),
+      });
+      expect(response.status).toBe(200);
+      expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(candidate);
+      expect(sentTurns).toEqual([]);
+    });
+
     it("checks OpenCode on create, pick and send without rewriting a saved choice", async () => {
       const candidate = "opencode/google/gemini-3.8-flash";
       let ready = false;

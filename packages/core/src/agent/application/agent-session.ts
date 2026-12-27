@@ -1672,9 +1672,11 @@ async function openSession(
       // Written at send time, before the fresh session opens, so the message
       // that caused the cold open is answered by a session that has read it.
       const written = opts.writtenHandoffs?.get(resumed.id);
+      const openCodePick =
+        init.selectionId && MODEL_SELECTIONS[init.selectionId]?.providerId === "opencode";
       const handoff =
         written ??
-        (!light && handsOff && deps.handoffs
+        (!light && handsOff && !openCodePick && deps.handoffs
           ? await writeRenewalHandoff(
               {
                 retired: resumed,
@@ -3159,7 +3161,12 @@ class AgentSessionImpl implements AgentSession {
    */
   private async ensureModelSessionForTurn(turn = false, sink?: TurnSink): Promise<void> {
     if (this.config.codeBacked) return;
-    const oneTurn = turn ? this.oneTurnSelection : undefined;
+    // Overload recovery can finish after a model pick. Check at consumption
+    // so neither a queued nor a late swap overrides an exact OpenCode route.
+    const exactOpenCode = this.selectionId
+      ? MODEL_SELECTIONS[this.selectionId]?.providerId === "opencode"
+      : this.sessionPin?.providerId === "opencode";
+    const oneTurn = turn && !exactOpenCode ? this.oneTurnSelection : undefined;
     if (turn) {
       this.oneTurnSelection = undefined;
       this.runsOneTurnSelection = oneTurn !== undefined;
@@ -3566,6 +3573,12 @@ class AgentSessionImpl implements AgentSession {
     if (this.isSubagent || this.config.codeBacked || !this.deps.handoffs || !chatId) return;
     this.carriesMessages = "recent";
     const old = this.session;
+    // Switching a separately billed route must not start a hidden turn on
+    // the previous account. Use the existing message and action history.
+    if (old.provider === "opencode" || this.modelSession.providerId === "opencode") {
+      this.carriesActions = true;
+      return;
+    }
     const oldRuns =
       !threadRetired && old.provider && old.model && old.modelThreadId
         ? await this.deps.modelResolver

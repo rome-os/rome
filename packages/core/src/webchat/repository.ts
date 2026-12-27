@@ -2271,6 +2271,14 @@ export class WebChatRepository {
    * Rome's choice that a change of the default does not move: the chat stays
    * on that model's provider (docs/domains/agents.md#pinned-chat).
    */
+  /** A first send must not overwrite a pick made while preparing the message. */
+  async setFirstSendModel(id: string, selection: string) {
+    await this.db
+      .update(romeSessions)
+      .set({ largeModelSelection: selection, largeModelSelectionBy: "owner" })
+      .where(and(eq(romeSessions.id, id), isNull(romeSessions.largeModelSelection)));
+  }
+
   async updateSessionLargeModelSelection(
     id: string,
     largeModelSelection: string | null,
