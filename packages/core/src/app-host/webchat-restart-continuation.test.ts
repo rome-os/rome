@@ -332,6 +332,9 @@ describe("startup restart continuation", () => {
       state: "queued",
     });
     await repo.updateSessionLargeModelSelection("chat", "openai/gpt-6-luna", "owner");
+    expect((await readWebchatMessages(repo, "chat", new Date(0))).map((m) => m.text)).toEqual([
+      "Finish the work",
+    ]);
     await repo.recoverInterruptedInputs();
     const [turn] = await repo.endInterruptedTurns(DAY);
     expect(repo.canContinueAfterRestart(turn!)).toBe(true);
