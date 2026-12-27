@@ -8010,7 +8010,8 @@ describe("Concierge provider recovery", () => {
     const wait = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const { s } = await prepared({ delay: () => wait });
+    const unrecovered = rs.fn(async () => {});
+    const { s } = await prepared({ delay: () => wait, unrecovered });
     await finish(s, failure("Repeated 529 Overloaded errors"));
     await s.deps.webchatRepo.updateSessionLargeModelSelection(
       CONCIERGE_CHAT,
@@ -8020,6 +8021,7 @@ describe("Concierge provider recovery", () => {
     release();
     await s.settle();
     expect(s.backendTurns).toHaveLength(0);
+    expect(unrecovered).toHaveBeenCalledWith(expect.objectContaining({ turnId: "failed" }));
   });
   it("waits about thirty seconds before one same-model retry, then stops on success", async () => {
     let release!: () => void;

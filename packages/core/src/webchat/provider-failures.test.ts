@@ -382,6 +382,12 @@ describe("automatic recovery, the same in every chat", () => {
     chat.largeModelSelection = "opencode/google/gemini-3.8-flash";
     delay.release();
     await flush();
+    expect(h.shownCards("chat")).toHaveLength(1);
+    const [card] = await h.failures.cards();
+    await expect(h.failures.continueCard(card!.messageId)).rejects.toThrow(
+      "cannot be retried on OpenCode",
+    );
+    expect(h.cardIn("chat")?.resolved).toBeUndefined();
     expect(h.runs).toEqual([]);
   });
 

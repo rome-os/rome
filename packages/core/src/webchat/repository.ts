@@ -3239,7 +3239,9 @@ export class WebChatRepository {
     const predicates = [
       gte(romeAgentMessages.createdAt, since),
       inArray(romeAgentMessages.role, ["user", "assistant"]),
-      sql`${romeAgentMessages.inputState} IS NOT 'cancelled' AND ${romeAgentMessages.inputState} IS NOT 'queued'`,
+      sql`${romeAgentMessages.inputState} IS NOT 'cancelled' AND (
+        ${romeAgentMessages.inputState} IS NOT 'queued' OR
+        (${romeAgentMessages.inputOpenCodeModel} IS NULL AND coalesce(${romeSessions.largeModelSelection}, '') NOT LIKE 'opencode/%'))`,
     ];
     if (threadId !== null) {
       predicates.push(eq(romeAgentMessages.sessionId, threadId));

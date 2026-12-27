@@ -646,7 +646,7 @@ export function startConciergeEvents(
         ): Promise<AgentTurnFinishedEvent | undefined> => {
           chain.finished = undefined;
           const chat = await webchatRepo.getSession(chatId);
-          if (openCodeCandidate(chat?.largeModelSelection)) return;
+          if (openCodeCandidate(chat?.largeModelSelection)) return event;
           await service.runSystemTurn(
             chatId,
             quotaRecoveryPrompt(input.provider === "openai" ? "Codex" : "Claude", kind, sameThread),

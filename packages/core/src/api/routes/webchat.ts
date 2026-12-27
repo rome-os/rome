@@ -2308,6 +2308,18 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     };
   };
 
+  // A pick may change during project, effort or checkpoint setup. Check
+  // once acquisition is watching for all subsequent picks.
+  const verifyChatSelection = (session: StoredWebchatSession) => async () => {
+    const latest = await deps.webchatRepo.getSession(session.id);
+    if (
+      !latest ||
+      openCodeCandidate(latest.largeModelSelection)?.id !==
+        openCodeCandidate(session.largeModelSelection)?.id
+    )
+      throw new Error("The chat model changed before this turn started.");
+  };
+
   /**
    * Start an exact fork from a resumable webchat session. Consuming
    * `turn_start` creates the fork's Rome session and persists its user prompt,
@@ -2404,6 +2416,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           threadContext,
           contextSuffix: buildWebchatContextSuffix(),
           selectionId: modelSelection?.id,
+          verifySelection: verifyChatSelection(input.session),
           // The source session stays live for the chat's next message, and
           // Claude fixes effort at open, so it opens at the chat's own.
           reasoningEffort: await chatReasoningEffort(input.session, undefined),
@@ -5451,6 +5464,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           // Null clears a selection an open session still holds, so a chat
           // switched back to Auto follows its pin again.
           selectionId: modelSelection?.id ?? null,
+          verifySelection: verifyChatSelection(session),
           reasoningEffort,
         },
       );
@@ -6577,15 +6591,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           threadContext,
           contextSuffix: buildWebchatContextSuffix(),
           selectionId: modelSelection?.id ?? null,
-          async verifySelection() {
-            const latest = await deps.webchatRepo.getSession(chatId);
-            if (
-              !latest ||
-              openCodeCandidate(latest.largeModelSelection)?.id !==
-                openCodeCandidate(session.largeModelSelection)?.id
-            )
-              throw new Error("The chat model changed before this background turn started.");
-          },
+          verifySelection: verifyChatSelection(session),
         },
       );
       // Only its id is wanted: no turn follows, so the session is let go.

@@ -1214,7 +1214,9 @@ export class ChatsWebChatRepository extends WebChatRepository {
         FROM ${sessionLines(sessions)} l JOIN rome_sessions s ON s.id = l.session_id
         WHERE l.created_at >= ${Math.floor(since.getTime() / 1000)}
           AND l.role IN ('user', 'assistant')
-          AND l.input_state IS NOT 'cancelled' AND l.input_state IS NOT 'queued'
+          AND l.input_state IS NOT 'cancelled'
+          AND (l.input_state IS NOT 'queued' OR
+            (l.input_opencode_model IS NULL AND coalesce(s.large_model_selection, '') NOT LIKE 'opencode/%'))
         ORDER BY l.created_at, l.session_id, l.seq, l.line_order
       `)
       .map((row) => ({
@@ -1559,7 +1561,7 @@ export function sessionLines(sessionIds: readonly string[]) {
   const ids = JSON.stringify(sessionIds);
   return sql`(
     SELECT m.key AS id, s.id AS session_id,
-      l.turn_id, l.input_state,
+      l.turn_id, l.input_state, l.input_opencode_model,
       CASE WHEN l.role = 'answer'
              OR (l.role IS NULL AND m.sender_agent IS NOT NULL AND m.sender_account_id IS s.account_id)
              THEN 'assistant'
@@ -1587,7 +1589,7 @@ export function sessionLines(sessionIds: readonly string[]) {
     UNION ALL
     -- The plus on r.role keeps a filter on role off the role index, which
     -- would read that role's rows of every session instead of these sessions' own.
-    SELECT r.id, r.session_id, r.turn_id, r.input_state, +r.role,
+    SELECT r.id, r.session_id, r.turn_id, r.input_state, r.input_opencode_model, +r.role,
       CASE WHEN r.role = 'trace' THEN '[]' ELSE r.content END AS content,
       r.created_at,
       CASE json_extract(r.actor, '$.kind') WHEN 'guardian' THEN 'guardian'

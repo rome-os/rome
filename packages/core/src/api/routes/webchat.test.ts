@@ -8582,6 +8582,43 @@ describe("Webchat API", () => {
       });
     });
 
+    it("keeps the newer GPT pick when fork preparation started on Gemini", async () => {
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        SESSION_ID,
+        "opencode/google/gemini-3.8-flash",
+        "owner",
+      );
+      const opening = deps.sessionOpeningFor;
+      deps.sessionOpeningFor = async (...args) => {
+        await deps.webchatRepo.updateSessionLargeModelSelection(
+          SESSION_ID,
+          "openai/gpt-6-luna",
+          "owner",
+        );
+        return opening(...args);
+      };
+      const runForked = rs.fn(() => (async function* () {})());
+      deps.agentRunner = { run: deps.agentRunner.run.bind(deps.agentRunner), runForked };
+      const apply = rs.fn();
+      deps.agentSessionManager = fakeSessionManager(async (_key, init) => {
+        await init?.verifySelection?.();
+        apply(init?.selectionId);
+        throw new Error("Should not apply the stale selection");
+      });
+      const app = createWebchatRuntime(deps).routes;
+      const res = await app.request(`/chat/sessions/${SESSION_ID}/turns/${TURN_ID}/forks`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: "Explain this" }),
+      });
+      expect(res.status).toBe(409);
+      expect((await deps.webchatRepo.getSession(SESSION_ID))?.largeModelSelection).toBe(
+        "openai/gpt-6-luna",
+      );
+      expect(apply).not.toHaveBeenCalled();
+      expect(runForked).not.toHaveBeenCalled();
+    });
+
     it("returns a conflict instead of forking from the head when the turn checkpoint is missing", async () => {
       const runForked = rs.fn(() => (async function* () {})());
       deps.agentRunner = {

@@ -496,7 +496,8 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
   ): Promise<void> => {
     const asked = now().getTime();
     const chat = await deps.webchatRepo.getSession(chatId);
-    if (!chat || openCodeCandidate(chat.largeModelSelection)) {
+    if (openCodeCandidate(chat?.largeModelSelection)) return;
+    if (!chat) {
       await decided?.(false);
       return;
     }
@@ -531,7 +532,14 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
           // Another recovery ran it meanwhile, or a newer failure replaced the card.
           if (forCard && openCardOf.get(chatId) !== forCard) return false;
           const runs = !(deps.movedOnSince?.(chatId, asked) ?? false);
-          if (!runs) void decided?.(false).catch(() => undefined);
+          if (!runs && decided) {
+            void deps.webchatRepo
+              .getSession(chatId)
+              .then((latest) =>
+                openCodeCandidate(latest?.largeModelSelection) ? undefined : decided(false),
+              )
+              .catch(() => undefined);
+          }
           return runs;
         },
         // The backend checks eligibility twice. A refused send never
@@ -1190,6 +1198,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       // Nothing of the turn reads as failed while its one retry waits: a
       // quiet card stands in for the error.
       await quietCard();
+      const retryCard = openCardOf.get(turn.chatId);
       const sessionId = turn.sessionId ?? (await deps.runtimeOf(turn.chatId, turn.agentName));
       if (!sessionId) return null;
       // The wait counts as recovering: a card's button meanwhile leaves the
@@ -1219,7 +1228,26 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         .finally(() => {
           if (token.started) recovering.delete(turn.chatId);
           if (runs.get(turn.chatId) === retry) runs.delete(turn.chatId);
-        });
+        })
+        .then(async () => {
+          // A new OpenCode pick cancels the retry, not the original
+          // failure. Reveal only its own still-pending card.
+          if (!token.started || !retryCard || stopped) return;
+          const latest = await deps.webchatRepo.getSession(turn.chatId);
+          if (!openCodeCandidate(latest?.largeModelSelection)) return;
+          await serial(async () => {
+            const cards = await readCards();
+            const card = cards.find((c) => c.messageId === retryCard);
+            if (!card?.part.retrying) return;
+            const { retrying: _retrying, ...visible } = card.part;
+            card.part = visible;
+            await deps.webchatRepo.updateMessageContent(card.messageId, content(card));
+            await writeCards(cards);
+          });
+        })
+        .catch((err: unknown) =>
+          log.warn("could not show the failed turn", { chatId: turn.chatId, error: String(err) }),
+        );
       runs.set(turn.chatId, retry);
       return null;
     }
@@ -1336,7 +1364,11 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     continueCard: async (messageId, clicked) => {
       await runFromCard(
         messageId,
-        async () => {},
+        async (card) => {
+          const chat = await deps.webchatRepo.getSession(card.chatId);
+          if (openCodeCandidate(chat?.largeModelSelection))
+            throw new Error("This request cannot be retried on OpenCode.");
+        },
         (continued) => ({ at: now().toISOString(), by: "recovered", continued }),
         clicked,
       );
