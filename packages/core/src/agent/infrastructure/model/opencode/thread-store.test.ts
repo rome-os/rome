@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
@@ -33,6 +33,17 @@ async function seed() {
 }
 
 describe("OpenCode thread ownership", () => {
+  it("rejects both owners when their databases share an inode", async () => {
+    const a = await seed(),
+      b = await seed();
+    await rm(b.path);
+    await link(a.path, b.path);
+    const run = rs.fn(async () => clean);
+    for (const { resume } of [a, b])
+      await expect(withOpenCodeThread({ ...request(), resume }, run)).rejects.toThrow("database");
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it("allows one live owner and returns ownership only after a clean exit", async () => {
     const { resume } = await seed();
     const input = { ...request(), resume };

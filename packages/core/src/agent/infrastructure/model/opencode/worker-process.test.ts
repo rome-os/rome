@@ -19,6 +19,7 @@ beforeEach(async () => {
         process.send({type:"ready",sessionID:m.sessionID});
         process.send({type:"opened",resume:m.resume,home:process.env.HOME===process.cwd(),args:process.execArgv});
       }else if(m.type==="crash")process.exit(0);
+      else if(m.type==="disconnect"){ setInterval(()=>{},1000); process.disconnect(); }
       else if(m.type==="close"){
         process.send({type:"closed"});
         process.disconnect();
@@ -59,6 +60,17 @@ it("needs a shutdown acknowledgement as well as a clean exit", async () => {
   const run = rs.fn(async () => "settled" as const);
   await expect(runOpenCodeProcess(again, run)).rejects.toThrow("cleanly");
   expect(run).not.toHaveBeenCalled();
+});
+
+it("stops a disconnected worker even if it remains alive", async () => {
+  await expect(
+    runOpenCodeProcess(request(), async (worker) => {
+      await worker.next();
+      await worker.send({ type: "disconnect" });
+      await worker.next();
+      return "settled";
+    }),
+  ).rejects.toThrow("stopped");
 });
 
 it("aborting the owner stops the process and rejects a pending read", async () => {

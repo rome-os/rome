@@ -38,7 +38,8 @@ async function syncDirectory(path: string) {
 
 async function checkDatabase(path: string) {
   const stat = await lstat(path);
-  if (!stat.isFile() || !stat.size) throw new Error("Missing OpenCode database");
+  if (!stat.isFile() || stat.nlink !== 1 || !stat.size)
+    throw new Error("Missing OpenCode database");
 }
 
 /**
