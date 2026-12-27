@@ -119,7 +119,8 @@ import {
   type ModelResolver,
 } from "./model-resolver.js";
 import { type ModelLoginKind } from "../domain/model-login.js";
-import { MODEL_SELECTIONS, type ModelSelectionId } from "../domain/model-selection.js";
+import { openCodeCandidate } from "@rome/api-types/models";
+import type { ModelSelectionId } from "../domain/model-selection.js";
 import { isTerminalEvent, isTransientDelta } from "../domain/turn-events.js";
 import {
   buildRequiredTiming,
@@ -974,7 +975,7 @@ export function createSessions(
         let picked: ModelSelectionId | null | undefined;
         const update = (id: ModelSelectionId | null) => {
           opening.selectionId = picked = id;
-          if (id && MODEL_SELECTIONS[id]?.providerId === "opencode") handoff.abort();
+          if (openCodeCandidate(id)) handoff.abort();
         };
         pending.add(update);
         openingPicks.set(k, pending);
@@ -1043,8 +1044,7 @@ export function createSessions(
       } catch {
         return;
       }
-      if (selection && MODEL_SELECTIONS[selection]?.providerId === "opencode")
-        contextHandoffs.get(k)?.abort.abort();
+      if (openCodeCandidate(selection)) contextHandoffs.get(k)?.abort.abort();
       for (const update of openingPicks.get(k) ?? []) update(selection);
       const live = sessions.get(k);
       if (live && !live.closing) live.pickModel(selection);
@@ -1699,8 +1699,7 @@ async function openSession(
       // Written at send time, before the fresh session opens, so the message
       // that caused the cold open is answered by a session that has read it.
       const written = opts.writtenHandoffs?.get(resumed.id);
-      const openCodePick =
-        init.selectionId && MODEL_SELECTIONS[init.selectionId]?.providerId === "opencode";
+      const openCodePick = openCodeCandidate(init.selectionId);
       const handoff =
         written ??
         (!light && handsOff && !openCodePick && deps.handoffs
@@ -2906,8 +2905,7 @@ class AgentSessionImpl implements AgentSession {
   private steering(): Pick<ModelSession, "steerUserInput"> {
     const session = this.modelSession;
     // A queued model switch must go through resolution, not into the running provider.
-    const openCodePick = () =>
-      this.selectionId && MODEL_SELECTIONS[this.selectionId].providerId === "opencode";
+    const openCodePick = () => openCodeCandidate(this.selectionId);
     if (!session.steerUserInput || session.providerId === "opencode" || openCodePick()) return {};
     return {
       steerUserInput: async (input) => {
@@ -3154,8 +3152,7 @@ class AgentSessionImpl implements AgentSession {
    */
   selectModel(selectionId: ModelSelectionId | null): void {
     if (selectionId) this.autoPicked = false;
-    if (selectionId && MODEL_SELECTIONS[selectionId]?.providerId === "opencode")
-      this.switchingHandoff?.abort();
+    if (openCodeCandidate(selectionId)) this.switchingHandoff?.abort();
     this.selectionId = selectionId ?? undefined;
   }
 
@@ -3199,7 +3196,7 @@ class AgentSessionImpl implements AgentSession {
     // Overload recovery can finish after a model pick. Check at consumption
     // so neither a queued nor a late swap overrides an exact OpenCode route.
     const exactOpenCode = this.selectionId
-      ? MODEL_SELECTIONS[this.selectionId]?.providerId === "opencode"
+      ? openCodeCandidate(this.selectionId)
       : this.sessionPin?.providerId === "opencode";
     const oneTurn = turn && !exactOpenCode ? this.oneTurnSelection : undefined;
     if (turn) {
@@ -3517,11 +3514,7 @@ class AgentSessionImpl implements AgentSession {
     handoffs: RenewalHandoffs,
     signal: AbortSignal,
   ): Promise<string | null> {
-    if (
-      signal.aborted ||
-      (this.selectionId && MODEL_SELECTIONS[this.selectionId]?.providerId === "opencode")
-    )
-      return null;
+    if (signal.aborted || openCodeCandidate(this.selectionId)) return null;
     const at = this.lastPosition;
     return await writeRenewalHandoff(
       {
@@ -3621,7 +3614,7 @@ class AgentSessionImpl implements AgentSession {
     if (
       old.provider === "opencode" ||
       this.modelSession.providerId === "opencode" ||
-      (this.selectionId && MODEL_SELECTIONS[this.selectionId]?.providerId === "opencode")
+      openCodeCandidate(this.selectionId)
     ) {
       this.carriesActions = true;
       return;

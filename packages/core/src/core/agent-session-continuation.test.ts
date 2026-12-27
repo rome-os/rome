@@ -251,6 +251,12 @@ describe("continuation notice through Sessions", () => {
     for await (const _event of handle.events()) {
       // drain
     }
+    await webchatRepo.updateUserInput(CHAT, {
+      type: "input_status",
+      state: "consumed",
+      inputId,
+      turnId: handle.id,
+    });
     at((now - START) / 1000 + 1);
     await webchatRepo.addMessage(
       randomUUID(),
@@ -362,10 +368,16 @@ describe("continuation notice through Sessions", () => {
     const open = openai.provider.openSession;
     openai.provider.openSession = async (params) => {
       session.selectModel("opencode/google/gemini-3.8-flash");
+      await webchatRepo.recordUserInput(
+        randomUUID(),
+        CHAT,
+        JSON.stringify([{ type: "text", content: "queued for a different provider" }]),
+      );
       return open(params);
     };
     await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "next");
     expect(anthropic.calls).toHaveLength(1);
+    expect(openai.calls[0].prompt).not.toContain("queued for a different provider");
     expect(fallback).not.toHaveBeenCalled();
   });
 
