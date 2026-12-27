@@ -101,7 +101,7 @@ const event = z.discriminatedUnion("type", [
   }),
 ]);
 
-/** The parent binds this to one account and exact model. No retries or substitutes. */
+/** The parent binds this to one account and exact model. Compatible SSE with a standalone data: [DONE] event; no retries or substitutes. */
 export type OpenCodeStream = (
   body: z.infer<typeof request>,
   signal: AbortSignal,
@@ -183,13 +183,21 @@ export async function runOpenCodeTurn(
     worker.send({ type: "interrupt", id }).catch(fail);
   }
   async function forward(body: z.infer<typeof request>, step: number) {
+    let tailComplete = false;
     try {
-      for await (const text of turn.stream(body, streamSignal)) {
+      // Stop reading at the protocol boundary, not at transport EOF. Keep
+      // enough overlap for a split CRLF delimiter and the canonical event.
+      let tail = "\n\n";
+      for await (const chunk of turn.stream(body, streamSignal)) {
         if (streamSignal.aborted) return;
         if (!interrupted) timer.refresh();
-        size += text.length;
+        size += chunk.length;
         // SSE metadata repeats for every token, not just once per response.
         if (size > 32_000 * 1024) return fail();
+        const window = tail + chunk;
+        const done = /\r?\n\r?\ndata: ?\[DONE\]\r?\n\r?\n/.exec(window);
+        const text = done ? chunk.slice(0, done.index + done[0].length - tail.length) : chunk;
+        tail = window.slice(-24);
         for (let start = 0; start < text.length; ) {
           if (streamSignal.aborted) return;
           let end = Math.min(start + 262144, text.length);
@@ -197,10 +205,15 @@ export async function runOpenCodeTurn(
           await worker.send({ type: "chunk", id, step, text: text.slice(start, end) }).catch(fail);
           start = end;
         }
+        if (done) {
+          tailComplete = true;
+          if (!streamSignal.aborted) await worker.send({ type: "end", id, step }).catch(fail);
+          return;
+        }
       }
-      if (!streamSignal.aborted) await worker.send({ type: "end", id, step }).catch(fail);
+      if (!streamSignal.aborted) throw new Error("Incomplete OpenCode stream");
     } catch {
-      if (streamSignal.aborted) return;
+      if (streamSignal.aborted || tailComplete) return;
       // Only an acknowledged interrupt can settle a dropped stream.
       upstreamFailed = true;
       interrupt();

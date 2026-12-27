@@ -27,7 +27,7 @@ const result = {
 function fixture(
   events: object[],
   stream: OpenCodeStream = async function* () {
-    yield "chunk";
+    yield "data: [DONE]\n\n";
   },
 ) {
   const sent: object[] = [];
@@ -215,11 +215,18 @@ it("keeps partial text on stop", async () => {
 
 it("keeps an SDK-confirmed complete reply when the trailing stream fails", async () => {
   const f = fixture([accepted, consumed, request, result], async function* () {
-    yield "done";
-    await Promise.resolve();
+    yield "data: {}\r\n\r\ndata: [DO";
+    yield "NE]\r\n\r\nignored";
     throw new Error("late");
   });
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (f.call.mock.calls.length) await new Promise<void>((r) => setImmediate(r));
+    return next();
+  };
   expect(await f.run()).toMatchObject({ content: "answer" });
+  expect(f.sent.at(-1)).toMatchObject({ type: "end" });
+  expect(JSON.stringify(f.sent)).not.toContain("ignored");
   expect(f.seen.filter((e) => e.type === "text")).toHaveLength(1);
 });
 
@@ -269,7 +276,7 @@ it("interrupts a stalled request and waits for the worker acknowledgement", asyn
 it("splits a large upstream batch on code point boundaries", async () => {
   const large = "x".repeat(262143) + "🌊";
   const f = fixture([accepted, consumed, request, result], async function* () {
-    yield large;
+    yield large + "\n\ndata: [DONE]\n\n";
   });
   const next = f.worker.next;
   f.worker.next = async () => {
@@ -280,7 +287,21 @@ it("splits a large upstream batch on code point boundaries", async () => {
   expect(f.sent).toMatchObject([
     { type: "prompt" },
     { type: "chunk", text: large.slice(0, -2) },
-    { type: "chunk", text: "🌊" },
+    { type: "chunk", text: "🌊\n\ndata: [DONE]\n\n" },
     { type: "end" },
   ]);
+});
+
+it("interrupts rather than ending a truncated SSE response", async () => {
+  const f = fixture([accepted, consumed, request], async function* () {
+    yield "data: {}\n\ndata: [DON";
+  });
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (!f.call.mock.calls.length) return next();
+    await new Promise<void>((r) => setImmediate(r));
+    expect(f.sent.at(-1)).toMatchObject({ type: "interrupt" });
+    return { ...f.sent.at(-1), type: "interrupted" };
+  };
+  expect(await f.run()).toMatchObject({ type: "error" });
 });
