@@ -672,6 +672,13 @@ describe("WebChatRepository", () => {
     expect(settings.listKnown({})).toEqual([]);
   });
 
+  it("cancels an undispatched input on restart instead of replaying it in history", async () => {
+    await repo.createSession("input-session", "Inputs");
+    await repo.recordUserInput("waiting", "input-session", "[]");
+    await repo.recoverInterruptedInputs();
+    expect((await repo.getUserInput("input-session", "waiting"))?.inputState).toBe("cancelled");
+  });
+
   it("persists input identity, consumption binding, and uncertain recovery without replay", async () => {
     await repo.createSession("input-session", "Inputs");
     expect(await repo.recordUserInput("first", "input-session", "[]")).toBe(true);

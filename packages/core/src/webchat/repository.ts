@@ -2439,7 +2439,9 @@ export class WebChatRepository {
     // provider acknowledgement. Preserve the message without replaying it.
     await this.db
       .update(romeAgentMessages)
-      .set({ inputState: "unknown" })
+      .set({
+        inputState: sql`case when ${romeAgentMessages.inputState} = 'queued' then 'cancelled' else 'unknown' end`,
+      })
       .where(inArray(romeAgentMessages.inputState, ["queued", "submitted", "accepted"]));
   }
 

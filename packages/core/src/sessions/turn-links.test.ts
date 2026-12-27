@@ -69,7 +69,10 @@ describe("TurnLinks", () => {
       inputState: "submitted",
     });
 
+    const waiting = heard("m2", 6);
+    links.prompt(waiting, "speaker-1", null, "queued");
     links.forgetInputsInFlight();
+    expect(links.linkOf("speaker-1", waiting)?.inputState).toBe("cancelled");
     expect(links.linkOf("speaker-1", ask)?.inputState).toBe("unknown");
   });
 

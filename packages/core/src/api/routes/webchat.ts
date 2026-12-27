@@ -5315,7 +5315,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     ];
     const userContent = JSON.stringify(userParts);
     let routeChanged = false;
-    const persistUserMessage = (turnId: string) => {
+    const persistUserMessage = async (turnId?: string) => {
+      // Acquisition may have followed a later pick and failed before
+      // admission. Keep that input out of the replacement's history.
+      const latest = await deps.webchatRepo.getSession(sessionId).catch(() => null);
+      routeChanged ||=
+        !latest || openCodeCandidate(latest.largeModelSelection)?.id !== savedCandidate?.id;
       return deps.webchatRepo.updateUserInput(sessionId, {
         type: "input_status",
         inputId,
@@ -5532,6 +5537,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
         return answer({ turnId, sessionId, startedAt: stream.startedAt, content: userContent });
       }
+      await persistUserMessage();
       const message = err instanceof Error ? err.message : "Failed to open agent session";
       return answer({ error: message }, 500);
     }
@@ -6060,6 +6066,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         ? admitTaskInput(said.taskInput, () => agentSess.submit(input, options))
         : agentSess.submit(input, options);
     } catch {
+      log.warn("chat input refused before dispatch", { sessionId, inputId });
       agentSess.release();
       await deps.webchatRepo.updateUserInput(sessionId, {
         type: "input_status",
