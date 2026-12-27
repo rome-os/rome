@@ -525,6 +525,42 @@ describe("who an input turn acts for", () => {
 });
 
 describe("a turn that continues the chat's own work", () => {
+  it("cannot move a continuation carrying interrupted user work to another route", async () => {
+    const s = prioritySetup();
+    const a = s.submit("private");
+    await s.queue.beforeSend(a.turnId);
+    s.queue.ready(a.turnId);
+    await s.queue.observe(
+      { type: "input_status", inputId: "private", state: "consumed" },
+      a.turnId,
+    );
+    const wake = s.queue.submit(
+      { inputId: "wake", prompt: "wake up" },
+      { priority: "continue", initiatedBy: "system" },
+    );
+    s.submit("urgent", "now");
+    s.queue.finish(a.turnId);
+    expect(s.started.at(-1)?.prompt).toBe(interruptedPrompt(["private"], ["wake up"]));
+    expect(s.queue.followSystemRoute((await wake.turn).id, "google/gemini-3.8-flash")).toBe(false);
+  });
+
+  it("compares a now input with the route the continuation actually adopted", async () => {
+    const s = prioritySetup();
+    const a = s.submit("a");
+    const wake = s.queue.submit(
+      { inputId: "wake", prompt: "wake up" },
+      { priority: "continue", initiatedBy: "system" },
+    );
+    s.queue.finish(a.turnId, true);
+    const id = (await wake.turn).id;
+    expect(s.queue.followSystemRoute(id, "google/gemini-3.8-flash")).toBe(true);
+    s.queue.ready(id);
+    expect(s.submit("urgent", "now").landed).toBe("queued");
+    await tick();
+    expect(s.interrupts).toEqual([]);
+    expect(s.steer).not.toHaveBeenCalled();
+  });
+
   it("steers a message into it, and runs a turn of its own behind another", async () => {
     const s = setup();
     // A wake-up arrives while a message's turn runs: it waits for its own turn.

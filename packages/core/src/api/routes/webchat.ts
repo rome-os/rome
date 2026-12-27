@@ -5353,6 +5353,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         actor,
         saidBy,
         replyTo,
+        modelSelection?.providerId === "opencode" ? modelSelection.model : undefined,
       ))
     ) {
       const existing = await deps.webchatRepo.getUserInput(sessionId, inputId);

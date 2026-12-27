@@ -70,7 +70,7 @@ describe("TurnLinks", () => {
     });
 
     const waiting = heard("m2", 6);
-    links.prompt(waiting, "speaker-1", null, "queued");
+    links.prompt(waiting, "speaker-1", null, "queued", "google/gemini-3.8-flash");
     links.forgetInputsInFlight();
     expect(links.linkOf("speaker-1", waiting)?.inputState).toBe("cancelled");
     expect(links.linkOf("speaker-1", ask)?.inputState).toBe("unknown");

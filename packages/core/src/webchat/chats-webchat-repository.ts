@@ -346,9 +346,19 @@ export class ChatsWebChatRepository extends WebChatRepository {
     actor?: SessionActor,
     saidBy?: Account,
     replyTo?: string,
+    inputOpenCodeModel?: string,
   ): Promise<boolean> {
     const standing = this.standingOf(sessionId);
-    if (!standing) return super.recordUserInput(id, sessionId, content, actor, saidBy);
+    if (!standing)
+      return super.recordUserInput(
+        id,
+        sessionId,
+        content,
+        actor,
+        saidBy,
+        replyTo,
+        inputOpenCodeModel,
+      );
     const parts = partsOf(content);
     // The input, its queued link and the session's activity commit together,
     // so an input on record is always one the session can admit.
@@ -378,7 +388,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
         at: new Date(),
       });
       if (!recorded) return false;
-      this.links.prompt(recorded.id, sessionId, null, "queued");
+      this.links.prompt(recorded.id, sessionId, null, "queued", inputOpenCodeModel);
       this.advanceActivity(sessionId, recorded.at);
       return true;
     });

@@ -674,8 +674,18 @@ describe("WebChatRepository", () => {
 
   it("cancels an undispatched input on restart instead of replaying it in history", async () => {
     await repo.createSession("input-session", "Inputs");
-    await repo.recordUserInput("waiting", "input-session", "[]");
+    await repo.recordUserInput(
+      "waiting",
+      "input-session",
+      "[]",
+      undefined,
+      undefined,
+      undefined,
+      "google/gemini-3.8-flash",
+    );
+    await repo.recordUserInput("ordinary", "input-session", "[]");
     await repo.recoverInterruptedInputs();
+    expect((await repo.getUserInput("input-session", "ordinary"))?.inputState).toBe("unknown");
     expect((await repo.getUserInput("input-session", "waiting"))?.inputState).toBe("cancelled");
   });
 

@@ -4741,12 +4741,13 @@ class AgentSessionImpl implements AgentSession {
       .runExclusive(
         async () => {
           try {
+            const route = this.selectedOpenCodeModel();
             if (
               options &&
-              // Platform messages can be ID-less. Only Rome's own
-              // continuations (e.g. an approval result) follow the new pick.
-              (input.inputId || options.initiatedBy !== "system") &&
-              options.openCodeRoute !== this.selectedOpenCodeModel()
+              options.openCodeRoute !== route &&
+              (input.inputId ||
+                options.initiatedBy !== "system" ||
+                !this.inputs.followSystemRoute(turnId, route))
             ) {
               try {
                 // Claude can already own the next response. Never release it

@@ -851,6 +851,8 @@ export const agentTurnMessages = sqliteTable(
     turnId: text("turn_id"),
     role: text("role").notNull(), // 'prompt' | 'answer' | 'seen'
     inputState: text("input_state").$type<AgentInputState>(),
+    // The OpenCode model at admission, even if the chat changes its pick before restart.
+    inputOpenCodeModel: text("input_opencode_model"),
   },
   (table) => [
     primaryKey({ columns: [table.messageId, table.sessionId] }),
@@ -1255,6 +1257,8 @@ export const romeAgentMessages = sqliteTable(
     turnId: text("turn_id"),
     traceArchiveId: text("trace_archive_id"),
     inputState: text("input_state").$type<AgentInputState>(),
+    // The OpenCode model at admission, even if the chat changes its pick before restart.
+    inputOpenCodeModel: text("input_opencode_model"),
     actor: text("actor", { mode: "json" }).$type<SessionActor>(),
     role: text("role").notNull(), // 'user' | 'assistant' | 'notification' | 'trace'
     content: text("content").notNull(), // JSON array of blocks

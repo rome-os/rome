@@ -1,3 +1,4 @@
+import { interruptedInputState } from "../sessions/turn-links.js";
 import { canonicalModelSelection } from "@rome/api-types/models";
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
 import { assertWidgetAlone, assertWidgetAloneInContent } from "./widget-message.js";
@@ -2407,6 +2408,7 @@ export class WebChatRepository {
     actor?: SessionActor,
     saidBy?: Account,
     _replyTo?: string,
+    inputOpenCodeModel?: string,
   ): Promise<boolean> {
     return this.db.transaction((tx) => {
       const createdAt = new Date();
@@ -2418,6 +2420,7 @@ export class WebChatRepository {
           content,
           role: "user",
           inputState: "queued",
+          inputOpenCodeModel,
           actor: actor ?? null,
           senderId: saidBy?.id ?? null,
           createdAt,
@@ -2439,9 +2442,7 @@ export class WebChatRepository {
     // provider acknowledgement. Preserve the message without replaying it.
     await this.db
       .update(romeAgentMessages)
-      .set({
-        inputState: sql`case when ${romeAgentMessages.inputState} = 'queued' then 'cancelled' else 'unknown' end`,
-      })
+      .set({ inputState: interruptedInputState })
       .where(inArray(romeAgentMessages.inputState, ["queued", "submitted", "accepted"]));
   }
 

@@ -196,6 +196,17 @@ export class AgentInputQueue {
     return this.active?.handle.id === turnId;
   }
 
+  /** At dispatch only a system turn with no inherited user work can
+   * follow a new pick. An outside-queue system turn never inherits work. */
+  followSystemRoute(turnId: string, route: string | undefined): boolean {
+    const active = this.active;
+    if (active?.handle.id !== turnId) return true;
+    const { first, bound, interrupted } = active.turn;
+    if (first.priority !== "continue" || bound.length || interrupted.length) return false;
+    active.openCodeRoute = route;
+    return true;
+  }
+
   private start(first: Entry): void {
     // A turn takes in only queued inputs with its first input's tools; the
     // rest keep their places for turns of their own.
