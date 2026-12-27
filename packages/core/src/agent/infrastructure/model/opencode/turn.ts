@@ -428,6 +428,13 @@ export async function runOpenCodeTurn(
             invalid();
           upstream.abort();
           if (lifetime.signal.aborted || worker.signal.aborted) invalid();
+          // Only a completed answer is deliverable. A paused tool step
+          // has commentary, and a provider-filtered preview is discarded.
+          if (item.type === "blocked" && item.reason === "content_filter") partial = "";
+          if ((item.type === "paused" || item.type === "blocked") && partial) {
+            turn.emit({ type: "text", content: partial, turnPhase: "commentary" });
+            partial = "";
+          }
           const content = item.type === "result" ? item.text : partial;
           const tokens = item.tokens;
           if (content) turn.emit({ type: "text", content, turnPhase: "final" });

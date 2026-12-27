@@ -294,3 +294,24 @@ it("retains trailing commentary and accounts a filtered follow-up", async () => 
   });
   expect(f.seen).toContainEqual({ type: "text", turnPhase: "commentary", content: "checking" });
 });
+
+it("never promotes a filtered preview to deliverable text", async () => {
+  const f = fixture([
+    request,
+    tool,
+    follow(),
+    { type: "delta", text: "discard" },
+    { type: "blocked", reason: "content_filter", tokens },
+  ]);
+  expect(await f.run()).toMatchObject({ type: "error" });
+  expect(f.seen.filter((e) => e.type === "text")).toEqual([]);
+});
+it("records trailing text before parking as commentary", async () => {
+  const f = fixture([request, tool, { type: "delta", text: "waiting" }, paused], true);
+  expect(await f.run()).toMatchObject({ type: "result", content: "" });
+  expect(f.seen.at(-1)).toMatchObject({
+    type: "text",
+    turnPhase: "commentary",
+    content: "waiting",
+  });
+});
