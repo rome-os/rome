@@ -55,6 +55,7 @@ function fixture(
     owner,
     sent,
     seen,
+    worker,
     call,
     ack,
     run: () =>
@@ -152,4 +153,75 @@ it("does not expose the gateway error or retry it", async () => {
   });
   await expect(f.run()).rejects.toThrow(/^OpenCode turn did not settle$/);
   expect(f.call).toHaveBeenCalledTimes(1);
+});
+
+it("preserves reasoning in prior assistant messages only", async () => {
+  const prior = {
+    role: "assistant",
+    content: "past",
+    reasoning_content: "history",
+    reasoning_details: [{ type: "reasoning.text", text: "history" }],
+  };
+  const replay = {
+    ...request,
+    body: { ...body, messages: [messages[0], messages[1], prior, messages[1]] },
+  };
+  const f = fixture([accepted, consumed, replay, result]);
+  await f.run();
+  expect(f.call.mock.calls[0]?.[0].messages).toEqual(replay.body.messages);
+  const bad = {
+    ...request,
+    body: { ...body, messages: [messages[0], { ...messages[1], reasoning: "unexpected" }] },
+  };
+  await expect(fixture([accepted, consumed, bad]).run()).rejects.toThrow("Unexpected");
+});
+
+it("returns a sanitized error only after an upstream refusal is interrupted", async () => {
+  const f = fixture([accepted, consumed, request, { type: "interrupted" }], async function* () {
+    throw new Error("private");
+  });
+  expect(await f.run()).toEqual({ type: "error", error: "OpenCode model request failed" });
+  expect(f.sent.at(-1)).toMatchObject({ type: "interrupt" });
+});
+
+it("keeps partial text on stop", async () => {
+  const f = fixture([
+    accepted,
+    consumed,
+    request,
+    { type: "delta", text: "partial" },
+    { type: "interrupted" },
+  ]);
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (f.seen.at(-1)?.type === "text_delta") f.stop.abort();
+    return next();
+  };
+  expect(await f.run()).toMatchObject({ content: "partial" });
+  expect(f.seen.at(-1)).toMatchObject({ type: "text", content: "partial" });
+});
+
+it("does not publish final text if the relay fails after the result", async () => {
+  const f = fixture([accepted, consumed, request, result], async function* () {
+    yield "done";
+    await Promise.resolve();
+    throw new Error("late");
+  });
+  await expect(f.run()).rejects.toThrow("did not settle");
+  expect(f.seen.some((e) => e.type === "text")).toBe(false);
+});
+
+it("bounds inactivity rather than total turn duration", async () => {
+  rs.useFakeTimers();
+  try {
+    const f = fixture([accepted, consumed, request, { type: "delta", text: "a" }, result]);
+    const next = f.worker.next;
+    f.worker.next = async () => {
+      rs.advanceTimersByTime(70000);
+      return next();
+    };
+    expect(await f.run()).toMatchObject({ content: "answer" });
+  } finally {
+    rs.useRealTimers();
+  }
 });

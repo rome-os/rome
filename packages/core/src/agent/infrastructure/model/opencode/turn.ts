@@ -1,18 +1,24 @@
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import type { ModelSessionEvent, ModelTurnResultEvent } from "../../../domain/model-port.js";
+import type { ModelSessionEvent } from "../../../domain/model-port.js";
 import type { OpenCodeProcess } from "./worker-process.js";
 
 const count = z.int().nonnegative();
+const content = z.string().max(1_000_000);
+// The compatible SDK replays these fields on assistant history only.
+const assistant = z.strictObject({
+  role: z.literal("assistant"),
+  content,
+  reasoning: content.optional(),
+  reasoning_content: content.optional(),
+  reasoning_text: content.optional(),
+  reasoning_details: z.array(z.record(z.string(), z.json())).optional(),
+  reasoning_opaque: content.optional(),
+});
 const request = z.strictObject({
   model: z.string(),
   messages: z
-    .array(
-      z.strictObject({
-        role: z.enum(["system", "user", "assistant"]),
-        content: z.string().max(1_000_000),
-      }),
-    )
+    .array(z.union([z.strictObject({ role: z.enum(["system", "user"]), content }), assistant]))
     .min(2),
   stream: z.literal(true),
   stream_options: z.strictObject({ include_usage: z.literal(true) }),
@@ -63,7 +69,7 @@ function invalid(): never {
 export async function runOpenCodeTurn(
   worker: OpenCodeProcess,
   turn: Turn,
-): Promise<ModelTurnResultEvent> {
+): Promise<Extract<ModelSessionEvent, { type: "result" | "error" }>> {
   const { text, model, inputId, stop } = turn;
   const id =
     "msg_" +
@@ -75,12 +81,17 @@ export async function runOpenCodeTurn(
   let interrupted = false;
   let body: z.infer<typeof request> | undefined;
   let relay: Promise<void> | undefined;
+  let partial = "";
+  let upstreamFailed = false;
   let size = 0;
   let rejectTurn!: (error: Error) => void;
   const failure = new Promise<never>((_, reject) => {
     rejectTurn = reject;
   });
-  const fail = () => rejectTurn(new Error("OpenCode turn did not settle"));
+  const fail = () => {
+    lifetime.abort();
+    rejectTurn(new Error("OpenCode turn did not settle"));
+  };
   let timer = setTimeout(fail, 120_000);
   function interrupt() {
     if (!consumed || interrupted) return;
@@ -90,25 +101,34 @@ export async function runOpenCodeTurn(
     worker.send({ type: "interrupt", id }).catch(fail);
   }
   async function forward(body: z.infer<typeof request>) {
+    let started = false;
     try {
       for await (const text of turn.stream(body, signal)) {
         if (signal.aborted) return;
+        started = true;
+        if (!interrupted) timer.refresh();
         size += text.length;
         if (text.length > 262144 || size > 8_000_000) invalid();
         await worker.send({ type: "chunk", id, text });
       }
-      if (!signal.aborted) await worker.send({ type: "end", id });
+      if (!signal.aborted) await worker.send({ type: "end", id }).catch(fail);
     } catch {
-      if (!signal.aborted) fail();
+      if (signal.aborted) return;
+      if (started) return fail();
+      // No bytes reached the SDK. Ask it to settle the consumed input
+      // before reporting the failure. Never issue a second request.
+      upstreamFailed = true;
+      interrupt();
     }
   }
-  async function run(): Promise<ModelTurnResultEvent> {
+  async function run(): Promise<Extract<ModelSessionEvent, { type: "result" | "error" }>> {
     worker.signal.throwIfAborted();
     await worker.send({ type: "prompt", id, text });
     for (;;) {
       const parsed = event.safeParse(await worker.next());
       if (!parsed.success || parsed.data.id !== id || lifetime.signal.aborted) invalid();
       const item = parsed.data;
+      if (!interrupted) timer.refresh();
       if (item.type === "accepted") {
         if (accepted) invalid();
         accepted = true;
@@ -142,7 +162,10 @@ export async function runOpenCodeTurn(
         }
         case "delta":
           if (!relay) invalid();
-          if (!interrupted) turn.emit({ type: "text_delta", content: item.text });
+          if (!interrupted) {
+            partial += item.text;
+            turn.emit({ type: "text_delta", content: item.text });
+          }
           break;
         case "interrupted":
         case "result": {
@@ -150,7 +173,11 @@ export async function runOpenCodeTurn(
           if (!consumed || (stopped ? !interrupted : !relay)) invalid();
           await relay;
           if (lifetime.signal.aborted || worker.signal.aborted) invalid();
-          const content = stopped ? "" : item.text;
+          if (upstreamFailed) {
+            if (!stopped) invalid();
+            return { type: "error", error: "OpenCode model request failed" };
+          }
+          const content = stopped ? partial : item.text;
           const tokens = stopped ? undefined : item.tokens;
           if (content) turn.emit({ type: "text", content, turnPhase: "final" });
           return {
