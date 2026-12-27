@@ -182,8 +182,10 @@ export function startUsageLimitContinuation(options: UsageLimitContinuationOptio
             shouldRun: () => {
               const run = !stopped && available(provider) && repo.canContinueAfterUsageLimit(turn);
               if (!run) dropped = true;
-              else void Promise.resolve(options.onContinue?.(turn)).catch(() => undefined);
               return run;
+            },
+            onStart: () => {
+              void Promise.resolve(options.onContinue?.(turn)).catch(() => undefined);
             },
           },
         );

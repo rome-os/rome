@@ -686,6 +686,10 @@ describe("WebChatRepository", () => {
     await repo.recordUserInput("ordinary", "input-session", "[]");
     await repo.recoverInterruptedInputs();
     expect((await repo.getUserInput("input-session", "ordinary"))?.inputState).toBe("unknown");
+    expect(
+      (await repo.getHistoryMessages("input-session", new Date(0))).map((row) => row.id),
+    ).toEqual(["ordinary"]);
+    expect(await repo.getMessages("input-session")).toHaveLength(2);
     expect((await repo.getUserInput("input-session", "waiting"))?.inputState).toBe("cancelled");
   });
 

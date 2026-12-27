@@ -3862,6 +3862,28 @@ describe("Webchat API", () => {
     expect((await deps.webchatRepo.getSession(session.id))?.name).toBe("Q4 Launch Plan");
   });
 
+  it("rejects a stale first background open after the owner switches away from Gemini", async () => {
+    const id = "switch-while-opening";
+    await deps.webchatRepo.createSession(
+      id,
+      "topic",
+      undefined,
+      undefined,
+      "opencode/google/gemini-3.8-flash",
+    );
+    const opening = deps.sessionOpeningFor;
+    deps.sessionOpeningFor = async (...args) => {
+      await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
+      return opening(...args);
+    };
+    deps.agentSessionManager = fakeSessionManager(async (_key, init) => {
+      await init?.verifySelection?.();
+      throw new Error("Stale session opened");
+    });
+    const { runtime } = createWebchatRuntime(deps);
+    await expect(runtime.openSession(id)).rejects.toThrow("model changed");
+  });
+
   it("opens a chat's runtime for a background turn as its first message would", async () => {
     const acquired: Array<[unknown, Record<string, unknown> | undefined]> = [];
     deps.agentSessionManager = {

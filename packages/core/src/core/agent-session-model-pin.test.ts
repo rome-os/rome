@@ -397,11 +397,18 @@ describe("agent model pins through Sessions", () => {
       workingDir: directory,
       selectionId: "openai/gpt-6-luna",
     });
-    const options = { priority, initiatedBy: "system", recoveringInput: true } as const;
+    const onRecoveryStart = rs.fn();
+    const options = {
+      priority,
+      initiatedBy: "system",
+      recoveringInput: true,
+      onRecoveryStart,
+    } as const;
     const recovery = session.submit({ prompt: "interrupted request" }, options);
     manager.pickModel(key, "opencode/google/gemini-3.8-flash");
     const events = await collect((await recovery.turn).events());
     expect(events.some((event) => event.type === "error")).toBe(true);
+    expect(onRecoveryStart).not.toHaveBeenCalled();
     expect(() => session.submit({ prompt: "recovery after pick" }, options)).toThrow(
       "Cannot recover",
     );

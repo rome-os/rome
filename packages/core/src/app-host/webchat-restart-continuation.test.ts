@@ -4,6 +4,7 @@ import { createBackendTurnRunner } from "./backend-turn.js";
 import type { Channel } from "../chats/connected-accounts/connected-account.js";
 import { romeAgentMessages, romeSessions, sessions } from "../db/schema.js";
 import { createMockAgentRunner, createTestDb, type TestDb } from "../test/helpers.js";
+import { readWebchatMessages } from "../webchat/adapter.js";
 import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
 import {
   continueInterruptedTurns,
@@ -336,6 +337,9 @@ describe("startup restart continuation", () => {
     expect(repo.canContinueAfterRestart(turn!)).toBe(true);
     expect(repo.getRestartGuardianPrompt(turn!)).toBe("Finish the work");
     expect((await repo.getUserInput("chat", "queued"))?.inputState).toBe("cancelled");
+    const history = await readWebchatMessages(repo, "chat", new Date(0));
+    expect(history.map((m) => m.text)).toEqual(["Finish the work"]);
+    expect((await repo.getMessages("chat")).some((m) => m.id === "queued")).toBe(true);
   });
 
   it("rechecks the route after startup cleanup and before recovery dispatch", async () => {

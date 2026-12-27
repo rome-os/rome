@@ -3239,6 +3239,7 @@ export class WebChatRepository {
     const predicates = [
       gte(romeAgentMessages.createdAt, since),
       inArray(romeAgentMessages.role, ["user", "assistant"]),
+      sql`${romeAgentMessages.inputState} IS NOT 'cancelled' AND ${romeAgentMessages.inputState} IS NOT 'queued'`,
     ];
     if (threadId !== null) {
       predicates.push(eq(romeAgentMessages.sessionId, threadId));

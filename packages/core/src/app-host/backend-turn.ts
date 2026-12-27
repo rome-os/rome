@@ -165,6 +165,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
       | "askedByGuardian"
       | "continues"
       | "recoveringInput"
+      | "onRecoveryStart"
     > &
       Pick<RunParams, "shouldRun"> = {},
     deviceFolder?: ThreadContext["deviceFolder"],
@@ -313,7 +314,9 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
           let turnId: string | undefined;
           const trace = {
             shouldRun: options?.shouldRun,
-            ...(options?.recoveringInput ? { recoveringInput: true as const } : {}),
+            ...(options?.recoveringInput
+              ? { recoveringInput: true as const, onRecoveryStart: options.onStart }
+              : {}),
             persistTrace: true,
             persistTranscript: false,
             // A caller's label wins; else the one resolving the turn found, as a check's.
@@ -332,7 +335,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
           for await (const msg of runTurn(params, workingDir, trace, deviceFolder)) {
             if (msg.type === "turn_start") {
               turnId = msg.turnId;
-              options?.onStart?.();
+              if (!options?.recoveringInput) options?.onStart?.();
             }
             if (msg.type === "result") reply = msg.content;
             if (msg.type === "turn_end") outcome = endOutcome(msg.status);
