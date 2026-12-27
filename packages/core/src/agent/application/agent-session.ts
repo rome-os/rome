@@ -235,7 +235,7 @@ export type ResumeOpening = Omit<SessionOpening, "resetPolicy">;
 
 /** An open as `Sessions` serves it: what the opener states, and the stored
  *  session it names by id, if any. */
-type OpenRequest = SessionOpening & { resumeSessionId?: string };
+type OpenRequest = SessionOpening & { resumeSessionId?: string; handoffSignal?: AbortSignal };
 
 /** The platform threads a model thread was shown, by the chat id a read of
  *  each takes, each with the id of the last message there it was shown. */
@@ -969,10 +969,12 @@ export function createSessions(
       async (span) => {
         const k = keyOf(canonicalKey);
         const pending = openingPicks.get(k) ?? new Set();
-        const opening = { ...init };
+        const handoff = new AbortController();
+        const opening = { ...init, handoffSignal: handoff.signal };
         let picked: ModelSelectionId | null | undefined;
         const update = (id: ModelSelectionId | null) => {
           opening.selectionId = picked = id;
+          if (id && MODEL_SELECTIONS[id]?.providerId === "opencode") handoff.abort();
         };
         pending.add(update);
         openingPicks.set(k, pending);
@@ -1695,6 +1697,7 @@ async function openSession(
           ? await writeRenewalHandoff(
               {
                 retired: resumed,
+                signal: init.handoffSignal,
                 agentName: key.agentName,
                 chatId: init.threadContext?.romeSessionId,
                 systemPrompt: active.systemPrompt(),
@@ -1746,7 +1749,6 @@ async function openSession(
     ? {
         supersededFor: renewing.reason,
         provider: renewing.retired.provider,
-        model: renewing.retired.model,
       }
     : session.modelThreadId || (!prepared && !resumed)
       ? null
@@ -1759,13 +1761,9 @@ async function openSession(
   const modelThreadId = resumed?.modelThreadId ?? undefined;
   // The session model pin records the model that produced this history.
   // Precedence: docs/concepts/sessions.md#model-pin.
-  // Renewal replaces a thread, not its exact OpenCode model. Reuse the
-  // identity only, never the retired thread or an unrelated provider pin.
-  const pinSource =
-    !session.modelThreadId && predecessor?.provider === "opencode" ? predecessor : resumed;
   const sessionPin =
-    pinSource?.provider && pinSource.model
-      ? { providerId: pinSource.provider as ProviderId, model: pinSource.model }
+    session.provider && session.model
+      ? { providerId: session.provider as ProviderId, model: session.model }
       : undefined;
   // A cold resume restores the model the session's web chat saved. Only a web
   // chat's own session has one; the web chat side decides which that is.
@@ -2393,7 +2391,7 @@ async function openSession(
   // The session reopened on another provider or login than its recorded
   // thread: the new thread's first turn carries the chat.
   if (!threadResumed && resumed?.modelThreadId && !continuesChat) {
-    await impl.carryChatAcrossProviders({ threadRetired });
+    await impl.carryChatAcrossProviders({ threadRetired }, init.handoffSignal);
   }
 
   log.info("agent session opened", {
@@ -2797,6 +2795,7 @@ class AgentSessionImpl implements AgentSession {
   /** The pin was forgotten while a turn ran: that turn's model does not pin the session. */
   private pinForgotten = false;
   private autoPicked = false;
+  private switchingHandoff?: AbortController;
   private openModelSession: ImplArgs["openModelSession"];
   private modelEventsLoop: Promise<void> | null = null;
   private modelSessionAvailable = true;
@@ -3145,6 +3144,8 @@ class AgentSessionImpl implements AgentSession {
    */
   selectModel(selectionId: ModelSelectionId | null): void {
     if (selectionId) this.autoPicked = false;
+    if (selectionId && MODEL_SELECTIONS[selectionId]?.providerId === "opencode")
+      this.switchingHandoff?.abort();
     this.selectionId = selectionId ?? undefined;
   }
 
@@ -3597,7 +3598,10 @@ class AgentSessionImpl implements AgentSession {
    * fail again. Tool results are not carried.
    * docs/concepts/sessions.md#continuation
    */
-  async carryChatAcrossProviders({ threadRetired }: { threadRetired: boolean }): Promise<void> {
+  async carryChatAcrossProviders(
+    { threadRetired }: { threadRetired: boolean },
+    openingSignal?: AbortSignal,
+  ): Promise<void> {
     const chatId = this.threadContext?.romeSessionId;
     if (this.isSubagent || this.config.codeBacked || !this.deps.handoffs || !chatId) return;
     this.carriesMessages = "recent";
@@ -3608,6 +3612,8 @@ class AgentSessionImpl implements AgentSession {
       this.carriesActions = true;
       return;
     }
+    const handoff = new AbortController();
+    this.switchingHandoff = handoff;
     const oldRuns =
       !threadRetired && old.provider && old.model && old.modelThreadId
         ? await this.deps.modelResolver
@@ -3624,6 +3630,7 @@ class AgentSessionImpl implements AgentSession {
     const note = await writeRenewalHandoff(
       {
         retired: old,
+        signal: openingSignal ? AbortSignal.any([openingSignal, handoff.signal]) : handoff.signal,
         agentName: this.key.agentName,
         chatId,
         systemPrompt: this.systemPrompt,

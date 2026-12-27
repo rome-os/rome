@@ -4059,7 +4059,7 @@ describe("AgentRunner", () => {
         publicOrigin: undefined as string | undefined,
       };
       let sessionTools: RomeTool[];
-      const managers: Sessions[] = [];
+      const managers: ReturnType<typeof createSessions>[] = [];
       /** Sessions an approval waits to resume mid-turn. */
       const held = new Set<string>();
 
@@ -5151,6 +5151,30 @@ describe("AgentRunner", () => {
           // A later turn of the successor carries it no more.
           await coldTurn(runner);
           expect(provider.calls[3]?.prompt).not.toContain("<handoff>");
+        });
+
+        it("drops a cold reset handoff on an intervening OpenCode pick", async () => {
+          const provider = threadedProvider(3);
+          const open = provider.openSession.bind(provider);
+          provider.openSession = async (params) => {
+            if (params.thread.kind === "resume") {
+              managers
+                .at(-1)!
+                .pickModel(
+                  { agentName: "test-renewing", channelThreadKey: key },
+                  "opencode/google/gemini-3.8-flash",
+                );
+              throw new Error("retired");
+            }
+            return open(params);
+          };
+          const { handoffs, asked } = fakeHandoffs();
+          const runner = renewingRunner(provider, undefined, { handoffs });
+          await coldTurn(runner);
+          await resetDue();
+          await expect(coldTurn(runner)).rejects.toThrow("OpenCode");
+          expect(asked.fallback).toBe(0);
+          expect(provider.calls).toHaveLength(1);
         });
 
         it("writes it with the fallback when the retired session does not answer in time, even if it never closes", async () => {

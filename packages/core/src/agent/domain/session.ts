@@ -310,7 +310,7 @@ export class Session {
 
   /**
    * A reset: completes this session and returns its successor, with the same
-   * agent and continuity key, on no provider. The successor is not stored
+   * agent and continuity key, on no thread. The successor is not stored
    * until the repository's `replace` writes both.
    */
   replace(options: ReplaceSessionOptions = {}): Session {
@@ -320,6 +320,13 @@ export class Session {
       workingDir: options.workingDir,
       setup: options.setup,
     });
+    // A separately selected OpenCode model is never replaced by a default
+    // on renewal. Store the pin here (not on lookup from the predecessor)
+    // so Auto can clear it before the successor's first successful turn.
+    if (this.provider === "opencode" && this.model) {
+      successor.state.provider = this.provider;
+      successor.state.model = this.model;
+    }
     successor.state.handoff = options.handoff ?? null;
     this.state.supersededBy = successor.id;
     this.state.supersededFor = options.reason ?? null;
