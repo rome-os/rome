@@ -538,7 +538,12 @@ describe("continuation notice through Sessions", () => {
       expect(oc.calls).toHaveLength(1);
       expect(oc.calls[0]?.prompt).toContain("new request");
       expect(oc.calls[0]?.prompt).not.toContain("stop me");
-    } else expect(oc.calls).toHaveLength(0);
+    } else {
+      expect(oc.calls).toHaveLength(0);
+      await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "back on GPT");
+      expect(openai.calls).toHaveLength(2);
+      expect(openai.calls[1]?.prompt).toContain("back on GPT");
+    }
   });
 
   it("does not carry stopped input into a now turn when the worker fails to open", async () => {
@@ -617,6 +622,21 @@ describe("continuation notice through Sessions", () => {
     expect(openai.calls[1]?.prompt).toContain("remember the hike");
     expect(openai.calls[1]?.prompt).toContain("bring boots");
     expect(openai.calls[1]?.prompt).toContain("- booked trail permits");
+    await third.shutdown();
+    managers.pop();
+    Object.assign(loader.find(AGENT)!.definition, { systemPromptPrefix: "Answer with care." });
+    const fourth = createManager({
+      opencode: oc.provider,
+      handoffs: handoffsOver("- booked trail permits"),
+    });
+    const again = await acquire(fourth, "openai/gpt-6-luna");
+    expect(again.sessionId).not.toBe(renewed.sessionId);
+    await chatTurn(again, "and then?");
+    expect(openai.calls).toHaveLength(3);
+    expect(openai.calls[2]?.prompt).toContain("remember the hike");
+    expect(openai.calls[2]?.prompt).toContain("bring boots");
+    expect(openai.calls[2]?.prompt).toContain("what next?");
+    expect(openai.calls[2]?.prompt).toContain("- booked trail permits");
   });
 
   it.each([

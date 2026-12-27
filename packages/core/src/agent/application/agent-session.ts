@@ -1481,13 +1481,24 @@ async function isTranscriptSuccessor(
   session: Session,
   selection?: ModelSelectionId | null,
 ): Promise<boolean> {
-  const previous = await repository.predecessorOf(session.id);
-  return (
-    previous !== null &&
-    (previous.provider === "opencode" ||
-      session.provider === "opencode" ||
-      !!openCodeCandidate(selection))
-  );
+  // A run of setup renewals with no note can still depend on the
+  // original transcript after the chat has moved back to Claude or GPT.
+  const seen = new Set<string>();
+  let current = session;
+  while (!seen.has(current.id)) {
+    seen.add(current.id);
+    const previous = await repository.predecessorOf(current.id);
+    if (!previous) return false;
+    if (
+      previous.provider === "opencode" ||
+      current.provider === "opencode" ||
+      openCodeCandidate(selection)
+    )
+      return true;
+    if (current.handoff !== null || previous.supersededFor !== "setup") return false;
+    current = previous;
+  }
+  return false;
 }
 
 /**
@@ -3312,7 +3323,7 @@ class AgentSessionImpl implements AgentSession {
       if (previous.modelThreadId !== undefined) {
         this.continuationPending = true;
         this.previousModel = previous.model;
-        await this.carryChatAcrossProviders({ threadRetired });
+        await this.carryChatAcrossProviders({ threadRetired, outgoing: previous.providerId });
       }
     }
     this.toolCount =
@@ -3683,7 +3694,7 @@ class AgentSessionImpl implements AgentSession {
    * docs/concepts/sessions.md#continuation
    */
   async carryChatAcrossProviders(
-    { threadRetired }: { threadRetired: boolean },
+    { threadRetired, outgoing }: { threadRetired: boolean; outgoing?: ProviderId },
     openingSignal?: AbortSignal,
   ): Promise<void> {
     const chatId = this.threadContext?.romeSessionId;
@@ -3693,6 +3704,7 @@ class AgentSessionImpl implements AgentSession {
     // Switching a separately billed route must not start a hidden turn on
     // the previous account. Use the existing message and action history.
     if (
+      outgoing === "opencode" ||
       old.provider === "opencode" ||
       this.modelSession.providerId === "opencode" ||
       openCodeCandidate(this.selectionId)
