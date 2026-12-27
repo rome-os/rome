@@ -7,11 +7,11 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it } from "@rstest/core";
 
-const entry = fileURLToPath(new URL("./worker.ts", import.meta.url));
+const entry = fileURLToPath(new URL("../../../../../opencode-worker/worker.ts", import.meta.url));
 const model = "google/gemini-3.8-flash";
 const system = "Fixture system message";
 
-function chunk(content: string | null) {
+function chunk(content: string | null, report = true) {
   const delta = content === null ? {} : { role: "assistant", content };
   return (
     "data: " +
@@ -21,7 +21,7 @@ function chunk(content: string | null) {
       object: "chat.completion.chunk",
       model,
       usage:
-        content === null
+        report && content === null
           ? { prompt_tokens: 17, completion_tokens: 3, total_tokens: 20 }
           : undefined,
       choices: [{ index: 0, delta, finish_reason: content === null ? "stop" : null }],
@@ -33,7 +33,7 @@ function chunk(content: string | null) {
 it("streams from the parent, stops one turn and retains history after a clean close", async () => {
   const home = await mkdtemp(join(tmpdir(), "rome-worker-"));
   const sessionID = "ses_" + randomUUID();
-  async function run(resume: boolean) {
+  async function run(resume: boolean, usage = true) {
     const child = fork(entry, [], {
       cwd: home,
       execArgv: [],
@@ -51,7 +51,7 @@ it("streams from the parent, stops one turn and retains history after a clean cl
       if (id) expect(event.id).toBe(id);
       return event;
     }
-    async function turn(id: string, stop = false) {
+    async function turn(id: string, stop = false, usage = true) {
       child.send({ type: "prompt", id, text: "test" });
       const pending = new Set(["request", "consumed", "accepted"]);
       while (pending.size) {
@@ -64,10 +64,12 @@ it("streams from the parent, stops one turn and retains history after a clean cl
           expect(event.body.model).toBe(model);
           expect(event.body.tools ?? []).toEqual([]);
           expect(event.body.messages[0]).toMatchObject({ role: "system", content: system });
-          if (resume)
-            expect(event.body.messages).toContainEqual(
-              expect.objectContaining({ role: "assistant", content: "first second" }),
-            );
+          if (resume) {
+            for (const prior of ["msg_one", "msg_three"])
+              expect(event.body.messages).toContainEqual(
+                expect.objectContaining({ role: "assistant", content: prior + " second" }),
+              );
+          }
         }
       }
       if (stop) {
@@ -76,19 +78,47 @@ it("streams from the parent, stops one turn and retains history after a clean cl
         return;
       }
       child.send({ type: "chunk", id: "msg_stale", text: chunk("stale") });
-      child.send({ type: "chunk", id, text: chunk("first") });
-      expect((await next("delta", id)).text).toBe("first");
-      child.send({ type: "chunk", id, text: chunk(" second") + chunk(null) + "data: [DONE]\n\n" });
+      child.send({ type: "chunk", id, text: chunk(id) });
+      expect((await next("delta", id)).text).toBe(id);
+      child.send({
+        type: "chunk",
+        id,
+        text: chunk(" second") + chunk(null, usage) + "data: [DONE]\n\n",
+      });
+      child.send({ type: "chunk", id, text: "\n" });
       child.send({ type: "end", id });
       expect((await next("delta", id)).text).toBe(" second");
+      if (!usage) return;
       expect(await next("result", id)).toMatchObject({
-        text: "first second",
+        text: id + " second",
         tokens: { input: 17, output: 3 },
       });
     }
     try {
       child.send({ type: "open", sessionID, model, system, resume });
       expect((await next("ready")).sessionID).toBe(sessionID);
+      if (!resume) {
+        const id = "msg_early";
+        child.send({ type: "prompt", id, text: "cancel" });
+        child.send({ type: "interrupt", id });
+        await next("accepted", id);
+        const seen = new Set<string>();
+        for (;;) {
+          const event = await events.next();
+          if (event.done) throw new Error("Worker exited before interrupt");
+          const [item] = event.value;
+          expect(item.id).toBe(id);
+          if (item.type === "interrupted") break;
+          expect(["consumed", "request"]).toContain(item.type);
+          seen.add(item.type);
+        }
+        expect(seen.has("consumed")).toBe(true);
+      }
+      if (!usage) {
+        await turn("msg_missing", false, false);
+        expect(await exit).toEqual([1, null]);
+        return;
+      }
       if (resume) {
         await turn("msg_four");
       } else {
@@ -109,6 +139,7 @@ it("streams from the parent, stops one turn and retains history after a clean cl
   try {
     await run(false);
     await run(true);
+    await run(true, false);
   } finally {
     await rm(home, { recursive: true, force: true });
   }

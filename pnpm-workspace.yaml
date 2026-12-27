@@ -9,6 +9,7 @@
 # non-entry line, so an interspersed comment would leak the glob into the image.
 packages:
   - "packages/*"
+  - "packages/core/opencode-worker"
   - "rome_apps/*"
   - "example_apps/*"
   - "tests/midscene"

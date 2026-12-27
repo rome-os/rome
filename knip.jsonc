@@ -87,6 +87,7 @@
       // which is an import knip can follow.
       "ignoreDependencies": ["lint-staged", "@rstest/coverage-v8"]
     },
+    "packages/core/opencode-worker": { "entry": ["worker.ts"] },
     "packages/core": {
       // Installed separately in the runtime image and invoked as a CLI.
       "ignoreBinaries": ["rome-node"],
@@ -95,7 +96,6 @@
         // reaches them. See packages/core/src/apps/actions/engine.ts.
         "src/app-host/worker.ts",
         "src/webchat/trace-archive-worker.ts",
-        "src/agent/infrastructure/model/opencode/worker.ts",
         "src/app-host/worker-bootstrap.ts",
         // oclif discovers commands by directory, named in package.json.
         "src/apps/cli/commands/**/*.ts",

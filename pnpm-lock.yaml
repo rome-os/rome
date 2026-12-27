@@ -460,18 +460,25 @@ importers:
         specifier: ^0.5.2
         version: 0.5.2
     devDependencies:
-      '@opencode/plugin':
-        specifier: 2.6.7
-        version: 2.6.7(@opentui/core@0.9.18(typescript@5.9.3)(web-tree-sitter@0.25.10))(bufferutil@4.1.0)(redis@6.4.0(@opentelemetry/api@1.9.0))(utf-8-validate@5.0.10)
-      '@opencode/sdk':
-        specifier: 2.6.7
-        version: 2.6.7(@ai-sdk/provider-utils@5.0.99(zod@4.3.6))(@anthropic-ai/claude-agent-sdk@0.3.354(@anthropic-ai/sdk@0.123.0(zod@4.3.6))(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6))(zod@4.3.6))(@aws-sdk/credential-provider-node@3.973.2)(@opentelemetry/api@1.9.0)(@opentui/core@0.9.18(typescript@5.9.3)(web-tree-sitter@0.25.10))(@smithy/signature-v4@5.7.6)(@types/better-sqlite3@7.6.13)(@types/pg@8.16.0)(better-sqlite3@13.0.3)(bufferutil@4.1.0)(encoding@0.1.13)(graphql@16.14.0)(pg@8.18.0)(redis@6.4.0(@opentelemetry/api@1.9.0))(typescript@5.9.3)(utf-8-validate@5.0.10)(valibot@1.5.0(typescript@5.9.3))(web-tree-sitter@0.25.10)(ws@8.19.0(bufferutil@4.1.0)(utf-8-validate@5.0.10))
       '@types/jsdom':
         specifier: ^28.0.3
         version: 28.0.3
       '@types/turndown':
         specifier: ^5.0.6
         version: 5.0.6
+
+  packages/core/opencode-worker:
+    dependencies:
+      '@opencode/sdk':
+        specifier: 2.6.7
+        version: 2.6.7(@ai-sdk/provider-utils@5.0.99(zod@4.3.6))(@anthropic-ai/claude-agent-sdk@0.3.354(@anthropic-ai/sdk@0.123.0(zod@4.3.6))(@modelcontextprotocol/sdk@1.29.0(zod@4.3.6))(zod@4.3.6))(@aws-sdk/credential-provider-node@3.973.2)(@opentelemetry/api@1.9.0)(@opentui/core@0.9.18(typescript@5.9.3)(web-tree-sitter@0.25.10))(@smithy/signature-v4@5.7.6)(@types/better-sqlite3@7.6.13)(@types/pg@8.16.0)(better-sqlite3@13.0.3)(bufferutil@4.1.0)(encoding@0.1.13)(graphql@16.14.0)(pg@8.18.0)(redis@6.4.0(@opentelemetry/api@1.9.0))(typescript@5.9.3)(utf-8-validate@5.0.10)(valibot@1.5.0(typescript@5.9.3))(web-tree-sitter@0.25.10)(ws@8.19.0(bufferutil@4.1.0)(utf-8-validate@5.0.10))
+      zod:
+        specifier: 4.3.6
+        version: 4.3.6
+    devDependencies:
+      '@opencode/plugin':
+        specifier: 2.6.7
+        version: 2.6.7(@opentui/core@0.9.18(typescript@5.9.3)(web-tree-sitter@0.25.10))(bufferutil@4.1.0)(redis@6.4.0(@opentelemetry/api@1.9.0))(utf-8-validate@5.0.10)
 
   packages/desktop:
     dependencies:
