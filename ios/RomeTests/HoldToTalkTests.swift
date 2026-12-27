@@ -173,10 +173,9 @@ import UIKit
         await waitUntil { microphone.asked != nil }
         #expect(voice.state == .listening)
         #expect(!voice.capturing)
-        microphone.asked?.resume(returning: true)
-        await waitUntil { voice.capturing }
+        // Back as the microphone starts: the socket to nowhere soon fails, which ends `capturing`.
+        await microphone.allowed()
         #expect(voice.capturing)
-        #expect(microphone.started)
         voice.stop()
         #expect(!voice.capturing)
         voice.discard(service: field.service, chat: "chat", text: field.binding, handle: field.handle)
@@ -188,7 +187,7 @@ import UIKit
         let voice = VoiceInputController(source: { microphone })
         voice.start(service: field.service, chat: "chat", field: .chat, text: field.binding, handle: field.handle)
         await waitUntil { microphone.asked != nil }
-        microphone.asked?.resume(returning: true)
+        await microphone.allowed()
         await waitUntil { !voice.active }
         #expect(voice.state == .idle)
         #expect(!voice.capturing)
@@ -490,17 +489,24 @@ private final class UnansweredSource: VoiceAudioSource {
     func close() {}
 }
 
-/// The microphone, which starts, or fails to, once the test resumes `asked`.
+/// The microphone, which starts, or fails to, once the test calls `allowed`.
 @MainActor
 private final class SlowSource: VoiceAudioSource {
     private let fails: Bool
     private(set) var asked: CheckedContinuation<Bool, Never>?
-    private(set) var started = false
+    private var starts: CheckedContinuation<Void, Never>?
     init(fails: Bool = false) { self.fails = fails }
+    /// Answers the system's question, and returns once `start` has run.
+    func allowed() async {
+        await withCheckedContinuation {
+            starts = $0
+            asked?.resume(returning: true)
+        }
+    }
     func requestAccess() async -> Bool { await withCheckedContinuation { asked = $0 } }
     func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws {
+        starts?.resume()
         if fails { throw VoiceAudioError.noInput }
-        started = true
     }
     func finish() {}
     func close() {}

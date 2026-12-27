@@ -273,12 +273,6 @@ struct Composer: View {
             keepsKeyboard = false
         }
         .onChange(of: press.target) { _, target in voice.cancelling = target == .cancel }
-        // Not `sensoryFeedback`, which cannot wake the Taptic Engine ahead of time.
-        .onChange(of: feltTarget) { _, target in
-            guard target != nil else { return }
-            haptic.impactOccurred()
-            haptic.prepare()
-        }
         .onChange(of: stopVisible) { _, shows in if shows { sentAt = nil } }
         .task(id: sentAt) {
             guard let sent = sentAt else { return }
@@ -357,6 +351,14 @@ struct Composer: View {
         .glassSurface(RoundedRectangle(cornerRadius: 25, style: .continuous), frost: Frost.composer)
         .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(Palette.hair, lineWidth: 0.5))
         .shadow(color: holding ? Palette.cardShadow : Palette.softShadow, radius: holding ? 18 : 7, x: 0, y: 4)
+        .onChange(of: feltTarget) { _, target in feel(target) }
+    }
+
+    /// Not `sensoryFeedback`, which cannot wake the Taptic Engine ahead of time.
+    private func feel(_ target: ReleaseTarget?) {
+        guard target != nil else { return }
+        haptic.impactOccurred()
+        haptic.prepare()
     }
 
     /// The notices, the photos, the text and its controls.
