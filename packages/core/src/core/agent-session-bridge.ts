@@ -41,6 +41,7 @@ import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import { resolveProjectWorkingDirWithinRoot } from "../webchat/projects.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
 import {
+  cancelRefusedPrompt,
   messageRoute,
   platformPrompt,
   modelOpening,
@@ -254,6 +255,13 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           await openedInChat(this.webchatRepo, session, namedChat, { replace: false });
         } catch (err) {
           acquired?.release();
+          await cancelRefusedPrompt(
+            err,
+            namedChat ?? sessionInit.threadContext?.romeSessionId,
+            req.platformMessageId,
+            this.runLineDeps,
+            this.webchatRepo,
+          );
           log.warn("agent.session.manager.acquire failed", {
             ...baseLogFields,
             durationMs: Date.now() - acquireStartedAt,
@@ -338,6 +346,13 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           });
         } catch (err) {
           session.release();
+          await cancelRefusedPrompt(
+            err,
+            romeSessionId,
+            req.platformMessageId,
+            this.runLineDeps,
+            this.webchatRepo,
+          );
           await this.unopened(req, namedChat);
           throw err;
         }

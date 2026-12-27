@@ -277,6 +277,13 @@ export interface AgentTurnHandle extends Turn {
   turnContext: Context;
 }
 
+/** A message refused before admission must not return through chat history. */
+export class ChatRouteChanged extends Error {
+  constructor() {
+    super("The chat model changed before this input started. Send it again.");
+  }
+}
+
 export interface SendTurnOptions {
   /** Stamped by submit. Never steer, combine or re-route a queued OpenCode input. */
   openCodeRoute?: string;
@@ -4630,7 +4637,7 @@ class AgentSessionImpl implements AgentSession {
       expectedOpenCodeRoute !== undefined &&
       (expectedOpenCodeRoute ?? undefined) !== route
     )
-      throw new Error("The chat model changed before this input started. Send it again.");
+      throw new ChatRouteChanged();
     const turnOptions: SendTurnOptions = {
       ...asked,
       tier,
@@ -4850,7 +4857,7 @@ class AgentSessionImpl implements AgentSession {
                 await this.inputs.cancelUnsent(turnId);
                 await options.onRouteRejected?.(turnId);
               }
-              throw new Error("The chat model changed before this input started. Send it again.");
+              throw new ChatRouteChanged();
             }
             await context.with(turnCtx, () =>
               this.runOneTurn(turnId, input, sink, turnCtx, options),
@@ -5031,7 +5038,7 @@ class AgentSessionImpl implements AgentSession {
       if (promptFacts && unseen) {
         unseenMessageIds = unseen.map((message) => message.id);
         const named = [sink.currentId, sink.quotedId].filter((id) => id != null);
-        const read = named.length > 0 ? await promptFacts.read(named) : [];
+        const read = named.length > 0 ? await promptFacts.read(named, sink.romeSessionId) : [];
         const byId = (id: number | null | undefined) =>
           id == null ? null : (read.find((message) => message.id === id) ?? null);
         // A thread that starts here knows nothing said before the session
@@ -5039,6 +5046,10 @@ class AgentSessionImpl implements AgentSession {
         // chat's latest messages from where the chat lives
         // (docs/domains/participation.md#projection).
         const first = earliestOf(unseen, byId(sink.currentId));
+        const place = {
+          ...(sink.threadContext as ThreadContext),
+          romeSessionId: sink.romeSessionId,
+        };
         const opening =
           // Not when the unseen messages fill the catch-up already, so a
           // platform that rations reads, such as Slack, keeps its read.
@@ -5048,7 +5059,7 @@ class AgentSessionImpl implements AgentSession {
           unseen.length < CATCH_UP_LIMIT &&
           promptFacts.earlier
             ? await promptFacts
-                .earlier(sink.threadContext as ThreadContext, first?.at ?? new Date(), first?.id)
+                .earlier(place, first?.at ?? new Date(), first?.id)
                 // A read that fails opens the session as if there were none.
                 .catch(() => null)
             : null;
@@ -5071,7 +5082,7 @@ class AgentSessionImpl implements AgentSession {
           thread && promptFacts.thread
             ? await promptFacts
                 .thread(
-                  sink.threadContext as ThreadContext,
+                  place,
                   thread,
                   current?.at ?? new Date(),
                   current?.id,

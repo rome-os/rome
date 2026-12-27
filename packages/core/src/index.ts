@@ -1895,6 +1895,10 @@ async function main() {
       // and nothing in a chat whose channel hands the agent every message.
       promptFacts: chatPromptFacts({
         facts: chatsWired.links,
+        keysOf(chatId, ids) {
+          const speaker = chatsWired.speakers.speakerOf(chatId);
+          return ids.map((id) => (speaker ? chatsWired.speakerMessages.keyIn(speaker, id) : id));
+        },
         messages: chatsWired.messages,
         labels: chatsWired.labels,
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),

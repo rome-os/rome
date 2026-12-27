@@ -35,7 +35,9 @@ import {
   createActionEngineRepos,
 } from "../test/helpers.js";
 import { context, SpanStatusCode } from "@opentelemetry/api";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
+import { TurnLinks } from "../sessions/turn-links.js";
+import { recentMessagesOf } from "./renewal-handoffs.js";
 import { romeAgentTraceBlocks, sessions } from "../db/schema.js";
 import type { DrizzleDb } from "../db/index.js";
 import { openedInChat } from "./session-conversation.js";
@@ -3805,6 +3807,19 @@ describe("AgentRunner", () => {
     });
 
     it("does not restore a stale Gemini pick after Auto wins during reset lookup", async () => {
+      const repo = new ChatsWebChatRepository(testDb.db);
+      const id = "channel:telegram:thread-reset";
+      await repo.createSession(id, "Reset");
+      await repo.addMessage(
+        "m1",
+        id,
+        "user",
+        JSON.stringify([{ type: "text", content: "do not dispatch" }]),
+      );
+      const line = testDb.db.all<{ id: number }>(
+        sql`SELECT id FROM chat_messages WHERE key='m1'`,
+      )[0]!;
+      const links = new TurnLinks(testDb.db);
       let picked = true;
       const turnOpening: TurnOpening = async () => ({
         opening: null,
@@ -3812,6 +3827,10 @@ describe("AgentRunner", () => {
       });
       const runner = createRunner(undefined, undefined, {
         turnOpening,
+        runLineDeps: {
+          links,
+          lines: { stands: () => true, recorded: async () => ({ id: line.id }) as SaidMessage },
+        },
         async readReset() {
           await Promise.resolve();
           picked = false;
@@ -3834,6 +3853,37 @@ describe("AgentRunner", () => {
           }),
         ),
       ).rejects.toThrow("model changed");
+      expect(links.linkOf(id, line.id)).toMatchObject({ inputState: "cancelled", turnId: null });
+      expect(recentMessagesOf(await repo.getMessages(id))).toEqual([]);
+      const facts = chatPromptFacts({
+        facts: links,
+        keysOf: (_, ids) => [...ids],
+        messages: { byIds: () => [] },
+        labels: new SenderLabels(async () => null),
+        channelSurface: () => ({ interactiveCards: false, promptContext: true }),
+        channelOfChat: () => "telegram",
+        latest: async () =>
+          ["m1", "m0"].map((messageId) => ({
+            channel: "telegram",
+            chatId: "thread-reset",
+            messageId,
+            direction: "inbound",
+            senderId: "alice",
+            text: messageId === "m1" ? "do not dispatch" : "keep me",
+            attachments: [],
+            timestamp: new Date(1),
+          })) as never,
+      });
+      const place: ThreadContext = {
+        channel: "telegram",
+        threadId: "thread-reset",
+        threadType: "private",
+        romeSessionId: id,
+      };
+      expect((await facts.earlier?.(place, new Date()))?.map((m) => m.text)).toEqual(["keep me"]);
+      expect(
+        (await facts.thread?.(place, "thread-reset:root", new Date()))?.messages.map((m) => m.text),
+      ).toEqual(["keep me"]);
     });
 
     it("resumes an explicit sessionId without a caller-provided channelThreadKey", async () => {
@@ -7748,7 +7798,13 @@ describe("AgentRunner", () => {
       // The same channel chat as above, but its surface says every message
       // already reaches the agent, as webchat's does.
       const promptFacts = chatPromptFacts({
-        facts: { unseen: () => [ambient], seen: (ids) => void seen.push(ids) },
+        keysOf: (_, ids) => [...ids],
+        facts: {
+          cancelledKeys: () => new Set<string>(),
+          linkOf: () => null,
+          unseen: () => [ambient],
+          seen: (ids) => void seen.push(ids),
+        },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -7806,7 +7862,13 @@ describe("AgentRunner", () => {
             : [said(4, "the other thread")]) as never,
       );
       const promptFacts = chatPromptFacts({
-        facts: { unseen: () => [], seen: () => undefined },
+        keysOf: (_, ids) => [...ids],
+        facts: {
+          cancelledKeys: () => new Set<string>(),
+          linkOf: () => null,
+          unseen: () => [],
+          seen: () => undefined,
+        },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -7881,7 +7943,13 @@ describe("AgentRunner", () => {
           ] as never,
       );
       const promptFacts = chatPromptFacts({
-        facts: { unseen: () => [], seen: () => undefined },
+        keysOf: (_, ids) => [...ids],
+        facts: {
+          cancelledKeys: () => new Set<string>(),
+          linkOf: () => null,
+          unseen: () => [],
+          seen: () => undefined,
+        },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -7956,7 +8024,13 @@ describe("AgentRunner", () => {
           ] as never,
       );
       const promptFacts = chatPromptFacts({
-        facts: { unseen: () => [], seen: () => undefined },
+        keysOf: (_, ids) => [...ids],
+        facts: {
+          cancelledKeys: () => new Set<string>(),
+          linkOf: () => null,
+          unseen: () => [],
+          seen: () => undefined,
+        },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -8039,7 +8113,13 @@ describe("AgentRunner", () => {
         throw new Error("Could not read these messages yet");
       });
       const promptFacts = chatPromptFacts({
-        facts: { unseen: () => [], seen: () => undefined },
+        keysOf: (_, ids) => [...ids],
+        facts: {
+          cancelledKeys: () => new Set<string>(),
+          linkOf: () => null,
+          unseen: () => [],
+          seen: () => undefined,
+        },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -8119,7 +8199,13 @@ describe("AgentRunner", () => {
         return platform as never;
       });
       const promptFacts = chatPromptFacts({
-        facts: { unseen: () => [], seen: () => undefined },
+        keysOf: (_, ids) => [...ids],
+        facts: {
+          cancelledKeys: () => new Set<string>(),
+          linkOf: () => null,
+          unseen: () => [],
+          seen: () => undefined,
+        },
         messages: { byIds: () => [] },
         labels: people,
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -8182,7 +8268,13 @@ describe("AgentRunner", () => {
         quotesOutside: false,
       };
       const promptFacts = chatPromptFacts({
-        facts: { unseen: () => [ambient], seen: () => undefined },
+        keysOf: (_, ids) => [...ids],
+        facts: {
+          cancelledKeys: () => new Set<string>(),
+          linkOf: () => null,
+          unseen: () => [ambient],
+          seen: () => undefined,
+        },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -8282,7 +8374,13 @@ describe("AgentRunner", () => {
           agentName: "main",
         });
         const promptFacts = chatPromptFacts({
-          facts: { unseen: () => [], seen: () => undefined },
+          keysOf: (_, ids) => [...ids],
+          facts: {
+            cancelledKeys: () => new Set<string>(),
+            linkOf: () => null,
+            unseen: () => [],
+            seen: () => undefined,
+          },
           messages: { byIds: () => [] },
           labels: new SenderLabels(async () => null),
           channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),

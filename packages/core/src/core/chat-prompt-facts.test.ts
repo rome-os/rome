@@ -22,7 +22,13 @@ const CHANNELS: Record<string, string> = {
 function facts() {
   const seen = rs.fn((_ids: readonly number[], _chatId: string, _turnId: string) => undefined);
   const promptFacts = chatPromptFacts({
-    facts: { unseen: () => [AMBIENT], seen },
+    keysOf: (_, ids) => [...ids],
+    facts: {
+      cancelledKeys: () => new Set<string>(),
+      linkOf: () => null,
+      unseen: () => [AMBIENT],
+      seen,
+    },
     messages: { byIds: () => [] },
     labels: {
       read: async () => [],
@@ -99,7 +105,13 @@ describe("chatPromptFacts earlier messages", () => {
     );
     const latest = rs.fn(async () => page as never);
     const promptFacts = chatPromptFacts({
-      facts: { unseen: () => [], seen: () => undefined },
+      keysOf: (_, ids) => [...ids],
+      facts: {
+        cancelledKeys: () => new Set<string>(),
+        linkOf: () => null,
+        unseen: () => [],
+        seen: () => undefined,
+      },
       messages: {
         byIds: (ids) => ids.flatMap((id) => (keys[id] ? [{ key: keys[id] } as never] : [])),
       },

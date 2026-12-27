@@ -39,6 +39,7 @@ import { isCoreMainAgentId } from "../apps/artifact-id.js";
 import { adhocSessionKey } from "./agent-session-key.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
 import {
+  cancelRefusedPrompt,
   messageRoute,
   platformPrompt,
   modelOpening,
@@ -260,28 +261,39 @@ export class AgentRunner {
       contextSuffix: params.contextSuffix,
       ...modelOpening(setup),
     };
-    const session = explicitSessionId
-      ? await this.agentSessionManager.resume(
-          { id: explicitSessionId, agent: params.agentName },
-          opening,
-        )
-      : await this.agentSessionManager.open(
-          { agentName: params.agentName, channelThreadKey: requestedChannelThreadKey },
-          {
-            ...opening,
-            resetPolicy: await resetPolicyOfMessage(this.resetPolicyOf, {
-              platformMessageId: params.platformMessageId,
-              threadContext,
-            }),
-          },
-        );
-    // The session is in use from here until the turn is submitted, or until
-    // this run lets it go: an early return or an error before the submit.
     const held = { submitted: false };
+    let session: AgentSession | undefined;
     try {
+      session = explicitSessionId
+        ? await this.agentSessionManager.resume(
+            { id: explicitSessionId, agent: params.agentName },
+            opening,
+          )
+        : await this.agentSessionManager.open(
+            { agentName: params.agentName, channelThreadKey: requestedChannelThreadKey },
+            {
+              ...opening,
+              resetPolicy: await resetPolicyOfMessage(this.resetPolicyOf, {
+                platformMessageId: params.platformMessageId,
+                threadContext,
+              }),
+            },
+          );
+      // The session is in use from here until the turn is submitted, or until
+      // this run lets it go: an early return or an error before the submit.
       yield* this.runAcquired(session, params, threadContext, setup, held);
+    } catch (error) {
+      if (!held.submitted)
+        await cancelRefusedPrompt(
+          error,
+          params.romeSessionId ?? threadContext?.romeSessionId,
+          params.platformMessageId,
+          this.runLineDeps,
+          this.webchatRepo,
+        );
+      throw error;
     } finally {
-      if (!held.submitted) session.release();
+      if (!held.submitted) session?.release();
     }
   }
 

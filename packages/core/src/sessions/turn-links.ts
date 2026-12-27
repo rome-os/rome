@@ -213,6 +213,23 @@ export class TurnLinks {
     return links;
   }
 
+  /** Which keys in a live platform page this chat refused. */
+  cancelledKeys(sessionId: string, keys: readonly string[]): Set<string> {
+    if (!keys.length) return new Set();
+    const page = JSON.stringify(keys);
+    const rows = this.db.all<{ key: string }>(sql`
+      SELECT m.key FROM agent_turn_messages l
+      JOIN chat_messages m ON m.id = l.message_id
+      WHERE l.session_id = ${sessionId} AND l.input_state = 'cancelled'
+        AND m.key IN (SELECT value FROM json_each(${page}))
+      UNION ALL
+      SELECT platform_message_id AS key FROM rome_agent_messages
+      WHERE session_id = ${sessionId} AND input_state = 'cancelled'
+        AND platform_message_id IN (SELECT value FROM json_each(${page}))
+    `);
+    return new Set(rows.map((row) => row.key));
+  }
+
   /** Session `sessionId`'s link to message `messageId`, or null for none. */
   linkOf(sessionId: string, messageId: number): TurnLink | null {
     const row = this.db.all<LinkRow>(sql`
@@ -310,7 +327,11 @@ export class TurnLinks {
     const quoted = new Map(
       this.messages
         .byIds(lines.flatMap((message) => (message.replyTo ? [message.replyTo] : [])))
-        .filter((message) => message.at > speaker.joined)
+        .filter(
+          (message) =>
+            message.at > speaker.joined &&
+            this.linkOf(sessionId, message.id)?.inputState !== "cancelled",
+        )
         .map((message) => [message.id, message]),
     );
     return lines.map((message) => {
