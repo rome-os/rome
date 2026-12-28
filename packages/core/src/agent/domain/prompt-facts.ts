@@ -51,7 +51,7 @@ export interface PromptFacts {
    *  now, in no particular order. */
   read(messageIds: readonly number[], chat?: string): Promise<PromptMessage[]>;
   /** A refused quote must not be reconstructed from the platform's inline text. */
-  suppressesReply?(chat: string, id: number | null | undefined, platformId: string): boolean;
+  suppressesReply?(chat: string, id: number | null | undefined, platformId?: string): boolean;
   /** Turn `turnId` of session `sessionId` was shown `messageIds`. */
   seen(messageIds: readonly number[], sessionId: string, turnId: string): void;
   /**

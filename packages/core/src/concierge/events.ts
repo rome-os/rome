@@ -8,6 +8,7 @@ import type { AgentTurnFailure, AgentTurnFinishedEvent } from "@rome-os/app-runt
 import { openCodeCandidate } from "@rome/api-types/models";
 import { CONCIERGE_DONE_DAYS } from "@rome/api-types/concierge";
 import type { AgentTurnFailedBeforeStart, EndedAgentTurn, TurnListeners } from "../agent/index.js";
+import { visibleInHistory } from "../sessions/turn-links.js";
 import { createLogger } from "../logger.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt, shouldNudge } from "./nudge.js";
 import {
@@ -837,7 +838,14 @@ export function startConciergeEvents(
   ): Promise<void> => {
     await waitForTurnStream(service, chatId, event.turn.turnId);
     const rows = await webchatRepo.getTurnChatMessages(chatId, event.turn.turnId);
-    const userRows = rows.filter((row) => row.role === "user");
+    // A completed task may have only an acceptance receipt. A failed
+    // start must not report a pending or cancelled prompt to its parent.
+    const userRows = rows.filter(
+      (row) =>
+        row.role === "user" &&
+        (visibleInHistory(row.inputState) ||
+          (event.status === "completed" && row.inputState === "accepted")),
+    );
     // Someone wrote to a task whose wait ended for no response: once that
     // wait is over, it ends as its new work does. Rome's own turn-down of an
     // approval, and the turn that carries on from it, reopen nothing.

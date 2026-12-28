@@ -5204,14 +5204,15 @@ class AgentSessionImpl implements AgentSession {
         if (thread && threadRead && !threadRead.unread) {
           threadShown = { thread, last: current?.id };
         }
+        // Suppress both copies. The stored quote takes precedence over
+        // inline text, while the current message can itself still be queued.
+        const hidden =
+          (sink.replyTo || sink.quotedId != null) &&
+          promptFacts.suppressesReply?.(sink.romeSessionId, sink.quotedId, sink.replyTo?.messageId);
         userPrompt = catchUpPrompt(userPrompt, {
           unseen: opening ? [...opening, ...unseen] : unseen,
-          quoted: byId(sink.quotedId),
-          replyTo:
-            sink.replyTo &&
-            promptFacts.suppressesReply?.(sink.romeSessionId, sink.quotedId, sink.replyTo.messageId)
-              ? undefined
-              : sink.replyTo,
+          quoted: hidden ? null : byId(sink.quotedId),
+          replyTo: hidden ? undefined : sink.replyTo,
           current,
           ...(threadRead?.unread
             ? { inThreadUnread: true }
@@ -5536,21 +5537,18 @@ class AgentSessionImpl implements AgentSession {
       if (modelRan) await waitForSinkClose();
 
       if (!sink.done) {
-        if (!modelRan && options?.onPlatformInput) {
-          await options.onPlatformInput(
-            turnId,
-            emittedTerminal?.type === "error" ? "failed" : "consumed",
-          );
-        }
-        if (!modelRan && input.inputId) {
-          await this.inputs.observe(
-            {
-              type: "input_status",
-              inputId: input.inputId,
-              state: emittedTerminal?.type === "error" ? "failed" : "consumed",
-            },
-            turnId,
-          );
+        if (!modelRan) {
+          if (expectedRoute && emittedTerminal?.type === "error") {
+            await this.refuseRoute(turnId, input, options);
+          } else {
+            const state = emittedTerminal?.type === "error" ? "failed" : "consumed";
+            await options?.onPlatformInput?.(turnId, state);
+            if (input.inputId)
+              await this.inputs.observe(
+                { type: "input_status", inputId: input.inputId, state },
+                turnId,
+              );
+          }
         }
         let terminal: TurnResultEvent | TurnErrorEvent = emittedTerminal ?? {
           type: "result",

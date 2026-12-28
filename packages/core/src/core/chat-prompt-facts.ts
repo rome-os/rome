@@ -2,7 +2,12 @@ import type { Account, ChannelMessage, ThreadContext } from "@rome-os/app-runtim
 import type { PromptFacts, ThreadRead, UnseenMessage } from "../agent/index.js";
 import type { SenderLabels } from "../chats/sender-labels.js";
 import type { MessageRepository } from "../chats/storage/message-repository.js";
-import { contextOf, type ContextLine, type TurnLinks } from "../sessions/turn-links.js";
+import {
+  visibleInHistory,
+  contextOf,
+  type ContextLine,
+  type TurnLinks,
+} from "../sessions/turn-links.js";
 import { type ChannelSurfaces, surfaceOf } from "./session-opening.js";
 
 /** How many of a chat's latest messages a new session reads from the
@@ -152,8 +157,10 @@ export function chatPromptFacts(deps: ChatPromptFactsDeps): PromptFacts {
           .map(contextOf),
       ),
     suppressesReply(chat, id, platformId) {
-      if (id != null && deps.facts.linkOf(chat, id)?.inputState === "cancelled") return true;
-      return deps.facts.cancelledKeys(chat, deps.keysOf(chat, [platformId])).size > 0;
+      if (id != null && !visibleInHistory(deps.facts.linkOf(chat, id)?.inputState)) return true;
+      return (
+        !!platformId && deps.facts.cancelledKeys(chat, deps.keysOf(chat, [platformId])).size > 0
+      );
     },
     seen: (messageIds, chatId, turnId) => deps.facts.seen(messageIds, chatId, turnId),
     async earlier(place, before, first) {

@@ -6767,6 +6767,37 @@ describe("Concierge events", () => {
     expectFailedTurn(cold, second.chatId);
   });
 
+  it("reports a refused task turn without repeating the undelivered request", async () => {
+    const s = setup();
+    const { chatId } = await startTask(s);
+    s.chats.activeTurns = () => [];
+    s.messages.set(
+      chatId,
+      ["cancelled", "queued", "submitted", "accepted"].map((inputState) => ({
+        id: inputState,
+        role: "user",
+        turnId: "refusal",
+        inputState,
+        content: textContent("Gemini only"),
+      })),
+    );
+    s.fakeTimers();
+    s.service.turnFailedBeforeStart({
+      turn: {
+        sessionId: chatId,
+        turnId: "refusal",
+        agentName: "core:main",
+        threadContext: { channel: "webchat", threadId: chatId },
+      },
+      error: "OpenCode unavailable",
+    });
+    await s.settle();
+    await rs.advanceTimersByTimeAsync(2_000);
+    expect(s.backendTurns).toHaveLength(1);
+    expect(s.backendTurns[0].prompt).toContain("error: OpenCode unavailable");
+    expect(s.backendTurns[0].prompt).not.toContain("Gemini only");
+  });
+
   it("tells within seconds a turn with no input, such as a wake-up the task chat set itself, with its answer", async () => {
     const s = setup();
     const { chatId, taskId } = await startTask(s);

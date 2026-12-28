@@ -8662,7 +8662,10 @@ describe("AgentRunner", () => {
       expect(prompt).toContain('from="Participant">ambient 21<');
     });
 
-    it("quotes the platform's copy of the message replied to when Rome holds none", async () => {
+    it.each([
+      false,
+      true,
+    ])("checks both stored and inline copies before quoting a platform reply (hidden: %s)", async (hidden) => {
       const webchatRepo = new ChatsWebChatRepository(testDb.db);
       const conversation = await webchatRepo.ensureChannelChat({
         channel: "wechat",
@@ -8671,7 +8674,11 @@ describe("AgentRunner", () => {
       });
       const turnLinks: PromptFacts = {
         unseen: async () => [],
-        read: async () => [],
+        read: async () =>
+          hidden
+            ? [{ id: 42, text: "queued reply", sender: "Ana", who: null, at: new Date(0) }]
+            : [],
+        suppressesReply: () => hidden,
         seen: () => undefined,
       };
       const providerPrompts: string[] = [];
@@ -8685,7 +8692,17 @@ describe("AgentRunner", () => {
       };
 
       await collectMessages(
-        createRunner(provider, undefined, { turnLinks }).run({
+        createRunner(provider, undefined, {
+          turnLinks,
+          runLineDeps: {
+            lines: {
+              stands: () => false,
+              recorded: async (_, id) =>
+                id === "wechat-server-42" ? ({ id: 42 } as SaidMessage) : null,
+            },
+            links: { prompt: () => {} },
+          },
+        }).run({
           agentName: "test-main",
           prompt: "What does the first word mean?",
           channelThreadKey: "wechat:wechat-runtime-reply",
@@ -8705,6 +8722,12 @@ describe("AgentRunner", () => {
         }),
       );
 
+      if (hidden) {
+        expect(providerPrompts[0]).toContain("What does the first word mean?");
+        expect(providerPrompts[0]).not.toContain("queued reply");
+        expect(providerPrompts[0]).not.toContain("Jack Ma profile");
+        return;
+      }
       expect(providerPrompts[0]).toContain(
         '<reply_context>\n<message from="Rome">Jack Ma profile</message>\n</reply_context>',
       );
