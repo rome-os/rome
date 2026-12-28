@@ -155,6 +155,10 @@ import {
 } from "@/components/chat/ChatComposer";
 import { ConciergeComposer } from "@/components/chat/composer/ConciergeComposer";
 import { VoiceHeardBubble } from "@/components/chat/VoiceHeardBubble";
+import { VoiceSpokenBubble } from "@/components/chat/VoiceSpokenBubble";
+import { useSpokenReply } from "@/components/chat/use-spoken-reply";
+import { endCall, useVoiceCallSelect } from "@/lib/voice-conversation/call";
+import { useVoiceConversationOffered } from "@/components/chat/composer/use-voice-conversation";
 import type { ConversationStopReason } from "@/lib/voice-conversation/conversation";
 import {
   type LiveMessageStatuses,
@@ -202,6 +206,7 @@ import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDial
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
 import { foldersStored } from "@/components/concierge/chat-settings-saves";
 import { ConciergeQuickBar } from "@/components/concierge/quick-bar/ConciergeQuickBar";
+import { refreshChatSettings } from "@/components/concierge/quick-bar/use-working-folders";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
 import { useConciergeActivity } from "@/components/concierge/use-concierge-activity";
 import { type TurnPollOutcome, useTurnPoll } from "@/components/chat/use-turn-poll";
@@ -482,9 +487,11 @@ export interface ChatProps {
   onSessionCreated?: (sessionId: string) => void;
   /**
    * Creates the session a draft's first send goes to, in place of an ordinary
-   * dashboard chat, as a Concierge topic chat does. Answers its id.
+   * dashboard chat, as a Concierge topic chat does. A voice conversation
+   * started in the draft creates it too. Answers its id. `sending` says
+   * whether a message of the draft is on its way to it.
    */
-  startSession?: () => Promise<string>;
+  startSession?: (sending: () => boolean) => Promise<string>;
   /** A topic chat draft's working folders, shown with its suggestions until its first send. */
   draftFolders?: ReactNode;
   /**
@@ -1518,6 +1525,17 @@ export function Chat({
 
   // A task chat open in the side pane's Chat tab, beside its Concierge chat.
   const inPane = useTaskChatInPane();
+  const voiceOffered = useVoiceConversationOffered();
+  // A voice conversation talks here with its field in sight. In a new topic's
+  // draft its chat is still being made. Out of sight, the shell's line shows it.
+  const callHere = useVoiceCallSelect((call) =>
+    call.active && call.attached && call.chatId === (mainSessionId ?? null)
+      ? call.folded
+        ? ("folded" as const)
+        : ("open" as const)
+      : undefined,
+  );
+  const spokenReply = useSpokenReply(mainSessionId, displayMessages);
 
   // Delete the current chat from the navbar's "⋯" menu, then refresh the
   // sidebar list and drop back to a fresh chat. `stopWork` ends a topic
@@ -1632,8 +1650,11 @@ export function Chat({
       try {
         const fetchPage = () => listSessionMessagePage(id, { limit: pageSize });
         let page = await fetchPage();
-        if (page === null && (await recoverMissingSessionRef.current?.(id)))
+        if (page === null && (await recoverMissingSessionRef.current?.(id))) {
+          // The quick bar asked for its folders before the chat was there too.
+          refreshChatSettings(queryClient, id);
           page = await fetchPage();
+        }
         if (page === null) {
           // Server says this session doesn't exist (HTTP 404). Hand it back
           // to the host so they can redirect to the draft surface instead of
@@ -1796,7 +1817,8 @@ export function Chat({
       void loadMessages(mainSessionId, { force: true, onlyNew: true });
       // Its Outputs hear no live change either: the next look reads them again.
       void queryClient.invalidateQueries({ queryKey: chatOutputsKey(mainSessionId) });
-      // Nor its model, which anyone on the team may change.
+      // Nor its working folders and its model, which anyone on the team may change.
+      refreshChatSettings(queryClient, mainSessionId);
       void pickSettled.current.then(refreshModels);
     };
     const timer = window.setInterval(reread, CONNECTION_CHAT_REREAD_MS);
@@ -2222,10 +2244,11 @@ export function Chat({
       // task's change of state sends this too, with no turn ended.
       else {
         resyncSessionMessages(event.sessionId);
+        refreshChatSettings(queryClient, event.sessionId);
         void pickSettled.current.then(refreshModels);
       }
     },
-    [kickTurnPoll, resyncSessionMessages, refreshModels],
+    [kickTurnPoll, resyncSessionMessages, queryClient, refreshModels],
   );
   // Events missed while the stream was down may include a turn's start.
   const handleSessionEventsReconnect = useCallback(
@@ -2247,10 +2270,11 @@ export function Chat({
       if (sid === mainSessionIdRef.current) {
         kickTurnPoll();
         // A turn may have ended meanwhile. `turnEnds` stays: it says one did.
+        refreshChatSettings(queryClient, sid);
         void pickSettled.current.then(refreshModels);
       }
     },
-    [resyncSessionMessages, kickTurnPoll, refreshModels],
+    [resyncSessionMessages, kickTurnPoll, queryClient, refreshModels],
   );
 
   // Shared lifecycle for "post a turn → attach SSE → consume" so both the
@@ -2507,7 +2531,8 @@ export function Chat({
   // left: the chat is made, but nothing moves to it.
   const startConversationChat = useCallback(async () => {
     if (!startSession) throw new Error("This draft cannot start a chat");
-    const id = await ensureSession(startSession);
+    // A message sent meanwhile waits for the same chat.
+    const id = await ensureSession(() => startSession(() => creatingSessionRef.current));
     if (isMountedRef.current) adoptSession(id);
     return id;
   }, [startSession, ensureSession, adoptSession]);
@@ -2527,7 +2552,7 @@ export function Chat({
         try {
           sendingSessionId = await ensureSession(async () =>
             startSession
-              ? startSession()
+              ? startSession(() => true)
               : (
                   await createSession({
                     name: t("sidebar.newChat"),
@@ -2773,11 +2798,17 @@ export function Chat({
   // and once more when a backend turn names its agent turn.
   const rows = useMemo(
     () =>
-      buildRows(displayMessages, identityBySession, mainIdentity, {
+      buildRows(spokenReply.messages, identityBySession, mainIdentity, {
         runningTurnId,
         isStreaming: isActiveSessionStreaming,
       }),
-    [displayMessages, identityBySession, mainIdentity, runningTurnId, isActiveSessionStreaming],
+    [
+      spokenReply.messages,
+      identityBySession,
+      mainIdentity,
+      runningTurnId,
+      isActiveSessionStreaming,
+    ],
   );
 
   // Concierge before its first message. It waits for the history fetch, so a
@@ -3059,6 +3090,8 @@ export function Chat({
   // stored: its answer may come from before the turn ended.
   useEffect(() => {
     if (turnEnds === 0 || !mainSessionId) return;
+    // The Concierge may have changed the working folders in it.
+    refreshChatSettings(queryClient, mainSessionId);
     let current = true;
     void pickSettled.current.then(() => {
       if (current) void refreshModels();
@@ -3066,7 +3099,7 @@ export function Chat({
     return () => {
       current = false;
     };
-  }, [turnEnds, mainSessionId, refreshModels]);
+  }, [turnEnds, mainSessionId, queryClient, refreshModels]);
   // Read through a ref, so the context stays the same object and the
   // memoized transcript does not draw again when the list or pane changes.
   const outputsLatest = useRef({ chatId: outputsChatId, open: outputsPane.open });
@@ -3161,7 +3194,7 @@ export function Chat({
   const actions: HeaderMenuItem[] = connection
     ? connectionActions
     : [
-        // A Concierge chat is renamed in its quick bar and the chat list.
+        // A Concierge chat is renamed in the chat list.
         ...(concierge
           ? []
           : [
@@ -3232,6 +3265,7 @@ export function Chat({
       // gave it, which says where it is.
       name={connection ? (sessionName ?? null) : appChatId ? appChatName : conciergeDisplayName}
       activity={conciergeActivity}
+      call={callHere}
       avatar={
         connection ? (
           <ServiceMark
@@ -3282,13 +3316,6 @@ export function Chat({
       <ConciergeQuickBar
         key={mainSessionId}
         chatId={mainSessionId}
-        keptName={
-          isMainChat
-            ? t("recentChats.mainChat", { ns: "common" })
-            : appMainChat
-              ? (appChatName ?? "")
-              : undefined
-        }
         model={
           chatModelPickable
             ? {
@@ -3317,10 +3344,27 @@ export function Chat({
       />
     ) : null;
 
+  // A voice conversation talks in a Concierge chat whose field is in sight. A
+  // new topic's draft makes its chat as it starts.
+  const callOffered =
+    voiceOffered &&
+    concierge &&
+    !isArchived &&
+    !connection &&
+    !shareMode &&
+    !paneCoversChat &&
+    Boolean(mainSessionId || startSession);
   const navbarActions = (
     <>
-      {mainSessionId && (
+      {(mainSessionId || callOffered || callHere === "folded") && (
         <ChatHeaderActions
+          call={
+            callHere === "folded"
+              ? { end: endCall }
+              : callOffered
+                ? { start: () => composerRef.current?.startVoiceConversation?.() }
+                : undefined
+          }
           // A Concierge chat's tasks; an ordinary chat, or any Concierge chat
           // before its first message, has none.
           tasks={
@@ -3328,7 +3372,7 @@ export function Chat({
               ? { needsYou: tasksNeedYou, open: () => taskList.open() }
               : undefined
           }
-          menu={headerMenu}
+          menu={mainSessionId ? headerMenu : undefined}
         />
       )}
       {!toolTrace.paneOpen && (
@@ -3501,6 +3545,9 @@ export function Chat({
               className={cn(
                 "@container/transcript relative flex min-h-0 flex-1 flex-col",
                 blankPage && "concierge-header-clear overflow-y-auto",
+                // On a phone the call's card takes the top of the chat, whose messages clear it.
+                callHere === "open" &&
+                  "max-md:[--rome-concierge-header-offset:calc(var(--rome-safe-area-top)+23rem)]",
               )}
             >
               <div
@@ -3563,7 +3610,11 @@ export function Chat({
                                   isStreaming: displayedStreaming,
                                   runningTurnId,
                                   quiet: activeSessionStream?.quiet,
-                                  writing: liveWriting.get(activeSessionId) ?? null,
+                                  // On a call the mascot shows that the agent works, and a
+                                  // message shows as it is heard: no typing bubble.
+                                  writing: callHere
+                                    ? null
+                                    : (liveWriting.get(activeSessionId) ?? null),
                                   snapshot: currentSnapshot,
                                   textStore: liveTextStore,
                                   blockIx: activeSessionStream?.assistantBlockIx,
@@ -3590,8 +3641,12 @@ export function Chat({
                                 fork={forkable}
                                 variant={variant}
                                 unreadFrom={unread?.firstId ?? null}
+                                voiced={spokenReply.voiced}
                                 tail={
                                   <>
+                                    {spokenReply.spoken ? (
+                                      <VoiceSpokenBubble text={spokenReply.spoken} />
+                                    ) : null}
                                     {voiceHeard ? <VoiceHeardBubble text={voiceHeard} /> : null}
                                     {pinnedHint}
                                   </>

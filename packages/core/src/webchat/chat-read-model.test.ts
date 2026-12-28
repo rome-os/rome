@@ -924,6 +924,7 @@ describe("ChatReadModel", () => {
             },
           ],
         ],
+        ["call", [{ type: "voice_call", seconds: 125 }]],
         ["blank", [{ type: "text", content: "  " }]],
         ["words", [{ type: "text", content: "Booked." }]],
         ["card", [{ type: "task_chat", chatId: "t1", title: "Flights" }]],

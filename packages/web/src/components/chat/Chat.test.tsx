@@ -48,6 +48,7 @@ import {
 import { applyAgentPlacement } from "@/pages/free/use-free-cells";
 import { ToolTraceContext, type ToolTraceHost } from "@/pages/free/tool-trace";
 import {
+  getChatSettings,
   createSession,
   deleteSession,
   interruptTurn,
@@ -935,12 +936,19 @@ describe("Chat read marking", () => {
     const marks = () => rs.mocked(markSessionRead).mock.calls.length;
     const models = refreshModels.mock.calls.length;
     const before = { reads: reads(), marks: marks(), models };
+    expect(await screen.findByText("chatSettings.addFolder")).toBeTruthy();
+    // The Concierge added a working folder in a turn on the platform.
+    rs.mocked(getChatSettings).mockResolvedValueOnce({
+      name: "plans",
+      workingFolders: [{ kind: "project", path: "garden" }],
+    } as never);
     // Nothing new was said: it reads, and sends no read.
     await act(async () => {
       rs.advanceTimersByTime(15_000);
     });
     await waitFor(() => expect(reads()).toBe(before.reads + 1));
     expect(marks()).toBe(before.marks);
+    expect(await screen.findByText("garden")).toBeTruthy();
     // Its model too: anyone on the team may have changed it.
     expect(refreshModels).toHaveBeenCalledTimes(before.models + 1);
     // Someone said something on the platform: it is read.
@@ -1972,6 +1980,27 @@ describe("Chat session recovery", () => {
     await waitFor(() => expect(listSessionMessagePage).toHaveBeenCalledTimes(2));
     expect(recoverMissingSession).toHaveBeenCalledWith("concierge");
     expect(onSessionNotFound).not.toHaveBeenCalled();
+  });
+
+  it("reads the working folders again once the missing main chat is made", async () => {
+    let made = false;
+    rs.mocked(listSessionMessagePage).mockResolvedValueOnce(null);
+    rs.mocked(getChatSettings).mockImplementation(async () => {
+      if (!made) throw new Error("Not found");
+      return { name: "Main chat", workingFolders: [] } as never;
+    });
+    renderChat(
+      <Chat
+        sessionId="concierge"
+        variant="concierge"
+        conciergeMainChatId="concierge"
+        recoverMissingSession={async () => {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          return (made = true);
+        }}
+      />,
+    );
+    expect(await screen.findByText("chatSettings.addFolder")).toBeTruthy();
   });
 
   it("reports the session missing when it cannot be recovered", async () => {

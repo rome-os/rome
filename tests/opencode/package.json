@@ -1,0 +1,7 @@
+{
+  "name": "rome-opencode-probe",
+  "private": true,
+  "dependencies": {
+    "@opencode/sdk": "2.6.7"
+  }
+}

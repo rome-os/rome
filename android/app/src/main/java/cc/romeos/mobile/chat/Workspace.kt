@@ -19,12 +19,17 @@ import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.LiveEvent
 import cc.romeos.mobile.net.LiveEvents
 import cc.romeos.mobile.net.LiveTopic
+import cc.romeos.mobile.net.ModelOptions
 import cc.romeos.mobile.net.WorkingFolder
 import cc.romeos.mobile.settings.AiModelStore
 import cc.romeos.mobile.settings.ChatGptLogin
 import cc.romeos.mobile.settings.ClaudeLogin
 import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
+import cc.romeos.mobile.voice.ConversationController
+import cc.romeos.mobile.voice.ConversationPhone
+import cc.romeos.mobile.voice.ConversationVoice
+import cc.romeos.mobile.voice.SamplePlayer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -38,11 +43,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.JsonObject
 
 /** One open Rome: its Concierge chats, the chat on screen, and the live socket they share. */
@@ -58,6 +67,10 @@ class Workspace(
     private val transcripts: TranscriptCache? = null,
     /** The app is in front: the app's own state, which the workspace follows from the moment it is made. */
     private val front: StateFlow<Boolean> = MutableStateFlow(true),
+    /** The parts of the phone a voice conversation uses; null offers none. */
+    phone: ConversationPhone? = null,
+    /** Plays the voices' samples in Settings. */
+    samples: SamplePlayer? = null,
 ) {
     val live = LiveEvents(api, scope)
 
@@ -94,6 +107,20 @@ class Workspace(
     /** Whether this Rome takes dictation: the composer shows its microphone. */
     val voiceInput: StateFlow<Boolean> = _voiceInput.asStateFlow()
 
+    private val _voiceProblem = MutableStateFlow<String?>(null)
+    /** Why Rome Cloud cannot serve voice input right now, for Settings; null while it can. */
+    val voiceProblem: StateFlow<String?> = _voiceProblem.asStateFlow()
+
+    private val _voiceConversation = MutableStateFlow(false)
+    /** Whether this Rome offers a voice conversation: an empty message field shows its button. */
+    val voiceConversation: StateFlow<Boolean> = _voiceConversation.asStateFlow()
+
+    /** The Rome's one voice conversation, which goes on whatever is on screen. */
+    val calls: ConversationController? = phone?.let { ConversationController(api, scope, it, front, ::shownChat) }
+
+    /** The voice a conversation speaks in, for Settings' row and its Voice page. */
+    val conversationVoice: ConversationVoice? = samples?.let { ConversationVoice(scope, api::voiceSpeaking, api::saveVoiceSpeaking, api::voiceSample, it) }
+
     private val _chats = MutableStateFlow<List<ConciergeChat>>(emptyList())
     /** The main Chat first, then the topic chats in the order Rome lists them, pinned first. */
     val chats: StateFlow<List<ConciergeChat>> = _chats.asStateFlow()
@@ -115,6 +142,16 @@ class Workspace(
      * shows, on the stack more than once too, the chat on screen included.
      */
     val pages: StateFlow<List<Screen>> = _pages.asStateFlow()
+
+    /**
+     * The chats left with a message or a model pick still on its way, each with the wait for its end.
+     * The chat opened again meanwhile goes on in the same store, so what is sent next keeps its place
+     * in line and the model picked still shows (iOS keeps such a store too).
+     */
+    private val leaving = mutableMapOf<ChatStore, Job>()
+
+    /** The chats on screen or under it. */
+    private fun openStores(): List<ChatStore> = (listOfNotNull(_current.value) + _pages.value.mapNotNull { it.chat }).distinct()
 
     private val _task = MutableStateFlow<ChatStore?>(null)
     /** The topmost task chat on [pages]; null when none is open. */
@@ -165,6 +202,15 @@ class Workspace(
     val activity: StateFlow<Map<String, JsonObject>> = _activity.asStateFlow()
     private val activityAt = mutableMapOf<String, Double>()
 
+    private val _modelOptions = MutableStateFlow<ModelOptions?>(null)
+    /** The models a chat can be set to; null until read, and on a Rome from before the list. */
+    val modelOptions: StateFlow<ModelOptions?> = _modelOptions.asStateFlow()
+
+    /** Reads the models again, since a login changes which ones run. A failed read keeps what is shown. */
+    fun readModels() {
+        scope.launch { runCatching { api.modelOptions() }.onSuccess { _modelOptions.value = it } }
+    }
+
     private val _agentPage = MutableStateFlow<AgentTab?>(null)
     /** The Agent page of the Concierge chat on screen, on this tab; null while closed. */
     val agentPage: StateFlow<AgentTab?> = _agentPage.asStateFlow()
@@ -203,7 +249,7 @@ class Workspace(
 
     /**
      * Shows what this phone kept from the Rome's last open (its chats, its agent's name, whether it
-     * takes dictation), before anything is read. Returns the main Chat's id; null when nothing was kept.
+     * takes dictation and voice conversations), before anything is read. Returns the main Chat's id; null when nothing was kept.
      */
     suspend fun restore(): String? {
         // The folders a new topic chat's blank page picked, before a first send can start one.
@@ -213,6 +259,7 @@ class Workspace(
         if (_chats.value.isEmpty()) setChats(kept.chats)
         if (_agentName.value == null) _agentName.value = kept.agentName
         _voiceInput.value = kept.voiceInput
+        _voiceConversation.value = kept.voiceConversation
         return kept.mainChat
     }
 
@@ -248,6 +295,7 @@ class Workspace(
                     readAgentName()
                     readVoiceInput()
                     readAccount()
+                    readModels()
                 }
                 else -> Unit
             }
@@ -322,10 +370,18 @@ class Workspace(
         voiceRead = scope.launch {
             do {
                 retryVoiceRead = false
-                val available = runCatching { api.voiceInput().available }.getOrNull()
+                val input = runCatching { api.voiceInput() }.getOrNull()
                 currentCoroutineContext().ensureActive()
-                if (available != null) {
-                    _voiceInput.value = available
+                if (input != null) {
+                    _voiceInput.value = input.available
+                    _voiceProblem.value = input.placeUnknown.takeIf { input.place == null }
+                    keepLaunch()
+                }
+                // Kept as it was when the Rome cannot say now; one older than voice conversations never can.
+                val conversation = runCatching { api.voiceConversation().available }.getOrNull()
+                currentCoroutineContext().ensureActive()
+                if (conversation != null) {
+                    _voiceConversation.value = conversation
                     keepLaunch()
                 }
             } while (retryVoiceRead)
@@ -335,7 +391,7 @@ class Workspace(
     /** Keeps what was read, for the next launch to show before it reads again. Only a workspace that showed chats keeps. */
     private fun keepLaunch() {
         if (!loaded && !restored) return
-        transcripts?.keepLaunch(TranscriptCache.Launch(_chats.value.map { it.copy(activity = null) }, _voiceInput.value, _agentName.value))
+        transcripts?.keepLaunch(TranscriptCache.Launch(_chats.value.map { it.copy(activity = null) }, _voiceInput.value, _agentName.value, _voiceConversation.value))
     }
 
     private fun onRead(chatId: String) {
@@ -345,6 +401,24 @@ class Workspace(
         refreshChats()
     }
 
+    /** The Concierge chat with this id on this phone's screens, on top or under another page. */
+    private fun shownChat(chatId: String): ChatStore? =
+        (listOfNotNull(_current.value) + _pages.value.mapNotNull { it.chat }).firstOrNull { it.concierge && it.sessionId == chatId }
+
+    /** Starts a voice conversation in `store`'s chat; on a blank page, in the chat it then makes. */
+    fun startConversation(store: ChatStore) {
+        calls?.start(store.sessionId, if (store.blank) store::makeForVoice else null)
+    }
+
+    /** The line on another page while a voice conversation runs: its chat in front, as from the drawer. */
+    fun returnToConversation() {
+        val call = calls?.call?.value ?: return
+        val chatId = call.chatId ?: return
+        if (!call.active || call.makingChat) return
+        _current.value?.takeIf { it.sessionId == chatId }?.closeThread()
+        open(chatId)
+    }
+
     fun open(chatId: String) {
         if (_current.value?.sessionId == chatId) {
             closeAgentPage()
@@ -352,7 +426,39 @@ class Workspace(
             setPages(emptyList())
             return
         }
-        show(ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead))
+        show { storeOf(chatId) }
+    }
+
+    /** The chat's store: the one it is open in, or was left in with something on its way, else a new one. */
+    private fun storeOf(chatId: String, concierge: Boolean = true): ChatStore {
+        val held = (openStores() + leaving.keys).firstOrNull { it.concierge == concierge && it.sessionId == chatId }
+        if (held != null) {
+            leaving.remove(held)?.cancel()
+            return held
+        }
+        return if (concierge) ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead)
+        else ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts)
+    }
+
+    private fun begin(store: ChatStore, empty: Boolean = false) {
+        if (!store.started) store.start(empty, visibility(store))
+    }
+
+    /** The guardian left the chat: it stops, once what it is sending has gone. */
+    private fun leave(store: ChatStore) {
+        if (store.sending.value) stopWhenSent(store) else store.stop()
+    }
+
+    private fun stopWhenSent(store: ChatStore) {
+        store.closeThread()
+        drafts?.writeNow()
+        leaving[store] = scope.launch {
+            // A chat just made takes its first messages right after this ([makeChat]).
+            yield()
+            store.sending.first { !it }
+            leaving.remove(store)
+            store.stop()
+        }
     }
 
     /**
@@ -372,7 +478,7 @@ class Workspace(
         // stays in its own slot, and comes back into the next blank page. One whose chat the
         // server turned down is back in the composer, and stays there on the fresh page.
         if (!failed) drafts?.save(NEW_CHAT, Draft("", emptyList()))
-        show(ChatStore(NEW_CHAT, api, live, scope, drafts = drafts, make = ::makeChat))
+        show { ChatStore(NEW_CHAT, api, live, scope, drafts = drafts, make = ::makeChat) }
     }
 
     /**
@@ -391,13 +497,17 @@ class Workspace(
         setChats(TopicList.added(_chats.value, chat))
         // The next launch, offline too, lists it.
         keepLaunch()
-        val store = ChatStore(chat.id, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead)
-        // If the blank page is gone, no bubble can offer Retry. A failed send must return to the draft.
+        val store = storeOf(chat.id)
         when {
-            _current.value !== blank || closed -> store.stop()
+            closed -> store.stop()
+            // The blank page is gone: the chat only sends, and a failed send returns to its draft once it stops.
+            _current.value !== blank -> if (store !in openStores()) {
+                begin(store, empty = true)
+                stopWhenSent(store)
+            }
             // Search, the Apps page or a page opened meanwhile stays over the chat as it was.
             _search.value != null || _pages.value.isNotEmpty() -> replaceCurrent(store, empty = true)
-            else -> show(store, empty = true)
+            else -> show(empty = true) { store }
         }
         return store
     }
@@ -430,23 +540,26 @@ class Workspace(
     /** Whether `store` is the chat the guardian sees, as it changes. */
     private fun visibility(store: ChatStore): Flow<Boolean> = seen.map { it === store }
 
-    private fun show(store: ChatStore, empty: Boolean = false) {
+    /** `store` is asked for once the pages over the chat are gone: one of them may have been the same chat. */
+    private fun show(empty: Boolean = false, store: () -> ChatStore) {
         closeAgentPage()
         closeSearch()
         setPages(emptyList())
-        replaceCurrent(store, empty)
+        replaceCurrent(store(), empty)
     }
 
     // A first send can finish under Search or the pages over the chat without dismissing them.
     private fun replaceCurrent(store: ChatStore, empty: Boolean) {
         moves += 1
-        _current.value?.takeIf { old -> _pages.value.none { it.chat === old } }?.stop()
-        _current.value = store.also { it.start(empty, visibility(it)) }
+        _current.value?.takeIf { old -> _pages.value.none { it.chat === old } }?.let(::leave)
+        _current.value = store
+        begin(store, empty)
         // A blank page has no tasks yet.
         _tasks.value?.stop()
         _tasks.value = if (store.blank) null else TaskListStore(store.sessionId, api, live, scope).also { it.start() }
         _taskLinks.value?.stop()
         _taskLinks.value = if (store.blank) null else TaskLinkStore(store.sessionId, api, live, scope).also { it.start() }
+        calls?.chatShown()
     }
 
     /** Opens the Search page over the chat on screen. */
@@ -559,6 +672,20 @@ class Workspace(
     /** The AI accounts and default model, for Settings' AI Tools row and page. */
     val aiModel = AiModelStore(api, scope)
 
+    /**
+     * The default or a login changed, which can change the model of any chat. The server announces
+     * neither, and Settings covers a chat without closing it, so the open ones are read again.
+     */
+    private val watchDefault = scope.launch {
+        aiModel.state.mapNotNull { it.status }
+            .map { listOf(it.defaultProvider?.provider, it.claude?.loggedIn, it.codex?.loggedIn) }
+            .distinctUntilChanged()
+            .collect {
+                readModels()
+                (openStores() + leaving.keys).forEach { it.readChat() }
+            }
+    }
+
     /** The Rome's accounts and services, for Settings' Connections and the pages it opens. */
     val connections = ServiceConnections(api, scope, InstanceApi.originOf(api.originUrl))
 
@@ -575,6 +702,9 @@ class Workspace(
 
     fun openSettings() {
         setSettings(listOf(SettingsPage.Main))
+        // Rome Cloud can move voice input, or turn it off, at any time.
+        readVoiceInput()
+        if (_voiceConversation.value) conversationVoice?.load()
         if (_release.value == null) scope.launch { runCatching { api.release() }.onSuccess { _release.value = it } }
         aiModel.refreshSoon()
     }
@@ -641,6 +771,7 @@ class Workspace(
     /** A login whose page left the stack stops, on the server too. */
     private fun setSettings(pages: List<SettingsPage>) {
         _settings.value = pages
+        if (SettingsPage.Voice !in pages) conversationVoice?.stopSample()
         if (SettingsPage.ChatGptLogin !in pages) {
             _chatGptLogin.value?.cancel()
             _chatGptLogin.value = null
@@ -658,10 +789,9 @@ class Workspace(
     fun openTask(chatId: String) {
         val opened = { it: Screen -> it is Screen.Task && it.store.sessionId == chatId }
         if (shownOrUnder(opened)) return
-        val held = _pages.value.firstOrNull(opened)?.chat
-        val store = held ?: ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts)
+        val store = storeOf(chatId, concierge = false)
         push(Screen.Task(store))
-        if (held == null) store.start(visibility = visibility(store))
+        begin(store)
     }
 
     /** Puts `page` on top of the stack. */
@@ -699,7 +829,7 @@ class Workspace(
         _pages.value = next
         _task.value = next.lastOrNull { it is Screen.Task }?.chat
         val kept = next.mapNotNull { it.chat }.toSet() + listOfNotNull(_current.value)
-        old.mapNotNull { it.chat }.distinct().filter { it !in kept }.forEach { it.stop() }
+        old.mapNotNull { it.chat }.distinct().filter { it !in kept }.forEach(::leave)
         val lists = next.mapNotNull { (it as? Screen.AppChat)?.lists }.toSet()
         old.mapNotNull { (it as? Screen.AppChat)?.lists }.distinct().filter { it !in lists }.forEach { it.stop() }
         // Outputs are read only while an Agent page shows them.
@@ -790,14 +920,14 @@ class Workspace(
         val pages = _pages.value
         // The app's page closed by now: its chat no longer opens.
         if (pages.none { it is Screen.Web && it.page === from }) return
-        val held = (listOfNotNull(_current.value) + pages.mapNotNull { it.chat }).firstOrNull { it.concierge && it.sessionId == chatId }
+        val held = openStores().firstOrNull { it.concierge && it.sessionId == chatId }
         if (held != null && shownOrUnder { it.chat === held }) return then(held)
-        val store = held ?: ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead)
+        val store = storeOf(chatId)
         // The same chat further down has its lists already.
         val lists = pages.firstNotNullOfOrNull { (it as? Screen.AppChat)?.takeIf { page -> page.store === store }?.lists }
             ?: AgentLists(TaskListStore(chatId, api, live, scope).also { it.start() }, OutputsStore(chatId, api, live, scope))
         push(Screen.AppChat(store, app, lists))
-        if (held == null) store.start(visibility = visibility(store))
+        begin(store)
         then(store)
     }
 
@@ -835,6 +965,7 @@ class Workspace(
             // Back from a connect's page in the browser.
             connections.returned()
             cards.returned()
+            calls?.cameToFront()
             live.resume(afterUpgrade = pendingUpgrade)
             if (!pendingUpgrade) {
                 if (loaded) readVoiceInput()
@@ -972,8 +1103,23 @@ class Workspace(
         return true
     }
 
+    /** Archives a task chat and leaves it. Returns whether the server took it. */
+    suspend fun archiveTask(chatId: String): Boolean = changeTopic { api.archiveChat(chatId) }.also { if (it) leaveTask(chatId) }
+
+    /** Deletes a task chat for good and leaves it. Returns whether the server took it. */
+    suspend fun deleteTask(chatId: String): Boolean = changeTopic { api.deleteChat(chatId) }.also { if (it) leaveTask(chatId) }
+
+    private fun leaveTask(chatId: String) {
+        val left = _pages.value.filterNot { it is Screen.Task && it.store.sessionId == chatId }
+        // The guardian may have gone back already: then nothing on screen changes.
+        if (left.size != _pages.value.size) setPages(left)
+        readSessions()
+    }
+
     /** A topic chat archived or deleted: it leaves the list, and when it is on screen, the main Chat shows. */
     private fun dropTopic(chatId: String) {
+        // A voice conversation there has nowhere to send its turns.
+        if (calls?.call?.value?.runsIn(chatId) == true) calls.end()
         listChanged += 1
         _chats.value = _chats.value.filter { it.id != chatId }
         // The next launch, offline too, no longer lists it.
@@ -983,14 +1129,17 @@ class Workspace(
         // From the drawer over the Apps page, Search or a page: they stay, over the main Chat.
         if (_search.value == null && _pages.value.isEmpty()) return open(main.id)
         closeAgentPage()
-        replaceCurrent(ChatStore(main.id, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead), empty = false)
+        replaceCurrent(storeOf(main.id), empty = false)
     }
 
     private var closed = false
 
     fun close() {
         closed = true
+        calls?.end()
+        conversationVoice?.stopSample()
         watchFront.cancel()
+        watchDefault.cancel()
         listRead?.cancel()
         voiceRead?.cancel()
         accountRead?.cancel()
@@ -998,8 +1147,9 @@ class Workspace(
         _claudeLogin.value?.stop()
         connections.stop()
         cards.stop()
-        _current.value?.stop()
-        _pages.value.mapNotNull { it.chat }.distinct().forEach { it.stop() }
+        leaving.values.forEach { it.cancel() }
+        (openStores() + leaving.keys).forEach { it.stop() }
+        leaving.clear()
         _pages.value.forEach { (it as? Screen.AppChat)?.lists?.stop() }
         _search.value?.stop()
         _tasks.value?.stop()

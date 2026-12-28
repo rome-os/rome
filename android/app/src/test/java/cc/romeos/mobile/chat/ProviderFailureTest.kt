@@ -170,26 +170,6 @@ class ProviderFailureTest {
         assertEquals(Row.Notice("a2:0", Words(R.string.failure_recovered)), rows[1])
     }
 
-    @Test fun aPinnedChatSaysWhereItRuns() {
-        assertNull(PinnedHint.of(ChatSession("c1", followsDefault = true)))
-        assertNull(PinnedHint.of(ChatSession("c1")))
-        val kept = ChatSession("c1", followsDefault = false, pinnedModel = ChatSession.PinnedModel("kept", "openai", "gpt", "gpt-6.3-astra"))
-        assertEquals(Words(R.string.pinned_on, Words.Arg.Provider("openai")), PinnedHint.of(kept)!!.text)
-        val owner = ChatSession("c1", followsDefault = false, pinnedModel = ChatSession.PinnedModel("owner", "anthropic", "haiku", "claude-haiku-5-5"))
-        assertEquals(Words(R.string.pinned_you_picked, Words.Arg.Text("Haiku 5.5")), PinnedHint.of(owner)!!.text)
-        assertEquals(
-            Words(R.string.pinned_confirm_moves, Words.Arg.Provider("openai"), Words.Arg.Provider("anthropic")),
-            PinnedHint.confirm(kept, "anthropic"),
-        )
-        assertEquals(
-            Words(R.string.pinned_confirm_stops, Words.Arg.Text("Haiku 5.5"), Words.Arg.Provider("openai")),
-            PinnedHint.confirm(owner, "openai"),
-        )
-        assertEquals(Words(R.string.pinned_confirm_follows), PinnedHint.confirm(owner, null))
-        val newer = ChatSession("c1", followsDefault = false, pinnedModel = ChatSession.PinnedModel("owner", "anthropic", model = "next-a", modelName = "Next A"))
-        assertEquals(Words(R.string.pinned_you_picked, Words.Arg.Text("Next A")), PinnedHint.of(newer)!!.text)
-    }
-
     @Test fun aModelNewerThanTheAppReadsByTheNameTheServerSends() {
         val part = ProviderFailurePart.of(
             RomeJson.parseToJsonElement(

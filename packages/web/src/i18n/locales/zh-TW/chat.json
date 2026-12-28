@@ -222,8 +222,7 @@
     "draftApp": "應用程式",
     "quickBar": {
       "label": "聊天快捷入口",
-      "chat": "對話資訊",
-      "info": "資訊",
+      "foldersNow": "工作目錄：{{folders}}",
       "editMemory": "編輯",
       "openMemory": "在記憶頁開啟",
       "writeMemory": "寫第一條",
@@ -860,10 +859,13 @@
     "mute": "靜音",
     "unmute": "取消靜音",
     "end": "結束語音對話",
+    "hangUp": "結束",
+    "fold": "收起",
+    "unfold": "展開",
+    "took": "語音對話 {{time}}",
     "state": {
-      "listening": "在聽",
-      "thinking": "在想",
-      "speaking": "在說",
+      "connecting": "正在接通",
+      "reconnecting": "重連中",
       "muted": "已靜音"
     },
     "inProgress": "語音對話進行中",
@@ -1109,7 +1111,6 @@
     }
   },
   "chatSettings": {
-    "name": "名稱",
     "folders": "工作目錄",
     "noFolders": "還沒有工作目錄。",
     "addFolder": "新增目錄",
@@ -1117,9 +1118,7 @@
     "onDevice": "{{folder}} · {{device}}",
     "pathOnDevice": "{{device}} 上的 {{path}}",
     "loadFailed": "無法載入設定。",
-    "memory": "記憶",
-    "readOnly": "這裡不能修改這些設定。",
-    "ownerName": "所有者：{{owner}}"
+    "memory": "記憶"
   },
   "connectionChat": {
     "platform": "原平台",

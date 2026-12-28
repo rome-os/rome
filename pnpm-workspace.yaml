@@ -9,6 +9,7 @@
 # non-entry line, so an interspersed comment would leak the glob into the image.
 packages:
   - "packages/*"
+  - "packages/core/opencode-worker"
   - "rome_apps/*"
   - "example_apps/*"
   - "tests/midscene"
@@ -25,6 +26,8 @@ preferWorkspacePackages: true
 # fails the install, so unneeded scripts must be listed with `false` rather
 # than omitted.
 allowBuilds:
+  # The OpenCode worker disables file watching. No native build is needed.
+  "@parcel/watcher": false
   bcrypt: true
   esbuild: true
   fsevents: false

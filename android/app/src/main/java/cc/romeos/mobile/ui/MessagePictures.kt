@@ -1,8 +1,12 @@
 package cc.romeos.mobile.ui
 
 import android.util.LruCache
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,7 +39,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.ChatLinks
+import cc.romeos.mobile.chat.FileOpening
 import cc.romeos.mobile.chat.PictureItem
 import cc.romeos.mobile.chat.PictureLayout
 import cc.romeos.mobile.chat.PictureSet
@@ -78,10 +86,14 @@ private fun openPicture(): ((String) -> Unit)? = (LocalImageTransformer.current 
  * middle, with 12 dp corners.
  * A 180 dp box with a spinner while it loads; one that does not load leaves a 120 dp tile,
  * and a tap tries again. The instance's own load at [Pictures.CHAT_WIDTH]; a tap opens the
- * viewer among the reply's pictures.
+ * viewer among the reply's pictures. A video or audio file written as an image is a [MediaTile].
  */
 @Composable
 fun ReplyPicture(link: String, alt: String?, modifier: Modifier = Modifier) {
+    ChatLinks.media(link)?.let {
+        MediaTile(link, it, alt, modifier.replySize(null, fallback = 120f))
+        return
+    }
     val open = openPicture()
     val address = remember(link) { Pictures.address(link, ImageAuth.session?.origin, Pictures.CHAT_WIDTH) }
     var pixels by remember(address) { mutableStateOf(PictureSizes[address]) }
@@ -150,6 +162,53 @@ private fun PictureFailed(alt: String?, modifier: Modifier, retry: () -> Unit) {
     }
 }
 
+/** The size of a [MediaTile] in a line of text or a table cell, in dp. */
+internal val InlineMediaSize = Size(200f, 120f)
+
+/**
+ * A video or audio file written as an image, as on iOS: a play button over the file's kind and
+ * name, on the fill. A tap opens it as a text link to it does. Under a set's tile the caption
+ * names it, so a `captioned` tile shows its kind alone.
+ */
+@Composable
+internal fun MediaTile(link: String, opening: FileOpening, name: String?, modifier: Modifier, captioned: Boolean = false) {
+    val links = LocalUriHandler.current
+    val kind = stringResource(if (opening == FileOpening.Video) R.string.type_video else R.string.type_audio)
+    val named = name?.takeIf { it.isNotBlank() }
+    val label = named?.takeUnless { captioned } ?: kind
+    val sub = MaterialTheme.colorScheme.onSurfaceVariant
+    val touch = remember { MutableInteractionSource() }
+    val pressed by touch.collectIsPressedAsState()
+    // The button tightens its corners under a press, as Expressive's own buttons do.
+    val corner by animateDpAsState(if (pressed) 14.dp else 24.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "play")
+    Column(
+        modifier
+            .clip(PictureCorner)
+            .background(surfaceColors().fill)
+            .clickable(touch, LocalIndication.current, onClickLabel = stringResource(R.string.play_media), role = Role.Button) { links.openUri(link) }
+            .semantics { if (captioned && named != null) contentDescription = named }
+            .padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier.size(48.dp).background(sub, RoundedCornerShape(corner)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(RomeIcons.PlayFilled, contentDescription = null, tint = surfaceColors().fill)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                if (opening == FileOpening.Video) RomeIcons.Video else RomeIcons.Audio,
+                contentDescription = kind.takeIf { it != label },
+                tint = sub,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(label, style = MaterialTheme.typography.labelMedium, color = sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
 @Composable
 private fun Spinner() {
     CircularProgressIndicator(
@@ -200,10 +259,15 @@ fun ReplyPictureSet(set: PictureSet) {
 /**
  * One picture of a set in a frame of a fixed shape, `aspect` wide for each unit of height,
  * filled and cropped, with 12 dp corners and the host of an outside picture on its corner.
- * One that does not load leaves the frame holding the failed tile, so the set keeps its shape.
+ * One that does not load leaves the frame holding the failed tile, so the set keeps its shape,
+ * and a video or audio file is a [MediaTile] in it.
  */
 @Composable
 private fun PictureTile(item: PictureItem, aspect: Float, modifier: Modifier) {
+    ChatLinks.media(item.link)?.let {
+        MediaTile(item.link, it, item.title, modifier.aspectRatio(aspect), captioned = true)
+        return
+    }
     val open = openPicture()
     val origin = ImageAuth.session?.origin
     val address = remember(item.link, origin) { Pictures.address(item.link, origin, Pictures.CHAT_WIDTH) }

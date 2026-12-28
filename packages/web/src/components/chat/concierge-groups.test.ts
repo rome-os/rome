@@ -114,6 +114,14 @@ describe("buildConciergeItems", () => {
     expect(items[2]).toMatchObject({ kind: "notice", outage: { outageId: "o1" } });
   });
 
+  it("draws a voice conversation that took place as a notice", () => {
+    const call = { type: "voice_call", seconds: 125 };
+    const message = { ...say("call", 1_000, "host"), content: JSON.stringify([call]) };
+    const items = build([agentRow(say("before", 0)), agentRow(message)]);
+    expect(shape(items)).toEqual(["sep", "A:before", "notice"]);
+    expect(items[2]).toMatchObject({ kind: "notice", call: { seconds: 125 } });
+  });
+
   it("keeps the earlier model on a model-switch notice", () => {
     const items = build([
       {
