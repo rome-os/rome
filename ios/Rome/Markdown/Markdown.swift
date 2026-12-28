@@ -914,6 +914,7 @@ struct MarkdownText: View {
     @Environment(\.openTaskChat) private var openTaskChat
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.chatImage) private var chatImage
 
     /// The message's images, for paging in the viewer.
     private var gallery: [ViewerImage] { Self.gallery(blocks, origin: origin) }
@@ -1068,7 +1069,24 @@ struct MarkdownText: View {
 
     /// A fenced code block, unwrapped in a sideways scroll. A diagram that
     /// cannot be drawn shows its source this way too.
+    @ViewBuilder
     private func code(_ text: String, at position: Int) -> some View {
+        if chatImage != nil {
+            // An image does not scroll, so its lines wrap.
+            Text(text)
+                .romeFont(13, design: .monospaced)
+                .lineSpacing(4)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Palette.fill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        } else {
+            scrollingCode(text, at: position)
+        }
+    }
+
+    private func scrollingCode(_ text: String, at position: Int) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             Text(text)
                 .romeFont(13, design: .monospaced)
@@ -1187,6 +1205,7 @@ struct MarkdownTable: View {
     /// Nil draws each picture as its description, as `textOnly` text must.
     var onOpen: ((Int) -> Void)?
     @Environment(\.instanceOrigin) private var origin
+    @Environment(\.chatImage) private var chatImage
     /// The bubble's width for the table, once laid out.
     @State private var shown: CGFloat?
 
@@ -1195,6 +1214,8 @@ struct MarkdownTable: View {
     /// The narrowest a column gets to keep its pictures inside the bubble.
     /// Past it, the table scrolls sideways.
     static let minPictureColumn: CGFloat = 120
+    /// The same in an image, where the table cannot scroll.
+    static let minFittedPicture: CGFloat = 60
 
     /// The widest a column grows. With pictures in its cells, the columns
     /// share the bubble's width, so no picture is cut at the bubble's edge.
@@ -1204,11 +1225,31 @@ struct MarkdownTable: View {
         return min(maxColumn, max(minPictureColumn, share))
     }
 
+    @ViewBuilder
     var body: some View {
         // Where each cell's pictures start in `images(header:rows:)`.
         let firstImages = Self.firstImages(header: header, rows: rows)
         let pictures = onOpen != nil && !Self.images(header: header, rows: rows).isEmpty
         let cap = Self.columnCap(columns: header.count, pictures: pictures, shown: shown)
+        if chatImage != nil {
+            // An image does not scroll, so its columns share the bubble's
+            // width, in smaller type when their longest words do not fit.
+            let (size, words) = Self.fitting(header: header, rows: rows, fontSize: fontSize)
+            let cap = Self.columnCap(columns: header.count, pictures: pictures, shown: ChatImage.bubbleText)
+            WrappedTable(longestWords: words) {
+                ForEach(Array(([header] + rows).enumerated()), id: \.offset) { line, row in
+                    ForEach(Array(row.enumerated()), id: \.offset) { column, cell in
+                        self.cell(cell, column: column, weight: line == 0 ? .medium : .regular, firstImage: firstImages[line][column], cap: cap, fontSize: size)
+                    }
+                    Rectangle().fill(line < rows.count ? Palette.hair : .clear)
+                }
+            }
+        } else {
+            scrolling(firstImages: firstImages, cap: cap)
+        }
+    }
+
+    private func scrolling(firstImages: [[Int]], cap: CGFloat) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             Grid(horizontalSpacing: 16, verticalSpacing: 0) {
                 GridRow(alignment: .firstTextBaseline) {
@@ -1240,7 +1281,8 @@ struct MarkdownTable: View {
         }
     }
 
-    private func cell(_ text: String, column: Int, weight: Font.Weight, firstImage: Int, cap: CGFloat) -> some View {
+    private func cell(_ text: String, column: Int, weight: Font.Weight, firstImage: Int, cap: CGFloat, fontSize: CGFloat? = nil) -> some View {
+        let fontSize = fontSize ?? self.fontSize
         let alignment = column < alignments.count ? alignments[column] : .leading
         let frame: Alignment = alignment == .center ? .center : alignment == .trailing ? .trailing : .leading
         let pieces = onOpen == nil ? [MarkdownBlock.paragraph(text)] : Self.pieces(text)
@@ -1249,7 +1291,7 @@ struct MarkdownTable: View {
                 if case .image(let alt, let src) = piece {
                     let image = firstImage + pieces[..<index].filter(Self.isImage).count
                     MarkdownImageView(source: ImageSource(src: src, origin: origin), alt: alt, src: src) { onOpen?(image) }
-                        .frame(width: cap)
+                        .frame(minWidth: chatImage == nil ? cap : nil, idealWidth: cap, maxWidth: cap)
                         // The row's text lines up with the picture's top, not its bottom.
                         .alignmentGuide(.firstTextBaseline) { $0[.top] + fontSize }
                 } else if case .paragraph(let words) = piece {
@@ -1264,6 +1306,34 @@ struct MarkdownTable: View {
         }
         .frame(maxWidth: .infinity, alignment: frame)
         .padding(.vertical, 7)
+    }
+
+    /// The largest type at which the columns of an image's table fit their
+    /// longest words, and those words' widths. CJK text breaks anywhere, and
+    /// counts as words of up to three characters. A picture keeps `minFittedPicture`.
+    nonisolated static func fitting(header: [String], rows: [[String]], fontSize: CGFloat) -> (size: CGFloat, words: [CGFloat]) {
+        func isCJK(_ character: Character) -> Bool { (character.unicodeScalars.first?.value ?? 0) >= 0x2E80 }
+        let cells = header.indices.map { column in
+            ([header] + rows).filter { column < $0.count }.flatMap { pieces($0[column]) }
+        }
+        let words = cells.map { pieces in
+            pieces.flatMap { piece -> [String] in
+                guard case .paragraph(let text) = piece else { return [] }
+                let shown = String(MarkdownParser.inline(text).characters)
+                return shown.split { $0.isWhitespace || isCJK($0) }.map(String.init) + shown.split { !isCJK($0) }.map { String($0.prefix(3)) }
+            }
+        }
+        let least = cells.map { $0.contains(where: isImage) ? minFittedPicture : 0 }
+        let room = ChatImage.bubbleText - WrappedTable.gap * CGFloat(max(0, header.count - 1))
+        var size = fontSize
+        while true {
+            let font = UIFont.systemFont(ofSize: size, weight: .semibold)
+            let widths = zip(words, least).map { words, least in
+                words.map { ($0 as NSString).size(withAttributes: [.font: font]).width.rounded(.up) }.reduce(least, max)
+            }
+            if widths.reduce(0, +) <= room || size <= fontSize * 0.7 { return (size, widths) }
+            size -= 0.5
+        }
     }
 
     /// A cell's text and pictures in order, as a paragraph's are split
@@ -1327,5 +1397,80 @@ struct CappedWidth: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
+    }
+}
+
+/// A table's cells, row by row, each row's hairline after it, in columns that
+/// share the width offered. A column that needs less than an equal share keeps
+/// its own width, and one whose longest word needs more gets that much. The
+/// others split the rest and wrap.
+struct WrappedTable: Layout {
+    /// By column.
+    let longestWords: [CGFloat]
+    private var columns: Int { longestWords.count }
+    static let gap: CGFloat = 10
+    static let line: CGFloat = 0.5
+
+    /// The columns' widths in `total`, from the widths they ask for.
+    nonisolated static func widths(_ ideal: [CGFloat], longestWords: [CGFloat], in total: CGFloat) -> [CGFloat] {
+        let room = max(0, total - gap * CGFloat(max(0, ideal.count - 1)))
+        guard ideal.reduce(0, +) > room else { return ideal }
+        let least = zip(ideal, longestWords).map { min($0, $1) }
+        // Not even the longest words fit: the longest break, and narrow columns keep theirs.
+        let breaks = least.reduce(0, +) >= room
+        // The widest share at which every column fits, each between its least and its own width.
+        func widths(share: CGFloat) -> [CGFloat] {
+            zip(ideal, least).map { breaks ? min($1, share) : min($0, max($1, share)) }
+        }
+        var low: CGFloat = 0, high = room
+        while high - low > 0.5 {
+            let middle = (low + high) / 2
+            if widths(share: middle).reduce(0, +) > room { high = middle } else { low = middle }
+        }
+        return widths(share: low)
+    }
+
+    private struct Placed {
+        var frames: [CGRect] = []
+        var size = CGSize.zero
+    }
+
+    private func place(_ subviews: Subviews, in width: CGFloat?) -> Placed {
+        guard columns > 0 else { return Placed() }
+        let stride = columns + 1
+        let rows = subviews.count / stride
+        let ideal = (0..<columns).map { column in
+            (0..<rows).map { subviews[$0 * stride + column].sizeThatFits(.unspecified).width.rounded(.up) }.max() ?? 0
+        }
+        let widths = width.map { Self.widths(ideal, longestWords: longestWords, in: $0) } ?? ideal
+        let total = widths.reduce(0, +) + Self.gap * CGFloat(columns - 1)
+        var placed = Placed()
+        var y: CGFloat = 0
+        for row in 0..<rows {
+            let sizes = (0..<columns).map { subviews[row * stride + $0].dimensions(in: ProposedViewSize(width: widths[$0], height: nil)) }
+            let baseline = sizes.map { $0[.firstTextBaseline] }.max() ?? 0
+            var x: CGFloat = 0
+            var bottom = y
+            for column in 0..<columns {
+                let top = y + baseline - sizes[column][.firstTextBaseline]
+                placed.frames.append(CGRect(x: x, y: top, width: widths[column], height: sizes[column].height))
+                bottom = max(bottom, top + sizes[column].height)
+                x += widths[column] + Self.gap
+            }
+            placed.frames.append(CGRect(x: 0, y: bottom, width: total, height: Self.line))
+            y = bottom + Self.line
+        }
+        placed.size = CGSize(width: total, height: y)
+        return placed
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        place(subviews, in: proposal.width).size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (subview, frame) in zip(subviews, place(subviews, in: proposal.width).frames) {
+            subview.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
     }
 }

@@ -679,7 +679,21 @@ enum SnapshotRunner {
                     if order.count > 1 { share.toggle(order[order.count - 2]) }
                 }
             }
+            // The picked turns as an image, in its preview; then a wide table's.
+            await capture("61b-share-image", style: styleName, in: directory, wait: 4) { createShareImage("topic-trip", in: model, dark: style == .dark) }
+            model.workspace?.topicStore("topic-trip").share.image = nil
             model.workspace?.topicStore("topic-trip").share.cancel()
+            await capture("61c-share-image-table", style: styleName, in: directory, wait: 5) {
+                model.debugCommand = .section(.topic("topic-table"))
+                Task {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard let share = model.workspace?.topicStore("topic-table").share else { return }
+                    share.begin(turn: share.turns?.order.first)
+                    createShareImage("topic-table", in: model, dark: style == .dark)
+                }
+            }
+            model.workspace?.topicStore("topic-table").share.image = nil
+            model.workspace?.topicStore("topic-table").share.cancel()
             // A task chat: its brief, a card, starts the first turn.
             await capture("64-share-task", style: styleName, in: directory, wait: 2.5) {
                 model.debugCommand = .route([.taskChat(chatId: "chat-login", title: demoText("修复登录页样式", "Fix the sign-in page styles"))])
@@ -1038,6 +1052,16 @@ enum SnapshotRunner {
             }
             try? await Task.sleep(for: .milliseconds(200))
         }
+    }
+
+    /// Draws a topic's picked turns, as Create image does.
+    private static func createShareImage(_ topic: String, in model: AppModel, dark: Bool) {
+        guard let workspace = model.workspace else { return }
+        let backend = workspace.backend
+        let loaders = ChatImage.Loaders(
+            asset: { try await backend.asset(path: $0, width: $1) }, api: { try await backend.apiFile(path: $0, query: $1) },
+            pictures: InstancePictures(backend: backend))
+        Task { await workspace.topicStore(topic).share.createImage(loaders: loaders, look: .init(dark: dark)) }
     }
 
     private static func capture(
