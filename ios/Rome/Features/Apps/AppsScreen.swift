@@ -89,9 +89,10 @@ struct AppsScreen: View {
         .onChange(of: offScreen) { _, covered in
             if !covered { recentIDs = RecentApps(host: workspace.host).ids() }
         }
-        // A write from an app's menu, here or in the app, reads the list again.
+        // The list kept on this phone lands, or a write from an app's menu,
+        // here or in the app, reads the list again.
         .onChange(of: workspace.appsCache) { _, kept in
-            if let kept, apps != nil, apps != kept { apps = kept }
+            if let kept, apps != kept { apps = kept }
         }
         .appActionsHost(store: workspace.appActions, confirming: $confirming, showsNotice: false)
         .sheet(item: $detailsPage, onDismiss: {

@@ -16,8 +16,15 @@ final class TopicChatsStore {
     private let backend: RomeBackend
     /// The chat list, shared with the task cards: what a chat is.
     private let list: ChatListStore
-    private(set) var chats: [ConciergeChat] = []
-    private(set) var loaded = false
+    private(set) var chats: [ConciergeChat] = [] { didSet { keepSoon() } }
+    /// A list shows: one read from the instance, or the one kept on this phone.
+    private(set) var loaded = false { didSet { keepSoon() } }
+    /// Why the last read failed; nil once one works.
+    private(set) var loadError: APIError?
+    /// Where the list is kept for the next launch; nil keeps nothing.
+    @ObservationIgnored private let cache: TranscriptCache?
+    @ObservationIgnored private var keepWork: Task<Void, Never>?
+    @ObservationIgnored private var lastKept: Kept?
     private var statusToken: UUID?
     private var activityToken: UUID?
     /// What the Concierge is doing in each chat, the main chat included, by
@@ -35,7 +42,7 @@ final class TopicChatsStore {
     @ObservationIgnored private var openNameFor: String?
     /// When each pinned chat was pinned, from the Concierge's list. A chat
     /// missing here is not pinned.
-    private(set) var pinnedAt: [String: Date] = [:]
+    private(set) var pinnedAt: [String: Date] = [:] { didSet { keepSoon() } }
     /// The chat whose pin just changed, for the second its row takes to
     /// slide to its new place: the drawer draws it above the rows it passes.
     private(set) var moving: String?
@@ -87,14 +94,55 @@ final class TopicChatsStore {
 
     /// Without a `fold`, the folded state lasts only as long as the store.
     /// Without a `list`, it reads one of its own when it needs one.
-    init(backend: RomeBackend, fold: TopicChatsFold? = nil, list: ChatListStore? = nil) {
+    init(backend: RomeBackend, fold: TopicChatsFold? = nil, list: ChatListStore? = nil, cache: TranscriptCache? = nil) {
         self.backend = backend
+        self.cache = cache
         self.list = list ?? ChatListStore(backend: backend)
         self.fold = fold
         folded = fold?.load() ?? false
         channelsExpanded = fold?.loadChannelsExpanded() ?? false
         olderExpanded = fold?.loadOlderExpanded() ?? false
         archivedExpanded = fold?.loadArchivedExpanded() ?? false
+    }
+
+    /// What the drawer shows, as kept on this phone.
+    struct Kept: Codable, Equatable, Sendable {
+        var chats: [ConciergeChat]
+        var pinnedAt: [String: Date]
+        var mainUnread: Int
+        var mainChatId: String?
+    }
+
+    /// Shows the list kept last time, unless one is shown already. The first
+    /// read replaces it.
+    func showKept() async {
+        guard let kept = await cache?.kept(.topics, as: Kept.self), !loaded else { return }
+        lastKept = kept
+        pinnedAt = kept.pinnedAt
+        mainUnread = kept.mainUnread
+        mainChatId = kept.mainChatId
+        apply(kept.chats)
+    }
+
+    /// Keeps the list once the changes of this step are all in.
+    private func keepSoon() {
+        guard cache != nil, keepWork == nil else { return }
+        keepWork = Task { [weak self] in
+            await Task.yield()
+            guard let self else { return }
+            self.keepWork = nil
+            guard self.loaded else { return }
+            // What a chat does now is not true at the next launch.
+            let chats = self.chats.map { chat in
+                var chat = chat
+                chat.activity = nil
+                return chat
+            }
+            let next = Kept(chats: chats, pinnedAt: self.pinnedAt, mainUnread: self.mainUnread, mainChatId: self.mainChatId)
+            guard next != self.lastKept else { return }
+            self.lastKept = next
+            self.cache?.keep(next, as: .topics)
+        }
     }
 
     func setFolded(_ folded: Bool) {
@@ -159,7 +207,7 @@ final class TopicChatsStore {
 
     /// Replies waiting unread in the main chat, for its row in the drawer.
     /// The main chat is no topic chat: the folded header leaves it out.
-    private(set) var mainUnread = 0
+    private(set) var mainUnread = 0 { didSet { keepSoon() } }
 
     /// Whether a reply waits unread in a chat of the list other than
     /// `chatId`, the main chat included, for the dot on the drawer button.
@@ -231,7 +279,13 @@ final class TopicChatsStore {
                 let asked = Date.now
                 let movesEnded = pinMovesEnded
                 // Off or unreachable: keep what is held.
-                let all = try? await backend.conciergeChats()
+                var all: [ConciergeChat]?
+                do {
+                    all = try await backend.conciergeChats()
+                    if loadError != nil { loadError = nil }
+                } catch {
+                    loadError = error as? APIError
+                }
                 // One read around a pin's drag or move is dropped: its end reads again.
                 if let all, !renamedDuringRead, heldPin == nil, pinMovesOut.isEmpty, movesEnded == pinMovesEnded {
                     setPins(all)

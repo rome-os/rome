@@ -138,7 +138,9 @@ final class Workspace {
     /// its screens; everything sent to the server uses this id.
     private(set) var mainChatServerID: String?
     /// The Concierge's own name; nil until read, or when none is set.
-    private(set) var agentName: String?
+    private(set) var agentName: String? {
+        didSet { if agentName != oldValue { transcripts.keep(agentName ?? "", as: .agentName) } }
+    }
     @ObservationIgnored private var nameWatch: UUID?
     /// The actions of each window's shell. Their closures hold the shell,
     /// and the shell holds this workspace: `stop()` empties them all, so a
@@ -258,8 +260,8 @@ final class Workspace {
         if transcripts.keeps(chat: mainId) { conciergeState = .ready }
         concierge = main
         // One chat list for the task cards and the drawer.
-        topics = TopicChatsStore(backend: backend, fold: TopicChatsFold(host: host), list: taskChats.list)
-        archivedTopics = ArchivedTopicsStore(backend: backend)
+        topics = TopicChatsStore(backend: backend, fold: TopicChatsFold(host: host), list: taskChats.list, cache: transcripts)
+        archivedTopics = ArchivedTopicsStore(backend: backend, cache: transcripts)
         sharedLinks = SharedLinksStore(backend: backend)
         services = ServiceConnectionsStore(backend: backend)
         appActions = AppActionsStore(backend: backend)
@@ -270,7 +272,22 @@ final class Workspace {
             await self.shelve(AppLinks.mine(apps))
             return apps
         }
+        keptRead = Task { [weak self] in await self?.showKept() }
     }
+
+    /// The read of the lists kept on this phone, from the launch.
+    @ObservationIgnored private var keptRead: Task<Void, Never>?
+
+    /// Shows the lists and the Agent's name this phone kept last time.
+    private func showKept() async {
+        await topics.showKept()
+        await archivedTopics.showKept()
+        if let apps = await transcripts.kept(.apps, as: [InstalledApp].self), appsCache == nil { appsCache = apps }
+        if let name = await transcripts.kept(.agentName, as: String.self), agentName == nil, !name.isEmpty { agentName = name }
+    }
+
+    /// Waits until the lists kept on this phone show.
+    func keptShown() async { await keptRead?.value }
 
     /// A chat's share sheet is up: it covers the chat.
     var sharingCoversChat: Bool {
@@ -659,6 +676,8 @@ final class Workspace {
 
     func start() async {
         drafts.discardBlankChats()
+        // Before anything is asked: an answer always lands over a kept list.
+        await keptShown()
         watchInstance()
         taskChats.start()
         topics.start()
@@ -833,9 +852,9 @@ final class Workspace {
         }
     }
 
-    /// The guardian's apps as last read, kept for this instance while the app
-    /// runs: Apps shows it at once when opened again, and links in chat text
-    /// look apps up in it. Nil until the first read.
+    /// The guardian's apps as last read, on this launch or an earlier one:
+    /// Apps shows it at once when opened, and links in chat text look apps up
+    /// in it. Nil until the first read.
     private(set) var appsCache: [InstalledApp]?
     var apps: [InstalledApp] { appsCache ?? [] }
 
@@ -843,7 +862,10 @@ final class Workspace {
     /// that ends after its account did keeps nothing.
     func shelve(_ apps: [InstalledApp]) async {
         guard backend.account.isCurrent else { return }
-        if appsCache != apps { appsCache = apps }
+        if appsCache != apps {
+            appsCache = apps
+            transcripts.keep(apps, as: .apps)
+        }
         guard let instanceID else { return }
         WidgetShelf.shared.shelve(apps, instanceId: instanceID, backend: backend, account: backend.account, by: self)
     }

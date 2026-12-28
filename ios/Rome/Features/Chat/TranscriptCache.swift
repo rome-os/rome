@@ -2,7 +2,9 @@ import Foundation
 
 /// The newest messages of the main Chat and each topic chat, kept on this
 /// phone, per instance, so a chat shows its last page at once on the next
-/// launch, offline too. Task chats are not kept.
+/// launch, offline too. Task chats are not kept. Beside them, the lists the
+/// instance answered last: the topic chats, the archived ones, the apps and
+/// the Agent's name.
 ///
 /// One JSON file per chat in Application Support, not backed up, readable
 /// after the first unlock. A copy older than `maxAge`, or written in another
@@ -137,6 +139,41 @@ final class TranscriptCache {
             account.ifCurrent {
                 Self.prepare(folder)
                 try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            }
+        }
+    }
+
+    // MARK: Lists
+
+    /// A list and the Agent's name, by the file each is kept in.
+    enum KeptName: String {
+        case topics = "kept-topics", archivedTopics = "kept-archived", apps = "kept-apps", agentName = "kept-agent-name"
+    }
+
+    private struct KeptValue<Value: Codable>: Codable {
+        var format: Int
+        var value: Value
+    }
+
+    /// The value kept last, however old: each holds one answer of the
+    /// instance, replaced by the next. Nil when there is none that decodes.
+    func kept<Value: Codable & Sendable>(_ name: KeptName, as type: Value.Type) async -> Value? {
+        let file = folder.appending(path: name.rawValue + ".json")
+        return await withCheckedContinuation { continuation in
+            Self.queue.async {
+                let kept = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(KeptValue<Value>.self, from: $0) }
+                continuation.resume(returning: kept?.format == Self.format ? kept?.value : nil)
+            }
+        }
+    }
+
+    func keep<Value: Codable & Sendable>(_ value: Value, as name: KeptName) {
+        let folder = folder, account = account
+        Self.queue.async {
+            guard let data = try? JSONEncoder().encode(KeptValue(format: Self.format, value: value)) else { return }
+            account.ifCurrent {
+                Self.prepare(folder)
+                try? data.write(to: folder.appending(path: name.rawValue + ".json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             }
         }
     }

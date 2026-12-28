@@ -145,6 +145,86 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         workspace.stop()
     }
 
+    private func workspace(_ backend: FakeBackend) -> Workspace {
+        let drafts = DraftStore(root: base.appending(path: "Drafts", directoryHint: .isDirectory), instance: "t")
+        return Workspace(backend: backend, instanceName: "T", host: "t", accountLabel: "t", drafts: drafts)
+    }
+
+    private func until(_ condition: () -> Bool) async {
+        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    /// Offline at the next launch, the drawer's lists, the apps and the
+    /// Agent's name show as last read, and a read that fails leaves them.
+    @Test func theNextLaunchShowsTheKeptListsOffline() async {
+        defer { cleanUp() }
+        let backend = FakeBackend()
+        backend.topicChats = [
+            ConciergeChat(id: "topic-1", name: "Taxes", main: false, unread: 2, activity: .working),
+            ConciergeChat(id: "topic-2", name: "Kyoto", main: false, unread: 0, older: true),
+        ]
+        backend.sessionRows = [ChatSession(id: "topic-1", name: "Taxes", agentName: ChatSession.conciergeAgent, pinnedAt: RomeDate.string(.now))]
+        backend.archivedRows = [ChatSession(id: "topic-3", name: "Old", agentName: ChatSession.conciergeAgent, archivedAt: RomeDate.string(.now), activityAt: RomeDate.string(.now))]
+        let first = workspace(backend)
+        await first.keptShown()
+        first.topics.start()
+        first.archivedTopics.refresh()
+        await first.shelve([InstalledApp(id: "habits", displayName: "Habits", fullHref: "/full/apps/habits")])
+        first.transcripts.keep("YoYo", as: .agentName)
+        await until { first.topics.loaded && !first.archivedTopics.chats.isEmpty }
+        // The drawer keeps a change of its own too.
+        first.topics.markRead("topic-1")
+        try? await Task.sleep(for: .milliseconds(50))
+        first.stop()
+        TranscriptCache.settle()
+
+        let offline = FakeBackend()
+        offline.chatsFail = true
+        let next = workspace(offline)
+        await next.keptShown()
+        next.topics.start()
+        await until { next.topics.loadError != nil }
+        #expect(next.topics.loaded && next.topics.loadError == .network)
+        #expect(next.topics.chats.map(\.name) == ["Taxes", "Kyoto"])
+        #expect(next.topics.isPinned("topic-1") && next.topics.chat("topic-1")?.unread == 0)
+        #expect(next.topics.chat("topic-1")?.activity == nil)
+        #expect(next.topics.chat("topic-2")?.older == first.topics.chat("topic-2")?.older)
+        #expect(next.isArchivedTopic("topic-3"))
+        #expect(next.apps.map(\.name) == ["Habits"])
+        #expect(next.agentName == "YoYo")
+        next.stop()
+    }
+
+    /// With nothing kept, a failed read leaves the reason for the drawer; the
+    /// next one that works replaces it, and a kept list, with the new list.
+    @Test func aReadReplacesTheKeptList() async {
+        defer { cleanUp() }
+        let backend = FakeBackend()
+        backend.chatsFail = true
+        let first = workspace(backend)
+        await first.keptShown()
+        first.topics.start()
+        await until { first.topics.loadError != nil }
+        #expect(!first.topics.loaded && first.topics.loadError == .network)
+        backend.chatsFail = false
+        backend.topicChats = [ConciergeChat(id: "topic-1", name: "Taxes", main: false)]
+        first.topics.refresh()
+        await until { first.topics.loaded }
+        #expect(first.topics.loadError == nil)
+        try? await Task.sleep(for: .milliseconds(50))
+        first.stop()
+        TranscriptCache.settle()
+
+        backend.topicChats = [ConciergeChat(id: "topic-2", name: "Kyoto", main: false)]
+        let next = workspace(backend)
+        await next.keptShown()
+        #expect(next.topics.chats.map(\.id) == ["topic-1"])
+        next.topics.start()
+        await until { next.topics.chats.map(\.id) == ["topic-2"] }
+        #expect(next.topics.chats.map(\.id) == ["topic-2"])
+        next.stop()
+    }
+
     /// The server names the main chat: remembered for the next launch.
     @Test func remembersTheMainChat() async {
         defer { cleanUp() }

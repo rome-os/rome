@@ -266,6 +266,15 @@ struct DrawerView: View {
                 return chats.contains { $0.id == id } ? .current : .unlisted
             } ?? .none
             List {
+                // No list, read or kept: say why instead of leaving it blank.
+                if !folded, !topics.loaded, let error = topics.loadError, error == .offline || error == .network {
+                    Text(verbatim: error.errorDescription ?? "")
+                        .romeFont(15)
+                        .foregroundStyle(Palette.sub)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .drawerRow()
+                }
                 ForEach(rows) { chat in topicRow(chat) }
                     .onMove { from, offset in drop(from, at: offset, in: rows) }
                 if folded {
