@@ -276,6 +276,14 @@ describe("AgentSessionBridge when a turn cannot open", () => {
     let changed = false;
     const manager = {
       open: async (_key: unknown, init: SessionOpening) => {
+        if (stage !== "open")
+          expect(assign).toHaveBeenCalledWith(
+            "chat-900",
+            "800000000000000001",
+            null,
+            "queued",
+            "google/gemini-3.8-flash",
+          );
         if (stage === "replacement") {
           await init.verifySelection?.();
           changed = true;

@@ -868,14 +868,19 @@ export function startConciergeEvents(
     // the Concierge started, so it counts as the Concierge's too. The
     // guardian's typed words are their own turn, and a turn with no input,
     // such as a wake-up the task chat set itself, is the system's.
+    // A refused prompt still identifies who tried to start the turn.
+    // It is not a wake-up, but its text must never reach the parent.
+    const starters = userRows.length
+      ? userRows
+      : rows.filter((row) => row.role === "user" && row.inputState === "cancelled");
     const started =
       carriesApproval ||
-      userRows.some((row) => row.senderId === CONCIERGE_ACCOUNT.id || answersCard(row.content));
-    const by = started ? "concierge" : userRows.length === 0 ? "system" : "guardian";
+      starters.some((row) => row.senderId === CONCIERGE_ACCOUNT.id || answersCard(row.content));
+    const by = started ? "concierge" : starters.length === 0 ? "system" : "guardian";
     // A turn with no input of anyone's is a wake-up: its prompt names the
     // turn that set its check.
     const wakeOf =
-      userRows.length === 0 && !carriesApproval
+      starters.length === 0 && !carriesApproval
         ? await wakeOriginOf(chatId, event.turn.turnId).catch(() => null)
         : null;
     const replyTo =
@@ -886,7 +891,8 @@ export function startConciergeEvents(
     // The guardian's own words reach the chat through the user-input path, which
     // announces nothing, so they are read from the rows of the turn they started.
     const words = userRows.map((row) => userText(row.content)).join(" | ");
-    const said = by === "guardian" ? `guardian: ${excerpt(words, DETAIL_EXCERPT_CHARS)}` : null;
+    const said =
+      by === "guardian" && words ? `guardian: ${excerpt(words, DETAIL_EXCERPT_CHARS)}` : null;
     const question = event.status === "completed" ? openQuestion(rows) : null;
     // How the task chat's work ended, once it has nothing left to run: a turn
     // a newer input took over hands its work on, and ends nothing.

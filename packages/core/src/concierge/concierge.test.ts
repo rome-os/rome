@@ -6796,6 +6796,8 @@ describe("Concierge events", () => {
     expect(s.backendTurns).toHaveLength(1);
     expect(s.backendTurns[0].prompt).toContain("error: OpenCode unavailable");
     expect(s.backendTurns[0].prompt).not.toContain("Gemini only");
+    expect(s.backendTurns[0].prompt).toContain("turn_end:error by=guardian");
+    expect(s.backendTurns[0].prompt).not.toContain("guardian: ");
   });
 
   it("tells within seconds a turn with no input, such as a wake-up the task chat set itself, with its answer", async () => {

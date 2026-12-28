@@ -40,6 +40,8 @@ import { adhocSessionKey } from "./agent-session-key.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
 import {
   cancelRefusedPrompt,
+  reservePlatformPrompt,
+  threadChatOf,
   messageRoute,
   platformPrompt,
   modelOpening,
@@ -249,21 +251,31 @@ export class AgentRunner {
       namedChat: params.romeSessionId,
       threadContext,
     });
-    const openedKey = explicitSessionId
-      ? await this.webchatRepo?.continuityKeyOfSession(explicitSessionId)
-      : requestedChannelThreadKey;
-    const opening = {
-      ...(await this.openingFor(openedKey ?? "", threadContext)),
-      kind: threadContext ? ("conversation" as const) : ("action" as const),
-      workingDir: params.workingDir,
-      threadContext,
-      sharedContext: params.sharedContext,
-      contextSuffix: params.contextSuffix,
-      ...modelOpening(setup),
-    };
     const held = { submitted: false };
     let session: AgentSession | undefined;
+    const chat = threadContext
+      ? threadChatOf(threadContext, params.romeSessionId)
+      : params.romeSessionId;
+    const reservation = await reservePlatformPrompt(
+      setup,
+      chat,
+      params.platformMessageId,
+      this.runLineDeps,
+      this.webchatRepo,
+    );
     try {
+      const openedKey = explicitSessionId
+        ? await this.webchatRepo?.continuityKeyOfSession(explicitSessionId)
+        : requestedChannelThreadKey;
+      const opening = {
+        ...(await this.openingFor(openedKey ?? "", threadContext)),
+        kind: threadContext ? ("conversation" as const) : ("action" as const),
+        workingDir: params.workingDir,
+        threadContext,
+        sharedContext: params.sharedContext,
+        contextSuffix: params.contextSuffix,
+        ...modelOpening(setup),
+      };
       session = explicitSessionId
         ? await this.agentSessionManager.resume(
             { id: explicitSessionId, agent: params.agentName },
@@ -282,12 +294,13 @@ export class AgentRunner {
       // The session is in use from here until the turn is submitted, or until
       // this run lets it go: an early return or an error before the submit.
       yield* this.runAcquired(session, params, threadContext, setup, held);
+      if (!held.submitted) await reservation?.cancel();
     } catch (error) {
       if (!held.submitted)
         await cancelRefusedPrompt(
           error,
           setup,
-          params.romeSessionId ?? threadContext?.romeSessionId,
+          chat,
           params.platformMessageId,
           this.runLineDeps,
           this.webchatRepo,

@@ -3868,7 +3868,17 @@ describe("AgentRunner", () => {
         },
         async readReset() {
           await Promise.resolve();
+          expect(links.linkOf(id, line.id)).toMatchObject({ inputState: "queued", turnId: null });
           picked = !changed;
+          if (changed) {
+            await repo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
+            links.forgetInputsInFlight();
+            expect(links.linkOf(id, line.id)).toMatchObject({
+              inputState: "cancelled",
+              turnId: null,
+            });
+            expect(recentMessagesOf(await repo.getMessages(id))).toEqual([]);
+          }
           return null;
         },
       });

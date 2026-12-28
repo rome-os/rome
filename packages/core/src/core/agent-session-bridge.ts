@@ -42,6 +42,7 @@ import { resolveProjectWorkingDirWithinRoot } from "../webchat/projects.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
 import {
   cancelRefusedPrompt,
+  reservePlatformPrompt,
   messageRoute,
   platformPrompt,
   modelOpening,
@@ -213,6 +214,9 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           await this.unopened(req, namedChat);
           throw err;
         });
+        const promptChat = sessionInit.threadContext
+          ? threadChatOf(sessionInit.threadContext, namedChat)
+          : namedChat;
         const acquireStartedAt = Date.now();
         log.info("agent.session.manager.acquire started", baseLogFields);
 
@@ -221,6 +225,13 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // that lets it go (docs/concepts/sessions.md#session-in-use).
         let acquired: AgentSession | undefined;
         try {
+          await reservePlatformPrompt(
+            setup,
+            promptChat,
+            req.platformMessageId,
+            this.runLineDeps,
+            this.webchatRepo,
+          );
           const openedKey = req.sessionId
             ? await this.webchatRepo?.continuityKeyOfSession(req.sessionId)
             : req.key.channelThreadKey;
@@ -258,7 +269,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           await cancelRefusedPrompt(
             err,
             setup,
-            namedChat ?? sessionInit.threadContext?.romeSessionId,
+            promptChat,
             req.platformMessageId,
             this.runLineDeps,
             this.webchatRepo,
@@ -306,6 +317,14 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           return { conversation, romeSessionId, romeSession, lines };
         })().catch(async (err: unknown) => {
           session.release();
+          await cancelRefusedPrompt(
+            err,
+            setup,
+            promptChat,
+            req.platformMessageId,
+            this.runLineDeps,
+            this.webchatRepo,
+          );
           await this.unopened(req, namedChat);
           throw err;
         });
