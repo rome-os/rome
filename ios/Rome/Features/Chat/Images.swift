@@ -466,6 +466,12 @@ struct PhotoViewer: View {
                     ViewerPage(image: image, current: offset == index, zoomed: $zoomed, wantsOriginal: wantsOriginal.contains(image.id)) { state in
                         update(image.id, state)
                     }
+                    // The page moves, never the pager: a pager that moved often
+                    // came to rest with its pages 48 pt too high.
+                    .offset(y: offset == index ? dragY : 0)
+                    // The pager's own `ignoresSafeArea` does not reach its pages.
+                    // Outside the offset, so the page keeps its size as it moves.
+                    .ignoresSafeArea()
                     .tag(offset)
                 }
             }
@@ -473,7 +479,6 @@ struct PhotoViewer: View {
             .onChange(of: index) { zoomed = false }
             .tabViewStyle(.page(indexDisplayMode: images.count > 1 ? .automatic : .never))
             .ignoresSafeArea()
-            .offset(y: dragY)
             .simultaneousGesture(
                 DragGesture(minimumDistance: 24)
                     .onChanged { value in
@@ -730,6 +735,7 @@ private struct ViewerPage: View {
                         .accessibilityElement()
                         .accessibilityLabel(image.label)
                         .accessibilityAddTraits(.isImage)
+                        // Above the home indicator and the "View original" button.
                         .overlay(alignment: .bottom) {
                             if stuck {
                                 Button {
@@ -744,9 +750,9 @@ private struct ViewerPage: View {
                                         .frame(height: 40)
                                         .background(Palette.viewerPill, in: Capsule())
                                 }
-                                .padding(.bottom, 80)
+                                .padding(.bottom, 114)
                             } else if !loaded {
-                                Spinner(size: 18, color: .white.opacity(0.7)).padding(.bottom, 80)
+                                Spinner(size: 18, color: .white.opacity(0.7)).padding(.bottom, 114)
                             }
                         }
                 } else if failed {

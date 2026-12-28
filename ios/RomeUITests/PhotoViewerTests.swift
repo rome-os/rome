@@ -42,6 +42,45 @@ final class PhotoViewerTests: XCTestCase {
     @MainActor
     func testTheThirdPhotoOpensAtTheThird() {
         let app = launch()
+        openThirdPhoto(app)
+        XCTAssertEqual(app.pageIndicators.firstMatch.value as? String, "page 3 of 3")
+    }
+
+    /// Each page fills the screen, under the status bar and the home indicator,
+    /// and a short drag that does not close the viewer puts it back there: the
+    /// page once came to rest 48 pt too high.
+    @MainActor
+    func testAPageFillsTheScreenAndComesBackFromAShortDrag() {
+        let app = launch()
+        openThirdPhoto(app)
+        let window = app.windows.firstMatch
+        XCTAssertEqual(pageFrame(app), window.frame, "the page does not fill the screen")
+
+        // Quick and short, which is what left it out of place.
+        for end in [0.58, 0.42, 0.58, 0.42] {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: end)), withVelocity: 600, thenHoldForDuration: 0.3)
+            sleep(1)
+            XCTAssertTrue(app.buttons["Close"].firstMatch.exists, "a short drag closed the viewer")
+            XCTAssertEqual(pageFrame(app), window.frame, "the page did not come back to its place")
+        }
+    }
+
+    /// The frame of the viewer's page on screen, in whole points: the widest
+    /// photo, since the message's own are small tiles.
+    @MainActor
+    private func pageFrame(_ app: XCUIApplication) -> CGRect {
+        let window = app.windows.firstMatch.frame
+        return app.images.matching(NSPredicate(format: "label == %@", "Photo")).allElementsBoundByIndex
+            .map(\.frame)
+            .filter { $0.width == window.width && abs($0.minX) < 1 }
+            .map { CGRect(x: $0.minX.rounded(), y: $0.minY.rounded(), width: $0.width.rounded(), height: $0.height.rounded()) }
+            .first ?? .null
+    }
+
+    /// Opens the viewer at the last of the demo message's three photos.
+    @MainActor
+    private func openThirdPhoto(_ app: XCUIApplication) {
         openTopic(app)
         // The three photos come first, then the one sent with text.
         let photos = app.descendants(matching: .any).matching(identifier: "user-photo")
@@ -57,7 +96,6 @@ final class PhotoViewerTests: XCTestCase {
 
         let pages = app.pageIndicators.firstMatch
         XCTAssertTrue(pages.waitForExistence(timeout: 10), "the viewer did not open:\n\(app.debugDescription)")
-        XCTAssertEqual(pages.value as? String, "page 3 of 3")
     }
 
     /// The viewer is dark on a light app, and the Agent's bubble behind it
