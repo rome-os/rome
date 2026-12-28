@@ -429,21 +429,6 @@ describe("isAwaitingGuardian", () => {
   const awaiting = (main: ChatMessage[], runningTurnId?: string) =>
     isAwaitingGuardian(buildChatView(new Map([[MAIN, main]]), MAIN, MAIN_IDENTITY), runningTurnId);
 
-  it("keeps a cancelled answer or dismissal from locking the question", () => {
-    const card = mk(MAIN, "assistant", "t1", [questionCard("q")]);
-    for (const part of [
-      { type: "text", content: "skip" },
-      { type: "interaction_result", toolUseId: "q", output: { ok: true } },
-    ]) {
-      expect(awaiting([card, mk(MAIN, "user", "t2", [part], { inputState: "cancelled" })])).toBe(
-        true,
-      );
-      expect(awaiting([card, mk(MAIN, "user", "t2", [part], { inputState: "submitted" })])).toBe(
-        false,
-      );
-    }
-  });
-
   it("is false while the last message is a widget, which nothing answers", () => {
     const widget = {
       type: "widget",

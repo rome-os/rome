@@ -27,21 +27,6 @@ const unusedResolver: ModelResolver = {
 const BASIC_CREDENTIAL = "YWxpY2U6" + "aHVudGVyMg";
 
 describe("recentMessagesOf", () => {
-  it("excludes pending inputs but keeps failed requests for explicit retries", () => {
-    const rows = (
-      [
-        "queued",
-        "submitted",
-        "accepted",
-        "cancelled",
-        "failed",
-        "unknown",
-        "consumed",
-        null,
-      ] as const
-    ).map((inputState, i) => ({ ...row("user", "line" + i, "t" + i), inputState }));
-    expect(recentMessagesOf(rows).map((m) => m.text)).toEqual(["line4", "line5", "line6", "line7"]);
-  });
   it("names who said each line, and leaves out traces and the running turn's rows", () => {
     const rows = [
       row("user", "Book dinner", "t1"),
@@ -117,21 +102,6 @@ describe("createRenewalHandoffs", () => {
     expect(await handoffs.fallback("chat-1", "concierge")).toBeNull();
   });
 
-  it("cancels a fallback before dispatch if the owner changes route during history lookup", async () => {
-    const controller = new AbortController();
-    const handoffs = createRenewalHandoffs({
-      timeoutMs: 30000,
-      fallbackTimeoutMs: 1000,
-      modelResolver: unusedResolver,
-      page: async () => {
-        controller.abort();
-        return { rows: [row("user", "message", "t1")], next: null };
-      },
-      openTasks: async () => null,
-    });
-    await expect(handoffs.fallback("chat", "main", controller.signal)).rejects.toThrow(/abort/i);
-  });
-
   it("gives up on the small model at its deadline, even when its session never closes", async () => {
     const stalled: ModelResolver = {
       resolve: async () =>
@@ -201,31 +171,6 @@ describe("every message since a time", () => {
     );
   });
 
-  it("keeps the reset opener with its answer without expanding the recent page", async () => {
-    const limits: number[] = [];
-    const handoffs = createRenewalHandoffs({
-      timeoutMs: 30_000,
-      fallbackTimeoutMs: 30_000,
-      modelResolver: unusedResolver,
-      page: async (_chat, limit, before) => {
-        expect(before).toBeUndefined();
-        limits.push(limit);
-        return {
-          rows: [
-            at("user", "Old", "t1", 10),
-            at("user", "Question", "t2", 18),
-            at("assistant", "Answer", "t2", 20),
-          ],
-          next: 1,
-        };
-      },
-      openTasks: async () => null,
-    });
-    const context = await handoffs.context("chat-1", "t3", { recentSince: new Date(20_500) });
-    expect(context.recent.map((m) => m.text)).toEqual(["Question", "Answer"]);
-    expect(limits).toEqual([200]);
-  });
-
   it("pages back only until a page reaches before the time", async () => {
     const pages: ChatRow[][] = [
       [at("user", "Newest", "t3", 30)],
@@ -290,24 +235,6 @@ describe("the executed-actions list", () => {
     content: JSON.stringify(blocks),
     turnId,
     createdAt: new Date("2026-11-19T10:00:00Z"),
-  });
-
-  it("does not list actions before the reset boundary", async () => {
-    const old = trace("t1", [{ type: "tool_use", tool: "old_action", input: {} }]);
-    const current = {
-      ...trace("t2", [{ type: "tool_use", tool: "new_action", input: {} }]),
-      createdAt: new Date(old.createdAt.getTime() + 60000),
-    };
-    const handoffs = createRenewalHandoffs({
-      timeoutMs: 30000,
-      fallbackTimeoutMs: 30000,
-      modelResolver: unusedResolver,
-      page: async () => ({ rows: [old, current], next: null }),
-      openTasks: async () => null,
-    });
-    const list = await handoffs.executedActions!("chat", current.createdAt);
-    expect(list).toContain("new_action");
-    expect(list).not.toContain("old_action");
   });
 
   it("lists the tools the latest turns called, with key arguments and no results", () => {

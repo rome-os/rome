@@ -119,9 +119,6 @@ class TranscriptTest {
         assertTrue(waiting.single() is Row.Widget)
         assertTrue((waiting.single() as Row.Widget).part.waits)
         val answer = """[{"type":"interaction_result","toolUseId":"tu1","messageId":"a1","output":{"answers":[{"questionId":"q","value":"Tea"}]}}]"""
-        val cancelled = rows(listOf(msg("a1", "assistant", "[$card]"), msg("u1", "user", answer, turn = "t2", inputState = "cancelled")))
-        assertTrue(cancelled.single() is Row.Widget)
-        assertTrue((cancelled.single() as Row.Widget).part.waits)
         val answered = rows(listOf(msg("a1", "assistant", "[$card]"), msg("u1", "user", answer, turn = "t2")))
         assertEquals(Row.Settled("a1:0", "Tea or coffee?", Outcome.Answered("Tea")), answered.single())
     }

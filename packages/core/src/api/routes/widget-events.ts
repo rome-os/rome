@@ -596,7 +596,6 @@ export function widgetEventRoutes(deps: WidgetEventDeps): Hono {
   async function stillWaits(chatId: string, toolUseId: string, widgetId: string) {
     let open: string | undefined;
     for (const message of await deps.webchatRepo.getMessages(chatId)) {
-      if (message.inputState === "cancelled") continue;
       let parts: unknown;
       try {
         parts = JSON.parse(message.content);

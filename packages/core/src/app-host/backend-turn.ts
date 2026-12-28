@@ -164,8 +164,6 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
       | "reasoningEffort"
       | "askedByGuardian"
       | "continues"
-      | "recoveringInput"
-      | "onRecoveryStart"
     > &
       Pick<RunParams, "shouldRun"> = {},
     deviceFolder?: ThreadContext["deviceFolder"],
@@ -314,9 +312,6 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
           let turnId: string | undefined;
           const trace = {
             shouldRun: options?.shouldRun,
-            ...(options?.recoveringInput
-              ? { recoveringInput: true as const, onRecoveryStart: options.onStart }
-              : {}),
             persistTrace: true,
             persistTranscript: false,
             // A caller's label wins; else the one resolving the turn found, as a check's.
@@ -335,7 +330,7 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
           for await (const msg of runTurn(params, workingDir, trace, deviceFolder)) {
             if (msg.type === "turn_start") {
               turnId = msg.turnId;
-              if (!options?.recoveringInput) options?.onStart?.();
+              options?.onStart?.();
             }
             if (msg.type === "result") reply = msg.content;
             if (msg.type === "turn_end") outcome = endOutcome(msg.status);
@@ -365,7 +360,6 @@ export function createBackendTurnRunner(deps: BackendTurnRunnerDeps): MainBacken
     // must not read as said, and one that was must not be said twice.
     const trace = {
       shouldRun: options?.shouldRun,
-      ...(options?.recoveringInput ? { recoveringInput: true as const } : {}),
       persistAnswer: false,
       ...(inputLabel ? { inputLabel } : {}),
       ...(inputSource ? { inputSource } : {}),

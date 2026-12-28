@@ -246,8 +246,6 @@ export {
 } from "./domain/session-tools.js";
 export {
   createSessions,
-  ChatRouteChanged,
-  OpenCodeInputRefused,
   type AgentSession,
   type ResumeOpening,
   type SessionOpening,

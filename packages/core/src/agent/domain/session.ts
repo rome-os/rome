@@ -44,8 +44,7 @@ export interface TurnRun {
   provider: string;
   modelThreadId?: string;
   model?: string;
-  /** Null clears a previous provider’s effort when the new route has no such setting. */
-  reasoningEffort?: string | null;
+  reasoningEffort?: string;
   /** Where the turn left the provider's thread, so a fork can branch at it.
    *  Recorded only with a `modelThreadId`. */
   checkpoint?: { turnId: string; checkpointId: string };
@@ -198,9 +197,8 @@ export class Session {
   }
   /**
    * The note the session it replaced wrote for it in a renewal: what was in
-   * progress, agreed and still open. Fixed for the session's life. Blank
-   * markers distinguish inherited and recent-only context; null carries no
-   * note or marker. docs/concepts/sessions.md#handoff
+   * progress, agreed and still open. Fixed for the session's life. Null when
+   * no renewal handoff was written. docs/concepts/sessions.md#handoff
    */
   get handoff(): string | null {
     return this.state.handoff;
@@ -312,7 +310,7 @@ export class Session {
 
   /**
    * A reset: completes this session and returns its successor, with the same
-   * agent and continuity key, on no thread. The successor is not stored
+   * agent and continuity key, on no provider. The successor is not stored
    * until the repository's `replace` writes both.
    */
   replace(options: ReplaceSessionOptions = {}): Session {
@@ -322,13 +320,6 @@ export class Session {
       workingDir: options.workingDir,
       setup: options.setup,
     });
-    // A separately selected OpenCode model is never replaced by a default
-    // on renewal. Store the pin here (not on lookup from the predecessor)
-    // so Auto can clear it before the successor's first successful turn.
-    if (this.provider === "opencode" && this.model) {
-      successor.state.provider = this.provider;
-      successor.state.model = this.model;
-    }
     successor.state.handoff = options.handoff ?? null;
     this.state.supersededBy = successor.id;
     this.state.supersededFor = options.reason ?? null;

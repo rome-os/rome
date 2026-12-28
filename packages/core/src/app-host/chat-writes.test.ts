@@ -178,28 +178,6 @@ describe("appChatWrites", () => {
       expect(linkOf("s1", line!.id)).toMatchObject({ role: "prompt" });
     });
 
-    it("reserves the original pick before setup and does not reset a receipt on a duplicate", async () => {
-      testDb.db.run(
-        sql`UPDATE rome_sessions SET large_model_selection='opencode/google/gemini-3.8-flash' WHERE id='s1'`,
-      );
-      const input = {
-        sessionId: "s1",
-        role: "user" as const,
-        content: "[]",
-        platformMessageId: "reserve",
-      };
-      await writes.addMessage(input);
-      const id = said()[0]!.id;
-      expect(linkOf("s1", id)).toMatchObject({ inputState: "queued", turnId: null });
-      testDb.db.run(
-        sql`UPDATE rome_sessions SET large_model_selection='openai/gpt-6-luna' WHERE id='s1'`,
-      );
-      links.forgetInputsInFlight();
-      expect(linkOf("s1", id)?.inputState).toBe("cancelled");
-      await writes.addMessage(input);
-      expect(linkOf("s1", id)?.inputState).toBe("cancelled");
-    });
-
     it("keeps the parts an app hands over, host-only ones left out", async () => {
       const result = { type: "interaction_result", interactionId: "i1", value: "yes" };
       await writes.addMessage({

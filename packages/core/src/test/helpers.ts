@@ -394,7 +394,6 @@ export function createMockAgentRunner(
     calls,
     async *run(params: RunParams): AsyncIterable<AgentEvent> {
       calls.push(params);
-      params.onRecoveryStart?.();
       const messages = responses[callIndex++] ?? [];
       for (const msg of messages) {
         yield msg;

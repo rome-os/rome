@@ -6767,39 +6767,6 @@ describe("Concierge events", () => {
     expectFailedTurn(cold, second.chatId);
   });
 
-  it("reports a refused task turn without repeating the undelivered request", async () => {
-    const s = setup();
-    const { chatId } = await startTask(s);
-    s.chats.activeTurns = () => [];
-    s.messages.set(
-      chatId,
-      ["cancelled", "queued", "submitted", "accepted"].map((inputState) => ({
-        id: inputState,
-        role: "user",
-        turnId: "refusal",
-        inputState,
-        content: textContent("Gemini only"),
-      })),
-    );
-    s.fakeTimers();
-    s.service.turnFailedBeforeStart({
-      turn: {
-        sessionId: chatId,
-        turnId: "refusal",
-        agentName: "core:main",
-        threadContext: { channel: "webchat", threadId: chatId },
-      },
-      error: "OpenCode unavailable",
-    });
-    await s.settle();
-    await rs.advanceTimersByTimeAsync(2_000);
-    expect(s.backendTurns).toHaveLength(1);
-    expect(s.backendTurns[0].prompt).toContain("error: OpenCode unavailable");
-    expect(s.backendTurns[0].prompt).not.toContain("Gemini only");
-    expect(s.backendTurns[0].prompt).toContain("turn_end:error by=guardian");
-    expect(s.backendTurns[0].prompt).not.toContain("guardian: ");
-  });
-
   it("tells within seconds a turn with no input, such as a wake-up the task chat set itself, with its answer", async () => {
     const s = setup();
     const { chatId, taskId } = await startTask(s);
@@ -8035,26 +8002,7 @@ describe("Concierge provider recovery", () => {
     expect(s.backendTurns).toHaveLength(1);
     expect(s.turnOptions.at(-1)).toMatchObject({
       tierSource: { continues: expect.any(String) },
-      recoveringInput: true,
     });
-  });
-  it("does not retry a failed turn on an OpenCode model picked during the wait", async () => {
-    let release!: () => void;
-    const wait = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    const unrecovered = rs.fn(async () => {});
-    const { s } = await prepared({ delay: () => wait, unrecovered });
-    await finish(s, failure("Repeated 529 Overloaded errors"));
-    await s.deps.webchatRepo.updateSessionLargeModelSelection(
-      CONCIERGE_CHAT,
-      "opencode/google/gemini-3.8-flash",
-      "owner",
-    );
-    release();
-    await s.settle();
-    expect(s.backendTurns).toHaveLength(0);
-    expect(unrecovered).toHaveBeenCalledWith(expect.objectContaining({ turnId: "failed" }));
   });
   it("waits about thirty seconds before one same-model retry, then stops on success", async () => {
     let release!: () => void;

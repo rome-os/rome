@@ -92,6 +92,7 @@ describe("ChatsWebChatRepository", () => {
       new Map([["source-input", senderId]]),
     );
     expect((await repo.getUserMessageSources("source-chat", ["other"])).size).toBe(0);
+    expect((await repo.getReplyTarget("source-chat", "source-input"))?.senderId).toBe(senderId);
     expect((await repo.getMessagesPage("source-chat", { limit: 1 })).rows[0]).toMatchObject({
       id: "source-input",
       role: "user",
@@ -114,12 +115,6 @@ describe("ChatsWebChatRepository", () => {
         "guardian",
       );
     }
-    await repo.updateUserInput("source-chat", {
-      type: "input_status",
-      inputId: "source-input",
-      state: "consumed",
-    });
-    expect((await repo.getReplyTarget("source-chat", "source-input"))?.senderId).toBe(senderId);
     expect(await repo.getReplyTarget("another-chat", "source-input")).toBeNull();
     expect(await repo.getSessionOwnerKey("source-chat")).toBeNull();
     const line = testDb.db

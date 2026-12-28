@@ -523,17 +523,12 @@ describe("WebChatRepository", () => {
       new Map([["source-input", senderId]]),
     );
     expect((await repo.getUserMessageSources("source-chat", ["other"])).size).toBe(0);
+    expect((await repo.getReplyTarget("source-chat", "source-input"))?.senderId).toBe(senderId);
     if (senderId.startsWith("automated::")) {
       expect((await repo.getUserMessageActors("source-chat")).get("source-input")?.kind).toBe(
         "guardian",
       );
     }
-    await repo.updateUserInput("source-chat", {
-      type: "input_status",
-      inputId: "source-input",
-      state: "consumed",
-    });
-    expect((await repo.getReplyTarget("source-chat", "source-input"))?.senderId).toBe(senderId);
     expect(await repo.getReplyTarget("another-chat", "source-input")).toBeNull();
     expect(await repo.getSessionOwnerKey("source-chat")).toBeNull();
     await repo.recordUserInput("old-loopback", "source-chat", "[]", actor);
@@ -675,30 +670,6 @@ describe("WebChatRepository", () => {
 
     const settings = new ChatSettingsRepository(testDb.db, testChatsWiring(testDb.db));
     expect(settings.listKnown({})).toEqual([]);
-  });
-
-  it("cancels an undispatched input on restart instead of replaying it in history", async () => {
-    await repo.createSession("input-session", "Inputs");
-    await repo.recordUserInput(
-      "waiting",
-      "input-session",
-      "[]",
-      undefined,
-      undefined,
-      undefined,
-      "google/gemini-3.8-flash",
-    );
-    await repo.recordUserInput("ordinary", "input-session", "[]");
-    expect(
-      (await repo.getHistoryMessages("input-session", new Date(0))).map((row) => row.id),
-    ).toEqual([]);
-    await repo.recoverInterruptedInputs();
-    expect((await repo.getUserInput("input-session", "ordinary"))?.inputState).toBe("unknown");
-    expect(
-      (await repo.getHistoryMessages("input-session", new Date(0))).map((row) => row.id),
-    ).toEqual(["ordinary"]);
-    expect(await repo.getMessages("input-session")).toHaveLength(2);
-    expect((await repo.getUserInput("input-session", "waiting"))?.inputState).toBe("cancelled");
   });
 
   it("persists input identity, consumption binding, and uncertain recovery without replay", async () => {

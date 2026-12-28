@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - tests/opencode/**
+      - packages/core/opencode-worker/package.json
       - .github/workflows/opencode.yml
 
 permissions:
@@ -22,6 +23,10 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Check that the probe exercises the worker SDK
+        run: |
+          node -e 'const sdk = file => require(file).dependencies["@opencode/sdk"];
+            require("node:assert/strict").equal(sdk("./tests/opencode/package.json"), sdk("./packages/core/opencode-worker/package.json"))'
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: tests/opencode
       - run: node --test isolation.test.mjs

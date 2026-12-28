@@ -76,16 +76,6 @@ describe("the model a chat's next turn runs", () => {
     expect(preview).toHaveBeenCalledTimes(2);
   });
 
-  it("previews Auto without an OpenCode pin", async () => {
-    const options = nextModel(
-      {},
-      { sessionPin: async () => ({ providerId: "opencode", model: "google/gemini-3.8-flash" }) },
-    );
-    expect(await options.forChatOnAuto(picked("opencode/google/gemini-3.8-flash"), "main")).toBe(
-      "claude-opus-5-6[1m]",
-    );
-  });
-
   it("is a new chat's large tier on the default", async () => {
     await expect(nextModel().forNewChat()).resolves.toBe("claude-opus-5-6[1m]");
     await expect(nextModel({ defaultProvider: "openai" }).forNewChat()).resolves.toBe(

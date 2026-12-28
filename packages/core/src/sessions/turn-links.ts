@@ -30,32 +30,6 @@ export interface TurnLink {
   readonly inputState: AgentInputState | null;
 }
 
-/** Pending inputs may be addressed to another model. Failed and unknown
- * inputs remain visible so an explicit retry can refer to them. */
-export function visibleInHistory(state: AgentInputState | null | undefined): boolean {
-  return (
-    state !== "queued" && state !== "submitted" && state !== "accepted" && state !== "cancelled"
-  );
-}
-
-/** Capture the chat pick in the same write that makes a platform line a
- * prompt. Setup may not finish before a pick change or a restart. */
-export const reservedOpenCodeModel = (chat: string) => sql`(
-  SELECT substr(large_model_selection, length('opencode/')+1)
-  FROM rome_sessions WHERE id=${chat} AND large_model_selection LIKE 'opencode/%'
-)`;
-
-// Both message stores use the same input columns. Check both ends: a pick
-// can change after admission, including a switch back before a restart.
-// Preserve the existing continuation rule for ordinary Claude and GPT chats.
-export const interruptedInputState = sql`CASE
-  WHEN input_state = 'queued' AND (
-    input_opencode_model IS NOT NULL OR session_id IN (
-      SELECT id FROM rome_sessions WHERE large_model_selection LIKE 'opencode/%'
-    )
-  ) THEN 'cancelled'
-  ELSE 'unknown' END`;
-
 export class TurnLinks {
   /**
    * The messages whose wake is still being decided, each with how many of
@@ -137,13 +111,10 @@ export class TurnLinks {
     sessionId: string,
     turnId: string | null = null,
     inputState: AgentInputState | null = null,
-    inputOpenCodeModel?: string,
   ): void {
-    const reserving = turnId === null && inputState === "queued";
-    const model = inputOpenCodeModel ?? (reserving ? reservedOpenCodeModel(sessionId) : null);
     this.db.run(sql`
-      INSERT INTO agent_turn_messages (message_id, session_id, turn_id, role, input_state, input_opencode_model)
-      VALUES (${messageId}, ${sessionId}, ${turnId}, 'prompt', ${inputState}, ${model})
+      INSERT INTO agent_turn_messages (message_id, session_id, turn_id, role, input_state)
+      VALUES (${messageId}, ${sessionId}, ${turnId}, 'prompt', ${inputState})
       ON CONFLICT (message_id, session_id) DO UPDATE SET
         role = 'prompt',
         -- A message only caught up on becomes a prompt of its own turn, queued
@@ -151,9 +122,7 @@ export class TurnLinks {
         turn_id = CASE WHEN agent_turn_messages.role = 'prompt'
           THEN coalesce(excluded.turn_id, agent_turn_messages.turn_id)
           ELSE excluded.turn_id END,
-        input_state = coalesce(excluded.input_state, agent_turn_messages.input_state),
-        input_opencode_model = coalesce(agent_turn_messages.input_opencode_model, excluded.input_opencode_model)
-      ${reserving ? sql`WHERE agent_turn_messages.input_state IS NULL OR agent_turn_messages.input_state = 'queued'` : sql``}
+        input_state = coalesce(excluded.input_state, agent_turn_messages.input_state)
     `);
   }
 
@@ -173,19 +142,20 @@ export class TurnLinks {
     `);
   }
 
-  /** Settles only a queued prompt, preserving any later dispatch or consumption state. */
-  settleQueuedPrompt(sessionId: string, messageId: number, state: "failed" | "cancelled"): void {
+  /** Fails only a queued prompt, preserving any later dispatch or consumption state. */
+  failQueuedPrompt(sessionId: string, messageId: number): void {
     this.db.run(sql`
-      UPDATE agent_turn_messages SET input_state = ${state}
+      UPDATE agent_turn_messages SET input_state = 'failed'
       WHERE session_id = ${sessionId} AND message_id = ${messageId}
         AND role = 'prompt' AND input_state = 'queued'
     `);
   }
 
-  /** Settle the previous process's pending prompts before recovery. */
+  /** Every queued or running prompt's input, across sessions, marked as
+   *  unknown: a stopped process can no longer say how it stands. */
   forgetInputsInFlight(): void {
     this.db.run(sql`
-      UPDATE agent_turn_messages SET input_state = ${interruptedInputState}
+      UPDATE agent_turn_messages SET input_state = 'unknown'
       WHERE input_state IN ('queued', 'submitted', 'accepted')
     `);
   }
@@ -229,23 +199,6 @@ export class TurnLinks {
     const links = new Map<number, TurnLink>();
     for (const row of rows) if (!links.has(row.message_id)) links.set(row.message_id, toLink(row));
     return links;
-  }
-
-  /** Which prompts a live page must omit until delivered or after refusal. */
-  cancelledKeys(sessionId: string, keys: readonly string[]): Set<string> {
-    if (!keys.length) return new Set();
-    const page = JSON.stringify(keys);
-    const rows = this.db.all<{ key: string }>(sql`
-      SELECT m.key FROM agent_turn_messages l
-      JOIN chat_messages m ON m.id = l.message_id
-      WHERE l.session_id = ${sessionId} AND l.input_state IN ('queued', 'submitted', 'accepted', 'cancelled')
-        AND m.key IN (SELECT value FROM json_each(${page}))
-      UNION ALL
-      SELECT platform_message_id AS key FROM rome_agent_messages
-      WHERE session_id = ${sessionId} AND input_state IN ('queued', 'submitted', 'accepted', 'cancelled')
-        AND platform_message_id IN (SELECT value FROM json_each(${page}))
-    `);
-    return new Set(rows.map((row) => row.key));
   }
 
   /** Session `sessionId`'s link to message `messageId`, or null for none. */
@@ -345,11 +298,7 @@ export class TurnLinks {
     const quoted = new Map(
       this.messages
         .byIds(lines.flatMap((message) => (message.replyTo ? [message.replyTo] : [])))
-        .filter(
-          (message) =>
-            message.at > speaker.joined &&
-            visibleInHistory(this.linkOf(sessionId, message.id)?.inputState),
-        )
+        .filter((message) => message.at > speaker.joined)
         .map((message) => [message.id, message]),
     );
     return lines.map((message) => {

@@ -6,7 +6,6 @@ import { MessageRepository } from "../chats/storage/message-repository.js";
 import type { InboundMessage } from "../chats/storage/message.js";
 import { type ChatRef, placeIn } from "../chats/storage/place.js";
 import { createTestDb, type TestDb } from "../test/db.js";
-import { platformPrompt } from "../core/turn-opening.js";
 import { TurnLinks } from "./turn-links.js";
 
 const ALICE = { platform: "telegram", id: "alice" };
@@ -54,24 +53,6 @@ describe("TurnLinks", () => {
   });
   afterEach(() => testDb.close());
 
-  it("retains the queued platform route across a pick and restart", async () => {
-    const ask = heard("m1", 5);
-    const prompt = platformPrompt(
-      { romeSessionId: "speaker-1", promptPersisted: true },
-      "m1",
-      ask,
-      links,
-      undefined,
-    )!;
-    await prompt.onPlatformInput("turn-1", "queued", "google/gemini-3.8-flash");
-    await prompt.link("turn-1");
-    expect(links.linkOf("speaker-1", ask)?.inputState).toBe("queued");
-    links.forgetInputsInFlight();
-    expect(links.linkOf("speaker-1", ask)?.inputState).toBe("cancelled");
-    expect(links.cancelledKeys("speaker-1", ["m1"]).has("m1")).toBe(true);
-    expect(links.unseen("speaker-1")).toEqual([]);
-  });
-
   it("link a prompt queued, then to the turn that runs it, keeping its input state", () => {
     const ask = heard("m1", 5);
 
@@ -88,10 +69,7 @@ describe("TurnLinks", () => {
       inputState: "submitted",
     });
 
-    const waiting = heard("m2", 6);
-    links.prompt(waiting, "speaker-1", null, "queued", "google/gemini-3.8-flash");
     links.forgetInputsInFlight();
-    expect(links.linkOf("speaker-1", waiting)?.inputState).toBe("cancelled");
     expect(links.linkOf("speaker-1", ask)?.inputState).toBe("unknown");
   });
 

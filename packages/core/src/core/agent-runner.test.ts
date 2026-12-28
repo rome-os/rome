@@ -18,7 +18,7 @@ import { agentFolders } from "../paths.js";
 import { privateOwnerOf } from "../webchat/privacy.js";
 import { describe, it, expect, beforeEach, afterEach, rs } from "@rstest/core";
 import { version as uuidVersion } from "uuid";
-import { platformPrompt, type TurnOpening } from "./turn-opening.js";
+import type { TurnOpening } from "./turn-opening.js";
 import { AgentRunner } from "./agent-runner.js";
 import { runDefer } from "../routines/defer.js";
 import { createSubagentCalls, memoryTurnTiers } from "../agent/index.js";
@@ -35,9 +35,7 @@ import {
   createActionEngineRepos,
 } from "../test/helpers.js";
 import { context, SpanStatusCode } from "@opentelemetry/api";
-import { eq, sql } from "drizzle-orm";
-import { TurnLinks } from "../sessions/turn-links.js";
-import { recentMessagesOf } from "./renewal-handoffs.js";
+import { eq } from "drizzle-orm";
 import { romeAgentTraceBlocks, sessions } from "../db/schema.js";
 import type { DrizzleDb } from "../db/index.js";
 import { openedInChat } from "./session-conversation.js";
@@ -2450,7 +2448,6 @@ describe("AgentRunner", () => {
       keepAliveAcrossTurns?: boolean;
       appCatalog?: Pick<AppCatalog, "get">;
       resetPolicy?: ProviderSessionResetPolicy;
-      readReset?: () => Promise<null>;
       turnLinks?: PromptFacts;
       runLineDeps?: RunLineDeps;
       sessionTools?: Parameters<typeof romeToolPorts>[0]["sessionTools"];
@@ -2489,7 +2486,7 @@ describe("AgentRunner", () => {
       undefined,
       undefined,
       options.runLineDeps,
-      options.readReset ?? (resetPolicy ? async () => resetPolicy : undefined),
+      resetPolicy ? async () => resetPolicy : undefined,
       sessionOpeningFor({ channelSurface: testChannelSurface }),
       options.turnOpening,
     );
@@ -2575,38 +2572,6 @@ describe("AgentRunner", () => {
 
     const terminalsOf = (events: AgentEvent[]) =>
       events.filter((event) => event.type === "result" || event.type === "error");
-
-    it.each([
-      "answer",
-      "error",
-      "throw",
-    ])("settles a platform message handled by middleware: %s", async (outcome) => {
-      const session = await openMiddlewareSession(async (ctx) => {
-        if (outcome === "throw") throw new Error("before dispatch");
-        if (outcome === "error") ctx.emit({ type: "error", error: "middleware" });
-        else ctx.emit({ type: "result", content: "handled" });
-      });
-      const states: string[] = [];
-      const prompt = platformPrompt(
-        { romeSessionId: "chat", promptPersisted: true },
-        "p",
-        null,
-        undefined,
-        {
-          async assignConversationMessageTurn(_chat, _key, _turn, state) {
-            if (state) states.push(state);
-          },
-        },
-      )!;
-      await collectMessages(
-        (
-          await startAfter(session, { prompt: "hi" }, { onPlatformInput: prompt.onPlatformInput })
-        ).events(),
-      );
-      await rs.waitFor(() =>
-        expect(states).toEqual(["queued", outcome === "answer" ? "consumed" : "failed"]),
-      );
-    });
 
     it("publishes only the first terminal a middleware emits", async () => {
       const session = await openMiddlewareSession(async (ctx) => {
@@ -3838,126 +3803,6 @@ describe("AgentRunner", () => {
       }
     });
 
-    it.each([
-      { changed: true, reverse: false },
-      { changed: false, reverse: false },
-      { changed: true, reverse: true },
-    ])("excludes a refused platform prompt even across restart %j", async ({
-      changed,
-      reverse,
-    }) => {
-      const repo = new ChatsWebChatRepository(testDb.db);
-      const id = "channel:telegram:thread-reset";
-      await repo.createSession(id, "Reset");
-      await repo.addMessage(
-        "m1",
-        id,
-        "user",
-        JSON.stringify([{ type: "text", content: "do not dispatch" }]),
-      );
-      const line = testDb.db.all<{ id: number }>(
-        sql`SELECT id FROM chat_messages WHERE key='m1'`,
-      )[0]!;
-      const links = new TurnLinks(testDb.db);
-      let picked = !reverse;
-      const turnOpening: TurnOpening = async () => ({
-        opening: null,
-        model: picked ? "opencode/google/gemini-3.8-flash" : reverse ? "openai/gpt-6-luna" : null,
-      });
-      const runner = createRunner(undefined, undefined, {
-        turnOpening,
-        runLineDeps: {
-          links,
-          lines: { stands: () => true, recorded: async () => ({ id: line.id }) as SaidMessage },
-        },
-        async readReset() {
-          await Promise.resolve();
-          expect(links.linkOf(id, line.id)).toMatchObject({ inputState: "queued", turnId: null });
-          if (changed) picked = !picked;
-          if (changed) {
-            await repo.updateSessionLargeModelSelection(
-              id,
-              reverse ? "opencode/google/gemini-3.8-flash" : "openai/gpt-6-luna",
-              "owner",
-            );
-            links.forgetInputsInFlight();
-            expect(links.linkOf(id, line.id)).toMatchObject({
-              inputState: "cancelled",
-              turnId: null,
-            });
-            expect(recentMessagesOf(await repo.getMessages(id))).toEqual([]);
-          }
-          return null;
-        },
-      });
-      await expect(
-        collectMessages(
-          runner.run({
-            agentName: "test-main",
-            prompt: "do not dispatch",
-            platformMessageId: "m1",
-            channelThreadKey: "telegram:thread-reset",
-            romeSessionId: "channel:telegram:thread-reset",
-            threadContext: {
-              channel: "telegram",
-              threadId: "thread-reset",
-              connectionId: "telegram-1",
-            },
-          }),
-        ),
-      ).rejects.toThrow(changed ? "model changed" : "unavailable");
-      expect(links.linkOf(id, line.id)).toMatchObject({ inputState: "cancelled", turnId: null });
-      expect(recentMessagesOf(await repo.getMessages(id))).toEqual([]);
-      const facts = chatPromptFacts({
-        facts: links,
-        keysOf: (_, ids) => [...ids],
-        messages: { byIds: () => [] },
-        labels: new SenderLabels(async () => null),
-        channelSurface: () => ({ interactiveCards: false, promptContext: true }),
-        channelOfChat: () => "telegram",
-        latest: async () =>
-          ["m1", "m0"].map((messageId) => ({
-            channel: "telegram",
-            chatId: "thread-reset",
-            messageId,
-            direction: "inbound",
-            senderId: "alice",
-            text: messageId === "m1" ? "do not dispatch" : "keep me",
-            attachments: [],
-            timestamp: new Date(1),
-          })) as never,
-      });
-      const place: ThreadContext = {
-        channel: "telegram",
-        threadId: "thread-reset",
-        threadType: "private",
-        romeSessionId: id,
-      };
-      const provider = new MockModelProvider([[{ type: "result", content: "ok" }]]);
-      await collectMessages(
-        createRunner(provider, undefined, {
-          turnLinks: facts,
-          runLineDeps: {
-            links,
-            lines: { stands: () => true, recorded: async () => ({ id: line.id }) as SaidMessage },
-          },
-        }).run({
-          agentName: "test-main",
-          prompt: "follow up",
-          channelThreadKey: "telegram:thread-reset",
-          romeSessionId: id,
-          threadContext: place,
-          replyTo: { messageId: "m1", senderName: "Ana", content: "do not dispatch" },
-        }),
-      );
-      expect(provider.calls[0]?.prompt).toContain("follow up");
-      expect(provider.calls[0]?.prompt).not.toContain("do not dispatch");
-      expect((await facts.earlier?.(place, new Date()))?.map((m) => m.text)).toEqual(["keep me"]);
-      expect(
-        (await facts.thread?.(place, "thread-reset:root", new Date()))?.messages.map((m) => m.text),
-      ).toEqual(["keep me"]);
-    });
-
     it("resumes an explicit sessionId without a caller-provided channelThreadKey", async () => {
       const submit: AgentSession["submit"] = rs.fn(() =>
         testReceipt(
@@ -4214,7 +4059,7 @@ describe("AgentRunner", () => {
         publicOrigin: undefined as string | undefined,
       };
       let sessionTools: RomeTool[];
-      const managers: ReturnType<typeof createSessions>[] = [];
+      const managers: Sessions[] = [];
       /** Sessions an approval waits to resume mid-turn. */
       const held = new Set<string>();
 
@@ -5208,7 +5053,7 @@ describe("AgentRunner", () => {
             },
             context: async (_chatId, _turnId, from) => {
               asked.context += 1;
-              if (from instanceof Date) since.push(from);
+              if (from) since.push(from);
               return {
                 openTasks: "- t-1 · Book dinner · active",
                 recent: [{ senderName: "Guardian", text: "Friday at 7 then", at: new Date(0) }],
@@ -5226,57 +5071,6 @@ describe("AgentRunner", () => {
             runner.run({ agentName: "test-renewing", prompt: "Hi", channelThreadKey: key }),
           );
         }
-
-        it.each([
-          "reset",
-          "setup",
-        ])("keeps an unstarted OpenCode context successor across a %s change", async (kind) => {
-          const provider = threadedProvider(3);
-          const { handoffs, asked } = fakeHandoffs();
-          const runner = renewingRunner(provider, undefined, { handoffs });
-          await coldTurn(runner);
-          await evict(runner);
-          const retired = await sessionRepository.current(key, "core:test-renewing");
-          if (!retired) throw new Error("Expected a session");
-          retired.recordTurn({ provider: "opencode", modelThreadId: "ses_history" });
-          await sessionRepository.save(retired);
-          const successor = retired.replace({
-            setup: retired.setup ?? undefined,
-            reason: "context",
-          });
-          await sessionRepository.replace(retired, successor);
-          if (kind === "setup") charter.text = "New setup before next input.";
-          else await resetDue();
-          await coldTurn(runner);
-          const current = await sessionRepository.current(key, "core:test-renewing");
-          expect(current?.id).toBe(successor.id);
-          if (kind === "setup") expect(current?.setup).not.toBe(retired.setup);
-          expect(asked.fallback).toBe(0);
-        });
-
-        it("never sends a retired OpenCode thread to a fallback handoff model", async () => {
-          const provider = threadedProvider(3);
-          const { handoffs, asked } = fakeHandoffs();
-          const runner = renewingRunner(provider, undefined, { handoffs });
-          await coldTurn(runner);
-          await evict(runner);
-          const retired = await sessionRepository.current(key, "core:test-renewing");
-          if (!retired) throw new Error("Expected a session");
-          retired.recordTurn({
-            provider: "opencode",
-            model: "google/gemini-3.8-flash",
-            modelThreadId: "oc-thread",
-          });
-          await sessionRepository.save(retired);
-          await resetDue();
-          await expect(coldTurn(runner)).rejects.toThrow();
-          expect(provider.calls).toHaveLength(1);
-          expect(asked.fallback).toBe(0);
-          expect(asked.tidying).toEqual([]);
-          expect(provider.calls.every((call) => !call.prompt.includes("<handoff_request>"))).toBe(
-            true,
-          );
-        });
 
         it("asks the retired session for a handoff, stores it, and opens the successor with it", async () => {
           const provider = threadedProvider(4);
@@ -5335,30 +5129,6 @@ describe("AgentRunner", () => {
           expect(provider.calls[3]?.prompt).not.toContain("<handoff>");
         });
 
-        it("drops a cold reset handoff on an intervening OpenCode pick", async () => {
-          const provider = threadedProvider(3);
-          const open = provider.openSession.bind(provider);
-          provider.openSession = async (params) => {
-            if (params.thread.kind === "resume") {
-              managers
-                .at(-1)!
-                .pickModel(
-                  { agentName: "test-renewing", channelThreadKey: key },
-                  "opencode/google/gemini-3.8-flash",
-                );
-              throw new Error("retired");
-            }
-            return open(params);
-          };
-          const { handoffs, asked } = fakeHandoffs();
-          const runner = renewingRunner(provider, undefined, { handoffs });
-          await coldTurn(runner);
-          await resetDue();
-          await expect(coldTurn(runner)).rejects.toThrow("OpenCode");
-          expect(asked.fallback).toBe(0);
-          expect(provider.calls).toHaveLength(1);
-        });
-
         it("writes it with the fallback when the retired session does not answer in time, even if it never closes", async () => {
           const provider = threadedProvider(3);
           const open = provider.openSession.bind(provider);
@@ -5403,8 +5173,7 @@ describe("AgentRunner", () => {
           expect(renewed?.id).not.toBe(
             first.find((event) => event.type === "turn_start")?.sessionId,
           );
-          // A blank marker carries recent chat history without a written note.
-          expect(renewed?.handoff?.trim()).toBe("");
+          expect(renewed?.handoff).toBeNull();
           // The successor still reads the chat's open tasks and recent messages.
           expect(asked.context).toBe(1);
           expect(provider.calls.at(-1)?.prompt).toContain("<continuation>");
@@ -5829,27 +5598,6 @@ describe("AgentRunner", () => {
           // Quiet long enough: written again, at the latest turn.
           await rs.waitFor(() => expect(branches).toHaveLength(2), { timeout: 2_000 });
           expect(branches[1]!.params.thread).toMatchObject({ at: { checkpointId: "c-3" } });
-        });
-
-        it("cancels a hard-limit handoff when the chat picks OpenCode", async () => {
-          const provider = threadedProvider(3);
-          provider["responses"][0] = fullResult(900);
-          const branches = gatedBranches(provider);
-          const { handoffs, asked } = fakeHandoffs({
-            contextLimitTokens: 500,
-            hardContextLimitTokens: 800,
-          });
-          const runner = renewingRunner(provider, undefined, { handoffs });
-          await turn(runner, { live: true });
-          await rs.waitFor(() => expect(branches).toHaveLength(1));
-          managers
-            .at(-1)!
-            .pickModel(
-              { agentName: "test-renewing", channelThreadKey: key },
-              "opencode/google/gemini-3.8-flash",
-            );
-          await rs.waitFor(() => expect(branches[0]!.interrupted).toBe(true));
-          expect(asked.fallback).toBe(0);
         });
 
         it("makes a message wait for the renewal only when the context is past the hard limit", async () => {
@@ -7871,13 +7619,7 @@ describe("AgentRunner", () => {
       // The same channel chat as above, but its surface says every message
       // already reaches the agent, as webchat's does.
       const promptFacts = chatPromptFacts({
-        keysOf: (_, ids) => [...ids],
-        facts: {
-          cancelledKeys: () => new Set<string>(),
-          linkOf: () => null,
-          unseen: () => [ambient],
-          seen: (ids) => void seen.push(ids),
-        },
+        facts: { unseen: () => [ambient], seen: (ids) => void seen.push(ids) },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -7935,13 +7677,7 @@ describe("AgentRunner", () => {
             : [said(4, "the other thread")]) as never,
       );
       const promptFacts = chatPromptFacts({
-        keysOf: (_, ids) => [...ids],
-        facts: {
-          cancelledKeys: () => new Set<string>(),
-          linkOf: () => null,
-          unseen: () => [],
-          seen: () => undefined,
-        },
+        facts: { unseen: () => [], seen: () => undefined },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -8016,13 +7752,7 @@ describe("AgentRunner", () => {
           ] as never,
       );
       const promptFacts = chatPromptFacts({
-        keysOf: (_, ids) => [...ids],
-        facts: {
-          cancelledKeys: () => new Set<string>(),
-          linkOf: () => null,
-          unseen: () => [],
-          seen: () => undefined,
-        },
+        facts: { unseen: () => [], seen: () => undefined },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -8097,13 +7827,7 @@ describe("AgentRunner", () => {
           ] as never,
       );
       const promptFacts = chatPromptFacts({
-        keysOf: (_, ids) => [...ids],
-        facts: {
-          cancelledKeys: () => new Set<string>(),
-          linkOf: () => null,
-          unseen: () => [],
-          seen: () => undefined,
-        },
+        facts: { unseen: () => [], seen: () => undefined },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -8186,13 +7910,7 @@ describe("AgentRunner", () => {
         throw new Error("Could not read these messages yet");
       });
       const promptFacts = chatPromptFacts({
-        keysOf: (_, ids) => [...ids],
-        facts: {
-          cancelledKeys: () => new Set<string>(),
-          linkOf: () => null,
-          unseen: () => [],
-          seen: () => undefined,
-        },
+        facts: { unseen: () => [], seen: () => undefined },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -8272,13 +7990,7 @@ describe("AgentRunner", () => {
         return platform as never;
       });
       const promptFacts = chatPromptFacts({
-        keysOf: (_, ids) => [...ids],
-        facts: {
-          cancelledKeys: () => new Set<string>(),
-          linkOf: () => null,
-          unseen: () => [],
-          seen: () => undefined,
-        },
+        facts: { unseen: () => [], seen: () => undefined },
         messages: { byIds: () => [] },
         labels: people,
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -8341,13 +8053,7 @@ describe("AgentRunner", () => {
         quotesOutside: false,
       };
       const promptFacts = chatPromptFacts({
-        keysOf: (_, ids) => [...ids],
-        facts: {
-          cancelledKeys: () => new Set<string>(),
-          linkOf: () => null,
-          unseen: () => [ambient],
-          seen: () => undefined,
-        },
+        facts: { unseen: () => [ambient], seen: () => undefined },
         messages: { byIds: () => [] },
         labels: new SenderLabels(async () => null),
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -8447,13 +8153,7 @@ describe("AgentRunner", () => {
           agentName: "main",
         });
         const promptFacts = chatPromptFacts({
-          keysOf: (_, ids) => [...ids],
-          facts: {
-            cancelledKeys: () => new Set<string>(),
-            linkOf: () => null,
-            unseen: () => [],
-            seen: () => undefined,
-          },
+          facts: { unseen: () => [], seen: () => undefined },
           messages: { byIds: () => [] },
           labels: new SenderLabels(async () => null),
           channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -8681,10 +8381,7 @@ describe("AgentRunner", () => {
       expect(prompt).toContain('from="Participant">ambient 21<');
     });
 
-    it.each([
-      false,
-      true,
-    ])("checks both stored and inline copies before quoting a platform reply (hidden: %s)", async (hidden) => {
+    it("quotes the platform's copy of the message replied to when Rome holds none", async () => {
       const webchatRepo = new ChatsWebChatRepository(testDb.db);
       const conversation = await webchatRepo.ensureChannelChat({
         channel: "wechat",
@@ -8693,11 +8390,7 @@ describe("AgentRunner", () => {
       });
       const turnLinks: PromptFacts = {
         unseen: async () => [],
-        read: async () =>
-          hidden
-            ? [{ id: 42, text: "queued reply", sender: "Ana", who: null, at: new Date(0) }]
-            : [],
-        suppressesReply: () => hidden,
+        read: async () => [],
         seen: () => undefined,
       };
       const providerPrompts: string[] = [];
@@ -8711,17 +8404,7 @@ describe("AgentRunner", () => {
       };
 
       await collectMessages(
-        createRunner(provider, undefined, {
-          turnLinks,
-          runLineDeps: {
-            lines: {
-              stands: () => false,
-              recorded: async (_, id) =>
-                id === "wechat-server-42" ? ({ id: 42 } as SaidMessage) : null,
-            },
-            links: { prompt: () => {} },
-          },
-        }).run({
+        createRunner(provider, undefined, { turnLinks }).run({
           agentName: "test-main",
           prompt: "What does the first word mean?",
           channelThreadKey: "wechat:wechat-runtime-reply",
@@ -8741,65 +8424,10 @@ describe("AgentRunner", () => {
         }),
       );
 
-      if (hidden) {
-        expect(providerPrompts[0]).toContain("What does the first word mean?");
-        expect(providerPrompts[0]).not.toContain("queued reply");
-        expect(providerPrompts[0]).not.toContain("Jack Ma profile");
-        return;
-      }
       expect(providerPrompts[0]).toContain(
         '<reply_context>\n<message from="Rome">Jack Ma profile</message>\n</reply_context>',
       );
     });
-    it.each([
-      true,
-      false,
-    ])("does not strand a recorded prompt during setup (fails: %s)", async (fails) => {
-      const repo = new ChatsWebChatRepository(testDb.db);
-      const id = "channel:telegram:setup";
-      await repo.createSession(id, "Setup");
-      await repo.addMessage(
-        "setup",
-        id,
-        "user",
-        JSON.stringify([{ type: "text", content: "hello" }]),
-      );
-      const line = testDb.db.all<{ id: number }>(
-        sql`SELECT id FROM chat_messages WHERE key='setup'`,
-      )[0]!;
-      const links = new TurnLinks(testDb.db);
-      const runner = createRunner(
-        new MockModelProvider([[{ type: "result", content: "ok" }]]),
-        undefined,
-        {
-          turnOpening: async () => {
-            if (fails) {
-              expect(links.linkOf(id, line.id)?.inputState).toBe("queued");
-              throw new Error("setup failed");
-            }
-            return null;
-          },
-          runLineDeps: {
-            links,
-            lines: { stands: () => true, recorded: async () => ({ id: line.id }) as SaidMessage },
-          },
-        },
-      );
-      const run = collectMessages(
-        runner.run({
-          agentName: "test-main",
-          prompt: "hello",
-          platformMessageId: "setup",
-          channelThreadKey: "telegram:setup",
-          ...(fails ? { romeSessionId: id } : {}),
-          threadContext: { channel: "telegram", threadId: "setup", romeSessionId: id },
-        }),
-      );
-      if (fails) await expect(run).rejects.toThrow("setup failed");
-      else await run;
-      expect(links.linkOf(id, line.id)?.inputState).toBe(fails ? "cancelled" : "consumed");
-    });
-
     it("reads who said the turn's message when the turn runs, not when it was queued", async () => {
       const webchatRepo = new ChatsWebChatRepository(testDb.db);
       const conversation = await webchatRepo.ensureChannelChat({

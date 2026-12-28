@@ -19,17 +19,10 @@ const CHANNELS: Record<string, string> = {
   "chat-unknown": "gone",
 };
 
-function facts(inputState?: import("@rome-os/app-runtime").AgentInputState) {
+function facts() {
   const seen = rs.fn((_ids: readonly number[], _chatId: string, _turnId: string) => undefined);
   const promptFacts = chatPromptFacts({
-    keysOf: (_, ids) => [...ids],
-    facts: {
-      cancelledKeys: () => new Set<string>(),
-      linkOf: (sessionId, messageId) =>
-        inputState ? { sessionId, messageId, inputState, role: "prompt", turnId: null } : null,
-      unseen: () => [AMBIENT],
-      seen,
-    },
+    facts: { unseen: () => [AMBIENT], seen },
     messages: { byIds: () => [] },
     labels: {
       read: async () => [],
@@ -76,18 +69,6 @@ describe("chatPromptFacts", () => {
     expect(await promptFacts.unseen("chat-none")).toEqual([read]);
   });
 
-  it.each([
-    "queued",
-    "submitted",
-    "accepted",
-    "cancelled",
-    "consumed",
-  ] as const)("checks a stored %s quote even without a platform copy", (state) => {
-    expect(facts(state).promptFacts.suppressesReply?.("chat-telegram", 42)).toBe(
-      state !== "consumed",
-    );
-  });
-
   it("passes what a turn was shown through", () => {
     const { promptFacts, seen } = facts();
     promptFacts.seen([7], "chat-telegram", "turn-1");
@@ -118,13 +99,7 @@ describe("chatPromptFacts earlier messages", () => {
     );
     const latest = rs.fn(async () => page as never);
     const promptFacts = chatPromptFacts({
-      keysOf: (_, ids) => [...ids],
-      facts: {
-        cancelledKeys: () => new Set<string>(),
-        linkOf: () => null,
-        unseen: () => [],
-        seen: () => undefined,
-      },
+      facts: { unseen: () => [], seen: () => undefined },
       messages: {
         byIds: (ids) => ids.flatMap((id) => (keys[id] ? [{ key: keys[id] } as never] : [])),
       },

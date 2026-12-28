@@ -189,8 +189,6 @@ function harness(
       runAndReport: async (params, runOptions) => {
         await options.queue;
         if (runOptions?.shouldRun && !runOptions.shouldRun()) return "completed";
-        expect(runOptions?.recoveringInput).toBe(true);
-        runOptions?.onStart?.();
         runs.push({
           threadId: params.threadId,
           prompt: params.prompt,
@@ -374,23 +372,6 @@ describe("automatic recovery, the same in every chat", () => {
     expect(h.runs).toHaveLength(1);
   });
 
-  it("drops a delayed retry after a pick changes to OpenCode", async () => {
-    const chat: Row = {};
-    const delay = held();
-    const h = harness({ chat }, { anthropic: reportOf("available") }, { delay: () => delay.wait });
-    await h.fail("chat", temporary);
-    chat.largeModelSelection = "opencode/google/gemini-3.8-flash";
-    delay.release();
-    await flush();
-    expect(h.shownCards("chat")).toHaveLength(1);
-    const [card] = await h.failures.cards();
-    await expect(h.failures.continueCard(card!.messageId)).rejects.toThrow(
-      "cannot be retried on OpenCode",
-    );
-    expect(h.cardIn("chat")?.resolved).toBeUndefined();
-    expect(h.runs).toEqual([]);
-  });
-
   it("settles the quiet card silently once its retry gets past the failure", async () => {
     const h = harness({ chat: {} }, { anthropic: reportOf("available") });
     await h.fail("chat", temporary);
@@ -487,30 +468,6 @@ describe("automatic recovery, the same in every chat", () => {
     await after.failures.succeeded("chat");
     expect(after.cardIn("chat")).toBeUndefined();
     expect(await after.failures.cards()).toEqual([]);
-  });
-
-  it("reveals a blocked overload retry and releases the one-swap limit", async () => {
-    const chat: Row = {};
-    const queue = held();
-    const h = harness(
-      { chat },
-      { anthropic: reportOf("available") },
-      {
-        queue: queue.wait,
-        movedOnSince: () => chat.largeModelSelection?.startsWith("opencode/") === true,
-      },
-    );
-    await h.fail("chat", opusLimit);
-    chat.largeModelSelection = "opencode/google/gemini-3.8-flash";
-    queue.release();
-    await flush();
-    expect(h.runs).toHaveLength(0);
-    expect(h.shownCards("chat")).toHaveLength(1);
-    chat.largeModelSelection = null;
-    await h.fail("chat", opusLimit);
-    await flush();
-    expect(h.swaps).toEqual(["chat", "chat"]);
-    expect(h.runs).toHaveLength(1);
   });
 
   it("moves a chat that follows the default to another model of the provider", async () => {
@@ -652,29 +609,6 @@ describe("the three cards", () => {
     );
     expect(part).toMatchObject({ card: "model", replacement: { selection: expect.any(String) } });
     expect(part?.replacement?.selection).not.toBe("openai/gpt-6.1-sol");
-  });
-
-  it("does not blame the default login for an unavailable model without a login", async () => {
-    const h = harness({ chat: {} }, {}, { defaultProvider: "openai" });
-    expect(
-      await h.failures.cardFor(
-        {
-          chatId: "chat",
-          agentName: "main",
-          failure: {
-            kind: "resolution",
-            payload: {
-              error: "Unavailable on OpenCode",
-              code: "model_unavailable",
-              reason: "no_available_provider",
-              model: "google/gemini-3.8-flash",
-            },
-          },
-        },
-        "m-card",
-        [],
-      ),
-    ).toBeNull();
   });
 
   it("learns a quota card's reset time from the account read that follows", async () => {

@@ -239,7 +239,7 @@ How much a task chat the Concierge starts gets: **quick**, **standard** (the def
 
 A model a guardian picks by name for a chat, such as `anthropic/claude-sonnet-5-5` or `openai/gpt-6-luna`, and the provider that serves it. It is one of a fixed list in the shared model directory. Leaving the choice to Rome ("auto" in the dashboard) is not a selection but the absence of one, so the resolver picks by [tier](../concepts/agents.md#model-selection) instead.
 
-- An OpenCode candidate is a fixed model Rome knows but may not offer. Picking it requires the same model to be ready as when the server listed it. It cannot be a default. Choosing Auto clears an OpenCode pin.
+- An OpenCode candidate is a fixed model Rome knows but may not offer. Picking it requires the same model to be ready as when the server listed it. It cannot be a default. A new web chat can start on it. Changing to or from it requires a new chat.
 - A model selection is a fixed provider and complete native model ID. The shared directory is `@rome/api-types/models`. The provider-qualified key is `<provider>/<native-model-id>`. Native punctuation, dates and context suffixes are part of the identity. Names are display only.
 - The model menu names the version a selection sends. A clearer name never changes a saved selection's provider or model. Only the boundary reader accepts the frozen legacy selection vocabulary. It never interprets a native floating alias as a saved choice.
 - Chat APIs use the existing string `largeModelSelection` for the same provider-qualified key as storage. No parallel identity field is needed. `auto` clears an exact pick and remains a resolution strategy, not a model alias.

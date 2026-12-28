@@ -1213,38 +1213,6 @@ describe("Webchat API", () => {
     }
   });
 
-  it("rejects OpenCode effort before a multipart send publishes any asset", async () => {
-    const home = mkdtempSync(join(tmpdir(), "rome-oc-uploads-"));
-    rs.stubEnv("HOME", home);
-    rs.stubEnv("ROME_PROFILE", "webchat-assets-test");
-    try {
-      deps.nextModel = {
-        forChat: async () => null,
-        forNewChat: async () => null,
-        forChatOnAuto: async () => null,
-        canSelectOpenCode: async () => true,
-      };
-      const app = createWebchatRuntime(deps).routes;
-      const id = "oc-upload";
-      await deps.webchatRepo.createSession(id, "OpenCode uploads");
-      await deps.webchatRepo.updateSessionLargeModelSelection(
-        id,
-        "opencode/google/gemini-3.8-flash",
-        "owner",
-      );
-      const body = new FormData();
-      body.set("reasoningEffort", "high");
-      body.append("files", new File(["data"], "file.txt"));
-      expect(
-        (await app.request(`/chat/sessions/${id}/turns`, { method: "POST", body })).status,
-      ).toBe(400);
-      expect(existsSync(join(home, ".rome", "webchat-assets-test", "assets"))).toBe(false);
-    } finally {
-      rs.unstubAllEnvs();
-      rmSync(home, { recursive: true, force: true });
-    }
-  });
-
   it("stores uploads in the asset store, naming the local file to the model only", async () => {
     const home = mkdtempSync(join(tmpdir(), "rome-webchat-assets-"));
     rs.stubEnv("HOME", home);
@@ -1456,40 +1424,6 @@ describe("Webchat API", () => {
       );
       // Recorded before the agent failed to wake, so it counts as said.
       expect(sender ?? "").not.toMatch(/^agent:/);
-      const opening = deps.sessionOpeningFor;
-      deps.sessionOpeningFor = async (...args) => {
-        await deps.webchatRepo.updateSessionLargeModelSelection(
-          id,
-          "opencode/google/gemini-3.8-flash",
-          "owner",
-        );
-        return opening(...args);
-      };
-      expect(await runtime.post(id, { text: "cancelled post" }, concierge)).toMatchObject({
-        ok: false,
-        error: expect.stringContaining("cancelled"),
-      });
-      await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
-      await expect(runtime.sendAsGuardian(id, "cancelled send")).rejects.toThrow("cancelled");
-      deps.sessionOpeningFor = opening;
-      await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
-      deps.agentSessionManager = fakeSessionManager(async (_key, init) => {
-        await deps.webchatRepo.updateSessionLargeModelSelection(
-          id,
-          "opencode/google/gemini-3.8-flash",
-          "owner",
-        );
-        await init?.verifySelection?.();
-        throw new Error("Stale opening");
-      });
-      expect(await runtime.post(id, { text: "late pick" }, concierge)).toMatchObject({
-        ok: false,
-        error: expect.stringContaining("cancelled"),
-      });
-      expect(
-        (await deps.webchatRepo.getMessages(id)).find((m) => m.content.includes("late pick"))
-          ?.inputState,
-      ).toBe("cancelled");
       await expect(runtime.sendAsGuardian("no-such-chat", "hi")).rejects.toThrow(
         "Session not found",
       );
@@ -3928,28 +3862,6 @@ describe("Webchat API", () => {
     expect((await deps.webchatRepo.getSession(session.id))?.name).toBe("Q4 Launch Plan");
   });
 
-  it("rejects a stale first background open after the owner switches away from Gemini", async () => {
-    const id = "switch-while-opening";
-    await deps.webchatRepo.createSession(
-      id,
-      "topic",
-      undefined,
-      undefined,
-      "opencode/google/gemini-3.8-flash",
-    );
-    const opening = deps.sessionOpeningFor;
-    deps.sessionOpeningFor = async (...args) => {
-      await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
-      return opening(...args);
-    };
-    deps.agentSessionManager = fakeSessionManager(async (_key, init) => {
-      await init?.verifySelection?.();
-      throw new Error("Stale session opened");
-    });
-    const { runtime } = createWebchatRuntime(deps);
-    await expect(runtime.openSession(id)).rejects.toThrow("model changed");
-  });
-
   it("opens a chat's runtime for a background turn as its first message would", async () => {
     const acquired: Array<[unknown, Record<string, unknown> | undefined]> = [];
     deps.agentSessionManager = {
@@ -5279,7 +5191,6 @@ describe("Webchat API", () => {
     // tool_result, and how a later interaction_result re-drives the agent.
     function mockScriptedManager() {
       const sentTurns: AgentTurnInput[] = [];
-      let take: (() => Promise<void>) | undefined;
       const acquiredAgents: string[] = [];
       // The drain loop fail-closes a suspension unless its owning app is
       // installed (and, for an inline component, declares the component id). Wire
@@ -5303,17 +5214,7 @@ describe("Webchat API", () => {
           key: { agentName: key.agentName, channelThreadKey: "webchat:suspend" },
           sessionId: "agent-session",
           status: "idle",
-          startTurn(input: AgentTurnInput, options?: SubmitOptions) {
-            const inputId = input.inputId;
-            take = async () => {
-              if (inputId)
-                await options?.onInputStatus?.({
-                  type: "input_status",
-                  turnId: `turn-${sentTurns.length}`,
-                  inputId,
-                  state: "consumed",
-                });
-            };
+          startTurn(input: AgentTurnInput) {
             sentTurns.push(input);
             return testTurnHandle({
               turnId: `turn-${sentTurns.length}`,
@@ -5330,9 +5231,6 @@ describe("Webchat API", () => {
       return {
         sentTurns,
         acquiredAgents,
-        take: async () => {
-          await take?.();
-        },
         setEvents(fn: () => AsyncGenerator<unknown>) {
           scripted = fn;
         },
@@ -5600,11 +5498,6 @@ describe("Webchat API", () => {
       expect(firstLine).toMatchObject({ replyTo: null, root: null });
 
       // The dashboard's Reply replies to that message and shows its quote.
-      await deps.webchatRepo.updateUserInput("topic-1", {
-        type: "input_status",
-        inputId: first,
-        state: "consumed",
-      });
       await send({ text: "about that", replyToMessageId: first });
       expect(sentTurns[2]?.prompt).toMatch(/<chat_thread message_id="[^"]+"\/>/);
       const replied = lineOf(sentTurns[2]?.prompt);
@@ -5615,11 +5508,6 @@ describe("Webchat API", () => {
       ]);
 
       // A reply to that reply is in the same thread, and quotes it.
-      await deps.webchatRepo.updateUserInput("topic-1", {
-        type: "input_status",
-        inputId: replied.key,
-        state: "consumed",
-      });
       await send({ text: "and later?", replyToMessageId: replied.key });
       const later = lineOf(sentTurns[3]?.prompt);
       expect(later).toMatchObject({ replyTo: replied.id, root: firstLine.id });
@@ -5670,11 +5558,6 @@ describe("Webchat API", () => {
       await send(guardian, { text: "from the owner" });
       await send(ann, { text: "from another" });
       const [first] = await deps.webchatRepo.getMessages("topic-1");
-      await deps.webchatRepo.updateUserInput("topic-1", {
-        type: "input_status",
-        inputId: first.id,
-        state: "consumed",
-      });
       await send(ann, { text: "replying", replyToMessageId: first.id });
       const prompts = sentTurns.map((turn) => turn.prompt as string);
       expect(prompts[0]).toMatch(
@@ -5795,306 +5678,10 @@ describe("Webchat API", () => {
       }
     });
 
-    it.each([
-      undefined,
-      "low",
-    ])("does not manufacture an effort on OpenCode (explicit: %s)", async (reasoningEffort) => {
+    it("admits a ready model only at web chat creation and keeps the route fixed", async () => {
       mockScriptedManager();
-      deps.nextModel = {
-        forChat: async () => null,
-        forNewChat: async () => null,
-        forChatOnAuto: async () => null,
-        canSelectOpenCode: async () => true,
-      };
-      const app = createWebchatRuntime(deps).routes;
-      const id = await newSession(app);
-      await deps.webchatRepo.updateSessionLargeModelSelection(
-        id,
-        "opencode/google/gemini-3.8-flash",
-        "owner",
-      );
-      const response = await app.request(`/chat/sessions/${id}/turns`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "ordinary chat", reasoningEffort }),
-      });
-      if (reasoningEffort) {
-        expect(response.status).toBe(400);
-        expect(deps.agentSessionManager.open).not.toHaveBeenCalled();
-        expect(await deps.webchatRepo.getMessages(id)).toEqual([]);
-        return;
-      }
-      expect(response.status).toBe(200);
-      expect(deps.agentSessionManager.open).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ reasoningEffort }),
-      );
-    });
-    it("ignores task depth on OpenCode but refuses an explicit effort", async () => {
-      mockScriptedManager();
-      deps.nextModel = {
-        forChat: async () => null,
-        forNewChat: async () => null,
-        forChatOnAuto: async () => null,
-        canSelectOpenCode: async () => true,
-      };
-      const app = createWebchatRuntime(deps).routes;
-      const id = await newSession(app);
-      await deps.webchatRepo.updateSessionLargeModelSelection(
-        id,
-        "opencode/google/gemini-3.8-flash",
-        "owner",
-      );
-      const send = (reasoningEffort?: string) =>
-        app.request(`/chat/sessions/${id}/turns`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: "hello", reasoningEffort }),
-        });
-      expect((await send("high")).status).toBe(400);
-      await deps.webchatRepo.updateSessionReasoningEffort(id, "medium");
-      expect((await send()).status).toBe(200);
-    });
-
-    it.each([
-      false,
-      true,
-    ])("does not place a refused Gemini prompt in the next GPT topic header (restart during refresh: %s)", async (restart) => {
-      const { sentTurns } = mockScriptedManager();
-      rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
-      const id = "topic-refusal";
-      await deps.webchatRepo.createSession(
-        id,
-        "",
-        undefined,
-        undefined,
-        null,
-        undefined,
-        "core:concierge",
-      );
-      deps.concierge = {
-        deps: { tasks: {} },
-        followDefault: async () => {
-          if (restart)
-            await deps.webchatRepo.updateSessionLargeModelSelection(
-              id,
-              "openai/gpt-6-luna",
-              "owner",
-            );
-        },
-        conciergeChat: async () => ({
-          id,
-          name: (await deps.webchatRepo.getSession(id))!.name,
-          main: false,
-        }),
-        turnHeader: async (chat: { name: string }) => `<concierge_chat name="${chat.name}"/>`,
-        stoppedRequestLines: async () => "",
-        turnFailedBeforeStart: () => {},
-        onCardSettled: () => () => {},
-      } as never;
-      deps.nextModel = {
-        forChat: async () => null,
-        forNewChat: async () => null,
-        forChatOnAuto: async () => null,
-        canSelectOpenCode: async () => true,
-      };
-      const app = createWebchatRuntime(deps).routes;
-      const send = (text: string) =>
-        app.request(`/chat/sessions/${id}/turns`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text }),
-        });
-      const open = deps.agentSessionManager.open;
-      await deps.webchatRepo.updateSessionLargeModelSelection(
-        id,
-        "opencode/google/gemini-3.8-flash",
-        "owner",
-      );
-      deps.agentSessionManager.open = async () => {
-        throw new ModelResolutionError("unavailable", {
-          code: "model_unavailable",
-          reason: "no_available_provider",
-        });
-      };
-      const record = deps.webchatRepo.recordUserInput.bind(deps.webchatRepo);
-      let recovered: string | undefined;
-      if (restart)
-        deps.webchatRepo.recordUserInput = async (...args) => {
-          const result = await record(...args);
-          await deps.webchatRepo.recoverInterruptedInputs();
-          recovered = (await deps.webchatRepo.getUserInput(id, args[0]))?.inputState ?? undefined;
-          return result;
-        };
-      await drainTurn(app, await send("Gemini only"));
-      deps.webchatRepo.recordUserInput = record;
-      if (restart) expect(recovered).toBe("cancelled");
-      await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
-      deps.agentSessionManager.open = open;
-      expect((await send("next question")).status).toBe(200);
-      expect(sentTurns[0]?.prompt).toContain('<concierge_chat name=""/>');
-      expect(sentTurns[0]?.prompt).not.toContain("Gemini only");
-    });
-
-    it.each([true, false])("uses only a local title on OpenCode (refused: %s)", async (refused) => {
-      const ctl = mockScriptedManager();
-      const generate = rs.fn(async () => "wrong provider");
+      const generate = rs.fn(async () => "remote title");
       deps.conversationTitleGenerator = { generate };
-      deps.nextModel = {
-        forChat: async () => null,
-        forNewChat: async () => null,
-        forChatOnAuto: async () => null,
-        canSelectOpenCode: async () => true,
-      };
-      if (refused)
-        deps.agentSessionManager = fakeSessionManager(async () => {
-          throw new ModelResolutionError("OpenCode unavailable", {
-            code: "model_unavailable",
-            reason: "no_available_provider",
-          });
-        });
-      const app = createWebchatRuntime(deps).routes;
-      const id = await newSession(app);
-      await deps.webchatRepo.updateSessionLargeModelSelection(
-        id,
-        "opencode/google/gemini-3.8-flash",
-        "owner",
-      );
-      const response = await app.request(`/chat/sessions/${id}/turns`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "Local title" }),
-      });
-      expect(response.status).toBe(200);
-      expect(generate).not.toHaveBeenCalled();
-      expect((await deps.webchatRepo.getSession(id))?.name).toBe("Suspend test");
-      if (!refused) {
-        await ctl.take();
-        await rs.waitFor(async () =>
-          expect((await deps.webchatRepo.getSession(id))?.name).toBe("Local title"),
-        );
-      }
-    });
-    it.each([
-      true,
-      false,
-    ])("keeps the title local on an OpenCode pick during acquisition (refused: %s)", async (refused) => {
-      mockScriptedManager();
-      const generate = rs.fn(async () => "remote");
-      deps.conversationTitleGenerator = { generate };
-      const app = createWebchatRuntime(deps).routes;
-      const id = await newSession(app);
-      const open = deps.agentSessionManager.open;
-      deps.agentSessionManager.open = async (...args) => {
-        await deps.webchatRepo.updateSessionLargeModelSelection(
-          id,
-          "opencode/google/gemini-3.8-flash",
-          "owner",
-        );
-        if (refused)
-          throw new ModelResolutionError("Unavailable", {
-            code: "model_unavailable",
-            reason: "no_available_provider",
-          });
-        return open(...args);
-      };
-      const response = await app.request(`/chat/sessions/${id}/turns`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "local title" }),
-      });
-      expect(response.status).toBe(200);
-      expect((await deps.webchatRepo.getSession(id))?.name).toBe("Suspend test");
-      expect(generate).not.toHaveBeenCalled();
-    });
-
-    it.each([
-      "replacement",
-      "unavailable",
-      "adapter",
-    ])("cancels Gemini on cold acquisition failure: %s", async (failure) => {
-      deps.nextModel = {
-        forChat: async () => null,
-        forNewChat: async () => null,
-        forChatOnAuto: async () => null,
-        canSelectOpenCode: async () => true,
-      };
-      const app = createWebchatRuntime(deps).routes;
-      const id = await newSession(app);
-      await deps.webchatRepo.updateSessionLargeModelSelection(
-        id,
-        "opencode/google/gemini-3.8-flash",
-        "owner",
-      );
-      deps.agentSessionManager = fakeSessionManager(async () => {
-        if (failure === "adapter") throw new Error("adapter failed");
-        if (failure === "replacement")
-          await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
-        throw new ModelResolutionError("Unavailable", {
-          code: "model_unavailable",
-          reason: "no_available_provider",
-        });
-      });
-      const response = await app.request(`/chat/sessions/${id}/turns`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "Gemini only" }),
-      });
-      // OpenCode adapter errors, like resolution errors, terminate on the turn stream.
-      expect(response.status).toBe(200);
-      expect(await response.json()).toMatchObject({ turnId: expect.any(String) });
-      expect(
-        (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.inputState,
-      ).toBe("cancelled");
-    });
-
-    it("refuses to apply a stale model after an OpenCode switch during send preparation", async () => {
-      const { sentTurns } = mockScriptedManager();
-      const app = createWebchatRuntime(deps).routes;
-      const id = await newSession(app);
-      await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
-      const opening = deps.sessionOpeningFor;
-      deps.sessionOpeningFor = async (...args) => {
-        await deps.webchatRepo.updateSessionLargeModelSelection(
-          id,
-          "opencode/google/gemini-3.8-flash",
-          "owner",
-        );
-        return opening(...args);
-      };
-      const response = await app.request(`/chat/sessions/${id}/turns`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "test" }),
-      });
-      expect(response.status).toBe(200);
-      expect(sentTurns).toEqual([]);
-      expect(
-        (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.inputState,
-      ).toBe("cancelled");
-    });
-
-    it("does not overwrite a newer OpenCode choice with a first-send default", async () => {
-      const { sentTurns } = mockScriptedManager();
-      const app = createWebchatRuntime(deps).routes;
-      const id = await newSession(app);
-      const candidate = "opencode/google/gemini-3.8-flash";
-      const write = deps.webchatRepo.setFirstSendModel.bind(deps.webchatRepo);
-      deps.webchatRepo.setFirstSendModel = async (...args) => {
-        await deps.webchatRepo.updateSessionLargeModelSelection(id, candidate, "owner");
-        return write(...args);
-      };
-      const response = await app.request(`/chat/sessions/${id}/turns`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "test", largeModelSelection: "openai/gpt-6-luna" }),
-      });
-      expect(response.status).toBe(200);
-      expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(candidate);
-      expect(sentTurns).toEqual([]);
-    });
-
-    it("checks OpenCode on create, pick and send without rewriting a saved choice", async () => {
       const candidate = "opencode/google/gemini-3.8-flash";
       let ready = false;
       deps.nextModel = {
@@ -6104,27 +5691,47 @@ describe("Webchat API", () => {
         canSelectOpenCode: async (model) => ready && model === "google/gemini-3.8-flash",
       };
       const app = createWebchatRuntime(deps).routes;
-      const id = await newSession(app);
       const send = (path: string, body: object, method = "POST") =>
         app.request("/chat/sessions" + path, {
           method,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         });
-      const pick = (largeModelSelection: string) =>
+      const pick = (id: string, largeModelSelection: string) =>
         send(`/${id}/model`, { largeModelSelection }, "PATCH");
-      expect((await send("", { largeModelSelection: candidate })).status).toBe(400);
-      expect((await pick(candidate)).status).toBe(400);
+      const choice = { largeModelSelection: candidate };
       expect(
-        (await send(`/${id}/turns`, { text: "hi", largeModelSelection: candidate })).status,
+        (await send("", { ...choice, deviceFolder: { deviceId: "mac", path: "/work" } })).status,
       ).toBe(400);
       ready = true;
-      expect((await pick("opencode/qwen/qwen3-32b")).status).toBe(400);
-      expect((await pick(candidate)).status).toBe(200);
+      expect((await send("", { largeModelSelection: "opencode/qwen/qwen3-32b" })).status).toBe(400);
+      expect((await send("", { ...choice, agentName: "assistant:explore" })).status).toBe(400);
+      const normal = await newSession(app);
+      expect((await pick(normal, candidate)).status).toBe(409);
+      expect((await send(`/${normal}/turns`, { ...choice, text: "no" })).status).toBe(409);
+      const created = await send("", choice);
+      expect(created.status).toBe(200);
+      const { id } = (await created.json()) as { id: string };
+      await drainTurn(app, await send(`/${id}/turns`, { ...choice, text: "hello" }));
+      expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ selectionId: candidate, reasoningEffort: undefined }),
+      );
+      expect((await send(`/${id}/turns`, { text: "no", reasoningEffort: "low" })).status).toBe(400);
+      expect(generate).not.toHaveBeenCalled();
+      expect((await deps.webchatRepo.getSession(id))?.name).toBe("hello");
+      const count = await deps.webchatRepo.getMessageCount(id);
+      expect((await send(`/${id}/model/follow-default`, {})).status).toBe(409);
+      for (const model of ["auto", "openai/gpt-6-luna", "anthropic/claude-sonnet-5-5"]) {
+        expect((await pick(id, model)).status).toBe(409);
+        expect(
+          (await send(`/${id}/turns`, { text: "no", largeModelSelection: model })).status,
+        ).toBe(409);
+      }
       ready = false;
       expect((await send(`/${id}/turns`, { text: "hi" })).status).toBe(409);
+      expect(await deps.webchatRepo.getMessageCount(id)).toBe(count);
       expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(candidate);
-      expect((await pick("auto")).status).toBe(200);
     });
 
     it("stores one qualified key, freezes legacy picks, and retains unknown saved values", async () => {
@@ -6490,45 +6097,6 @@ describe("Webchat API", () => {
       expect(stored.at(-1)?.content).not.toContain("reply_to");
     });
 
-    it("allows another answer after a refused send but rejects duplicates while pending", async () => {
-      const ctl = mockScriptedManager();
-      ctl.setEvents(parkedEvents("question"));
-      const cardSettled = rs.fn(async () => {});
-      deps.concierge = { cardSettled, onCardSettled: () => () => {} } as never;
-      const app = createWebchatRuntime(deps).routes;
-      const id = await newSession(app);
-      const send = (fields: Record<string, unknown>) =>
-        app.request(`/chat/sessions/${id}/turns`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(fields),
-        });
-      await drainTurn(app, await send({ text: "start" }));
-      const open = deps.agentSessionManager.open;
-      deps.agentSessionManager.open = async (...args) => {
-        const session = await open(...args);
-        return Object.assign(session, {
-          submit() {
-            throw new Error("route changed");
-          },
-        });
-      };
-      const answer = {
-        parts: [{ type: "interaction_result", toolUseId: "question", output: { ok: true } }],
-      };
-      expect((await send(answer)).status).toBe(409);
-      expect(cardSettled).not.toHaveBeenCalled();
-      deps.agentSessionManager.open = open;
-      ctl.setEvents(async function* () {
-        yield { type: "result", content: "ok" };
-      });
-      expect((await send(answer)).status).toBe(200);
-      expect((await send(answer)).status).toBe(400);
-      await ctl.take();
-      expect(cardSettled).toHaveBeenCalledTimes(1);
-      expect((await send(answer)).status).toBe(400);
-    });
-
     it("tells the cards that show a question it settled once the owner's answer is taken", async () => {
       const ctl = mockScriptedManager();
       ctl.setEvents(parkedEvents("tu-park-settle"));
@@ -6558,8 +6126,6 @@ describe("Webchat API", () => {
           ],
         }),
       });
-      expect(settled).toEqual([]);
-      await ctl.take();
       expect(settled).toEqual([[sessionId, { kind: "question", id: "tu-park-settle" }]]);
     });
 
@@ -8555,11 +8121,7 @@ describe("Webchat API", () => {
       );
     });
 
-    it.each([
-      "openai",
-      "opencode",
-    ] as const)("resumes the source and runs an exact fork from a %s pin", async (provider) => {
-      const pinned = provider === "opencode" ? "google/gemini-3.8-flash" : null;
+    it("resumes the source, runs an exact fork, and returns the branch session id", async () => {
       await testDb.db
         .update(romeAgentMessages)
         .set({ traceArchiveId: "archive" })
@@ -8594,14 +8156,12 @@ describe("Webchat API", () => {
       };
       const acquireSource = rs.spyOn(deps.agentSessionManager, "open").mockResolvedValue({
         release: () => {},
-        runningModel: pinned ?? "gpt-6-luna",
-        providerId: provider,
         sessionId: "live-source-session",
       } as AgentSession);
       rs.spyOn(deps.sessionRepository, "deprecatedCheckpoint").mockResolvedValue({
         sessionId: "live-source-session",
         turnId: TURN_ID,
-        provider,
+        provider: "openai",
         modelThreadId: "source-model-thread",
         checkpointId: "provider-turn-t2",
       });
@@ -8631,9 +8191,8 @@ describe("Webchat API", () => {
         parentTurnId: TURN_ID,
         label: "branch",
         mode: "exact",
-        expectedOpenCodeRoute: pinned,
         sourceCheckpoint: {
-          providerId: provider,
+          providerId: "openai",
           providerThreadId: "source-model-thread",
           checkpointId: "provider-turn-t2",
         },
@@ -8753,43 +8312,6 @@ describe("Webchat API", () => {
       await expect(res.json()).resolves.toEqual({
         error: "Couldn't fork a chat from this conversation",
       });
-    });
-
-    it("keeps the newer GPT pick when fork preparation started on Gemini", async () => {
-      await deps.webchatRepo.updateSessionLargeModelSelection(
-        SESSION_ID,
-        "opencode/google/gemini-3.8-flash",
-        "owner",
-      );
-      const opening = deps.sessionOpeningFor;
-      deps.sessionOpeningFor = async (...args) => {
-        await deps.webchatRepo.updateSessionLargeModelSelection(
-          SESSION_ID,
-          "openai/gpt-6-luna",
-          "owner",
-        );
-        return opening(...args);
-      };
-      const runForked = rs.fn(() => (async function* () {})());
-      deps.agentRunner = { run: deps.agentRunner.run.bind(deps.agentRunner), runForked };
-      const apply = rs.fn();
-      deps.agentSessionManager = fakeSessionManager(async (_key, init) => {
-        await init?.verifySelection?.();
-        apply(init?.selectionId);
-        throw new Error("Should not apply the stale selection");
-      });
-      const app = createWebchatRuntime(deps).routes;
-      const res = await app.request(`/chat/sessions/${SESSION_ID}/turns/${TURN_ID}/forks`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: "Explain this" }),
-      });
-      expect(res.status).toBe(409);
-      expect((await deps.webchatRepo.getSession(SESSION_ID))?.largeModelSelection).toBe(
-        "openai/gpt-6-luna",
-      );
-      expect(apply).not.toHaveBeenCalled();
-      expect(runForked).not.toHaveBeenCalled();
     });
 
     it("returns a conflict instead of forking from the head when the turn checkpoint is missing", async () => {
@@ -9167,22 +8689,6 @@ describe("Webchat API", () => {
       );
     });
 
-    it("refuses an unavailable fork pin before recording the input", async () => {
-      rs.spyOn(deps.sessionRepository, "current").mockResolvedValue({
-        ...withThread(PROMOTED_ID),
-        provider: "opencode",
-        model: "google/gemini-3.8-flash",
-      } as unknown as Session);
-      const app = createWebchatRuntime(deps).routes;
-      const response = await app.request(`/chat/sessions/${PROMOTED_ID}/turns`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "follow up" }),
-      });
-      expect(response.status).toBe(409);
-      expect(await deps.webchatRepo.getMessages(PROMOTED_ID)).toEqual([]);
-    });
-
     it("resumes the branch's own thread for a follow-up turn, with no interactive surface", async () => {
       rs.spyOn(deps.sessionRepository, "current").mockResolvedValue(withThread(PROMOTED_ID));
       const recordSessionInChat = rs.spyOn(deps.webchatRepo, "recordSessionInChat");
@@ -9227,69 +8733,13 @@ describe("Webchat API", () => {
       });
     });
 
-    it("allows a renewed OpenCode branch to retry once readiness returns", async () => {
-      const previous = {
-        ...withThread("retired"),
-        provider: "opencode",
-        model: "google/gemini-3.8-flash",
-      } as unknown as Session;
-      rs.spyOn(deps.sessionRepository, "current").mockResolvedValue({
-        ...previous,
-        id: PROMOTED_ID,
-        modelThreadId: null,
-      } as unknown as Session);
-      rs.spyOn(deps.sessionRepository, "predecessorOf").mockResolvedValue(previous);
-      let ready = false;
-      deps.nextModel = {
-        forChat: async () => null,
-        forNewChat: async () => null,
-        forChatOnAuto: async () => null,
-        canSelectOpenCode: async () => ready,
-      };
-      deps.agentSessionManager = fakeSessionManager(async () => {
-        throw new ModelResolutionError("fixture", {
-          code: "model_unavailable",
-          reason: "no_available_provider",
-        });
-      });
-      const app = createWebchatRuntime(deps).routes;
-      const send = () =>
-        app.request(`/chat/sessions/${PROMOTED_ID}/turns`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text: "again" }),
-        });
-      expect((await send()).status).toBe(409);
-      expect(deps.agentSessionManager.open).not.toHaveBeenCalled();
-      ready = true;
-      expect((await send()).status).toBe(200);
-      expect(deps.agentSessionManager.open).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.objectContaining({ selectionId: "opencode/google/gemini-3.8-flash" }),
+    it("runs a branch's own stored selection on its next send, not the first message's", async () => {
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        PROMOTED_ID,
+        "openai/gpt-6-luna",
+        "kept",
       );
-    });
-
-    it.each([
-      false,
-      true,
-    ])("carries a branch's own selection into a renewed session (pin only: %s)", async (pinOnly) => {
-      if (!pinOnly)
-        await deps.webchatRepo.updateSessionLargeModelSelection(
-          PROMOTED_ID,
-          "openai/gpt-6-luna",
-          "kept",
-        );
-      deps.nextModel = {
-        forChat: async () => null,
-        forNewChat: async () => null,
-        forChatOnAuto: async () => null,
-        canSelectOpenCode: async (model) => model === "google/gemini-3.8-flash",
-      };
-      rs.spyOn(deps.sessionRepository, "current").mockResolvedValue({
-        ...withThread(PROMOTED_ID),
-        provider: "opencode",
-        model: "google/gemini-3.8-flash",
-      } as unknown as Session);
+      rs.spyOn(deps.sessionRepository, "current").mockResolvedValue(withThread(PROMOTED_ID));
       let selectionId: unknown = "unset";
       deps.agentSessionManager = fakeSessionManager(async (_key, init) => {
         selectionId = init?.selectionId;
@@ -9317,7 +8767,7 @@ describe("Webchat API", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: "and then?", largeModelSelection: "claude-opus" }),
       });
-      expect(selectionId).toBe(pinOnly ? "opencode/google/gemini-3.8-flash" : "openai/gpt-6-luna");
+      expect(selectionId).toBe("openai/gpt-6-luna");
     });
 
     it("resumes a branch under its persisted key even when a selection is sent", async () => {
@@ -11615,11 +11065,6 @@ describe("Webchat API", () => {
         onBehalf ? { kind: "guardian", name: "Ray", avatarUrl: null } : undefined,
       );
       expect(prompts[0]).toMatch(/<current_message [^>]* who="(?:agent|app|routine|automation)\b/);
-      await deps.webchatRepo.updateUserInput(sessionId, {
-        type: "input_status",
-        inputId: input.id,
-        state: "consumed",
-      });
       expect((await send({ replyToMessageId: input.id })).status).toBe(200);
       expect((await lastUser())[0]).toMatchObject({
         author: "automated",
@@ -11661,11 +11106,6 @@ describe("Webchat API", () => {
       );
       const loaded = (await response.json()) as { id: string; sender?: { name: string } }[];
       expect(loaded.find((row) => row.id === input.id)?.sender?.name).toBe(expected);
-      await deps.webchatRepo.updateUserInput(sessionId, {
-        type: "input_status",
-        inputId: input.id,
-        state: "consumed",
-      });
       expect((await send({ replyToMessageId: input.id })).status).toBe(200);
       expect((await lastUser())[0]).toMatchObject({
         type: "reply_to",
@@ -11694,11 +11134,6 @@ describe("Webchat API", () => {
       const input = (await deps.webchatRepo.getMessages(sessionId)).find(
         (row) => row.role === "user",
       )!;
-      await deps.webchatRepo.updateUserInput(sessionId, {
-        type: "input_status",
-        inputId: input.id,
-        state: "consumed",
-      });
       expect((await send({ replyToMessageId: input.id })).status).toBe(200);
       expect((await lastUser())[0]).toMatchObject({ name: configured });
       expect(prompts[1]).toContain(
@@ -11716,11 +11151,6 @@ describe("Webchat API", () => {
         undefined,
         { platform: "webchat", id: "automated::0::agent:core:main" },
       );
-      await deps.webchatRepo.updateUserInput(sessionId, {
-        type: "input_status",
-        inputId: "main-source",
-        state: "consumed",
-      });
       await deps.settingsRepo.set("agentName", "Renamed assistant");
       expect((await send({ replyToMessageId: "main-source" })).status).toBe(200);
       expect((await lastUser())[0]).toMatchObject({ name: "Renamed assistant" });
@@ -11818,11 +11248,6 @@ describe("Webchat API", () => {
         { kind: "guardian", userId: "seat", via: "loopback" },
         { platform: "webchat", id: `automated::0::${source}` },
       );
-      await deps.webchatRepo.updateUserInput(sessionId, {
-        type: "input_status",
-        inputId: "automated-input",
-        state: "consumed",
-      });
       expect((await send({ replyToMessageId: "automated-input" })).status).toBe(200);
       const name = source === "unknown" ? "Automation" : source.slice(source.indexOf(":") + 1);
       expect((await lastUser())[0]).toEqual({
@@ -12201,32 +11626,6 @@ describe("Webchat API", () => {
         expect(res.status).toBe(200);
         // It says nothing of its own, so it stores no text.
         expect(await lastUser()).toMatchObject([{ type: "comment", note: "why?" }]);
-      });
-
-      it.each([
-        "queued",
-        "submitted",
-        "accepted",
-      ] as const)("refuses replies and comments on %s prompts", async (state) => {
-        const { sessionId, text, send } = await setup();
-        await deps.webchatRepo.recordUserInput(
-          "pending",
-          sessionId,
-          JSON.stringify(text("private")),
-          undefined,
-          undefined,
-          undefined,
-          "google/gemini-3.8-flash",
-        );
-        await deps.webchatRepo.updateUserInput(sessionId, {
-          type: "input_status",
-          inputId: "pending",
-          state,
-        });
-        expect((await send({ replyToMessageId: "pending" })).status).toBe(400);
-        const comments = [{ note: "why?", quotes: [{ messageId: "pending", quote: "private" }] }];
-        expect((await send({ comments: JSON.stringify(comments) })).status).toBe(400);
-        expect(prompts).toEqual([]);
       });
 
       it("rejects a comment whose quote is not in its message, and sends nothing", async () => {

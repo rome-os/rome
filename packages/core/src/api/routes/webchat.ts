@@ -1,4 +1,3 @@
-import { visibleInHistory } from "../../sessions/turn-links.js";
 import {
   modelDisplayName,
   openCodeCandidate,
@@ -145,7 +144,6 @@ import {
 import {
   tierOf,
   type TierSource,
-  ModelResolutionError,
   toModelResolutionErrorPayload,
   type TurnActor,
   type TurnTier,
@@ -967,7 +965,6 @@ async function findOpenSuspensions(
   const messages = await webchatRepo.getMessages(sessionId);
   const cards = new Map<string, OpenSuspensionCard>();
   for (const msg of messages) {
-    if (msg.inputState === "cancelled") continue;
     if (msg.role !== "assistant" && msg.role !== "user") continue;
     let parts: unknown;
     try {
@@ -2310,19 +2307,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     };
   };
 
-  class ChatSelectionChanged extends Error {}
-  // A pick may change during project, effort or checkpoint setup. Check
-  // once acquisition is watching for all subsequent picks.
-  const verifyChatSelection = (session: StoredWebchatSession) => async () => {
-    const latest = await deps.webchatRepo.getSession(session.id);
-    if (
-      !latest ||
-      openCodeCandidate(latest.largeModelSelection)?.id !==
-        openCodeCandidate(session.largeModelSelection)?.id
-    )
-      throw new ChatSelectionChanged("The chat model changed before this turn started.");
-  };
-
   /**
    * Start an exact fork from a resumable webchat session. Consuming
    * `turn_start` creates the fork's Rome session and persists its user prompt,
@@ -2358,8 +2342,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     let sourceSessionId: string;
     let threadContext: ThreadContext;
     let sourceCheckpoint: ForkSourceCheckpoint | null = null;
-    let expectedOpenCodeRoute =
-      openCodeCandidate(input.session.largeModelSelection)?.modelId ?? null;
     // The source session is held from its acquire until the fork's own turn
     // holds it, or until this route gives up on the fork.
     let heldSource: AgentSession | undefined;
@@ -2421,7 +2403,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           threadContext,
           contextSuffix: buildWebchatContextSuffix(),
           selectionId: modelSelection?.id,
-          verifySelection: verifyChatSelection(input.session),
           // The source session stays live for the chat's next message, and
           // Claude fixes effort at open, so it opens at the chat's own.
           reasoningEffort: await chatReasoningEffort(input.session, undefined),
@@ -2449,16 +2430,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         // answer from before a move) rather than implying a transient failure.
         letSourceGo();
         return "no_turn_checkpoint";
-      }
-      // A promoted branch can have only a session pin. Capture it now,
-      // before the fork waits for an actor or the source turn mutex.
-      if (!input.session.largeModelSelection && storedCheckpoint.provider === "opencode") {
-        const pin = openCodeCandidate("opencode/" + source.runningModel);
-        if (!pin) {
-          letSourceGo();
-          return "no_turn_checkpoint";
-        }
-        expectedOpenCodeRoute = pin.modelId;
       }
       sourceCheckpoint = {
         providerId: storedCheckpoint.provider,
@@ -2493,7 +2464,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         label: input.label,
         mode: "exact",
         sourceCheckpoint,
-        expectedOpenCodeRoute,
         // The fork acts for the person who asked for it.
         ...(forkActor ? { actor: forkActor } : {}),
         // Keyed by the fork's own id, exactly what `handleChatSend` will
@@ -2550,12 +2520,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           current.name,
           fallbackTitle,
         );
-        if (
-          sourceCheckpoint?.providerId !== "opencode" &&
-          !openCodeCandidate(input.session.largeModelSelection)
-        ) {
-          void generateAndPersistConversationTitle(forkSessionId, fallbackTitle, input.prompt);
-        }
+        void generateAndPersistConversationTitle(forkSessionId, fallbackTitle, input.prompt);
       }
       await deps.webchatRepo.promoteForkToChat(forkSessionId);
     }
@@ -2636,7 +2601,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const turnRows = await deps.webchatRepo.getTurnChatMessages(input.session.id, input.turnId);
     const textsByRole = (role: string) =>
       turnRows
-        .filter((row) => row.role === role && visibleInHistory(row.inputState))
+        .filter((row) => row.role === role)
         .map((row) => extractChatRowText(row.content))
         .filter((text) => text.length > 0)
         .join("\n");
@@ -2663,14 +2628,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   };
 
-  const readChatModel = async (value: unknown) => {
-    const selection = readModelSelectionInput(value);
-    const candidate = openCodeCandidate(selection);
-    if (candidate && !(await deps.nextModel?.canSelectOpenCode?.(candidate.modelId))) {
-      throw new Error("The selected model is unavailable");
-    }
-    return selection;
-  };
+  const newChatRequired = { error: "Start a new chat to use a different model." };
 
   const resolveRequestedInitialModelSelection = async (
     requested: unknown,
@@ -2794,7 +2752,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (!initialSelection) {
       return null;
     }
-    await deps.webchatRepo.setFirstSendModel(session.id, initialSelection.id);
+    await deps.webchatRepo.updateSessionLargeModelSelection(
+      session.id,
+      initialSelection.id,
+      "owner",
+    );
     return initialSelection;
   };
 
@@ -3060,11 +3022,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     let title: string | null = null;
     try {
-      // Opening the provider may have waited on a closing session. A
-      // newer pick applies even when that open failed.
-      const current = !localOnly && (await deps.webchatRepo.getSession(sessionId));
-      if (!localOnly && (!current || openCodeCandidate(current.largeModelSelection))) return;
-      if (current)
+      // The title generator uses the default account, not the chat's OpenCode route.
+      if (!localOnly)
         title = normalizeConversationTitle(
           await deps.conversationTitleGenerator.generate(firstMessage),
         );
@@ -3455,9 +3414,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   /** Start a dashboard chat owned by `ownerKey`, as `POST /chat/sessions` does. */
   const startChat = async (body: NewChatBody, ownerKey: string | null): Promise<RouteAnswer> => {
     try {
-      body.largeModelSelection = await readChatModel(body.largeModelSelection);
+      body.largeModelSelection = readModelSelectionInput(body.largeModelSelection);
     } catch (error) {
       return answer({ error: String(error) }, 400);
+    }
+    const candidate = openCodeCandidate(body.largeModelSelection);
+    if (candidate) {
+      if (body.agentName?.trim() && !isCoreMainAgentId(body.agentName.trim()))
+        return answer({ error: "Choose this model in a new chat without an agent mention." }, 400);
+      if (!(await deps.nextModel?.canSelectOpenCode?.(candidate.modelId)))
+        return answer({ error: "The selected model is unavailable" }, 400);
     }
     let deviceFolder: StoredDeviceFolder | null = null;
     if (body.deviceFolder) {
@@ -3859,7 +3825,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const body = await c.req.json<unknown>().catch(() => undefined);
     let requested;
     try {
-      requested = await readChatModel(
+      requested = readModelSelectionInput(
         body && typeof body === "object"
           ? (body as { largeModelSelection?: unknown }).largeModelSelection
           : undefined,
@@ -3868,6 +3834,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return c.json({ error: String(error) }, 400);
     }
     if (requested === undefined) return c.json({ error: "A model selection is required" }, 400);
+    if (openCodeCandidate(requested) || openCodeCandidate(lookup.session.largeModelSelection))
+      return c.json(newChatRequired, 409);
     const selection = resolveWebchatLargeModelSelection(requested);
     // One transition with the chat's hold: Auto lets a held conversation go,
     // and a pick on another provider takes the hold there.
@@ -3901,6 +3869,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if ("response" in lookup) return lookup.response;
     const refused = isConciergeChat(lookup.session) ? await settingsRefusal(c) : null;
     if (refused) return refused;
+    if (openCodeCandidate(lookup.session.largeModelSelection)) return c.json(newChatRequired, 409);
     if (!deps.chatProviders) return c.json({ error: "Not available" }, 404);
     await deps.chatProviders.follow(sessionId);
     const session = await deps.webchatRepo.getSession(sessionId);
@@ -4255,6 +4224,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const lookup = await getStoredWebchatSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
     const { session } = lookup;
+    if (openCodeCandidate(session.largeModelSelection)) return c.json(newChatRequired, 409);
     const turnInSession = await deps.webchatRepo.hasTurnInSession(sessionId, turnId);
     if (!turnInSession) return c.json({ error: "Turn not found in session" }, 404);
     if (!deps.agentRunner.runForked) {
@@ -4781,7 +4751,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } = {},
   ): Promise<RouteAnswer> => {
     try {
-      body.largeModelSelection = await readChatModel(body.largeModelSelection);
+      body.largeModelSelection = readModelSelectionInput(body.largeModelSelection);
     } catch (error) {
       return answer({ error: String(error) }, 400);
     }
@@ -4861,16 +4831,24 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const session = await findContinuableSession(sessionId);
     if (!session) return answer({ error: "Session not found" }, 404);
 
-    const savedCandidate = openCodeCandidate(session.largeModelSelection);
-    if (savedCandidate && !(await deps.nextModel?.canSelectOpenCode?.(savedCandidate.modelId))) {
-      return answer({ error: "The selected model is unavailable" }, 409);
-    }
+    const saved = openCodeCandidate(session.largeModelSelection);
+    if (saved && body.reasoningEffort != null)
+      return answer({ error: "This model does not support a reasoning effort setting." }, 400);
+    const requested = body.largeModelSelection;
     if (
-      openCodeCandidate(body.largeModelSelection) &&
-      body.largeModelSelection !== session.largeModelSelection
-    ) {
-      return answer({ error: "Select the model on the chat before sending" }, 409);
-    }
+      requested !== undefined &&
+      (saved || openCodeCandidate(requested)) &&
+      requested !== session.largeModelSelection
+    )
+      return answer(newChatRequired, 409);
+    if (
+      saved &&
+      (session.type !== "webchat" ||
+        session.parentSessionId ||
+        session.agentName ||
+        !(await deps.nextModel?.canSelectOpenCode?.(saved.modelId)))
+    )
+      return answer({ error: "The selected model is unavailable" }, 409);
 
     // Defense in depth: an archived top-level chat is read-only. The composer is
     // hidden client-side, but the server must also refuse turns so a stale tab or
@@ -4930,7 +4908,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return answer({ inputId, sessionId, turnId: null, disposition: "system_turn" }, 202);
     }
 
-    let forkSelection: ModelSelectionId | undefined;
     // A branch is visible in the sidebar from its 201, but its model thread
     // only exists once persistForkThread lands at first-answer completion.
     // Sending before then (or after a failed first answer) would acquire a
@@ -4940,21 +4917,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         webchatSessionKey(session.id),
         session.agentName ?? MAIN_AGENT,
       );
-      // A renewed branch can have an exact pin but no native thread
-      // until its first successful turn. An unfinished initial fork cannot.
-      const renewed =
-        branchThread?.provider === "opencode" && !branchThread.modelThreadId
-          ? await deps.sessionRepository.predecessorOf(branchThread.id)
-          : null;
-      if (
-        !branchThread ||
-        (!branchThread.modelThreadId &&
-          !(
-            renewed?.provider === "opencode" &&
-            renewed.modelThreadId &&
-            renewed.model === branchThread.model
-          ))
-      ) {
+      if (!branchThread?.modelThreadId) {
         return answer(
           {
             error:
@@ -4964,25 +4927,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           409,
         );
       }
-      if (!session.largeModelSelection && branchThread.provider === "opencode") {
-        const candidate = openCodeCandidate("opencode/" + branchThread.model);
-        if (!candidate || !(await deps.nextModel?.canSelectOpenCode?.(candidate.modelId))) {
-          return answer({ error: "The selected model is unavailable" }, 409);
-        }
-        // Renewal may discard the old session row before model resolution.
-        forkSelection = candidate.id;
-      }
     }
-
-    // Reject an explicit effort before saving files, settling a card or
-    // changing workspace state. Dashboard defaults do not apply here.
-    if (
-      (savedCandidate || forkSelection) &&
-      session.reasoningEffort == null &&
-      !isConciergeChat(session) &&
-      body.reasoningEffort != null
-    )
-      return answer({ error: "This model does not support a reasoning effort setting." }, 400);
 
     // The session's open interactions gate resolution: a resolution turn is
     // honored only when it cites the toolUseId of a card still awaiting a
@@ -5285,7 +5230,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     try {
       modelSelection =
         session.parentSessionId !== null
-          ? resolveStoredModelSelection(largeModelSelection ?? forkSelection)
+          ? resolveStoredModelSelection(largeModelSelection)
           : await resolveSessionModelSelectionForTurn(
               {
                 id: sessionId,
@@ -5297,10 +5242,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } catch (error) {
       return answer({ error: String(error) }, 409);
     }
-    const reasoningEffort =
-      modelSelection?.providerId === "opencode"
-        ? undefined
-        : await chatReasoningEffort(session, body.reasoningEffort);
+    const reasoningEffort = saved
+      ? undefined
+      : await chatReasoningEffort(session, body.reasoningEffort);
     const channelThreadKey = webchatSessionKey(sessionId);
 
     // Session-locked agent (null ⇒ "main"). Validated at creation, but we
@@ -5350,29 +5294,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       })),
     ];
     const userContent = JSON.stringify(userParts);
-    // A cold OpenCode refusal must not become history for another model,
-    // even if the saved pick is unchanged when acquisition fails.
-    const openCodeInput = Boolean(savedCandidate) || modelSelection?.providerId === "opencode";
-    let cancelBeforeAdmission = openCodeInput;
-    const persistUserMessage = async (turnId?: string) => {
-      // Acquisition may have followed a later pick and failed before
-      // admission. Keep that input out of the replacement's history.
-      const latest = await deps.webchatRepo.getSession(sessionId).catch(() => null);
-      cancelBeforeAdmission ||=
-        !latest || openCodeCandidate(latest.largeModelSelection)?.id !== savedCandidate?.id;
-      if (said.taskInput && cancelBeforeAdmission)
-        return deps.webchatRepo.settleQueuedUserInput(sessionId, inputId, "cancelled");
-      // A task's caller settles its own claim. An ordinary post has no
-      // owner left to settle it; keep it readable without undoing a receipt.
-      if (saidBy && !turnId && !cancelBeforeAdmission) {
-        if (said.taskInput) return;
-        return deps.webchatRepo.settleQueuedUserInput(sessionId, inputId, "failed");
-      }
+    const persistUserMessage = (turnId: string) => {
       return deps.webchatRepo.updateUserInput(sessionId, {
         type: "input_status",
         inputId,
         turnId,
-        state: cancelBeforeAdmission ? "cancelled" : "failed",
+        state: "failed",
       });
     };
 
@@ -5387,10 +5314,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         actor,
         saidBy,
         replyTo,
-        // followDefault can refresh the pick while a send is being prepared.
-        // A crash before the final check must not erase the original route.
-        savedCandidate?.modelId ??
-          (modelSelection?.providerId === "opencode" ? modelSelection.model : undefined),
       ))
     ) {
       const existing = await deps.webchatRepo.getUserInput(sessionId, inputId);
@@ -5410,23 +5333,19 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       messageId: inputId,
       text: displayText,
     });
-    // Pending answers block duplicates, but a refused answer reopens
-    // the card. Do not tell a parent chat it settled before delivery.
-    let notified = false;
-    const settleCards = () => {
-      if (notified) return;
-      notified = true;
-      for (const toolUseId of [...(resolution ? [resolution.toolUseId] : []), ...skippedCardIds]) {
-        void deps.concierge
-          ?.cardSettled(sessionId, { kind: "question", id: toolUseId })
-          .catch((error: unknown) =>
-            log.warn("failed to tell a settled card", {
-              sessionId,
-              error: error instanceof Error ? error.message : String(error),
-            }),
-          );
-      }
-    };
+    // An answer, and the cards a typed reply dismisses, settle the cards a
+    // Concierge chat shows for them. The owner's input announces no insert,
+    // so it is told here.
+    for (const toolUseId of [...(resolution ? [resolution.toolUseId] : []), ...skippedCardIds]) {
+      void deps.concierge
+        ?.cardSettled(sessionId, { kind: "question", id: toolUseId })
+        .catch((error: unknown) =>
+          log.warn("failed to tell a settled card", {
+            sessionId,
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        );
+    }
     // Words typed into a task chat take a stopped task up again.
     if (!conciergeHeader) {
       await deps.concierge?.resumeTaskChat?.(sessionId).catch((error: unknown) =>
@@ -5458,37 +5377,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         : ("warm" as const);
     let agentSess;
     try {
-      const opening = await deps.sessionOpeningFor(channelThreadKey, threadContext);
-      if (session.parentSessionId === null) {
-        // An Auto pick can supersede this send while uploads and context are prepared.
-        const latest = await deps.webchatRepo.getSession(sessionId);
-        if (!latest) return answer({ error: "Session not found" }, 404);
-        const refreshed = resolveStoredModelSelection(latest.largeModelSelection);
-        if (
-          (savedCandidate ||
-            modelSelection?.providerId === "opencode" ||
-            refreshed?.providerId === "opencode") &&
-          (session.largeModelSelection !== modelSelection?.id ||
-            refreshed?.id !== modelSelection?.id)
-        ) {
-          // The input is already durable. Finish it through the failed-turn
-          // path, with a local title; do not leave a queued orphan.
-          cancelBeforeAdmission = true;
-          if (refreshed?.providerId === "opencode") modelSelection = refreshed;
-          throw new ModelResolutionError(
-            "The chat model changed while preparing this message. Send it again.",
-            { code: "model_unavailable", reason: "no_available_provider" },
-          );
-        }
-        modelSelection = refreshed;
-      }
       agentSess = await deps.agentSessionManager.open(
         {
           agentName,
           channelThreadKey,
         },
         {
-          ...opening,
+          ...(await deps.sessionOpeningFor(channelThreadKey, threadContext)),
           kind: "conversation",
           workingDir,
           threadContext,
@@ -5499,7 +5394,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           // Null clears a selection an open session still holds, so a chat
           // switched back to Auto follows its pin again.
           selectionId: modelSelection?.id ?? null,
-          verifySelection: verifyChatSelection(session),
           reasoningEffort,
         },
       );
@@ -5507,16 +5401,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } catch (err) {
       // A session opened before the failure is let go, since no turn follows.
       agentSess?.release();
-      const modelError =
-        toModelResolutionErrorPayload(err) ??
-        (modelSelection?.providerId === "opencode"
-          ? toModelResolutionErrorPayload(
-              new ModelResolutionError("OpenCode session unavailable", {
-                code: "model_unavailable",
-                reason: "no_available_provider",
-              }),
-            )
-          : undefined);
+      const modelError = toModelResolutionErrorPayload(err);
       if (modelError) {
         const turnId = randomUUID();
         // No turn starts, so the send's tier is kept here, for the card's
@@ -5529,10 +5414,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
         const stream = await createStream(sessionId, turnId, channelThreadKey, agentName);
         enqueueStream(sessionId, stream);
-        if (!cancelBeforeAdmission) {
-          settleCards();
-          if (autoTitle)
-            void generateAndPersistConversationTitle(sessionId, session.name, firstMessageForTitle);
+        if (autoTitle) {
+          void generateAndPersistConversationTitle(
+            sessionId,
+            session.name,
+            firstMessageForTitle,
+            !!saved,
+          );
         }
         // The chat shows why, and what the guardian can do, beside the error,
         // which older clients read.
@@ -5599,10 +5487,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
         return answer({ turnId, sessionId, startedAt: stream.startedAt, content: userContent });
       }
-      // A task's caller handles ordinary opening failures.
-      cancelBeforeAdmission ||= err instanceof ChatSelectionChanged;
-      await persistUserMessage();
-      if (!cancelBeforeAdmission) settleCards();
       const message = err instanceof Error ? err.message : "Failed to open agent session";
       return answer({ error: message }, 500);
     }
@@ -5644,8 +5528,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         );
       }
       enqueueStream(sessionId, stream);
-      if (autoTitle && !openCodeInput)
-        void generateAndPersistConversationTitle(sessionId, session.name, firstMessageForTitle);
+      if (autoTitle) {
+        void generateAndPersistConversationTitle(
+          sessionId,
+          session.name,
+          firstMessageForTitle,
+          !!saved,
+        );
+      }
 
       const unsubscribeStatus = agentSess.onStatusChange((evt) => {
         emitToStream(
@@ -6053,22 +5943,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       tierSource: sendTierSource,
       links: turnLinks,
       priority: priority.data,
-      // The validated intent predates open(), which can overlap another pick.
-      expectedOpenCodeRoute:
-        modelSelection?.providerId === "opencode" ? modelSelection.model : null,
       threadContext,
       romeSessionId: sessionId,
       onInputStatus: async (status: import("@rome-os/app-runtime").InputStatusEvent) => {
         await deps.webchatRepo.updateUserInput(sessionId, status);
-        if (status.state === "consumed" || status.state === "failed" || status.state === "unknown")
-          settleCards();
-        if (status.state === "consumed" && openCodeInput && autoTitle)
-          void generateAndPersistConversationTitle(
-            sessionId,
-            session.name,
-            firstMessageForTitle,
-            true,
-          );
         // A Concierge turn that takes its owner's message records it, so a
         // turn its owner stops before it answers can be told to the next one
         // (docs/domains/chats.md#task), and its status can show the turn
@@ -6120,34 +5998,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         assertTaskInputCurrent(said.taskInput);
       } catch {
         agentSess.release();
-        // A switch can also race the last attribution check. The caller
-        // fails an unchanged queued claim, preserving any later receipt.
-        await persistUserMessage();
-        if (!cancelBeforeAdmission) settleCards();
-        return answer({ error: "Task input attribution is unavailable" }, 409);
-      }
-    }
-    let receipt;
-    try {
-      receipt = said.taskInput
-        ? admitTaskInput(said.taskInput, () => agentSess.submit(input, options))
-        : agentSess.submit(input, options);
-    } catch {
-      log.warn("chat input refused before dispatch", { sessionId, inputId });
-      agentSess.release();
-      if (said.taskInput)
-        await deps.webchatRepo.settleQueuedUserInput(sessionId, inputId, "cancelled");
-      else
         await deps.webchatRepo.updateUserInput(sessionId, {
           type: "input_status",
           inputId,
-          state: "cancelled",
+          state: "failed",
         });
-      return answer(
-        { error: "The chat changed before this message could start. Send it again." },
-        409,
-      );
+        return answer({ error: "Task input attribution is unavailable" }, 409);
+      }
     }
+    const receipt = said.taskInput
+      ? admitTaskInput(said.taskInput, () => agentSess.submit(input, options))
+      : agentSess.submit(input, options);
     // The turn this input started gets its stream here, and so does one a
     // queued input starts later. A turn it was folded or steered into has one.
     said.onTurn?.(receipt.turn);
@@ -6547,18 +6408,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           },
         ),
       );
-      const recorded = await deps.webchatRepo.getUserInput(chatId, inputId);
-      if (recorded?.inputState === "cancelled")
-        return { ok: false, error: "The message was cancelled before delivery." };
       if (sent.status >= 400) {
         // A refused attributed input never reached submit, even if recorded.
         if (claim) {
-          await deps.webchatRepo.settleQueuedUserInput(chatId, inputId);
+          await deps.webchatRepo.failQueuedUserInput(chatId, inputId);
           return { ok: false, error: `${routeError(sent)}; task input was not admitted` };
         }
         // Once the input is recorded it is said, even when the agent could not
         // be woken on it: answering failed would invite a second message.
-        if (!recorded) {
+        if (!(await deps.webchatRepo.getUserInput(chatId, inputId))) {
           return { ok: false, error: routeError(sent) };
         }
         log.warn("dashboard send recorded but its agent was not woken", {
@@ -6571,6 +6429,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return { ok: true, messageId: inputId, at: new Date(), ...(landing ? { landing } : {}) };
     },
     async startChat({ model, modelBy, reasoningEffort, ...input }, ownerKey) {
+      if (openCodeCandidate(model)) throw new Error("This model requires a new web chat");
       // A task chat is the owner's whose Concierge started it. It starts on
       // Auto, not on the dashboard's default for new chats, so a task with no
       // model runs on its agent's model or Rome's choice.
@@ -6632,7 +6491,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           threadContext,
           contextSuffix: buildWebchatContextSuffix(),
           selectionId: modelSelection?.id ?? null,
-          verifySelection: verifyChatSelection(session),
         },
       );
       // Only its id is wanted: no turn follows, so the session is let go.
@@ -6699,12 +6557,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       if (!sender) throw new Error("No guardian to send as");
       const inputId = randomUUID();
       const sent = await handleChatSend(chatId, { inputId, text }, { sender });
-      const recorded = await deps.webchatRepo.getUserInput(chatId, inputId);
-      if (recorded?.inputState === "cancelled")
-        throw new Error("The message was cancelled before delivery.");
       if (sent.status < 400) return;
       // Once the input is recorded it is said, even when the agent could not be woken on it.
-      if (!recorded) {
+      if (!(await deps.webchatRepo.getUserInput(chatId, inputId))) {
         throw new Error(routeError(sent));
       }
       log.warn("guardian message recorded but its agent was not woken", {

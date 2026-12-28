@@ -37,19 +37,12 @@ export const HANDOFF_REQUEST = [
 ].join("\n");
 
 /**
- * The marker a renewal stores when it inherits a note instead of writing one.
- * The successor reads what its predecessor held: the
+ * The handoff a renewal for a setup change stores: no note, since no turn
+ * writes one. The successor reads what its predecessor held instead: the
  * handoff that one started from and the chat's messages since it opened.
  * docs/concepts/sessions.md#renewal
  */
 export const LIGHT_HANDOFF = "";
-
-/**
- * A reset whose note writers failed keeps recent messages, but must not
- * inherit an older note. Written notes are trimmed and nonempty, so a
- * single space stays distinct from both an inherited note and a fresh reset.
- */
-export const RECENT_HANDOFF = " ";
 
 /** One message said in the chat, as the handoff reads it. */
 export interface RecentMessage {
@@ -107,26 +100,18 @@ export interface RenewalHandoffs {
    * Writes the handoff from chat `chatId`'s recent messages with a small
    * model, after the retired session could not. Null when that fails too.
    */
-  fallback(
-    chatId: string | undefined,
-    agentName: string,
-    signal?: AbortSignal,
-  ): Promise<string | null>;
+  fallback(chatId: string | undefined, agentName: string): Promise<string | null>;
   /**
-   * A date reads every turn since then for a full replay. Otherwise read
-   * the latest page only, excluding whole turns before `recentSince` on reset.
+   * What turn `turnId` of chat `chatId` shows beside the handoff: with
+   * `since`, every message said since then, else the latest ones.
    */
-  context(
-    chatId: string,
-    turnId: string,
-    window?: Date | { recentSince: Date },
-  ): Promise<HandoffContext>;
+  context(chatId: string, turnId: string, since?: Date): Promise<HandoffContext>;
   /**
    * What chat `chatId`'s latest turns did: the tools called, with their key
    * arguments, one per line, and no results. Null for none. Absent, a thread
    * that moved to another provider carries no such list.
    */
-  executedActions?(chatId: string, since?: Date): Promise<string | null>;
+  executedActions?(chatId: string): Promise<string | null>;
 }
 
 /**

@@ -346,19 +346,9 @@ export class ChatsWebChatRepository extends WebChatRepository {
     actor?: SessionActor,
     saidBy?: Account,
     replyTo?: string,
-    inputOpenCodeModel?: string,
   ): Promise<boolean> {
     const standing = this.standingOf(sessionId);
-    if (!standing)
-      return super.recordUserInput(
-        id,
-        sessionId,
-        content,
-        actor,
-        saidBy,
-        replyTo,
-        inputOpenCodeModel,
-      );
+    if (!standing) return super.recordUserInput(id, sessionId, content, actor, saidBy);
     const parts = partsOf(content);
     // The input, its queued link and the session's activity commit together,
     // so an input on record is always one the session can admit.
@@ -388,7 +378,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
         at: new Date(),
       });
       if (!recorded) return false;
-      this.links.prompt(recorded.id, sessionId, null, "queued", inputOpenCodeModel);
+      this.links.prompt(recorded.id, sessionId, null, "queued");
       this.advanceActivity(sessionId, recorded.at);
       return true;
     });
@@ -408,13 +398,13 @@ export class ChatsWebChatRepository extends WebChatRepository {
 
   /**
    * Whether dashboard chat `sessionId` moved on after `sinceMs`: a person
-   * wrote in it, it moved to OpenCode, was archived or is gone. A card's click then no
+   * wrote in it, it was archived, or it is gone. A card's click then no
    * longer runs the turn it stopped.
    */
   chatMovedOnSince(sessionId: string, sinceMs: number): boolean {
     const since = Math.floor(sinceMs / 1000);
-    const chat = this.db.get<{ unavailable: number; wrote: number }>(sql`
-      SELECT (s.archived_at IS NOT NULL OR coalesce(s.large_model_selection, '') LIKE 'opencode/%') AS unavailable,
+    const chat = this.db.get<{ archived: number; wrote: number }>(sql`
+      SELECT (s.archived_at IS NOT NULL) AS archived,
         EXISTS (
           SELECT 1 FROM ${CHAT_MESSAGES} m
           WHERE m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
@@ -424,22 +414,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
       FROM ${romeSessions} s
       WHERE s.id = ${sessionId}
     `);
-    return !chat || chat.unavailable === 1 || chat.wrote === 1;
-  }
-
-  // Recovery quotes the interrupted request. A pick can change after
-  // startup cleanup, and a saved pick need not name the thread that ran.
-  private recoveryRoute(turn: InterruptedTurn) {
-    return sql`coalesce(s.large_model_selection, '') NOT LIKE 'opencode/%'
-      AND NOT EXISTS (
-        SELECT 1 FROM ${sessions} r
-        WHERE r.id = ${turn.runtimeSessionId} AND r.provider = 'opencode'
-      )
-      AND NOT EXISTS (
-        SELECT 1 FROM agent_turn_messages p
-        WHERE p.session_id = s.id AND p.turn_id = ${turn.turnId} AND p.role = 'prompt'
-          AND p.input_state IS NOT 'cancelled' AND p.input_opencode_model IS NOT NULL
-      )`;
+    return !chat || chat.archived === 1 || chat.wrote === 1;
   }
 
   /** Rechecked at dispatch: only an unchanged guardian root chat can continue. */
@@ -451,7 +426,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
       JOIN ${CHATS} c ON c.id = s.chat_id AND c.platform = 'webchat'
       JOIN ${romeAgentMessages} t ON t.id = ${turn.messageId} AND t.session_id = s.id
       WHERE s.id = ${turn.sessionId} AND s.type = 'channel' AND s.chat_platform = 'webchat'
-        AND ${this.recoveryRoute(turn)}
         AND (s.owner_key IS NULL OR s.owner_key = 'guardian')
         AND s.parent_session_id IS NULL AND s.parent_turn_id IS NULL
         AND s.archived_at IS NULL AND s.trigger_kind IS NULL AND t.trigger_kind IS NULL
@@ -459,7 +433,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
           SELECT 1 FROM agent_turn_messages l
           JOIN ${CHAT_MESSAGES} m ON m.id = l.message_id
           WHERE l.session_id = s.id AND l.turn_id = ${turn.turnId} AND l.role = 'prompt'
-            AND l.input_state IS NOT 'cancelled'
             AND m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
             AND m.sender_account_id = 'guardian' AND m.sender_agent IS NULL
         )
@@ -470,7 +443,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
             AND m.id > (
               SELECT min(l.message_id) FROM agent_turn_messages l
               WHERE l.session_id = s.id AND l.turn_id = ${turn.turnId} AND l.role = 'prompt'
-                AND l.input_state IS NOT 'cancelled'
             )
             AND NOT EXISTS (
               SELECT 1 FROM agent_turn_messages l2
@@ -502,7 +474,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
       JOIN ${CHATS} c ON c.id = s.chat_id AND c.platform = 'webchat'
       JOIN ${romeAgentMessages} t ON t.id = ${turn.messageId} AND t.session_id = s.id
       WHERE s.id = ${turn.sessionId} AND s.type = 'channel' AND s.chat_platform = 'webchat'
-        AND ${this.recoveryRoute(turn)}
         AND (s.owner_key IS NULL OR s.owner_key = 'guardian')
         AND s.parent_session_id IS NULL AND s.parent_turn_id IS NULL
         AND s.archived_at IS NULL AND s.trigger_kind = ${TASK_CHAT_TRIGGER_KIND}
@@ -538,7 +509,7 @@ export class ChatsWebChatRepository extends WebChatRepository {
       JOIN ${CHAT_MESSAGES} m ON m.id = l.message_id
         AND m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
       WHERE l.session_id = ${turn.sessionId} AND l.turn_id = ${turn.turnId}
-        AND l.role IN ('prompt', 'answer') AND l.input_state IS NOT 'cancelled'
+        AND l.role IN ('prompt', 'answer')
       UNION ALL
       SELECT coalesce(json_extract(b.content, '$.endedAt'), json_extract(b.content, '$.startedAt'))
       FROM ${romeAgentTraceBlocks} b
@@ -569,8 +540,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
       JOIN ${CHAT_MESSAGES} m ON m.id = l.message_id
         AND m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
       WHERE l.session_id = ${turn.sessionId} AND l.turn_id = ${turn.turnId} AND l.role = 'prompt'
-        AND l.input_state IS NOT 'cancelled'
-        AND ${this.recoveryRoute(turn)}
         AND m.sender_account_id = 'guardian' AND m.sender_agent IS NULL
       ORDER BY m.id
     `)
@@ -599,7 +568,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
       JOIN ${CHAT_MESSAGES} m ON m.id = l.message_id
         AND m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
       WHERE l.session_id = ${turn.sessionId} AND l.turn_id = ${turn.turnId} AND l.role = 'prompt'
-        AND l.input_state IS NOT 'cancelled'
         AND m.sender_agent IS NULL AND m.sender_account_id IS NOT NULL
     `)
       .map((row) => row.sender);
@@ -620,7 +588,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
       JOIN ${CHAT_MESSAGES} m ON m.id = l.message_id
         AND m.chat_id = s.chat_id AND m.thread_id IS s.thread_id
       WHERE l.session_id = ${turn.sessionId} AND l.turn_id = ${turn.turnId} AND l.role = 'prompt'
-        AND l.input_state IS NOT 'cancelled'
         AND m.sender_account_id IS NOT NULL
         AND (m.sender_agent IS NULL OR m.sender_agent = ${CONCIERGE_AGENT_ID})
       LIMIT 1
@@ -738,14 +705,10 @@ export class ChatsWebChatRepository extends WebChatRepository {
       : undefined;
   }
 
-  override async settleQueuedUserInput(
-    sessionId: string,
-    inputId: string,
-    state: "cancelled" | "failed" = "failed",
-  ): Promise<void> {
+  override async failQueuedUserInput(sessionId: string, inputId: string): Promise<void> {
     const line = this.lineIn(sessionId, inputId);
-    if (line === undefined) return super.settleQueuedUserInput(sessionId, inputId, state);
-    if (line !== null) this.links.settleQueuedPrompt(sessionId, line, state);
+    if (line === undefined) return super.failQueuedUserInput(sessionId, inputId);
+    if (line !== null) this.links.failQueuedPrompt(sessionId, line);
   }
 
   override async updateUserInput(sessionId: string, status: InputStatusEvent): Promise<void> {
@@ -1188,7 +1151,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
     const row = this.db.all<LineRow>(sql`
       SELECT * FROM ${sessionLines([sessionId])}
       WHERE id = ${messageId} AND role IN ('user', 'assistant')
-        AND coalesce(input_state, '') NOT IN ('queued','submitted','accepted','cancelled')
     `)[0];
     if (!row) return null;
     return {
@@ -1219,7 +1181,6 @@ export class ChatsWebChatRepository extends WebChatRepository {
         FROM ${sessionLines(sessions)} l JOIN rome_sessions s ON s.id = l.session_id
         WHERE l.created_at >= ${Math.floor(since.getTime() / 1000)}
           AND l.role IN ('user', 'assistant')
-          AND coalesce(l.input_state, '') NOT IN ('queued','submitted','accepted','cancelled')
         ORDER BY l.created_at, l.session_id, l.seq, l.line_order
       `)
       .map((row) => ({
@@ -1564,7 +1525,7 @@ export function sessionLines(sessionIds: readonly string[]) {
   const ids = JSON.stringify(sessionIds);
   return sql`(
     SELECT m.key AS id, s.id AS session_id,
-      l.turn_id, l.input_state, l.input_opencode_model,
+      l.turn_id, l.input_state,
       CASE WHEN l.role = 'answer'
              OR (l.role IS NULL AND m.sender_agent IS NOT NULL AND m.sender_account_id IS s.account_id)
              THEN 'assistant'
@@ -1592,7 +1553,7 @@ export function sessionLines(sessionIds: readonly string[]) {
     UNION ALL
     -- The plus on r.role keeps a filter on role off the role index, which
     -- would read that role's rows of every session instead of these sessions' own.
-    SELECT r.id, r.session_id, r.turn_id, r.input_state, r.input_opencode_model, +r.role,
+    SELECT r.id, r.session_id, r.turn_id, r.input_state, +r.role,
       CASE WHEN r.role = 'trace' THEN '[]' ELSE r.content END AS content,
       r.created_at,
       CASE json_extract(r.actor, '$.kind') WHEN 'guardian' THEN 'guardian'

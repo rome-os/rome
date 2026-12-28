@@ -40,8 +40,6 @@ export {
 } from "../domain/input-queue.js";
 
 export interface SubmitOptions extends SendTurnOptions {
-  /** The model checked before session acquisition. Null names a non-OpenCode route. */
-  expectedOpenCodeRoute?: string | null;
   onInputStatus?(status: InputStatusEvent): Promise<void> | void;
   /** Defaults to `next`. */
   priority?: SubmitPriority;
@@ -70,7 +68,6 @@ interface Entry {
   options: QueueOptions;
   priority: InputPriority;
   state: AgentInputState;
-  retained?: boolean;
   turnId: string;
   writes: Promise<void>;
   /** The turn the input lands in, resolved once. */
@@ -82,11 +79,9 @@ interface Entry {
 
 /** The running turn: its handle, its inputs under the domain rules, and its steer in flight. */
 interface ActiveInputTurn {
-  openCodeRoute?: string;
   handle: AgentTurnHandle;
   turn: InputTurn<Entry>;
   dispatch?: Promise<void>;
-  dispatchAttempted?: boolean;
   /** More than one person's input is in the turn: it acts for no one. */
   mixed: boolean;
   /** Who the turn acts for while it is not mixed; once mixed, a community account's input's. */
@@ -168,10 +163,7 @@ export class AgentInputQueue {
     // An input whose tier has other tools never joins the running turn, nor
     // stops it: it waits for a turn of its own (docs/design/access.md).
     const arrival =
-      active &&
-      (!sameTools(inputTier(entry), active.tier) ||
-        active.openCodeRoute !== options.openCodeRoute ||
-        (options.openCodeRoute && entry.priority !== "now"))
+      active && !sameTools(inputTier(entry), active.tier)
         ? { landing: "queued" as const, supersede: false }
         : arrive(active?.turn, entry.priority, !active && this.sessionHeld());
     if (!active) {
@@ -197,33 +189,21 @@ export class AgentInputQueue {
     return this.active?.handle.id === turnId;
   }
 
-  /** At dispatch only a system turn with no inherited user work can
-   * follow a new pick. An outside-queue system turn never inherits work. */
-  followSystemRoute(turnId: string, route: string | undefined): boolean {
-    const active = this.active;
-    if (active?.handle.id !== turnId) return true;
-    const { first, bound, interrupted } = active.turn;
-    if (first.priority !== "continue" || bound.length || interrupted.length) return false;
-    active.openCodeRoute = route;
-    return true;
-  }
-
   private start(first: Entry): void {
     // A turn takes in only queued inputs with its first input's tools; the
     // rest keep their places for turns of their own.
     const tier = inputTier(first);
-    const compatible = (entry: Entry) =>
-      sameTools(inputTier(entry), tier) &&
-      entry.options.openCodeRoute === first.options.openCodeRoute;
     // So does what a stopped turn handed on: it waits for an input with its tools.
     const handedOn = this.carried.inputs[0] ?? this.carried.interrupted[0];
-    const takesHandedOn = !handedOn || compatible(handedOn);
+    const takesHandedOn = !handedOn || sameTools(inputTier(handedOn), tier);
     const { turn, queued } = startInputTurn(
       first,
-      this.queued.filter(compatible),
+      this.queued.filter((entry) => sameTools(inputTier(entry), tier)),
       takesHandedOn ? this.carried : NOTHING_CARRIED,
     );
-    this.queued = this.queued.filter((entry) => queued.includes(entry) || !compatible(entry));
+    this.queued = this.queued.filter(
+      (entry) => queued.includes(entry) || !sameTools(inputTier(entry), tier),
+    );
     if (takesHandedOn) this.carried = NOTHING_CARRIED;
     // Inputs from more than one person in one turn leave it acting for no one,
     // so nothing it does is taken as any one of theirs.
@@ -258,14 +238,7 @@ export class AgentInputQueue {
         ...(askedByGuardian && { askedByGuardian: true as const }),
       },
     );
-    this.active = {
-      handle,
-      turn,
-      mixed,
-      actor,
-      tier: turnTier,
-      openCodeRoute: first.options.openCodeRoute,
-    };
+    this.active = { handle, turn, mixed, actor, tier: turnTier };
     // The first input lands before the rest, so its reader sees the turn first.
     for (const part of [first, ...turn.prompted.filter((part) => part !== first)]) {
       part.turnId = handle.id;
@@ -274,33 +247,12 @@ export class AgentInputQueue {
     for (const part of turn.prompted) void this.update(part, "queued").catch(this.reportError);
   }
 
-  /** Cancel the prompts of a turn stopped before dispatch. */
-  async cancelUnsent(turnId: string): Promise<void> {
-    const active = this.active;
-    if (active?.handle.id !== turnId) return;
-    await Promise.all(active.turn.prompted.map((entry) => this.update(entry, "cancelled")));
-  }
-
-  /** A superseded turn hands its inputs on. A stopped OpenCode turn
-   * must never leave them in the next model's transcript. */
-  async stoppedBeforeSend(turnId: string, stoppedByGuardian: boolean): Promise<void> {
-    const active = this.active;
-    if (active?.openCodeRoute && (stoppedByGuardian || !active.turn.superseded))
-      await this.cancelUnsent(turnId);
-  }
-
   async beforeSend(turnId: string): Promise<void> {
     const active = this.active;
     if (active?.handle.id !== turnId) return;
     await Promise.all(
       [active.turn.first, ...active.turn.bound].map((entry) => this.update(entry, "submitted")),
     );
-  }
-
-  /** A durable submission can finish before the last route check or Stop.
-   * Only crossing this boundary leaves delivery uncertain on failure. */
-  beginDispatch(turnId: string): void {
-    if (this.active?.handle.id === turnId) this.active.dispatchAttempted = true;
   }
 
   ready(turnId: string): void {
@@ -314,7 +266,6 @@ export class AgentInputQueue {
     const entry = this.entries.get(event.inputId);
     if (!entry) return;
     entry.turnId = turnId;
-    if (event.state === "queued") entry.retained = true;
     await this.update(entry, event.state);
     const active = this.active;
     if (active?.handle.id !== turnId) return;
@@ -335,17 +286,12 @@ export class AgentInputQueue {
   private flush(): void {
     const active = this.active;
     const provider = this.provider();
-    if (!active || active.openCodeRoute || !canSteer(active.turn) || !provider.steerUserInput)
-      return;
+    if (!active || !canSteer(active.turn) || !provider.steerUserInput) return;
     // A `continue` input waits for a turn of its own; one behind it may go in.
     // So does an input whose tier has other tools: a running turn's tools were
     // settled when it started, so no input runs with another tier's tools.
     const index = this.queued.findIndex(
-      (entry) =>
-        !entry.retained &&
-        !entry.options.openCodeRoute &&
-        isSteerable(entry) &&
-        sameTools(inputTier(entry), active.tier),
+      (entry) => isSteerable(entry) && sameTools(inputTier(entry), active.tier),
     );
     if (index < 0) return;
     const [entry] = this.queued.splice(index, 1);
@@ -423,44 +369,25 @@ export class AgentInputQueue {
    * `now` input asked to stop it, so a superseded turn hands no interrupted
    * work on.
    */
-  finish(turnId: string, completed = false, stoppedByGuardian = false): void {
+  finish(turnId: string, completed = false): void {
     const active = this.active;
     if (active?.handle.id !== turnId) return;
     active.turn = sealTurn(active.turn);
     this.active = undefined;
-    const stopped = stoppedByGuardian && !!active.openCodeRoute;
-    if (active.turn.superseded && !stopped) {
+    if (active.turn.superseded) {
       // A continuation's prompt is the system's, which the model already
       // acted on: a turn that supersedes it hands none of it on, as an
       // `after` turn's never was.
       const carried = carryOver(active.turn, this.queued, completed);
       this.carried = {
-        inputs: carried.inputs.filter((entry) => {
-          if (active.openCodeRoute && isSettled(entry.state)) return false;
-          // A worker can die after accepting a prompt but before reporting
-          // consumption. Never requeue that prompt into its replacement.
-          if (
-            active.openCodeRoute &&
-            active.dispatchAttempted &&
-            (entry.state === "accepted" || entry.state === "submitted")
-          ) {
-            void this.update(entry, "unknown").catch(this.reportError);
-            return false;
-          }
-          return isSteerable(entry);
-        }),
+        inputs: carried.inputs.filter(isSteerable),
         interrupted: carried.interrupted.filter(isSteerable),
       };
     } else {
       for (const [entry, state] of endTurn(active.turn, this.queued)) {
-        // Settle every pre-send exit here, including failures before a sink
-        // attaches. A submitted input is uncertain only after an actual send.
-        const unsent =
-          active.openCodeRoute &&
-          !active.dispatchAttempted &&
-          (entry.state === "queued" || entry.state === "submitted");
+        // An input sent but never confirmed is never replayed, so it stays in this turn.
         if (state === "unknown") entry.land(active.handle);
-        void this.update(entry, unsent ? "cancelled" : state).catch(this.reportError);
+        void this.update(entry, state).catch(this.reportError);
       }
     }
     this.startNext();
@@ -481,11 +408,7 @@ export class AgentInputQueue {
     const handedOn = this.carried.inputs[0] ?? this.carried.interrupted[0];
     if (handedOn) {
       const tier = inputTier(handedOn);
-      const index = this.queued.findIndex(
-        (entry) =>
-          sameTools(inputTier(entry), tier) &&
-          entry.options.openCodeRoute === handedOn.options.openCodeRoute,
-      );
+      const index = this.queued.findIndex((entry) => sameTools(inputTier(entry), tier));
       if (index > 0) {
         this.queued = [this.queued[index]!, ...this.queued.filter((_, at) => at !== index)];
       } else if (index < 0 && this.carried.inputs.length > 0) {
@@ -524,12 +447,6 @@ export class AgentInputQueue {
 
   private update(entry: Entry, state: AgentInputState): Promise<void> {
     entry.state = state;
-    // A late steer is queued locally for adoption, but the provider
-    // already accepted it. A crash or cancellation cannot undo delivery.
-    if (entry.retained) {
-      if (state === "queued") state = "accepted";
-      if (state === "cancelled" || state === "failed") state = "unknown";
-    }
     const event: InputStatusEvent = {
       type: "input_status",
       inputId: entry.input.inputId,

@@ -62,53 +62,6 @@ function setup(steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolved
 }
 
 describe("conversational input lane", () => {
-  it.each([
-    { priority: "next", explicit: false },
-    { priority: "now", explicit: false },
-    { priority: "now", explicit: true },
-  ] as const)("preserves uncertain delivery when OpenCode closes before a follower %j", async ({
-    priority,
-    explicit,
-  }) => {
-    const { queue, statuses, started } = setup();
-    const submit = (inputId: string) =>
-      queue.submit(
-        { inputId, prompt: inputId },
-        {
-          priority: inputId === "second" ? priority : "next",
-          openCodeRoute: "google/gemini-3.8-flash",
-          onInputStatus(event) {
-            statuses.push(event);
-          },
-        },
-      );
-    const first = submit("first");
-    await queue.beforeSend(first.turnId);
-    queue.beginDispatch(first.turnId);
-    await queue.observe(
-      { type: "input_status", inputId: "first", state: "accepted" },
-      first.turnId,
-    );
-    const second = submit("second");
-    if (explicit)
-      await queue.observe(
-        { type: "input_status", inputId: "first", state: "unknown" },
-        first.turnId,
-      );
-    queue.finish(first.turnId);
-    queue.finish((await second.turn).id);
-    await tick();
-    expect(started.map((input) => input.prompt)).toEqual(["first", "second"]);
-    expect(statuses.filter((e) => e.inputId === "first").map((e) => e.state)).toEqual([
-      "queued",
-      "submitted",
-      "accepted",
-      "unknown",
-    ]);
-    expect(statuses.filter((e) => e.inputId === "first").at(-1)?.state).toBe("unknown");
-    expect(statuses.filter((e) => e.inputId === "second").at(-1)?.state).toBe("cancelled");
-  });
-
   it("reserves one turn before async startup, then steers in submission order", async () => {
     const s = setup();
     const a = s.submit("a");
@@ -143,9 +96,7 @@ describe("conversational input lane", () => {
     expect(s.started.map((input) => input.inputId)).toEqual(["a", "b"]);
     await tick();
     expect(s.landedIn).toEqual({ a: "turn-1", b: "turn-2" });
-    expect(s.statuses.at(-1)).toMatchObject({ inputId: "b", turnId: "turn-2", state: "accepted" });
-    await s.queue.cancelUnsent("turn-2");
-    expect(s.statuses.at(-1)).toMatchObject({ inputId: "b", state: "unknown" });
+    expect(s.statuses.at(-1)).toMatchObject({ inputId: "b", turnId: "turn-2", state: "queued" });
   });
 
   it("does not replay an accepted but unconfirmed input at the terminal boundary", async () => {
@@ -572,42 +523,6 @@ describe("who an input turn acts for", () => {
 });
 
 describe("a turn that continues the chat's own work", () => {
-  it("cannot move a continuation carrying interrupted user work to another route", async () => {
-    const s = prioritySetup();
-    const a = s.submit("private");
-    await s.queue.beforeSend(a.turnId);
-    s.queue.ready(a.turnId);
-    await s.queue.observe(
-      { type: "input_status", inputId: "private", state: "consumed" },
-      a.turnId,
-    );
-    const wake = s.queue.submit(
-      { inputId: "wake", prompt: "wake up" },
-      { priority: "continue", initiatedBy: "system" },
-    );
-    s.submit("urgent", "now");
-    s.queue.finish(a.turnId);
-    expect(s.started.at(-1)?.prompt).toBe(interruptedPrompt(["private"], ["wake up"]));
-    expect(s.queue.followSystemRoute((await wake.turn).id, "google/gemini-3.8-flash")).toBe(false);
-  });
-
-  it("compares a now input with the route the continuation actually adopted", async () => {
-    const s = prioritySetup();
-    const a = s.submit("a");
-    const wake = s.queue.submit(
-      { inputId: "wake", prompt: "wake up" },
-      { priority: "continue", initiatedBy: "system" },
-    );
-    s.queue.finish(a.turnId, true);
-    const id = (await wake.turn).id;
-    expect(s.queue.followSystemRoute(id, "google/gemini-3.8-flash")).toBe(true);
-    s.queue.ready(id);
-    expect(s.submit("urgent", "now").landed).toBe("queued");
-    await tick();
-    expect(s.interrupts).toEqual([]);
-    expect(s.steer).not.toHaveBeenCalled();
-  });
-
   it("steers a message into it, and runs a turn of its own behind another", async () => {
     const s = setup();
     // A wake-up arrives while a message's turn runs: it waits for its own turn.

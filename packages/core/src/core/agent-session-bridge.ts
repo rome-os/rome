@@ -41,10 +41,6 @@ import type { AgentTurnStreamRegistry } from "./agent-turn-stream-registry.js";
 import { resolveProjectWorkingDirWithinRoot } from "../webchat/projects.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
 import {
-  cancelRefusedPrompt,
-  reservePlatformPrompt,
-  messageRoute,
-  platformPrompt,
   modelOpening,
   readTurnSetup,
   threadChatOf,
@@ -187,19 +183,10 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
 
         log.info("agent.session.runTurn received", baseLogFields);
 
-        const { romeSessionId: namedChat, ...sessionInit } = req.init ?? {};
-        const reservation = await reservePlatformPrompt(
-          namedChat,
-          req.platformMessageId,
-          this.runLineDeps,
-          this.webchatRepo,
-        );
         let workingDir: string | undefined;
         try {
           workingDir = await this.resolveRunWorkingDir(req);
         } catch (err) {
-          await reservation?.cancel();
-          await this.unopened(req, namedChat);
           log.warn("agent.session.runTurn rejected working dir", {
             ...baseLogFields,
             requestedWorkingDir: req.init?.workingDir,
@@ -212,6 +199,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // run an agent — a nested subagent run (e.g. blocking `system:summon`) by
         // construction. Mark it so `rome.session.acquire` labels these opens
         // `is_subagent=true`; the top-level manager itself is `isSubagent=false`.
+        const { romeSessionId: namedChat, ...sessionInit } = req.init ?? {};
         // The chat's setup, read before the session opens so it opens on the
         // chat's model.
         const setup = await readTurnSetup(this.turnOpening, {
@@ -219,13 +207,9 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           namedChat,
           threadContext: sessionInit.threadContext,
         }).catch(async (err: unknown) => {
-          await reservation?.cancel();
           await this.unopened(req, namedChat);
           throw err;
         });
-        const promptChat = sessionInit.threadContext
-          ? threadChatOf(sessionInit.threadContext, namedChat)
-          : namedChat;
         const acquireStartedAt = Date.now();
         log.info("agent.session.manager.acquire started", baseLogFields);
 
@@ -234,8 +218,6 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // that lets it go (docs/concepts/sessions.md#session-in-use).
         let acquired: AgentSession | undefined;
         try {
-          const route = messageRoute(setup).expectedOpenCodeRoute;
-          if (route) await reservation?.reserve(route);
           const openedKey = req.sessionId
             ? await this.webchatRepo?.continuityKeyOfSession(req.sessionId)
             : req.key.channelThreadKey;
@@ -270,14 +252,6 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           await openedInChat(this.webchatRepo, session, namedChat, { replace: false });
         } catch (err) {
           acquired?.release();
-          await cancelRefusedPrompt(
-            err,
-            setup,
-            promptChat,
-            req.platformMessageId,
-            this.runLineDeps,
-            this.webchatRepo,
-          );
           log.warn("agent.session.manager.acquire failed", {
             ...baseLogFields,
             durationMs: Date.now() - acquireStartedAt,
@@ -321,14 +295,6 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           return { conversation, romeSessionId, romeSession, lines };
         })().catch(async (err: unknown) => {
           session.release();
-          await cancelRefusedPrompt(
-            err,
-            setup,
-            promptChat,
-            req.platformMessageId,
-            this.runLineDeps,
-            this.webchatRepo,
-          );
           await this.unopened(req, namedChat);
           throw err;
         });
@@ -341,47 +307,19 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         const actor = ctx.callerActionContext?.actor;
         const tierSource = appTurnTierSource(actor, req.key.agentName);
         const opening = setup?.opening;
-        // The worker sends the platform ID separately from the model input.
-        // Use the same origin for queue admission and the turn observer.
-        const initiatedBy = req.platformMessageId ? "user" : "system";
-        const promptLink = platformPrompt(
-          lines?.prompt != null ? { ...conversation, promptPersisted: true } : conversation,
-          req.platformMessageId,
-          lines?.prompt,
-          this.runLineDeps?.links,
-          this.webchatRepo,
-        );
-        let receipt;
-        try {
-          receipt = session.submit(req.input, {
-            ...(req.platformMessageId ? messageRoute(setup) : {}),
-            ...(opening ? { opening } : {}),
-            priority: "after",
-            initiatedBy,
-            ...(actor ? { actor } : {}),
-            tierSource,
-            threadContext: req.init?.threadContext,
-            sharedContext: req.init?.sharedContext,
-            romeSessionId,
-            replyTo: req.replyTo,
-            ...(req.inThread ? { inThread: req.inThread } : {}),
-            ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
-            ...(promptLink ? { onPlatformInput: promptLink.onPlatformInput } : {}),
-          });
-        } catch (err) {
-          session.release();
-          await cancelRefusedPrompt(
-            err,
-            setup,
-            romeSessionId,
-            req.platformMessageId,
-            this.runLineDeps,
-            this.webchatRepo,
-          );
-          await this.unopened(req, namedChat);
-          throw err;
-        }
-        const handle = await receipt.turn;
+        const handle = await session.submit(req.input, {
+          ...(opening ? { opening } : {}),
+          priority: "after",
+          initiatedBy: "system",
+          ...(actor ? { actor } : {}),
+          tierSource,
+          threadContext: req.init?.threadContext,
+          sharedContext: req.init?.sharedContext,
+          romeSessionId,
+          replyTo: req.replyTo,
+          ...(req.inThread ? { inThread: req.inThread } : {}),
+          ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
+        }).turn;
         const turnLogFields = {
           ...baseLogFields,
           sessionId: session.sessionId,
@@ -390,7 +328,17 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         const workerWatch = interruptTurnOnWorkerDisconnect(rpc, handle, turnLogFields);
         try {
           this.runLineDeps?.replies?.runs(handle.id, req.key.agentName);
-          if (promptLink) await promptLink.link(handle.id);
+          if (lines && this.runLineDeps) {
+            if (conversation.promptPersisted && lines.prompt !== null) {
+              this.runLineDeps.links.prompt(lines.prompt, romeSessionId, handle.id);
+            }
+          } else if (this.webchatRepo && conversation.promptPersisted && req.platformMessageId) {
+            await this.webchatRepo.assignConversationMessageTurn(
+              romeSessionId,
+              req.platformMessageId,
+              handle.id,
+            );
+          }
         } catch (err) {
           // The drain loop below never starts, so nothing would read this
           // turn's events and the worker never learns its turnId.
@@ -440,7 +388,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
             threadId: thread?.threadId,
             chatId: romeSessionId,
             ...(req.platformMessageId ? { messageKey: req.platformMessageId } : {}),
-            initiatedBy,
+            initiatedBy: req.platformMessageId ? "user" : "system",
             // Read at the turn's first event, once the session has its provider.
             providerId: () => session.providerId,
           }) ?? null;

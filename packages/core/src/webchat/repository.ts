@@ -1,4 +1,3 @@
-import { interruptedInputState, reservedOpenCodeModel } from "../sessions/turn-links.js";
 import { canonicalModelSelection } from "@rome/api-types/models";
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
 import { assertWidgetAlone, assertWidgetAloneInContent } from "./widget-message.js";
@@ -536,7 +535,7 @@ export const sessionAwaitingGuardian = sql<boolean>`(not ${sessionTaskEnded} and
   and json_valid(m."content")
   and m."rowid" > coalesce((
     select max(u."rowid") from "rome_agent_messages" u
-    where u."session_id" = "rome_sessions"."id" and u."role" = 'user' and u."input_state" is not 'cancelled'
+    where u."session_id" = "rome_sessions"."id" and u."role" = 'user'
   ), 0)
   and case when part."type" = 'object' then json_extract(part."value", '$.type') end = 'pending_interaction'
 ) or "rome_sessions"."id" in (
@@ -560,7 +559,7 @@ export const sessionOpenCards = sql<string | null>`(
     and json_valid(m."content")
     and m."rowid" > coalesce((
       select max(u."rowid") from "rome_agent_messages" u
-      where u."session_id" = "rome_sessions"."id" and u."role" = 'user' and u."input_state" is not 'cancelled'
+      where u."session_id" = "rome_sessions"."id" and u."role" = 'user'
     ), 0)
     and case when part."type" = 'object' then json_extract(part."value", '$.type') end = 'pending_interaction'
 )`;
@@ -578,7 +577,6 @@ export const sessionInteractions = sql<string | null>`(
     ))
     from "rome_agent_messages" m, json_each(m."content") part
     where m."session_id" = "rome_sessions"."id"
-    and m."input_state" is not 'cancelled'
     -- A cheap look before any JSON parsing: most messages hold no interaction.
     and instr(m."content", 'interaction') > 0 and json_valid(m."content")
     and case when part."type" = 'object' then json_extract(part."value", '$.type') end
@@ -1444,20 +1442,11 @@ export class WebChatRepository {
   async assignConversationMessageTurn(
     sessionId: string,
     platformMessageId: string,
-    turnId: string | null,
-    inputState?: import("@rome-os/app-runtime").AgentInputState,
-    inputOpenCodeModel?: string,
+    turnId: string,
   ): Promise<void> {
     await this.db
       .update(romeAgentMessages)
-      .set({
-        turnId,
-        ...(inputState ? { inputState } : {}),
-        inputOpenCodeModel:
-          turnId === null && inputState === "queued"
-            ? sql`coalesce(${romeAgentMessages.inputOpenCodeModel}, ${inputOpenCodeModel ?? reservedOpenCodeModel(sessionId)})`
-            : inputOpenCodeModel,
-      })
+      .set({ turnId })
       .where(
         and(
           eq(romeAgentMessages.sessionId, sessionId),
@@ -2277,14 +2266,6 @@ export class WebChatRepository {
       .where(eq(romeSessions.id, id));
   }
 
-  /** A first send must not overwrite a pick made while preparing the message. */
-  async setFirstSendModel(id: string, selection: string) {
-    await this.db
-      .update(romeSessions)
-      .set({ largeModelSelection: selection, largeModelSelectionBy: "owner" })
-      .where(and(eq(romeSessions.id, id), isNull(romeSessions.largeModelSelection)));
-  }
-
   /**
    * Stores the chat's model, with who chose it: its owner, or Rome. `kept` is
    * Rome's choice that a change of the default does not move: the chat stays
@@ -2418,7 +2399,6 @@ export class WebChatRepository {
     actor?: SessionActor,
     saidBy?: Account,
     _replyTo?: string,
-    inputOpenCodeModel?: string,
   ): Promise<boolean> {
     return this.db.transaction((tx) => {
       const createdAt = new Date();
@@ -2430,7 +2410,6 @@ export class WebChatRepository {
           content,
           role: "user",
           inputState: "queued",
-          inputOpenCodeModel,
           actor: actor ?? null,
           senderId: saidBy?.id ?? null,
           createdAt,
@@ -2452,7 +2431,7 @@ export class WebChatRepository {
     // provider acknowledgement. Preserve the message without replaying it.
     await this.db
       .update(romeAgentMessages)
-      .set({ inputState: interruptedInputState })
+      .set({ inputState: "unknown" })
       .where(inArray(romeAgentMessages.inputState, ["queued", "submitted", "accepted"]));
   }
 
@@ -2598,15 +2577,11 @@ export class WebChatRepository {
       .get();
   }
 
-  /** Only a queued input may be refused before admission. Never changes a submitted or consumed input. */
-  async settleQueuedUserInput(
-    sessionId: string,
-    inputId: string,
-    state: "cancelled" | "failed" = "failed",
-  ): Promise<void> {
+  /** Only a queued input may fail before admission. Never changes a submitted or consumed input. */
+  async failQueuedUserInput(sessionId: string, inputId: string): Promise<void> {
     await this.db
       .update(romeAgentMessages)
-      .set({ inputState: state })
+      .set({ inputState: "failed" })
       .where(
         and(
           eq(romeAgentMessages.id, inputId),
@@ -3238,7 +3213,6 @@ export class WebChatRepository {
       .where(
         and(
           eq(romeAgentMessages.id, messageId),
-          sql`coalesce(${romeAgentMessages.inputState}, '') NOT IN ('queued','submitted','accepted','cancelled')`,
           eq(romeAgentMessages.sessionId, sessionId),
           inArray(romeAgentMessages.role, ["user", "assistant"]),
         ),
@@ -3254,8 +3228,6 @@ export class WebChatRepository {
     const predicates = [
       gte(romeAgentMessages.createdAt, since),
       inArray(romeAgentMessages.role, ["user", "assistant"]),
-      // The reader may still be on the previous route after a pick.
-      sql`coalesce(${romeAgentMessages.inputState}, '') NOT IN ('queued','submitted','accepted','cancelled')`,
     ];
     if (threadId !== null) {
       predicates.push(eq(romeAgentMessages.sessionId, threadId));

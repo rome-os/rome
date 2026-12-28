@@ -1,4 +1,3 @@
-import { ChatRouteChanged } from "../agent/index.js";
 import type { RunLineDeps } from "../connections/speaker-messages.js";
 import { testTurnHandle, submitStartingTurn } from "../test/turn-handle.js";
 import { EventEmitter } from "node:events";
@@ -133,7 +132,6 @@ describe("AgentSessionBridge on a connected chat", () => {
       submit: submitStartingTurn,
       startTurn: () => testTurnHandle({ turnId: "turn-1", events }) as unknown as AgentTurnHandle,
     } as unknown as AgentSession;
-    const submitted = rs.spyOn(session, "submit");
     const manager = { open: async () => session, find: () => session } as unknown as Sessions;
     const seen: { turn: Record<string, unknown>; events: string[]; ended: boolean }[] = [];
     const child = new FakeChild();
@@ -178,12 +176,6 @@ describe("AgentSessionBridge on a connected chat", () => {
       },
     });
     await rs.waitFor(() => expect(seen[0]?.ended).toBe(true));
-    // Even without a model input ID, a waiting platform message must
-    // stay on its original route rather than follow a later model pick.
-    expect(submitted).toHaveBeenCalledWith(
-      expect.not.objectContaining({ inputId: expect.any(String) }),
-      expect.objectContaining({ initiatedBy: "user", priority: "after" }),
-    );
     expect(seen[0]?.turn).toMatchObject({
       channel: "discord_app",
       threadId: "900",
@@ -262,54 +254,18 @@ describe("AgentSessionBridge turn setup", () => {
 });
 
 describe("AgentSessionBridge when a turn cannot open", () => {
-  it.each([
-    "open",
-    "setup",
-    "openCodeAdapter",
-    "changed",
-    "replacement",
-    "submit",
-  ])("returns the undelivered platform message on %s refusal", async (stage) => {
-    const release = rs.fn();
-    const submit = rs.fn(() => {
-      throw new ChatRouteChanged();
-    });
-    let changed = false;
+  it("tells the chat of the platform message whose session failed to open", async () => {
     const manager = {
-      open: async (_key: unknown, init: SessionOpening) => {
-        expect(assign).toHaveBeenCalledWith(
-          "chat-900",
-          "800000000000000001",
-          null,
-          "queued",
-          stage === "open" ? undefined : "google/gemini-3.8-flash",
-        );
-        if (stage === "replacement") {
-          await init.verifySelection?.();
-          changed = true;
-          throw new Error("model_provider_unavailable");
-        }
-        if (stage === "changed") throw new ChatRouteChanged();
-        if (stage === "open" || stage === "openCodeAdapter") throw new Error("adapter failed");
-        return {
-          sessionId: "session-1",
-          key: { agentName: "core:concierge", channelThreadKey: "discord_app:900" },
-          release,
-          submit,
-        };
+      open: async () => {
+        throw new Error("model_provider_unavailable");
       },
       find: () => undefined,
     } as unknown as Sessions;
     const told: unknown[] = [];
-    const assign = rs.fn(async () => {});
-    const repo = {
-      assignConversationMessageTurn: assign,
-      recordSessionInChat: async () => null,
-    } as unknown as WebChatRepository;
     const child = new FakeChild();
     new AgentSessionBridge(
       manager,
-      repo,
+      undefined,
       undefined,
       createAgentTurnStreamRegistry(),
       undefined,
@@ -319,27 +275,7 @@ describe("AgentSessionBridge when a turn cannot open", () => {
       undefined,
       undefined,
       undefined,
-      async () => {
-        if (stage === "setup") {
-          expect(assign).toHaveBeenCalledWith(
-            "chat-900",
-            "800000000000000001",
-            null,
-            "queued",
-            undefined,
-          );
-          throw new Error("setup failed");
-        }
-        return {
-          opening: null,
-          model:
-            stage === "open"
-              ? "openai/gpt-6-luna"
-              : changed
-                ? null
-                : "opencode/google/gemini-3.8-flash",
-        };
-      },
+      undefined,
       async (turn) => {
         told.push(turn);
       },
@@ -372,32 +308,7 @@ describe("AgentSessionBridge when a turn cannot open", () => {
         messageKey: "800000000000000001",
       },
     ]);
-    expect(assign).toHaveBeenLastCalledWith(
-      "chat-900",
-      "800000000000000001",
-      null,
-      stage === "open" ? "failed" : "cancelled",
-      undefined,
-    );
-    if (stage === "submit") {
-      expect(submit).toHaveBeenCalledWith(
-        { prompt: "hi" },
-        expect.objectContaining({
-          initiatedBy: "user",
-          expectedOpenCodeRoute: "google/gemini-3.8-flash",
-        }),
-      );
-      expect(release).toHaveBeenCalledTimes(1);
-      expect(JSON.stringify(child.sent)).toContain("model changed");
-    } else if (stage === "setup") expect(JSON.stringify(child.sent)).toContain("setup failed");
-    else
-      expect(JSON.stringify(child.sent)).toContain(
-        stage === "open" || stage === "openCodeAdapter"
-          ? "adapter failed"
-          : stage === "replacement"
-            ? "model_provider_unavailable"
-            : "model changed",
-      );
+    expect(JSON.stringify(child.sent)).toContain("model_provider_unavailable");
   });
 });
 
@@ -1103,13 +1014,8 @@ describe("AgentSessionBridge worker disconnect", () => {
     const turn = controllableTurn("turn-1");
     const webchatRepo = {
       recordSessionInChat: async () => null,
-      assignConversationMessageTurn: async (
-        _chat: string,
-        _platform: string,
-        turnId: string | null,
-      ) => {
-        // Reservation succeeds. Assignment fails only after the turn starts.
-        if (turnId !== null) throw new Error("db down");
+      assignConversationMessageTurn: async () => {
+        throw new Error("db down");
       },
     } as unknown as WebChatRepository;
     const { sent, requestTurn, response, workerGone } = setup([turn.handle], {

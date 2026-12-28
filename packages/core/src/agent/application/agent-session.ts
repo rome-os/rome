@@ -36,10 +36,7 @@ import { type AgentFolders, projectPath } from "../domain/agent-folders.js";
 import { CATCH_UP_LIMIT, catchUpPrompt } from "../domain/catch-up.js";
 import {
   handoffSections,
-  HANDOFF_RECENT_TOKENS,
-  recentWithin,
   LIGHT_HANDOFF,
-  RECENT_HANDOFF,
   lightHandoffCap,
   type RenewalHandoffs,
   replayTokens,
@@ -122,8 +119,7 @@ import {
   type ModelResolver,
 } from "./model-resolver.js";
 import { type ModelLoginKind } from "../domain/model-login.js";
-import { openCodeCandidate } from "@rome/api-types/models";
-import type { ModelSelectionId } from "../domain/model-selection.js";
+import { type ModelSelectionId } from "../domain/model-selection.js";
 import { isTerminalEvent, isTransientDelta } from "../domain/turn-events.js";
 import {
   buildRequiredTiming,
@@ -199,8 +195,6 @@ export interface SessionOpening {
    * turn and null clears it; undefined leaves it as it is.
    */
   selectionId?: ModelSelectionId | null;
-  /** Recheck a connection's pick after the reset policy and resume lookup. */
-  verifySelection?: () => Promise<void>;
   reasoningEffort?: ModelReasoningEffort;
   /**
    * The reset policy of the chat whose message this acquire answers, which
@@ -241,7 +235,7 @@ export type ResumeOpening = Omit<SessionOpening, "resetPolicy">;
 
 /** An open as `Sessions` serves it: what the opener states, and the stored
  *  session it names by id, if any. */
-type OpenRequest = SessionOpening & { resumeSessionId?: string; handoffSignal?: AbortSignal };
+type OpenRequest = SessionOpening & { resumeSessionId?: string };
 
 /** The platform threads a model thread was shown, by the chat id a read of
  *  each takes, each with the id of the last message there it was shown. */
@@ -257,8 +251,6 @@ export interface AgentTurnInput {
 
 /** A forked turn: what it says, and what the fork asks of its source (see `openFork`). */
 export interface ForkedAgentTurnInput extends AgentTurnInput, ForkRequest {
-  /** Source route at admission. Null means a Claude or GPT thread. */
-  expectedOpenCodeRoute?: string | null;
   /** Optional capability tier override for the forked turn. */
   tier?: ModelTier;
   /** Who the forked turn acts for: the person who asked for the fork. Absent, no one. */
@@ -280,33 +272,7 @@ export interface AgentTurnHandle extends Turn {
   turnContext: Context;
 }
 
-/** A message refused before admission must not return through chat history. */
-export class ChatRouteChanged extends Error {
-  constructor() {
-    super("The chat model changed before this input started. Send it again.");
-  }
-}
-
-/** Refused synchronously, before the platform can record a receipt. */
-export class OpenCodeInputRefused extends Error {
-  constructor() {
-    super("Unsupported OpenCode input");
-  }
-}
-
 export interface SendTurnOptions {
-  /** Stamped by submit. Never steer, combine or re-route a queued OpenCode input. */
-  openCodeRoute?: string;
-  /** A platform prompt runs outside the input queue and owns its own turn link. */
-  onPlatformInput?: (
-    turnId: string,
-    state: import("@rome-os/app-runtime").AgentInputState | "ended",
-    model?: string,
-  ) => Promise<void>;
-  /** Recovery carries user work even when its system prompt has no message ID. */
-  recoveringInput?: true;
-  /** Fired only after the recovery has passed admission, never for a synthetic start. */
-  onRecoveryStart?: () => void;
   /**
    * OTel span links to attach to the per-turn `agent:*` root span. Used by
    * the webchat HTTP handler to tie a turn back to its originating POST
@@ -410,7 +376,7 @@ export interface AgentSession {
    * next turn, live or after a cold resume, resolves its model as a new
    * session's first turn would. A turn running now does not pin its model.
    */
-  forgetModel?(only?: "opencode"): Promise<void>;
+  forgetModel?(): Promise<void>;
   /**
    * The next turn runs `selectionId`, and the turn after it resolves as
    * before: a model overload swap lasts one turn.
@@ -671,16 +637,9 @@ async function waitUntilQuiescent(session: AgentSessionImpl, timeoutMs?: number)
   });
 }
 
-export function createSessions(
-  deps: ManagerDeps,
-  options: ManagerOptions = {},
-): Sessions & {
-  pickModel(key: AgentSessionKey, selection: ModelSelectionId | null): void;
-} {
+export function createSessions(deps: ManagerDeps, options: ManagerOptions = {}): Sessions {
   const { log } = deps;
   const sessions = new Map<string, AgentSessionImpl>();
-  // Picks apply throughout acquisition, including waits before the cold-open lock.
-  const openingPicks = new Map<string, Set<(id: ModelSelectionId | null) => void>>();
   const acquireLocks = new Map<string, Promise<AgentSessionImpl>>();
   const keepAlive = options.keepAliveAcrossTurns === true;
   const idleTtlMs = options.idleTtlMs ?? 30 * 60 * 1000;
@@ -800,12 +759,8 @@ export function createSessions(
         if (!stillCurrent() || !sess.isQuiescentForRotation) return;
         if (await deps.heldMidTurn?.(sess.sessionId)) return;
         if (!stillCurrent()) return;
-        // OpenCode renews from the transcript, without an extra model request.
-        const transcriptOnly = sess.providerId === "opencode";
-        const handoff = transcriptOnly
-          ? null
-          : await sess.writeContextHandoff(handoffs, abort.signal);
-        if ((!handoff && !transcriptOnly) || !stillCurrent()) return;
+        const handoff = await sess.writeContextHandoff(handoffs, abort.signal);
+        if (!handoff || !stillCurrent()) return;
         if (await deps.heldMidTurn?.(sess.sessionId)) return;
         // Nothing awaits between this check and the close, so no caller gets
         // the session in between.
@@ -866,7 +821,7 @@ export function createSessions(
     key: AgentSessionKey,
     span: Span,
     init?: OpenRequest,
-  ): Promise<AgentSessionImpl> => {
+  ): Promise<AgentSession> => {
     const k = keyOf(key);
     await meetContextRenewal(k);
     // `reopen` distinguishes a cold open (no live session for this key — the
@@ -1004,39 +959,7 @@ export function createSessions(
     return deps.sessionTracing.withSpan(
       "session.acquire",
       { "agent.name": canonicalKey.agentName, is_subagent: init?.isSubagent ?? isSubagent },
-      async (span) => {
-        const k = keyOf(canonicalKey);
-        const pending = openingPicks.get(k) ?? new Set();
-        const handoff = new AbortController();
-        const opening = { ...init, handoffSignal: handoff.signal };
-        let picked: ModelSelectionId | null | undefined;
-        const update = (id: ModelSelectionId | null) => {
-          opening.selectionId = picked = id;
-          if (openCodeCandidate(id)) handoff.abort();
-        };
-        pending.add(update);
-        openingPicks.set(k, pending);
-        try {
-          // Register for later picks before rechecking the earlier snapshot.
-          if (opening.verifySelection) await opening.verifySelection();
-          const opened = await acquireInner(canonicalKey, span, opening);
-          if (picked !== undefined) opened.pickModel(picked);
-          // Auto may have cleared the retired row before the opening
-          // renewal stored its successor. Clear that copy as well.
-          if (picked === null) {
-            try {
-              await opened.forgetModel("opencode");
-            } catch (error) {
-              opened.release();
-              throw error;
-            }
-          }
-          return opened;
-        } finally {
-          pending.delete(update);
-          if (!pending.size) openingPicks.delete(k);
-        }
-      },
+      (span) => acquireInner(canonicalKey, span, init),
     );
   };
 
@@ -1076,18 +999,6 @@ export function createSessions(
   return {
     open: (continuityKey, opening) => acquire(continuityKey, opening),
     resume: (session, opening) => acquireBySessionId(session.id, session.agent, opening),
-    pickModel(key, selection) {
-      let k: string;
-      try {
-        k = keyOf(canonicalizeKey(key));
-      } catch {
-        return;
-      }
-      if (openCodeCandidate(selection)) contextHandoffs.get(k)?.abort.abort();
-      for (const update of openingPicks.get(k) ?? []) update(selection);
-      const live = sessions.get(k);
-      if (live && !live.closing) live.pickModel(selection);
-    },
     find(continuityKey) {
       let canonicalKey: AgentSessionKey;
       try {
@@ -1501,31 +1412,6 @@ async function prepareSetup(
   };
 }
 
-async function isTranscriptSuccessor(
-  repository: SessionRepository,
-  session: Session,
-  selection?: ModelSelectionId | null,
-): Promise<boolean> {
-  // A run of setup renewals with no note can still depend on the
-  // original transcript after the chat has moved back to Claude or GPT.
-  const seen = new Set<string>();
-  let current = session;
-  while (!seen.has(current.id)) {
-    seen.add(current.id);
-    const previous = await repository.predecessorOf(current.id);
-    if (!previous) return false;
-    if (
-      previous.provider === "opencode" ||
-      current.provider === "opencode" ||
-      openCodeCandidate(selection)
-    )
-      return true;
-    if (current.handoff || previous.supersededFor !== "setup") return false;
-    current = previous;
-  }
-  return false;
-}
-
 /**
  * What session `retired` held: the handoff it started from, if any, and the
  * chat's messages since it opened. One renewed lightly held what its own
@@ -1536,22 +1422,17 @@ async function heldBy(
   retired: Session,
 ): Promise<{ handoff: string | null; since: Date }> {
   let held = retired;
-  let recentOnly: Date | undefined;
   const seen = new Set<string>();
   while (held.handoff === LIGHT_HANDOFF && !seen.has(held.id)) {
     seen.add(held.id);
     const before = await repository.predecessorOf(held.id);
     if (!before) break;
-    // Follow inherited notes across resets, but without a note bound the
-    // replay to the latest reset. A recent-only marker ends the walk.
-    const reason = before.supersededFor ?? "reset";
-    if (reason === "idle" || reason === "daily" || reason === "reset") {
-      recentOnly ??= held.createdAt;
-    }
     held = before;
   }
-  const handoff = held.handoff?.trim() || null;
-  return { handoff, since: handoff ? held.createdAt : (recentOnly ?? held.createdAt) };
+  return {
+    handoff: held.handoff === LIGHT_HANDOFF ? null : held.handoff,
+    since: held.createdAt,
+  };
 }
 
 /**
@@ -1562,27 +1443,15 @@ async function lightReplayTooLarge(
   deps: ManagerDeps,
   retired: Session,
   chatId: string | undefined,
-  transcript: boolean,
 ): Promise<boolean> {
   const limit = deps.handoffs?.contextLimitTokens;
-  if (!deps.handoffs || (!limit && !transcript) || !chatId) return false;
+  if (!deps.handoffs || !limit || !chatId) return false;
   try {
     const held = await heldBy(deps.sessionRepository, retired);
     const context = await deps.handoffs.context(chatId, "", held.since);
     const tokens = replayTokens(held.handoff, context.recent);
-    const lightCap = limit ? lightHandoffCap(limit) : Infinity;
-    const cap = transcript ? Math.min(HANDOFF_RECENT_TOKENS, lightCap) : lightCap;
-    if (tokens <= cap) {
-      if (!transcript) return false;
-      // Short turns can fit the token budget but span more than one page.
-      const page = await deps.handoffs.context(chatId, "", { recentSince: held.since });
-      // The rendered page also shortens individual assistant replies.
-      const { shown } = recentWithin(page.recent, cap);
-      return (
-        shown.length !== context.recent.length ||
-        shown.some((m, i) => m.text !== context.recent[i]?.text)
-      );
-    }
+    const cap = lightHandoffCap(limit);
+    if (tokens <= cap) return false;
     deps.log.info("session_handoff.light_too_large", {
       oldSessionId: retired.id,
       tokens,
@@ -1602,7 +1471,7 @@ async function lightReplayTooLarge(
 async function storeContextSuccessor(
   deps: ManagerDeps,
   closed: AgentSessionImpl,
-  handoff: string | null,
+  handoff: string,
 ): Promise<void> {
   const { log } = deps;
   const { key } = closed;
@@ -1614,11 +1483,7 @@ async function storeContextSuccessor(
     setup: still.setup ?? undefined,
     reason: "context",
     workingDir: still.workingDir ?? undefined,
-    // A copied note would appear to cover everything through this rotation.
-    // Inherit its original boundary so later setup changes keep the gap.
-    handoff:
-      handoff ??
-      ((await heldBy(deps.sessionRepository, still)).handoff ? LIGHT_HANDOFF : undefined),
+    handoff,
   });
   await deps.sessionRepository.replace(still, successor);
   log.info("provider_session.rotated", {
@@ -1739,29 +1604,20 @@ async function openSession(
   // setup on its next cold open. A resume by id resumes what it names.
   const changed =
     resumed !== undefined && setupNow !== undefined && setupChanged(resumed.setup, setupNow);
-  const resetDecision =
-    resumed && !init.resumeSessionId && !opts.isSubagent && init.resetPolicy
-      ? evaluateProviderSessionReset(init.resetPolicy, resumed, new Date())
-      : undefined;
-  let replayTranscript = false;
   let renewing: { retired: Session; successor: Session; reason: string } | undefined;
   if (
     resumed &&
     !init.resumeSessionId &&
     !opts.isSubagent &&
+    resumed.handoff !== null &&
     !resumed.modelThreadId &&
-    (!resetDecision?.due || policy.handoffOnRenewal) &&
-    ((changed && resumed.handoff !== null) ||
-      (await isTranscriptSuccessor(deps.sessionRepository, resumed, init.selectionId)))
+    changed
   ) {
-    // No turn ran on this handoff or transcript-only successor, so there is no
+    // It started from a handoff and no turn ran on it yet, so there is no
     // thread to hand off from: it takes the new setup in place, and keeps the
     // handoff and the renewal it came from.
-    // A no-handoff reset still has to retire the transcript this successor would read.
-    if (changed) {
-      resumed.adoptSetup(setupNow!);
-      await deps.sessionRepository.save(resumed);
-    }
+    resumed.adoptSetup(setupNow!);
+    await deps.sessionRepository.save(resumed);
   } else if (resumed && !init.resumeSessionId && !opts.isSubagent) {
     // A reset its chat's policy says is due renews with a handoff the retired
     // session writes. Otherwise a setup change renews with a light handoff: no
@@ -1769,7 +1625,11 @@ async function openSession(
     // held, its handoff and the chat's messages since.
     // A due reset goes first: its fresh session takes the new setup anyway,
     // and a light handoff would carry over what the reset is meant to drop.
-    let reason: string | undefined = resetDecision?.due ? resetDecision.reason : undefined;
+    let reason: string | undefined;
+    if (init.resetPolicy) {
+      const decision = evaluateProviderSessionReset(init.resetPolicy, resumed, new Date());
+      if (decision.due) reason = decision.reason;
+    }
     if (!reason && changed) reason = "setup";
     if (reason && (await deps.heldMidTurn?.(resumed.id))) {
       log.info("provider_session.reset_held", {
@@ -1780,36 +1640,21 @@ async function openSession(
       reason = undefined;
     }
     const handsOff = !!deps.handoffs && !config.codeBacked && policy.handoffOnRenewal;
-    // A transcript-only successor can reuse recent history until its own
-    // Claude or GPT thread grows beyond what that replay would preserve.
-    const transcript =
+    // A setup change hands off lightly, unless what the successor would read
+    // is too large for its first turn.
+    const light =
       reason === "setup" &&
-      handsOff &&
-      !resumed.handoff?.trim() &&
-      (await isTranscriptSuccessor(deps.sessionRepository, resumed, init.selectionId)) &&
-      // The empty marker inherits the first actual note in a light chain.
-      (resumed.handoff === null ||
-        (await heldBy(deps.sessionRepository, resumed)).handoff === null);
-    const needsNote =
-      reason === "setup" &&
-      handsOff &&
-      !openCodeCandidate(init.selectionId) &&
-      resumed.provider !== "opencode" &&
-      (await lightReplayTooLarge(deps, resumed, init.threadContext?.romeSessionId, transcript));
-    replayTranscript = transcript && !needsNote;
-    const light = reason === "setup" && !replayTranscript && !needsNote;
+      !(handsOff && (await lightReplayTooLarge(deps, resumed, init.threadContext?.romeSessionId)));
     if (reason) {
       // Written at send time, before the fresh session opens, so the message
       // that caused the cold open is answered by a session that has read it.
       const written = opts.writtenHandoffs?.get(resumed.id);
-      const openCodePick = openCodeCandidate(init.selectionId);
       const handoff =
         written ??
-        (!light && !replayTranscript && handsOff && !openCodePick && deps.handoffs
+        (!light && handsOff && deps.handoffs
           ? await writeRenewalHandoff(
               {
                 retired: resumed,
-                signal: init.handoffSignal,
                 agentName: key.agentName,
                 chatId: init.threadContext?.romeSessionId,
                 systemPrompt: active.systemPrompt(),
@@ -1830,16 +1675,11 @@ async function openSession(
       }
       // Only in memory until the fresh backend opens: a failed open writes
       // nothing, and the next cold open tries again.
-      // Null on a reset means start fresh. An unsuccessful note still
-      // carries recent history, even if another provider opens it later.
-      const withoutNote = handsOff && reason !== "setup" && !handoff;
-      const inherit = withoutNote && (resumed.provider === "opencode" || !!openCodePick);
       const successor = resumed.replace({
         setup: setupNow ?? resumed.setup ?? undefined,
         reason,
         workingDir,
-        handoff:
-          light || inherit ? LIGHT_HANDOFF : withoutNote ? RECENT_HANDOFF : (handoff ?? undefined),
+        handoff: light ? LIGHT_HANDOFF : (handoff ?? undefined),
       });
       renewing = { retired: resumed, successor, reason };
       resumed = undefined;
@@ -1863,13 +1703,11 @@ async function openSession(
   // next one.
   // A session this open just created has no predecessor to look up.
   const predecessor = renewing
-    ? {
-        supersededFor: renewing.reason,
-        provider: renewing.retired.provider,
-      }
+    ? { supersededFor: renewing.reason }
     : session.modelThreadId || (!prepared && !resumed)
       ? null
       : await deps.sessionRepository.predecessorOf(sessionId);
+  const continuesChat = renewing !== undefined || (session.setup !== null && predecessor !== null);
   // The chat shows where its session changed, on this session's first turn.
   const renewal: SessionRenewal | undefined = predecessor
     ? { reason: predecessor.supersededFor ?? "reset", sessionId }
@@ -1878,8 +1716,8 @@ async function openSession(
   // The session model pin records the model that produced this history.
   // Precedence: docs/concepts/sessions.md#model-pin.
   const sessionPin =
-    session.provider && session.model
-      ? { providerId: session.provider as ProviderId, model: session.model }
+    resumed?.provider && resumed.model
+      ? { providerId: resumed.provider as ProviderId, model: resumed.model }
       : undefined;
   // A cold resume restores the model the session's web chat saved. Only a web
   // chat's own session has one; the web chat side decides which that is.
@@ -1889,23 +1727,6 @@ async function openSession(
       ? await deps.sessionSettings?.savedModelSelection(sessionId)
       : undefined;
   const selectionId = init.selectionId ?? persistedSelection?.id;
-  const continuesChat =
-    renewing !== undefined ||
-    (session.setup !== null && predecessor !== null) ||
-    (predecessor !== null &&
-      (predecessor.provider === "opencode" ||
-        session.provider === "opencode" ||
-        !!openCodeCandidate(selectionId)));
-  // A cold reopen of the same unstarted setup successor.
-  if (
-    continuesChat &&
-    predecessor instanceof Session &&
-    predecessor.supersededFor === "setup" &&
-    session.handoff === null &&
-    policy.handoffOnRenewal
-  ) {
-    replayTranscript = await isTranscriptSuccessor(deps.sessionRepository, predecessor);
-  }
   const credits = deps.onRomeCredits?.() === true;
   // A cold resume runs at the effort its web chat saved when the open names
   // none, as a message to that chat does; a turn that names one still wins.
@@ -2120,15 +1941,8 @@ async function openSession(
       ...(setup.source.definition.policy?.delegatesWork || onConnection
         ? { imageReader: false as const }
         : {}),
-      // OpenCode uses the upstream default, not the agent's Claude/Codex
-      // effort. A live switch leaves the old opening effort behind.
-      // Explicit per-turn effort still reaches sendUserInput and fails.
       reasoningEffort:
-        resolution.modelProvider.id === "opencode"
-          ? impl
-            ? undefined
-            : init.reasoningEffort
-          : reasoningEffortOf(setup),
+        resolution.modelProvider.id === "opencode" ? openedEffort : reasoningEffortOf(setup),
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
       externalMcpServers: setup.source.externalMcpServers,
@@ -2463,17 +2277,6 @@ async function openSession(
     await deps.sessionRepository.save(resumed);
   }
 
-  // A reset without handoff starts fresh, regardless of provider.
-  const reset =
-    renewal?.reason === "daily" || renewal?.reason === "idle" || renewal?.reason === "reset";
-  // Renewing on the same provider must not undo an earlier reset.
-  const sameProvider = predecessor?.provider === modelSession.providerId;
-  const transcriptOnly =
-    continuesChat &&
-    (policy.handoffOnRenewal || (!reset && !sameProvider)) &&
-    (replayTranscript ||
-      predecessor?.provider === "opencode" ||
-      modelSession.providerId === "opencode");
   impl = new AgentSessionImpl({
     key,
     toolEnv: init.toolEnv,
@@ -2504,20 +2307,16 @@ async function openSession(
     replacedThread: (!threadResumed && !!resumed?.modelThreadId) || continuesChat,
     renewal,
     // Shown with the continuation notice until a turn of this session succeeds.
-    handoff: continuesChat ? session.handoff?.trim() || undefined : undefined,
+    handoff: continuesChat ? (session.handoff ?? undefined) : undefined,
     // A successor of an agent that renews with a handoff reads the chat's
     // open tasks and its messages, whether or not a handoff was written: all
     // its predecessor held after a setup change, else the recent ones.
     carriesMessages:
-      continuesChat &&
-      !opts.isSubagent &&
-      !config.codeBacked &&
-      (policy.handoffOnRenewal || transcriptOnly)
-        ? policy.handoffOnRenewal && session.handoff === LIGHT_HANDOFF
+      continuesChat && !opts.isSubagent && !config.codeBacked && policy.handoffOnRenewal
+        ? session.handoff === LIGHT_HANDOFF
           ? "held"
           : "recent"
         : undefined,
-    carriesActions: transcriptOnly,
     previousModel: resumed?.model ?? undefined,
     openModelSession,
     modelProvider: initialResolution?.modelProvider,
@@ -2547,7 +2346,7 @@ async function openSession(
   // The session reopened on another provider or login than its recorded
   // thread: the new thread's first turn carries the chat.
   if (!threadResumed && resumed?.modelThreadId && !continuesChat) {
-    await impl.carryChatAcrossProviders({ threadRetired }, init.handoffSignal);
+    await impl.carryChatAcrossProviders({ threadRetired });
   }
 
   log.info("agent session opened", {
@@ -2608,7 +2407,6 @@ interface ImplArgs {
    * latest ones (`recent`).
    */
   carriesMessages?: "held" | "recent";
-  carriesActions?: boolean;
   /** The model the row's thread ran on. */
   previousModel?: string;
   openModelSession: (
@@ -2638,8 +2436,6 @@ const originOf = (sink: Pick<TurnSink, "actor" | "tier">): TurnOrigin => ({
 });
 
 interface TurnSink {
-  /** A platform prompt uses its turn id to correlate delivery, outside the input queue. */
-  platformReceipt?: SendTurnOptions["onPlatformInput"];
   turnId: string;
   /** The turn's prompt carries the `<continuation>` notice, which stays due
    *  until the turn returns a result. */
@@ -2953,8 +2749,6 @@ class AgentSessionImpl implements AgentSession {
   private sessionPin?: { providerId: ProviderId; model: string };
   /** The pin was forgotten while a turn ran: that turn's model does not pin the session. */
   private pinForgotten = false;
-  private autoPicked = false;
-  private switchingHandoff?: AbortController;
   private openModelSession: ImplArgs["openModelSession"];
   private modelEventsLoop: Promise<void> | null = null;
   private modelSessionAvailable = true;
@@ -3030,7 +2824,6 @@ class AgentSessionImpl implements AgentSession {
     this.renewalPending = args.renewal;
     this.handoff = args.handoff;
     this.carriesMessages = args.carriesMessages;
-    this.carriesActions = args.carriesActions === true;
     this.previousModel = args.previousModel;
     this.openModelSession = args.openModelSession;
     this.toolCount = args.toolCount;
@@ -3055,15 +2848,13 @@ class AgentSessionImpl implements AgentSession {
    */
   private steering(): Pick<ModelSession, "steerUserInput"> {
     const session = this.modelSession;
-    // A queued model switch must go through resolution, not into the running provider.
-    const openCodePick = () => openCodeCandidate(this.selectionId);
-    if (!session.steerUserInput || session.providerId === "opencode" || openCodePick()) return {};
+    if (!session.steerUserInput) return {};
     return {
       steerUserInput: async (input) => {
         const sink = this.currentSink;
         const headers = sink ? await this.romeHeaders(sink, true) : null;
         // The turn ended while its headers were read: the input waits for the next.
-        if (this.currentSink !== sink || openCodePick()) return "deferred";
+        if (this.currentSink !== sink) return "deferred";
         this.sentHeaders = new Map();
         if (sink) sink.sentHeaders = new Map();
         return session.steerUserInput!(
@@ -3302,32 +3093,19 @@ class AgentSessionImpl implements AgentSession {
    * the selection, so the pin decides again.
    */
   selectModel(selectionId: ModelSelectionId | null): void {
-    if (selectionId) this.autoPicked = false;
-    if (openCodeCandidate(selectionId)) {
-      this.oneTurnSelection = undefined;
-      this.switchingHandoff?.abort();
-    }
     this.selectionId = selectionId ?? undefined;
   }
 
-  // A send without a selection can be a pin-only fork, not an Auto pick.
-  pickModel(selectionId: ModelSelectionId | null): void {
-    this.selectModel(selectionId);
-    this.autoPicked = selectionId === null;
-    if (this.autoPicked && this.sessionPin?.providerId === "opencode") this.sessionPin = undefined;
-  }
-
-  async forgetModel(only?: "opencode"): Promise<void> {
-    if (only && this.session.provider !== only) return;
-    if (!only) this.selectionId = undefined;
+  async forgetModel(): Promise<void> {
+    this.selectionId = undefined;
     this.sessionPin = undefined;
-    if (this.runningTurn && !only) this.pinForgotten = true;
+    if (this.runningTurn) this.pinForgotten = true;
     this.session.forgetModel();
     await this.deps.sessionRepository.save(this.session);
   }
 
   selectModelForOneTurn(selectionId: ModelSelectionId): void {
-    if (!this.selectedOpenCodeModel()) this.oneTurnSelection = selectionId;
+    this.oneTurnSelection = selectionId;
   }
 
   private modelRequest(oneTurn?: ModelSelectionId): ModelResolutionRequest {
@@ -3347,10 +3125,7 @@ class AgentSessionImpl implements AgentSession {
    */
   private async ensureModelSessionForTurn(turn = false, sink?: TurnSink): Promise<void> {
     if (this.config.codeBacked) return;
-    // Overload recovery can finish after a model pick. Check at consumption
-    // so neither a queued nor a late swap overrides an exact OpenCode route.
-    const exactOpenCode = this.selectedOpenCodeModel();
-    const oneTurn = turn && !exactOpenCode ? this.oneTurnSelection : undefined;
+    const oneTurn = turn ? this.oneTurnSelection : undefined;
     if (turn) {
       this.oneTurnSelection = undefined;
       this.runsOneTurnSelection = oneTurn !== undefined;
@@ -3373,52 +3148,42 @@ class AgentSessionImpl implements AgentSession {
     const sameProvider = previous.providerId === resolution.modelProvider.id;
     const threadRetired = sameProvider && previous.needsNewThread === true;
     const resumeThreadId = sameProvider && !threadRetired ? previous.modelThreadId : undefined;
-    await this.retireBackend();
-    this.modelProvider = resolution.modelProvider;
-    const next = await this.openModelSession(
-      resolution,
-      sameProvider ? previous.providerId : undefined,
-      resumeThreadId,
-    );
-    this.modelSession = next;
-    this.modelSessionAvailable = true;
-    if (resumeThreadId === undefined) {
-      // Another provider, or a retired thread: the new one has seen nothing of this chat.
-      this.threadFresh = true;
-      this.threadContextInjected = false;
-      this.threadsRead = new Map();
-      this.sentHeaders = new Map();
-      this.lastContextTokens = undefined;
-      this.lastPosition = undefined;
-      if (previous.modelThreadId !== undefined) {
-        this.continuationPending = true;
-        this.previousModel = previous.model;
-        await this.carryChatAcrossProviders({ threadRetired, outgoing: previous.providerId });
-      }
-    }
-    this.toolCount =
-      this.config.tools.filter((name) => resolution.modelProvider.builtinTools.has(name)).length +
-      subagentsOf(this.deps.agentLoader, this.config).length;
-    this.startModelSessionEvents();
-  }
-
-  private async retireBackend(): Promise<void> {
-    this.replacingModelSession = this.modelSession;
+    this.replacingModelSession = previous;
     this.modelSessionAvailable = false;
     try {
-      await this.modelSession.close();
+      await previous.close();
       await this.modelEventsLoop;
-    } finally {
+      this.modelProvider = resolution.modelProvider;
+      const next = await this.openModelSession(
+        resolution,
+        sameProvider ? previous.providerId : undefined,
+        resumeThreadId,
+      );
+      this.modelSession = next;
+      this.modelSessionAvailable = true;
+      if (resumeThreadId === undefined) {
+        // Another provider, or a retired thread: the new one has seen nothing of this chat.
+        this.threadFresh = true;
+        this.threadContextInjected = false;
+        this.threadsRead = new Map();
+        this.sentHeaders = new Map();
+        this.lastContextTokens = undefined;
+        this.lastPosition = undefined;
+        if (previous.modelThreadId !== undefined) {
+          this.continuationPending = true;
+          this.previousModel = previous.model;
+          await this.carryChatAcrossProviders({ threadRetired });
+        }
+      }
+      this.toolCount =
+        this.config.tools.filter((name) => resolution.modelProvider.builtinTools.has(name)).length +
+        subagentsOf(this.deps.agentLoader, this.config).length;
       this.replacingModelSession = null;
+      this.startModelSessionEvents();
+    } catch (err) {
+      this.replacingModelSession = null;
+      throw err;
     }
-  }
-
-  private async platformConsumed(sink: TurnSink) {
-    const receipt = sink.platformReceipt;
-    if (!receipt) return;
-    await receipt(sink.turnId, "consumed").catch(() => {
-      this.log.warn("platform prompt receipt not recorded", { turnId: sink.turnId });
-    });
   }
 
   private async runEventsLoop(session: ModelSession): Promise<void> {
@@ -3458,10 +3223,6 @@ class AgentSessionImpl implements AgentSession {
         }
         const { msg, reasoningEffort, position } = splitProviderFacts(event);
         if (msg.type === "input_status") {
-          if (sink.platformReceipt && msg.inputId === sink.turnId) {
-            if (msg.state === "consumed") await this.platformConsumed(sink);
-            continue;
-          }
           if (msg.state === "queued") this.keptSteers.add(msg.inputId);
           await this.inputs.observe(msg, sink.turnId);
           this.publishOutbound(sink, { ...msg, turnId: sink.turnId });
@@ -3578,8 +3339,6 @@ class AgentSessionImpl implements AgentSession {
             const interrupted =
               turnStatus({ terminal: outbound, stoppedByRome: sink.lifecycleInterrupted }) ===
               "interrupted";
-            if (!interrupted && sink.platformReceipt && session.providerId !== "opencode")
-              await this.platformConsumed(sink);
             if (!interrupted) this.lastPosition = position;
             await this.persistTurn(
               session,
@@ -3682,7 +3441,6 @@ class AgentSessionImpl implements AgentSession {
     handoffs: RenewalHandoffs,
     signal: AbortSignal,
   ): Promise<string | null> {
-    if (signal.aborted || openCodeCandidate(this.selectionId)) return null;
     const at = this.lastPosition;
     return await writeRenewalHandoff(
       {
@@ -3705,28 +3463,6 @@ class AgentSessionImpl implements AgentSession {
     );
   }
 
-  // Setup, context and folder renewals may follow a reset. A change
-  // of provider must not read across the generation that reset started.
-  private async lastReset(): Promise<Date | undefined> {
-    let current = this.session;
-    const seen = new Set<string>();
-    while (!seen.has(current.id)) {
-      seen.add(current.id);
-      const previous = await this.deps.sessionRepository.predecessorOf(current.id);
-      if (!previous) return undefined;
-      const reason = previous.supersededFor ?? "reset";
-      // The successor records whether the reset carried anything. The
-      // active agent policy may have changed since that renewal.
-      if (
-        current.handoff === null &&
-        (reason === "daily" || reason === "idle" || reason === "reset")
-      )
-        return current.createdAt;
-      current = previous;
-    }
-    throw new Error("Invalid session renewal chain");
-  }
-
   /**
    * The handoff sections of the continuation notice, with the open tasks and
    * recent messages read now. Undefined when the session carries neither a
@@ -3746,40 +3482,20 @@ class AgentSessionImpl implements AgentSession {
       });
       return { openTasks: null, recent: [] };
     };
-    const chatId = sink.romeSessionId;
-    const since = this.carriesActions ? await this.lastReset() : undefined;
-    const actions = () =>
-      this.carriesActions && handoffs.executedActions
-        ? handoffs.executedActions(chatId, since).catch(() => null)
-        : null;
     if (this.carriesMessages === "held") {
       const held = await this.heldByPredecessor().catch(() => null);
-      const bounded = this.carriesActions || this.modelSession.providerId === "opencode";
-      // A transcript-only rotation writes no note. Its timestamp is not
-      // a history boundary: the earlier thread may itself have carried chat.
-      if (held && (!bounded || held.handoff)) {
+      if (held) {
         const context = await handoffs
-          .context(
-            sink.romeSessionId,
-            sink.turnId,
-            bounded ? { recentSince: held.since } : held.since,
-          )
+          .context(sink.romeSessionId, sink.turnId, held.since)
           .catch(failed);
-        // A cold retry of a light successor can have a different
-        // destination from the one the setup check ran for.
-        const limit = handoffs.contextLimitTokens;
-        const fits = !limit || replayTokens(held.handoff, context.recent) <= lightHandoffCap(limit);
-        return handoffSections(held.handoff, context, {
-          all: fits && !bounded,
-          executedActions: await actions(),
-        });
+        return handoffSections(held.handoff, context, { all: true });
       }
     }
     const [context, executedActions] = await Promise.all([
-      handoffs
-        .context(sink.romeSessionId, sink.turnId, since ? { recentSince: since } : undefined)
-        .catch(failed),
-      actions(),
+      handoffs.context(sink.romeSessionId, sink.turnId).catch(failed),
+      this.carriesActions && handoffs.executedActions
+        ? handoffs.executedActions(sink.romeSessionId).catch(() => null)
+        : null,
     ]);
     return handoffSections(this.handoff ?? null, context, { executedActions });
   }
@@ -3811,29 +3527,11 @@ class AgentSessionImpl implements AgentSession {
    * fail again. Tool results are not carried.
    * docs/concepts/sessions.md#continuation
    */
-  async carryChatAcrossProviders(
-    { threadRetired, outgoing }: { threadRetired: boolean; outgoing?: ProviderId },
-    openingSignal?: AbortSignal,
-  ): Promise<void> {
+  async carryChatAcrossProviders({ threadRetired }: { threadRetired: boolean }): Promise<void> {
     const chatId = this.threadContext?.romeSessionId;
     if (this.isSubagent || this.config.codeBacked || !this.deps.handoffs || !chatId) return;
     this.carriesMessages = "recent";
     const old = this.session;
-    // Switching a separately billed route must not start a hidden turn on
-    // the previous account. Use the existing message and action history.
-    if (
-      outgoing === "opencode" ||
-      old.provider === "opencode" ||
-      this.modelSession.providerId === "opencode" ||
-      openCodeCandidate(this.selectionId)
-    ) {
-      this.carriesActions = true;
-      const held = await heldBy(this.deps.sessionRepository, old).catch(() => null);
-      this.handoff ||= held?.handoff ?? undefined;
-      return;
-    }
-    const handoff = new AbortController();
-    this.switchingHandoff = handoff;
     const oldRuns =
       !threadRetired && old.provider && old.model && old.modelThreadId
         ? await this.deps.modelResolver
@@ -3850,7 +3548,6 @@ class AgentSessionImpl implements AgentSession {
     const note = await writeRenewalHandoff(
       {
         retired: old,
-        signal: openingSignal ? AbortSignal.any([openingSignal, handoff.signal]) : handoff.signal,
         agentName: this.key.agentName,
         chatId,
         systemPrompt: this.systemPrompt,
@@ -4109,7 +3806,7 @@ class AgentSessionImpl implements AgentSession {
       // provider's thread), and the pin stays as it was, so the next turn and
       // a cold resume resolve what they would have without the swap.
       const swapped = this.runsOneTurnSelection;
-      const forgotten = this.pinForgotten || (this.autoPicked && session.providerId === "opencode");
+      const forgotten = this.pinForgotten;
       this.pinForgotten = false;
       const model = forgotten
         ? undefined
@@ -4130,8 +3827,7 @@ class AgentSessionImpl implements AgentSession {
       // The pin becomes readable only once recorded: later turns of this live
       // session now resolve exactly this model, matching what a cold resume
       // of the row would do.
-      if (forgotten) this.sessionPin = undefined;
-      else if (!swapped) {
+      if (!swapped && !forgotten) {
         this.sessionPin = { providerId: session.providerId, model: session.model };
       }
     } catch (err) {
@@ -4238,7 +3934,6 @@ class AgentSessionImpl implements AgentSession {
       sink.turnId,
       turnStatus({ terminal: sink.saidTerminal, stoppedByRome: false }) === "completed" ||
         sink.stoppedByGuardian,
-      sink.stoppedByGuardian,
     );
   }
 
@@ -4343,15 +4038,12 @@ class AgentSessionImpl implements AgentSession {
     const { providerId, modelThreadId, needsNewThread } = this.modelSession;
     if (
       needsNewThread ||
-      (providerId === "opencode" && this.modelSession.model !== this.selectedOpenCodeModel()) ||
       position.provider !== providerId ||
       position.modelThreadId !== modelThreadId
     ) {
       return false;
     }
     if (this.config.codeBacked) return true;
-    if (providerId === "opencode")
-      this.verifyOpenCodeDispatch(this.modelSession, this.selectedOpenCodeModel());
     const request = this.modelRequest();
     if (request.kind === "exact" || request.providerId) {
       return request.providerId === position.provider;
@@ -4387,16 +4079,6 @@ class AgentSessionImpl implements AgentSession {
     if (this.status === "closed") {
       throw new Error(`AgentSession ${this.sessionId} is closed`);
     }
-    // A fork may wait behind a source turn. A provider and thread ID
-    // alone do not distinguish two models served by the same adapter.
-    const expectedRoute =
-      input.expectedOpenCodeRoute === undefined
-        ? this.selectedOpenCodeModel()
-        : (input.expectedOpenCodeRoute ?? undefined);
-    const verifyRoute = () => {
-      if (expectedRoute !== this.selectedOpenCodeModel())
-        throw new Error("The chat model changed before this fork started.");
-    };
     this.activeForkedTurnCount++;
     this.lastActiveAt = Date.now();
     // Forked turns bracket their stream like regular turns; the ids are
@@ -4459,16 +4141,8 @@ class AgentSessionImpl implements AgentSession {
             if (this.status === "closed") {
               throw new Error(`AgentSession ${this.sessionId} is closed`);
             }
-            verifyRoute();
             await this.ensureModelSessionForTurn();
-            verifyRoute();
             const sourceModelSession = this.modelSession;
-            if (
-              (sourceModelSession.providerId === "opencode"
-                ? sourceModelSession.model
-                : undefined) !== expectedRoute
-            )
-              throw new Error("The fork source is on another model.");
             sourceLoginKind = sourceModelSession.loginKind;
             sourceModelThreadId = sourceModelSession.modelThreadId;
             if (!this.modelProvider) throw new Error("a code-backed agent session cannot fork");
@@ -4509,13 +4183,10 @@ class AgentSessionImpl implements AgentSession {
           },
         );
         disposeForkResources = forkOpen.dispose;
-        verifyRoute();
         forkSession = await modelProvider.openSession(forkOpen.params);
-        verifyRoute();
         forkLoginKind = forkSession.loginKind;
         // A limited fork opens with its tier line, as any limited turn does.
         const forkTierBlock = turnTierBlock(forkTier);
-        this.verifyOpenCodeDispatch(forkSession, expectedRoute);
         await forkSession.sendUserInput({
           text: forkTierBlock ? `${forkTierBlock}\n\n${input.prompt}` : input.prompt,
           reasoningEffort: input.reasoningEffort,
@@ -4701,76 +4372,20 @@ class AgentSessionImpl implements AgentSession {
     });
   }
 
-  /** A retained steer belongs to Claude until sendUserInput adopts it.
-   * A refusal at any earlier point must retire the paused stream. */
-  private async refuseRoute(turnId: string, input: AgentTurnInput, options?: SendTurnOptions) {
-    try {
-      if (input.inputId && this.keptSteers.delete(input.inputId)) {
-        await this.retireBackend();
-        throw new Error(
-          "The chat model changed. The previous model may have received this message.",
-        );
-      }
-    } finally {
-      await this.inputs.cancelUnsent(turnId);
-      await options?.onPlatformInput?.(turnId, "cancelled");
-    }
-  }
-
-  // Opening a backend and recording submission can both outlast readiness.
-  private verifyOpenCodeDispatch(session: ModelSession, expected: string | undefined): void {
-    const actual = session.providerId === "opencode" ? session.model : undefined;
-    if (actual !== expected || expected !== this.selectedOpenCodeModel())
-      throw new ChatRouteChanged();
-    if (!actual) return;
-    const resolver = this.deps.modelResolver;
-    if (!resolver.assertOpenCodeReady) throw new Error("OpenCode readiness is unknown.");
-    resolver.assertOpenCodeReady(actual, this.deps.onRomeCredits?.() === true);
-  }
-
-  private selectedOpenCodeModel(): string | undefined {
-    return this.selectionId
-      ? openCodeCandidate(this.selectionId)?.modelId
-      : this.sessionPin?.providerId === "opencode"
-        ? this.sessionPin.model
-        : undefined;
-  }
-
   submit(input: AgentTurnInput, options: SubmitOptions = {}): AgentInputReceipt {
     if (this.status === "closed") throw new Error(`AgentSession ${this.sessionId} is closed`);
-    const { priority = "next", onInputStatus, expectedOpenCodeRoute, ...asked } = options;
+    const { priority = "next", onInputStatus, ...asked } = options;
     // The input's tier is settled here, once: a continuation's from the
     // record of the turn it carries on (docs/design/access.md).
     const tier =
       asked.tier ?? tierOf(asked.actor, asked.tierSource, (id) => this.turnTiers.tierOf(id));
-    const route = this.selectedOpenCodeModel();
-    if (asked.recoveringInput && route) throw new Error("Cannot recover this turn on OpenCode.");
-    if (
-      (input.inputId || asked.initiatedBy !== "system") &&
-      expectedOpenCodeRoute !== undefined &&
-      (expectedOpenCodeRoute ?? undefined) !== route
-    )
-      throw new ChatRouteChanged();
-    // Never combine an unsupported input with a compatible one: the
-    // combined prompt has the first input's effort and capabilities.
-    const internal = asked.initiatedBy === "system" && !input.inputId;
-    if (route && ((!internal && input.reasoningEffort) || input.images?.length))
-      throw new OpenCodeInputRefused();
-    const turnOptions: SendTurnOptions = {
-      ...asked,
-      tier,
-      openCodeRoute: route,
-    };
+    const turnOptions: SendTurnOptions = { ...asked, tier };
     // Observe before the queue synchronously stops a superseded turn. A changed
     // scope revokes old callbacks even if another input restores it before delivery.
     const sameScope = this.observeTaskInputScope(turnOptions);
-    // The selected route can change while an earlier turn is still running.
-    const sameRoute =
-      route === (this.modelSession.providerId === "opencode" ? this.modelSession.model : undefined);
     if (
       priority === "now" &&
       sameScope &&
-      sameRoute &&
       this.currentSink &&
       !this.currentSink.stoppedByGuardian
     ) {
@@ -4804,7 +4419,6 @@ class AgentSessionImpl implements AgentSession {
       !sink.done &&
       sink.turnId !== receipt.turnId &&
       !this.inputs.owns(sink.turnId) &&
-      sameRoute &&
       sameTools(tier, sink.tier)
     ) {
       void this.stopRunning(SUPERSEDED_INTERRUPT_REASON, sink.turnId).catch((error) =>
@@ -4852,10 +4466,7 @@ class AgentSessionImpl implements AgentSession {
     const turnId = uuidv7();
     const { turn, writer } = createTurn(turnId, async (reason) => {
       if (sink.done) return;
-      if (reason !== SUPERSEDED_INTERRUPT_REASON) {
-        this.taskInputEpoch++;
-        sink.stoppedByGuardian = true;
-      }
+      if (reason !== SUPERSEDED_INTERRUPT_REASON) this.taskInputEpoch++;
       sink.lifecycleInterrupted = true;
       if (this.currentSink === sink) await this.stopRunning(reason);
     });
@@ -4943,11 +4554,6 @@ class AgentSessionImpl implements AgentSession {
     // session is in use while it waits for the turn lock.
     this.admitted += 1;
 
-    // A connection's after-priority message can wait through a restart.
-    // Start the durable write now, not once the preceding turn finishes.
-    const recorded = options?.onPlatformInput?.(turnId, "queued", options.openCodeRoute);
-    recorded?.catch(() => {}); // observed under the mutex, possibly much later
-
     // Hand the turn off to the per-session FIFO turn mutex. Real work
     // (publishing session_init, sending user input, awaiting result) runs
     // asynchronously in `runOneTurn`; the events iterable above stays empty
@@ -4958,22 +4564,7 @@ class AgentSessionImpl implements AgentSession {
       .runExclusive(
         async () => {
           try {
-            if (recorded) await recorded;
-            const route = this.selectedOpenCodeModel();
-            if (
-              options &&
-              options.openCodeRoute !== route &&
-              (options.recoveringInput ||
-                input.inputId ||
-                options.initiatedBy !== "system" ||
-                !this.inputs.followSystemRoute(turnId, route))
-            ) {
-              await this.refuseRoute(turnId, input, options);
-              throw new ChatRouteChanged();
-            }
-            await context.with(turnCtx, () =>
-              this.runOneTurn(turnId, input, sink, turnCtx, options),
-            );
+            await context.with(turnCtx, () => this.runOneTurn(turnId, input, sink, turnCtx));
           } catch (err) {
             // Safety net: if runOneTurn threw before reaching its own finally
             // (e.g. synchronous failure before the modelSession call), the
@@ -4992,11 +4583,6 @@ class AgentSessionImpl implements AgentSession {
               toModelResolutionErrorPayload(err) ??
                 (err instanceof Error ? err.message : String(err)),
             );
-          } finally {
-            if (options?.onPlatformInput)
-              await options.onPlatformInput(turnId, "ended").catch(() => {
-                this.log.warn("platform prompt not settled", { turnId });
-              });
           }
         },
         input.inputId ? 1 : 0,
@@ -5015,7 +4601,6 @@ class AgentSessionImpl implements AgentSession {
     input: AgentTurnInput,
     sink: TurnSink,
     turnCtx: Context,
-    options?: SendTurnOptions,
   ): Promise<void> {
     const span = trace.getSpan(turnCtx)!;
     if (this.status === "closed") {
@@ -5026,28 +4611,15 @@ class AgentSessionImpl implements AgentSession {
       this.failTurn(sink, "AgentSession closed");
       return;
     }
-    const expectedRoute = this.selectedOpenCodeModel();
-    // A queued platform prompt settles via the provider-specific ended receipt.
-    const stoppedBeforeSend = () => this.inputs.stoppedBeforeSend(turnId, sink.stoppedByGuardian);
     // Only this turn's own position is a place to branch at, and it may leave none.
     this.lastPosition = undefined;
     // Turns are FIFO-serialized by turnMutex. Resolve exactly once at this
     // boundary, before the sink is attached, so a backend replacement cannot
     // leak close events into the new turn.
     if (!sink.lifecycleInterrupted) {
-      try {
-        await this.ensureModelSessionForTurn(true, sink);
-      } catch (err) {
-        // A ready route can disappear while a dashboard input waits.
-        // No provider received it, so keep it out of any later handoff.
-        if (expectedRoute || this.selectedOpenCodeModel())
-          await this.refuseRoute(turnId, input, options);
-        else await options?.onPlatformInput?.(turnId, "failed");
-        throw err;
-      }
+      await this.ensureModelSessionForTurn(true, sink);
     }
     if (sink.lifecycleInterrupted) {
-      await stoppedBeforeSend();
       await this.modelSession.interrupt("user-stop");
       this.ensureTurnStart(sink);
       this.finalizeTurn(sink, { type: "result", content: "" });
@@ -5112,8 +4684,9 @@ class AgentSessionImpl implements AgentSession {
       // non-subagent session's first turn: a resumed session already carries the
       // block in its provider history (re-injecting would duplicate it), and
       // subagents get no such framing (they get no contextSuffix either). The
-      // one-shot flag flips only after acceptance. A short-circuited
-      // first input leaves the block available for the next turn.
+      // one-shot flag flips here regardless — if a brand-new session's first turn
+      // short-circuits (e.g. the not-logged-in gate) we don't carry it forward;
+      // that path means Rome isn't usable yet, so the loss is benign.
       let userPrompt = input.prompt;
       // The opener's own headers, which no one wrote, stand apart from the
       // prompt, so what the turn catches up on never wraps them.
@@ -5137,7 +4710,7 @@ class AgentSessionImpl implements AgentSession {
         userPrompt = kept.prompt;
         // A steer the provider kept past its turn reached the model as it was
         // then, so nothing this turn opens with does.
-        const keptSteer = this.keptSteers.has(input.inputId ?? "");
+        const keptSteer = this.keptSteers.delete(input.inputId ?? "");
         sink.sentHeaders = keptSteer ? new Map() : kept.headers;
         // Until the turn returns a result, the thread is known to have read
         // none: a turn that fails or is cut off may or may not have read its input.
@@ -5156,7 +4729,7 @@ class AgentSessionImpl implements AgentSession {
       if (promptFacts && unseen) {
         unseenMessageIds = unseen.map((message) => message.id);
         const named = [sink.currentId, sink.quotedId].filter((id) => id != null);
-        const read = named.length > 0 ? await promptFacts.read(named, sink.romeSessionId) : [];
+        const read = named.length > 0 ? await promptFacts.read(named) : [];
         const byId = (id: number | null | undefined) =>
           id == null ? null : (read.find((message) => message.id === id) ?? null);
         // A thread that starts here knows nothing said before the session
@@ -5164,10 +4737,6 @@ class AgentSessionImpl implements AgentSession {
         // chat's latest messages from where the chat lives
         // (docs/domains/participation.md#projection).
         const first = earliestOf(unseen, byId(sink.currentId));
-        const place = {
-          ...(sink.threadContext as ThreadContext),
-          romeSessionId: sink.romeSessionId,
-        };
         const opening =
           // Not when the unseen messages fill the catch-up already, so a
           // platform that rations reads, such as Slack, keeps its read.
@@ -5177,7 +4746,7 @@ class AgentSessionImpl implements AgentSession {
           unseen.length < CATCH_UP_LIMIT &&
           promptFacts.earlier
             ? await promptFacts
-                .earlier(place, first?.at ?? new Date(), first?.id)
+                .earlier(sink.threadContext as ThreadContext, first?.at ?? new Date(), first?.id)
                 // A read that fails opens the session as if there were none.
                 .catch(() => null)
             : null;
@@ -5200,7 +4769,7 @@ class AgentSessionImpl implements AgentSession {
           thread && promptFacts.thread
             ? await promptFacts
                 .thread(
-                  place,
+                  sink.threadContext as ThreadContext,
                   thread,
                   current?.at ?? new Date(),
                   current?.id,
@@ -5214,15 +4783,10 @@ class AgentSessionImpl implements AgentSession {
         if (thread && threadRead && !threadRead.unread) {
           threadShown = { thread, last: current?.id };
         }
-        // Suppress both copies. The stored quote takes precedence over
-        // inline text, while the current message can itself still be queued.
-        const hidden =
-          (sink.replyTo || sink.quotedId != null) &&
-          promptFacts.suppressesReply?.(sink.romeSessionId, sink.quotedId, sink.replyTo?.messageId);
         userPrompt = catchUpPrompt(userPrompt, {
           unseen: opening ? [...opening, ...unseen] : unseen,
-          quoted: hidden ? null : byId(sink.quotedId),
-          replyTo: hidden ? undefined : sink.replyTo,
+          quoted: byId(sink.quotedId),
+          replyTo: sink.replyTo,
           current,
           ...(threadRead?.unread
             ? { inThreadUnread: true }
@@ -5262,9 +4826,8 @@ class AgentSessionImpl implements AgentSession {
       }
       // A thread that starts in this session, the first one or one that
       // replaced it on another provider, has not seen the block yet.
-      const injectThread =
-        !this.isSubagent && this.threadFresh && !this.threadContextInjected && tc;
-      if (injectThread) {
+      if (!this.isSubagent && this.threadFresh && !this.threadContextInjected && tc) {
+        this.threadContextInjected = true;
         const workingPath = this.workingDir?.trim();
         const accountName = tc.connectionId
           ? await this.deps.ownAccountName?.(tc.connectionId).catch(() => null)
@@ -5300,17 +4863,7 @@ class AgentSessionImpl implements AgentSession {
       // (turn_start/turn_end) and status stay on this wrapper, so a scripted
       // turn closes exactly like a model turn and the downstream SSE/persistence
       // pipeline can't tell them apart.
-      // Rome's ID-less system turns (including task reports) carry an
-      // effort default, not a user request. Resolve it after any live switch.
-      const mwInput = {
-        prompt: userPrompt,
-        reasoningEffort:
-          this.modelSession.providerId === "opencode" &&
-          sink.initiatedBy === "system" &&
-          !input.inputId
-            ? undefined
-            : input.reasoningEffort,
-      };
+      const mwInput = { prompt: userPrompt, reasoningEffort: input.reasoningEffort };
       let emittedTerminal: TurnResultEvent | TurnErrorEvent | undefined;
       let droppedAfterTerminal = false;
       let droppedDuringModel = false;
@@ -5401,7 +4954,6 @@ class AgentSessionImpl implements AgentSession {
           return;
         }
         if (sink.lifecycleInterrupted) {
-          await stoppedBeforeSend();
           await this.modelSession.interrupt("user-stop");
           this.finalizeTurn(sink, { type: "result", content: "" });
           return;
@@ -5409,88 +4961,15 @@ class AgentSessionImpl implements AgentSession {
         modelRan = true;
         try {
           await context.with(turnCtx, async () => {
-            // Reject the final assembled prompt before the queue marks
-            // any of its constituent inputs as submitted.
-            if (
-              this.modelSession.providerId === "opencode" &&
-              (!mwInput.prompt ||
-                mwInput.prompt.length > 1_000_000 ||
-                mwInput.reasoningEffort ||
-                input.images?.length)
-            ) {
-              await this.refuseRoute(turnId, input, options);
-              throw new OpenCodeInputRefused();
-            }
             await this.inputs.beforeSend(turnId);
-            if (options?.onPlatformInput) await options.onPlatformInput(turnId, "submitted");
-            // Stop can arrive during the durable write, before a worker request
-            // exists to abort. A superseded turn hands its inputs to its successor.
-            if (
-              sink.lifecycleInterrupted &&
-              (options?.onPlatformInput || expectedRoute || options?.recoveringInput)
-            ) {
-              await stoppedBeforeSend();
-              // We recorded submission but never dispatched it. Without a
-              // correction the ended receipt would mark delivery unknown.
-              await options?.onPlatformInput?.(turnId, "cancelled");
-              this.finalizeTurn(sink, { type: "result", content: "" });
-              return;
-            }
             // The login kind this turn is sent under; Codex holds a queued turn to it.
             sink.loginKind = this.modelSession.loginKind;
-            try {
-              this.verifyOpenCodeDispatch(this.modelSession, expectedRoute);
-            } catch (err) {
-              // Submission was recorded, but the provider never received it.
-              await this.refuseRoute(turnId, input, options);
-              throw err;
-            }
-            if (input.inputId) this.keptSteers.delete(input.inputId);
-            sink.platformReceipt = options?.onPlatformInput;
-            options?.onRecoveryStart?.();
-            this.inputs.beginDispatch(turnId);
             await this.modelSession.sendUserInput({
-              inputId: sink.platformReceipt ? turnId : input.inputId,
+              inputId: input.inputId,
               text: mwInput.prompt,
               images: input.images,
               reasoningEffort: mwInput.reasoningEffort,
             });
-            // Acceptance, not a successful answer, transfers ownership:
-            // even the first input can have effects before the worker dies.
-            const accepted = this.modelSession;
-            if (
-              accepted.providerId === "opencode" &&
-              accepted.modelThreadId &&
-              (this.session.provider !== "opencode" ||
-                this.session.modelThreadId !== accepted.modelThreadId ||
-                (!this.autoPicked && !this.pinForgotten && this.session.model !== accepted.model))
-            ) {
-              const model = this.autoPicked || this.pinForgotten ? undefined : accepted.model;
-              this.session.recordTurn({
-                provider: "opencode",
-                modelThreadId: accepted.modelThreadId,
-                reasoningEffort: null,
-                model,
-              });
-              this.sessionPin = model ? { providerId: "opencode", model } : undefined;
-              // A write error is not an input rejection. The worker owns
-              // this turn and must drain. The row keeps its pending change
-              // for the terminal save or the session touch.
-              try {
-                await this.deps.sessionRepository.save(this.session);
-              } catch {
-                this.log.warn("OpenCode thread save pending after acceptance", {
-                  sessionId: this.sessionId,
-                  turnId,
-                });
-              }
-            }
-            if (injectThread) this.threadContextInjected = true;
-            // Do not abandon an accepted turn when its receipt cannot be written.
-            if (options?.onPlatformInput)
-              await options.onPlatformInput(turnId, "accepted").catch(() => {
-                this.log.warn("platform prompt receipt not recorded", { turnId });
-              });
             // Taking the input may have replaced a Claude query, and its login kind.
             sink.loginKind = this.modelSession.loginKind;
             this.inputs.ready(turnId);
@@ -5512,11 +4991,7 @@ class AgentSessionImpl implements AgentSession {
           // Provider failed before completing the turn (e.g. mock that throws,
           // or a real SDK transport error). Close the sink with a synthetic
           // error so the consumer's iterator terminates cleanly.
-          this.failTurn(
-            sink,
-            toModelResolutionErrorPayload(err) ??
-              (err instanceof Error ? err.message : String(err)),
-          );
+          this.failTurn(sink, err instanceof Error ? err.message : String(err));
         }
 
         await waitForSinkClose();
@@ -5550,18 +5025,15 @@ class AgentSessionImpl implements AgentSession {
       if (modelRan) await waitForSinkClose();
 
       if (!sink.done) {
-        if (!modelRan) {
-          if (expectedRoute && emittedTerminal?.type === "error") {
-            await this.refuseRoute(turnId, input, options);
-          } else {
-            const state = emittedTerminal?.type === "error" ? "failed" : "consumed";
-            await options?.onPlatformInput?.(turnId, state);
-            if (input.inputId)
-              await this.inputs.observe(
-                { type: "input_status", inputId: input.inputId, state },
-                turnId,
-              );
-          }
+        if (!modelRan && input.inputId) {
+          await this.inputs.observe(
+            {
+              type: "input_status",
+              inputId: input.inputId,
+              state: emittedTerminal?.type === "error" ? "failed" : "consumed",
+            },
+            turnId,
+          );
         }
         let terminal: TurnResultEvent | TurnErrorEvent = emittedTerminal ?? {
           type: "result",
@@ -5578,13 +5050,6 @@ class AgentSessionImpl implements AgentSession {
           ) as TurnResultEvent | TurnErrorEvent;
           this.publishOutbound(sink, terminal);
         }
-        if (
-          this.config.codeBacked &&
-          injectThread &&
-          terminal.type === "result" &&
-          !sink.lifecycleInterrupted
-        )
-          this.threadContextInjected = true;
         this.finalizeTurn(sink, terminal);
       }
 

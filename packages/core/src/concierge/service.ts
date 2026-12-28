@@ -619,8 +619,6 @@ export interface Milestone {
 }
 
 export interface SystemTurnOptions {
-  /** The failed request must not follow a new OpenCode pick. */
-  recoveringInput?: true;
   sharedContext?: Record<string, unknown>;
   quiet?: boolean;
   inputLabel?: string;
@@ -1066,20 +1064,19 @@ export class ConciergeService {
    */
   async connectionTurnSetup(
     chatId: string,
-    checkOnly = false,
   ): Promise<{ opening: string | null; model: ModelSelectionId | null } | null> {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     if (chat?.type !== "channel") return null;
+    const opening = await this.connectionTurnHeader(chatId);
     const stored = chat.largeModelSelection;
     const model = this.connectionModel(chat);
-    if (checkOnly) return { opening: null, model };
-    if (
-      !(chat.largeModelSelectionBy !== "auto" && isModelSelectionId(stored)) &&
-      (stored !== model || chat.largeModelSelectionBy !== "auto")
-    ) {
+    if (chat.largeModelSelectionBy !== "auto" && isModelSelectionId(stored)) {
+      return { opening, model };
+    }
+    if (stored !== model || chat.largeModelSelectionBy !== "auto") {
       await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, model, "auto");
     }
-    return { opening: await this.connectionTurnHeader(chatId), model };
+    return { opening, model };
   }
 
   /**

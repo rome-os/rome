@@ -28,8 +28,6 @@ import type { SettingsRepository } from "../db/repositories/settings.js";
 import { createLogger } from "../logger.js";
 import type { WebChatRepository } from "./repository.js";
 
-import { CONCIERGE_AGENT_ID } from "./privacy.js";
-
 const WEBCHAT = "webchat:";
 
 /** The conversations held on a provider, by their root session key. */
@@ -124,13 +122,11 @@ export interface ChatProvidersDeps {
     chatId: string,
     agentName: string | null,
     selection: ModelSelectionId | null,
-    channelThreadKey?: string,
   ) => void;
   /** The model the chat's session last ran, when it ran one. */
   lastModel?: (
     chatId: string,
     agentName: string | null,
-    channelThreadKey?: string,
   ) => Promise<{ providerId: string; model: string } | null>;
   /** The tier the chat's agent asks for, when it names one. */
   agentTier?: (agentName: string | null) => ModelTier | undefined;
@@ -138,12 +134,7 @@ export interface ChatProvidersDeps {
    * Forgets the session model pin of the chat's session, live or stored, so
    * its next turn resolves its model as a new chat's would.
    */
-  forgetModel?: (
-    chatId: string,
-    agentName: string | null,
-    channelThreadKey?: string,
-    only?: "opencode",
-  ) => Promise<void>;
+  forgetModel?: (chatId: string, agentName: string | null) => Promise<void>;
   /**
    * The model Rome picks for a chat of its kind on the default now, such as a
    * Concierge chat's strong model. Null when the chat runs by its agent's tier.
@@ -441,7 +432,7 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         if (!pin) return null;
         const stored = chat.largeModelSelection;
         const current = deps.currentDefault?.() ?? null;
-        const agentName = chat.type === "channel" ? CONCIERGE_AGENT_ID : (chat.agentName ?? null);
+        const agentName = chat.agentName ?? null;
         const rome = autoSelection(chat);
         let next: ModelSelectionId | null;
         if (rome) next = rome;
@@ -450,8 +441,8 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         // on the default, as a new chat's would.
         else if (pin.by === "owner") {
           await deps.webchatRepo.updateSessionLargeModelSelection(chatId, null, "auto");
-          await deps.forgetModel?.(chatId, agentName, key);
-          deps.selectModel(chatId, agentName, null, key);
+          await deps.forgetModel?.(chatId, agentName);
+          deps.selectModel(chatId, agentName, null);
           return null;
         }
         // Held with no model of its own, as a fork is: it follows the
@@ -462,7 +453,7 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         // Kept: its strength stays, on the default's model of that strength.
         else next = followingSelection(stored, current, deps.accounts.read().openai?.account);
         await deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
-        deps.selectModel(chatId, agentName, next, key);
+        deps.selectModel(chatId, agentName, next);
         return next;
       }),
     release: (chatId) =>
@@ -474,24 +465,17 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         const chat = await deps.webchatRepo.getSession(chatId);
         if (!chat) return;
         const stored = selection ?? autoSelection(chat);
-        const key = chatSessionKey(chat);
-        const agentName = chat.type === "channel" ? CONCIERGE_AGENT_ID : (chat.agentName ?? null);
         await deps.webchatRepo.updateSessionLargeModelSelection(
           chatId,
           stored,
           selection ? "owner" : "auto",
         );
-        deps.selectModel(chatId, agentName, stored, key);
-        // Suppress an in-flight pin before reading the last completed turn.
-        if (
-          !selection &&
-          (await deps.lastModel?.(chatId, agentName, key))?.providerId === "opencode"
-        ) {
-          await deps.forgetModel?.(chatId, agentName, key, "opencode");
-        }
+        deps.selectModel(chatId, chat.agentName ?? null, stored);
+        // A chat on a connection is held under its platform address.
+        const key = chatSessionKey(chat);
         const provider = selection ? MODEL_SELECTIONS[selection].providerId : null;
         await changeHeld((map) => {
-          if (provider === null || provider === "opencode") map.delete(key);
+          if (provider === null) map.delete(key);
           else if (map.has(key) && (provider === "anthropic" || provider === "openai")) {
             map.set(key, provider);
           }

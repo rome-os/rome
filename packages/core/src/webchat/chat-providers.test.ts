@@ -52,7 +52,6 @@ async function setup(
   await said("picked");
   // Never said anything.
   await webchatRepo.createSession("empty", "Empty");
-  const forgottenKeys: unknown[] = [];
   const selected: Array<[string, string | null]> = [];
   const forgot: string[] = [];
   const settings = options.settings ?? new Map<string, unknown>();
@@ -77,8 +76,7 @@ async function setup(
     lastModel: async (chatId) => lastModel[chatId] ?? null,
     agentTier: () => options.tier,
     romeModel: (chat) => options.romeModel?.[chat.id] ?? null,
-    forgetModel: async (chatId, agent, key) => {
-      forgottenKeys.push([agent, key]);
+    forgetModel: async (chatId) => {
       forgot.push(chatId);
     },
     settings: {
@@ -103,7 +101,7 @@ async function setup(
     const chat = await webchatRepo.getSession(id);
     return { selection: chat?.largeModelSelection, by: chat?.largeModelSelectionBy };
   };
-  return { providers, row, selected, forgot, forgottenKeys, webchatRepo, settings };
+  return { providers, row, selected, forgot, webchatRepo, settings };
 }
 
 describe("which provider a chat that follows the default runs on", () => {
@@ -395,27 +393,6 @@ describe("an unchecked move keeps every existing chat", () => {
     expect(providers.heldProvider("webchat:empty")).toBeUndefined();
   });
 
-  it("an unrun OpenCode pick releases a login hold but Auto keeps the last Claude pin", async () => {
-    const { providers, forgot } = await setup({
-      lastModel: { fast: { providerId: "anthropic", model: "claude-sonnet-5-5" } },
-    });
-    await providers.beforeDefaultChange(unchecked);
-    await providers.pick("fast", "opencode/google/gemini-3.8-flash");
-    expect(providers.heldProvider("webchat:fast")).toBeUndefined();
-    await providers.pick("fast", null);
-    expect(forgot).toEqual([]);
-  });
-
-  it("Auto drops the last OpenCode pin even after a different pick that never ran", async () => {
-    const { providers, forgot } = await setup({
-      lastModel: { fast: { providerId: "opencode", model: "google/gemini-3.8-flash" } },
-    });
-    await providers.pick("fast", "opencode/google/gemini-3.8-flash");
-    await providers.pick("fast", "anthropic/claude-sonnet-5-5");
-    await providers.pick("fast", null);
-    expect(forgot).toEqual(["fast"]);
-  });
-
   it("Auto takes a kept chat back to the default", async () => {
     const { providers, row, webchatRepo } = await setup();
     await providers.beforeDefaultChange(unchecked);
@@ -438,10 +415,7 @@ describe("an unchecked move keeps every existing chat", () => {
   });
 
   it("a pick on a chat on a connection moves the hold its platform conversation runs under", async () => {
-    const { providers, webchatRepo, row, forgottenKeys } = await setup({
-      lastModel: {
-        "channel:discord_app:900": { providerId: "opencode", model: "google/gemini-3.8-flash" },
-      },
+    const { providers, webchatRepo, row } = await setup({
       ran: { anthropic: ["discord_app:900"] },
     });
     await webchatRepo.ensureRomeSession({
@@ -463,7 +437,6 @@ describe("an unchecked move keeps every existing chat", () => {
     expect(providers.heldProvider("webchat:channel:discord_app:900")).toBeUndefined();
     // Auto lets the conversation go.
     await providers.pick("channel:discord_app:900", null);
-    expect(forgottenKeys).toEqual([["core:concierge", "discord_app:900"]]);
     expect(providers.heldProvider("discord_app:900")).toBeUndefined();
   });
 

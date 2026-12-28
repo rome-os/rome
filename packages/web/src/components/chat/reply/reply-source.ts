@@ -115,10 +115,8 @@ export function turnAnswerText(messages: ChatMessage[]): string {
 
 /** The last of `messages` that has text, which stands for the whole turn when replying to it. */
 export function lastTextMessage(messages: ChatMessage[]): ChatMessage | undefined {
-  return messages.findLast(
-    (message) =>
-      (message.role !== "user" || isSettledUserMessage(message)) &&
-      parseMessageEntries(message).some((part) => part.type === "text" && part.content.trim()),
+  return messages.findLast((message) =>
+    parseMessageEntries(message).some((part) => part.type === "text" && part.content.trim()),
   );
 }
 

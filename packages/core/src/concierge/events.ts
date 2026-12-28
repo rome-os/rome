@@ -5,10 +5,8 @@
 
 import { RESOLVED_BY_EXPIRY, RESOLVED_BY_STOP } from "./approval-expiry.js";
 import type { AgentTurnFailure, AgentTurnFinishedEvent } from "@rome-os/app-runtime";
-import { openCodeCandidate } from "@rome/api-types/models";
 import { CONCIERGE_DONE_DAYS } from "@rome/api-types/concierge";
 import type { AgentTurnFailedBeforeStart, EndedAgentTurn, TurnListeners } from "../agent/index.js";
-import { visibleInHistory } from "../sessions/turn-links.js";
 import { createLogger } from "../logger.js";
 import { NUDGE_PROMPT, quotaRecoveryPrompt, shouldNudge } from "./nudge.js";
 import {
@@ -646,12 +644,10 @@ export function startConciergeEvents(
           sameThread: boolean,
         ): Promise<AgentTurnFinishedEvent | undefined> => {
           chain.finished = undefined;
-          const chat = await webchatRepo.getSession(chatId);
-          if (openCodeCandidate(chat?.largeModelSelection)) return event;
           await service.runSystemTurn(
             chatId,
             quotaRecoveryPrompt(input.provider === "openai" ? "Codex" : "Claude", kind, sameThread),
-            { ...continuing(event.turn.turnId), recoveringInput: true },
+            continuing(event.turn.turnId),
           );
           return chain.finished;
         };
@@ -838,14 +834,7 @@ export function startConciergeEvents(
   ): Promise<void> => {
     await waitForTurnStream(service, chatId, event.turn.turnId);
     const rows = await webchatRepo.getTurnChatMessages(chatId, event.turn.turnId);
-    // A completed task may have only an acceptance receipt. A failed
-    // start must not report a pending or cancelled prompt to its parent.
-    const userRows = rows.filter(
-      (row) =>
-        row.role === "user" &&
-        (visibleInHistory(row.inputState) ||
-          (event.status === "completed" && row.inputState === "accepted")),
-    );
+    const userRows = rows.filter((row) => row.role === "user");
     // Someone wrote to a task whose wait ended for no response: once that
     // wait is over, it ends as its new work does. Rome's own turn-down of an
     // approval, and the turn that carries on from it, reopen nothing.
@@ -868,19 +857,14 @@ export function startConciergeEvents(
     // the Concierge started, so it counts as the Concierge's too. The
     // guardian's typed words are their own turn, and a turn with no input,
     // such as a wake-up the task chat set itself, is the system's.
-    // A refused prompt still identifies who tried to start the turn.
-    // It is not a wake-up, but its text must never reach the parent.
-    const starters = userRows.length
-      ? userRows
-      : rows.filter((row) => row.role === "user" && row.inputState === "cancelled");
     const started =
       carriesApproval ||
-      starters.some((row) => row.senderId === CONCIERGE_ACCOUNT.id || answersCard(row.content));
-    const by = started ? "concierge" : starters.length === 0 ? "system" : "guardian";
+      userRows.some((row) => row.senderId === CONCIERGE_ACCOUNT.id || answersCard(row.content));
+    const by = started ? "concierge" : userRows.length === 0 ? "system" : "guardian";
     // A turn with no input of anyone's is a wake-up: its prompt names the
     // turn that set its check.
     const wakeOf =
-      starters.length === 0 && !carriesApproval
+      userRows.length === 0 && !carriesApproval
         ? await wakeOriginOf(chatId, event.turn.turnId).catch(() => null)
         : null;
     const replyTo =
@@ -891,8 +875,7 @@ export function startConciergeEvents(
     // The guardian's own words reach the chat through the user-input path, which
     // announces nothing, so they are read from the rows of the turn they started.
     const words = userRows.map((row) => userText(row.content)).join(" | ");
-    const said =
-      by === "guardian" && words ? `guardian: ${excerpt(words, DETAIL_EXCERPT_CHARS)}` : null;
+    const said = by === "guardian" ? `guardian: ${excerpt(words, DETAIL_EXCERPT_CHARS)}` : null;
     const question = event.status === "completed" ? openQuestion(rows) : null;
     // How the task chat's work ended, once it has nothing left to run: a turn
     // a newer input took over hands its work on, and ends nothing.

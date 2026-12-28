@@ -124,22 +124,6 @@ describe("Session", () => {
     expect(session.lastActiveAt.getTime()).toBeGreaterThanOrEqual(born);
   });
 
-  it("allows Auto to clear a renewed OpenCode pin before the first turn", () => {
-    const original = Session.create("main");
-    original.recordTurn({
-      provider: "opencode",
-      model: "google/gemini-3.8-flash",
-      modelThreadId: "old",
-    });
-    const successor = original.replace({ reason: "context" });
-    expect(successor.modelThreadId).toBeNull();
-    expect(successor.model).toBe(original.model);
-    successor.forgetModel();
-    const cold = Session.restore(successor.snapshot());
-    expect(cold.model).toBeNull();
-    expect(cold.replace().model).toBeNull();
-  });
-
   it("replace() completes the session and returns a successor on no provider", () => {
     const session = Session.create("main", {
       continuityKey: "webchat:chat-1",

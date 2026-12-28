@@ -5,7 +5,7 @@ import { cp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  excludedDocsPaths as excludedDocsPathsByGit,
+  excludedPaths as excludedPathsByGit,
   forbiddenPackages,
   ignoredFileSuffixes,
   ignoredNames,
@@ -51,9 +51,7 @@ async function generateWorkspaceYaml() {
   return rootYaml.replace(packagesBlock, runtimeWorkspacePackagesYaml);
 }
 
-const excludedDocsPaths = excludedDocsPathsByGit.map((docsPath) =>
-  docsPath.split("/").join(path.sep),
-);
+const excludedPaths = excludedPathsByGit.map((docsPath) => docsPath.split("/").join(path.sep));
 
 /**
  * On macOS, pnpm guards `node_modules` (and dirs it manages) with a
@@ -230,7 +228,7 @@ function shouldCopy(sourcePath) {
   }
 
   if (
-    excludedDocsPaths.some(
+    excludedPaths.some(
       (excluded) => relativePath === excluded || relativePath.startsWith(excluded + path.sep),
     )
   ) {

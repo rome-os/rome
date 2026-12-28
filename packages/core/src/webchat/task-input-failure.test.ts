@@ -4,52 +4,11 @@ import { agentTurnMessages, romeAgentMessages } from "../db/schema.js";
 import type { DrizzleDb } from "../db/index.js";
 import { createTestDb } from "../test/db.js";
 import { ChatsWebChatRepository } from "./chats-webchat-repository.js";
-import { readWebchatMessages } from "./adapter.js";
 import { WebChatRepository } from "./repository.js";
 
 for (const kind of ["legacy", "chats"] as const) {
   const makeRepo = (db: DrizzleDb) =>
     kind === "legacy" ? new WebChatRepository(db) : new ChatsWebChatRepository(db);
-  it(`${kind}: a running model cannot read pending GPT input or quote a cancelled OpenCode reply`, async () => {
-    const testDb = createTestDb();
-    const repo = makeRepo(testDb.db);
-    try {
-      const chat = "switch";
-      const text = (content: string) => JSON.stringify([{ type: "text", content }]);
-      await repo.createSession(chat, "Switch");
-      await repo.addMessage("root", chat, "assistant", text("question"));
-      await repo.updateSessionLargeModelSelection(
-        chat,
-        "opencode/google/gemini-3.8-flash",
-        "owner",
-      );
-      await repo.recordUserInput(
-        "old",
-        chat,
-        text("refused reply"),
-        undefined,
-        undefined,
-        "root",
-        "google/gemini-3.8-flash",
-      );
-      await repo.settleQueuedUserInput(chat, "old", "cancelled");
-      await repo.updateSessionLargeModelSelection(chat, "openai/gpt-6-luna", "owner");
-      expect(await repo.getReplyTarget(chat, "old")).toBeNull();
-      expect(await repo.getReplyTarget(chat, "root")).not.toBeNull();
-      await repo.recordUserInput("new", chat, text("GPT only"), undefined, undefined, "root");
-      for (const state of ["queued", "submitted", "accepted", "consumed"] as const) {
-        await repo.updateUserInput(chat, { type: "input_status", inputId: "new", state });
-        expect(Boolean(await repo.getReplyTarget(chat, "new"))).toBe(state === "consumed");
-        const history = await readWebchatMessages(repo, chat, new Date(0));
-        expect(history.map((m) => m.text).sort()).toEqual(
-          state === "consumed" ? ["GPT only", "question"] : ["question"],
-        );
-      }
-    } finally {
-      testDb.close();
-    }
-  });
-
   for (const state of [
     "queued",
     "submitted",
@@ -58,10 +17,7 @@ for (const kind of ["legacy", "chats"] as const) {
     "unknown",
     "failed",
   ] as const) {
-    it.each([
-      "failed",
-      "cancelled",
-    ] as const)(`${kind}: only settles a queued input as %s, preserving the ${state} state's turn link`, async (result) => {
+    it(`${kind}: only fails a queued input, preserving the ${state} state's turn link`, async () => {
       const testDb = createTestDb();
       const repo = makeRepo(testDb.db);
       try {
@@ -73,10 +29,10 @@ for (const kind of ["legacy", "chats"] as const) {
           state,
           turnId: "existing-turn",
         });
-        await repo.settleQueuedUserInput("synthetic-task", "synthetic-input", result);
-        await repo.settleQueuedUserInput("synthetic-task", "synthetic-input");
+        await repo.failQueuedUserInput("synthetic-task", "synthetic-input");
+        await repo.failQueuedUserInput("synthetic-task", "synthetic-input");
         expect(await repo.getUserInput("synthetic-task", "synthetic-input")).toEqual({
-          inputState: state === "queued" ? result : state,
+          inputState: state === "queued" ? "failed" : state,
           turnId: "existing-turn",
         });
       } finally {
@@ -92,8 +48,8 @@ for (const kind of ["legacy", "chats"] as const) {
       await repo.createSession("synthetic-task", "Synthetic");
       await repo.createSession("other-task", "Other");
       await repo.recordUserInput("synthetic-input", "synthetic-task", "[]");
-      await repo.settleQueuedUserInput("other-task", "synthetic-input");
-      await repo.settleQueuedUserInput("synthetic-task", "absent");
+      await repo.failQueuedUserInput("other-task", "synthetic-input");
+      await repo.failQueuedUserInput("synthetic-task", "absent");
       expect(await repo.getUserInput("synthetic-task", "synthetic-input")).toEqual({
         inputState: "queued",
         turnId: null,
@@ -119,7 +75,7 @@ for (const kind of ["legacy", "chats"] as const) {
         state: "consumed",
         turnId: "existing-turn",
       });
-      await repo.settleQueuedUserInput("synthetic-task", "synthetic-input");
+      await repo.failQueuedUserInput("synthetic-task", "synthetic-input");
       expect(await repo.getUserInput("synthetic-task", "synthetic-input")).toEqual({
         inputState: "consumed",
         turnId: "existing-turn",
@@ -157,7 +113,7 @@ for (const kind of ["legacy", "chats"] as const) {
             ),
           );
       }
-      await repo.settleQueuedUserInput("synthetic-task", "synthetic-assistant");
+      await repo.failQueuedUserInput("synthetic-task", "synthetic-assistant");
       const row =
         kind === "legacy"
           ? await testDb.db

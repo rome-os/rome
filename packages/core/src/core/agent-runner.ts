@@ -38,17 +38,7 @@ import {
 import { isCoreMainAgentId } from "../apps/artifact-id.js";
 import { adhocSessionKey } from "./agent-session-key.js";
 import { runLines, type RunLineDeps } from "../connections/speaker-messages.js";
-import {
-  cancelRefusedPrompt,
-  reservePlatformPrompt,
-  threadChatOf,
-  messageRoute,
-  platformPrompt,
-  modelOpening,
-  readTurnSetup,
-  type TurnOpening,
-  type TurnSetup,
-} from "./turn-opening.js";
+import { modelOpening, readTurnSetup, type TurnOpening, type TurnSetup } from "./turn-opening.js";
 
 const log = createLogger("agent-runner");
 
@@ -243,71 +233,48 @@ export class AgentRunner {
       promptPreview: params.prompt.slice(0, 200),
     });
 
-    const reservation = await reservePlatformPrompt(
-      params.romeSessionId,
-      params.platformMessageId,
-      this.runLineDeps,
-      this.webchatRepo,
-    );
-    const held = { submitted: false };
-    let session: AgentSession | undefined;
-    let setup: TurnSetup | null | undefined;
-    let chat = params.romeSessionId;
-    try {
-      const threadContext = await this.withChatId(params.threadContext);
-      if (threadContext) chat = threadChatOf(threadContext, chat);
-      setup = await readTurnSetup(this.turnOpening, {
-        agentName: params.agentName,
-        namedChat: params.romeSessionId,
-        threadContext,
-      });
-      const route = messageRoute(setup).expectedOpenCodeRoute;
-      if (route) await reservation?.reserve(route);
-      const openedKey = explicitSessionId
-        ? await this.webchatRepo?.continuityKeyOfSession(explicitSessionId)
-        : requestedChannelThreadKey;
-      const opening = {
-        ...(await this.openingFor(openedKey ?? "", threadContext)),
-        kind: threadContext ? ("conversation" as const) : ("action" as const),
-        workingDir: params.workingDir,
-        threadContext,
-        sharedContext: params.sharedContext,
-        contextSuffix: params.contextSuffix,
-        ...modelOpening(setup),
-      };
-      session = explicitSessionId
-        ? await this.agentSessionManager.resume(
-            { id: explicitSessionId, agent: params.agentName },
-            opening,
-          )
-        : await this.agentSessionManager.open(
-            { agentName: params.agentName, channelThreadKey: requestedChannelThreadKey },
-            {
-              ...opening,
-              resetPolicy: await resetPolicyOfMessage(this.resetPolicyOf, {
-                platformMessageId: params.platformMessageId,
-                threadContext,
-              }),
-            },
-          );
-      // The session is in use from here until the turn is submitted, or until
-      // this run lets it go: an early return or an error before the submit.
-      yield* this.runAcquired(session, params, threadContext, setup, held);
-      if (!held.submitted) await reservation?.cancel();
-    } catch (error) {
-      if (setup === undefined) await reservation?.cancel();
-      else if (!held.submitted)
-        await cancelRefusedPrompt(
-          error,
-          setup,
-          chat,
-          params.platformMessageId,
-          this.runLineDeps,
-          this.webchatRepo,
+    const threadContext = await this.withChatId(params.threadContext);
+    // The chat's setup, read before the session opens so it opens on the
+    // chat's model.
+    const setup = await readTurnSetup(this.turnOpening, {
+      agentName: params.agentName,
+      namedChat: params.romeSessionId,
+      threadContext,
+    });
+    const openedKey = explicitSessionId
+      ? await this.webchatRepo?.continuityKeyOfSession(explicitSessionId)
+      : requestedChannelThreadKey;
+    const opening = {
+      ...(await this.openingFor(openedKey ?? "", threadContext)),
+      kind: threadContext ? ("conversation" as const) : ("action" as const),
+      workingDir: params.workingDir,
+      threadContext,
+      sharedContext: params.sharedContext,
+      contextSuffix: params.contextSuffix,
+      ...modelOpening(setup),
+    };
+    const session = explicitSessionId
+      ? await this.agentSessionManager.resume(
+          { id: explicitSessionId, agent: params.agentName },
+          opening,
+        )
+      : await this.agentSessionManager.open(
+          { agentName: params.agentName, channelThreadKey: requestedChannelThreadKey },
+          {
+            ...opening,
+            resetPolicy: await resetPolicyOfMessage(this.resetPolicyOf, {
+              platformMessageId: params.platformMessageId,
+              threadContext,
+            }),
+          },
         );
-      throw error;
+    // The session is in use from here until the turn is submitted, or until
+    // this run lets it go: an early return or an error before the submit.
+    const held = { submitted: false };
+    try {
+      yield* this.runAcquired(session, params, threadContext, setup, held);
     } finally {
-      if (!held.submitted) session?.release();
+      if (!held.submitted) session.release();
     }
   }
 
@@ -353,13 +320,6 @@ export class AgentRunner {
     // turn_start event.
     const opening = setup?.opening;
     if (params.shouldRun && !params.shouldRun()) return;
-    const promptLink = platformPrompt(
-      lines?.prompt != null ? { ...conversation, promptPersisted: true } : conversation,
-      params.platformMessageId,
-      lines?.prompt,
-      this.runLineDeps?.links,
-      this.webchatRepo,
-    );
     const receipt = session.submit(
       {
         prompt: params.prompt,
@@ -375,12 +335,7 @@ export class AgentRunner {
         replyTo: params.replyTo,
         ...(params.inThread ? { inThread: params.inThread } : {}),
         ...(lines ? { quotedId: lines.quoted, currentId: lines.prompt } : {}),
-        ...(promptLink ? { onPlatformInput: promptLink.onPlatformInput } : {}),
         initiatedBy: params.initiatedBy ?? "user",
-        ...(params.initiatedBy === "system" ? {} : messageRoute(setup)),
-        ...(params.recoveringInput
-          ? { recoveringInput: true as const, onRecoveryStart: params.onRecoveryStart }
-          : {}),
         ...(params.pushLevel ? { pushLevel: params.pushLevel } : {}),
         ...(params.actor ? { actor: params.actor } : {}),
         ...(params.severalPeople ? { severalPeople: true as const } : {}),
@@ -393,7 +348,18 @@ export class AgentRunner {
     held.submitted = true;
     const handle = await receipt.turn;
     this.runLineDeps?.replies?.runs(handle.id, agentName);
-    if (promptLink) await promptLink.link(handle.id);
+    if (lines && this.runLineDeps) {
+      if (conversation.promptPersisted && lines.prompt !== null) {
+        this.runLineDeps.links.prompt(lines.prompt, romeSessionId, handle.id);
+      }
+    } else if (this.webchatRepo && conversation.promptPersisted && params.platformMessageId) {
+      await this.webchatRepo.assignConversationMessageTurn(
+        romeSessionId,
+        params.platformMessageId,
+        handle.id,
+      );
+    }
+
     const persistTrace = params.persistTrace ?? shouldPersistAgentTrace(threadContext);
     const recorder =
       this.webchatRepo && persistTrace
@@ -498,9 +464,6 @@ export class AgentRunner {
         tier: params.tier,
         mode: params.mode,
         checkpoint: params.sourceCheckpoint,
-        ...(params.expectedOpenCodeRoute !== undefined
-          ? { expectedOpenCodeRoute: params.expectedOpenCodeRoute }
-          : {}),
         threadContext: params.threadContext,
         continuityKey: params.persistThreadKey,
         ...(params.actor ? { actor: params.actor } : {}),

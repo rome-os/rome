@@ -2,12 +2,7 @@ import type { Account, ChannelMessage, ThreadContext } from "@rome-os/app-runtim
 import type { PromptFacts, ThreadRead, UnseenMessage } from "../agent/index.js";
 import type { SenderLabels } from "../chats/sender-labels.js";
 import type { MessageRepository } from "../chats/storage/message-repository.js";
-import {
-  visibleInHistory,
-  contextOf,
-  type ContextLine,
-  type TurnLinks,
-} from "../sessions/turn-links.js";
+import { contextOf, type ContextLine, type TurnLinks } from "../sessions/turn-links.js";
 import { type ChannelSurfaces, surfaceOf } from "./session-opening.js";
 
 /** How many of a chat's latest messages a new session reads from the
@@ -31,9 +26,7 @@ const THREAD_WAIT_MS = 90_000;
 
 export interface ChatPromptFactsDeps {
   /** What was said in each chat that a session has not seen. */
-  facts: Pick<TurnLinks, "unseen" | "seen" | "cancelledKeys" | "linkOf">;
-  /** Translate ids in the account that read the page, not another copy. */
-  keysOf: (chatId: string, ids: readonly string[]) => string[];
+  facts: Pick<TurnLinks, "unseen" | "seen">;
   /** The messages Chats holds, by id. */
   messages: Pick<MessageRepository, "byIds">;
   /** Who said each message, as the agent reads it. */
@@ -114,19 +107,7 @@ export function chatPromptFacts(deps: ChatPromptFactsDeps): PromptFacts {
     // Messages the model was shown already, at or before `since`, are cut by
     // the platform's own order too.
     const [below, bound] = olderThan(page, before, key);
-    const candidates = newerThan(below, sinceKey);
-    const chat = place.romeSessionId;
-    const keys = chat
-      ? deps.keysOf(
-          chat,
-          candidates.map((message) => message.messageId),
-        )
-      : [];
-    const refused = chat ? deps.facts.cancelledKeys(chat, keys) : null;
-    const said = earlierMessages(
-      candidates.filter((_, i) => !refused?.has(keys[i]!)),
-      bound,
-    );
+    const said = earlierMessages(newerThan(below, sinceKey), bound);
     // A thread read that does not reach the turn's message stops short of
     // it. The page's length tells nothing: the connection may leave out
     // messages it cannot show, such as a thread's root on each later page.
@@ -149,19 +130,7 @@ export function chatPromptFacts(deps: ChatPromptFactsDeps): PromptFacts {
       if (channel && handsEveryMessage(channel)) return null;
       return deps.labels.readUnseen(deps.facts.unseen(chatId));
     },
-    read: async (messageIds, chat) =>
-      deps.labels.read(
-        deps.messages
-          .byIds(messageIds)
-          .filter((m) => !chat || deps.facts.linkOf(chat, m.id)?.inputState !== "cancelled")
-          .map(contextOf),
-      ),
-    suppressesReply(chat, id, platformId) {
-      if (id != null && !visibleInHistory(deps.facts.linkOf(chat, id)?.inputState)) return true;
-      return (
-        !!platformId && deps.facts.cancelledKeys(chat, deps.keysOf(chat, [platformId])).size > 0
-      );
-    },
+    read: async (messageIds) => deps.labels.read(deps.messages.byIds(messageIds).map(contextOf)),
     seen: (messageIds, chatId, turnId) => deps.facts.seen(messageIds, chatId, turnId),
     async earlier(place, before, first) {
       // Only a direct message: in a group, the platform also holds what was

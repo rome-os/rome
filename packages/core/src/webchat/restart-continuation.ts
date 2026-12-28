@@ -87,7 +87,6 @@ export async function continueInterruptedTurns(
         },
         {
           inputLabel: "Restart recovery",
-          recoveringInput: true,
           // It carries on the chat's own work: a message meanwhile joins it.
           continues: true,
           // At the tier of the turn it carries on (docs/design/access.md).

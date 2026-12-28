@@ -3,7 +3,6 @@
 // fallback that writes the handoff from those messages with a small model, and
 // the chat's "tidying up" activity while it is written.
 
-import { visibleInHistory } from "../sessions/turn-links.js";
 import { memberEmail, type SessionActor } from "../access/session-actor.js";
 import type { ModelSession } from "./agent-runner.js";
 import {
@@ -76,7 +75,6 @@ const FALLBACK_TURN: TurnFacts = {
 
 /** One stored row of a chat, as the recent messages read it. */
 export interface ChatRow {
-  inputState?: import("@rome-os/app-runtime").AgentInputState | null;
   role: string;
   content: string;
   turnId: string | null;
@@ -122,7 +120,6 @@ const SENDER: Record<string, string> = {
 /** The chat's said messages in `rows`, oldest first, leaving out turn `exceptTurnId`'s. */
 export function recentMessagesOf(rows: readonly ChatRow[], exceptTurnId?: string): RecentMessage[] {
   return rows.flatMap((row) => {
-    if (row.role === "user" && !visibleInHistory(row.inputState)) return [];
     const email = memberEmail(row.actor);
     const senderName =
       row.who ??
@@ -314,22 +311,18 @@ export function createRenewalHandoffs(sources: RenewalHandoffSources): RenewalHa
     }
     return rowsSince(pages.flat(), since);
   };
-  const recent = async (
-    chatId: string,
-    exceptTurnId?: string,
-    window?: Date | { recentSince: Date },
-  ) => {
-    if (window instanceof Date)
-      return recentMessagesOf(await rowsFrom(chatId, window), exceptTurnId);
-    const { rows } = await sources.page(chatId, RECENT_MESSAGES);
-    return recentMessagesOf(window ? rowsSince(rows, window.recentSince) : rows, exceptTurnId);
+  const recent = async (chatId: string, exceptTurnId?: string, since?: Date) => {
+    const rows = since
+      ? await rowsFrom(chatId, since)
+      : (await sources.page(chatId, RECENT_MESSAGES)).rows;
+    return recentMessagesOf(rows, exceptTurnId);
   };
   return {
     timeoutMs: sources.timeoutMs,
     contextLimitTokens: sources.contextLimitTokens,
     hardContextLimitTokens: sources.hardContextLimitTokens,
     tidying: (chatId, work) => (chatId && sources.tidying ? sources.tidying(chatId, work) : work()),
-    async fallback(chatId, agentName, signal) {
+    async fallback(chatId, agentName) {
       if (!chatId) return null;
       const [messages, openTasks] = await Promise.all([
         recent(chatId),
@@ -351,16 +344,15 @@ export function createRenewalHandoffs(sources: RenewalHandoffSources): RenewalHa
         input,
         agentName,
         sources.fallbackTimeoutMs,
-        signal,
       );
     },
-    async executedActions(chatId, since) {
+    async executedActions(chatId) {
       const page = await sources.page(chatId, RECENT_MESSAGES);
-      return executedActionsOf(since ? rowsSince(page.rows, since) : page.rows);
+      return executedActionsOf(page.rows);
     },
-    async context(chatId, turnId, window) {
+    async context(chatId, turnId, since) {
       const [messages, openTasks] = await Promise.all([
-        recent(chatId, turnId, window),
+        recent(chatId, turnId, since),
         sources.openTasks(chatId).catch((err: unknown) => {
           log.warn("open tasks read failed", {
             chatId,
@@ -379,15 +371,12 @@ async function askSmallModel(
   input: string,
   agentName: string,
   timeoutMs: number,
-  signal?: AbortSignal,
 ): Promise<string> {
-  signal?.throwIfAborted();
   let session: ModelSession | null = null;
   let finished = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const turn = (async () => {
     const resolution = await modelResolver.resolve({ kind: "tier", tier: "small" });
-    signal?.throwIfAborted();
     const opened = await resolution.modelProvider.openSession({
       config: {
         model: resolution.model,
@@ -420,7 +409,7 @@ async function askSmallModel(
       thread: { kind: "new" },
     });
     session = opened;
-    if (finished || signal?.aborted) {
+    if (finished) {
       await opened.close().catch(() => undefined);
       throw new Error("Handoff fallback timed out");
     }
@@ -437,23 +426,16 @@ async function askSmallModel(
     }
     throw new Error("Handoff fallback ended without a result");
   })();
-  let cancel!: () => void;
   const deadline = new Promise<never>((_, reject) => {
-    cancel = () => {
+    timer = setTimeout(() => {
       finished = true;
-      void (session as ModelSession | null)?.interrupt("handoff stopped").catch(() => undefined);
-      reject(
-        new Error(signal?.aborted ? "Handoff fallback cancelled" : "Handoff fallback timed out"),
-      );
-    };
-    timer = setTimeout(cancel, timeoutMs);
-    signal?.addEventListener("abort", cancel, { once: true });
-    if (signal?.aborted) cancel();
+      void (session as ModelSession | null)?.interrupt("handoff timed out").catch(() => undefined);
+      reject(new Error("Handoff fallback timed out"));
+    }, timeoutMs);
   });
   try {
     return await Promise.race([turn, deadline]);
   } finally {
-    signal?.removeEventListener("abort", cancel);
     if (timer) clearTimeout(timer);
     finished = true;
     turn.catch(() => undefined);

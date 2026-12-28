@@ -12,8 +12,6 @@ export interface BackendTurnOptions {
   sharedContext?: Record<string, unknown>;
   /** Checked immediately before the turn runs. False drops a stale wake-up. */
   shouldRun?: () => boolean;
-  /** An automatic recovery of an earlier Claude or GPT request. */
-  recoveringInput?: true;
   /** Called as the turn starts. */
   onStart?: () => void;
   /** The turn is housekeeping for the agent: a chat that draws a typing

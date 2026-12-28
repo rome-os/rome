@@ -13,10 +13,6 @@ export interface RunParams extends SdkRunParams {
   /** Whether an app's hook starts the turn. */
   fromHook?: boolean;
   shouldRun?: () => boolean;
-  /** An automatic recovery of an earlier Claude or GPT request. */
-  recoveringInput?: true;
-  /** Fired only after the recovery has passed admission, never for a synthetic start. */
-  onRecoveryStart?: () => void;
   /** Internal continuations should not be treated as guardian-authored turns. */
   initiatedBy?: "user" | "system";
   /** Each message the agent says in this turn goes to the phone of the person
@@ -68,8 +64,6 @@ export interface RunParams extends SdkRunParams {
 }
 
 export interface ForkRunParams extends SdkForkRunParams {
-  /** Source route at admission. Null means a Claude or GPT thread. */
-  expectedOpenCodeRoute?: string | null;
   /**
    * Builds the channel-thread key to leave the completed fork resumable under,
    * from the fork session id that `fork` mints. When set, the fork

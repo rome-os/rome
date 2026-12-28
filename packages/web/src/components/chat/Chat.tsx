@@ -1,3 +1,4 @@
+import { openCodeCandidate } from "@rome/api-types/models";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ConciergeChatConnection } from "@rome/api-types/concierge";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
@@ -996,7 +997,11 @@ export function Chat({
   // model the picker does not hold. Until the chat's first read settles, it
   // is not known to be one, so the picker waits. A platform thread's chat has
   // its channel's as its parent and is no fork.
-  const chatModelPickable = !!mainSessionId && !sessionLoading && (!isForkChat || onConnection);
+  const chatModelPickable =
+    !!mainSessionId &&
+    !sessionLoading &&
+    (!isForkChat || onConnection) &&
+    !openCodeCandidate(storedModelSelection);
 
   // Ordered, unique turn ids of the main session — the selectable share unit.
   const mainTurnIds = useMemo(() => {
@@ -2836,7 +2841,7 @@ export function Chat({
   // The bar's model entry says a chat is pinned. A pinned chat without one says
   // it in its last row, with one way back, an empty one too.
   const pinnedHint =
-    mainSessionId && shownPin && !barHasModel ? (
+    mainSessionId && shownPin && shownPin.providerId !== "opencode" && !barHasModel ? (
       <PinnedModelHint
         sessionId={mainSessionId}
         pinnedModel={shownPin}
@@ -3638,7 +3643,7 @@ export function Chat({
                                 subagentIconByName={subagentIconByName}
                                 actions={blockActions}
                                 feedback={!onConnection}
-                                fork={forkable}
+                                fork={forkable && !openCodeCandidate(storedModelSelection)}
                                 variant={variant}
                                 unreadFrom={unread?.firstId ?? null}
                                 voiced={spokenReply.voiced}
@@ -3840,6 +3845,8 @@ export function Chat({
                     ) : (
                       <ChatComposer
                         persistNewChatDraft={!mainSessionId}
+                        newWebChat={!mainSessionId && !startSession && !concierge}
+                        openCodeChat={!!openCodeCandidate(storedModelSelection)}
                         chatId={mainSessionId}
                         ref={composerRef}
                         // The box look lives on the composer now so the chip row can sit
@@ -3853,7 +3860,6 @@ export function Chat({
                         showProjectSelector={!mainSessionId}
                         showModelSelector={!mainSessionId || chatModelPickable}
                         chatModelSelection={composerModelSelection}
-                        pinnedModel={isForkChat && !chatModelPickable ? nextModel : undefined}
                         // A chat whose depth set its effort shows what its turns run on;
                         // one that stores none, such as a task on another agent, keeps
                         // the menus, whose effort its turns run at.

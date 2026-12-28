@@ -172,7 +172,6 @@ export function startUsageLimitContinuation(options: UsageLimitContinuationOptio
           },
           {
             inputLabel: "Usage limit recovery",
-            recoveringInput: true,
             // It carries on the chat's own work: a message meanwhile joins it.
             continues: true,
             // At the tier of the turn it carries on (docs/design/access.md).
@@ -182,10 +181,8 @@ export function startUsageLimitContinuation(options: UsageLimitContinuationOptio
             shouldRun: () => {
               const run = !stopped && available(provider) && repo.canContinueAfterUsageLimit(turn);
               if (!run) dropped = true;
+              else void Promise.resolve(options.onContinue?.(turn)).catch(() => undefined);
               return run;
-            },
-            onStart: () => {
-              void Promise.resolve(options.onContinue?.(turn)).catch(() => undefined);
             },
           },
         );

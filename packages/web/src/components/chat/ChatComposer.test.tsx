@@ -58,6 +58,7 @@ function stubCoarsePointer(matches: boolean) {
 interface RenderComposerOptions {
   composerRef?: Ref<ChatComposerHandle>;
   settings?: Record<string, unknown>;
+  newChatModels?: string[];
   settingsPromise?: Promise<Record<string, unknown>>;
 }
 
@@ -65,6 +66,8 @@ interface RenderComposerOptions {
 function mockComposerFetch(options: RenderComposerOptions = {}) {
   return rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url === "/api/ai-tools/default" && options.newChatModels)
+      return Response.json({ defaultProvider: { newChatModels: options.newChatModels } });
     if (url === "/api/settings") {
       const settings = options.settingsPromise ? await options.settingsPromise : options.settings;
       return Response.json({ guardianName: "Ada", ...settings });
@@ -1273,6 +1276,50 @@ describe("composer model picker in an open chat", () => {
     expect(onSend.mock.calls[0][0].largeModelSelection).toBeUndefined();
   });
 
+  it.each([
+    false,
+    true,
+  ])("keeps the model local to the draft (new agent draft: %s)", async (prefill) => {
+    stubCoarsePointer(false);
+    const user = userEvent.setup();
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    const id = "opencode/google/gemini-3.8-flash";
+    const { fetchSpy, rerenderWith } = renderComposer(
+      { onSend, newWebChat: true, showModelSelector: true },
+      { newChatModels: [id], settings: { webchatLargeModel: "openai/gpt-6-luna" } },
+    );
+    await user.click(await screen.findByRole("button", { name: "Model" }));
+    await user.type(screen.getByPlaceholderText("Search models…"), "gemini");
+    await user.click(await screen.findByRole("option", { name: /Gemini/ }));
+    if (prefill) {
+      rerenderWith({
+        onSend,
+        newWebChat: true,
+        showModelSelector: true,
+        initialAgentMention: { appId: "app", agentName: "app/agent", appLabel: "App" },
+      });
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Model" }).textContent).toContain("GPT-6 Luna"),
+      );
+    }
+    expect(fetchSpy.mock.calls.some(([, init]) => init?.method && init.method !== "GET")).toBe(
+      false,
+    );
+    const textarea = screen.getByRole("textbox");
+    fireEvent.input(textarea, { target: { value: "@helper hello" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    if (prefill) {
+      expect(onSend.mock.calls[0][0]).toMatchObject({
+        agentMention: { agentName: "app/agent" },
+        largeModelSelection: "openai/gpt-6-luna",
+      });
+      return;
+    }
+    expect(onSend.mock.calls[0][0].agentMention).toBeFalsy();
+    expect(onSend.mock.calls[0][0].largeModelSelection).toBe(id);
+    expect(onSend.mock.calls[0][0].reasoningEffort).toBeUndefined();
+  });
+
   it("sends a draft's pick with its first message", async () => {
     stubCoarsePointer(false);
     const onSend = rs.fn().mockResolvedValue(undefined);
@@ -1318,33 +1365,6 @@ describe("composer reasoning effort", () => {
     fireEvent.input(textarea, { target: { value: "hello" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
     expect(onSend.mock.calls[0][0].reasoningEffort).toBe("medium");
-  });
-
-  it.each(["fork", "chat", "task"])("omits stored effort from an OpenCode %s", async (kind) => {
-    const fork = kind === "fork";
-    stubCoarsePointer(false);
-    const onSend = rs.fn().mockResolvedValue(undefined);
-    renderComposer(
-      {
-        onSend,
-        chatId: "oc",
-        taskRunsAt:
-          kind === "task" ? { effort: "medium", depth: "standard", model: "Gemini" } : undefined,
-        showModelSelector: !fork,
-        pinnedModel: fork ? "google/gemini-3.8-flash" : undefined,
-        chatModelSelection: fork
-          ? undefined
-          : { value: "opencode/google/gemini-3.8-flash", onChange: rs.fn() },
-      },
-      { settings: { webchatReasoningEffort: "high" } },
-    );
-    expect(screen.queryByRole("button", { name: "Reasoning effort" })).toBeNull();
-    if (kind === "task")
-      expect(document.querySelector("[data-task-runs-at]")?.textContent).toBe("Gemini");
-    const textarea = screen.getByRole("textbox");
-    fireEvent.input(textarea, { target: { value: "hello" } });
-    fireEvent.keyDown(textarea, { key: "Enter" });
-    expect(onSend.mock.calls[0][0].reasoningEffort).toBeUndefined();
   });
 
   it("shows a task chat's model and effort as a plain label, and sends its effort", async () => {

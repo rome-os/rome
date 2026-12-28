@@ -16,7 +16,6 @@ import type { ChatMessage } from "@/lib/chat-types";
 import { ChainFocusLayer } from "./ChainFocusLayer";
 import { ReplyBar } from "./ReplyBar";
 import { ReplyDraftProvider, useReplyDraftState } from "./reply-draft";
-import { lastTextMessage } from "./reply-source";
 import { useChainFocus } from "./use-chain-focus";
 
 // A reply chain opens in place from the quote of one of its replies
@@ -91,18 +90,6 @@ const say = (
 const g1 = say("g1", "user", "Plan Tokyo for May", 0);
 const x1 = say("x1", "assistant", "Weather is clear today", 1);
 const a1 = say("a1", "assistant", "Which days?", 2, { root: "g1", replyTo: ["g1", g1.content] });
-it("never makes a cancelled or pending reply the next automatic quote", () => {
-  const refused = {
-    ...say("g3", "user", "refused", 3, { root: "g1" }),
-    inputState: "cancelled" as const,
-  };
-  expect(lastTextMessage([g1, a1, refused])).toBe(a1);
-  expect(lastTextMessage([refused])).toBeUndefined();
-  const next = { ...say("g4", "user", "next", 4, { root: "g1" }), inputState: "queued" as const };
-  expect(lastTextMessage([g1, a1, refused, next])).toBe(a1);
-  expect(lastTextMessage([g1, a1, refused, { ...next, inputState: "consumed" }])?.id).toBe("g4");
-});
-
 const x2 = say("x2", "user", "Remind me to call Ana", 3);
 const a2 = say("a2", "assistant", "I found two hotels", 4, {
   root: "g1",

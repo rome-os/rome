@@ -1895,10 +1895,6 @@ async function main() {
       // and nothing in a chat whose channel hands the agent every message.
       promptFacts: chatPromptFacts({
         facts: chatsWired.links,
-        keysOf(chatId, ids) {
-          const speaker = chatsWired.speakers.speakerOf(chatId);
-          return ids.map((id) => (speaker ? chatsWired.speakerMessages.keyIn(speaker, id) : id));
-        },
         messages: chatsWired.messages,
         labels: chatsWired.labels,
         channelOfChat: (chatId) => webchatRepo.channelOfChat(chatId),
@@ -2074,27 +2070,26 @@ async function main() {
     settings: settingsRepo,
     currentDefault: () => defaultProviders.current(),
     ranSince: (since) => sessionRepository.continuityKeysSince(since),
-    selectModel: (chatId, agentName, selection, channelThreadKey = webchatSessionKey(chatId)) =>
-      agentSessionManager.pickModel(
-        { agentName: agentName ?? "main", channelThreadKey },
-        selection,
-      ),
-    lastModel: async (chatId, agentName, channelThreadKey = webchatSessionKey(chatId)) => {
+    selectModel: (chatId, agentName, selection) =>
+      agentSessionManager
+        .find({ agentName: agentName ?? "main", channelThreadKey: webchatSessionKey(chatId) })
+        ?.selectModel(selection),
+    lastModel: async (chatId, agentName) => {
       const agent = agentLoader.find(agentName ?? "main")?.name ?? agentName ?? "main";
-      const session = await sessionRepository.current(channelThreadKey, agent);
+      const session = await sessionRepository.current(webchatSessionKey(chatId), agent);
       return session?.provider && session.model
         ? { providerId: session.provider, model: session.model }
         : null;
     },
     agentTier: (agentName) => agentLoader.find(agentName ?? "main")?.definition.tier,
     romeModel: (chat) => concierge.romeModel(chat),
-    forgetModel: async (chatId, agentName, channelThreadKey = webchatSessionKey(chatId), only) => {
-      const key = { agentName: agentName ?? "main", channelThreadKey };
+    forgetModel: async (chatId, agentName) => {
+      const key = { agentName: agentName ?? "main", channelThreadKey: webchatSessionKey(chatId) };
       const live = agentSessionManager.find(key);
-      if (live?.forgetModel) return live.forgetModel(only);
+      if (live?.forgetModel) return live.forgetModel();
       const agent = agentLoader.find(agentName ?? "main")?.name ?? agentName ?? "main";
       const stored = await sessionRepository.current(key.channelThreadKey, agent);
-      if (!stored?.model || (only && stored.provider !== only)) return;
+      if (!stored?.model) return;
       stored.forgetModel();
       await sessionRepository.save(stored);
     },
@@ -2117,14 +2112,9 @@ async function main() {
   // A Concierge turn in a chat on a connection opens with that chat's
   // settings, and runs the model Rome chose for it, as a dashboard Concierge
   // chat's turns do.
-  const conciergeConnectionOpening: TurnOpening = async ({
-    agentName,
-    romeSessionId,
-    channel,
-    checkOnly,
-  }) =>
+  const conciergeConnectionOpening: TurnOpening = async ({ agentName, romeSessionId, channel }) =>
     channel && channel !== WEBCHAT_CHANNEL && isConciergeAgent(agentName)
-      ? concierge.connectionTurnSetup(romeSessionId, checkOnly)
+      ? concierge.connectionTurnSetup(romeSessionId)
       : null;
   const agentSessionBridge = new AgentSessionBridge(
     agentSessionManager,

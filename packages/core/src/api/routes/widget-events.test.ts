@@ -48,7 +48,6 @@ const question = {
 };
 
 interface Row {
-  inputState?: string;
   chatId: string;
   content: unknown[];
 }
@@ -88,7 +87,6 @@ function setup(
           .filter(([, row]) => row.chatId === chatId)
           .map(([id, row]) => ({
             id,
-            inputState: row.inputState,
             role: row.content.some(
               (part) => (part as { type?: string }).type === "interaction_result",
             )
@@ -177,34 +175,6 @@ describe("an event on a widget", () => {
         cookie: "rome_session=x",
       },
     ]);
-  });
-
-  it.each([
-    "cancelled",
-    "queued",
-    "submitted",
-    "accepted",
-    "consumed",
-  ])("handles a widget retry after a %s answer", async (inputState) => {
-    const card = structuredClone(question);
-    card.render.ui.components = [
-      { id: "root", component: "Column", children: ["send"] },
-      button("send", "send", { answers: { path: "/answers" } }),
-    ];
-    const { fire, forwarded } = setup({
-      m3: { chatId: "c1", content: [card] },
-      m4: {
-        chatId: "c1",
-        inputState,
-        content: [{ type: "interaction_result", toolUseId: "q1", messageId: "m3", output: {} }],
-      },
-    });
-    const res = await fire("m3", {
-      name: "send",
-      context: { answers: [{ values: ["Warm"], text: "" }] },
-    });
-    expect(res.status).toBe(inputState === "cancelled" ? 200 : 400);
-    expect(forwarded).toHaveLength(inputState === "cancelled" ? 1 : 0);
   });
 
   it("handles the question card's own send and dismiss in core", async () => {
@@ -1166,7 +1136,6 @@ describe("a visitor's event on a card of their visitor chat", () => {
           .filter(([, row]) => row.chatId === chatId)
           .map(([id, row]) => ({
             id,
-            inputState: row.inputState,
             role: "assistant",
             content: JSON.stringify(row.content),
           }))) as never,

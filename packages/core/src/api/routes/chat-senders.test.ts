@@ -47,11 +47,6 @@ describe("resolveChatSenders and resolveReply", () => {
       accountId: "alex",
       email: "alex@example.com",
     });
-    await legacy.updateUserInput("old-chat", {
-      type: "input_status",
-      inputId: "old-concierge",
-      state: "consumed",
-    });
     backfillLegacyChats(testDb.db);
     const deps = {
       db: testDb.db,
@@ -96,11 +91,6 @@ describe("resolveChatSenders and resolveReply", () => {
       platform: "webchat",
       id: "core:concierge",
     });
-    await repo.updateUserInput("concierge-source", {
-      type: "input_status",
-      inputId: "concierge-input",
-      state: "consumed",
-    });
     const target = await repo.getReplyTarget("concierge-source", "concierge-input");
     expect(target?.senderId).toBe("core:concierge");
     expect(target?.actor?.kind).toBe("guardian");
@@ -134,11 +124,6 @@ describe("resolveChatSenders and resolveReply", () => {
       actor,
       { platform: "webchat", id: "core:concierge" },
     );
-    await repo.updateUserInput("concierge-source", {
-      type: "input_status",
-      inputId: "concierge-quote",
-      state: "consumed",
-    });
     const quote = await resolveReply(deps, {
       sessionId: "concierge-source",
       messageId: "concierge-quote",

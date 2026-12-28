@@ -429,7 +429,6 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     const reports = deps.accounts.read();
     if (failure.kind === "resolution") {
       const { payload } = failure;
-      if (payload.code === "model_unavailable" && !payload.provider) return null;
       const provider =
         payload.provider ??
         (() => {
@@ -494,86 +493,43 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     /** The failed turn it carries on, at that turn's tier. Absent, unknown: limited. */
     failedTurn?: string,
   ): Promise<void> => {
-    const retryCard = !forCard && openCardOf.get(chatId);
-    let started = false;
-    try {
-      const asked = now().getTime();
-      const chat = await deps.webchatRepo.getSession(chatId);
-      if (openCodeCandidate(chat?.largeModelSelection)) return;
-      if (!chat) {
-        await decided?.(false);
-        return;
-      }
-      const sessionId = await deps.runtimeOf(chatId, agentName).catch(() => null);
-      if (!sessionId) {
-        log.warn("provider recovery has no session to run in", { chatId });
-        await decided?.(false);
-        return;
-      }
-      const actor = await deps.actorOf?.(chatId, failedTurn).catch(() => undefined);
-      const severalPeople = failedTurn
-        ? deps.severalPeopleOf?.(chatId, failedTurn) === true
-        : false;
-      await deps.runner.runAndReport(
-        {
-          agentName,
-          sessionId,
-          channel: "webchat",
-          threadId: chatId,
-          prompt: retryPrompt(provider),
-        },
-        {
-          inputLabel: "Provider recovery",
-          recoveringInput: true,
-          ...(actor ? { actor } : {}),
-          ...(severalPeople ? { severalPeople: true as const } : {}),
-          // At the tier of the turn it carries on (docs/design/access.md).
-          tierSource: { continues: failedTurn ?? null },
-          ...(clicked?.askedByGuardian ? { askedByGuardian: true as const } : {}),
-          shouldRun: () => {
-            // A restart cuts it: the card stays as it is, for a click or a message.
-            // The usage-limit continuation runs the turn already: its outcome settles the card.
-            if (stopped || resuming.has(chatId)) return false;
-            // Another recovery ran it meanwhile, or a newer failure replaced the card.
-            if (forCard && openCardOf.get(chatId) !== forCard) return false;
-            const runs = !(deps.movedOnSince?.(chatId, asked) ?? false);
-            if (!runs && decided) {
-              void deps.webchatRepo
-                .getSession(chatId)
-                .then((latest) =>
-                  openCodeCandidate(latest?.largeModelSelection) ? undefined : decided(false),
-                )
-                .catch(() => undefined);
-            }
-            return runs;
-          },
-          // The backend checks eligibility twice. A refused send never
-          // starts a turn, so it must not leave the card busy.
-          onStart: () => {
-            started = true;
-            resuming.add(chatId);
-            void decided?.(true).catch(() => undefined);
-          },
-        },
-      );
-    } finally {
-      if (!started && retryCard && !stopped) {
-        const latest = await deps.webchatRepo.getSession(chatId);
-        if (openCodeCandidate(latest?.largeModelSelection)) {
-          // A model change cancels the retry, not the original failure.
-          await serial(async () => {
-            const cards = await readCards();
-            const card = cards.find((c) => c.messageId === retryCard);
-            if (!card?.part.retrying) return;
-            swapped.delete(chatId);
-            const { retrying: _retrying, ...visible } = card.part;
-            card.part = visible;
-            await deps.webchatRepo.updateMessageContent(card.messageId, content(card));
-            await writeCards(cards);
-          });
-        }
-      }
+    const asked = now().getTime();
+    const sessionId = await deps.runtimeOf(chatId, agentName).catch(() => null);
+    if (!sessionId) {
+      log.warn("provider recovery has no session to run in", { chatId });
+      await decided?.(false);
+      return;
     }
+    const actor = await deps.actorOf?.(chatId, failedTurn).catch(() => undefined);
+    const severalPeople = failedTurn ? deps.severalPeopleOf?.(chatId, failedTurn) === true : false;
+    await deps.runner.runAndReport(
+      {
+        agentName,
+        sessionId,
+        channel: "webchat",
+        threadId: chatId,
+        prompt: retryPrompt(provider),
+      },
+      {
+        inputLabel: "Provider recovery",
+        ...(actor ? { actor } : {}),
+        ...(severalPeople ? { severalPeople: true as const } : {}),
+        // At the tier of the turn it carries on (docs/design/access.md).
+        tierSource: { continues: failedTurn ?? null },
+        ...(clicked?.askedByGuardian ? { askedByGuardian: true as const } : {}),
+        shouldRun: () => {
+          // A restart cuts it: the card stays as it is, for a click or a message.
+          // The usage-limit continuation runs the turn already: its outcome settles the card.
+          if (stopped || resuming.has(chatId)) return false;
+          // Another recovery ran it meanwhile, or a newer failure replaced the card.
+          if (forCard && openCardOf.get(chatId) !== forCard) return false;
+          const runs = !(deps.movedOnSince?.(chatId, asked) ?? false);
+          if (runs) resuming.add(chatId);
+          void decided?.(runs).catch(() => undefined);
+          return runs;
+        },
+      },
+    );
   };
 
   /**
@@ -1200,6 +1156,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
   } | null> => {
     const chat = await deps.webchatRepo.getSession(turn.chatId);
     if (!chat) return null;
+    if (openCodeCandidate(chat.largeModelSelection)) return null;
     const classified = classify(turn.failure, turn.chatId);
     if (!classified) return null;
     // A retry's failure is final: a temporary error is retried once.
@@ -1368,11 +1325,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     continueCard: async (messageId, clicked) => {
       await runFromCard(
         messageId,
-        async (card) => {
-          const chat = await deps.webchatRepo.getSession(card.chatId);
-          if (openCodeCandidate(chat?.largeModelSelection))
-            throw new Error("This request cannot be retried on OpenCode.");
-        },
+        async () => {},
         (continued) => ({ at: now().toISOString(), by: "recovered", continued }),
         clicked,
       );
