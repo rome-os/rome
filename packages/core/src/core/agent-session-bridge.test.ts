@@ -264,6 +264,7 @@ describe("AgentSessionBridge turn setup", () => {
 describe("AgentSessionBridge when a turn cannot open", () => {
   it.each([
     "open",
+    "setup",
     "openCodeAdapter",
     "changed",
     "replacement",
@@ -318,15 +319,27 @@ describe("AgentSessionBridge when a turn cannot open", () => {
       undefined,
       undefined,
       undefined,
-      async () => ({
-        opening: null,
-        model:
-          stage === "open"
-            ? "openai/gpt-6-luna"
-            : changed
-              ? null
-              : "opencode/google/gemini-3.8-flash",
-      }),
+      async () => {
+        if (stage === "setup") {
+          expect(assign).toHaveBeenCalledWith(
+            "chat-900",
+            "800000000000000001",
+            null,
+            "queued",
+            undefined,
+          );
+          throw new Error("setup failed");
+        }
+        return {
+          opening: null,
+          model:
+            stage === "open"
+              ? "openai/gpt-6-luna"
+              : changed
+                ? null
+                : "opencode/google/gemini-3.8-flash",
+        };
+      },
       async (turn) => {
         told.push(turn);
       },
@@ -376,7 +389,8 @@ describe("AgentSessionBridge when a turn cannot open", () => {
       );
       expect(release).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(child.sent)).toContain("model changed");
-    } else
+    } else if (stage === "setup") expect(JSON.stringify(child.sent)).toContain("setup failed");
+    else
       expect(JSON.stringify(child.sent)).toContain(
         stage === "open" || stage === "openCodeAdapter"
           ? "adapter failed"

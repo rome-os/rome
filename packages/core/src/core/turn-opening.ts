@@ -153,13 +153,11 @@ export function platformPrompt(
 /** Persist the original model before any wait on a provider. A restart
  * can then distinguish an undelivered prompt from ordinary history. */
 export async function reservePlatformPrompt(
-  setup: TurnSetup | null,
   chat: string | undefined,
   platformId: string | undefined,
   deps: RunLineDeps | undefined,
   repo: Pick<WebChatRepository, "assignConversationMessageTurn"> | undefined,
 ) {
-  const model = openCodeCandidate(setup?.model);
   if (!chat || !platformId) return;
   const line = await deps?.lines.recorded(chat, platformId);
   const prompt = platformPrompt(
@@ -169,7 +167,7 @@ export async function reservePlatformPrompt(
     deps?.links,
     repo,
   );
-  await prompt?.reserve(model?.modelId);
+  await prompt?.reserve();
   return prompt;
 }
 

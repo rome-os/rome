@@ -478,7 +478,7 @@ enum TranscriptBuilder {
     static func answers(in messages: [ChatMessage]) -> [String: JSONValue] {
         var open: [String: String] = [:]
         var answers: [String: JSONValue] = [:]
-        for message in messages {
+        for message in messages where message.inputState != "cancelled" {
             for part in message.parts {
                 switch part {
                 case .question(let question) where !message.isUser:

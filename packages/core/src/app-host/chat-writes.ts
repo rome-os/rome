@@ -265,17 +265,18 @@ export function appChatWrites(deps: AppChatWritesDeps): ChatWrites {
         // Heard already, as through the adapter: still the session's prompt
         // when the app says so.
         const id = deps.lines.idIn(speaker, input.platformMessageId);
-        if (id !== null && input.role === "user") deps.links.prompt(id, input.sessionId);
+        if (id !== null && input.role === "user")
+          deps.links.prompt(id, input.sessionId, null, "queued");
         return { inserted: false };
       }
-      if (input.role === "user") deps.links.prompt(recorded.id, input.sessionId);
+      if (input.role === "user") deps.links.prompt(recorded.id, input.sessionId, null, "queued");
       deps.webchatRepo.advanceSessionActivity(input.sessionId, recorded.at);
       return { inserted: true };
     },
 
     async promoteMessageToUser(sessionId, platformMessageId) {
       const line = await deps.lines.recorded(sessionId, platformMessageId);
-      if (line) deps.links.prompt(line.id, sessionId);
+      if (line) deps.links.prompt(line.id, sessionId, null, "queued");
     },
 
     async send(input) {

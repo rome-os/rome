@@ -8751,6 +8751,55 @@ describe("AgentRunner", () => {
         '<reply_context>\n<message from="Rome">Jack Ma profile</message>\n</reply_context>',
       );
     });
+    it.each([
+      true,
+      false,
+    ])("does not strand a recorded prompt during setup (fails: %s)", async (fails) => {
+      const repo = new ChatsWebChatRepository(testDb.db);
+      const id = "channel:telegram:setup";
+      await repo.createSession(id, "Setup");
+      await repo.addMessage(
+        "setup",
+        id,
+        "user",
+        JSON.stringify([{ type: "text", content: "hello" }]),
+      );
+      const line = testDb.db.all<{ id: number }>(
+        sql`SELECT id FROM chat_messages WHERE key='setup'`,
+      )[0]!;
+      const links = new TurnLinks(testDb.db);
+      const runner = createRunner(
+        new MockModelProvider([[{ type: "result", content: "ok" }]]),
+        undefined,
+        {
+          turnOpening: async () => {
+            if (fails) {
+              expect(links.linkOf(id, line.id)?.inputState).toBe("queued");
+              throw new Error("setup failed");
+            }
+            return null;
+          },
+          runLineDeps: {
+            links,
+            lines: { stands: () => true, recorded: async () => ({ id: line.id }) as SaidMessage },
+          },
+        },
+      );
+      const run = collectMessages(
+        runner.run({
+          agentName: "test-main",
+          prompt: "hello",
+          platformMessageId: "setup",
+          channelThreadKey: "telegram:setup",
+          ...(fails ? { romeSessionId: id } : {}),
+          threadContext: { channel: "telegram", threadId: "setup", romeSessionId: id },
+        }),
+      );
+      if (fails) await expect(run).rejects.toThrow("setup failed");
+      else await run;
+      expect(links.linkOf(id, line.id)?.inputState).toBe(fails ? "cancelled" : "consumed");
+    });
+
     it("reads who said the turn's message when the turn runs, not when it was queued", async () => {
       const webchatRepo = new ChatsWebChatRepository(testDb.db);
       const conversation = await webchatRepo.ensureChannelChat({

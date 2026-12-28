@@ -189,6 +189,14 @@ private func replying(to original: String) -> [String: Any] { ["type": "reply_to
         #expect(task.contains { $0 == .tools(id: "tools-t", traceMessageId: "t", count: 3) })
     }
 
+    @Test func cancelledAnswerLeavesTheQuestionOpen() {
+        var answer = message("r", role: "user", [["type": "interaction_result", "toolUseId": "q1", "messageId": "card", "output": ["dismissed": true]]], at: 0)
+        answer.inputState = "cancelled"
+        #expect(TranscriptBuilder.answers(in: [answer]).isEmpty)
+        answer.inputState = "consumed"
+        #expect(TranscriptBuilder.answers(in: [answer])["card"] != nil)
+    }
+
     @Test func answersComeFromInteractionResults() {
         let answer = message("r", role: "user", [["type": "interaction_result", "toolUseId": "q1", "output": ["answers": [["questionId": "s", "value": "A"]]]]], at: 0)
         let answers = TranscriptBuilder.answers(in: [answer])
