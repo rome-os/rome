@@ -3839,9 +3839,13 @@ describe("AgentRunner", () => {
     });
 
     it.each([
-      true,
-      false,
-    ])("excludes a refused Gemini prompt from catch-up (Auto wins during reset: %s)", async (changed) => {
+      { changed: true, reverse: false },
+      { changed: false, reverse: false },
+      { changed: true, reverse: true },
+    ])("excludes a refused platform prompt even across restart %j", async ({
+      changed,
+      reverse,
+    }) => {
       const repo = new ChatsWebChatRepository(testDb.db);
       const id = "channel:telegram:thread-reset";
       await repo.createSession(id, "Reset");
@@ -3855,10 +3859,10 @@ describe("AgentRunner", () => {
         sql`SELECT id FROM chat_messages WHERE key='m1'`,
       )[0]!;
       const links = new TurnLinks(testDb.db);
-      let picked = true;
+      let picked = !reverse;
       const turnOpening: TurnOpening = async () => ({
         opening: null,
-        model: picked ? "opencode/google/gemini-3.8-flash" : null,
+        model: picked ? "opencode/google/gemini-3.8-flash" : reverse ? "openai/gpt-6-luna" : null,
       });
       const runner = createRunner(undefined, undefined, {
         turnOpening,
@@ -3869,9 +3873,13 @@ describe("AgentRunner", () => {
         async readReset() {
           await Promise.resolve();
           expect(links.linkOf(id, line.id)).toMatchObject({ inputState: "queued", turnId: null });
-          picked = !changed;
+          if (changed) picked = !picked;
           if (changed) {
-            await repo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
+            await repo.updateSessionLargeModelSelection(
+              id,
+              reverse ? "opencode/google/gemini-3.8-flash" : "openai/gpt-6-luna",
+              "owner",
+            );
             links.forgetInputsInFlight();
             expect(links.linkOf(id, line.id)).toMatchObject({
               inputState: "cancelled",

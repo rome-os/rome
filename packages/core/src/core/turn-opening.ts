@@ -143,8 +143,9 @@ export function platformPrompt(
   };
   return {
     link: (turnId: string) => queued ?? link(turnId),
-    reserve: (model: string) => link(null, "queued", model),
+    reserve: (model?: string) => link(null, "queued", model),
     cancel: () => link(null, "cancelled"),
+    fail: () => link(null, "failed"),
     onPlatformInput,
   };
 }
@@ -159,7 +160,7 @@ export async function reservePlatformPrompt(
   repo: Pick<WebChatRepository, "assignConversationMessageTurn"> | undefined,
 ) {
   const model = openCodeCandidate(setup?.model);
-  if (!model || !chat || !platformId) return;
+  if (!chat || !platformId) return;
   const line = await deps?.lines.recorded(chat, platformId);
   const prompt = platformPrompt(
     { romeSessionId: chat, promptPersisted: true },
@@ -168,7 +169,7 @@ export async function reservePlatformPrompt(
     deps?.links,
     repo,
   );
-  await prompt?.reserve(model.modelId);
+  await prompt?.reserve(model?.modelId);
   return prompt;
 }
 
@@ -191,24 +192,24 @@ export async function cancelRefusedPrompt(
     (error instanceof ModelResolutionError &&
       error.model &&
       openCodeCandidate("opencode/" + error.model));
-  if (
-    !(error instanceof ChatRouteChanged) &&
-    !(error instanceof OpenCodeInputRefused) &&
-    !openCode
-  ) {
+  let cancelled =
+    error instanceof ChatRouteChanged || error instanceof OpenCodeInputRefused || !!openCode;
+  if (!cancelled) {
     try {
       await setup?.verifySelection?.();
-      return;
-    } catch (check) {
-      if (!(check instanceof ChatRouteChanged)) return;
+    } catch {
+      // A different or unreadable selection cannot safely inherit this input.
+      cancelled = true;
     }
   }
   const line = await deps?.lines.recorded(chat, platformId);
-  await platformPrompt(
+  const prompt = platformPrompt(
     { romeSessionId: chat, promptPersisted: true },
     platformId,
     line?.id,
     deps?.links,
     repo,
-  )?.cancel();
+  );
+  if (cancelled) await prompt?.cancel();
+  else await prompt?.fail();
 }

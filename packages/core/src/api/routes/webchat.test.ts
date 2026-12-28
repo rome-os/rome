@@ -5856,7 +5856,10 @@ describe("Webchat API", () => {
       expect((await send()).status).toBe(200);
     });
 
-    it("does not place a refused Gemini prompt in the next GPT topic header", async () => {
+    it.each([
+      false,
+      true,
+    ])("does not place a refused Gemini prompt in the next GPT topic header (restart during refresh: %s)", async (restart) => {
       const { sentTurns } = mockScriptedManager();
       rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
       const id = "topic-refusal";
@@ -5871,7 +5874,14 @@ describe("Webchat API", () => {
       );
       deps.concierge = {
         deps: { tasks: {} },
-        followDefault: async () => null,
+        followDefault: async () => {
+          if (restart)
+            await deps.webchatRepo.updateSessionLargeModelSelection(
+              id,
+              "openai/gpt-6-luna",
+              "owner",
+            );
+        },
         conciergeChat: async () => ({
           id,
           name: (await deps.webchatRepo.getSession(id))!.name,
@@ -5907,7 +5917,18 @@ describe("Webchat API", () => {
           reason: "no_available_provider",
         });
       };
+      const record = deps.webchatRepo.recordUserInput.bind(deps.webchatRepo);
+      let recovered: string | undefined;
+      if (restart)
+        deps.webchatRepo.recordUserInput = async (...args) => {
+          const result = await record(...args);
+          await deps.webchatRepo.recoverInterruptedInputs();
+          recovered = (await deps.webchatRepo.getUserInput(id, args[0]))?.inputState ?? undefined;
+          return result;
+        };
       await drainTurn(app, await send("Gemini only"));
+      deps.webchatRepo.recordUserInput = record;
+      if (restart) expect(recovered).toBe("cancelled");
       await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
       deps.agentSessionManager.open = open;
       expect((await send("next question")).status).toBe(200);
