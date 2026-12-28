@@ -65,6 +65,7 @@ final class MicrophoneSource: VoiceAudioSource {
         let session = AVAudioSession.sharedInstance()
         do {
             try MicrophoneChoice.prepare(session)
+            MicrophoneChoice.allowHaptics(session)
             try session.setActive(true)
         } catch {
             MicrophoneChoice.release(session)

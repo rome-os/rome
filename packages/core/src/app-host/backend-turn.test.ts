@@ -420,6 +420,45 @@ describe("backend turn delivery", () => {
     });
   });
 
+  it("says when a webchat turn starts, before anything it does", async () => {
+    const order: string[] = [];
+    const agentRunner = createMockAgentRunner([
+      [
+        { type: "turn_start", turnId: "t1", sessionId: "s", userPrompt: "p" },
+        { type: "result", content: "" },
+      ],
+    ]);
+    const runner = createBackendTurnRunner({
+      agentRunner,
+      channel: () =>
+        ({
+          name: "webchat",
+          send: {
+            send: async () => ({ messageId: "m", chatId: "concierge" }),
+            direct: null,
+            activity: null,
+          },
+        }) as unknown as Channel,
+    });
+    runner.setWebchatRuntime({
+      enqueueSessionTask: async (_sessionId, task) => {
+        order.push("queued");
+        await task({ emit: async (msg) => void order.push(msg.type) });
+      },
+    });
+    await runner.runAndDeliver(
+      {
+        agentName: "core:concierge",
+        sessionId: "runtime",
+        channel: "webchat",
+        threadId: "concierge",
+        prompt: "Meeting",
+      },
+      { onStart: () => order.push("started") },
+    );
+    expect(order.slice(0, 3)).toEqual(["queued", "started", "turn_start"]);
+  });
+
   it("runs beforeTurn when a queued webchat continuation starts, not when it is queued", async () => {
     const order: string[] = [];
     const webchat = {

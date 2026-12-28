@@ -33,13 +33,17 @@ const REQUIRED_FIELDS = {
     reason: "string",
     chatIds: "object",
   },
+  voice_call: { seconds: "number" },
   task_chat: { chatId: "string", title: "string" },
   connect_card: { service: "string", label: "string", connect: "object" },
   reply_to: { messageId: "string", author: "string", text: "string" },
   comment: { quotes: "object", note: "string" },
 } satisfies {
   [K in TranscriptPart["type"]]: Partial<
-    Record<Exclude<keyof Extract<TranscriptPart, { type: K }>, "type">, "string" | "object">
+    Record<
+      Exclude<keyof Extract<TranscriptPart, { type: K }>, "type">,
+      "string" | "number" | "object"
+    >
   >;
 };
 

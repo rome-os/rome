@@ -32,6 +32,12 @@
     "scripts/concierge-eval/fixtures/**"
   ],
 
+  // The probe installs its pinned SDK from tests/opencode/package.json
+  // with npm ci, outside the pnpm workspace and production install.
+  "ignoreIssues": {
+    "tests/opencode/worker.mjs": ["unlisted"]
+  },
+
   // Host tools the runtime shells out to, installed in the container image or
   // on the operator's machine rather than as npm packages.
   "ignoreBinaries": [

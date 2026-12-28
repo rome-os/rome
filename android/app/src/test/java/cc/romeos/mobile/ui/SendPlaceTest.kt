@@ -17,6 +17,17 @@ class SendPlaceTest {
         assertNull(SendPlace.holds(hasDraft = false, running = true, listening = true))
     }
 
+    @Test fun offersAVoiceConversationInAnEmptyFieldAndHoldsItsEnd() {
+        assertEquals(Control.Voice, SendPlace.holds(hasDraft = false, running = false, listening = false, offersConversation = true))
+        assertEquals(Control.Stop, SendPlace.holds(hasDraft = false, running = true, listening = false, offersConversation = true))
+        assertNull(SendPlace.holds(hasDraft = false, running = false, listening = true, offersConversation = true))
+        // Talking over Rome stops its turn: the end, not Stop. Typed words still send.
+        assertEquals(Control.End, SendPlace.holds(hasDraft = false, running = true, listening = false, inConversation = true))
+        assertEquals(Control.Send, SendPlace.holds(hasDraft = true, running = true, listening = false, inConversation = true))
+        // A double tap on the start does not end it.
+        assertTrue(SendPlace.dropsTap(Control.End, 1_200, SendPlace.Tap(Control.Voice, atMs = 1_000)))
+    }
+
     /** An empty place folds away, so voice input sits at the edge, as on the web and iOS. */
     @Test fun takesRoomOnlyWhenItHoldsSomething() {
         assertFalse(SendPlace.takesRoom(null, listening = false, roomAtStart = false))
