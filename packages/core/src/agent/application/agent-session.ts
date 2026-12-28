@@ -4858,9 +4858,11 @@ class AgentSessionImpl implements AgentSession {
       try {
         await this.ensureModelSessionForTurn(true, sink);
       } catch (err) {
-        if (expectedRoute !== this.selectedOpenCodeModel())
+        // A ready route can disappear while a dashboard input waits.
+        // No provider received it, so keep it out of any later handoff.
+        if (expectedRoute || this.selectedOpenCodeModel())
           await this.refuseRoute(turnId, input, options);
-        else await options?.onPlatformInput?.(turnId, expectedRoute ? "cancelled" : "failed");
+        else await options?.onPlatformInput?.(turnId, "failed");
         throw err;
       }
     }

@@ -5334,18 +5334,21 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       })),
     ];
     const userContent = JSON.stringify(userParts);
-    let routeChanged = false;
+    // A cold OpenCode refusal must not become history for another model,
+    // even if the saved pick is unchanged when acquisition fails.
+    let cancelBeforeAdmission =
+      Boolean(savedCandidate) || modelSelection?.providerId === "opencode";
     const persistUserMessage = async (turnId?: string) => {
       // Acquisition may have followed a later pick and failed before
       // admission. Keep that input out of the replacement's history.
       const latest = await deps.webchatRepo.getSession(sessionId).catch(() => null);
-      routeChanged ||=
+      cancelBeforeAdmission ||=
         !latest || openCodeCandidate(latest.largeModelSelection)?.id !== savedCandidate?.id;
-      if (said.taskInput && routeChanged)
+      if (said.taskInput && cancelBeforeAdmission)
         return deps.webchatRepo.settleQueuedUserInput(sessionId, inputId, "cancelled");
       // A task's caller settles its own claim. An ordinary post has no
       // owner left to settle it; keep it readable without undoing a receipt.
-      if (saidBy && !turnId && !routeChanged) {
+      if (saidBy && !turnId && !cancelBeforeAdmission) {
         if (said.taskInput) return;
         return deps.webchatRepo.settleQueuedUserInput(sessionId, inputId, "failed");
       }
@@ -5353,7 +5356,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         type: "input_status",
         inputId,
         turnId,
-        state: routeChanged ? "cancelled" : "failed",
+        state: cancelBeforeAdmission ? "cancelled" : "failed",
       });
     };
 
@@ -5447,7 +5450,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         ) {
           // The input is already durable. Finish it through the failed-turn
           // path, with a local title; do not leave a queued orphan.
-          routeChanged = true;
+          cancelBeforeAdmission = true;
           if (refreshed?.providerId === "opencode") modelSelection = refreshed;
           throw new ModelResolutionError(
             "The chat model changed while preparing this message. Send it again.",
@@ -5567,9 +5570,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
         return answer({ turnId, sessionId, startedAt: stream.startedAt, content: userContent });
       }
-      // A task's caller handles ordinary opening failures. Only a changed
-      // route cancels the queued claim here, before history can reuse it.
-      routeChanged ||= err instanceof ChatSelectionChanged;
+      // A task's caller handles ordinary opening failures.
+      cancelBeforeAdmission ||= err instanceof ChatSelectionChanged;
       await persistUserMessage();
       const message = err instanceof Error ? err.message : "Failed to open agent session";
       return answer({ error: message }, 500);

@@ -157,11 +157,12 @@ export async function cancelRefusedPrompt(
   if (!chat || !platformId) return;
   // The live opener can adopt a different pick after its first check.
   // A failed replacement then throws the provider error, not the pick error.
-  const unavailable =
-    error instanceof ModelResolutionError &&
-    (openCodeCandidate(setup?.model) ||
-      (error.model && openCodeCandidate("opencode/" + error.model)));
-  if (!(error instanceof ChatRouteChanged) && !unavailable) {
+  const openCode =
+    openCodeCandidate(setup?.model) ||
+    (error instanceof ModelResolutionError &&
+      error.model &&
+      openCodeCandidate("opencode/" + error.model));
+  if (!(error instanceof ChatRouteChanged) && !openCode) {
     try {
       await setup?.verifySelection?.();
       return;
