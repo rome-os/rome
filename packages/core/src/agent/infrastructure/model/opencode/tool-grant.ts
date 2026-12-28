@@ -51,13 +51,11 @@ function denied(): never {
   throw new Error("OpenCode tool call not authorized");
 }
 
-/** Parent only. Revoke before handing control to another input, even on failure. */
-export function openCodeToolGrant(grant: Grant) {
-  const { sessionID, inputID, tools, signal, usedIDs, allowed } = grant;
-  const mutex = new Mutex();
-  const calls = new Map<string, { call: Call; result: RomeToolResult }>();
-  let paused = false;
-  let failed = false;
+export function openCodeToolCatalog({
+  tools,
+  signal,
+  allowed,
+}: Pick<Grant, "tools" | "signal" | "allowed">) {
   const catalog = new Map<
     string,
     {
@@ -77,7 +75,16 @@ export function openCodeToolGrant(grant: Grant) {
     for (const tool of tools.listTools(group)) {
       if (signal.aborted || !allowed(group, tool.name)) continue;
       const name = "rome_" + group + "_" + tool.name;
-      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name) || catalog.has(name)) denied();
+      // Match the worker's open command before it claims the thread's idle marker.
+      if (
+        catalog.size >= 128 ||
+        !tool.name ||
+        !/^[a-zA-Z0-9_-]{1,64}$/.test(name) ||
+        catalog.has(name) ||
+        typeof tool.description !== "string" ||
+        tool.description.length > 32_768
+      )
+        denied();
       const input = structuredClone(tool.inputSchema);
       // Rome subagent schemas imply an object. The SDK adds that type on the wire.
       if (input.type === undefined && input.properties) input.type = "object";
@@ -87,6 +94,17 @@ export function openCodeToolGrant(grant: Grant) {
       definitions.push({ name, description: tool.description, input });
     }
   }
+  return { catalog, definitions };
+}
+
+/** Parent only. Revoke before handing control to another input, even on failure. */
+export function openCodeToolGrant(grant: Grant) {
+  const { sessionID, inputID, tools, signal, usedIDs, allowed } = grant;
+  const mutex = new Mutex();
+  const calls = new Map<string, { call: Call; result: RomeToolResult }>();
+  let paused = false;
+  let failed = false;
+  const { catalog, definitions } = openCodeToolCatalog({ tools, signal, allowed });
   const active = () => !paused && !failed && !signal.aborted;
   async function execute(raw: unknown) {
     const parsed = invocation.safeParse(raw);

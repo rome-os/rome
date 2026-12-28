@@ -305,6 +305,7 @@ export { TurnListeners } from "./infrastructure/turn-listeners.js";
 
 // The model port's adapters, for the composition root alone. Everything else
 // reaches the context through the ports above.
+export { createManagedOpenCodeProvider } from "./infrastructure/model/opencode/managed.js";
 export { AnthropicProvider } from "./infrastructure/model/anthropic/provider.js";
 export { claudeStoppedTurnResult } from "./infrastructure/model/anthropic/stop.js";
 export { ClaudeAccount } from "./infrastructure/model/anthropic/account.js";
