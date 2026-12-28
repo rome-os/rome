@@ -320,9 +320,9 @@ private fun highlighted(line: String, query: String, accent: Color): AnnotatedSt
     }
 }
 
-/** "now", "5 min. ago", "Yesterday": the phone's own words for when the line was written. */
+/** "now", "5 min. ago", "Yesterday": the phone's own words for a time past. */
 @Composable
-private fun ago(iso: String): String? {
+internal fun ago(iso: String): String? {
     val millis = runCatching { Instant.parse(iso).toEpochMilli() }.getOrNull() ?: return null
     val now = System.currentTimeMillis()
     if (kotlin.math.abs(now - millis) < DateUtils.MINUTE_IN_MILLIS) return stringResource(R.string.just_now)

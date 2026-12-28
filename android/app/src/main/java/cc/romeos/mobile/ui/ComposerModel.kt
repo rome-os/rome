@@ -239,19 +239,19 @@ fun ComposerModelMenu(model: ComposerModel, store: ChatStore, workspace: Workspa
 
 private val MENU_WIDTH = 264.dp
 /** Space between the menu and the composer, and at least between it and the window's edge. */
-private val MENU_GAP = 8.dp
+internal val MENU_GAP = 8.dp
 private val MENU_TALLEST = 340.dp
 /** Auto, the first models and More models: what always shows. */
 private val MENU_SHORTEST = 212.dp
 /** The height Auto's own group takes, with the gap under it. */
 private val AUTO_GROUP = 58.dp
 
-/** Puts the menu [gap] over its anchor, its end on the anchor's end, at least [margin] from the window's edges. */
-private class OverComposer(private val gap: Int, private val margin: Int) : DropdownMenuPopupPositionProvider {
-    override val transformOrigin = TransformOrigin(1f, 1f)
+/** Puts the menu [gap] over its anchor, its end on the anchor's end, or its start [atStart], at least [margin] from the window's edges. */
+internal class OverComposer(private val gap: Int, private val margin: Int, private val atStart: Boolean = false) : DropdownMenuPopupPositionProvider {
+    override val transformOrigin = TransformOrigin(if (atStart) 0f else 1f, 1f)
 
     override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
-        val x = if (layoutDirection == LayoutDirection.Ltr) anchorBounds.right - popupContentSize.width else anchorBounds.left
+        val x = if ((layoutDirection == LayoutDirection.Ltr) != atStart) anchorBounds.right - popupContentSize.width else anchorBounds.left
         return IntOffset(
             x.coerceIn(margin, maxOf(margin, windowSize.width - margin - popupContentSize.width)),
             (anchorBounds.top - gap - popupContentSize.height).coerceAtLeast(margin),

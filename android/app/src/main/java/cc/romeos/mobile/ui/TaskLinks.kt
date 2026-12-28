@@ -7,13 +7,17 @@ import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -28,6 +32,9 @@ import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withAnnotation
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -35,6 +42,7 @@ import androidx.compose.ui.unit.em
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.agent.TaskLinkStore
+import cc.romeos.mobile.chat.DeviceLinks
 import cc.romeos.mobile.chat.TaskLinks
 import cc.romeos.mobile.net.TaskLinkInfo
 import com.mikepenz.markdown.compose.extendedspans.ExtendedSpanPainter
@@ -52,8 +60,8 @@ import org.intellij.markdown.ast.getTextInNode
 /** The task links of the Concierge chat on screen; null where a task link reads as the link it is. */
 val LocalTaskLinks = compositionLocalOf<TaskLinkStore?> { null }
 
-/** What a reply's Markdown takes to draw its task links as chips. */
-class TaskLinkMarkdown(
+/** What a reply's Markdown takes to draw its task links and device links as chips. */
+class ChatLinkMarkdown(
     val annotator: MarkdownAnnotator,
     val inlineContent: MarkdownInlineContent,
     val extendedSpans: MarkdownExtendedSpans,
@@ -64,33 +72,35 @@ class TaskLinkMarkdown(
  * (docs/domains/chats.md#task-link): a chip of the task chat's status mark and its current name on
  * one rounded faint fill, which opens the task chat. The link's own text shows while the name is
  * unknown, and a task chat that is not this chat's owner's reads as plain text. The task chats
- * the text names are watched while it is drawn. Null when the text has none, or no chat reads them.
+ * the text names are watched while it is drawn. A device link (docs/domains/chats.md#device-link) is
+ * the same chip of a device mark and its name, and opens nothing. Null when the text has neither.
  */
 @Composable
-fun rememberTaskLinkMarkdown(content: String): TaskLinkMarkdown? {
-    val store = LocalTaskLinks.current ?: return null
-    val ids = remember(content) { TaskLinks.ids(content) }
-    if (ids.isEmpty()) return null
-    DisposableEffect(store, ids) {
-        store.watch(ids)
-        onDispose { store.unwatch(ids) }
-    }
-    val all by store.info.collectAsStateWithLifecycle()
-    val known = ids.mapNotNull { all[it] }.associateBy { it.id }
+fun rememberChatLinkMarkdown(content: String): ChatLinkMarkdown? {
+    val store = LocalTaskLinks.current
+    val ids = remember(content, store) { if (store == null) emptySet() else TaskLinks.ids(content) }
+    if (ids.isEmpty() && DeviceLinks.PREFIX !in content) return null
+    val known = if (store == null || ids.isEmpty()) emptyMap() else knownTasks(store, ids)
     val fill = surfaceColors().taskChip
     val text = MaterialTheme.colorScheme.onSurface
     val fallback = stringResource(R.string.task_chat)
     val links = LocalUriHandler.current
-    val marks = remember(known) { taskMarks(known.values) }
-    val painter = remember(fill) { TaskChipPainter(fill) }
+    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val marks = remember(known, quiet) { taskMarks(known.values) + deviceMark(quiet) }
+    val painter = remember(fill) { ChipPainter(fill) }
     return remember(known, marks, painter, text, fallback, links) {
-        TaskLinkMarkdown(
+        ChatLinkMarkdown(
             annotator = markdownAnnotator { source, child ->
                 if (child.type != MarkdownElementTypes.INLINE_LINK) return@markdownAnnotator false
                 val href = child.children.firstOrNull { it.type == MarkdownElementTypes.LINK_DESTINATION }?.getTextInNode(source)?.toString()
-                val id = TaskLinks.chatId(href) ?: return@markdownAnnotator false
+                val id = TaskLinks.chatId(href).takeIf { store != null }
+                if (id == null && DeviceLinks.deviceId(href) == null) return@markdownAnnotator false
                 val written = child.children.firstOrNull { it.type == MarkdownElementTypes.LINK_TEXT }
                     ?.getTextInNode(source)?.toString()?.removePrefix("[")?.removeSuffix("]")?.trim().orEmpty()
+                if (id == null) {
+                    appendDeviceChip(written.ifEmpty { return@markdownAnnotator false })
+                    return@markdownAnnotator true
+                }
                 val task = known[id]
                 if (task == null) {
                     // Not read yet, or none of this chat's owner's: the link's own text.
@@ -107,6 +117,16 @@ fun rememberTaskLinkMarkdown(content: String): TaskLinkMarkdown? {
             extendedSpans = DefaultMarkdownExtendedSpans { remember(painter) { ExtendedSpans(painter) } },
         )
     }
+}
+
+@Composable
+private fun knownTasks(store: TaskLinkStore, ids: Set<String>): Map<String, TaskLinkInfo> {
+    DisposableEffect(store, ids) {
+        store.watch(ids)
+        onDispose { store.unwatch(ids) }
+    }
+    val all by store.info.collectAsStateWithLifecycle()
+    return ids.mapNotNull { all[it] }.associateBy { it.id }
 }
 
 internal fun AnnotatedString.Builder.appendTaskChip(
@@ -129,6 +149,47 @@ internal fun taskMarks(tasks: Collection<TaskLinkInfo>) = tasks.associate { task
     markKey(task) to InlineTextContent(Placeholder(1.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
         TaskMark(task.status, task.endReason, strokeWidth = 1.5.dp, modifier = Modifier.fillMaxSize().clearAndSetSemantics { })
     }
+}
+
+/** `name`, `@` included, with the device mark before it. */
+private fun AnnotatedString.Builder.appendDeviceChip(name: String) {
+    withAnnotation(CHIP, "") {
+        append(NBSP)
+        appendInlineContent(DEVICE_MARK, alternateText = NBSP)
+        append(NBSP + name + NBSP)
+    }
+}
+
+private fun deviceMark(tint: Color) = mapOf(
+    DEVICE_MARK to InlineTextContent(Placeholder(1.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
+        Icon(RomeIcons.Devices, contentDescription = null, tint = tint, modifier = Modifier.fillMaxSize())
+    },
+)
+
+/** The guardian's own words, which are no Markdown here, with each device link in them as its chip. */
+@Composable
+fun DeviceLinkText(words: String, style: TextStyle, color: Color) {
+    val text = remember(words) {
+        buildAnnotatedString {
+            for (piece in DeviceLinks.pieces(words)) {
+                when (piece) {
+                    is DeviceLinks.Piece.Text -> append(piece.text)
+                    is DeviceLinks.Piece.Device -> appendDeviceChip("@${piece.label}")
+                }
+            }
+        }
+    }
+    val marks = remember(color) { deviceMark(color) }
+    val painter = remember(color) { ChipPainter(color.copy(alpha = color.alpha * OWN_FILL)) }
+    var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    Text(
+        text,
+        style = style,
+        color = color,
+        inlineContent = marks,
+        onTextLayout = { layout = it },
+        modifier = Modifier.drawBehind { layout?.let { with(painter.drawInstructionsFor(it, null)) { draw() } } },
+    )
 }
 
 /**
@@ -205,28 +266,33 @@ enum class TaskMarkTone {
 }
 
 private const val MARK = "rome-task-mark:"
+private const val DEVICE_MARK = "rome-device-mark"
+/** The annotation of the text one chip's fill goes behind. */
+private const val CHIP = "rome-chip"
+/** How much of the text's own color fills a chip in the guardian's bubble. */
+private const val OWN_FILL = 0.18f
 private const val NBSP = " "
 
 private fun markKey(task: TaskLinkInfo) = MARK + task.status + ":" + (task.endReason ?: "")
 
 /**
- * Draws the fill behind each task chip, one rounded rectangle per line it spans; Compose's own
+ * Draws the fill behind each chip, one rounded rectangle per line it spans; Compose's own
  * span background can only be square. Other spans and links are left as they are.
  */
-private class TaskChipPainter(private val fill: Color) : ExtendedSpanPainter() {
+private class ChipPainter(private val fill: Color) : ExtendedSpanPainter() {
     override fun decorate(span: SpanStyle, start: Int, end: Int, text: AnnotatedString, builder: AnnotatedString.Builder) = span
 
     override fun decorate(linkAnnotation: LinkAnnotation, start: Int, end: Int, text: AnnotatedString, builder: AnnotatedString.Builder): LinkAnnotation {
         val url = linkAnnotation as? LinkAnnotation.Url ?: return linkAnnotation
         val style = url.styles?.style
         if (TaskLinks.chatId(url.url) == null || style == null || style.background == Color.Unspecified) return linkAnnotation
-        builder.addStringAnnotation(TAG, "", start, end)
+        builder.addStringAnnotation(CHIP, "", start, end)
         return LinkAnnotation.Url(url.url, TextLinkStyles(style.copy(background = Color.Unspecified)), url.linkInteractionListener)
     }
 
     override fun drawInstructionsFor(layoutResult: TextLayoutResult, color: Color?): SpanDrawInstructions {
         val text = layoutResult.layoutInput.text
-        val chips = text.getStringAnnotations(TAG, 0, text.length)
+        val chips = text.getStringAnnotations(CHIP, 0, text.length)
         return SpanDrawInstructions {
             val inset = 1.dp.toPx()
             for (chip in chips) {
@@ -241,9 +307,5 @@ private class TaskChipPainter(private val fill: Color) : ExtendedSpanPainter() {
                 }
             }
         }
-    }
-
-    private companion object {
-        const val TAG = "rome-task-chip"
     }
 }

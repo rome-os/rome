@@ -202,6 +202,9 @@ class Workspace(
     val activity: StateFlow<Map<String, JsonObject>> = _activity.asStateFlow()
     private val activityAt = mutableMapOf<String, Double>()
 
+    /** The guardian's devices, which `@` in a Concierge chat's composer offers. */
+    val devices = ChatDevices(api)
+
     private val _modelOptions = MutableStateFlow<ModelOptions?>(null)
     /** The models a chat can be set to; null until read, and on a Rome from before the list. */
     val modelOptions: StateFlow<ModelOptions?> = _modelOptions.asStateFlow()

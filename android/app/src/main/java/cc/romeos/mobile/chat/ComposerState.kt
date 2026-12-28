@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import cc.romeos.mobile.net.ChatDevice
 import cc.romeos.mobile.ui.ComposerFiles
 import cc.romeos.mobile.ui.Picked
 import cc.romeos.mobile.voice.VoiceWire
@@ -24,11 +25,16 @@ internal class ComposerState(
     parent: CoroutineScope,
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
+    /** What the guardian sees and edits: the draft with a device picked with `@` as its name. */
     val textField = TextFieldState()
+    /** The devices picked in the field, whose names in it are their links in [text]. */
+    var devices by mutableStateOf<List<PickedDevice>>(emptyList())
+        private set
+    /** The draft's text, a picked device as its link. */
     var text: String
-        get() = textField.text.toString()
+        get() = DeviceMentions.linked(textField.text.toString(), devices)
         set(value) {
-            if (canEdit && value != text) textField.setTextAndPlaceCursorAtEnd(value)
+            if (canEdit && value != text) show(value)
         }
     var replyTo by mutableStateOf<Quote?>(null)
     /** A text was put in from outside ([prefill]): the field takes the keyboard once, then [focusTaken]. */
@@ -126,12 +132,12 @@ internal class ComposerState(
 
     /** A recovered send or a take-back can change the draft even while the field is read-only. */
     fun dictationWriter(): (String) -> Boolean {
-        val base = text
+        val base = textField.text.toString()
         var last = base
         return write@{ words ->
-            if (text != last) return@write false
+            if (textField.text.toString() != last) return@write false
             last = VoiceWire.join(base, words)
-            text = last
+            if (canEdit) textField.setTextAndPlaceCursorAtEnd(last)
             true
         }
     }
@@ -170,8 +176,33 @@ internal class ComposerState(
         replace(if (current.isEmpty) previous else DraftStore.combined(listOf(previous, current)))
     }
 
+    private fun show(value: String) {
+        val shown = DeviceMentions.shown(value)
+        devices = shown.picked
+        textField.setTextAndPlaceCursorAtEnd(shown.text)
+    }
+
+    /** The `@` being typed at the cursor, whose devices the field offers. */
+    val mention: DeviceMentions.Token?
+        get() = textField.selection.takeIf { it.collapsed }?.let { DeviceMentions.token(textField.text.toString(), it.start, devices) }
+
+    /** Puts the device's name in place of the `@` being typed. */
+    fun name(device: ChatDevice) {
+        val token = mention?.takeIf { canEdit } ?: return
+        val shown = textField.text.toString()
+        // Devices whose names are gone from the text free theirs.
+        val others = devices.filter { "@${it.label}" in shown }
+        val label = DeviceMentions.label(device.name, device.id, others)
+        devices = others.filter { it.label != label } + PickedDevice(device.id, label)
+        textField.edit {
+            val space = if (shown.getOrNull(token.end)?.isWhitespace() == true) "" else " "
+            replace(token.start, token.end, "@$label$space")
+            placeCursorBeforeCharAt(token.start + 1 + label.length + space.length)
+        }
+    }
+
     private fun replace(value: Draft) {
-        if (text != value.text) textField.setTextAndPlaceCursorAtEnd(value.text)
+        if (text != value.text) show(value.text)
         files.picked = value.files
         replyTo = value.replyTo
     }

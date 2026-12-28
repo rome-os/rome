@@ -314,7 +314,7 @@ fun ProviderOutageNotice(part: ProviderOutagePart) {
         if (part.chatIds.isNotEmpty()) {
             val task = stringResource(R.string.task)
             val content = remember(part.chatIds, task) { part.chatIds.joinToString("  ") { "[$task](${TaskLinks.href(it)})" } }
-            val links = rememberTaskLinkMarkdown(content)
+            val links = rememberChatLinkMarkdown(content)
             val small = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Box(Modifier.padding(horizontal = 24.dp)) {
                 Markdown(

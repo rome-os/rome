@@ -155,7 +155,7 @@ fun Composer(
     LaunchedEffect(composer) { composer.open() }
     val canEdit = composer.canEdit
     val field = composer.textField
-    var text by composer::text
+    val text = field.text.toString()
     val files = composer.files
     val picked = files.picked
     val replyTo = composer.replyTo
@@ -399,6 +399,7 @@ fun Composer(
         GlassSurface(shape = RoundedCornerShape(25.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.animateContentSize()) {
                 ComposerModelMenu(model, store, workspace, shown = showsModel, Modifier.align(Alignment.End))
+                if (store.concierge) DeviceMentionMenu(composer, workspace, shown = focused && canEdit && !listening, Modifier.align(Alignment.Start))
                 if (composer.failed) {
                     DraftRecovery(onRetry = { composer.retry() }, onContinue = { composer.retry(setAside = true) })
                 }

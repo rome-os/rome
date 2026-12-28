@@ -248,6 +248,23 @@ data class ChatSession(
     )
 }
 
+/** `GET /devices`: the guardian's devices. */
+@Serializable
+data class ChatDevices(val devices: List<ChatDevice> = emptyList())
+
+@Serializable
+data class ChatDevice(
+    val id: String,
+    val name: String,
+    /** `ios`, `android`, `macos`, `windows` or `linux`. */
+    val platform: String? = null,
+    /** `connected`, `not_connected` or `unknown`. */
+    val status: String = "unknown",
+    val lastSeenAt: String? = null,
+) {
+    val connected get() = status == "connected"
+}
+
 /** `GET /models`: what a chat's model menu offers, in the order to show it. */
 @Serializable
 data class ModelOptions(val models: List<Option> = emptyList()) {

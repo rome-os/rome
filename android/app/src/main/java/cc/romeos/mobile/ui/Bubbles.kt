@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.ImageAuth
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatLinks
+import cc.romeos.mobile.chat.DeviceLinks
 import cc.romeos.mobile.chat.ElementPick
 import cc.romeos.mobile.chat.LinkTargets
 import cc.romeos.mobile.chat.Picture
@@ -156,11 +157,7 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                                 val onPrimary = MaterialTheme.colorScheme.onPrimary
                                 val handles = MaterialTheme.colorScheme.onSurface
                                 SelectableMessage(row.key, words, TextSelectionColors(handleColor = handles, backgroundColor = onPrimary.copy(alpha = 0.35f))) {
-                                    Text(
-                                        words,
-                                        style = ChatTextStyle,
-                                        color = onPrimary.copy(alpha = if (row.state == SendState.Sending) 0.7f else 1f),
-                                    )
+                                    DeviceLinkText(words, ChatTextStyle, color = onPrimary.copy(alpha = if (row.state == SendState.Sending) 0.7f else 1f))
                                 }
                             }
                             for (file in files) FileChip(file, selecting) { menu = true }
@@ -268,7 +265,7 @@ fun AgentBubble(
         ) {
             Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                 row.quote?.let { QuoteLine(it, onPrimary = false, onJump = onJump) }
-                val taskLinks = rememberTaskLinkMarkdown(content)
+                val chips = rememberChatLinkMarkdown(content)
                 SelectableMessage(row.key, row.text) {
                     Markdown(
                         markdownState = rememberMarkdownState(content, immediate = parseNow),
@@ -279,9 +276,9 @@ fun AgentBubble(
                         components = remember { chatMarkdownComponents() },
                         success = ChatMarkdownBlocks,
                         imageTransformer = images,
-                        annotator = taskLinks?.annotator ?: markdownAnnotator(),
-                        inlineContent = taskLinks?.inlineContent ?: markdownInlineContent(),
-                        extendedSpans = taskLinks?.extendedSpans ?: markdownExtendedSpans(),
+                        annotator = chips?.annotator ?: markdownAnnotator(),
+                        inlineContent = chips?.inlineContent ?: markdownInlineContent(),
+                        extendedSpans = chips?.extendedSpans ?: markdownExtendedSpans(),
                         modifier = Modifier,
                     )
                 }
@@ -323,7 +320,7 @@ private fun MessageMenu(
     val actions = buildList {
         if (reply != null) add(MenuAction(stringResource(R.string.reply), RomeIcons.Reply, onClick = reply))
         if (text.isNotBlank()) {
-            add(MenuAction(stringResource(R.string.copy), RomeIcons.Copy) { clipboard.setText(AnnotatedString(text)) })
+            add(MenuAction(stringResource(R.string.copy), RomeIcons.Copy) { clipboard.setText(AnnotatedString(DeviceLinks.plain(text))) })
             add(MenuAction(stringResource(R.string.select_text), RomeIcons.SelectText, onClick = select))
         }
         if (share != null) add(MenuAction(stringResource(R.string.share), RomeIcons.Share, onClick = share))

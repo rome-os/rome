@@ -498,6 +498,12 @@ class InstanceApi(
     /** The models a chat can be set to; not found on an older instance. */
     suspend fun modelOptions(): ModelOptions = RomeJson.decodeFromString(call("/models"))
 
+    /** The guardian's devices. It waits until each says whether it is online. */
+    suspend fun devices(): ChatDevices = RomeJson.decodeFromString(call("/devices"))
+
+    /** The devices as [devices] last answered, at once; not found on an older instance. */
+    suspend fun lastDevices(): ChatDevices = RomeJson.decodeFromString(call("/devices/last"))
+
     /** Sets the model a chat runs from its next turn: an option's id, or [ModelOptions.AUTO] to follow the default. */
     suspend fun setModel(sessionId: String, selection: String): ChatSession =
         RomeJson.decodeFromString(call("/chat/sessions/${seg(sessionId)}/model", "PATCH", JsonObject(mapOf("largeModelSelection" to JsonPrimitive(selection)))))
