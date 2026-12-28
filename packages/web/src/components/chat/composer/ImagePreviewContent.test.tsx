@@ -82,6 +82,39 @@ describe("image preview controls", () => {
     expect(props.onUnzoom).not.toHaveBeenCalled();
   });
 
+  it("zooms with a trackpad pinch about the pointer, and keeps the page from zooming", () => {
+    // The picture fills an 800 × 600 viewer.
+    rs.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 800, 600),
+    );
+    const { container } = render(<ImagePreviewContent {...preview()} />);
+    const pinch = (deltaY: number, clientX = 400) => {
+      const event = new WheelEvent("wheel", {
+        deltaY,
+        clientX,
+        clientY: 300,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      fireEvent(screen.getByAltText("Test image"), event);
+      return event;
+    };
+    const moved = () =>
+      container.querySelector<HTMLElement>("[data-preview-transform]")!.style.transform;
+    expect(pinch(-20, 700).defaultPrevented).toBe(true);
+    expect(screen.getByLabelText("Zoom").textContent).toBe("122%");
+    // The point 300 px right of the centre stays under the pointer.
+    expect(Number(/translate\((-?[\d.]+)px/.exec(moved())![1])).toBeCloseTo(-66.4, 1);
+    // A notch of Ctrl+wheel counts for no more than a quick pinch.
+    pinch(-120);
+    expect(screen.getByLabelText("Zoom").textContent).toBe("157%");
+    for (let i = 0; i < 9; i++) pinch(20);
+    expect(screen.getByLabelText("Zoom").textContent).toBe("100%");
+    expect(moved()).toBe("translate(0px, 0px) scale(1)");
+    rs.restoreAllMocks();
+  });
+
   it("closes from the backdrop or close button, but not from the image", () => {
     const props = preview();
     const { container } = render(<ImagePreviewContent {...props} />);

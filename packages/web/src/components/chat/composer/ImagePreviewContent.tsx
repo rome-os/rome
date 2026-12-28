@@ -35,6 +35,9 @@ type ModalImage = ReactElement<ImgHTMLAttributes<HTMLImageElement>>;
 const MIN_SCALE = 1;
 const MAX_SCALE = 4;
 const SCALE_STEP = 0.25;
+// The most one event of a pinch counts for. A mouse's Ctrl+wheel arrives as
+// the same event, with a whole notch in it.
+const PINCH_MAX_DELTA = 25;
 // A swipe pages when it moves this far sideways, and mostly sideways.
 const SWIPE_DISTANCE = 50;
 const SWIPE_RATIO = 1.5;
@@ -160,6 +163,60 @@ export function ImagePreviewContent({
     setScale((current) => Math.max(MIN_SCALE, Math.min(MAX_SCALE, current + delta)));
     setPan({ x: 0, y: 0 });
   };
+
+  /** `to`, kept within the edges of the picture at `nextScale`, give or take a margin. */
+  const boundPan = (to: { x: number; y: number }, nextScale: number) => {
+    const picture =
+      viewport.current?.querySelector("img[data-preview-current]") ??
+      viewport.current?.querySelector("img");
+    if (!picture || !viewport.current) return to;
+    const shown = picture.getBoundingClientRect();
+    const bounds = viewport.current.getBoundingClientRect();
+    const limitX = Math.max(0, ((shown.width / scale) * nextScale - bounds.width) / 2 + 32);
+    const limitY = Math.max(0, ((shown.height / scale) * nextScale - bounds.height) / 2 + 32);
+    return {
+      x: Math.max(-limitX, Math.min(limitX, to.x)),
+      y: Math.max(-limitY, Math.min(limitY, to.y)),
+    };
+  };
+
+  // A pinch sends events faster than the viewer draws, so each one starts from
+  // the last, not from what is drawn.
+  const latest = useRef({ scale, pan });
+  latest.current = { scale, pan };
+
+  // A trackpad's pinch reaches the page as a wheel event with `ctrlKey`. It
+  // zooms by what the fingers did, about the point under the pointer.
+  const onPinch = useRef<(event: WheelEvent) => void>(() => {});
+  onPinch.current = (event) => {
+    if (!event.ctrlKey) return;
+    // Else the browser zooms the whole page, and the viewer's library closes.
+    event.preventDefault();
+    event.stopPropagation();
+    if (modalState !== "LOADED" || !viewport.current) return;
+    const from = latest.current;
+    const delta = Math.max(-PINCH_MAX_DELTA, Math.min(PINCH_MAX_DELTA, event.deltaY));
+    const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, from.scale * Math.exp(-delta / 100)));
+    const bounds = viewport.current.getBoundingClientRect();
+    const x = event.clientX - bounds.left - bounds.width / 2;
+    const y = event.clientY - bounds.top - bounds.height / 2;
+    const ratio = next / from.scale;
+    const to =
+      next === MIN_SCALE
+        ? { x: 0, y: 0 }
+        : boundPan({ x: x - (x - from.pan.x) * ratio, y: y - (y - from.pan.y) * ratio }, next);
+    latest.current = { scale: next, pan: to };
+    setScale(next);
+    setPan(to);
+  };
+  useEffect(() => {
+    const viewer = viewport.current;
+    if (!viewer) return;
+    // React listens passively, which cannot keep the browser from zooming.
+    const listener = (event: WheelEvent) => onPinch.current(event);
+    viewer.addEventListener("wheel", listener, { passive: false });
+    return () => viewer.removeEventListener("wheel", listener);
+  }, []);
 
   const viewerOpen = modalState !== "UNLOADED";
   useEffect(() => {
@@ -294,7 +351,7 @@ export function ImagePreviewContent({
       onWheel={(event) => {
         // The viewer's default window listener closes on wheel events.
         event.stopPropagation();
-        if (active && !event.ctrlKey && event.deltaY !== 0) {
+        if (active && event.deltaY !== 0) {
           changeScale(event.deltaY < 0 ? SCALE_STEP : -SCALE_STEP);
         }
       }}
@@ -324,18 +381,12 @@ export function ImagePreviewContent({
       }}
       onPointerMove={(event) => {
         const start = drag.current;
-        const image =
-          viewport.current?.querySelector("img[data-preview-current]") ??
-          viewport.current?.querySelector("img");
-        if (!start || start.pointerId !== event.pointerId || !image || !viewport.current) return;
-        const imageBounds = image.getBoundingClientRect();
-        const bounds = viewport.current.getBoundingClientRect();
-        const limitX = Math.max(0, (imageBounds.width - bounds.width) / 2 + 32);
-        const limitY = Math.max(0, (imageBounds.height - bounds.height) / 2 + 32);
-        setPan({
-          x: Math.max(-limitX, Math.min(limitX, start.panX + event.clientX - start.x)),
-          y: Math.max(-limitY, Math.min(limitY, start.panY + event.clientY - start.y)),
-        });
+        if (!start || start.pointerId !== event.pointerId) return;
+        const to = {
+          x: start.panX + event.clientX - start.x,
+          y: start.panY + event.clientY - start.y,
+        };
+        setPan(boundPan(to, scale));
       }}
       onPointerUp={(event) => {
         if (event.pointerType === "touch") {
