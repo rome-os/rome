@@ -85,6 +85,7 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
   const alternate = "qwen/qwen3-32b";
   const ready = new Set([model, alternate]);
   let billingScope = "fixture";
+  let skills = true;
   const managers: Sessions[] = [];
   let sessionId = "";
   let count = 0;
@@ -97,7 +98,7 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
     root: join(root, "private"),
     entry,
     signal: controller.signal,
-    allowed: (group, name) => group === "skills" && name === "list_skills",
+    allowed: (group, name) => skills && group === "skills" && name === "list_skills",
     route: (selected) =>
       !ready.has(selected)
         ? undefined
@@ -131,10 +132,12 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
                     role: "tool",
                     tool_call_id: "call_list",
                   });
-                else
+                else {
+                  expect(JSON.stringify(body.messages)).not.toContain("must not reach the worker");
                   expect(body.messages).toContainEqual(
                     expect.objectContaining({ role: "assistant", content: "first answer" }),
                   );
+                }
                 yield reply(count === 2 ? "first answer" : "resumed answer");
               }
             },
@@ -245,8 +248,28 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
     await drain;
     expect((await stopping.ended()).stoppedByRome).toBe(true);
     expect(stopped).toBe(true);
-    await first.shutdown();
-    managers.pop();
+    let warm = session;
+    for (const change of ["payer", "policy"]) {
+      if (change === "payer") billingScope = "replacement";
+      else skills = false;
+      states.length = 0;
+      const denied = warm.submit(
+        { prompt: "must not reach the worker", inputId: change },
+        {
+          onInputStatus: ({ state }) => {
+            states.push(state);
+          },
+        },
+      );
+      const errors = await collect((await denied.turn).events());
+      expect(errors.filter((e) => e.type === "error")).toHaveLength(1);
+      await rs.waitFor(() => expect(states).toEqual(["queued", "submitted", "failed"]));
+      expect(count).toBe(3);
+      await managers.pop()!.shutdown();
+      billingScope = "fixture";
+      skills = true;
+      if (change === "payer") warm = await manager().open(key, { workingDir: root });
+    }
     // The exact same native thread must not be reopened for another model
     // or payer. Neither refusal consumes the original thread's clean marker.
     const cold = manager();

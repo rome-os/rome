@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { ModelProvider } from "../../../domain/model-port.js";
 import type { RomeToolGroup } from "../../../domain/rome-tools.js";
 import { openCodeProvider } from "./provider.js";
@@ -55,30 +56,47 @@ export function createManagedOpenCodeProvider(options: Options): ModelProvider {
             signal: options.signal,
             tools: catalog,
           },
-          (worker) => {
-            current();
+          async (worker) => {
+            // Only a refusal before the prompt crosses IPC permits a clean shutdown.
+            // All later failures must leave the thread quarantined.
+            const refused = new Error("OpenCode route or tools changed");
+            try {
+              current();
+            } catch {
+              return "settled";
+            }
             if (!worker.usedIDs) throw new Error("Missing OpenCode call history");
             const usedIDs = worker.usedIDs;
             return use({
               sessionID: worker.sessionID,
               run(turn) {
-                current();
                 return runOpenCodeTurn(worker, {
                   ...turn,
                   model,
                   system,
-                  grant: (inputID, signal) =>
-                    openCodeToolGrant({
-                      sessionID: worker.sessionID,
-                      inputID,
-                      signal,
-                      usedIDs,
-                      tools,
-                      allowed,
-                    }),
+                  grant(inputID, signal) {
+                    try {
+                      current();
+                      const grant = openCodeToolGrant({
+                        sessionID: worker.sessionID,
+                        inputID,
+                        signal,
+                        usedIDs,
+                        tools,
+                        allowed,
+                      });
+                      if (isDeepStrictEqual(grant.definitions, catalog)) return grant;
+                    } catch {
+                      throw refused;
+                    }
+                    throw refused;
+                  },
                   stream: (body, signal) => current().stream(body, signal),
                 });
               },
+            }).catch((error) => {
+              if (error !== refused) throw error;
+              return "settled" as const;
             });
           },
         );
