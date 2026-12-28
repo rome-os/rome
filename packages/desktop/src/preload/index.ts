@@ -152,6 +152,11 @@ const audit = {
   reveal: (): Promise<void> => ipcRenderer.invoke("audit:reveal"),
 };
 
+/** The window for the open Rome's chat pictures. Main checks what it is given. */
+const pictures = {
+  open: (view: unknown): Promise<void> => ipcRenderer.invoke("pictures:open", view),
+};
+
 /**
  * The open Rome's session, which the app holds. Main answers only that Rome's
  * top frame. Signing out ends the app's Rome Cloud sign-in, so only a click asks.
@@ -229,7 +234,8 @@ const api = {
 // `apps` is macOS only, where an app can sit on the Desktop as its own app,
 // and so are `quickStartShortcut` and `pointChatShortcut`, which Settings uses
 // to change those keys. `tray`, which the dashboard keeps up to date with its
-// chats, and `appUpdate`, which its sidebar offers once the app's own update is
+// chats, `pictures`, which opens a chat's pictures in a window, and
+// `appUpdate`, which its sidebar offers once the app's own update is
 // downloaded, are on every platform.
 contextBridge.exposeInMainWorld(
   "rome",
@@ -242,6 +248,7 @@ contextBridge.exposeInMainWorld(
           ipcRenderer.invoke("locale:setAppPreference", locale),
         account,
         tray,
+        pictures,
         appUpdate,
         ...(process.platform === "darwin" ? { apps, quickStartShortcut, pointChatShortcut } : {}),
         ...(permissionDashboard ? { macPermissions } : {}),

@@ -10,28 +10,36 @@ import {
 import { ChevronLeft, ChevronRight, Download, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ControlledProps } from "react-medium-image-zoom";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
-import { IconButton } from "@/components/ui/icon-button";
-import { useDesktop } from "@/hooks/use-desktop";
+import { Button } from "@rome-os/ui/button";
+import { cn } from "@rome-os/ui/cn";
+import { IconButton } from "@rome-os/ui/icon-button";
+import { Spinner } from "@rome-os/ui/spinner";
+// The desktop app bundles this file too (PictureWindow.tsx), where `@/` is
+// another package, so it and what it imports use relative paths.
+import { useDesktop } from "../../../hooks/use-desktop";
 import {
   placeOf,
   type ReplyPicture,
   samePictures,
   VIEWER_PICTURE_ATTR,
-} from "@/lib/reply-pictures";
+} from "../../../lib/reply-pictures";
 import {
   resolveViewerSource,
   showViewerOriginal,
   useViewerSource,
   viewerSourceOf,
-} from "@/lib/viewer-sources";
+} from "../../../lib/viewer-sources";
 
 export type PreviewContentProps = Parameters<NonNullable<ControlledProps["ZoomContent"]>>[0];
 type ModalImage = ReactElement<ImgHTMLAttributes<HTMLImageElement>>;
 const MIN_SCALE = 1;
 const MAX_SCALE = 4;
 const SCALE_STEP = 0.25;
+// The most one event of a pinch counts for. A mouse's Ctrl+wheel arrives as
+// the same event, with a whole notch in it.
+const PINCH_MAX_DELTA = 25;
+// The pixels in one line of a wheel event that counts in lines.
+const WHEEL_LINE = 16;
 // A swipe pages when it moves this far sideways, and mostly sideways.
 const SWIPE_DISTANCE = 50;
 const SWIPE_RATIO = 1.5;
@@ -60,7 +68,22 @@ export type ImagePreviewContentProps = PreviewContentProps & {
    * more, the viewer pages between them.
    */
   pictures?: () => { pictures: ReplyPicture[]; index: number; root: Element | null };
+  /**
+   * The viewer is a window of its own, not a layer over the chat. The window
+   * has its own close button, there is no page behind to click back to, and no
+   * thumbnail the picture grew from, so every picture comes from `pictures`.
+   */
+  standalone?: boolean;
 };
+
+/** The file name at the end of `src`, or nothing for an address that does not parse. */
+function fileName(src: string): string {
+  try {
+    return decodeURIComponent(new URL(src, window.location.href).pathname.split("/").pop() ?? "");
+  } catch {
+    return "";
+  }
+}
 
 /**
  * Saves the picture at `src`. A same-origin file downloads through a link. A
@@ -74,7 +97,7 @@ export function downloadImage(src: string) {
     if (url.origin === window.location.origin) {
       const link = document.createElement("a");
       link.href = url.href;
-      link.download = decodeURIComponent(url.pathname.split("/").pop() ?? "") || "image";
+      link.download = fileName(src) || "image";
       link.click();
       return;
     }
@@ -91,6 +114,7 @@ export function ImagePreviewContent({
   inReply = false,
   downloadSrc,
   pictures: readPictures,
+  standalone = false,
 }: ImagePreviewContentProps) {
   const { t } = useTranslation("chat");
   const desktop = useDesktop();
@@ -108,11 +132,16 @@ export function ImagePreviewContent({
   const touches = useRef(new Set<number>());
   const multiTouch = useRef(false);
   const paging = inReply && group.length >= 2;
-  const index = paging ? placeOf(group, view.src, view.hint) : 0;
-  const current = paging ? group[index] : undefined;
+  const listed = paging || (standalone && group.length > 0);
+  const index = listed ? placeOf(group, view.src, view.hint) : 0;
+  const current = listed ? group[index] : undefined;
   // Only the picture the viewer grew from shows through the library's own
   // image. Every other page is drawn here, from what `viewer-sources` picks.
-  const paged = paging && current?.src !== downloadSrc;
+  const paged = listed && current?.src !== downloadSrc;
+  const pageKey = `${index}:${current?.src}`;
+  // How the last picture that finished loading, or failed to, ended.
+  const [settled, setSettled] = useState<{ page: string; loaded: boolean } | null>(null);
+  const pageState = settled?.page === pageKey ? (settled.loaded ? "loaded" : "failed") : "loading";
   const currentOriginal = inReply ? (paged ? current?.src : downloadSrc) : undefined;
   const pageSource = useViewerSource(currentOriginal ?? "");
   const [loadingOriginal, setLoadingOriginal] = useState(false);
@@ -136,6 +165,73 @@ export function ImagePreviewContent({
     setScale((current) => Math.max(MIN_SCALE, Math.min(MAX_SCALE, current + delta)));
     setPan({ x: 0, y: 0 });
   };
+
+  /** `to`, kept within the edges of the picture at `nextScale`, give or take a margin. */
+  const boundPan = (to: { x: number; y: number }, nextScale: number) => {
+    const picture =
+      viewport.current?.querySelector("img[data-preview-current]") ??
+      viewport.current?.querySelector("img");
+    if (!picture || !viewport.current) return to;
+    const shown = picture.getBoundingClientRect();
+    const bounds = viewport.current.getBoundingClientRect();
+    const limitX = Math.max(0, ((shown.width / scale) * nextScale - bounds.width) / 2 + 32);
+    const limitY = Math.max(0, ((shown.height / scale) * nextScale - bounds.height) / 2 + 32);
+    return {
+      x: Math.max(-limitX, Math.min(limitX, to.x)),
+      y: Math.max(-limitY, Math.min(limitY, to.y)),
+    };
+  };
+
+  // A trackpad sends events faster than the viewer draws, so each one starts
+  // from the last, not from what is drawn.
+  const latest = useRef({ scale, pan });
+  latest.current = { scale, pan };
+
+  // Two fingers sliding on a trackpad, or a mouse's wheel, move an enlarged
+  // picture. A pinch reaches the page as a wheel event with `ctrlKey`: it zooms
+  // by what the fingers did, about the point under the pointer.
+  const onWheel = useRef<(event: WheelEvent) => void>(() => {});
+  onWheel.current = (event) => {
+    // Else the viewer's library closes, and the browser zooms the whole page
+    // on a pinch or goes back a page on a slide sideways.
+    event.preventDefault();
+    event.stopPropagation();
+    if (modalState !== "LOADED" || !viewport.current) return;
+    const from = latest.current;
+    if (!event.ctrlKey) {
+      if (from.scale === MIN_SCALE) return;
+      // Firefox counts a mouse's wheel in lines.
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? WHEEL_LINE : 1;
+      const to = boundPan(
+        { x: from.pan.x - event.deltaX * unit, y: from.pan.y - event.deltaY * unit },
+        from.scale,
+      );
+      latest.current = { scale: from.scale, pan: to };
+      setPan(to);
+      return;
+    }
+    const delta = Math.max(-PINCH_MAX_DELTA, Math.min(PINCH_MAX_DELTA, event.deltaY));
+    const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, from.scale * Math.exp(-delta / 100)));
+    const bounds = viewport.current.getBoundingClientRect();
+    const x = event.clientX - bounds.left - bounds.width / 2;
+    const y = event.clientY - bounds.top - bounds.height / 2;
+    const ratio = next / from.scale;
+    const to =
+      next === MIN_SCALE
+        ? { x: 0, y: 0 }
+        : boundPan({ x: x - (x - from.pan.x) * ratio, y: y - (y - from.pan.y) * ratio }, next);
+    latest.current = { scale: next, pan: to };
+    setScale(next);
+    setPan(to);
+  };
+  useEffect(() => {
+    const viewer = viewport.current;
+    if (!viewer) return;
+    // React listens passively, which cannot keep the browser from acting too.
+    const listener = (event: WheelEvent) => onWheel.current(event);
+    viewer.addEventListener("wheel", listener, { passive: false });
+    return () => viewer.removeEventListener("wheel", listener);
+  }, []);
 
   const viewerOpen = modalState !== "UNLOADED";
   useEffect(() => {
@@ -170,6 +266,12 @@ export function ImagePreviewContent({
   useEffect(() => {
     if (currentOriginal) void resolveViewerSource(currentOriginal);
   }, [currentOriginal]);
+
+  // A window names the picture it shows, as an app's window names its file.
+  const title = standalone && current ? current.alt || fileName(current.src) : undefined;
+  useEffect(() => {
+    if (title) document.title = title;
+  }, [title]);
 
   // The neighbours load before they are asked for, as the viewer would show them.
   useEffect(() => {
@@ -259,14 +361,7 @@ export function ImagePreviewContent({
           suppressBackdropClick.current = false;
           return;
         }
-        if (event.target === event.currentTarget) onUnzoom(event.nativeEvent);
-      }}
-      onWheel={(event) => {
-        // The viewer's default window listener closes on wheel events.
-        event.stopPropagation();
-        if (active && !event.ctrlKey && event.deltaY !== 0) {
-          changeScale(event.deltaY < 0 ? SCALE_STEP : -SCALE_STEP);
-        }
+        if (event.target === event.currentTarget && !standalone) onUnzoom(event.nativeEvent);
       }}
       onPointerDown={(event) => {
         if (event.pointerType === "touch") {
@@ -294,18 +389,12 @@ export function ImagePreviewContent({
       }}
       onPointerMove={(event) => {
         const start = drag.current;
-        const image =
-          viewport.current?.querySelector("img[data-preview-current]") ??
-          viewport.current?.querySelector("img");
-        if (!start || start.pointerId !== event.pointerId || !image || !viewport.current) return;
-        const imageBounds = image.getBoundingClientRect();
-        const bounds = viewport.current.getBoundingClientRect();
-        const limitX = Math.max(0, (imageBounds.width - bounds.width) / 2 + 32);
-        const limitY = Math.max(0, (imageBounds.height - bounds.height) / 2 + 32);
-        setPan({
-          x: Math.max(-limitX, Math.min(limitX, start.panX + event.clientX - start.x)),
-          y: Math.max(-limitY, Math.min(limitY, start.panY + event.clientY - start.y)),
-        });
+        if (!start || start.pointerId !== event.pointerId) return;
+        const to = {
+          x: start.panX + event.clientX - start.x,
+          y: start.panY + event.clientY - start.y,
+        };
+        setPan(boundPan(to, scale));
       }}
       onPointerUp={(event) => {
         if (event.pointerType === "touch") {
@@ -362,17 +451,28 @@ export function ImagePreviewContent({
         {paged && current && (
           <div
             className="absolute flex items-center justify-center"
-            style={{ inset: viewerMargin(desktop) }}
+            style={{ inset: standalone ? 0 : viewerMargin(desktop) }}
           >
+            {standalone && pageState === "loading" && (
+              <Spinner className="absolute text-muted-foreground" />
+            )}
+            {standalone && pageState === "failed" && (
+              <span role="alert" className="absolute text-ui text-muted-foreground">
+                {t("markdown.imageNotAvailable")}
+              </span>
+            )}
             <img
-              key={`${index}:${current.src}`}
+              key={pageKey}
               data-preview-current=""
               src={pageSource.shown}
               alt={current.alt}
               draggable={false}
+              onLoad={() => setSettled({ page: pageKey, loaded: true })}
+              onError={() => setSettled({ page: pageKey, loaded: false })}
               className={cn(
                 "max-h-full max-w-full object-contain transition-opacity",
                 modalState === "UNLOADING" ? "opacity-0" : "opacity-100",
+                standalone && pageState === "failed" && "invisible",
               )}
               // The page leaves with the backdrop, not back to a thumbnail it
               // did not come from.
@@ -383,14 +483,16 @@ export function ImagePreviewContent({
       </div>
       {/* Close comes first in the DOM, so it keeps the viewer's initial focus. */}
       <div className="absolute right-4 top-4 flex flex-row-reverse gap-2">
-        <IconButton
-          data-preview-controls
-          label={t("composer.closeImagePreview")}
-          icon={<X aria-hidden />}
-          onClick={(event) => onUnzoom(event.nativeEvent)}
-          disabled={modalState === "UNLOADING"}
-          className="rounded-full border-border bg-surface shadow-sm"
-        />
+        {!standalone && (
+          <IconButton
+            data-preview-controls
+            label={t("composer.closeImagePreview")}
+            icon={<X aria-hidden />}
+            onClick={(event) => onUnzoom(event.nativeEvent)}
+            disabled={modalState === "UNLOADING"}
+            className="rounded-full border-border bg-surface shadow-sm"
+          />
+        )}
         {inReply && saveSrc && (
           <IconButton
             data-preview-controls

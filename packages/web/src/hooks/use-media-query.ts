@@ -1,5 +1,5 @@
 import { useCallback, useSyncExternalStore } from "react";
-import { matchesMediaQuery } from "@/lib/media-query";
+import { matchesMediaQuery } from "../lib/media-query";
 
 /** Whether `query` matches, re-rendering when it flips. False where
  *  `matchMedia` is unavailable and during server rendering. */

@@ -141,6 +141,30 @@ export function desktopDevice(): DesktopDeviceBridge | null {
     : null;
 }
 
+/** What the desktop app's picture window shows. */
+export interface DesktopPictures {
+  /** Each picture's address, relative to this Rome or absolute. */
+  pictures: { src: string; alt: string }[];
+  /** The place in `pictures` of the one to show first. */
+  index: number;
+  /** This page's look, which the window takes on. */
+  dark: boolean;
+  theme: string;
+}
+
+/** The desktop app's window for a chat's pictures, apart from the chat. */
+export interface DesktopPicturesBridge {
+  /** Shows the pictures in it. Rejects when it cannot, such as a picture only this page can read. */
+  open(view: DesktopPictures): Promise<void>;
+}
+
+/** The picture window, or null in a browser or a desktop app without it. */
+export function desktopPictures(): DesktopPicturesBridge | null {
+  if (!isElectronShell()) return null;
+  const bridge = (window.rome as { pictures?: Partial<DesktopPicturesBridge> }).pictures;
+  return typeof bridge?.open === "function" ? (bridge as DesktopPicturesBridge) : null;
+}
+
 /** The Mac app's way to put a Rome app on the Desktop as an app of its own. */
 export interface DesktopAppsBridge {
   /** Resolves with where the app now is. The Mac app reads its name and icon from this Rome. */
