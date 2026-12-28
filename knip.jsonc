@@ -93,6 +93,7 @@
       // which is an import knip can follow.
       "ignoreDependencies": ["lint-staged", "@rstest/coverage-v8"]
     },
+    "packages/core/opencode-worker": { "entry": ["worker.ts"] },
     "packages/core": {
       // Installed separately in the runtime image and invoked as a CLI.
       "ignoreBinaries": ["rome-node"],
