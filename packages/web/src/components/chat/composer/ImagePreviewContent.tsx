@@ -38,6 +38,8 @@ const SCALE_STEP = 0.25;
 // The most one event of a pinch counts for. A mouse's Ctrl+wheel arrives as
 // the same event, with a whole notch in it.
 const PINCH_MAX_DELTA = 25;
+// The pixels in one line of a wheel event that counts in lines.
+const WHEEL_LINE = 16;
 // A swipe pages when it moves this far sideways, and mostly sideways.
 const SWIPE_DISTANCE = 50;
 const SWIPE_RATIO = 1.5;
@@ -180,21 +182,34 @@ export function ImagePreviewContent({
     };
   };
 
-  // A pinch sends events faster than the viewer draws, so each one starts from
-  // the last, not from what is drawn.
+  // A trackpad sends events faster than the viewer draws, so each one starts
+  // from the last, not from what is drawn.
   const latest = useRef({ scale, pan });
   latest.current = { scale, pan };
 
-  // A trackpad's pinch reaches the page as a wheel event with `ctrlKey`. It
-  // zooms by what the fingers did, about the point under the pointer.
-  const onPinch = useRef<(event: WheelEvent) => void>(() => {});
-  onPinch.current = (event) => {
-    if (!event.ctrlKey) return;
-    // Else the browser zooms the whole page, and the viewer's library closes.
+  // Two fingers sliding on a trackpad, or a mouse's wheel, move an enlarged
+  // picture. A pinch reaches the page as a wheel event with `ctrlKey`: it zooms
+  // by what the fingers did, about the point under the pointer.
+  const onWheel = useRef<(event: WheelEvent) => void>(() => {});
+  onWheel.current = (event) => {
+    // Else the viewer's library closes, and the browser zooms the whole page
+    // on a pinch or goes back a page on a slide sideways.
     event.preventDefault();
     event.stopPropagation();
     if (modalState !== "LOADED" || !viewport.current) return;
     const from = latest.current;
+    if (!event.ctrlKey) {
+      if (from.scale === MIN_SCALE) return;
+      // Firefox counts a mouse's wheel in lines.
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? WHEEL_LINE : 1;
+      const to = boundPan(
+        { x: from.pan.x - event.deltaX * unit, y: from.pan.y - event.deltaY * unit },
+        from.scale,
+      );
+      latest.current = { scale: from.scale, pan: to };
+      setPan(to);
+      return;
+    }
     const delta = Math.max(-PINCH_MAX_DELTA, Math.min(PINCH_MAX_DELTA, event.deltaY));
     const next = Math.max(MIN_SCALE, Math.min(MAX_SCALE, from.scale * Math.exp(-delta / 100)));
     const bounds = viewport.current.getBoundingClientRect();
@@ -212,8 +227,8 @@ export function ImagePreviewContent({
   useEffect(() => {
     const viewer = viewport.current;
     if (!viewer) return;
-    // React listens passively, which cannot keep the browser from zooming.
-    const listener = (event: WheelEvent) => onPinch.current(event);
+    // React listens passively, which cannot keep the browser from acting too.
+    const listener = (event: WheelEvent) => onWheel.current(event);
     viewer.addEventListener("wheel", listener, { passive: false });
     return () => viewer.removeEventListener("wheel", listener);
   }, []);
@@ -347,13 +362,6 @@ export function ImagePreviewContent({
           return;
         }
         if (event.target === event.currentTarget && !standalone) onUnzoom(event.nativeEvent);
-      }}
-      onWheel={(event) => {
-        // The viewer's default window listener closes on wheel events.
-        event.stopPropagation();
-        if (active && event.deltaY !== 0) {
-          changeScale(event.deltaY < 0 ? SCALE_STEP : -SCALE_STEP);
-        }
       }}
       onPointerDown={(event) => {
         if (event.pointerType === "touch") {
