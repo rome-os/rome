@@ -478,6 +478,8 @@ struct PhotoViewer: View {
             // Each page starts unzoomed; the one left behind zooms back out.
             .onChange(of: index) { zoomed = false }
             .tabViewStyle(.page(indexDisplayMode: images.count > 1 ? .automatic : .never))
+            // The dots lie over the picture: a fill keeps them readable on a light one.
+            .indexViewStyle(.page(backgroundDisplayMode: .always))
             .ignoresSafeArea()
             .simultaneousGesture(
                 DragGesture(minimumDistance: 24)
