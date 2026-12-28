@@ -6,7 +6,7 @@ export {
 } from "./device-activity.js";
 export { byteFormat, clock, commandText, formatDuration, resultOf } from "./format.js";
 export { format, messagesFor } from "./messages.js";
-export { ResultMark } from "./parts.js";
+export { DeviceIcon, ResultMark } from "./parts.js";
 export {
   BUCKET_MS,
   statsByPeer,
@@ -15,6 +15,8 @@ export {
   type ResultCounts,
 } from "./stats.js";
 export {
+  ago,
+  inDeviceOrder,
   NodeDeviceCard,
   NodeDevices,
   type NodeDeviceCardProps,

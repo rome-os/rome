@@ -586,8 +586,10 @@ button.rome-upgrade-row:hover {
    horizontal padding only, so it never makes the line taller, and a chip that
    starts a line has its fill start flush with the text under it; the mark sits
    inside the padding. Only the 14px mark carries colour. A status change
-   flashes the tint once. */
-[data-task-link] {
+   flashes the tint once. A device link (DeviceLink.tsx) is the same chip, with
+   nothing to open. */
+[data-task-link],
+[data-device-link] {
   display: inline;
   position: relative;
   color: inherit;
@@ -609,17 +611,20 @@ button.rome-upgrade-row:hover {
    text flow: Safari lets a line break after an inline block whatever
    `white-space` says, which would leave the mark alone at the end of a line.
    The font's ascent is 1em, so this top ends the mark 2px below the baseline. */
-[data-task-link-mark] {
+[data-task-link-mark],
+[data-device-link-mark] {
   position: absolute;
   top: calc(1em - 12px);
   @apply left-1;
 }
 
-[data-task-link-name] {
+[data-task-link-name],
+[data-device-link-name] {
   padding-left: calc(14px + var(--rome-space-1));
 }
 
-[data-task-link-mark] > * {
+[data-task-link-mark] > *,
+[data-device-link-mark] {
   display: block;
   width: 14px;
   height: 14px;

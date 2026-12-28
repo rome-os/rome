@@ -1,4 +1,5 @@
 import type { WorkingFolder } from "@rome/api-types/concierge";
+import type { PickedDevice } from "@rome/api-types/device-link";
 import { z } from "zod";
 import type { SkillSelection } from "@/components/chat/composer/SkillCommandChip";
 import type { DraftComment, ReplyTarget } from "@/components/chat/reply/reply-draft";
@@ -42,6 +43,8 @@ export interface ChatDraft {
   comments: DraftComment[];
   /** The `/` skill picked. */
   skill: SkillSelection | null;
+  /** The devices picked with `@`. The text names them, so without text they keep no draft. */
+  devices: PickedDevice[];
   /** The New chat page's picks. */
   context: NewChatContext | null;
   /** The working folders a topic chat not started yet picked. */
@@ -55,6 +58,7 @@ const EMPTY: ChatDraft = {
   reply: null,
   comments: [],
   skill: null,
+  devices: [],
   context: null,
   workingFolders: [],
 };
@@ -142,6 +146,7 @@ const draftRowSchema = z.object({
   reply: replySchema.nullable().catch(null),
   comments: z.array(commentSchema).catch([]),
   skill: skillSchema.nullable().catch(null),
+  devices: z.array(z.object({ id: z.string(), label: z.string() })).catch([]),
   context: contextSchema.nullable().catch(null),
   workingFolders: z.array(workingFolderSchema).catch([]),
 });
@@ -337,6 +342,7 @@ function toRow(key: string, entry: Entry, epoch: string): DraftRow {
     reply: draft.reply,
     comments: draft.comments,
     skill: draft.skill,
+    devices: draft.devices,
     context: draft.context,
     workingFolders: draft.workingFolders,
   };
@@ -539,6 +545,7 @@ export interface SentDraft {
   reply?: ReplyTarget | null;
   comments?: DraftComment[];
   skill?: SkillSelection | null;
+  devices?: PickedDevice[];
 }
 
 /**
@@ -586,6 +593,7 @@ export function restoreUnsentChatDraft(key: string, sent: SentDraft, authEpoch: 
         ),
       ],
       skill: current.skill ?? sent.skill ?? null,
+      devices: current.devices.length ? current.devices : (sent.devices ?? []),
     },
     authEpoch,
   );

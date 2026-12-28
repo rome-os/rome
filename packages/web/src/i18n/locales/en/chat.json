@@ -690,6 +690,10 @@
     "pinnedTitle": "You're talking to {{agent}}",
     "draftTitle": "Your next message goes to {{agent}}"
   },
+  "deviceMention": {
+    "menuLabel": "Devices",
+    "thisDevice": "This device"
+  },
   "slashSkill": {
     "menuTitle": "Pick a skill to run",
     "loading": "Loading skills…",

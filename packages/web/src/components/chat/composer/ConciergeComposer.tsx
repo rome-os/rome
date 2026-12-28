@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { ArrowUp, Paperclip, X } from "lucide-react";
+import { linkPickedDevices, type PickedDevice } from "@rome/api-types/device-link";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import type {
@@ -39,6 +40,8 @@ import { useFittedPlaceholder } from "./use-fitted-placeholder";
 import { useSlashSkill } from "./use-slash-skill";
 import { SkillCommandChip, type SkillSelection } from "./SkillCommandChip";
 import { SlashSkillMenu } from "./SlashSkillMenu";
+import { DeviceMentionMenu } from "./DeviceMentionMenu";
+import { useDeviceMention } from "./use-device-mention";
 import { useChatDraft, useSaveDraftField } from "./use-chat-draft";
 import { useSlotTap } from "./use-slot-tap";
 import { useVoiceConversation } from "./use-voice-conversation";
@@ -81,7 +84,7 @@ export interface ConciergeComposerProps {
   voiceControlsHidden?: boolean;
   /**
    * A box for plain text only, as a visitor chat's: no files, `/`
-   * skills or voice conversation. Dictation stays, where the person may use it.
+   * skills, `@` devices or voice conversation. Dictation stays, where the person may use it.
    */
   textOnly?: boolean;
   onSend: (
@@ -148,6 +151,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     } = usePendingAttachments(draft.saved?.uploads);
     useSaveDraftField(saveDraft, "uploads", pendingUploads);
     useSaveDraftField(saveDraft, "skill", draftSkill);
+    const [pickedDevices, setPickedDevices] = useState<PickedDevice[]>(
+      () => draft.saved?.devices ?? [],
+    );
+    useSaveDraftField(saveDraft, "devices", pickedDevices);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     // An open topic chat's own name, shortened to fit the box's one line.
     const namedPlaceholder = useFittedPlaceholder(textareaRef, chatName, (name) =>
@@ -161,6 +168,14 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       setDraftSkill,
       textareaRef,
       uploadInFlightRef,
+    });
+    const deviceMention = useDeviceMention({
+      textareaRef,
+      value: inputText,
+      setValue: setInputText,
+      picked: pickedDevices,
+      setPicked: setPickedDevices,
+      enabled: !textOnly && !uploadInFlight,
     });
     // The last failed send, so a retry of the same input reuses its inputId.
     const failedSendRef = useRef<{
@@ -281,7 +296,16 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         clearedAt = replyDraft?.clear();
       }
       try {
-        await invokeOnSend(snapshotOf(text, uploads, inputId, replyTo, skill?.name, comments));
+        await invokeOnSend(
+          snapshotOf(
+            linkPickedDevices(text, pickedDevices),
+            uploads,
+            inputId,
+            replyTo,
+            skill?.name,
+            comments,
+          ),
+        );
         failedSendRef.current = null;
         if (!clearsOptimistically) {
           // A comment or reply picked while the upload ran was not sent, so it stays.
@@ -303,9 +327,11 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           // Text typed or dictated while the send was pending is newer than
           // what failed. Dictated words are not in the field until listening ends.
           setInputText((current) => (current === "" && !voiceActiveRef.current ? text : current));
-          sendEnded({ text, skill, reply: replyTo, comments }, false);
+          sendEnded({ text, skill, devices: pickedDevices, reply: replyTo, comments }, false);
           setPendingUploads(uploads);
           setDraftSkill(skill);
+          // A new list saves again with the text: the send emptied the draft.
+          setPickedDevices([...pickedDevices]);
           if (replyTo || comments.length > 0) replyDraft?.restore(replyTo, clearedAt, comments);
         }
       }
@@ -316,6 +342,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       setPendingUploads,
       removeSentUploads,
       draftSkill,
+      pickedDevices,
       invokeOnSend,
       snapshotOf,
       replyDraft,
@@ -498,12 +525,14 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                       setInputText(event.target.value);
                       if (!textOnly) {
                         skillPicker.update(event.target.value, event.target.selectionEnd);
+                        deviceMention.update(event.target.value, event.target.selectionEnd);
                       }
                     }}
                     onSelect={(event) => {
                       if (textOnly) return;
                       const el = event.currentTarget;
                       skillPicker.update(el.value, el.selectionEnd);
+                      deviceMention.update(el.value, el.selectionEnd);
                     }}
                     // On a phone the keyboard needs the room the call's card takes.
                     onFocus={() => {
@@ -512,7 +541,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                     onInput={(event) => clampTextareaHeight(event.currentTarget)}
                     onKeyDown={(event) =>
                       handleFieldKeyDown(event, {
-                        menus: [skillPicker],
+                        menus: [skillPicker, deviceMention],
                         replyDraft,
                         enterSends: !coarsePointer,
                         voice,
@@ -539,6 +568,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                   />
                 }
               />
+              <DeviceMentionMenu mention={deviceMention} textareaRef={textareaRef} />
               <VoiceInputSpokenText textareaRef={textareaRef} preview={voice.preview} />
             </div>
             {voice.state === "listening" ? (

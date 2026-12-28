@@ -7,6 +7,7 @@ import { getInternalRawPath, isApiHref, isInternalHref, toInternalPath } from "@
 import { autoPlaceApp } from "@/pages/free/use-free-cells";
 import { useWorkspaceEventBus } from "@/pages/free/workspace-event-bus";
 import { WorkspaceStoreContext } from "@/pages/free/workspace-store";
+import { deviceOfLink } from "@rome/api-types/device-link";
 import { taskChatOfLink } from "@rome/api-types/task-link";
 import { parseAssetHref } from "@/lib/asset-links";
 import { ChatMedia, InsideLinkContext } from "./ChatImage";
@@ -15,6 +16,7 @@ import { LinkWithPreview, leavesRome } from "./link-preview/LinkPreview";
 import { MemoryFileSheet } from "./MemoryFileSheet";
 import { UnsharedFileLink, useSharedFile } from "./shared-files";
 import { type OutputLinks, useOutputLinks } from "./outputs/chat-outputs";
+import { DeviceLink } from "./DeviceLink";
 import { TaskLink } from "./task-link/TaskLink";
 
 // The link renderer for markdown rendered inside the chat workspace. It keeps
@@ -293,6 +295,8 @@ function ChatLinkTarget(props: MarkdownLinkProps) {
 
   const taskChat = taskChatOfLink(href);
   if (taskChat !== null) return <TaskLink id={taskChat} fallback={linkText(props.children)} />;
+  const device = deviceOfLink(href);
+  if (device !== null) return <DeviceLink id={device} text={linkText(props.children)} />;
   // On a share page a picture that links a file stays, and opens it only if the link carries it.
   if (shared !== undefined && hasPicture(props.node)) {
     return shared ? <SharedFileLink {...props} page={shared.page} /> : <>{props.children}</>;

@@ -690,6 +690,10 @@
     "pinnedTitle": "你正在和 {{agent}} 对话",
     "draftTitle": "下一条消息会发给 {{agent}}"
   },
+  "deviceMention": {
+    "menuLabel": "设备",
+    "thisDevice": "此设备"
+  },
   "slashSkill": {
     "menuTitle": "选择要使用的技能",
     "loading": "正在加载技能…",
