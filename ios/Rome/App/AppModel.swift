@@ -603,9 +603,10 @@ final class Workspace {
         }
     }
 
-    /// Whether topic chat `chatId` is archived: it opens read only.
+    /// Whether topic chat `chatId` is archived: it opens read only. The two
+    /// lists are read apart, so one the active list holds is not.
     func isArchivedTopic(_ chatId: String?) -> Bool {
-        chatId.map(archivedTopics.contains) ?? false
+        chatId.map { topics.chat($0) == nil && archivedTopics.contains($0) } ?? false
     }
 
     /// Deletes a topic chat and drops it from the drawer. Returns whether the

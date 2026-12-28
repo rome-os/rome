@@ -49,13 +49,17 @@ final class TranscriptCache {
         }
     }
 
-    /// Runs `work` on the disk's queue, unless the account has ended or the
-    /// instance was removed since this cache was made.
-    private func onDisk(_ work: @escaping @Sendable () -> Void) {
-        let folder = Self.key(folder), account = account, count = removalsAtStart
+    /// Writes `value` on the disk's queue, unless the account has ended or the
+    /// instance was removed since this cache was made. Encoded there too, and
+    /// before the account's lock is taken: fifty messages take a while.
+    private func write<Value: Encodable & Sendable>(_ value: Value, to file: URL) {
+        let folder = folder, account = account, count = removalsAtStart
         Self.queue.async {
-            guard Self.removals[folder] == count else { return }
-            account.ifCurrent(work)
+            guard Self.removals[Self.key(folder)] == count, let data = try? JSONEncoder().encode(value) else { return }
+            account.ifCurrent {
+                Self.prepare(folder)
+                try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            }
         }
     }
 
@@ -66,7 +70,7 @@ final class TranscriptCache {
         var messages: [ChatMessage]
     }
 
-    private struct MainChat: Codable {
+    private struct MainChat: Codable, Sendable {
         var chatId: String
     }
 
@@ -129,12 +133,8 @@ final class TranscriptCache {
     }
 
     func setMainChat(_ chatId: String) {
-        guard !chatId.isEmpty, let data = try? JSONEncoder().encode(MainChat(chatId: chatId)) else { return }
-        let folder = folder
-        onDisk {
-            Self.prepare(folder)
-            try? data.write(to: folder.appending(path: "main.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        }
+        guard !chatId.isEmpty else { return }
+        write(MainChat(chatId: chatId), to: folder.appending(path: "main.json"))
     }
 
     /// Writes every waiting save now.
@@ -151,14 +151,7 @@ final class TranscriptCache {
         debounce[chat]?.cancel()
         debounce[chat] = nil
         guard let messages = pending.removeValue(forKey: chat), account.isCurrent else { return }
-        let snapshot = Snapshot(format: Self.format, savedAt: .now, chatId: chat, messages: messages)
-        let folder = folder, file = file(chat)
-        // Encoded on the disk's queue too: fifty messages take a while.
-        onDisk {
-            guard let data = try? JSONEncoder().encode(snapshot) else { return }
-            Self.prepare(folder)
-            try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        }
+        write(Snapshot(format: Self.format, savedAt: .now, chatId: chat, messages: messages), to: file(chat))
     }
 
     // MARK: Lists
@@ -168,7 +161,7 @@ final class TranscriptCache {
         case topics = "kept-topics", archivedTopics = "kept-archived", apps = "kept-apps", agentName = "kept-agent-name"
     }
 
-    private struct KeptValue<Value: Codable>: Codable {
+    private struct KeptValue<Value: Codable & Sendable>: Codable, Sendable {
         var format: Int
         var value: Value
     }
@@ -186,12 +179,7 @@ final class TranscriptCache {
     }
 
     func keep<Value: Codable & Sendable>(_ value: Value, as name: KeptName) {
-        let folder = folder
-        onDisk {
-            guard let data = try? JSONEncoder().encode(KeptValue(format: Self.format, value: value)) else { return }
-            Self.prepare(folder)
-            try? data.write(to: folder.appending(path: name.rawValue + ".json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        }
+        write(KeptValue(format: Self.format, value: value), to: folder.appending(path: name.rawValue + ".json"))
     }
 
     // MARK: Removing

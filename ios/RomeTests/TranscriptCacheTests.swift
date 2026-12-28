@@ -228,8 +228,8 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         next.stop()
     }
 
-    /// A chat deleted here while the list is being read is not kept: the
-    /// lists are read again. One in both kept lists shows as active only.
+    /// A chat deleted here while the list is being read neither shows nor is
+    /// kept again, even when the next read fails. One in both kept lists shows as active only.
     @Test func aDeletedChatIsNotKept() async {
         defer { cleanUp() }
         let backend = FakeBackend()
@@ -241,10 +241,14 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
             backend.duringChatsFetch = nil
             await first.deleteTopic("topic-1")
             backend.topicChats.removeAll { $0.id == "topic-1" }
+            backend.chatsFail = true
         }
         first.topics.refresh()
+        await until { first.topics.loadError != nil }
+        #expect(first.topics.chat("topic-1") == nil)
+        backend.chatsFail = false
+        first.topics.refresh()
         await until { first.topics.chats.map(\.id) == ["topic-2"] }
-        await until { first.archivedTopics.read }
         first.stop()
         TranscriptCache.settle()
         #expect(await cache("t").kept(.topics, as: TopicChatsStore.Kept.self)?.chats.map(\.id) == ["topic-2"])
@@ -253,6 +257,11 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         let next = workspace(backend)
         await next.keptShown()
         #expect(next.topics.chat("topic-2") != nil && !next.isArchivedTopic("topic-2") && next.isArchivedTopic("topic-1"))
+        // Restored elsewhere: the active list alone makes it writable again.
+        backend.topicChats.append(topic)
+        next.topics.refresh()
+        await until { next.topics.chat("topic-1") != nil }
+        #expect(!next.isArchivedTopic("topic-1"))
         next.stop()
     }
 

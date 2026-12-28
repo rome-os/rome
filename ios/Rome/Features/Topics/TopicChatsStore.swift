@@ -59,9 +59,9 @@ final class TopicChatsStore {
     @ObservationIgnored private var refusedInDrag = false
     private var refreshWork: Task<Void, Never>?
     private var refreshAgain = false
-    /// A chat was renamed while the list was being read: that read may hold
-    /// the old name, so it is dropped and the list read again.
-    @ObservationIgnored private var renamedDuringRead = false
+    /// A chat was renamed or taken out while the list was being read: that read may hold
+    /// it as it was, so it is dropped and the list read again.
+    @ObservationIgnored private var changedDuringRead = false
     /// Whether the drawer or the iPad sidebar shows the list. Only a list on
     /// screen follows every turn; it is read again each time it shows.
     /// Hidden, the drawer button marks unread replies in its place.
@@ -252,7 +252,7 @@ final class TopicChatsStore {
             await Task.yield()
             repeat {
                 refreshAgain = false
-                renamedDuringRead = false
+                changedDuringRead = false
                 let asked = Date.now
                 let movesEnded = pinMovesEnded
                 // Off or unreachable: keep what is held.
@@ -264,7 +264,7 @@ final class TopicChatsStore {
                     loadError = error as? APIError
                 }
                 // One read around a pin's drag or move is dropped: its end reads again.
-                if let all, !renamedDuringRead, heldPin == nil, pinMovesOut.isEmpty, movesEnded == pinMovesEnded {
+                if let all, !changedDuringRead, heldPin == nil, pinMovesOut.isEmpty, movesEnded == pinMovesEnded {
                     setPins(all)
                     let main = all.first { $0.main }
                     if main?.id != mainChatId { mainChatId = main?.id }
@@ -277,7 +277,7 @@ final class TopicChatsStore {
                     apply(Self.topics(in: all))
                     cache?.keep(Kept(chats: chats.map(\.kept), pinnedAt: pinnedAt, mainUnread: mainUnread, mainChatId: mainChatId), as: .topics)
                 }
-            } while refreshAgain || renamedDuringRead
+            } while refreshAgain || changedDuringRead
             refreshWork = nil
         }
     }
@@ -458,12 +458,13 @@ final class TopicChatsStore {
     func rename(_ id: String, to name: String) {
         guard let index = chats.firstIndex(where: { $0.id == id }), chats[index].name != name else { return }
         chats[index].name = name
-        renamedDuringRead = refreshWork != nil
+        changedDuringRead = refreshWork != nil
     }
 
     /// An archived chat leaves the list.
     func remove(_ id: String) {
         apply(chats.filter { $0.id != id })
+        changedDuringRead = refreshWork != nil
     }
 
     func chat(_ id: String) -> ConciergeChat? {
