@@ -710,7 +710,7 @@ final class Workspace {
     func pruneTranscripts() async {
         await topics.settled()
         await archivedTopics.settled()
-        guard topics.read, archivedTopics.read, let mainChatServerID else { return }
+        guard !ended, topics.read, archivedTopics.read, let mainChatServerID else { return }
         let listed = (topics.chats + archivedTopics.chats).map(\.id)
         transcripts.prune(keeping: Set(listed).union(topicStores.keys).union([mainChatServerID, concierge.sessionId]))
     }
