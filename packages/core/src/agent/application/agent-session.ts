@@ -1535,21 +1535,23 @@ async function heldBy(
   retired: Session,
 ): Promise<{ handoff: string | null; since: Date }> {
   let held = retired;
+  let recentOnly: Date | undefined;
   const seen = new Set<string>();
   while (held.handoff === LIGHT_HANDOFF && !seen.has(held.id)) {
     seen.add(held.id);
     const before = await repository.predecessorOf(held.id);
     if (!before) break;
-    // An empty marker on a reset means only the recent page was read.
-    // A later full replay must not restore instructions that page omitted.
+    // A failed note carries only recent messages. OpenCode can also
+    // inherit an earlier note, but without one the same replay limit applies.
     const reason = before.supersededFor ?? "reset";
-    if (reason === "idle" || reason === "daily" || reason === "reset") break;
+    if (reason === "idle" || reason === "daily" || reason === "reset") {
+      recentOnly ??= held.createdAt;
+      if (before.provider !== "opencode" && held.provider !== "opencode") break;
+    }
     held = before;
   }
-  return {
-    handoff: held.handoff === LIGHT_HANDOFF ? null : held.handoff,
-    since: held.createdAt,
-  };
+  const handoff = held.handoff === LIGHT_HANDOFF ? null : held.handoff;
+  return { handoff, since: handoff ? held.createdAt : (recentOnly ?? held.createdAt) };
 }
 
 /**

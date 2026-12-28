@@ -470,7 +470,11 @@ describe("continuation notice through Sessions", () => {
     expect((await sessionRepository.session(session.sessionId))?.modelThreadId).toBe("thread");
   });
 
-  it("retains the original handoff across two light OpenCode setup renewals", async () => {
+  it.each([
+    "setup",
+    "idle",
+    "idle then setup",
+  ])("retains the original note across two OpenCode renewals: %s", async (kind) => {
     const policy = { freshSessionOnSetupChange: true, handoffOnRenewal: true };
     Object.assign(loader.find(AGENT)!.definition, { policy });
     const oc = createProvider("opencode");
@@ -492,8 +496,16 @@ describe("continuation notice through Sessions", () => {
     await chatTurn(await acquire(make(), gpt), "after the note");
     await managers.pop()!.shutdown();
     for (const [i, prefix] of ["first change", "second change"].entries()) {
-      Object.assign(loader.find(AGENT)!.definition, { systemPromptPrefix: prefix });
-      await chatTurn(await acquire(make(), "opencode/google/gemini-3.8-flash"), prefix);
+      at(900 * (i + 1));
+      const idle = kind === "idle" || (kind === "idle then setup" && i === 0);
+      if (!idle) Object.assign(loader.find(AGENT)!.definition, { systemPromptPrefix: prefix });
+      const session = await make().open(key, {
+        workingDir: directory,
+        threadContext,
+        selectionId: "opencode/google/gemini-3.8-flash",
+        ...(idle ? { resetPolicy: { mode: "idle" as const, idleMinutes: 5 } } : {}),
+      });
+      await chatTurn(session, prefix);
       expect(oc.calls[i]?.prompt).toContain("remember the original note");
       expect(oc.calls[i]?.prompt).toContain("after the note");
       expect(oc.calls[i]?.prompt).not.toContain("before the note");

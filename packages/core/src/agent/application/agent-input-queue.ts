@@ -436,6 +436,7 @@ export class AgentInputQueue {
       const carried = carryOver(active.turn, this.queued, completed);
       this.carried = {
         inputs: carried.inputs.filter((entry) => {
+          if (active.openCodeRoute && isSettled(entry.state)) return false;
           // A worker can die after accepting a prompt but before reporting
           // consumption. Never requeue that prompt into its replacement.
           if (

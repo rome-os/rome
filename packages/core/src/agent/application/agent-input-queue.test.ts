@@ -63,9 +63,13 @@ function setup(steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolved
 
 describe("conversational input lane", () => {
   it.each([
-    "next",
-    "now",
-  ] as const)("preserves uncertain delivery when OpenCode closes before a %s follower", async (priority) => {
+    { priority: "next", explicit: false },
+    { priority: "now", explicit: false },
+    { priority: "now", explicit: true },
+  ] as const)("preserves uncertain delivery when OpenCode closes before a follower %j", async ({
+    priority,
+    explicit,
+  }) => {
     const { queue, statuses, started } = setup();
     const submit = (inputId: string) =>
       queue.submit(
@@ -86,6 +90,11 @@ describe("conversational input lane", () => {
       first.turnId,
     );
     const second = submit("second");
+    if (explicit)
+      await queue.observe(
+        { type: "input_status", inputId: "first", state: "unknown" },
+        first.turnId,
+      );
     queue.finish(first.turnId);
     queue.finish((await second.turn).id);
     await tick();
