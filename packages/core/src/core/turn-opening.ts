@@ -143,9 +143,33 @@ export function platformPrompt(
   };
   return {
     link: (turnId: string) => queued ?? link(turnId),
+    reserve: (model: string) => link(null, "queued", model),
     cancel: () => link(null, "cancelled"),
     onPlatformInput,
   };
+}
+
+/** Persist the original model before any wait on a provider. A restart
+ * can then distinguish an undelivered prompt from ordinary history. */
+export async function reservePlatformPrompt(
+  setup: TurnSetup | null,
+  chat: string | undefined,
+  platformId: string | undefined,
+  deps: RunLineDeps | undefined,
+  repo: Pick<WebChatRepository, "assignConversationMessageTurn"> | undefined,
+) {
+  const model = openCodeCandidate(setup?.model);
+  if (!model || !chat || !platformId) return;
+  const line = await deps?.lines.recorded(chat, platformId);
+  const prompt = platformPrompt(
+    { romeSessionId: chat, promptPersisted: true },
+    platformId,
+    line?.id,
+    deps?.links,
+    repo,
+  );
+  await prompt?.reserve(model.modelId);
+  return prompt;
 }
 
 /** A route may be refused before there is a turn to link, even before

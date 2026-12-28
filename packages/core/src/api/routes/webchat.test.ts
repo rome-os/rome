@@ -5279,6 +5279,7 @@ describe("Webchat API", () => {
     // tool_result, and how a later interaction_result re-drives the agent.
     function mockScriptedManager() {
       const sentTurns: AgentTurnInput[] = [];
+      let take: (() => Promise<void>) | undefined;
       const acquiredAgents: string[] = [];
       // The drain loop fail-closes a suspension unless its owning app is
       // installed (and, for an inline component, declares the component id). Wire
@@ -5302,7 +5303,17 @@ describe("Webchat API", () => {
           key: { agentName: key.agentName, channelThreadKey: "webchat:suspend" },
           sessionId: "agent-session",
           status: "idle",
-          startTurn(input: AgentTurnInput) {
+          startTurn(input: AgentTurnInput, options?: SubmitOptions) {
+            const inputId = input.inputId;
+            take = async () => {
+              if (inputId)
+                await options?.onInputStatus?.({
+                  type: "input_status",
+                  turnId: `turn-${sentTurns.length}`,
+                  inputId,
+                  state: "consumed",
+                });
+            };
             sentTurns.push(input);
             return testTurnHandle({
               turnId: `turn-${sentTurns.length}`,
@@ -5319,6 +5330,9 @@ describe("Webchat API", () => {
       return {
         sentTurns,
         acquiredAgents,
+        take: async () => {
+          await take?.();
+        },
         setEvents(fn: () => AsyncGenerator<unknown>) {
           scripted = fn;
         },
@@ -5842,8 +5856,67 @@ describe("Webchat API", () => {
       expect((await send()).status).toBe(200);
     });
 
+    it("does not place a refused Gemini prompt in the next GPT topic header", async () => {
+      const { sentTurns } = mockScriptedManager();
+      rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
+      const id = "topic-refusal";
+      await deps.webchatRepo.createSession(
+        id,
+        "",
+        undefined,
+        undefined,
+        null,
+        undefined,
+        "core:concierge",
+      );
+      deps.concierge = {
+        deps: { tasks: {} },
+        followDefault: async () => null,
+        conciergeChat: async () => ({
+          id,
+          name: (await deps.webchatRepo.getSession(id))!.name,
+          main: false,
+        }),
+        turnHeader: async (chat: { name: string }) => `<concierge_chat name="${chat.name}"/>`,
+        stoppedRequestLines: async () => "",
+        turnFailedBeforeStart: () => {},
+        onCardSettled: () => () => {},
+      } as never;
+      deps.nextModel = {
+        forChat: async () => null,
+        forNewChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async () => true,
+      };
+      const app = createWebchatRuntime(deps).routes;
+      const send = (text: string) =>
+        app.request(`/chat/sessions/${id}/turns`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+      const open = deps.agentSessionManager.open;
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        id,
+        "opencode/google/gemini-3.8-flash",
+        "owner",
+      );
+      deps.agentSessionManager.open = async () => {
+        throw new ModelResolutionError("unavailable", {
+          code: "model_unavailable",
+          reason: "no_available_provider",
+        });
+      };
+      await drainTurn(app, await send("Gemini only"));
+      await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
+      deps.agentSessionManager.open = open;
+      expect((await send("next question")).status).toBe(200);
+      expect(sentTurns[0]?.prompt).toContain('<concierge_chat name=""/>');
+      expect(sentTurns[0]?.prompt).not.toContain("Gemini only");
+    });
+
     it.each([true, false])("uses only a local title on OpenCode (refused: %s)", async (refused) => {
-      mockScriptedManager();
+      const ctl = mockScriptedManager();
       const generate = rs.fn(async () => "wrong provider");
       deps.conversationTitleGenerator = { generate };
       deps.nextModel = {
@@ -5873,9 +5946,13 @@ describe("Webchat API", () => {
       });
       expect(response.status).toBe(200);
       expect(generate).not.toHaveBeenCalled();
-      await rs.waitFor(async () =>
-        expect((await deps.webchatRepo.getSession(id))?.name).toBe("Local title"),
-      );
+      expect((await deps.webchatRepo.getSession(id))?.name).toBe("Suspend test");
+      if (!refused) {
+        await ctl.take();
+        await rs.waitFor(async () =>
+          expect((await deps.webchatRepo.getSession(id))?.name).toBe("Local title"),
+        );
+      }
     });
     it.each([
       true,
@@ -5906,9 +5983,7 @@ describe("Webchat API", () => {
         body: JSON.stringify({ text: "local title" }),
       });
       expect(response.status).toBe(200);
-      await rs.waitFor(async () =>
-        expect((await deps.webchatRepo.getSession(id))?.name).toBe("local title"),
-      );
+      expect((await deps.webchatRepo.getSession(id))?.name).toBe("Suspend test");
       expect(generate).not.toHaveBeenCalled();
     });
 
@@ -6394,6 +6469,45 @@ describe("Webchat API", () => {
       expect(stored.at(-1)?.content).not.toContain("reply_to");
     });
 
+    it("allows another answer after a refused send but rejects duplicates while pending", async () => {
+      const ctl = mockScriptedManager();
+      ctl.setEvents(parkedEvents("question"));
+      const cardSettled = rs.fn(async () => {});
+      deps.concierge = { cardSettled, onCardSettled: () => () => {} } as never;
+      const app = createWebchatRuntime(deps).routes;
+      const id = await newSession(app);
+      const send = (fields: Record<string, unknown>) =>
+        app.request(`/chat/sessions/${id}/turns`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(fields),
+        });
+      await drainTurn(app, await send({ text: "start" }));
+      const open = deps.agentSessionManager.open;
+      deps.agentSessionManager.open = async (...args) => {
+        const session = await open(...args);
+        return Object.assign(session, {
+          submit() {
+            throw new Error("route changed");
+          },
+        });
+      };
+      const answer = {
+        parts: [{ type: "interaction_result", toolUseId: "question", output: { ok: true } }],
+      };
+      expect((await send(answer)).status).toBe(409);
+      expect(cardSettled).not.toHaveBeenCalled();
+      deps.agentSessionManager.open = open;
+      ctl.setEvents(async function* () {
+        yield { type: "result", content: "ok" };
+      });
+      expect((await send(answer)).status).toBe(200);
+      expect((await send(answer)).status).toBe(400);
+      await ctl.take();
+      expect(cardSettled).toHaveBeenCalledTimes(1);
+      expect((await send(answer)).status).toBe(400);
+    });
+
     it("tells the cards that show a question it settled once the owner's answer is taken", async () => {
       const ctl = mockScriptedManager();
       ctl.setEvents(parkedEvents("tu-park-settle"));
@@ -6423,6 +6537,8 @@ describe("Webchat API", () => {
           ],
         }),
       });
+      expect(settled).toEqual([]);
+      await ctl.take();
       expect(settled).toEqual([[sessionId, { kind: "question", id: "tu-park-settle" }]]);
     });
 

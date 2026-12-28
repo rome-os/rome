@@ -536,7 +536,7 @@ export const sessionAwaitingGuardian = sql<boolean>`(not ${sessionTaskEnded} and
   and json_valid(m."content")
   and m."rowid" > coalesce((
     select max(u."rowid") from "rome_agent_messages" u
-    where u."session_id" = "rome_sessions"."id" and u."role" = 'user'
+    where u."session_id" = "rome_sessions"."id" and u."role" = 'user' and u."input_state" is not 'cancelled'
   ), 0)
   and case when part."type" = 'object' then json_extract(part."value", '$.type') end = 'pending_interaction'
 ) or "rome_sessions"."id" in (
@@ -560,7 +560,7 @@ export const sessionOpenCards = sql<string | null>`(
     and json_valid(m."content")
     and m."rowid" > coalesce((
       select max(u."rowid") from "rome_agent_messages" u
-      where u."session_id" = "rome_sessions"."id" and u."role" = 'user'
+      where u."session_id" = "rome_sessions"."id" and u."role" = 'user' and u."input_state" is not 'cancelled'
     ), 0)
     and case when part."type" = 'object' then json_extract(part."value", '$.type') end = 'pending_interaction'
 )`;
@@ -578,6 +578,7 @@ export const sessionInteractions = sql<string | null>`(
     ))
     from "rome_agent_messages" m, json_each(m."content") part
     where m."session_id" = "rome_sessions"."id"
+    and m."input_state" is not 'cancelled'
     -- A cheap look before any JSON parsing: most messages hold no interaction.
     and instr(m."content", 'interaction') > 0 and json_valid(m."content")
     and case when part."type" = 'object' then json_extract(part."value", '$.type') end

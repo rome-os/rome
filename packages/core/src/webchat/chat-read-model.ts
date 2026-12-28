@@ -124,7 +124,7 @@ export const chatsSessionAwaitingGuardian = sql<boolean>`(not ${sessionTaskEnded
   select 1 from (
     select coalesce(max(u."seq"), 0) as "cut" from ${CHAT_MESSAGES} u
     where u."chat_id" = "rome_sessions"."chat_id" and u."thread_id" is "rome_sessions"."thread_id"
-    and exists (select 1 from "agent_turn_messages" ul where ul."message_id" = u."id" and ul."role" = 'prompt')
+    and exists (select 1 from "agent_turn_messages" ul where ul."message_id" = u."id" and ul."role" = 'prompt' and ul."input_state" is not 'cancelled')
   ) last
   cross join ${CHAT_MESSAGES} m
   cross join json_each(m."parts") part
@@ -152,7 +152,7 @@ export const chatsSessionOpenCards = sql<string | null>`(
   )) from (
     select coalesce(max(u."seq"), 0) as "cut" from ${CHAT_MESSAGES} u
     where u."chat_id" = "rome_sessions"."chat_id" and u."thread_id" is "rome_sessions"."thread_id"
-    and exists (select 1 from "agent_turn_messages" ul where ul."message_id" = u."id" and ul."role" = 'prompt')
+    and exists (select 1 from "agent_turn_messages" ul where ul."message_id" = u."id" and ul."role" = 'prompt' and ul."input_state" is not 'cancelled')
   ) last
   cross join ${CHAT_MESSAGES} m
   cross join json_each(m."parts") part
@@ -179,6 +179,8 @@ export const chatsSessionInteractions = sql<string | null>`(
   from ${CHAT_MESSAGES} m
   cross join json_each(m."parts") part
   where m."chat_id" = "rome_sessions"."chat_id" and m."thread_id" is "rome_sessions"."thread_id"
+  and not exists (select 1 from "agent_turn_messages" l where l."message_id" = m."id"
+      and l."session_id" = "rome_sessions"."id" and l."input_state" = 'cancelled')
   and json_valid(m."parts")
   and case when part."type" = 'object' then json_extract(part."value", '$.type') end
     in ('pending_interaction', 'interaction_result')

@@ -1,3 +1,4 @@
+import { visibleInHistory } from "../../sessions/turn-links.js";
 import {
   modelDisplayName,
   openCodeCandidate,
@@ -966,6 +967,7 @@ async function findOpenSuspensions(
   const messages = await webchatRepo.getMessages(sessionId);
   const cards = new Map<string, OpenSuspensionCard>();
   for (const msg of messages) {
+    if (msg.inputState === "cancelled") continue;
     if (msg.role !== "assistant" && msg.role !== "user") continue;
     let parts: unknown;
     try {
@@ -2634,7 +2636,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const turnRows = await deps.webchatRepo.getTurnChatMessages(input.session.id, input.turnId);
     const textsByRole = (role: string) =>
       turnRows
-        .filter((row) => row.role === role)
+        .filter((row) => row.role === role && visibleInHistory(row.inputState))
         .map((row) => extractChatRowText(row.content))
         .filter((text) => text.length > 0)
         .join("\n");
@@ -3061,7 +3063,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // Opening the provider may have waited on a closing session. A
       // newer pick applies even when that open failed.
       const current = !localOnly && (await deps.webchatRepo.getSession(sessionId));
-      if (current && !openCodeCandidate(current.largeModelSelection))
+      if (!localOnly && (!current || openCodeCandidate(current.largeModelSelection))) return;
+      if (current)
         title = normalizeConversationTitle(
           await deps.conversationTitleGenerator.generate(firstMessage),
         );
@@ -5349,8 +5352,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const userContent = JSON.stringify(userParts);
     // A cold OpenCode refusal must not become history for another model,
     // even if the saved pick is unchanged when acquisition fails.
-    let cancelBeforeAdmission =
-      Boolean(savedCandidate) || modelSelection?.providerId === "opencode";
+    const openCodeInput = Boolean(savedCandidate) || modelSelection?.providerId === "opencode";
+    let cancelBeforeAdmission = openCodeInput;
     const persistUserMessage = async (turnId?: string) => {
       // Acquisition may have followed a later pick and failed before
       // admission. Keep that input out of the replacement's history.
@@ -5404,19 +5407,23 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       messageId: inputId,
       text: displayText,
     });
-    // An answer, and the cards a typed reply dismisses, settle the cards a
-    // Concierge chat shows for them. The owner's input announces no insert,
-    // so it is told here.
-    for (const toolUseId of [...(resolution ? [resolution.toolUseId] : []), ...skippedCardIds]) {
-      void deps.concierge
-        ?.cardSettled(sessionId, { kind: "question", id: toolUseId })
-        .catch((error: unknown) =>
-          log.warn("failed to tell a settled card", {
-            sessionId,
-            error: error instanceof Error ? error.message : String(error),
-          }),
-        );
-    }
+    // Pending answers block duplicates, but a refused answer reopens
+    // the card. Do not tell a parent chat it settled before delivery.
+    let notified = false;
+    const settleCards = () => {
+      if (notified) return;
+      notified = true;
+      for (const toolUseId of [...(resolution ? [resolution.toolUseId] : []), ...skippedCardIds]) {
+        void deps.concierge
+          ?.cardSettled(sessionId, { kind: "question", id: toolUseId })
+          .catch((error: unknown) =>
+            log.warn("failed to tell a settled card", {
+              sessionId,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+      }
+    };
     // Words typed into a task chat take a stopped task up again.
     if (!conciergeHeader) {
       await deps.concierge?.resumeTaskChat?.(sessionId).catch((error: unknown) =>
@@ -5519,13 +5526,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
         const stream = await createStream(sessionId, turnId, channelThreadKey, agentName);
         enqueueStream(sessionId, stream);
-        if (autoTitle) {
-          void generateAndPersistConversationTitle(
-            sessionId,
-            session.name,
-            firstMessageForTitle,
-            Boolean(savedCandidate) || modelSelection?.providerId === "opencode",
-          );
+        if (!cancelBeforeAdmission) {
+          settleCards();
+          if (autoTitle)
+            void generateAndPersistConversationTitle(sessionId, session.name, firstMessageForTitle);
         }
         // The chat shows why, and what the guardian can do, beside the error,
         // which older clients read.
@@ -5636,14 +5640,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         );
       }
       enqueueStream(sessionId, stream);
-      if (autoTitle) {
-        void generateAndPersistConversationTitle(
-          sessionId,
-          session.name,
-          firstMessageForTitle,
-          Boolean(savedCandidate) || modelSelection?.providerId === "opencode",
-        );
-      }
+      if (autoTitle && !openCodeInput)
+        void generateAndPersistConversationTitle(sessionId, session.name, firstMessageForTitle);
 
       const unsubscribeStatus = agentSess.onStatusChange((evt) => {
         emitToStream(
@@ -6058,6 +6056,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       romeSessionId: sessionId,
       onInputStatus: async (status: import("@rome-os/app-runtime").InputStatusEvent) => {
         await deps.webchatRepo.updateUserInput(sessionId, status);
+        if (status.state === "consumed" || status.state === "failed" || status.state === "unknown")
+          settleCards();
+        if (status.state === "consumed" && openCodeInput && autoTitle)
+          void generateAndPersistConversationTitle(
+            sessionId,
+            session.name,
+            firstMessageForTitle,
+            true,
+          );
         // A Concierge turn that takes its owner's message records it, so a
         // turn its owner stops before it answers can be told to the next one
         // (docs/domains/chats.md#task), and its status can show the turn

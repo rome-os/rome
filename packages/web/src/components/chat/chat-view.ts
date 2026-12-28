@@ -73,6 +73,7 @@ function buildInteractionResults(messages: ChatMessage[]): Map<string, Record<st
   // Per-session set of built-in card toolUseIds still awaiting a result.
   const openCards = new Map<string, Set<string>>();
   for (const msg of messages) {
+    if (msg.inputState === "cancelled") continue;
     let userTextReply = false;
     for (const b of parseMessageEntries(msg)) {
       if (msg.role === "assistant" && b.type === "pending_interaction") {
@@ -125,7 +126,7 @@ export function currentReplyMessages(
   view: Pick<ChatView, "displayMessages">,
   runningTurnId: string | null = null,
 ): ChatMessage[] {
-  const messages = view.displayMessages;
+  const messages = view.displayMessages.filter((msg) => msg.inputState !== "cancelled");
   const latestTurnId = messages.at(-1)?.turnId;
   if (runningTurnId !== null && latestTurnId !== runningTurnId) return [];
   const reply: ChatMessage[] = [];
