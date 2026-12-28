@@ -20,8 +20,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.LayoutDirection
+import cc.romeos.mobile.R
 import cc.romeos.mobile.settings.SettingsPage
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -112,6 +115,24 @@ class SettingsPagesTest {
     fun pagesSlideOverTheDarkSettingsBackground() = checkSlides()
 
     @Test fun pagesSlideFromTheLeftInRtl() = checkSlides(rtl = true)
+
+    /** The sheet's first page, Settings itself or a linked Connections page, has Close; a page over it has Back. */
+    @Test fun onlyTheFirstPageShowsClose() {
+        val context = host.get()
+        pages = listOf(SettingsPage.Connections)
+        host.get().setContent {
+            RomeTheme { SettingsPages(pages, onBack = {}) { SettingsPageScaffold(title = "", onBack = { pages = pages.dropLast(1) }) {} } }
+        }
+        val close = compose.onNodeWithContentDescription(context.getString(R.string.close))
+        val back = compose.onNodeWithContentDescription(context.getString(R.string.back))
+        close.assertExists()
+        back.assertDoesNotExist()
+        compose.runOnIdle { pages = pages + SettingsPage.Service("google") }
+        close.assertDoesNotExist()
+        back.performClick()
+        close.assertExists()
+        back.assertDoesNotExist()
+    }
 
     private fun checkPredictiveBack(edge: Int) {
         showPages(LayoutDirection.Ltr)

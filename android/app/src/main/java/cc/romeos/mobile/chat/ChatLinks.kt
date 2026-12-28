@@ -82,6 +82,9 @@ sealed interface ChatLink {
      */
     data class App(val id: String, val page: String?, val start: String? = null) : ChatLink
 
+    /** Settings › Connections, the app's own page: the list, or the page of what `name`, a kind or an account by its id, stands for. */
+    data class Connections(val name: String? = null) : ChatLink
+
     /** Another site, `mailto:` and the like: as the system opens it. */
     data object Other : ChatLink
 }
@@ -171,7 +174,8 @@ object ChatLinks {
      * link, as Markdown gives `/projects/…`, is on the instance, as is a full one to its origin.
      * `/projects/…` and `/memory/…` files and `/api/assets/<file>` are files to download. A path
      * on the instance's disk, absolute or `file://`, is the project or memory file it names, else
-     * a file the phone cannot open.
+     * a file the phone cannot open. `/settings/connections`, with one name after it or none, is
+     * the app's own page.
      */
     fun classify(destination: String, origin: String?): ChatLink {
         // The Markdown renderer keeps the angle brackets in [name](<path>).
@@ -212,6 +216,7 @@ object ChatLinks {
             val start = if (rest.isEmpty() || origin == null || home == null) null else cc.romeos.mobile.apps.AppLinks.startUrl(origin, id, rest + tail)
             return ChatLink.App(id, page, start)
         }
+        connections(encoded)?.let { return it }
         (routeFile(path) ?: diskFile(path))?.let { return ChatLink.File(it) }
         val first = path.split('/').getOrNull(1)
         if (first in DISK_ROOTS) return ChatLink.UnopenableFile
@@ -231,6 +236,17 @@ object ChatLinks {
         }
         val id = decode(parts[at]).takeIf { it.isNotEmpty() } ?: return null
         return id to parts.drop(at + 1).joinToString("/")
+    }
+
+    /**
+     * What a path under Settings › Connections names; null when it is none. App keys are not a
+     * connection: only the web has them. `path` is percent-encoded.
+     */
+    private fun connections(path: String): ChatLink.Connections? {
+        val parts = path.trimEnd('/').split('/').drop(1).map(::decode)
+        if (parts.size !in 2..3 || parts[0] != "settings" || parts[1] != "connections") return null
+        val name = parts.getOrNull(2)
+        return if (name == "app-keys") null else ChatLink.Connections(name)
     }
 
     /** The first folder of a path that is on a disk, never a page of the dashboard. */

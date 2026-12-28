@@ -6,6 +6,7 @@ import cc.romeos.mobile.apps.ChatApps
 import cc.romeos.mobile.net.InstalledApp
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.settings.SettingsPage
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -429,6 +430,23 @@ class AppsNavigationTest {
         assertEquals(listOf("Chat"), space.stack())
         assertTrue(space.settings.value.isEmpty())
         assertTrue(space.openForShare(null)!!.blank)
+        space.close()
+    }
+
+    @Test fun aConnectionLinkOpensItsPageOverTheChatAndBackClosesIt() = runBlocking {
+        val space = workspace()
+        space.load()
+        val name: String? = "microsoft"
+        for ((link, page) in listOf(null to SettingsPage.Connections, name to SettingsPage.LinkedConnection("microsoft"))) {
+            space.openConnections(link)
+            assertEquals(listOf(page), space.settings.value)
+            space.openSettingsPage(SettingsPage.Service("microsoft#m-2"))
+            space.settingsBack()
+            assertEquals(listOf(page), space.settings.value)
+            space.settingsBack()
+            assertTrue(space.settings.value.isEmpty())
+        }
+        assertEquals(listOf("Chat"), space.stack())
         space.close()
     }
 

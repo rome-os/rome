@@ -1,6 +1,8 @@
 package cc.romeos.mobile.settings
 
 import cc.romeos.mobile.net.ConnectAction
+import cc.romeos.mobile.net.ConnectionAccount
+import cc.romeos.mobile.net.ConnectionKind
 import cc.romeos.mobile.net.ConnectionStatus
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
@@ -28,6 +30,7 @@ class ServiceConnectionsTest {
     private val server = MockWebServer()
     private var connected = false
     private var setupReads = 0
+    @Volatile private var listFails = false
     private val opened = java.util.Collections.synchronizedList(mutableListOf<String>())
     private var closed = 0
 
@@ -36,6 +39,7 @@ class ServiceConnectionsTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.url.encodedPath
                 val body = when {
+                    listFails -> return MockResponse.Builder().code(503).body("{}").build()
                     path == "/api/connections" && request.method == "GET" -> {
                         val accounts = if (connected) """[{"id":"c-li","handle":"Ray","status":{"state":"working"}}]""" else "[]"
                         """{"kinds":[
@@ -120,6 +124,36 @@ class ServiceConnectionsTest {
         val state = ServiceConnections.State(replaced = mapOf("a" to "b", "b" to "c"))
         assertEquals("c", state.current("a"))
         assertEquals("z", state.current("z"))
+    }
+
+    /** A link names a kind, another way to one, or an account by its id. An account opens its own page only beside others. */
+    @Test fun aLinkNamesAKindOrAnAccount() {
+        fun account(id: String) = ConnectionAccount(id)
+        val state = ServiceConnections.State(
+            kinds = listOf(
+                ConnectionKind("microsoft", "Outlook", accounts = listOf(account("m-1"), account("m-2"))),
+                ConnectionKind("github_app", "GitHub", accounts = listOf(account("g-1")), otherWays = listOf(ConnectionKind("github", "GitHub (whole account)"))),
+                ConnectionKind("composio:notion", "Notion", accounts = listOf(account("composio:notion"))),
+            ),
+            replaced = mapOf("m-0" to "m-2"),
+        )
+        assertEquals("microsoft", state.pageKey("microsoft"))
+        assertEquals("microsoft#m-2", state.pageKey("m-2"))
+        assertEquals("microsoft#m-2", state.pageKey("m-0"))
+        assertEquals("github_app", state.pageKey("g-1"))
+        assertEquals("github_app", state.pageKey("github"))
+        assertEquals("composio:notion", state.pageKey("composio:notion"))
+        assertNull(state.pageKey("gone"))
+        assertNull(ServiceConnections.State().pageKey("microsoft"))
+    }
+
+    /** A link's account is not looked up in an older list, so a failed read says so while one shows. */
+    @Test fun aFailedReadSaysSoOverAnOlderList() = runTest {
+        val store = store(backgroundScope)
+        assertTrue(store.load())
+        listFails = true
+        assertFalse(store.load())
+        assertEquals(4, store.state.value.kinds?.size)
     }
 
     @Test fun theListIsReadSoonerOnlyWhileAnAccountIsBeingChecked() = runTest {
