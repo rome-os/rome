@@ -243,7 +243,7 @@ async function start(init: Extract<Command, { type: "open" }>) {
       const turn = current;
       if (!turn || turn.pending.size) fail();
       if (turn.stopped) throw new Error("Stopped");
-      if (turn.round >= 8) turn.blocked = "step_limit";
+      if (turn.round >= 8) turn.blocked ??= "step_limit";
       // An SDK-side validation failure can skip execute entirely. No new
       // request is allowed for a call the parent never settled.
       if (turn.sent && [...turn.names.keys()].some((key) => !dispatched.has(key)))

@@ -242,6 +242,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
               "empty",
               "error",
               "filtered",
+              ...Array.from({ length: 7 }, (_, i) => "final" + (i + 1)),
               "invalid",
               ...Array.from({ length: 8 }, (_, i) => "limit" + (i + 1)),
               "output",
@@ -396,41 +397,48 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
         text: "final",
         tokens: { input: 34, output: 6, lastInput: 17 },
       });
-      await begin("msg_limit", ["limit1"]);
-      for (let step = 1; step < 8; step++) {
-        const call = await next();
-        expect(call).toMatchObject({ type: "tool", callID: "limit" + step });
-        child.send({
-          type: "tool_reply",
-          id: call.id,
-          messageID: call.messageID,
-          callID: call.callID,
-          error: false,
-          pause: false,
-          text: "ok",
+      for (const prefix of ["limit", "final"]) {
+        await begin("msg_" + prefix, [prefix + "1"]);
+        for (let step = 1; step < 8; step++) {
+          const call = await next();
+          expect(call).toMatchObject({ type: "tool", callID: prefix + step });
+          child.send({
+            type: "tool_reply",
+            id: call.id,
+            messageID: call.messageID,
+            callID: call.callID,
+            error: false,
+            pause: false,
+            text: "ok",
+          });
+          expect(await next()).toMatchObject({ type: "request", step: step + 1 });
+          const calls = [
+            {
+              index: 0,
+              id: prefix + (step + 1),
+              type: "function",
+              function: { name, arguments: "{}" },
+            },
+          ];
+          child.send({
+            type: "chunk",
+            id: call.id,
+            step: step + 1,
+            text:
+              (prefix === "final" && step === 7
+                ? chunk("partial") + chunk(null).replace('"stop"', '"length"')
+                : chunk("", calls) + chunk(null, calls)) + "data: [DONE]\n\n",
+          });
+          child.send({ type: "end", id: call.id, step: step + 1 });
+        }
+        let terminal = await next();
+        if (terminal.type === "delta") terminal = await next();
+        expect(terminal).toMatchObject({
+          type: "blocked",
+          reason: prefix === "final" ? "output_limit" : "step_limit",
+          tokens: { input: 136, output: 24 },
         });
-        expect(await next()).toMatchObject({ type: "request", step: step + 1 });
-        const calls = [
-          {
-            index: 0,
-            id: "limit" + (step + 1),
-            type: "function",
-            function: { name, arguments: "{}" },
-          },
-        ];
-        child.send({
-          type: "chunk",
-          id: call.id,
-          step: step + 1,
-          text: chunk("", calls) + chunk(null, calls) + "data: [DONE]\n\n",
-        });
-        child.send({ type: "end", id: call.id, step: step + 1 });
       }
-      expect(await next()).toMatchObject({
-        type: "blocked",
-        reason: "step_limit",
-        tokens: { input: 136, output: 24 },
-      });
       await begin("msg_card", ["card", "sibling"]);
       const pair = [await next(), await next()];
       expect(pair.map((call) => call.callID).sort()).toEqual(["card", "sibling"]);
