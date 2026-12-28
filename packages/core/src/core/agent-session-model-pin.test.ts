@@ -94,6 +94,7 @@ describe("agent model pins through Sessions", () => {
   let sessionRepository: SessionRepository;
   let openai: ReturnType<typeof createProvider>;
   let anthropic: ReturnType<typeof createProvider>;
+  let openCode: ReturnType<typeof createProvider> | undefined;
   let state: ReturnType<typeof healthyState>;
   const managers: Sessions[] = [];
   let artifactIdentity: ArtifactIdentityContext;
@@ -119,7 +120,12 @@ describe("agent model pins through Sessions", () => {
         sessionRepository,
         systemPrompts,
         modelResolver: createModelResolver({
-          providers: [openai.provider, anthropic.provider],
+          providers: [
+            openai.provider,
+            anthropic.provider,
+            ...(openCode ? [openCode.provider] : []),
+          ],
+          openCodeModels: new Set(["google/gemini-3.8-flash"]),
           accounts: fakeAccounts(() => state),
           codexLogins: {
             login: () =>
@@ -155,6 +161,7 @@ describe("agent model pins through Sessions", () => {
     sessionRepository = new DrizzleSessionRepository(testDb.db);
     openai = createProvider("openai");
     anthropic = createProvider("anthropic");
+    openCode = undefined;
     state = healthyState();
     await writeConfig();
   });
@@ -164,6 +171,61 @@ describe("agent model pins through Sessions", () => {
     testDb?.close();
     if (directory) await rm(directory, { recursive: true, force: true });
     rs.restoreAllMocks();
+  });
+
+  it.each([
+    "worker exit",
+    "stop during binding",
+  ])("keeps an unsent first OpenCode input out of the next thread after %s", async (failure) => {
+    await writeConfig({
+      provider: undefined,
+      modelId: undefined,
+      tier: "large",
+      reasoningEffort: "high",
+    });
+    const worker = createProvider("opencode");
+    openCode = worker;
+    const manager = createManager();
+    const init = {
+      workingDir: directory,
+      selectionId: "opencode/google/gemini-3.8-flash" as const,
+      threadContext: { channel: "webchat", threadId: "test" },
+    };
+    const session = await manager.open(key, init);
+    const native = await worker.openSession.mock.results[0]!.value;
+    const save = sessionRepository.save.bind(sessionRepository);
+    let stopped = false;
+    rs.spyOn(sessionRepository, "save").mockImplementation(async (row) => {
+      await save(row);
+      if (failure === "stop during binding" && row.modelThreadId && !stopped) {
+        stopped = true;
+        await session.stop();
+      }
+    });
+    const states: string[] = [];
+    const receipt = session.submit(
+      { prompt: "never sent", inputId: "one" },
+      {
+        onInputStatus: async ({ state }) => {
+          states.push(state);
+          if (failure === "worker exit" && state === "submitted") {
+            await native.close();
+            await rs.waitFor(() => expect(session.status).toBe("closed"));
+          }
+        },
+      },
+    );
+    await collect((await receipt.turn).events());
+    await rs.waitFor(() => expect(states).toEqual(["queued", "submitted", "failed"]));
+    await manager.shutdown();
+    expect(worker.calls).toHaveLength(0);
+    expect((await sessionRepository.session(session.sessionId))?.modelThreadId).toBeNull();
+    const cold = await createManager().open(key, init);
+    await collect((await startAfter(cold, { prompt: "two" })).events());
+    expect(worker.calls).toHaveLength(1);
+    expect(worker.calls[0]?.prompt).toContain("<thread_context>");
+    expect(worker.calls[0]?.prompt).not.toContain("never sent");
+    expect(worker.calls[0]?.reasoningEffort).toBeUndefined();
   });
 
   it("loads a no-tier YAML pin and uses it on the first and later turns", async () => {

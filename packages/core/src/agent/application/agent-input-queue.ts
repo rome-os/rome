@@ -369,7 +369,7 @@ export class AgentInputQueue {
    * `now` input asked to stop it, so a superseded turn hands no interrupted
    * work on.
    */
-  finish(turnId: string, completed = false): void {
+  finish(turnId: string, completed = false, unsent = false): void {
     const active = this.active;
     if (active?.handle.id !== turnId) return;
     active.turn = sealTurn(active.turn);
@@ -387,7 +387,10 @@ export class AgentInputQueue {
       for (const [entry, state] of endTurn(active.turn, this.queued)) {
         // An input sent but never confirmed is never replayed, so it stays in this turn.
         if (state === "unknown") entry.land(active.handle);
-        void this.update(entry, state).catch(this.reportError);
+        // The provider can exit while the submitted status is still being written.
+        void this.update(entry, unsent && state === "unknown" ? "failed" : state).catch(
+          this.reportError,
+        );
       }
     }
     this.startNext();

@@ -2506,6 +2506,8 @@ interface TurnSink {
   endLimitCheck?: () => void;
   lifecycleFinishDispatched: boolean;
   lifecycleInterrupted: boolean;
+  /** The input has a submitted status but has not crossed the worker boundary. */
+  preparingOpenCode?: boolean;
   /** The guardian stopped the turn, not a `now` input superseding it. Its
    *  read inputs are then done with: the next turn hands none of them on. */
   stoppedByGuardian: boolean;
@@ -3934,6 +3936,7 @@ class AgentSessionImpl implements AgentSession {
       sink.turnId,
       turnStatus({ terminal: sink.saidTerminal, stoppedByRome: false }) === "completed" ||
         sink.stoppedByGuardian,
+      sink.preparingOpenCode,
     );
   }
 
@@ -4974,35 +4977,36 @@ class AgentSessionImpl implements AgentSession {
                 mwInput.reasoningEffort)
             )
               throw new Error("Unsupported OpenCode input");
+            if (openCode) sink.preparingOpenCode = true;
             await this.inputs.beforeSend(turnId);
             if (openCode) {
-              // A worker can die after reading the first input but before returning a result.
-              // A cold open must then check that same thread, never start a fresh one.
-              if (!sink.lifecycleInterrupted && !this.sessionPin) {
-                const { model, modelThreadId } = this.modelSession;
+              if (sink.done) return;
+              const { model, modelThreadId } = this.modelSession;
+              if (!modelThreadId) throw new Error("Missing OpenCode thread");
+              // A worker may die after reading the input but before returning a result.
+              // Bind before dispatch, but never make an empty thread look like a resume.
+              if (!sink.lifecycleInterrupted && this.session.modelThreadId !== modelThreadId) {
+                if (this.session.modelThreadId) throw new Error("OpenCode thread mismatch");
+                this.session.recordTurn({ provider: "opencode", model, modelThreadId });
                 try {
-                  if (!modelThreadId) throw new Error("Missing OpenCode thread");
-                  this.session.recordTurn({ provider: "opencode", model, modelThreadId });
                   await this.deps.sessionRepository.save(this.session);
+                } catch (error) {
+                  this.session.recordTurn({ provider: "opencode", model });
+                  throw error;
+                }
+                if (sink.lifecycleInterrupted || sink.done) {
+                  this.session.recordTurn({ provider: "opencode", model });
+                  await this.deps.sessionRepository.save(this.session);
+                } else {
                   this.sessionPin = { providerId: "opencode", model };
-                } catch (err) {
-                  if (input.inputId)
-                    await this.inputs.observe(
-                      { type: "input_status", inputId: input.inputId, state: "failed" },
-                      turnId,
-                    );
-                  throw err;
                 }
               }
+              if (sink.done) return;
               if (sink.lifecycleInterrupted) {
-                if (input.inputId && sink.stoppedByGuardian)
-                  await this.inputs.observe(
-                    { type: "input_status", inputId: input.inputId, state: "failed" },
-                    turnId,
-                  );
                 this.finalizeTurn(sink, { type: "result", content: "" });
                 return;
               }
+              sink.preparingOpenCode = false;
             }
             // The login kind this turn is sent under; Codex holds a queued turn to it.
             sink.loginKind = this.modelSession.loginKind;
@@ -5034,7 +5038,8 @@ class AgentSessionImpl implements AgentSession {
           // Provider failed before completing the turn (e.g. mock that throws,
           // or a real SDK transport error). Close the sink with a synthetic
           // error so the consumer's iterator terminates cleanly.
-          this.failTurn(sink, err instanceof Error ? err.message : String(err));
+          if (!openCode || !sink.done)
+            this.failTurn(sink, err instanceof Error ? err.message : String(err));
         }
 
         await waitForSinkClose();
