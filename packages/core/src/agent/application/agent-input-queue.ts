@@ -86,6 +86,7 @@ interface ActiveInputTurn {
   handle: AgentTurnHandle;
   turn: InputTurn<Entry>;
   dispatch?: Promise<void>;
+  dispatchAttempted?: boolean;
   /** More than one person's input is in the turn: it acts for no one. */
   mixed: boolean;
   /** Who the turn acts for while it is not mixed; once mixed, a community account's input's. */
@@ -296,6 +297,12 @@ export class AgentInputQueue {
     );
   }
 
+  /** A durable submission can finish before the last route check or Stop.
+   * Only crossing this boundary leaves delivery uncertain on failure. */
+  beginDispatch(turnId: string): void {
+    if (this.active?.handle.id === turnId) this.active.dispatchAttempted = true;
+  }
+
   ready(turnId: string): void {
     const active = this.active;
     if (active?.handle.id !== turnId) return;
@@ -421,7 +428,6 @@ export class AgentInputQueue {
     if (active?.handle.id !== turnId) return;
     active.turn = sealTurn(active.turn);
     this.active = undefined;
-    // A rejected open may bypass the normal pre-send Stop check.
     const stopped = stoppedByGuardian && !!active.openCodeRoute;
     if (active.turn.superseded && !stopped) {
       // A continuation's prompt is the system's, which the model already
@@ -434,11 +440,14 @@ export class AgentInputQueue {
       };
     } else {
       for (const [entry, state] of endTurn(active.turn, this.queued)) {
-        // An input sent but never confirmed is never replayed, so it stays in this turn.
+        // Settle every pre-send exit here, including failures before a sink
+        // attaches. A submitted input is uncertain only after an actual send.
+        const unsent =
+          active.openCodeRoute &&
+          !active.dispatchAttempted &&
+          (entry.state === "queued" || entry.state === "submitted");
         if (state === "unknown") entry.land(active.handle);
-        void this.update(entry, stopped && state === "failed" ? "cancelled" : state).catch(
-          this.reportError,
-        );
+        void this.update(entry, unsent ? "cancelled" : state).catch(this.reportError);
       }
     }
     this.startNext();

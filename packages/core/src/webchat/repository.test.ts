@@ -523,12 +523,17 @@ describe("WebChatRepository", () => {
       new Map([["source-input", senderId]]),
     );
     expect((await repo.getUserMessageSources("source-chat", ["other"])).size).toBe(0);
-    expect((await repo.getReplyTarget("source-chat", "source-input"))?.senderId).toBe(senderId);
     if (senderId.startsWith("automated::")) {
       expect((await repo.getUserMessageActors("source-chat")).get("source-input")?.kind).toBe(
         "guardian",
       );
     }
+    await repo.updateUserInput("source-chat", {
+      type: "input_status",
+      inputId: "source-input",
+      state: "consumed",
+    });
+    expect((await repo.getReplyTarget("source-chat", "source-input"))?.senderId).toBe(senderId);
     expect(await repo.getReplyTarget("another-chat", "source-input")).toBeNull();
     expect(await repo.getSessionOwnerKey("source-chat")).toBeNull();
     await repo.recordUserInput("old-loopback", "source-chat", "[]", actor);

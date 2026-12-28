@@ -5052,7 +5052,6 @@ class AgentSessionImpl implements AgentSession {
     this.currentTurnSkillWritten = false;
     this.currentTurnStartMs = Date.now();
     this.dispatchTurnStarted(sink, input);
-    options?.onRecoveryStart?.();
 
     // `model.turn` aggregates the whole SDK query() for this turn — accounting
     // attrs (tokens/cost/num_turns/stop_reason) are stamped on it when the
@@ -5404,7 +5403,7 @@ class AgentSessionImpl implements AgentSession {
             // exists to abort. A superseded turn hands its inputs to its successor.
             if (
               sink.lifecycleInterrupted &&
-              (options?.onPlatformInput || this.modelSession.providerId === "opencode")
+              (options?.onPlatformInput || expectedRoute || options?.recoveringInput)
             ) {
               await stoppedBeforeSend();
               this.finalizeTurn(sink, { type: "result", content: "" });
@@ -5421,6 +5420,8 @@ class AgentSessionImpl implements AgentSession {
             }
             if (input.inputId) this.keptSteers.delete(input.inputId);
             sink.platformReceipt = options?.onPlatformInput;
+            options?.onRecoveryStart?.();
+            this.inputs.beginDispatch(turnId);
             await this.modelSession.sendUserInput({
               inputId: sink.platformReceipt ? turnId : input.inputId,
               text: mwInput.prompt,

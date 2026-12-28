@@ -5586,6 +5586,11 @@ describe("Webchat API", () => {
       expect(firstLine).toMatchObject({ replyTo: null, root: null });
 
       // The dashboard's Reply replies to that message and shows its quote.
+      await deps.webchatRepo.updateUserInput("topic-1", {
+        type: "input_status",
+        inputId: first,
+        state: "consumed",
+      });
       await send({ text: "about that", replyToMessageId: first });
       expect(sentTurns[2]?.prompt).toMatch(/<chat_thread message_id="[^"]+"\/>/);
       const replied = lineOf(sentTurns[2]?.prompt);
@@ -5596,6 +5601,11 @@ describe("Webchat API", () => {
       ]);
 
       // A reply to that reply is in the same thread, and quotes it.
+      await deps.webchatRepo.updateUserInput("topic-1", {
+        type: "input_status",
+        inputId: replied.key,
+        state: "consumed",
+      });
       await send({ text: "and later?", replyToMessageId: replied.key });
       const later = lineOf(sentTurns[3]?.prompt);
       expect(later).toMatchObject({ replyTo: replied.id, root: firstLine.id });
@@ -5646,6 +5656,11 @@ describe("Webchat API", () => {
       await send(guardian, { text: "from the owner" });
       await send(ann, { text: "from another" });
       const [first] = await deps.webchatRepo.getMessages("topic-1");
+      await deps.webchatRepo.updateUserInput("topic-1", {
+        type: "input_status",
+        inputId: first.id,
+        state: "consumed",
+      });
       await send(ann, { text: "replying", replyToMessageId: first.id });
       const prompts = sentTurns.map((turn) => turn.prompt as string);
       expect(prompts[0]).toMatch(
@@ -11463,6 +11478,11 @@ describe("Webchat API", () => {
         onBehalf ? { kind: "guardian", name: "Ray", avatarUrl: null } : undefined,
       );
       expect(prompts[0]).toMatch(/<current_message [^>]* who="(?:agent|app|routine|automation)\b/);
+      await deps.webchatRepo.updateUserInput(sessionId, {
+        type: "input_status",
+        inputId: input.id,
+        state: "consumed",
+      });
       expect((await send({ replyToMessageId: input.id })).status).toBe(200);
       expect((await lastUser())[0]).toMatchObject({
         author: "automated",
@@ -11504,6 +11524,11 @@ describe("Webchat API", () => {
       );
       const loaded = (await response.json()) as { id: string; sender?: { name: string } }[];
       expect(loaded.find((row) => row.id === input.id)?.sender?.name).toBe(expected);
+      await deps.webchatRepo.updateUserInput(sessionId, {
+        type: "input_status",
+        inputId: input.id,
+        state: "consumed",
+      });
       expect((await send({ replyToMessageId: input.id })).status).toBe(200);
       expect((await lastUser())[0]).toMatchObject({
         type: "reply_to",
@@ -11532,6 +11557,11 @@ describe("Webchat API", () => {
       const input = (await deps.webchatRepo.getMessages(sessionId)).find(
         (row) => row.role === "user",
       )!;
+      await deps.webchatRepo.updateUserInput(sessionId, {
+        type: "input_status",
+        inputId: input.id,
+        state: "consumed",
+      });
       expect((await send({ replyToMessageId: input.id })).status).toBe(200);
       expect((await lastUser())[0]).toMatchObject({ name: configured });
       expect(prompts[1]).toContain(
@@ -11549,6 +11579,11 @@ describe("Webchat API", () => {
         undefined,
         { platform: "webchat", id: "automated::0::agent:core:main" },
       );
+      await deps.webchatRepo.updateUserInput(sessionId, {
+        type: "input_status",
+        inputId: "main-source",
+        state: "consumed",
+      });
       await deps.settingsRepo.set("agentName", "Renamed assistant");
       expect((await send({ replyToMessageId: "main-source" })).status).toBe(200);
       expect((await lastUser())[0]).toMatchObject({ name: "Renamed assistant" });
@@ -11646,6 +11681,11 @@ describe("Webchat API", () => {
         { kind: "guardian", userId: "seat", via: "loopback" },
         { platform: "webchat", id: `automated::0::${source}` },
       );
+      await deps.webchatRepo.updateUserInput(sessionId, {
+        type: "input_status",
+        inputId: "automated-input",
+        state: "consumed",
+      });
       expect((await send({ replyToMessageId: "automated-input" })).status).toBe(200);
       const name = source === "unknown" ? "Automation" : source.slice(source.indexOf(":") + 1);
       expect((await lastUser())[0]).toEqual({
@@ -12024,6 +12064,32 @@ describe("Webchat API", () => {
         expect(res.status).toBe(200);
         // It says nothing of its own, so it stores no text.
         expect(await lastUser()).toMatchObject([{ type: "comment", note: "why?" }]);
+      });
+
+      it.each([
+        "queued",
+        "submitted",
+        "accepted",
+      ] as const)("refuses replies and comments on %s prompts", async (state) => {
+        const { sessionId, text, send } = await setup();
+        await deps.webchatRepo.recordUserInput(
+          "pending",
+          sessionId,
+          JSON.stringify(text("private")),
+          undefined,
+          undefined,
+          undefined,
+          "google/gemini-3.8-flash",
+        );
+        await deps.webchatRepo.updateUserInput(sessionId, {
+          type: "input_status",
+          inputId: "pending",
+          state,
+        });
+        expect((await send({ replyToMessageId: "pending" })).status).toBe(400);
+        const comments = [{ note: "why?", quotes: [{ messageId: "pending", quote: "private" }] }];
+        expect((await send({ comments: JSON.stringify(comments) })).status).toBe(400);
+        expect(prompts).toEqual([]);
       });
 
       it("rejects a comment whose quote is not in its message, and sends nothing", async () => {

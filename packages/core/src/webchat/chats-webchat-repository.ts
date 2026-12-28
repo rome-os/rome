@@ -1187,7 +1187,8 @@ export class ChatsWebChatRepository extends WebChatRepository {
   > {
     const row = this.db.all<LineRow>(sql`
       SELECT * FROM ${sessionLines([sessionId])}
-      WHERE id = ${messageId} AND role IN ('user', 'assistant') AND input_state IS NOT 'cancelled'
+      WHERE id = ${messageId} AND role IN ('user', 'assistant')
+        AND coalesce(input_state, '') NOT IN ('queued','submitted','accepted','cancelled')
     `)[0];
     if (!row) return null;
     return {

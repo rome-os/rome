@@ -183,6 +183,7 @@ describe("continuation notice through Sessions", () => {
       state?: ReturnType<typeof healthyState>;
       handoffs?: (resolver: ModelResolver) => RenewalHandoffs;
       opencode?: ModelProvider;
+      beforeModel?: () => void;
       openCodeModels?: ReadonlySet<string>;
       /** Codex runs on the Rome credits login, with ChatGPT the default. */
       creditsLogin?: boolean;
@@ -224,6 +225,14 @@ describe("continuation notice through Sessions", () => {
         ...(options.handoffs ? { handoffs: options.handoffs(modelResolver) } : {}),
         ...(options.onRomeCredits ? { onRomeCredits: options.onRomeCredits } : {}),
         agentLoader: loader,
+        turnMiddleware: options.beforeModel
+          ? {
+              async run(_turn, next) {
+                options.beforeModel?.();
+                await next();
+              },
+            }
+          : undefined,
         sessionRepository,
         sessionSettings: new ChatSessionSettings({ webchatRepo: webchatRepo }),
         systemPrompts,
@@ -1247,6 +1256,78 @@ describe("continuation notice through Sessions", () => {
     await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "continue");
     expect(openai.calls[0]?.prompt).toContain("keep this");
     expect(openai.calls[0]?.prompt).not.toContain("never forward");
+  });
+
+  it.each([
+    false,
+    true,
+  ])("signals recovery only at dispatch after middleware (pick changes: %s)", async (change) => {
+    const oc = createProvider("opencode");
+    const started = rs.fn();
+    const manager = createManager({
+      opencode: oc.provider,
+      beforeModel: () => {
+        expect(started).not.toHaveBeenCalled();
+        if (change) manager.pickModel(key, "opencode/google/gemini-3.8-flash");
+      },
+    });
+    const session = await acquire(manager, "openai/gpt-6-luna");
+    const receipt = session.submit(
+      { prompt: "retry" },
+      {
+        priority: "continue",
+        initiatedBy: "system",
+        recoveringInput: true,
+        onRecoveryStart: started,
+      },
+    );
+    for await (const _ of (await receipt.turn).events()) {
+      /* drain */
+    }
+    expect(started).toHaveBeenCalledTimes(change ? 0 : 1);
+    expect(openai.calls).toHaveLength(change ? 0 : 1);
+    expect(oc.calls).toHaveLength(0);
+  });
+
+  it("cancels a dashboard prompt stopped while Gemini opens before switching to GPT", async () => {
+    const oc = createProvider("opencode");
+    const manager = createManager({ opencode: oc.provider, handoffs: handoffsOver() });
+    const session = await acquire(manager, "anthropic/claude-sonnet-5-5");
+    await chatTurn(session, "keep this");
+    const open = oc.provider.openSession;
+    let stop!: () => Promise<unknown>;
+    oc.provider.openSession = async (params) => {
+      await stop();
+      return open(params);
+    };
+    manager.pickModel(key, "opencode/google/gemini-3.8-flash");
+    const inputId = randomUUID();
+    await webchatRepo.recordUserInput(
+      inputId,
+      CHAT,
+      JSON.stringify([{ type: "text", content: "stopped input" }]),
+    );
+    const receipt = session.submit(
+      { prompt: "stopped input", inputId },
+      {
+        threadContext,
+        romeSessionId: CHAT,
+        onInputStatus: async (event) => {
+          await webchatRepo.updateUserInput(CHAT, event);
+        },
+      },
+    );
+    stop = async () => (await receipt.turn).stop("user-stop");
+    for await (const _ of (await receipt.turn).events()) {
+      /* drain */
+    }
+    await rs.waitFor(async () =>
+      expect((await webchatRepo.getUserInput(CHAT, inputId))?.inputState).toBe("cancelled"),
+    );
+    expect(oc.calls).toHaveLength(0);
+    await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "continue");
+    expect(openai.calls[0]?.prompt).toContain("keep this");
+    expect(openai.calls[0]?.prompt).not.toContain("stopped input");
   });
 
   it("excludes a dashboard prompt when a replaced OpenCode backend fails to open", async () => {
