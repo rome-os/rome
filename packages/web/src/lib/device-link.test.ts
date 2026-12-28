@@ -52,6 +52,8 @@ describe("findDeviceToken", () => {
     expect(find("@mac\nmini")).toBeNull();
     expect(find("@ mac")).toBeNull();
     expect(find("@mac", [{ id: "a", label: "mac" }])).toBeNull();
+    expect(find("@mac ", [{ id: "a", label: "mac" }])).toBeNull();
+    expect(find("@macb", [{ id: "a", label: "mac" }])).toEqual({ start: 0, query: "macb" });
     expect(findDeviceToken("@mac", 0, [])).toBeNull();
   });
 });

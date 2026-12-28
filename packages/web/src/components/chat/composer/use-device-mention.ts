@@ -16,7 +16,8 @@ import type { PickerToken } from "./use-token-picker";
 /**
  * The `@` the cursor is typing a device's name after: on the cursor's line,
  * not inside a word, as in a mail address. A name can hold spaces, and text
- * around it needs none, as in Chinese. Null after a name already picked.
+ * around it needs none, as in Chinese. Null in and after a name already picked,
+ * so text typed on after `@Mac` never reads as the start of `Mac mini`.
  */
 export function findDeviceToken(
   value: string,
@@ -28,7 +29,9 @@ export function findDeviceToken(
   if (cursor === 0 || start < line) return null;
   if (start > 0 && /[A-Za-z0-9_]/.test(value[start - 1])) return null;
   const query = value.slice(start + 1, cursor);
-  if (/^\s/.test(query) || picked.some(({ label }) => query === label)) return null;
+  const named = ({ label }: PickedDevice) =>
+    query.startsWith(label) && !/[A-Za-z0-9_]/.test(query[label.length] ?? "");
+  if (/^\s/.test(query) || picked.some(named)) return null;
   return { start, query };
 }
 
