@@ -95,6 +95,7 @@ describe("agent model pins through Sessions", () => {
   let openai: ReturnType<typeof createProvider>;
   let anthropic: ReturnType<typeof createProvider>;
   let openCode: ReturnType<typeof createProvider> | undefined;
+  let beforeTurn: (() => Promise<void>) | undefined;
   let state: ReturnType<typeof healthyState>;
   const managers: Sessions[] = [];
   let artifactIdentity: ArtifactIdentityContext;
@@ -137,6 +138,7 @@ describe("agent model pins through Sessions", () => {
         networkMcpServers: () => ({}),
         skillCatalog: new SkillLoader(artifactIdentity),
         turnLifecycle,
+        turnActs: async () => beforeTurn?.(),
         readAnswerShape,
         sessionTracing: romeSessionTracing,
         turnUsage: new TurnUsageReporter(),
@@ -162,6 +164,7 @@ describe("agent model pins through Sessions", () => {
     openai = createProvider("openai");
     anthropic = createProvider("anthropic");
     openCode = undefined;
+    beforeTurn = undefined;
     state = healthyState();
     await writeConfig();
   });
@@ -175,6 +178,9 @@ describe("agent model pins through Sessions", () => {
 
   it.each([
     "worker exit",
+    "exit during setup",
+    "exit after supersession",
+    "submitted write failure",
     "stop during binding",
   ])("keeps an unsent first OpenCode input out of the next thread after %s", async (failure) => {
     await writeConfig({
@@ -202,21 +208,42 @@ describe("agent model pins through Sessions", () => {
         await session.stop();
       }
     });
+    const exit = async () => {
+      await native.close();
+      await rs.waitFor(() => expect(session.status).toBe("closed"));
+    };
+    if (failure === "exit during setup") beforeTurn = exit;
     const states: string[] = [];
+    const following: string[] = [];
     const receipt = session.submit(
       { prompt: "never sent", inputId: "one" },
       {
         onInputStatus: async ({ state }) => {
           states.push(state);
-          if (failure === "worker exit" && state === "submitted") {
-            await native.close();
-            await rs.waitFor(() => expect(session.status).toBe("closed"));
+          if (state !== "submitted") return;
+          if (failure === "submitted write failure") throw new Error("status unavailable");
+          if (failure === "exit after supersession") {
+            session.submit(
+              { prompt: "now", inputId: "next" },
+              {
+                priority: "now",
+                onInputStatus: (event) => {
+                  following.push(event.state);
+                },
+              },
+            );
           }
+          if (failure === "worker exit" || failure === "exit after supersession") await exit();
         },
       },
     );
     await collect((await receipt.turn).events());
-    await rs.waitFor(() => expect(states).toEqual(["queued", "submitted", "failed"]));
+    beforeTurn = undefined;
+    const expected =
+      failure === "exit during setup" ? ["queued", "failed"] : ["queued", "submitted", "failed"];
+    await rs.waitFor(() => expect(states).toEqual(expected));
+    if (failure === "exit after supersession") expect(following.at(-1)).toBe("cancelled");
+    if (failure.includes("exit")) expect(session.status).toBe("closed");
     await manager.shutdown();
     expect(worker.calls).toHaveLength(0);
     expect((await sessionRepository.session(session.sessionId))?.modelThreadId).toBeNull();

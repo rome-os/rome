@@ -2506,8 +2506,8 @@ interface TurnSink {
   endLimitCheck?: () => void;
   lifecycleFinishDispatched: boolean;
   lifecycleInterrupted: boolean;
-  /** The input has a submitted status but has not crossed the worker boundary. */
-  preparingOpenCode?: boolean;
+  /** A submitted input is still known unsent until the call to the worker. */
+  workerDispatch?: "pending" | "started";
   /** The guardian stopped the turn, not a `now` input superseding it. Its
    *  read inputs are then done with: the next turn hands none of them on. */
   stoppedByGuardian: boolean;
@@ -3926,7 +3926,7 @@ class AgentSessionImpl implements AgentSession {
       this.currentSink = null;
     }
     this.lastActiveAt = Date.now();
-    this.status = "idle";
+    if (!sink.workerDispatch || this.status !== "closed") this.status = "idle";
     this.currentTurnId = undefined;
     this.emitStatus();
     // A turn the provider finished before the stop reached it completed, so its
@@ -3936,7 +3936,7 @@ class AgentSessionImpl implements AgentSession {
       sink.turnId,
       turnStatus({ terminal: sink.saidTerminal, stoppedByRome: false }) === "completed" ||
         sink.stoppedByGuardian,
-      sink.preparingOpenCode,
+      sink.workerDispatch,
     );
   }
 
@@ -4476,6 +4476,7 @@ class AgentSessionImpl implements AgentSession {
     const sink: TurnSink = {
       turnId,
       userPrompt: input.prompt,
+      workerDispatch: this.modelSession.providerId === "opencode" ? "pending" : undefined,
       turnStartEmitted: false,
       writer,
       done: false,
@@ -4636,6 +4637,8 @@ class AgentSessionImpl implements AgentSession {
     // Before the model hears the turn, so its first tool call already acts
     // for the turn's person. A failure fails the turn.
     await this.tellTurnActs(sink);
+    if (this.modelSession.providerId === "opencode" && this.closing)
+      throw new Error("OpenCode session closed before dispatch");
     this.currentSink = sink;
     this.currentTurnId = turnId;
     this.status = "running";
@@ -4977,10 +4980,10 @@ class AgentSessionImpl implements AgentSession {
                 mwInput.reasoningEffort)
             )
               throw new Error("Unsupported OpenCode input");
-            if (openCode) sink.preparingOpenCode = true;
             await this.inputs.beforeSend(turnId);
             if (openCode) {
               if (sink.done) return;
+              if (this.closing) throw new Error("OpenCode session closed before dispatch");
               const { model, modelThreadId } = this.modelSession;
               if (!modelThreadId) throw new Error("Missing OpenCode thread");
               // A worker may die after reading the input but before returning a result.
@@ -4994,7 +4997,7 @@ class AgentSessionImpl implements AgentSession {
                   this.session.recordTurn({ provider: "opencode", model });
                   throw error;
                 }
-                if (sink.lifecycleInterrupted || sink.done) {
+                if (sink.lifecycleInterrupted || sink.done || this.closing) {
                   this.session.recordTurn({ provider: "opencode", model });
                   await this.deps.sessionRepository.save(this.session);
                 } else {
@@ -5002,11 +5005,12 @@ class AgentSessionImpl implements AgentSession {
                 }
               }
               if (sink.done) return;
+              if (this.closing) throw new Error("OpenCode session closed before dispatch");
               if (sink.lifecycleInterrupted) {
                 this.finalizeTurn(sink, { type: "result", content: "" });
                 return;
               }
-              sink.preparingOpenCode = false;
+              sink.workerDispatch = "started";
             }
             // The login kind this turn is sent under; Codex holds a queued turn to it.
             sink.loginKind = this.modelSession.loginKind;
