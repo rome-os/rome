@@ -1565,7 +1565,12 @@ async function lightReplayTooLarge(
     const tokens = replayTokens(held.handoff, context.recent);
     const lightCap = limit ? lightHandoffCap(limit) : Infinity;
     const cap = transcript ? Math.min(HANDOFF_RECENT_TOKENS, lightCap) : lightCap;
-    if (tokens <= cap) return false;
+    if (tokens <= cap) {
+      if (!transcript) return false;
+      // Short turns can fit the token budget but span more than one page.
+      const page = await deps.handoffs.context(chatId, "", { recentSince: held.since });
+      return page.recent.length < context.recent.length;
+    }
     deps.log.info("session_handoff.light_too_large", {
       oldSessionId: retired.id,
       tokens,
@@ -1813,11 +1818,16 @@ async function openSession(
       }
       // Only in memory until the fresh backend opens: a failed open writes
       // nothing, and the next cold open tries again.
+      const inherit =
+        handsOff &&
+        reason !== "setup" &&
+        !handoff &&
+        (resumed.provider === "opencode" || !!openCodePick);
       const successor = resumed.replace({
         setup: setupNow ?? resumed.setup ?? undefined,
         reason,
         workingDir,
-        handoff: light ? LIGHT_HANDOFF : (handoff ?? undefined),
+        handoff: light || inherit ? LIGHT_HANDOFF : (handoff ?? undefined),
       });
       renewing = { retired: resumed, successor, reason };
       resumed = undefined;
@@ -2496,7 +2506,6 @@ async function openSession(
           : "recent"
         : undefined,
     carriesActions: transcriptOnly,
-    handoffOnRenewal: policy.handoffOnRenewal,
     previousModel: resumed?.model ?? undefined,
     openModelSession,
     modelProvider: initialResolution?.modelProvider,
@@ -2588,7 +2597,6 @@ interface ImplArgs {
    */
   carriesMessages?: "held" | "recent";
   carriesActions?: boolean;
-  handoffOnRenewal: boolean;
   /** The model the row's thread ran on. */
   previousModel?: string;
   openModelSession: (
@@ -2911,7 +2919,6 @@ class AgentSessionImpl implements AgentSession {
    * also carries what the latest turns did, so the new model does not redo it.
    */
   private carriesActions = false;
-  private readonly handoffOnRenewal: boolean;
   /** The header blocks the current thread has read, by name (`stickyHeaders`). */
   private sentHeaders: SentHeaders = new Map();
   /** Steers the provider kept past their turn, which it never takes again. */
@@ -2985,7 +2992,6 @@ class AgentSessionImpl implements AgentSession {
   constructor(args: ImplArgs) {
     this.key = args.key;
     this.session = args.session;
-    this.handoffOnRenewal = args.handoffOnRenewal;
     this.sessionId = args.session.id;
     this.modelSession = args.modelSession;
     this.modelProvider = args.modelProvider;
@@ -3697,7 +3703,13 @@ class AgentSessionImpl implements AgentSession {
       const previous = await this.deps.sessionRepository.predecessorOf(current.id);
       if (!previous) return undefined;
       const reason = previous.supersededFor ?? "reset";
-      if (reason === "daily" || reason === "idle" || reason === "reset") return current.createdAt;
+      // The successor records whether the reset carried anything. The
+      // active agent policy may have changed since that renewal.
+      if (
+        current.handoff === null &&
+        (reason === "daily" || reason === "idle" || reason === "reset")
+      )
+        return current.createdAt;
       current = previous;
     }
     throw new Error("Invalid session renewal chain");
@@ -3723,8 +3735,7 @@ class AgentSessionImpl implements AgentSession {
       return { openTasks: null, recent: [] };
     };
     const chatId = sink.romeSessionId;
-    const since =
-      this.carriesActions && !this.handoffOnRenewal ? await this.lastReset() : undefined;
+    const since = this.carriesActions ? await this.lastReset() : undefined;
     const actions = () =>
       this.carriesActions && handoffs.executedActions
         ? handoffs.executedActions(chatId, since).catch(() => null)
@@ -3803,6 +3814,8 @@ class AgentSessionImpl implements AgentSession {
       openCodeCandidate(this.selectionId)
     ) {
       this.carriesActions = true;
+      const held = await heldBy(this.deps.sessionRepository, old).catch(() => null);
+      this.handoff ??= held?.handoff ?? undefined;
       return;
     }
     const handoff = new AbortController();

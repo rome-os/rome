@@ -536,7 +536,10 @@ describe("continuation notice through Sessions", () => {
     expect(openai.calls).toHaveLength(1);
   });
 
-  it("lets a long GPT thread write its own note after leaving OpenCode", async () => {
+  it.each([
+    "tokens",
+    "page",
+  ])("lets GPT write its own note after leaving OpenCode when a thread exceeds the %s cap", async (cap) => {
     const oc = createProvider("opencode");
     const pick = "openai/gpt-6-luna";
     const make = () => createManager({ opencode: oc.provider, handoffs: handoffsOver() });
@@ -547,7 +550,17 @@ describe("continuation notice through Sessions", () => {
     });
     const gpt = await acquire(make(), pick);
     await chatTurn(gpt, "remember the decision");
-    await chatTurn(gpt, "x".repeat(70000));
+    if (cap === "page") {
+      for (let i = 0; i < 201; i++)
+        await webchatRepo.addMessage(
+          randomUUID(),
+          CHAT,
+          "assistant",
+          JSON.stringify([{ type: "text", content: "short reply" }]),
+          "turn-" + i,
+        );
+    }
+    await chatTurn(gpt, cap === "tokens" ? "x".repeat(70000) : "latest");
     await managers.pop()!.shutdown();
     Object.assign(loader.find(AGENT)!.definition, { systemPromptPrefix: "New setup." });
     const renewed = await acquire(make(), pick);
@@ -1028,9 +1041,10 @@ describe("continuation notice through Sessions", () => {
   });
 
   it.each([
-    false,
-    true,
-  ])("keeps a no-handoff reset fresh across setup (switch: %s)", async (switchProvider) => {
+    { switchProvider: false, enable: false },
+    { switchProvider: true, enable: false },
+    { switchProvider: true, enable: true },
+  ])("keeps a no-handoff reset fresh across setup %j", async ({ switchProvider, enable }) => {
     const policy = { freshSessionOnSetupChange: true, handoffOnRenewal: false };
     Object.assign(loader.find(AGENT)!.definition, { policy });
     const oc = createProvider("opencode");
@@ -1043,7 +1057,9 @@ describe("continuation notice through Sessions", () => {
             since && since.getTime() >= START + 900000 ? "- recent action" : "- pre-reset action",
         }),
       });
-    const pick = "opencode/google/gemini-3.8-flash";
+    const gemini = "opencode/google/gemini-3.8-flash";
+    const gpt = "openai/gpt-6-luna";
+    const pick = enable ? gpt : gemini;
     await chatTurn(await acquire(make(), pick), "pre-reset request");
     await managers.pop()!.shutdown();
     at(895);
@@ -1063,10 +1079,15 @@ describe("continuation notice through Sessions", () => {
     await chatTurn(reset, "start fresh", opener);
     await managers.pop()!.shutdown();
     Object.assign(loader.find(AGENT)!.definition, { systemPromptPrefix: "Now answer concisely." });
-    const renewed = await acquire(make(), switchProvider ? "openai/gpt-6-luna" : pick);
+    if (enable)
+      Object.assign(loader.find(AGENT)!.definition, {
+        policy: { ...policy, handoffOnRenewal: true },
+      });
+    const destination = switchProvider && !enable ? gpt : gemini;
+    const renewed = await acquire(make(), destination);
     expect(renewed.sessionId).not.toBe(reset.sessionId);
     await chatTurn(renewed, "after setup change");
-    const prompt = (switchProvider ? openai : oc).calls.at(-1)?.prompt;
+    const prompt = (destination === gpt ? openai : oc).calls.at(-1)?.prompt;
     expect(prompt).toContain("after setup change");
     expect(prompt).not.toContain("pre-reset");
     if (switchProvider) {

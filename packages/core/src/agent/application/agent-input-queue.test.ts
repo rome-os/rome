@@ -62,6 +62,33 @@ function setup(steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolved
 }
 
 describe("conversational input lane", () => {
+  it("keeps uncertain delivery but cancels an unsent follower when OpenCode closes", async () => {
+    const { queue, statuses } = setup();
+    const submit = (inputId: string) =>
+      queue.submit(
+        { inputId, prompt: inputId },
+        {
+          openCodeRoute: "google/gemini-3.8-flash",
+          onInputStatus(event) {
+            statuses.push(event);
+          },
+        },
+      );
+    const first = submit("first");
+    await queue.beforeSend(first.turnId);
+    queue.beginDispatch(first.turnId);
+    await queue.observe(
+      { type: "input_status", inputId: "first", state: "accepted" },
+      first.turnId,
+    );
+    const second = submit("second");
+    queue.finish(first.turnId);
+    queue.finish((await second.turn).id);
+    await tick();
+    expect(statuses.filter((e) => e.inputId === "first").at(-1)?.state).toBe("unknown");
+    expect(statuses.filter((e) => e.inputId === "second").at(-1)?.state).toBe("cancelled");
+  });
+
   it("reserves one turn before async startup, then steers in submission order", async () => {
     const s = setup();
     const a = s.submit("a");
