@@ -19,13 +19,14 @@ const CHANNELS: Record<string, string> = {
   "chat-unknown": "gone",
 };
 
-function facts() {
+function facts(inputState?: import("@rome-os/app-runtime").AgentInputState) {
   const seen = rs.fn((_ids: readonly number[], _chatId: string, _turnId: string) => undefined);
   const promptFacts = chatPromptFacts({
     keysOf: (_, ids) => [...ids],
     facts: {
       cancelledKeys: () => new Set<string>(),
-      linkOf: () => null,
+      linkOf: (sessionId, messageId) =>
+        inputState ? { sessionId, messageId, inputState, role: "prompt", turnId: null } : null,
       unseen: () => [AMBIENT],
       seen,
     },
@@ -73,6 +74,18 @@ describe("chatPromptFacts", () => {
     expect(await promptFacts.unseen("chat-unknown")).toEqual([read]);
     // So does a chat no channel opened.
     expect(await promptFacts.unseen("chat-none")).toEqual([read]);
+  });
+
+  it.each([
+    "queued",
+    "submitted",
+    "accepted",
+    "cancelled",
+    "consumed",
+  ] as const)("checks a stored %s quote even without a platform copy", (state) => {
+    expect(facts(state).promptFacts.suppressesReply?.("chat-telegram", 42)).toBe(
+      state !== "consumed",
+    );
   });
 
   it("passes what a turn was shown through", () => {

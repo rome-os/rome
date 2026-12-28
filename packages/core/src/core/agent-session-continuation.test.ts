@@ -167,6 +167,7 @@ describe("continuation notice through Sessions", () => {
       handoffs?: (resolver: ModelResolver) => RenewalHandoffs;
       opencode?: ModelProvider;
       beforeModel?: () => void;
+      terminal?: "result" | "error";
       openCodeModels?: ReadonlySet<string>;
       /** Codex runs on the Rome credits login, with ChatGPT the default. */
       creditsLogin?: boolean;
@@ -208,14 +209,23 @@ describe("continuation notice through Sessions", () => {
         ...(options.handoffs ? { handoffs: options.handoffs(modelResolver) } : {}),
         ...(options.onRomeCredits ? { onRomeCredits: options.onRomeCredits } : {}),
         agentLoader: loader,
-        turnMiddleware: options.beforeModel
-          ? {
-              async run(_turn, next) {
-                options.beforeModel?.();
-                await next();
-              },
-            }
-          : undefined,
+        turnMiddleware:
+          options.beforeModel || options.terminal
+            ? {
+                async run(turn, next) {
+                  if (options.terminal) {
+                    turn.emit(
+                      options.terminal === "error"
+                        ? { type: "error", error: "refused" }
+                        : { type: "result", content: "handled" },
+                    );
+                    return;
+                  }
+                  options.beforeModel?.();
+                  await next();
+                },
+              }
+            : undefined,
         sessionRepository,
         sessionSettings: new ChatSessionSettings({ webchatRepo: webchatRepo }),
         systemPrompts,
@@ -461,6 +471,44 @@ describe("continuation notice through Sessions", () => {
     }
     expect(started).toHaveBeenCalledTimes(change ? 0 : 1);
     expect(openai.calls).toHaveLength(change ? 0 : 1);
+    expect(oc.calls).toHaveLength(0);
+  });
+
+  it.each([
+    "result",
+    "error",
+  ] as const)("settles dashboard and platform prompts on middleware %s without dispatch", async (terminal) => {
+    const oc = createProvider("opencode");
+    const manager = createManager({ opencode: oc.provider, terminal });
+    const session = await acquire(manager, "opencode/google/gemini-3.8-flash");
+    const dashboard: string[] = [];
+    const platform: string[] = [];
+    const first = session.submit(
+      { prompt: "dashboard", inputId: "one" },
+      {
+        onInputStatus(event) {
+          dashboard.push(event.state);
+        },
+      },
+    );
+    for await (const _ of (await first.turn).events()) {
+      /* drain */
+    }
+    const second = await startAfter(
+      session,
+      { prompt: "platform" },
+      {
+        onPlatformInput: async (_, state) => {
+          if (state !== "ended") platform.push(state);
+        },
+      },
+    );
+    for await (const _ of second.events()) {
+      /* drain */
+    }
+    const expected = terminal === "error" ? "cancelled" : "consumed";
+    expect(dashboard.at(-1)).toBe(expected);
+    expect(platform.at(-1)).toBe(expected);
     expect(oc.calls).toHaveLength(0);
   });
 
