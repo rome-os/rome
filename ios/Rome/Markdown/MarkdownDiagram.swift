@@ -13,6 +13,7 @@ struct MarkdownDiagram<Fallback: View>: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.chatImage) private var chatImage
     @State private var drawing: DiagramDrawing?
     @State private var opened = false
 
@@ -24,7 +25,7 @@ struct MarkdownDiagram<Fallback: View>: View {
         let key = key
         // A drawing made before, by this row or another, shows at once, so a
         // reused row keeps its height.
-        let drawing = self.drawing?.key == key ? self.drawing : DiagramDrawing.cached(key)
+        let drawing = self.drawing?.key == key ? self.drawing : chatImage?.diagrams[key] ?? DiagramDrawing.cached(key)
         Group {
             if let drawing, let image = drawing.image {
                 Image(uiImage: image)

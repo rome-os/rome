@@ -11,6 +11,7 @@ struct Mascot: View {
     var blinks = false
     /// Counts taps: each new one plays the next reaction, cutting off the last.
     var pokes = 0
+    var ink = Palette.fg
 
     /// The paths' own size; the launch image uses it too.
     static let viewBox = MascotPaths.viewBox
@@ -96,13 +97,13 @@ struct Mascot: View {
         GeometryReader { geometry in
             let scale = geometry.size.width / Self.viewBox.width
             ZStack {
-                SVGShape(MascotPaths.body, viewBox: Self.viewBox).fill(Palette.fg)
+                SVGShape(MascotPaths.body, viewBox: Self.viewBox).fill(ink)
                 ZStack {
-                    SVGShape(MascotPaths.headFill, viewBox: Self.viewBox).fill(Palette.fg)
-                    SVGShape(MascotPaths.headRing, viewBox: Self.viewBox).fill(Palette.fg)
+                    SVGShape(MascotPaths.headFill, viewBox: Self.viewBox).fill(ink)
+                    SVGShape(MascotPaths.headRing, viewBox: Self.viewBox).fill(ink)
                     SVGShape(MascotPaths.screen, viewBox: Self.viewBox).fill(Palette.bg)
                     SVGShape(MascotPaths.screen, viewBox: Self.viewBox)
-                        .stroke(Palette.fg, style: StrokeStyle(lineWidth: 4 * scale, lineCap: .round, lineJoin: .round))
+                        .stroke(ink, style: StrokeStyle(lineWidth: 4 * scale, lineCap: .round, lineJoin: .round))
                     ZStack {
                         eye(MascotPaths.leftEye, scale: scale)
                         eye(MascotPaths.rightEye, scale: scale)
@@ -119,9 +120,9 @@ struct Mascot: View {
 
     private func eye(_ path: String, scale: CGFloat) -> some View {
         ZStack {
-            SVGShape(path, viewBox: Self.viewBox).fill(Palette.fg)
+            SVGShape(path, viewBox: Self.viewBox).fill(ink)
             SVGShape(path, viewBox: Self.viewBox)
-                .stroke(Palette.fg, style: StrokeStyle(lineWidth: 2 * scale, lineJoin: .round))
+                .stroke(ink, style: StrokeStyle(lineWidth: 2 * scale, lineJoin: .round))
         }
     }
 }

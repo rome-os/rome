@@ -583,6 +583,17 @@ A read-only copy of chosen turns of a dashboard chat, or of one file from its [o
 - Known limits: a line of a `pictures` block that shows as text, such as one that names a path on a computer, is still listed. An attachment Rome saved from an email has no record of its source, so a chat link does not carry it. A file whose message links it by a relative path, by a path with a bare space, or in raw HTML, is not listed. A file linked by a reference link (`[plan][p]`) is listed and included, though the message shows that link as plain text. So is one in a footnote nothing refers to, in a `$$` block, or after a backtick or an image address that is never closed. A bare address inside square brackets is read with the closing bracket, so its file is listed as gone. An address on the instance counts by its host alone, whether `http` or `https`, and not at all when it names a port the page leaves out. A path written with a named character reference other than `&amp;`, `&lt;`, `&gt;`, `&quot;` and `&apos;` is read as written, so its file can be listed as gone and reads "Not shared". A file a project panel on the same page shows still reads "Not shared" in the messages unless the link carries it. Share latest version pressed just after another admin stopped sharing the file makes a new link rather than keeping the address. Share pressed just after the same file was shared from another chat copies that link as it is. Share latest version confirmed just after another chat updated the link still puts this copy on it. The check for a chat on a connection reads the chat the request names, so a helper under such a chat, named directly, is not refused. A shown copy recorded before Rome kept the file it was read from is judged by the path it was shown from. A project file whose save wrote the file but failed to commit it, and whose edits were then discarded, can still be shared with the text that save wrote, since the editor counts the disk as unchanged.
 - All of an owner's links are also listed together, newest first, each with the chat it came from. The iOS and Android apps list them only there, in their Settings, a file link by a document icon and a chat link by speech bubbles, and their owner copies, shares or revokes any of them there. A visitor's list holds only their own links.
 
+## Share image
+
+A picture of chosen turns of a dashboard chat, drawn on the phone by the iOS app.
+
+- It starts from the same share mode as a [share link](#share-link) and takes the same picked turns, whole. Create image and Create link are two results of one pick, and neither depends on the other.
+- The phone draws it and keeps it only for its preview. Nothing is sent to the instance and no link is made. Closing the preview goes back to share mode with the turns still picked.
+- It shows what was said, in the chat's order and in the app's light or dark look: text, formatting, tables, code, diagrams and pictures, over a small Rome mark. Tables and code wrap, since a picture does not scroll. A file shows by its name.
+- It leaves out cards, tool lines, errors, times, reactions and the quote a reply draws. A pick with nothing to draw makes no image.
+- Every picture loads first. When one does not, no image is made and share mode says so.
+- It is as wide as a chat on a phone, whatever the device. A long pick is drawn at a lower resolution, and one too long for that asks for fewer messages.
+
 ## Delivery
 
 How a message Rome sends stands with its platform: pending, sent or failed. Only a message from Rome has one.

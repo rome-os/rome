@@ -260,6 +260,7 @@ struct MarkdownImageView: View {
     @Environment(\.assetLoader) private var assetLoader
     @Environment(\.apiFileLoader) private var apiLoader
     @Environment(\.instancePictures) private var pictures
+    @Environment(\.chatImage) private var chatImage
     @State private var image: CGImage?
     @State private var failed = false
 
@@ -274,8 +275,11 @@ struct MarkdownImageView: View {
         self.src = src
         self.onOpen = onOpen
         // Already in memory, it shows in the first frame, with no spinner.
-        _image = State(initialValue: StoredImageCache.shared.image(StoredImageCache.shared.key("md|\(source)")))
+        _image = State(initialValue: StoredImageCache.shared.image(StoredImageCache.shared.key(Self.cacheName(source))))
     }
+
+    /// Where the picture is kept.
+    nonisolated static func cacheName(_ source: ImageSource) -> String { "md|\(source)" }
 
     var body: some View {
         Group {
@@ -289,7 +293,7 @@ struct MarkdownImageView: View {
                 MediaTile(kind: media.kind, link: media.link, label: alt)
                     .frame(maxWidth: .infinity)
                     .frame(height: 120)
-            } else if let image {
+            } else if let image = chatImage?.pictures[Self.cacheName(source)] ?? image {
                 Color.clear
                     .aspectRatio(CGFloat(image.width) / CGFloat(max(1, image.height)), contentMode: .fit)
                     .frame(maxWidth: .infinity, maxHeight: Self.maxHeight)
@@ -325,7 +329,7 @@ struct MarkdownImageView: View {
             // A thumbnail of the size it shows at, not the original. The viewer fetches the original.
             let (source, pictures, assetLoader, apiLoader) = (source, pictures, assetLoader, apiLoader)
             image = try await StoredImageCache.shared.load(
-                "md|\(source)", maxPixel: Self.pixels, keeping: ImageFetch.keeping(source, pictures: pictures)
+                Self.cacheName(source), maxPixel: Self.pixels, keeping: ImageFetch.keeping(source, pictures: pictures)
             ) { etag in
                 try await ImageFetch.picture(
                     source, width: Int(Self.pixels), etag: etag, pictures: pictures,

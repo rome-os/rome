@@ -513,18 +513,25 @@ struct PrimaryButton: View {
 /// The neutral filled capsule (54 pt).
 struct SecondaryButton: View {
     let title: LocalizedStringKey
+    var loading = false
+    var disabled = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Text(title)
-                .romeFont(17, .semibold)
-                .foregroundStyle(Palette.fg)
-                .frame(maxWidth: .infinity)
-                .frame(height: 54)
-                .background(Palette.fill, in: Capsule())
-                .contentShape(Capsule())
+            HStack(spacing: 10) {
+                if loading { Spinner(size: 18, lineWidth: 2.4, color: Palette.sub) }
+                Text(title)
+                    .romeFont(17, .semibold)
+            }
+            .foregroundStyle(Palette.fg)
+            .frame(maxWidth: .infinity)
+            .frame(height: 54)
+            .background(Palette.fill, in: Capsule())
+            .opacity(disabled ? 0.4 : 1)
+            .contentShape(Capsule())
         }
         .buttonStyle(PressScaleStyle(scale: 0.98))
+        .disabled(loading || disabled)
     }
 }

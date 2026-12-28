@@ -93,6 +93,10 @@ final class ChatShareFlow {
     private(set) var filesFailed = false
     /// The files the guardian took off, by id. Every other file goes along.
     private var leftOut: Set<String> = []
+    /// The picked turns drawn as an image, up in its preview.
+    var image: ChatImage?
+    /// The image is being drawn: its pictures load first.
+    private(set) var drawing = false
     /// The Files sheet is up.
     var showingFiles = false
     @ObservationIgnored private var listing: Task<Void, Never>?
@@ -248,8 +252,34 @@ final class ChatShareFlow {
         }
     }
 
-    /// The share sheet or the Files sheet is up over the chat.
-    var coversChat: Bool { outgoing != nil || showingFiles }
+    /// The picked turns' rows an image shows, in transcript order.
+    var imageRows: [TranscriptRow] {
+        guard let chat, let picked = selection, let turns else { return [] }
+        return ChatImage.rows(chat.rows, turns: turns, picked: picked) { chat.info(for: $0) }
+    }
+
+    /// Draws the picked turns as an image on this device and opens its
+    /// preview. Nothing leaves the device, and share mode stays under it.
+    func createImage(loaders: ChatImage.Loaders, look: ChatImage.Look) async {
+        guard let chat, !drawing, !creating else { return }
+        let rows = imageRows
+        guard !rows.isEmpty else { return }
+        let started = round
+        drawing = true
+        error = nil
+        defer { drawing = false }
+        do {
+            let made = try await ChatImage.make(rows.map { ($0, chat.info(for: $0)) }, loaders: loaders, look: look)
+            guard round == started else { return made.discard() }
+            image = made
+        } catch {
+            guard round == started else { return }
+            self.error = (error as? ChatImage.Failure ?? .drawing).text
+        }
+    }
+
+    /// The share sheet, the Files sheet or the image's preview is up over the chat.
+    var coversChat: Bool { outgoing != nil || showingFiles || image != nil }
 }
 
 // MARK: Views
@@ -348,8 +378,8 @@ extension View {
             }
     }
 
-    /// The composer, covered by Create link in share mode; also the share
-    /// sheet.
+    /// The composer, covered by Create link and Create image in share mode;
+    /// also the share sheet and the image's preview.
     @ViewBuilder
     func shareModeComposer(_ share: ChatShareFlow?) -> some View {
         if let share { modifier(ShareModeComposer(share: share)) } else { self }
@@ -432,6 +462,12 @@ private struct ShareModeBar: View {
 private struct ShareModeComposer: ViewModifier {
     @Bindable var share: ChatShareFlow
     @Environment(\.shareAgentName) private var agentName
+    @Environment(\.assetLoader) private var assetLoader
+    @Environment(\.apiFileLoader) private var apiLoader
+    @Environment(\.instancePictures) private var pictures
+    @Environment(\.instanceOrigin) private var origin
+    @Environment(\.taskLinks) private var taskLinks
+    @Environment(\.colorScheme) private var colorScheme
     @State private var barHeight: CGFloat = 0
 
     /// The files row makes the bar much taller than the composer, so the
@@ -459,9 +495,10 @@ private struct ShareModeComposer: ViewModifier {
                                 .transition(.opacity)
                         }
                         ShareFilesRow(share: share)
-                            .disabled(share.creating)
-                        PrimaryButton(title: "Create link", loadingTitle: "Creating…", loading: share.creating, disabled: share.count == 0 || share.listingFiles) {
-                            Task { await share.create(agentName: agentName) }
+                            .disabled(share.creating || share.drawing)
+                        HStack(spacing: 10) {
+                            linkButton
+                            imageButton
                         }
                     }
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { barHeight = $0 }
@@ -475,5 +512,20 @@ private struct ShareModeComposer: ViewModifier {
             ActivitySheet(items: outgoing.items)
                 .presentationDetents([.medium, .large])
         }
+        .fullScreenCover(item: $share.image) { ChatImagePreview(image: $0) }
+    }
+
+    private var linkButton: some View {
+        SecondaryButton(title: "Create link", loading: share.creating, disabled: share.count == 0 || share.listingFiles || share.drawing) {
+            Task { await share.create(agentName: agentName) }
+        }
+    }
+
+    private var imageButton: some View {
+        PrimaryButton(title: "Create image", loadingTitle: "Creating…", loading: share.drawing, disabled: share.creating || share.imageRows.isEmpty) {
+            let loaders = ChatImage.Loaders(asset: assetLoader, api: apiLoader, pictures: pictures, origin: origin)
+            Task { await share.createImage(loaders: loaders, look: .init(dark: colorScheme == .dark, taskLinks: taskLinks)) }
+        }
+        .accessibilityIdentifier("share-image")
     }
 }

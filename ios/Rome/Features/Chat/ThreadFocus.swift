@@ -486,7 +486,7 @@ extension EnvironmentValues {
 private struct ThreadFocusHitArea: ViewModifier {
     @Environment(\.threadFocusHitAreas) private var areas
     func body(content: Content) -> some View {
-        content.background { ThreadFocusMarker(areas: areas) }
+        content.background { if areas != nil { ThreadFocusMarker(areas: areas) } }
     }
 }
 

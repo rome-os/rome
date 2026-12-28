@@ -85,6 +85,7 @@ struct PictureTile: View {
     @Environment(\.assetLoader) private var assetLoader
     @Environment(\.apiFileLoader) private var apiLoader
     @Environment(\.instancePictures) private var pictures
+    @Environment(\.chatImage) private var chatImage
     @State private var image: CGImage?
     @State private var failed = false
 
@@ -98,8 +99,11 @@ struct PictureTile: View {
         self.aspect = aspect
         self.onOpen = onOpen
         // Already in memory, it shows in the first frame, with no spinner.
-        _image = State(initialValue: StoredImageCache.shared.image(StoredImageCache.shared.key("pic|\(source)")))
+        _image = State(initialValue: StoredImageCache.shared.image(StoredImageCache.shared.key(Self.cacheName(source))))
     }
+
+    /// Where the picture is kept.
+    nonisolated static func cacheName(_ source: ImageSource) -> String { "pic|\(source)" }
 
     /// The host of an outside picture without a leading `www.`.
     nonisolated static func hostLabel(_ host: String) -> String {
@@ -107,6 +111,7 @@ struct PictureTile: View {
     }
 
     var body: some View {
+        let image = chatImage?.pictures[Self.cacheName(source)] ?? image
         Color.clear
             .aspectRatio(aspect, contentMode: .fit)
             .overlay {
@@ -140,7 +145,8 @@ struct PictureTile: View {
                         .lineLimit(1)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(.regularMaterial, in: Capsule())
+                        // An image is drawn without materials.
+                        .background(chatImage == nil ? AnyShapeStyle(.regularMaterial) : AnyShapeStyle(Palette.elevated), in: Capsule())
                         .padding(6)
                         .allowsHitTesting(false)
                 }
@@ -151,7 +157,7 @@ struct PictureTile: View {
         do {
             let (source, pictures, assetLoader, apiLoader) = (source, pictures, assetLoader, apiLoader)
             image = try await StoredImageCache.shared.load(
-                "pic|\(source)", maxPixel: Self.pixels, keeping: ImageFetch.keeping(source, pictures: pictures)
+                Self.cacheName(source), maxPixel: Self.pixels, keeping: ImageFetch.keeping(source, pictures: pictures)
             ) { etag in
                 try await ImageFetch.picture(
                     source, width: Int(Self.pixels), etag: etag, pictures: pictures,

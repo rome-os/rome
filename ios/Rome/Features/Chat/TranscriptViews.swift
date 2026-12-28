@@ -475,6 +475,7 @@ struct UserImageTile: View {
     @Environment(\.assetLoader) private var assetLoader
     @Environment(\.apiFileLoader) private var apiLoader
     @Environment(\.instancePictures) private var pictures
+    @Environment(\.chatImage) private var chatImage
     @State private var loaded: CGImage?
     @State private var failed = false
 
@@ -501,7 +502,7 @@ struct UserImageTile: View {
     private var picture: CGImage? {
         switch image {
         case .local(let photo): return photo.thumbnail
-        case .stored: return loaded
+        case .stored(let upload): return chatImage?.pictures[Self.cacheName(upload, width: width)] ?? loaded
         }
     }
 
@@ -549,8 +550,8 @@ struct UserImageTile: View {
                 attachmentLabel(nil)
             }
         case .stored(let upload):
-            if let loaded {
-                Image(decorative: loaded, scale: 1).resizable().scaledToFill()
+            if let picture {
+                Image(decorative: picture, scale: 1).resizable().scaledToFill()
                     .accessibilityElement()
                     .accessibilityLabel("Photo")
             } else if !upload.isImage || (assetLoader == nil && apiLoader == nil) {
