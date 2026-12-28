@@ -21,6 +21,8 @@ final class TopicChatsStore {
     private(set) var loaded = false
     /// Why the last read failed; nil once one works.
     private(set) var loadError: APIError?
+    /// The instance answered the list at least once since the launch, and it was applied.
+    @ObservationIgnored private(set) var read = false
     /// Where the list is kept for the next launch; nil keeps nothing.
     @ObservationIgnored private let cache: TranscriptCache?
     private var statusToken: UUID?
@@ -275,12 +277,16 @@ final class TopicChatsStore {
                         setActivity(chat.activity, for: chat.id)
                     }
                     apply(Self.topics(in: all))
+                    read = true
                     cache?.keep(Kept(chats: chats.map(\.kept), pinnedAt: pinnedAt, mainUnread: mainUnread, mainChatId: mainChatId), as: .topics)
                 }
             } while refreshAgain || changedDuringRead
             refreshWork = nil
         }
     }
+
+    /// Waits for the read on its way, if any.
+    func settled() async { await refreshWork?.value }
 
     private func setPins(_ chats: [ConciergeChat]) {
         var pins: [String: Date] = [:]

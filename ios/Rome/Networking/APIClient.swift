@@ -13,6 +13,15 @@ enum APIError: Error, Equatable, LocalizedError {
     /// A file past the app's limit, such as an image of more than 20 MB.
     case tooLarge
 
+    /// The instance did not answer: no network, or a gateway answered in its place.
+    var isOutOfReach: Bool {
+        switch self {
+        case .offline, .network: return true
+        case .server(let status, _): return [502, 503, 504].contains(status)
+        default: return false
+        }
+    }
+
     var errorDescription: String? {
         switch self {
         case .unauthorized: return String(localized: "Session expired")
@@ -691,7 +700,8 @@ private final class CappedReceiver: NSObject, URLSessionDataDelegate, @unchecked
         do {
             try handle?.write(contentsOf: data)
         } catch {
-            finish(.failure(APIError.network))
+            // The phone's own failure, such as a full disk: the instance answered.
+            finish(.failure(error))
             dataTask.cancel()
         }
     }

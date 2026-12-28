@@ -64,6 +64,9 @@ final class ArchivedTopicsStore {
         }
     }
 
+    /// Waits for the read on its way, if any.
+    func settled() async { await refreshWork?.value }
+
     func chat(_ id: String) -> ConciergeChat? {
         chats.first { $0.id == id }
     }

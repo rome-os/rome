@@ -50,6 +50,18 @@ private final class Gate {
         #expect(!search.searching)
     }
 
+    /// A search nobody answered is not a search with no match.
+    @Test func aFailedSearchIsNotNoMatch() async {
+        let search = MessageSearch()
+        await search.run("ab") { _ in throw APIError.offline }
+        #expect(search.failed && !search.searching)
+        await search.run("ab") { _ in [] }
+        #expect(!search.failed && search.searched)
+        await search.run("ab") { _ in throw APIError.offline }
+        search.cancel(clearing: true)
+        #expect(!search.failed)
+    }
+
     /// The main Chat stays mounted under other pages: replies are marked read
     /// only while it shows, and once when it shows again.
     @Test func hiddenChatMarksNothingRead() async {

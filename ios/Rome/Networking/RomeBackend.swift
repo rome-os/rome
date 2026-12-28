@@ -603,7 +603,18 @@ final class LiveBackend: RomeBackend {
     func linkedFile(_ file: LinkedFile) async throws -> URL {
         let files = openedFiles, instance = APIClient.originString(client.origin), key = file.id, account = account
         let kept = await Task.detached(priority: .userInitiated) { files.entry(instance: instance, key: key) }.value
-        switch try await client.download(apiPath: file.readPath, percentEncodedQuery: file.query, limit: APIClient.outputLimit, ifNoneMatch: kept?.etag) {
+        let answer: APIClient.Download
+        do {
+            answer = try await client.download(apiPath: file.readPath, percentEncodedQuery: file.query, limit: APIClient.outputLimit, ifNoneMatch: kept?.etag)
+        } catch let error as APIError where error.isOutOfReach {
+            // The instance cannot be reached: the copy kept opens as it is.
+            guard let kept else { throw error }
+            return kept.url
+        } catch APIError.notFound {
+            await forget(file)
+            throw APIError.notFound
+        }
+        switch answer {
         case .unchanged:
             // Only asked with a kept copy's ETag.
             guard let kept else { throw APIError.network }
@@ -615,6 +626,13 @@ final class LiveBackend: RomeBackend {
         }
     }
 
+    /// Drops the copy kept of a file the instance says is gone, so it does
+    /// not open again without a network.
+    private func forget(_ file: LinkedFile) async {
+        let files = openedFiles, instance = APIClient.originString(client.origin), key = file.id
+        await Task.detached(priority: .utility) { files.remove(instance: instance, key: key) }.value
+    }
+
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind {
         guard let logical = file.logicalPath, let folder = logical.split(separator: "/").first else { return .file }
         // Encoded strictly, as the download is: a `+` would reach the server as a space.
@@ -622,7 +640,9 @@ final class LiveBackend: RomeBackend {
         let answer = try JSONDecoder().decode(JSONValue.self, from: data)
         switch answer["type"]?.string {
         case "directory": return .folder
-        case "missing": return .missing
+        case "missing":
+            await forget(file)
+            return .missing
         default: return .file
         }
     }

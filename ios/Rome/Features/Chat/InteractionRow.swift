@@ -43,7 +43,7 @@ struct InteractionRow: View {
     var body: some View {
         switch row {
         case .tools(_, let traceID, let count):
-            ToolSummary(count: count, calls: store.toolCalls[traceID]) { store.loadToolCalls(traceID) }
+            ToolSummary(count: count, calls: store.toolCalls[traceID], failed: store.failedToolCalls.contains(traceID)) { store.loadToolCalls(traceID) }
         case .approval(_, let part, _) where store.approvals[part.approvalId] != nil && SettledOutcome.folds(store.approvalStatus(part)):
             // Decided: folded to what it asked and how it ended, opening read only.
             let outcome = SettledOutcome.approval(store.approvalStatus(part), resolvedBy: store.approvals[part.approvalId]?.resolvedBy)

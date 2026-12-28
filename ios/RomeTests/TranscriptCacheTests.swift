@@ -296,6 +296,119 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         #expect(await cache("gone.romeos.cc").kept(.agentName, as: String.self) == "Ada")
     }
 
+    /// Past the cap the chat saved longest ago goes. A deleted chat goes at
+    /// once and a late save does not bring it back; one deleted elsewhere
+    /// goes with the next prune. The lists and the main chat's id stay.
+    @Test func goneChatsLeaveNoCopy() async {
+        defer { cleanUp() }
+        let kept = cache()
+        kept.setMainChat("concierge")
+        kept.keep("YoYo", as: .agentName)
+        for index in 0...TranscriptCache.maxChats {
+            kept.save(chat: "topic-\(index)", messages: [row(Double(index))])
+            written(kept)
+        }
+        #expect(!cache().keeps(chat: "topic-0"))
+        #expect(cache().keeps(chat: "topic-1"))
+
+        kept.remove(chat: "topic-1")
+        kept.save(chat: "topic-1", messages: [row(1)])
+        written(kept)
+        #expect(!cache().keeps(chat: "topic-1"))
+
+        kept.prune(keeping: ["topic-2"])
+        TranscriptCache.settle()
+        #expect(cache().keeps(chat: "topic-2") && !cache().keeps(chat: "topic-3"))
+        #expect(cache().mainChat() == "concierge")
+        #expect(await cache().kept(.agentName, as: String.self) == "YoYo")
+    }
+
+    /// At launch the copy of a chat in neither list goes, once both were read.
+    @Test func aLaunchDropsChatsDeletedElsewhere() async {
+        defer { cleanUp() }
+        let kept = cache("t")
+        for chat in ["concierge", "topic-1", "topic-2"] { kept.save(chat: chat, messages: [row(1, chat: chat)]) }
+        written(kept)
+        let backend = FakeBackend()
+        backend.chatsFail = true
+        backend.mainChat = ConciergeSessionInfo(id: "concierge", unread: 0)
+        backend.topicChats = [ConciergeChat(id: "topic-1", name: "Taxes", main: false)]
+        let workspace = workspace(backend)
+        await workspace.start()
+        TranscriptCache.settle()
+        #expect(cache("t").keeps(chat: "topic-2"))
+        backend.chatsFail = false
+        workspace.topics.refresh()
+        await workspace.pruneTranscripts()
+        TranscriptCache.settle()
+        #expect(cache("t").keeps(chat: "topic-1") && cache("t").keeps(chat: "concierge"))
+        #expect(!cache("t").keeps(chat: "topic-2"))
+        workspace.stop()
+    }
+
+    /// A folder kept under looser limits is trimmed at launch, offline and
+    /// with nothing written; a cache of an ended account removes nothing.
+    @Test func aLaunchTrimsAnOlderFolder() async throws {
+        defer { cleanUp() }
+        let kept = cache("t")
+        kept.save(chat: "old", messages: [row(1)])
+        kept.save(chat: "new", messages: [row(2)])
+        written(kept)
+        let old = root.appending(path: DraftStore.safe("t")).appending(path: "old.json")
+        try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-TranscriptCache.maxAge - 60)], ofItemAtPath: old.path(percentEncoded: false))
+
+        let accounts = AccountGeneration()
+        let ended = TranscriptCache(root: root, instance: "t", account: accounts.stamp())
+        accounts.end()
+        ended.trim()
+        ended.prune(keeping: [])
+        ended.remove(chat: "new")
+        TranscriptCache.settle()
+        #expect(FileManager.default.fileExists(atPath: old.path(percentEncoded: false)) && cache("t").keeps(chat: "new"))
+
+        let offline = FakeBackend()
+        offline.chatsFail = true
+        let workspace = workspace(offline)
+        await workspace.start()
+        TranscriptCache.settle()
+        #expect(!FileManager.default.fileExists(atPath: old.path(percentEncoded: false)) && cache("t").keeps(chat: "new"))
+        workspace.stop()
+    }
+
+    /// A list dropped because a pin was held says nothing about deleted chats.
+    @Test func aDroppedListPrunesNothing() async {
+        defer { cleanUp() }
+        let kept = cache("t")
+        kept.keep(TopicChatsStore.Kept(chats: [ConciergeChat(id: "topic-1", name: "Taxes", main: false)], pinnedAt: ["topic-1": .now], mainUnread: 0), as: .topics)
+        kept.save(chat: "topic-2", messages: [row(1, chat: "topic-2")])
+        written(kept)
+        let backend = FakeBackend()
+        backend.mainChat = ConciergeSessionInfo(id: "concierge", unread: 0)
+        backend.topicChats = [ConciergeChat(id: "topic-1", name: "Taxes", main: false), ConciergeChat(id: "topic-2", name: "Kyoto", main: false)]
+        let workspace = workspace(backend)
+        await workspace.keptShown()
+        workspace.topics.holdPin("topic-1")
+        await workspace.start()
+        #expect(!workspace.topics.read && workspace.archivedTopics.read)
+        TranscriptCache.settle()
+        #expect(cache("t").keeps(chat: "topic-2"))
+        workspace.stop()
+    }
+
+    /// Tool calls that could not be read are read again when asked.
+    @Test func failedToolCallsAreReadAgain() async {
+        let backend = FakeBackend()
+        backend.toolCallsFail = true
+        let store = TranscriptStore(sessionId: "concierge", kind: .concierge, backend: backend)
+        store.loadToolCalls("trace")
+        await until { store.failedToolCalls.contains("trace") }
+        #expect(store.toolCalls["trace"] == nil && store.failedToolCalls.contains("trace"))
+        backend.toolCallsFail = false
+        store.loadToolCalls("trace")
+        await until { store.toolCalls["trace"] != nil }
+        #expect(store.toolCalls["trace"] == [] && store.failedToolCalls.isEmpty)
+    }
+
     /// The server names the main chat: remembered for the next launch.
     @Test func remembersTheMainChat() async {
         defer { cleanUp() }

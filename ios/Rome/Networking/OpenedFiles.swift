@@ -3,7 +3,8 @@ import Foundation
 
 /// Files opened from a chat or the Outputs tab, kept on disk with their
 /// ETag, so opening one again only asks the instance whether it changed and
-/// downloads it only when it did. A file the server sent no ETag for is
+/// downloads it only when it did. With the instance out of reach, the copy
+/// kept opens as it is. A file the server sent no ETag for is
 /// downloaded each time.
 ///
 /// One folder per instance. Each file sits in a folder of its own under its
@@ -66,6 +67,13 @@ struct OpenedFiles: Sendable {
         // Never the file about to be shown.
         trim(sparing: folder)
         return url
+    }
+
+    /// The instance no longer has the file: its copy goes.
+    func remove(instance: String, key: String) {
+        let (folder, tag) = paths(instance: instance, key: key)
+        try? FileManager.default.removeItem(at: tag)
+        try? FileManager.default.removeItem(at: folder)
     }
 
     /// Every instance's folder but `instance`'s.

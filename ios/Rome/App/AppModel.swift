@@ -621,6 +621,7 @@ final class Workspace {
     func deleteTopic(_ chatId: String, stoppingWork: Bool = false) async -> Bool {
         guard (try? await backend.deleteChat(chatId, stoppingWork: stoppingWork)) != nil else { return false }
         dropTopic(chatId)
+        transcripts.remove(chat: chatId)
         // Its open tasks now belong to the main Chat, or have stopped.
         taskChats.resync()
         return true
@@ -689,6 +690,7 @@ final class Workspace {
         // Before anything is asked: an answer always lands over a kept list.
         await keptShown()
         guard !ended else { return }
+        transcripts.trim()
         watchInstance()
         taskChats.start()
         topics.start()
@@ -699,6 +701,18 @@ final class Workspace {
             if isGuardian, let apps = try? await backend.apps() { await shelve(AppLinks.mine(apps)) }
         }
         await openConcierge()
+        await pruneTranscripts()
+    }
+
+    /// Drops the kept messages of topic chats that are in neither list: they
+    /// were deleted elsewhere. Only once the instance answered both lists and
+    /// named the main chat.
+    func pruneTranscripts() async {
+        await topics.settled()
+        await archivedTopics.settled()
+        guard topics.read, archivedTopics.read, let mainChatServerID else { return }
+        let listed = (topics.chats + archivedTopics.chats).map(\.id)
+        transcripts.prune(keeping: Set(listed).union(topicStores.keys).union([mainChatServerID, concierge.sessionId]))
     }
 
     /// Reads the instance's settings (the Concierge's name, the AI usage

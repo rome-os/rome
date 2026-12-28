@@ -719,6 +719,26 @@
         }
       }
     },
+    "Could not load tool calls" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "工具调用加载失败"
+          }
+        }
+      }
+    },
+    "Could not search" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "搜索失败"
+          }
+        }
+      }
+    },
     "Could not turn it on" : {
       "localizations" : {
         "zh-Hans" : {
