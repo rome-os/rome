@@ -4987,45 +4987,49 @@ class AgentSessionImpl implements AgentSession {
             )
               throw new Error("Unsupported OpenCode input");
             await this.inputs.beforeSend(turnId);
-            if (openCode) {
-              if (sink.done) return;
-              if (this.closing) throw new Error("OpenCode session closed before dispatch");
-              const { model, modelThreadId } = this.modelSession;
-              if (!modelThreadId) throw new Error("Missing OpenCode thread");
-              // A worker may die after reading the input but before returning a result.
-              // Bind before dispatch, but never make an empty thread look like a resume.
-              if (!sink.lifecycleInterrupted && this.session.modelThreadId !== modelThreadId) {
-                if (this.session.modelThreadId) throw new Error("OpenCode thread mismatch");
-                this.session.recordTurn({ provider: "opencode", model, modelThreadId });
-                try {
+            const { model, modelThreadId } = this.modelSession;
+            let provisional = false;
+            try {
+              if (openCode) {
+                if (sink.done) return;
+                if (this.closing) throw new Error("OpenCode session closed before dispatch");
+                if (!modelThreadId) throw new Error("Missing OpenCode thread");
+                // A worker can die before its first result. Save the binding before dispatch,
+                // but keep it only if the adapter actually handed the input to the worker.
+                if (!sink.lifecycleInterrupted && this.session.modelThreadId !== modelThreadId) {
+                  if (this.session.modelThreadId) throw new Error("OpenCode thread mismatch");
+                  provisional = true;
+                  this.session.recordTurn({ provider: "opencode", model, modelThreadId });
                   await this.deps.sessionRepository.save(this.session);
-                } catch (error) {
-                  this.session.recordTurn({ provider: "opencode", model });
-                  throw error;
                 }
-                if (sink.lifecycleInterrupted || sink.done || this.closing) {
-                  this.session.recordTurn({ provider: "opencode", model });
-                  await this.deps.sessionRepository.save(this.session);
-                } else {
-                  this.sessionPin = { providerId: "opencode", model };
+                if (sink.done) return;
+                if (this.closing) throw new Error("OpenCode session closed before dispatch");
+                if (sink.lifecycleInterrupted) {
+                  this.finalizeTurn(sink, { type: "result", content: "" });
+                  return;
                 }
               }
-              if (sink.done) return;
-              if (this.closing) throw new Error("OpenCode session closed before dispatch");
-              if (sink.lifecycleInterrupted) {
-                this.finalizeTurn(sink, { type: "result", content: "" });
-                return;
+              // The login kind this turn is sent under; Codex holds a queued turn to it.
+              sink.loginKind = this.modelSession.loginKind;
+              await this.modelSession.sendUserInput({
+                inputId: input.inputId,
+                text: mwInput.prompt,
+                images: input.images,
+                reasoningEffort: mwInput.reasoningEffort,
+                ...(openCode && {
+                  onWorkerDispatch: () => {
+                    sink.workerDispatch = "started";
+                    this.sessionPin = { providerId: "opencode", model };
+                  },
+                }),
+              });
+              provisional = false;
+            } finally {
+              if (provisional && sink.workerDispatch === "pending") {
+                this.session.recordTurn({ provider: "opencode", model });
+                await this.deps.sessionRepository.save(this.session);
               }
-              sink.workerDispatch = "started";
             }
-            // The login kind this turn is sent under; Codex holds a queued turn to it.
-            sink.loginKind = this.modelSession.loginKind;
-            await this.modelSession.sendUserInput({
-              inputId: input.inputId,
-              text: mwInput.prompt,
-              images: input.images,
-              reasoningEffort: mwInput.reasoningEffort,
-            });
             if (openCode && firstContext) this.threadContextInjected = true;
             // Taking the input may have replaced a Claude query, and its login kind.
             sink.loginKind = this.modelSession.loginKind;

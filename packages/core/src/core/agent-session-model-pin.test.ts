@@ -178,6 +178,7 @@ describe("agent model pins through Sessions", () => {
 
   it.each([
     "worker exit",
+    "local refusal",
     "exit during setup",
     "exit after supersession",
     "submitted write failure",
@@ -221,6 +222,8 @@ describe("agent model pins through Sessions", () => {
         onInputStatus: async ({ state }) => {
           states.push(state);
           if (state !== "submitted") return;
+          if (failure === "local refusal")
+            rs.spyOn(native, "sendUserInput").mockRejectedValueOnce(new Error("closed"));
           if (failure === "submitted write failure") throw new Error("status unavailable");
           if (failure === "exit after supersession") {
             session.submit(

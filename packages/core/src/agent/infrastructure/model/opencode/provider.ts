@@ -26,6 +26,7 @@ export type OpenCodeDriver = (
 ) => Promise<void>;
 
 interface Pending {
+  onWorkerDispatch?(): void;
   inputId?: string;
   text: string;
   stop: AbortController;
@@ -89,6 +90,7 @@ export function openCodeProvider(
             throw new Error("Unsupported OpenCode input");
           await new Promise<void>((resolve, reject) => {
             pending = {
+              onWorkerDispatch: input.onWorkerDispatch,
               text: input.text,
               inputId: input.inputId,
               stop: new AbortController(),
@@ -116,6 +118,8 @@ export function openCodeProvider(
                 throw new Error("OpenCode thread mismatch");
               resolve(session(worker.sessionID));
               for await (const item of inbox.iter()) {
+                if (closed || item !== pending) break;
+                item.onWorkerDispatch?.();
                 const terminal = await worker.run({
                   inputId: item.inputId,
                   text: item.text,

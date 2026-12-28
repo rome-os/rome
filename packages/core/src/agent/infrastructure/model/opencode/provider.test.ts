@@ -69,9 +69,11 @@ it("fails a send before acceptance without a duplicate terminal", async () => {
   const session = await fixture(async () => {
     throw new Error("private payload");
   }).openSession(params);
-  await expect(session.sendUserInput(input)).rejects.toThrow(
+  const onWorkerDispatch = rs.fn();
+  await expect(session.sendUserInput({ ...input, onWorkerDispatch })).rejects.toThrow(
     /^OpenCode session stopped unexpectedly$/,
   );
+  expect(onWorkerDispatch).toHaveBeenCalledOnce();
   expect((await session.events[Symbol.asyncIterator]().next()).done).toBe(true);
   expect(session.needsNewThread).not.toBe(true);
   await Promise.all([session.close(), session.close()]);

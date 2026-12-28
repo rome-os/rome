@@ -64,6 +64,43 @@ function setup(steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolved
 }
 
 describe("conversational input lane", () => {
+  it("does not dispatch when the worker exits in the submitted callback", async () => {
+    const { queue } = setup();
+    let fail!: () => void;
+    const run = rs.fn(async () => {
+      throw new Error("unexpected dispatch");
+    });
+    const session = await openCodeProvider(async (_, use) => {
+      void use({ sessionID: "worker", run });
+      await new Promise<never>((_, reject) => {
+        fail = () => reject(new Error("lost worker"));
+      });
+    }).openSession({
+      thread: { kind: "new" },
+      config: {
+        model: "google/gemini-3.8-flash",
+        systemPrompt: "test",
+        workingDir: "/tmp",
+        builtinTools: [],
+      },
+      tools: NO_ROME_TOOLS,
+    });
+    const first = queue.submit(
+      { inputId: "first", prompt: "first" },
+      {
+        onInputStatus: ({ state }) => {
+          if (state === "submitted") fail();
+        },
+      },
+    );
+    const onWorkerDispatch = rs.fn();
+    await queue.beforeSend(first.turnId);
+    await expect(session.sendUserInput({ text: "first", onWorkerDispatch })).rejects.toThrow();
+    expect(onWorkerDispatch).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    await session.close();
+  });
+
   it.each([
     false,
     true,
