@@ -201,6 +201,12 @@
     <string name="stop_voice_input">Stop voice input</string>
     <string name="transcribing">Transcribing</string>
     <string name="listening">Listening</string>
+    <string name="release_to_send">Release to send</string>
+    <string name="release_to_cancel">Release to cancel</string>
+    <string name="release_to_edit">Release to edit</string>
+    <string name="hold_edit">Edit</string>
+    <string name="hold_hint">Next time, hold the microphone while you talk and release to send.</string>
+    <string name="hold_again">The microphone is allowed. Hold again to talk.</string>
     <string name="voice_error">Listening stopped after an error</string>
     <string name="voice_time_limit">Listening stopped after 10 minutes</string>
     <string name="voice_no_speech">Listening stopped after 30 seconds without speech</string>
