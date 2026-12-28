@@ -243,27 +243,26 @@ export class AgentRunner {
       promptPreview: params.prompt.slice(0, 200),
     });
 
-    const threadContext = await this.withChatId(params.threadContext);
-    // The chat's setup, read before the session opens so it opens on the
-    // chat's model.
-    const setup = await readTurnSetup(this.turnOpening, {
-      agentName: params.agentName,
-      namedChat: params.romeSessionId,
-      threadContext,
-    });
-    const held = { submitted: false };
-    let session: AgentSession | undefined;
-    const chat = threadContext
-      ? threadChatOf(threadContext, params.romeSessionId)
-      : params.romeSessionId;
     const reservation = await reservePlatformPrompt(
-      setup,
-      chat,
+      params.romeSessionId,
       params.platformMessageId,
       this.runLineDeps,
       this.webchatRepo,
     );
+    const held = { submitted: false };
+    let session: AgentSession | undefined;
+    let setup: TurnSetup | null | undefined;
+    let chat = params.romeSessionId;
     try {
+      const threadContext = await this.withChatId(params.threadContext);
+      if (threadContext) chat = threadChatOf(threadContext, chat);
+      setup = await readTurnSetup(this.turnOpening, {
+        agentName: params.agentName,
+        namedChat: params.romeSessionId,
+        threadContext,
+      });
+      const route = messageRoute(setup).expectedOpenCodeRoute;
+      if (route) await reservation?.reserve(route);
       const openedKey = explicitSessionId
         ? await this.webchatRepo?.continuityKeyOfSession(explicitSessionId)
         : requestedChannelThreadKey;
@@ -296,7 +295,8 @@ export class AgentRunner {
       yield* this.runAcquired(session, params, threadContext, setup, held);
       if (!held.submitted) await reservation?.cancel();
     } catch (error) {
-      if (!held.submitted)
+      if (setup === undefined) await reservation?.cancel();
+      else if (!held.submitted)
         await cancelRefusedPrompt(
           error,
           setup,
@@ -354,7 +354,7 @@ export class AgentRunner {
     const opening = setup?.opening;
     if (params.shouldRun && !params.shouldRun()) return;
     const promptLink = platformPrompt(
-      conversation,
+      lines?.prompt != null ? { ...conversation, promptPersisted: true } : conversation,
       params.platformMessageId,
       lines?.prompt,
       this.runLineDeps?.links,

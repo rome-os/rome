@@ -187,10 +187,19 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
 
         log.info("agent.session.runTurn received", baseLogFields);
 
+        const { romeSessionId: namedChat, ...sessionInit } = req.init ?? {};
+        const reservation = await reservePlatformPrompt(
+          namedChat,
+          req.platformMessageId,
+          this.runLineDeps,
+          this.webchatRepo,
+        );
         let workingDir: string | undefined;
         try {
           workingDir = await this.resolveRunWorkingDir(req);
         } catch (err) {
+          await reservation?.cancel();
+          await this.unopened(req, namedChat);
           log.warn("agent.session.runTurn rejected working dir", {
             ...baseLogFields,
             requestedWorkingDir: req.init?.workingDir,
@@ -203,7 +212,6 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // run an agent — a nested subagent run (e.g. blocking `system:summon`) by
         // construction. Mark it so `rome.session.acquire` labels these opens
         // `is_subagent=true`; the top-level manager itself is `isSubagent=false`.
-        const { romeSessionId: namedChat, ...sessionInit } = req.init ?? {};
         // The chat's setup, read before the session opens so it opens on the
         // chat's model.
         const setup = await readTurnSetup(this.turnOpening, {
@@ -211,6 +219,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
           namedChat,
           threadContext: sessionInit.threadContext,
         }).catch(async (err: unknown) => {
+          await reservation?.cancel();
           await this.unopened(req, namedChat);
           throw err;
         });
@@ -225,13 +234,8 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // that lets it go (docs/concepts/sessions.md#session-in-use).
         let acquired: AgentSession | undefined;
         try {
-          await reservePlatformPrompt(
-            setup,
-            promptChat,
-            req.platformMessageId,
-            this.runLineDeps,
-            this.webchatRepo,
-          );
+          const route = messageRoute(setup).expectedOpenCodeRoute;
+          if (route) await reservation?.reserve(route);
           const openedKey = req.sessionId
             ? await this.webchatRepo?.continuityKeyOfSession(req.sessionId)
             : req.key.channelThreadKey;
@@ -341,7 +345,7 @@ export class AgentSessionBridge implements AgentSessionChildBridge {
         // Use the same origin for queue admission and the turn observer.
         const initiatedBy = req.platformMessageId ? "user" : "system";
         const promptLink = platformPrompt(
-          conversation,
+          lines?.prompt != null ? { ...conversation, promptPersisted: true } : conversation,
           req.platformMessageId,
           lines?.prompt,
           this.runLineDeps?.links,

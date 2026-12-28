@@ -1,4 +1,4 @@
-import { interruptedInputState } from "../sessions/turn-links.js";
+import { interruptedInputState, reservedOpenCodeModel } from "../sessions/turn-links.js";
 import { canonicalModelSelection } from "@rome/api-types/models";
 import type { StoredDeviceFolder } from "@rome/api-types/devices";
 import { assertWidgetAlone, assertWidgetAloneInContent } from "./widget-message.js";
@@ -1450,7 +1450,14 @@ export class WebChatRepository {
   ): Promise<void> {
     await this.db
       .update(romeAgentMessages)
-      .set({ turnId, ...(inputState ? { inputState } : {}), inputOpenCodeModel })
+      .set({
+        turnId,
+        ...(inputState ? { inputState } : {}),
+        inputOpenCodeModel:
+          turnId === null && inputState === "queued"
+            ? sql`coalesce(${romeAgentMessages.inputOpenCodeModel}, ${inputOpenCodeModel ?? reservedOpenCodeModel(sessionId)})`
+            : inputOpenCodeModel,
+      })
       .where(
         and(
           eq(romeAgentMessages.sessionId, sessionId),

@@ -322,7 +322,7 @@ object Transcript {
     private fun answers(messages: List<ChatMessage>, parsed: List<List<Part>>): Map<String, JsonElement> {
         val out = mutableMapOf<String, JsonElement>()
         for ((index, message) in messages.withIndex()) {
-            if (!message.isUser) continue
+            if (!message.isUser || message.inputState == "cancelled") continue
             for (part in parsed[index]) if (part is Part.Answer) out[part.messageId ?: part.toolUseId] = part.output
         }
         return out
