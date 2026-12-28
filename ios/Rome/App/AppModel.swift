@@ -272,10 +272,18 @@ final class Workspace {
             await self.shelve(AppLinks.mine(apps))
             return apps
         }
-        // One list may be read while the other still shows what was kept.
-        topics.onRead = { [weak self] in self?.archivedTopics.dropKept(active: $0) }
-        archivedTopics.onRead = { [weak self] in self?.topics.dropKept(archived: $0) }
+        topics.onRead = { [weak self] in self?.settleTopicGroups() }
+        archivedTopics.onRead = { [weak self] in self?.settleTopicGroups() }
         keptRead = Task { [weak self] in await self?.showKept() }
+    }
+
+    /// The active and the archived topic chats are read apart, and either read
+    /// can fail. A chat in both is where the newer list has it.
+    private func settleTopicGroups() {
+        let both = Set(topics.chats.map(\.id)).intersection(archivedTopics.chats.map(\.id))
+        let archived = both.filter { archivedTopics.ages.age(of: $0) > topics.ages.age(of: $0) }
+        topics.drop(archived)
+        archivedTopics.drop(both.subtracting(archived))
     }
 
     /// The read of the lists kept on this phone, from the launch.

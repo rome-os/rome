@@ -208,9 +208,10 @@ struct TopicChatScreen: View {
     }
 
     /// Read only while it is the chat on screen: never under an instance
-    /// page's sheet, the Agent page or the drawer.
+    /// page's sheet, the Agent page or the drawer. A chat that failed to load
+    /// showed nothing to read.
     private func markRead(_ store: TranscriptStore) {
-        guard store.threadFocus == nil else { return }
+        guard store.threadFocus == nil, store.showsMessages else { return }
         guard visibleChat == store.sessionId || (chatId != nil && visibleChat == chatId) else { return }
         // Before the read: the open reads where the unread messages start.
         store.beginOpen()

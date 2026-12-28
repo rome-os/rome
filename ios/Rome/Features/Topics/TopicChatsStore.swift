@@ -23,8 +23,10 @@ final class TopicChatsStore {
     private(set) var loadError: APIError?
     /// A list read from the instance shows, not only a kept one.
     @ObservationIgnored private(set) var read = false
-    /// Told of each list read, once it shows.
-    @ObservationIgnored var onRead: ([ConciergeChat]) -> Void = { _ in }
+    /// How new each chat's place in this list is.
+    @ObservationIgnored private(set) var ages = ListAges()
+    /// Called once each list read shows.
+    @ObservationIgnored var onRead: () -> Void = {}
     /// Where the list is kept for the next launch; nil keeps nothing.
     @ObservationIgnored private let cache: TranscriptCache?
     @ObservationIgnored private var keepWork: Task<Void, Never>?
@@ -128,12 +130,9 @@ final class TopicChatsStore {
         apply(kept.chats)
     }
 
-    /// Takes chats the instance just listed as archived out of a kept list
-    /// that no read has replaced yet.
-    func dropKept(archived: [ConciergeChat]) {
-        guard !read, loaded else { return }
-        let ids = Set(archived.map(\.id))
-        apply(chats.filter { !ids.contains($0.id) })
+    /// Takes out chats a newer list holds as archived.
+    func drop(_ ids: Set<String>) {
+        if !ids.isEmpty { apply(chats.filter { !ids.contains($0.id) }) }
     }
 
     /// Keeps the list once the changes of this step are all in.
@@ -305,7 +304,8 @@ final class TopicChatsStore {
                     }
                     apply(Self.topics(in: all))
                     read = true
-                    onRead(chats)
+                    ages.read(askedAt: asked)
+                    onRead()
                 }
             } while refreshAgain || renamedDuringRead
             refreshWork = nil
@@ -372,6 +372,7 @@ final class TopicChatsStore {
     /// A chat this app just started: listed now, ahead of the next refetch,
     /// under the pinned chats, where the newest chat goes.
     func add(_ chat: ConciergeChat) {
+        ages.note(chat.id)
         guard !chat.main, !chats.contains(where: { $0.id == chat.id }) else { return }
         var list = chats
         list.insert(chat, at: list.firstIndex(where: { pinnedAt[$0.id] == nil }) ?? list.endIndex)

@@ -262,6 +262,51 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         archived.stop()
     }
 
+    /// Restored elsewhere after both lists were read: the newer active list
+    /// alone moves the chat back. A chat archived here stays archived when an
+    /// active list asked for before that still names it.
+    @Test func theNewerListPlacesTheChat() async {
+        defer { cleanUp() }
+        let chat = ConciergeChat(id: "topic-1", name: "Taxes", main: false)
+        let row = ChatSession(id: "topic-1", name: "Taxes", agentName: ChatSession.conciergeAgent, archivedAt: RomeDate.string(.now), activityAt: RomeDate.string(.now))
+        let backend = FakeBackend()
+        backend.archivedRows = [row]
+        let workspace = workspace(backend)
+        await workspace.keptShown()
+        workspace.topics.refresh()
+        workspace.archivedTopics.refresh()
+        await until { workspace.topics.read && workspace.isArchivedTopic("topic-1") }
+
+        backend.archivedRows = []
+        backend.topicChats = [chat]
+        workspace.topics.refresh()
+        await until { workspace.topics.chat("topic-1") != nil }
+        #expect(workspace.topics.chat("topic-1") != nil && !workspace.isArchivedTopic("topic-1"))
+
+        backend.duringChatsFetch = {
+            backend.duringChatsFetch = nil
+            await workspace.archiveTopic("topic-1")
+        }
+        workspace.topics.refresh()
+        await until { workspace.isArchivedTopic("topic-1") && workspace.topics.chat("topic-1") == nil }
+        #expect(workspace.isArchivedTopic("topic-1") && workspace.topics.chat("topic-1") == nil)
+        workspace.stop()
+    }
+
+    /// Offline, a chat with nothing kept shows no messages, so its unread
+    /// count is not cleared by opening it.
+    @Test func aChatThatFailedToLoadWasNotRead() async {
+        let backend = FakeBackend()
+        backend.messagesError = .offline
+        let store = TranscriptStore(sessionId: "topic-1", kind: .concierge, backend: backend)
+        await store.reload()
+        await store.reload()
+        #expect(store.loaded && !store.showsMessages)
+        backend.messagesError = nil
+        await store.reload()
+        #expect(store.showsMessages)
+    }
+
     /// An answer that lands after its instance was removed writes nothing,
     /// whether or not the folder was there; the instance listed again keeps anew.
     @Test func aRemovedInstanceIsNotWrittenAgain() async {

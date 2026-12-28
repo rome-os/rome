@@ -14,10 +14,10 @@ final class ArchivedTopicsStore {
     }
     /// The list was read from the instance, or from this phone.
     @ObservationIgnored private var loaded = false
-    /// The chats known only from the list kept on this phone.
-    @ObservationIgnored private var unconfirmed: Set<String> = []
-    /// Told of each list read, once it shows.
-    @ObservationIgnored var onRead: ([ConciergeChat]) -> Void = { _ in }
+    /// How new each chat's place in this list is.
+    @ObservationIgnored private(set) var ages = ListAges()
+    /// Called once each list read shows.
+    @ObservationIgnored var onRead: () -> Void = {}
     /// Where the list is kept for the next launch; nil keeps nothing.
     @ObservationIgnored private let cache: TranscriptCache?
     private var refreshWork: Task<Void, Never>?
@@ -41,16 +41,11 @@ final class ArchivedTopicsStore {
         let next = listed + chats.filter { !ids.contains($0.id) }
         if next != chats { chats = next }
         loaded = true
-        unconfirmed = ids
     }
 
-    /// Takes chats the instance just listed as active out of the kept rows no
-    /// read has confirmed: one restored elsewhere is not read only.
-    func dropKept(active: [ConciergeChat]) {
-        let ids = unconfirmed.intersection(active.map(\.id))
-        guard !ids.isEmpty else { return }
-        unconfirmed.subtract(ids)
-        chats.removeAll { ids.contains($0.id) }
+    /// Takes out chats a newer list holds as active.
+    func drop(_ ids: Set<String>) {
+        if !ids.isEmpty { chats.removeAll { ids.contains($0.id) } }
     }
 
     /// How many archived topic chats there are.
@@ -73,8 +68,8 @@ final class ArchivedTopicsStore {
                     gone = Self.pending(gone, askedAt: asked)
                     let listed = archived.filter { gone[$0.id] == nil }
                     if listed != chats { chats = listed }
-                    unconfirmed = []
-                    onRead(listed)
+                    ages.read(askedAt: asked)
+                    onRead()
                 }
             } while refreshAgain
             refreshWork = nil
@@ -92,7 +87,7 @@ final class ArchivedTopicsStore {
     /// A chat archived here: listed first now, ahead of the refetch.
     func add(_ chat: ConciergeChat) {
         gone[chat.id] = nil
-        unconfirmed.remove(chat.id)
+        ages.note(chat.id)
         guard !contains(chat.id) else { return }
         chats.insert(chat, at: 0)
         refresh()
@@ -106,6 +101,7 @@ final class ArchivedTopicsStore {
     func note(_ session: ChatSession) -> Bool {
         guard session.isArchivedTopicChat, gone[session.id] == nil else { return false }
         // Last: its place comes with the next read of the list.
+        ages.note(session.id)
         if !contains(session.id) { chats.append(ConciergeChat(id: session.id, name: session.name, main: false)) }
         return true
     }
@@ -127,4 +123,21 @@ final class ArchivedTopicsStore {
         gone.filter { $0.value >= askedAt }
     }
 
+}
+
+/// How new a list's word on each chat is: when the list was asked for, or
+/// when this app put the chat there since. A list kept on this phone is older
+/// than any read.
+struct ListAges {
+    private var askedAt = Date.distantPast
+    private var noted: [String: Date] = [:]
+
+    mutating func read(askedAt: Date) {
+        self.askedAt = askedAt
+        noted = noted.filter { $0.value >= askedAt }
+    }
+
+    mutating func note(_ id: String) { noted[id] = .now }
+
+    func age(of id: String) -> Date { max(askedAt, noted[id] ?? .distantPast) }
 }
