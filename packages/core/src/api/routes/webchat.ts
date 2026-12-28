@@ -206,7 +206,7 @@ import { EMPTY_WORKSPACE_CONTEXT } from "../../core/sticky-headers.js";
 import { appPagePath } from "../../concierge/app-context.js";
 import { visitorChatRoutes } from "./visitor-chat.js";
 import { APP_VISITOR_AGENT_ID, CONCIERGE_AGENT_ID, isVisitorChat } from "../../webchat/privacy.js";
-import { type ReplyTurn, SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
+import type { ReplyTurn } from "../../voice-conversation/conversation.js";
 import { gatherDelivered } from "../../voice-conversation/delivered-reply.js";
 import type {
   BackendEmitOptions,
@@ -1244,21 +1244,21 @@ export interface WebchatRuntime {
   sendAsGuardian(chatId: string, text: string): Promise<void>;
   /**
    * Sends what the guardian said aloud in a voice conversation as their message,
-   * marked spoken, ending any turn the chat is running. Resolves with the reply:
+   * ending any turn the chat is running. Resolves with the reply:
    * the turn that answers it, or, for an agent whose text is private, the
    * messages that turn adds to the chat. Throws the route's error, and also for
    * a chat the guardian may not open or a send that started no turn. Once
    * `signal` aborts, it lets go of what it gathered and rejects. `inputId`
-   * names the stored message, as a composer's send does. `note`, from the
-   * voice conversation, follows the spoken note in the turn's prompt, for that
-   * turn only, and is never stored.
+   * names the stored message, as a composer's send does. `opening`, from the
+   * voice conversation, opens the turn's prompt, for that turn only, and is
+   * never stored.
    */
   sendSpoken(
     chatId: string,
     text: string,
     signal?: AbortSignal,
     inputId?: string,
-    note?: string,
+    opening?: string,
   ): Promise<ReplyTurn>;
   /** Whether `sendSpoken` would take a turn for `chatId`: one the ambient session actor may open. */
   canSendSpoken(chatId: string): Promise<boolean>;
@@ -2628,14 +2628,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   };
 
-  const readChatModel = async (value: unknown) => {
-    const selection = readModelSelectionInput(value);
-    const candidate = openCodeCandidate(selection);
-    if (candidate && !(await deps.nextModel?.canSelectOpenCode?.(candidate.modelId))) {
-      throw new Error("The selected model is unavailable");
-    }
-    return selection;
-  };
+  const unsupportedEffort = { error: "This model does not support a reasoning effort setting." };
+  const newChatRequired = { error: "Start a new chat to use a different model." };
 
   const resolveRequestedInitialModelSelection = async (
     requested: unknown,
@@ -3023,14 +3017,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     sessionId: string,
     currentName: string,
     firstMessage: string | undefined,
+    localOnly = false,
   ): Promise<void> => {
     if (!firstMessage) return;
 
     let title: string | null = null;
     try {
-      title = normalizeConversationTitle(
-        await deps.conversationTitleGenerator.generate(firstMessage),
-      );
+      // The title generator uses the default account, not the chat's OpenCode route.
+      if (!localOnly)
+        title = normalizeConversationTitle(
+          await deps.conversationTitleGenerator.generate(firstMessage),
+        );
     } catch (err) {
       log.warn("conversation title generation failed; using first-message fallback", {
         sessionId,
@@ -3418,9 +3415,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   /** Start a dashboard chat owned by `ownerKey`, as `POST /chat/sessions` does. */
   const startChat = async (body: NewChatBody, ownerKey: string | null): Promise<RouteAnswer> => {
     try {
-      body.largeModelSelection = await readChatModel(body.largeModelSelection);
+      body.largeModelSelection = readModelSelectionInput(body.largeModelSelection);
     } catch (error) {
       return answer({ error: String(error) }, 400);
+    }
+    const candidate = openCodeCandidate(body.largeModelSelection);
+    if (candidate) {
+      if (body.reasoningEffort != null) return answer(unsupportedEffort, 400);
+      if (body.agentName?.trim() && !isCoreMainAgentId(body.agentName.trim()))
+        return answer({ error: "Choose this model in a new chat without an agent mention." }, 400);
+      if (!(await deps.nextModel?.canSelectOpenCode?.(candidate.modelId)))
+        return answer({ error: "The selected model is unavailable" }, 400);
     }
     let deviceFolder: StoredDeviceFolder | null = null;
     if (body.deviceFolder) {
@@ -3822,7 +3827,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const body = await c.req.json<unknown>().catch(() => undefined);
     let requested;
     try {
-      requested = await readChatModel(
+      requested = readModelSelectionInput(
         body && typeof body === "object"
           ? (body as { largeModelSelection?: unknown }).largeModelSelection
           : undefined,
@@ -3831,6 +3836,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return c.json({ error: String(error) }, 400);
     }
     if (requested === undefined) return c.json({ error: "A model selection is required" }, 400);
+    if (openCodeCandidate(requested) || openCodeCandidate(lookup.session.largeModelSelection))
+      return c.json(newChatRequired, 409);
     const selection = resolveWebchatLargeModelSelection(requested);
     // One transition with the chat's hold: Auto lets a held conversation go,
     // and a pick on another provider takes the hold there.
@@ -3864,6 +3871,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if ("response" in lookup) return lookup.response;
     const refused = isConciergeChat(lookup.session) ? await settingsRefusal(c) : null;
     if (refused) return refused;
+    if (openCodeCandidate(lookup.session.largeModelSelection)) return c.json(newChatRequired, 409);
     if (!deps.chatProviders) return c.json({ error: "Not available" }, 404);
     await deps.chatProviders.follow(sessionId);
     const session = await deps.webchatRepo.getSession(sessionId);
@@ -4218,6 +4226,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const lookup = await getStoredWebchatSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
     const { session } = lookup;
+    if (openCodeCandidate(session.largeModelSelection)) return c.json(newChatRequired, 409);
     const turnInSession = await deps.webchatRepo.hasTurnInSession(sessionId, turnId);
     if (!turnInSession) return c.json({ error: "Turn not found in session" }, 404);
     if (!deps.agentRunner.runForked) {
@@ -4623,12 +4632,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
      * turn only; never persisted.
      */
     workspace?: WorkspaceContextSnapshot;
-    /**
-     * The guardian said this aloud in a voice conversation. Adds a line to the
-     * model's prompt for this turn only, asking for a short spoken answer. It
-     * is never persisted. Rome's voice conversation sets it.
-     */
-    spoken?: boolean;
     /** How the input treats a running turn. See `InputPriority`. */
     priority?: unknown;
     /**
@@ -4745,12 +4748,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       taskInput?: TaskInputClaim;
       /** Gets the turn this input starts or joins, once the input is submitted. */
       onTurn?: (turn: Promise<AgentTurnHandle>) => void;
-      /** The voice conversation's note for a spoken input, after the spoken note. */
-      spokenNote?: string;
+      /** Opens the model's prompt for this turn only, never persisted: a call's start prompt. */
+      opening?: string;
     } = {},
   ): Promise<RouteAnswer> => {
     try {
-      body.largeModelSelection = await readChatModel(body.largeModelSelection);
+      body.largeModelSelection = readModelSelectionInput(body.largeModelSelection);
     } catch (error) {
       return answer({ error: String(error) }, 400);
     }
@@ -4830,16 +4833,23 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const session = await findContinuableSession(sessionId);
     if (!session) return answer({ error: "Session not found" }, 404);
 
-    const savedCandidate = openCodeCandidate(session.largeModelSelection);
-    if (savedCandidate && !(await deps.nextModel?.canSelectOpenCode?.(savedCandidate.modelId))) {
-      return answer({ error: "The selected model is unavailable" }, 409);
-    }
+    const saved = openCodeCandidate(session.largeModelSelection);
+    if (saved && body.reasoningEffort != null) return answer(unsupportedEffort, 400);
+    const requested = body.largeModelSelection;
     if (
-      openCodeCandidate(body.largeModelSelection) &&
-      body.largeModelSelection !== session.largeModelSelection
-    ) {
-      return answer({ error: "Select the model on the chat before sending" }, 409);
-    }
+      requested !== undefined &&
+      (saved || openCodeCandidate(requested)) &&
+      requested !== session.largeModelSelection
+    )
+      return answer(newChatRequired, 409);
+    if (
+      saved &&
+      (session.type !== "webchat" ||
+        session.parentSessionId ||
+        session.agentName ||
+        !(await deps.nextModel?.canSelectOpenCode?.(saved.modelId)))
+    )
+      return answer({ error: "The selected model is unavailable" }, 409);
 
     // Defense in depth: an archived top-level chat is read-only. The composer is
     // hidden client-side, but the server must also refuse turns so a stale tab or
@@ -5124,10 +5134,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       ...(comments ? commentsSection(comments.prompt) : []),
       ...currentMessageSection(turnPrompt, writer),
     ].join("\n");
-    const repliedPrompt =
-      body.spoken === true
-        ? `${[SPOKEN_TURN_NOTE, said.spokenNote].filter(Boolean).join("\n")}\n\n${quotedPrompt}`
-        : quotedPrompt;
+    const repliedPrompt = said.opening ? `${said.opening}\n\n${quotedPrompt}` : quotedPrompt;
     // A Concierge turn opens with the chat it runs in and the person whose
     // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
     const conciergeChat = isConciergeChat(session)
@@ -5162,8 +5169,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     const messageCount = await deps.webchatRepo.getMessageCount(sessionId);
 
+    // Rome may speak in a topic chat before the guardian does, as when a voice
+    // conversation starts it: it is named by the message that finds it unnamed.
+    const unnamedTopic =
+      isConciergeChat(session) && !isMainConciergeChat(session) && session.name === "";
     const firstMessageForTitle =
-      messageCount === 0
+      messageCount === 0 || unnamedTopic
         ? body.text?.trim() || (savedUploads[0] ? `Upload: ${savedUploads[0].name}` : displayText)
         : undefined;
 
@@ -5232,7 +5243,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } catch (error) {
       return answer({ error: String(error) }, 409);
     }
-    const reasoningEffort = await chatReasoningEffort(session, body.reasoningEffort);
+    const reasoningEffort = saved
+      ? undefined
+      : await chatReasoningEffort(session, body.reasoningEffort);
     const channelThreadKey = webchatSessionKey(sessionId);
 
     // Session-locked agent (null ⇒ "main"). Validated at creation, but we
@@ -5260,9 +5273,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // A task chat is named by the task that started it, so its first message
     // does not rename it.
     const autoTitle =
-      session.triggerKind !== TASK_CHAT_TRIGGER_KIND &&
-      (policy.autoTitle ||
-        (isConciergeChat(session) && !isMainConciergeChat(session) && session.name === ""));
+      session.triggerKind !== TASK_CHAT_TRIGGER_KIND && (policy.autoTitle || unnamedTopic);
 
     // Build the durable transcript payload before acquiring the AgentSession.
     // A recoverable model-resolution failure is still an accepted user turn:
@@ -5405,7 +5416,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         const stream = await createStream(sessionId, turnId, channelThreadKey, agentName);
         enqueueStream(sessionId, stream);
         if (autoTitle) {
-          void generateAndPersistConversationTitle(sessionId, session.name, firstMessageForTitle);
+          void generateAndPersistConversationTitle(
+            sessionId,
+            session.name,
+            firstMessageForTitle,
+            !!saved,
+          );
         }
         // The chat shows why, and what the guardian can do, beside the error,
         // which older clients read.
@@ -5472,6 +5488,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
         return answer({ turnId, sessionId, startedAt: stream.startedAt, content: userContent });
       }
+      if (saved) await deps.webchatRepo.failQueuedUserInput(sessionId, inputId);
       const message = err instanceof Error ? err.message : "Failed to open agent session";
       return answer({ error: message }, 500);
     }
@@ -5514,7 +5531,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       }
       enqueueStream(sessionId, stream);
       if (autoTitle) {
-        void generateAndPersistConversationTitle(sessionId, session.name, firstMessageForTitle);
+        void generateAndPersistConversationTitle(
+          sessionId,
+          session.name,
+          firstMessageForTitle,
+          !!saved,
+        );
       }
 
       const unsubscribeStatus = agentSess.onStatusChange((evt) => {
@@ -5986,9 +6008,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         return answer({ error: "Task input attribution is unavailable" }, 409);
       }
     }
-    const receipt = said.taskInput
-      ? admitTaskInput(said.taskInput, () => agentSess.submit(input, options))
-      : agentSess.submit(input, options);
+    let receipt;
+    try {
+      receipt = said.taskInput
+        ? admitTaskInput(said.taskInput, () => agentSess.submit(input, options))
+        : agentSess.submit(input, options);
+    } catch (error) {
+      if (!saved) throw error;
+      agentSess.release();
+      await deps.webchatRepo.failQueuedUserInput(sessionId, inputId);
+      return answer({ error: "OpenCode could not take this message" }, 500);
+    }
     // The turn this input started gets its stream here, and so does one a
     // queued input starts later. A turn it was folded or steered into has one.
     said.onTurn?.(receipt.turn);
@@ -6409,6 +6439,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return { ok: true, messageId: inputId, at: new Date(), ...(landing ? { landing } : {}) };
     },
     async startChat({ model, modelBy, reasoningEffort, ...input }, ownerKey) {
+      if (openCodeCandidate(model)) throw new Error("This model requires a new web chat");
       // A task chat is the owner's whose Concierge started it. It starts on
       // Auto, not on the dashboard's default for new chats, so a task with no
       // model runs on its agent's model or Rome's choice.
@@ -6481,7 +6512,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       }
     },
     canSendSpoken: async (chatId) => (await spokenRefusal(chatId)) === null,
-    async sendSpoken(chatId, text, signal, inputId = randomUUID(), note) {
+    async sendSpoken(chatId, text, signal, inputId = randomUUID(), opening) {
       const refusal = await spokenRefusal(chatId);
       if (refusal) throw new Error(refusal);
       // An agent whose text is private answers with the messages its tools add,
@@ -6498,8 +6529,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       try {
         const sent = await handleChatSend(
           chatId,
-          { inputId, text, spoken: true, priority: "now" },
-          { onTurn: (turn) => (started.turn = turn), ...(note ? { spokenNote: note } : {}) },
+          { inputId, text, priority: "now" },
+          { onTurn: (turn) => (started.turn = turn), ...(opening ? { opening } : {}) },
         );
         if (sent.status >= 400) throw new Error(routeError(sent));
         // A send whose agent could not be opened records a failed turn and submits none.

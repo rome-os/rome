@@ -1,3 +1,4 @@
+import { OPEN_CODE_CANDIDATES } from "@rome/api-types/models";
 import { Hono } from "hono";
 import type { CardClick, ProviderSwitch } from "../../webchat/provider-failures.js";
 import { currentSessionActor, guardianSignedIn } from "../../access/session-actor.js";
@@ -93,6 +94,10 @@ export function aiToolsRoutes(
     await defaults.ready();
     const note = defaults.note();
     const followingChats = await deps.chatProviders?.followingCount().catch(() => 0);
+    const newChatModels: string[] = [];
+    for (const { id, modelId } of OPEN_CODE_CANDIDATES) {
+      if (await deps.nextModel?.canSelectOpenCode?.(modelId)) newChatModels.push(id);
+    }
     return {
       provider: defaults.current(),
       signedIn: defaults.signedIn(),
@@ -101,6 +106,7 @@ export function aiToolsRoutes(
       romeCreditsUsable: deps.romeCreditsUsable?.() ?? false,
       // The model a new chat on Auto runs, at its large tier.
       autoModel: (await deps.nextModel?.forNewChat()) ?? null,
+      ...(newChatModels.length ? { newChatModels } : {}),
     };
   };
 

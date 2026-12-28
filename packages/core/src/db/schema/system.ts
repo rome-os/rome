@@ -908,11 +908,7 @@ export const taskChats = sqliteTable("task_chats", {
   }),
   /** What the Concierge keeps for its later self about the task. Never shown to the owner. */
   note: text("note"),
-  /**
-   * How the task is said aloud, such as "查语音第二句不念的事", as the
-   * Concierge wrote it when it started the task. A voice conversation names
-   * the task's late result by it. Null: none was written.
-   */
+  /** No longer written or read: how the task was said aloud on a voice conversation. */
   spokenName: text("spoken_name"),
   putOffWaitSince: integer("put_off_wait_since"),
   putOffAt: integer("put_off_at", { mode: "timestamp_ms" }),

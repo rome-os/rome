@@ -66,14 +66,18 @@ it("keeps one event stream across a stop and a follow-up", async () => {
 });
 
 it("fails a send before acceptance without a duplicate terminal", async () => {
-  const session = await fixture(async () => {
+  const session = await fixture(async (turn) => {
+    turn.onWorkerDispatch?.();
     throw new Error("private payload");
   }).openSession(params);
-  await expect(session.sendUserInput(input)).rejects.toThrow(
+  const onWorkerDispatch = rs.fn();
+  await expect(session.sendUserInput({ ...input, onWorkerDispatch })).rejects.toThrow(
     /^OpenCode session stopped unexpectedly$/,
   );
+  expect(onWorkerDispatch).toHaveBeenCalledOnce();
   expect((await session.events[Symbol.asyncIterator]().next()).done).toBe(true);
-  await expect(session.close()).rejects.toThrow("cleanly");
+  expect(session.needsNewThread).not.toBe(true);
+  await Promise.all([session.close(), session.close()]);
 });
 
 it("fails an accepted send with one terminal and ends the stream", async () => {
@@ -173,4 +177,30 @@ it("keeps concurrent tool callbacks on their own session", async () => {
     await session.close();
   }
   await Promise.all([run("one"), run("two")]);
+});
+
+it("sanitizes synchronous binder and driver failures", async () => {
+  function fail(): never {
+    throw new Error("upstream request details");
+  }
+  for (const source of [fail, { bindTools: fail }]) {
+    await expect(openCodeProvider(source).openSession(params)).rejects.toThrow(
+      /^OpenCode session stopped unexpectedly$/,
+    );
+  }
+});
+
+it("does not authorize a fresh thread after a failed cold resume", async () => {
+  const driver = rs.fn<OpenCodeDriver>(async (request, use) => {
+    void use({ sessionID: request.resume!, run: async () => result });
+    throw new Error("unknown outcome");
+  });
+  const session = await openCodeProvider(driver).openSession({
+    ...params,
+    thread: { kind: "resume", modelThreadId: "original" },
+  });
+  expect((await session.events[Symbol.asyncIterator]().next()).done).toBe(true);
+  expect(session.needsNewThread).not.toBe(true);
+  await expect(session.sendUserInput(input)).rejects.toThrow("closed");
+  expect(driver).toHaveBeenCalledTimes(1);
 });

@@ -72,7 +72,7 @@ function getGuidedErrorCopy(
           action: t("errors.openAiTools"),
         };
   }
-  if (reason === "model_access_denied") {
+  if (reason === "model_access_denied" || code === "model_unavailable") {
     return {
       title: t("errors.modelUnavailable.title"),
       description: t("errors.modelUnavailable.description"),

@@ -1,4 +1,4 @@
-import { canonicalModelSelection } from "@rome/api-types/models";
+import { canonicalModelSelection, openCodeCandidate } from "@rome/api-types/models";
 import { useVoiceCallSelect } from "@/lib/voice-conversation/call";
 import {
   forwardRef,
@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 import { ChatApiError, saveSetting } from "@/lib/chat-api";
 import { useProjectCreator } from "@/hooks/use-project-creator";
 import { useInvalidateSettings, useSettings } from "@/hooks/use-settings";
-import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
+import { useAutoModelName, useDefaultProvider } from "@/hooks/use-default-provider";
 import { useChatLocations } from "@/hooks/use-chat-locations";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import {
@@ -97,7 +97,7 @@ export interface ChatComposerSnapshot {
   text: string;
   uploads: PendingUpload[];
   largeModelSelection?: string;
-  reasoningEffort: ReasoningEffort;
+  reasoningEffort?: ReasoningEffort;
   projectPath: string;
   // Set only in draft mode, and only when no project is: the two exclude each other.
   deviceFolder?: DraftDeviceFolder;
@@ -161,7 +161,7 @@ export interface ChatComposerHandle {
    * the stored reasoning effort.
    */
   getMetadataSnapshot: () => {
-    reasoningEffort: ReasoningEffort;
+    reasoningEffort?: ReasoningEffort;
   };
   /**
    * Stops listening, as the voice control's stop does, and keeps the heard
@@ -169,6 +169,8 @@ export interface ChatComposerHandle {
    * hide the composer.
    */
   stopVoiceInput: () => void;
+  /** Starts a voice conversation in this chat, from the guardian's click. Only a Concierge chat's field holds one. */
+  startVoiceConversation?: () => void;
 }
 
 export interface ChatComposerProps {
@@ -180,6 +182,8 @@ export interface ChatComposerProps {
   showProjectSelector?: boolean;
   // Whether the large-model picker is shown.
   showModelSelector?: boolean;
+  newWebChat?: boolean;
+  openCodeChat?: boolean;
   // An open chat's own model pick. When set, the picker shows and changes it,
   // and sends carry no selection: the chat stores it. A draft leaves it unset,
   // so the picker edits the default for new chats.
@@ -278,6 +282,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     chatId,
     showProjectSelector = false,
     showModelSelector = false,
+    newWebChat = false,
+    openCodeChat = false,
     chatModelSelection,
     taskRunsAt,
     effortLocked = false,
@@ -322,6 +328,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     track: trackUpload,
   } = usePendingAttachments(draft.saved?.uploads ?? storedDraft?.uploads);
 
+  const [largeModelSelection, setLargeModelSelection] = useState(DEFAULT_LARGE_MODEL_SELECTION);
   // When `pinnedAgentMention` is set, the session is already bound to an
   // agent — the `@` menu and the local draftAgentMention are inert.
   const [draftAgentMention, setDraftAgentMention] = useState<AgentMention | null>(
@@ -332,9 +339,10 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   // the default-to-main case where no chip is shown but the agent is still
   // fixed for the session.
   const agentMentionLocked = pinnedAgentMention !== null || lockAgentMention;
+  const allowMentionPicker = !agentMentionLocked && !openCodeCandidate(largeModelSelection);
   const mentionPicker = useTokenPicker({
     findToken: findMentionToken,
-    enabled: !agentMentionLocked,
+    enabled: allowMentionPicker,
   });
   const closeMentionPicker = mentionPicker.close;
   useEffect(() => {
@@ -372,29 +380,43 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   useSaveDraftField(saveDraft, "skill", draftSkill);
 
   const { data: settings } = useSettings();
-  const signedInProviders = useSignedInProviders();
+  const { data: defaults } = useDefaultProvider();
   const autoModelName = useAutoModelName(chatModelSelection, draftAgentMention !== null);
   const invalidateSettings = useInvalidateSettings();
   const toolbarRail = useHorizontalScrollRail(`${showProjectSelector}:${showModelSelector}`);
   // Persisted preferences are seeded from settings on first load, then owned
   // locally so the picker reflects the user's in-session choice immediately
   // (the save round-trip + invalidation lands afterwards).
-  const [largeModelSelection, setLargeModelSelection] = useState(DEFAULT_LARGE_MODEL_SELECTION);
   const [dashboardEffort, setDashboardEffort] = useState<ReasoningEffort>(DEFAULT_REASONING_EFFORT);
   // What the menu shows and a send carries: the chat's own effort, else the dashboard's.
-  const reasoningEffort = taskRunsAt?.effort ?? dashboardEffort;
+  const menuEffort =
+    openCodeChat || (newWebChat && openCodeCandidate(largeModelSelection))
+      ? undefined
+      : (taskRunsAt?.effort ?? dashboardEffort);
+  const reasoningEffort = effortLocked ? undefined : menuEffort;
   const seededFromSettingsRef = useRef(false);
   useEffect(() => {
     if (!settings || seededFromSettingsRef.current) return;
     const stored = settings.webchatLargeModel;
     if (typeof stored === "string") {
-      setLargeModelSelection(canonicalModelSelection(stored) ?? stored);
+      setLargeModelSelection((current) =>
+        openCodeCandidate(current) ? current : (canonicalModelSelection(stored) ?? stored),
+      );
     }
     if (isReasoningEffort(settings.webchatReasoningEffort)) {
       setDashboardEffort(settings.webchatReasoningEffort);
     }
     seededFromSettingsRef.current = true;
   }, [settings]);
+  // An app can start a new agent draft without remounting the composer.
+  useEffect(() => {
+    if (effectiveMention && openCodeCandidate(largeModelSelection)) {
+      const stored = canonicalModelSelection(settings?.webchatLargeModel);
+      setLargeModelSelection(
+        stored && !openCodeCandidate(stored) ? stored : DEFAULT_LARGE_MODEL_SELECTION,
+      );
+    }
+  }, [effectiveMention, largeModelSelection, settings?.webchatLargeModel]);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [reasoningMenuOpen, setReasoningMenuOpen] = useState(false);
 
@@ -573,6 +595,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       if (uploadInFlightRef.current) return;
       setLargeModelSelection(next);
       setComposerError(null);
+      if (openCodeCandidate(next)) return;
       const ok = await saveSetting("webchatLargeModel", next).catch(() => false);
       if (!ok) {
         setComposerError(t("modelSelector.saveFailed"));
@@ -1033,7 +1056,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 <div className="relative">
                   <AgentMentionMenu
                     ref={mentionPicker.menuRef}
-                    open={mentionPicker.open && !agentMentionLocked && !uploadInFlight}
+                    open={mentionPicker.open && allowMentionPicker && !uploadInFlight}
                     onOpenChange={(next) => {
                       if (uploadInFlightRef.current) return;
                       mentionPicker.onOpenChange(next);
@@ -1146,7 +1169,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
             {taskRunsAt ? (
               <TaskRunsAt
                 model={taskRunsAt.model ?? runsOnModel(chatModelSelection?.value, autoModelName, t)}
-                effort={reasoningEffort}
+                effort={taskRunsAt.effort}
                 depth={taskRunsAt.depth ?? null}
               />
             ) : null}
@@ -1161,15 +1184,18 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                     : void updateLargeModelSelection(next)
                 }
                 disabled={uploadInFlight}
-                signedIn={signedInProviders}
+                signedIn={defaults?.signedIn ?? null}
+                newChatModels={
+                  newWebChat && !effectiveMention ? defaults?.newChatModels : undefined
+                }
                 autoModelName={autoModelName}
               />
             )}
-            {textOnly || taskRunsAt ? null : (
+            {textOnly || taskRunsAt || !menuEffort ? null : (
               <ReasoningEffortMenu
                 open={reasoningMenuOpen}
                 onOpenChange={setReasoningMenuOpen}
-                value={reasoningEffort}
+                value={menuEffort}
                 onChange={(next) => void updateReasoningEffort(next)}
                 disabled={uploadInFlight || effortLocked}
               />

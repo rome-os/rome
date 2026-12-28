@@ -53,9 +53,14 @@ export function canRunModel(
 export function runnableLargeModelOptions(
   signedIn: Record<DefaultModelProvider, boolean> | null | undefined,
   selected: string,
+  newChatModels?: readonly string[],
 ): ReadonlyArray<(typeof LARGE_MODEL_OPTIONS)[number]> {
   return LARGE_MODEL_OPTIONS.filter(
-    (option) => option.id === selected || canRunModel(option.id, signedIn),
+    (option) =>
+      option.id === selected ||
+      (option.providerId === "opencode"
+        ? newChatModels?.includes(option.id)
+        : canRunModel(option.id, signedIn)),
   );
 }
 

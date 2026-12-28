@@ -17,6 +17,7 @@ import type {
 } from "@/components/chat/ChatComposer";
 import { useSettings } from "@/hooks/use-settings";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
+import { useMediaQuery } from "@/hooks/use-media-query";
 import { DEFAULT_PROJECT_NAME, DEFAULT_REASONING_EFFORT } from "@/lib/chat-constants";
 import { isReasoningEffort } from "@/lib/chat-helpers";
 import { randomUUID } from "@/lib/random-uuid";
@@ -41,17 +42,12 @@ import { SlashSkillMenu } from "./SlashSkillMenu";
 import { useChatDraft, useSaveDraftField } from "./use-chat-draft";
 import { useSlotTap } from "./use-slot-tap";
 import { useVoiceConversation } from "./use-voice-conversation";
+import { PHONE_WIDE } from "@/lib/media-query";
+import { setCallFolded } from "@/lib/voice-conversation/call";
 import type { ConversationStopReason } from "@/lib/voice-conversation/conversation";
 import { spokenInsertion, useVoiceInput } from "./use-voice-input";
 import { VoiceInputButton, VoiceInputNotice, VoiceInputWaveform } from "./VoiceInputControl";
 import { VoiceInputSpokenText } from "./VoiceInputSpokenText";
-import {
-  VoiceConversationButton,
-  VoiceConversationCapsule,
-  VoiceConversationEnd,
-  VoiceConversationMute,
-  VoiceConversationText,
-} from "./VoiceConversationControl";
 import type { DraftComment, ReplyTarget } from "../reply/reply-draft";
 
 export interface ConciergeComposerProps {
@@ -96,8 +92,8 @@ export interface ConciergeComposerProps {
 
 /**
  * The Concierge chat's composer: one line of text between a paperclip and Send,
- * which shows once there is something to send. While the field is empty its
- * place starts a voice conversation.
+ * which shows once there is something to send. A voice conversation, started
+ * from the chat's header, has its controls there; the box stays as it is.
  * The paperclip opens the file picker. The chat's model is in the quick bar
  * below. It sends what `ChatComposer` sends, so the chat posts its turns the
  * same way.
@@ -127,6 +123,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     const replyDraft = useReplyDraft();
     const { data: settings } = useSettings();
     const coarsePointer = useCoarsePointer();
+    const phoneWide = useMediaQuery(PHONE_WIDE);
     // Sent as in every other chat; the server runs a Concierge chat at its own effort.
     const reasoningEffort = isReasoningEffort(settings?.webchatReasoningEffort)
       ? settings.webchatReasoningEffort
@@ -186,8 +183,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     });
     const runSendRef = useRef<() => Promise<void>>(async () => {});
     // The page's voice conversation with the Concierge, as this chat sees it.
-    // While it talks here, its capsule sits above the box, and its mute and
-    // end take the place of send. Leaving the chat does not end it.
+    // Its controls are in the chat's header. Leaving the chat does not end it.
     const conversation = useVoiceConversation({
       chatId,
       onTurn: onVoiceTurn,
@@ -204,8 +200,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       },
     });
     // The guardian's words not sent yet, for the chat to show as they grow.
-    // Hidden while Rome's sentence shows: what is heard then may be its own voice.
-    const voiceHeard = conversation.active && !conversation.caption ? conversation.heard : "";
+    const voiceHeard = conversation.heard;
     // A composer going away, as when the chat is archived, takes the words with it.
     useEffect(() => {
       onVoiceHeard?.(voiceHeard);
@@ -366,9 +361,20 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         // A hidden composer stops listening. A voice conversation goes on, as
         // under any other page, and its controls are back with the composer.
         stopVoiceInput: voice.stop,
+        // Dictation and the conversation would share the microphone.
+        startVoiceConversation: () => {
+          voice.stop();
+          // The keyboard would cover the chat under the call's card.
+          if (phoneWide) textareaRef.current?.blur();
+          onVoiceStart?.();
+          conversation.start();
+        },
       }),
       [
         voice.stop,
+        onVoiceStart,
+        conversation.start,
+        phoneWide,
         addPendingFiles,
         removeSentUploads,
         pendingUploads,
@@ -385,38 +391,17 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       pendingUploads.length === 0 &&
       !draftSkill &&
       !replyDraft?.comments?.length;
-    // Send's place, at the row's end, holds one control at a time, as in
-    // ChatGPT and Claude: Send once there is something to send, during a voice
-    // conversation too; otherwise the conversation's end while one runs, Stop
-    // while a turn runs, or else the voice conversation. The field is wider
-    // for having no Send while empty.
-    const offersConversation =
-      !textOnly && conversation.available && !voice.active && !(isStreaming && onStop);
-    // Typed words or files sent during a conversation go as a message, as in
-    // ChatGPT (see `snapshotOf`); its End moves beside Mute meanwhile.
-    const endInSlot = conversation.active && empty && !uploadInFlight;
+    // Send's place, at the row's end, holds Send once there is something to
+    // send, during a voice conversation too, or Stop while a turn runs.
     const tapSlot = useSlotTap();
     const sendLabel = isStreaming ? t("composer.sendWhileRunningTitle") : t("composer.sendTitle");
 
     return (
       <>
         <ComposerStreamError error={streamError} />
-        {conversation.active ? (
-          <>
-            <VoiceConversationCapsule
-              state={conversation.state}
-              muted={conversation.muted}
-              level={conversation.level}
-            />
-            {/* Rome's sentence while its audio plays here. The guardian's words grow in the chat. */}
-            <VoiceConversationText text={conversation.caption} />
-          </>
-        ) : null}
-        {conversation.asking || conversation.stopped ? (
+        {conversation.stopped ? (
           <p role="status" className="mb-2 text-center text-ui text-muted-foreground">
-            {conversation.asking
-              ? t("voiceConversation.asking")
-              : t(`voiceConversation.stopped.${conversation.stopped}`)}
+            {t(`voiceConversation.stopped.${conversation.stopped}`)}
           </p>
         ) : null}
         <form
@@ -520,6 +505,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                       const el = event.currentTarget;
                       skillPicker.update(el.value, el.selectionEnd);
                     }}
+                    // On a phone the keyboard needs the room the call's card takes.
+                    onFocus={() => {
+                      if (conversation.active && phoneWide) setCallFolded(true);
+                    }}
                     onInput={(event) => clampTextareaHeight(event.currentTarget)}
                     onKeyDown={(event) =>
                       handleFieldKeyDown(event, {
@@ -566,18 +555,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                 // bring voice input under the second tap of a double tap.
                 onToggle={() => tapSlot("listen", voice.toggle)}
               />
-            ) : null}
-            {conversation.active ? (
-              <>
-                <VoiceConversationMute
-                  muted={conversation.muted}
-                  onToggle={conversation.toggleMute}
-                />
-                {/* Send's place holds Send or the upload's cancel: End waits beside Mute. */}
-                {endInSlot ? null : (
-                  <VoiceConversationEnd quiet onEnd={() => tapSlot("end", conversation.end)} />
-                )}
-              </>
             ) : null}
             {/* Hidden while voice input is on, so its square is never mistaken for voice input's. */}
             {isStreaming && onStop && !voice.active && !conversation.active && (
@@ -633,17 +610,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
               >
                 <ArrowUp aria-hidden />
               </Button>
-            ) : conversation.active ? (
-              <VoiceConversationEnd onEnd={() => tapSlot("end", conversation.end)} />
-            ) : offersConversation ? (
-              <VoiceConversationButton
-                onStart={() =>
-                  tapSlot("voice", () => {
-                    onVoiceStart?.();
-                    conversation.start();
-                  })
-                }
-              />
             ) : null}
           </div>
         </form>

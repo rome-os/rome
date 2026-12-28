@@ -283,12 +283,15 @@ export function createModelResolver(
 
   return {
     async resolve(request) {
-      if (request.providerId && request.providerId !== "opencode") known(request.providerId);
-      if (request.kind === "exact") return decide(request);
+      if (request.kind === "exact") {
+        if (request.providerId !== "opencode") known(request.providerId);
+        return decide(request);
+      }
       // Tier models are read first, so the reports and the login this ask
       // reads are the ones current after the read.
       const tierModels = (await options.tierModels?.read()) ?? {};
       await options.defaults?.ready();
+      if (request.providerId && request.providerId !== "opencode") known(request.providerId);
       return decide(request, tierModels);
     },
     async preview(request) {

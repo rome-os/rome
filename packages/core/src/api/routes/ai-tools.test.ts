@@ -372,6 +372,11 @@ describe("default provider API", () => {
       expect(await read()).toBe("claude-opus-5-5[1m]");
       expect(preview).toHaveBeenCalledWith({ kind: "tier", tier: "large" });
 
+      deps.nextModel.canSelectOpenCode = async (model) => model === "google/gemini-3.8-flash";
+      expect(await (await app.request("/ai-tools/default")).json()).toMatchObject({
+        defaultProvider: { newChatModels: ["opencode/google/gemini-3.8-flash"] },
+      });
+
       // DeepSeek runs its own model for Claude's, so Auto names the provider instead.
       await testDb.db.insert(settings).values({
         key: ANTHROPIC_COMPATIBLE_CREDENTIALS_SETTING,

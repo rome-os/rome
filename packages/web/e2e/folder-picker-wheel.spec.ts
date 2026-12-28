@@ -11,7 +11,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 const DESKTOP = { width: 1440, height: 900 };
 const PICKER = "[data-slot=popover-content]:not([data-quick-layer])";
-const INFO = "[data-quick-layer]";
+const LAYER = "[data-quick-layer]";
 
 async function openAgentTab(page: Page) {
   await page.goto("/chat");
@@ -37,13 +37,13 @@ const entries: { name: string; open: (page: Page) => Promise<void> }[] = [
     },
   },
   {
-    name: "quick bar's Info layer",
+    name: "quick bar's folder layer",
     open: async (page) => {
       // Straight to the topic: opening it from the sidebar closes a layer that
       // the previous chat's bar opened while the page was still changing.
       await page.goto("/chat/mock-topic-travel");
-      await page.getByRole("button", { name: "Chat info" }).click({ timeout: 30_000 });
-      await page.locator(INFO).getByRole("button", { name: "Add folder" }).click();
+      await page.getByRole("button", { name: /^Working folders: / }).click({ timeout: 30_000 });
+      await page.locator(LAYER).getByRole("button", { name: "Add folder" }).click();
     },
   },
 ];
@@ -68,23 +68,23 @@ for (const entry of entries) {
   });
 }
 
-test("the Info layer stays open while its folder picker closes", async ({ page }) => {
+test("the folder layer stays open while its folder picker closes", async ({ page }) => {
   await page.setViewportSize(DESKTOP);
-  await entries.find((entry) => entry.name === "quick bar's Info layer")!.open(page);
+  await entries.find((entry) => entry.name === "quick bar's folder layer")!.open(page);
   const picker = page.locator(PICKER);
-  const info = page.locator(INFO);
+  const layer = page.locator(LAYER);
   await expect(picker).toBeVisible();
 
   await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();
-  await expect(info).toBeVisible();
+  await expect(layer).toBeVisible();
 
-  const rows = info.locator("li");
+  const rows = layer.locator("li");
   const before = await rows.count();
-  await info.getByRole("button", { name: "Add folder" }).click();
+  await layer.getByRole("button", { name: "Add folder" }).click();
   await picker.getByRole("option", { name: /MacBook Pro/ }).click();
   await picker.getByRole("button", { name: "Use this folder" }).click();
   await expect(picker).toBeHidden();
-  await expect(info).toBeVisible();
+  await expect(layer).toBeVisible();
   await expect(rows).toHaveCount(before + 1);
 });

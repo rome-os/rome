@@ -369,12 +369,23 @@ export class AgentInputQueue {
    * `now` input asked to stop it, so a superseded turn hands no interrupted
    * work on.
    */
-  finish(turnId: string, completed = false): void {
+  finish(
+    turnId: string,
+    completed = false,
+    worker?: { dispatch: "pending" | "started"; allowHandoff: boolean },
+  ): void {
     const active = this.active;
     if (active?.handle.id !== turnId) return;
     active.turn = sealTurn(active.turn);
     this.active = undefined;
-    if (active.turn.superseded) {
+    // A worker can fail before its stream closes. Never hand an unconfirmed
+    // dispatch to a new turn, even if another message already superseded it.
+    const mayCarry =
+      !worker ||
+      (!this.closed &&
+        worker.allowHandoff &&
+        (worker.dispatch === "pending" || active.turn.first.state === "consumed"));
+    if (active.turn.superseded && mayCarry) {
       // A continuation's prompt is the system's, which the model already
       // acted on: a turn that supersedes it hands none of it on, as an
       // `after` turn's never was.
@@ -387,7 +398,11 @@ export class AgentInputQueue {
       for (const [entry, state] of endTurn(active.turn, this.queued)) {
         // An input sent but never confirmed is never replayed, so it stays in this turn.
         if (state === "unknown") entry.land(active.handle);
-        void this.update(entry, state).catch(this.reportError);
+        // A failed status write blocks dispatch, not the final failure notification.
+        if (worker?.dispatch === "pending") entry.writes = entry.writes.catch(() => {});
+        void this.update(entry, worker?.dispatch === "pending" ? "failed" : state).catch(
+          this.reportError,
+        );
       }
     }
     this.startNext();

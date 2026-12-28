@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,9 +34,8 @@ import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.WorkingFolder
 
 /**
- * A Concierge chat's Settings, as iOS's `ChatSettingsSheet`: its name, its working folders,
- * and its memory file, to read: asking Rome or the dashboard's Memory page changes it
- * (docs/domains/chats.md#chat-memory). The main Chat keeps its name. Changes wait for Save,
+ * A Concierge chat's Settings, as iOS's `ChatSettingsSheet`: its name and its working folders.
+ * The main Chat keeps its name. Changes wait for Save,
  * which sends only what changed; when the folders changed elsewhere meanwhile, they are read
  * again and the guardian is told. What it shows and the edits live in [session], which the
  * workspace keeps, so turning the phone keeps them.
@@ -121,7 +119,6 @@ private fun ChatSettingsPage(workspace: Workspace, session: ChatSettingsSession,
                             }
                         }
                         FoldersSection(folders, onRemove = session::removeFolder, onAdd = { session.setPicking(true) })
-                        MemorySection(settings.memoryText)
                         notice?.let {
                             FormSection {
                                 FormText(it, color = MaterialTheme.colorScheme.error)
@@ -171,21 +168,6 @@ private fun FoldersSection(folders: List<WorkingFolder>, onRemove: (WorkingFolde
         FormRow(onClick = onAdd) {
             Icon(RomeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
             Text(stringResource(R.string.add_working_folder), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
-/** What the chat's memory file holds, read only. */
-@Composable
-private fun MemorySection(text: String) {
-    FormSection(
-        header = stringResource(R.string.chat_memory),
-        footer = { FormFooter(stringResource(R.string.chat_memory_footer)) },
-    ) {
-        if (text.isEmpty()) {
-            FormText(stringResource(R.string.chat_memory_none), muted = true)
-        } else {
-            SelectionContainer { FormText(text) }
         }
     }
 }

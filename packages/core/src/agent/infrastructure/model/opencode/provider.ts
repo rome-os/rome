@@ -1,14 +1,13 @@
+import { createLogger } from "../../../../logger.js";
 import { openCodeCandidate } from "@rome/api-types/models";
-import type {
-  ModelProvider,
-  ModelSession,
-  ModelSessionEvent,
-  ModelTurnResultEvent,
-} from "../../../domain/model-port.js";
+import type { ModelProvider, ModelSession, ModelSessionEvent } from "../../../domain/model-port.js";
 import { ROME_TOOL_GROUPS, type RomeTools } from "../../../domain/rome-tools.js";
 import { AsyncMessageQueue } from "../anthropic/async-message-queue.js";
 
+const log = createLogger("opencode-provider");
+
 interface Turn {
+  onWorkerDispatch?(): void;
   inputId?: string;
   text: string;
   stop: AbortSignal;
@@ -18,7 +17,7 @@ interface Turn {
 
 interface Thread {
   sessionID: string;
-  run(turn: Turn): Promise<ModelTurnResultEvent>;
+  run(turn: Turn): Promise<Extract<ModelSessionEvent, { type: "result" | "error" }>>;
 }
 
 /** Owns a single worker on a bound route. Losing the worker rejects even when idle. */
@@ -28,6 +27,7 @@ export type OpenCodeDriver = (
 ) => Promise<void>;
 
 interface Pending {
+  onWorkerDispatch?(): void;
   inputId?: string;
   text: string;
   stop: AbortController;
@@ -60,13 +60,11 @@ export function openCodeProvider(
           ROME_TOOL_GROUPS.some((group) => tools.listTools(group).length))
       )
         throw new Error("Unsupported OpenCode session");
-      const driver = typeof source === "function" ? source : source.bindTools(tools);
       const resume = thread.kind === "resume" ? thread.modelThreadId : undefined;
       const events = new AsyncMessageQueue<ModelSessionEvent>();
       const inbox = new AsyncMessageQueue<Pending>();
       let pending: Pending | undefined;
       let closed = false;
-      let failed = false;
       let lifetime: Promise<void>;
       function close() {
         if (closed) return;
@@ -79,6 +77,8 @@ export function openCodeProvider(
         model,
         modelThreadId,
         events: events.iter(),
+        // A failed owner is not authority to replace its thread. End the
+        // stream and reject sends; never advertise needsNewThread.
         async sendUserInput(input) {
           if (closed || pending) throw new Error("OpenCode session is closed or busy");
           if (
@@ -91,6 +91,7 @@ export function openCodeProvider(
             throw new Error("Unsupported OpenCode input");
           await new Promise<void>((resolve, reject) => {
             pending = {
+              onWorkerDispatch: input.onWorkerDispatch,
               text: input.text,
               inputId: input.inputId,
               stop: new AbortController(),
@@ -107,47 +108,62 @@ export function openCodeProvider(
         async close() {
           close();
           await lifetime;
-          if (failed) throw new Error("OpenCode session did not close cleanly");
         },
       });
       return new Promise<ModelSession>((resolve, reject) => {
-        lifetime = driver({ model, system, workingDir, resume }, async (worker) => {
-          if (!worker.sessionID || (resume !== undefined && worker.sessionID !== resume))
-            throw new Error("OpenCode thread mismatch");
-          resolve(session(worker.sessionID));
-          for await (const item of inbox.iter()) {
-            const terminal = await worker.run({
-              inputId: item.inputId,
-              text: item.text,
-              stop: item.stop.signal,
-              accepted() {
-                if (item !== pending || item.accepted)
-                  throw new Error("Unexpected OpenCode acknowledgement");
-                item.accepted = true;
-                item.resolve();
-              },
-              emit(event) {
-                if (
-                  item !== pending ||
-                  !item.accepted ||
-                  event.type === "result" ||
-                  event.type === "error"
-                )
-                  throw new Error("Unexpected OpenCode event");
-                events.push(event);
-              },
+        lifetime = Promise.resolve()
+          .then(() => {
+            const driver = typeof source === "function" ? source : source.bindTools(tools);
+            return driver({ model, system, workingDir, resume }, async (worker) => {
+              if (!worker.sessionID || (resume !== undefined && worker.sessionID !== resume))
+                throw new Error("OpenCode thread mismatch");
+              resolve(session(worker.sessionID));
+              for await (const item of inbox.iter()) {
+                if (closed || item !== pending) break;
+                const terminal = await worker.run({
+                  onWorkerDispatch: item.onWorkerDispatch,
+                  inputId: item.inputId,
+                  text: item.text,
+                  stop: item.stop.signal,
+                  accepted() {
+                    if (item !== pending || item.accepted)
+                      throw new Error("Unexpected OpenCode acknowledgement");
+                    item.accepted = true;
+                    item.resolve();
+                  },
+                  emit(event) {
+                    if (
+                      item !== pending ||
+                      !item.accepted ||
+                      event.type === "result" ||
+                      event.type === "error"
+                    )
+                      throw new Error("Unexpected OpenCode event");
+                    events.push(event);
+                  },
+                });
+                if (!item.accepted || item !== pending)
+                  throw new Error("Unconfirmed OpenCode input");
+                pending = undefined;
+                events.push(terminal);
+              }
+              return "settled";
             });
-            if (!item.accepted || item !== pending) throw new Error("Unconfirmed OpenCode input");
-            pending = undefined;
-            events.push(terminal);
-          }
-          return "settled";
-        })
+          })
           .then(() => {
             if (!closed || pending) throw new Error("Unexpected OpenCode exit");
           })
           .catch(() => {
-            failed = true;
+            // Never log raw driver errors: they can contain upstream request data.
+            log.warn("opencode.driver_stopped", {
+              phase: closed
+                ? "closing"
+                : pending?.accepted
+                  ? "running"
+                  : pending
+                    ? "sending"
+                    : "opening_or_idle",
+            });
             close();
             const error = new Error("OpenCode session stopped unexpectedly");
             reject(error);

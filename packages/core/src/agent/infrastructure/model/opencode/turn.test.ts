@@ -27,7 +27,7 @@ const result = {
 function fixture(
   events: object[],
   stream: OpenCodeStream = async function* () {
-    yield "chunk";
+    yield "data: [DONE]\n\n";
   },
 ) {
   const sent: object[] = [];
@@ -55,6 +55,7 @@ function fixture(
     owner,
     sent,
     seen,
+    worker,
     call,
     ack,
     run: () =>
@@ -73,6 +74,11 @@ function fixture(
 
 it("waits for delivery and translates usage without a price estimate", async () => {
   const f = fixture([accepted, request, consumed, { type: "delta", text: "an" }, result]);
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (f.call.mock.calls.length) await new Promise<void>((resolve) => setImmediate(resolve));
+    return next();
+  };
   const terminal = await f.run();
   expect(f.ack).toHaveBeenCalledTimes(1);
   expect(f.call).toHaveBeenCalledTimes(1);
@@ -85,6 +91,7 @@ it("waits for delivery and translates usage without a price estimate", async () 
     provider: "opencode",
     model,
     stop: { reason: "completed" },
+    context: { usedTokens: 17 },
     usage: {
       inputTokens: 10,
       outputTokens: 7,
@@ -150,6 +157,191 @@ it("does not expose the gateway error or retry it", async () => {
     yield "first";
     throw new Error("sensitive upstream payload");
   });
-  await expect(f.run()).rejects.toThrow(/^OpenCode turn did not settle$/);
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (!f.call.mock.calls.length) return next();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(f.sent.at(-1)).toMatchObject({ type: "interrupt" });
+    return { ...f.sent.at(-1), type: "interrupted" };
+  };
+  expect(await f.run()).toEqual({ type: "error", error: "OpenCode model request failed" });
   expect(f.call).toHaveBeenCalledTimes(1);
+});
+
+it("preserves reasoning in prior assistant messages only", async () => {
+  const prior = {
+    role: "assistant",
+    content: "past",
+    reasoning_content: "history",
+    reasoning_details: [{ type: "reasoning.text", text: "history" }],
+  };
+  const replay = {
+    ...request,
+    body: { ...body, messages: [messages[0], messages[1], prior, messages[1]] },
+  };
+  const f = fixture([accepted, consumed, replay, result]);
+  await f.run();
+  expect(f.call.mock.calls[0]?.[0].messages).toEqual(replay.body.messages);
+  const bad = {
+    ...request,
+    body: { ...body, messages: [messages[0], { ...messages[1], reasoning: "unexpected" }] },
+  };
+  await expect(fixture([accepted, consumed, bad]).run()).rejects.toThrow("Unexpected");
+});
+
+it("returns a sanitized error only after an upstream refusal is interrupted", async () => {
+  const f = fixture([accepted, consumed, request, { type: "interrupted" }], async function* () {
+    throw new Error("private");
+  });
+  expect(await f.run()).toEqual({ type: "error", error: "OpenCode model request failed" });
+  expect(f.sent.at(-1)).toMatchObject({ type: "interrupt" });
+});
+
+it("keeps partial text on stop", async () => {
+  const f = fixture([
+    accepted,
+    consumed,
+    request,
+    { type: "delta", text: "partial" },
+    { type: "interrupted" },
+  ]);
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (f.seen.at(-1)?.type === "text_delta") f.stop.abort();
+    return next();
+  };
+  expect(await f.run()).toMatchObject({ content: "partial" });
+  expect(f.seen.at(-1)).toMatchObject({ type: "text", content: "partial" });
+});
+
+it("keeps an SDK-confirmed complete reply when the trailing stream fails", async () => {
+  const f = fixture([accepted, consumed, request, result], async function* () {
+    yield "data: {}\r\n\r\ndata: [DO";
+    yield "NE]\r\n\r\nignored";
+    throw new Error("late");
+  });
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (f.call.mock.calls.length) await new Promise<void>((r) => setImmediate(r));
+    return next();
+  };
+  expect(await f.run()).toMatchObject({ content: "answer" });
+  expect(f.sent.at(-1)).toMatchObject({ type: "end" });
+  expect(JSON.stringify(f.sent)).not.toContain("ignored");
+  expect(f.seen.filter((e) => e.type === "text")).toHaveLength(1);
+});
+
+it("bounds inactivity rather than total turn duration", async () => {
+  rs.useFakeTimers();
+  try {
+    const f = fixture([accepted, consumed, request, { type: "delta", text: "a" }, result]);
+    const next = f.worker.next;
+    f.worker.next = async () => {
+      rs.advanceTimersByTime(70000);
+      return next();
+    };
+    expect(await f.run()).toMatchObject({ content: "answer" });
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+it("interrupts a stalled request and waits for the worker acknowledgement", async () => {
+  rs.useFakeTimers();
+  try {
+    let cancelled = false;
+    const f = fixture(
+      [accepted, consumed, request, { type: "interrupted" }],
+      async function* (_, signal) {
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => {
+            cancelled = true;
+            resolve();
+          }),
+        );
+      },
+    );
+    const next = f.worker.next;
+    f.worker.next = async () => {
+      if (f.call.mock.calls.length) rs.advanceTimersByTime(120001);
+      return next();
+    };
+    expect(await f.run()).toMatchObject({ type: "error" });
+    expect(cancelled).toBe(true);
+    expect(f.sent.at(-1)).toMatchObject({ type: "interrupt" });
+  } finally {
+    rs.useRealTimers();
+  }
+});
+
+it("splits a large upstream batch on code point boundaries", async () => {
+  const large = "x".repeat(262143) + "🌊";
+  const f = fixture([accepted, consumed, request, result], async function* () {
+    yield large.slice(0, -1);
+    yield large.slice(-1) + "\n\ndata: [DONE]\n\n";
+  });
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (f.call.mock.calls.length) await new Promise<void>((r) => setImmediate(r));
+    return next();
+  };
+  await f.run();
+  expect(f.sent).toMatchObject([
+    { type: "prompt" },
+    { type: "chunk", text: large.slice(0, -2) },
+    { type: "chunk", text: "🌊\n\ndata: [DONE]\n\n" },
+    { type: "end" },
+  ]);
+});
+
+it("interrupts rather than ending a truncated SSE response", async () => {
+  const f = fixture([accepted, consumed, request], async function* () {
+    yield "data: {}\n\ndata: [DON";
+  });
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (!f.call.mock.calls.length) return next();
+    await new Promise<void>((r) => setImmediate(r));
+    expect(f.sent.at(-1)).toMatchObject({ type: "interrupt" });
+    return { ...f.sent.at(-1), type: "interrupted" };
+  };
+  expect(await f.run()).toMatchObject({ type: "error" });
+});
+
+it("keeps a last persisted delta without streaming it after Stop", async () => {
+  const f = fixture([
+    accepted,
+    consumed,
+    request,
+    { type: "delta", text: "tail" },
+    { type: "interrupted" },
+  ]);
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (f.call.mock.calls.length) f.stop.abort();
+    return next();
+  };
+  expect(await f.run()).toMatchObject({ content: "tail" });
+  expect(f.seen.map((e) => e.type)).toEqual(["input_status", "text"]);
+});
+
+it("permits an empty live catalog with a historical tool result", async () => {
+  const history = [
+    messages[0],
+    messages[1],
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [{ id: "one", type: "function", function: { name: "former", arguments: "{}" } }],
+    },
+    { role: "tool", tool_call_id: "one", content: "denied" },
+    messages[1],
+  ];
+  const f = fixture([
+    accepted,
+    consumed,
+    { ...request, body: { ...body, tools: [], messages: history } },
+    result,
+  ]);
+  expect(await f.run()).toMatchObject({ content: "answer" });
 });

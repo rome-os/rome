@@ -297,21 +297,17 @@ function resolveOn(
   facts: ModelResolutionFacts,
   reports: ModelResolutionFacts["reports"],
 ): ModelResolutionOutcome {
-  // An OpenCode pin names the upstream model. Falling through to the
-  // default would send the conversation to a different account.
-  if (request.providerId === "opencode") {
-    return openCode(request.kind === "exact" ? request.model : undefined);
-  }
-  if (request.kind === "tier" && !request.providerId && request.pin?.providerId === "opencode") {
-    return openCode(request.pin.model);
-  }
-
-  function openCode(model: string | undefined): ModelResolutionOutcome {
-    const override = request.kind === "tier" && request.override;
+  // Only an exact ask can use OpenCode. A tier must not turn a stale
+  // OpenCode pin into a turn on the default account.
+  if (
+    request.providerId === "opencode" ||
+    (request.kind === "tier" && request.pin?.providerId === "opencode")
+  ) {
+    const model = request.kind === "exact" ? request.model : undefined;
     if (
       model &&
       !request.credits &&
-      !override &&
+      facts.defaultProvider !== "rome_credits" &&
       facts.providers.includes("opencode") &&
       facts.openCodeModels?.has(model) &&
       OPEN_CODE_CANDIDATES.some((entry) => entry.modelId === model)
@@ -470,6 +466,24 @@ export function modelResolutionRequest(
   credits = false,
   held?: AccountedProviderId,
 ): ModelResolutionRequest {
+  const selected = selectionId && MODEL_SELECTIONS[selectionId];
+  if (
+    pin &&
+    selected &&
+    (selected.providerId === "opencode" || pin.providerId === "opencode") &&
+    (pin.providerId !== selected.providerId || pin.model !== selected.model)
+  ) {
+    throw new Error("Start a new chat to use a different model.");
+  }
+  const chosen = selected ?? pin;
+  if (chosen?.providerId === "opencode") {
+    return {
+      kind: "exact",
+      providerId: "opencode",
+      model: chosen.model,
+      ...(credits ? { credits: true as const } : {}),
+    };
+  }
   if (held) {
     // An agent that names its own provider keeps it; one that does not runs
     // its tier where the conversation is held. Either way the ask stays on

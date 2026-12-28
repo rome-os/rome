@@ -1388,33 +1388,11 @@ class ChatStoreTest {
         store.stop()
     }
 
-    @Test fun aPinnedChatEndsWithItsHintAndBackToDefaultClearsIt() {
-        val pinned = """{"id":"c1","followsDefault":false,"pinnedModel":{"by":"kept","providerId":"openai"}}"""
-        answer("/api/chat/sessions/c1", json(pinned))
-        answer("/api/chat/sessions/c1/model/follow-default", json("{}", 500), json("""{"id":"c1","followsDefault":true,"pinnedModel":null}"""))
+    @Test fun aChatReadThatFailsAtTheOpenIsTriedAgainForTheModel() {
+        answer("/api/chat/sessions/c1", json("{}", 500), json("""{"id":"c1","followsDefault":true,"nextModel":"next-9"}"""))
         val store = store()
         store.start()
-        waitFor { store.state.value.loaded && store.state.value.rows.lastOrNull() is Row.PinnedHint }
-        // An empty chat still shows its blank page, with the hint under it.
-        assertTrue(BlankChat.shows(store.state.value, concierge = true))
-
-        // A failed Back to default says so, and the hint stays.
-        val rows = store.state.value.rows
-        store.followDefault()
-        waitFor { store.state.value.notice == ChatNotice.FollowDefaultFailed }
-        assertSame(rows, store.state.value.rows)
-        assertTrue(store.state.value.rows.last() is Row.PinnedHint)
-        store.followDefault()
-        waitFor { store.state.value.rows.none { it is Row.PinnedHint } }
-        assertFalse(store.state.value.followingDefault)
-        store.stop()
-    }
-
-    @Test fun aChatReadThatFailsAtTheOpenIsTriedAgainForTheHint() {
-        answer("/api/chat/sessions/c1", json("{}", 500), json("""{"id":"c1","followsDefault":false,"pinnedModel":{"by":"owner","providerId":"anthropic","model":"claude-haiku-5-5"}}"""))
-        val store = store()
-        store.start()
-        waitFor { store.state.value.rows.lastOrNull() is Row.PinnedHint }
+        waitFor { store.state.value.chat?.nextModel == "next-9" }
         assertEquals(2, requests.count { it.method == "GET" && it.url.encodedPath == "/api/chat/sessions/c1" })
         store.stop()
     }

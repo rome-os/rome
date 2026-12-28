@@ -38,6 +38,9 @@ function fakeSocket() {
 
 function setup(refuse?: string, chat: string | (() => Promise<string>) = "concierge") {
   const socket = fakeSocket();
+  // The first socket, then one for each time the page calls again.
+  const sockets = [socket];
+  let opened = 0;
   let onAudio: (chunk: ArrayBuffer) => void = () => {};
   const played: Array<[number, number]> = [];
   let cleared = 0;
@@ -48,7 +51,6 @@ function setup(refuse?: string, chat: string | (() => Promise<string>) = "concie
     clear: () => {
       cleared += 1;
     },
-    level: () => 0.5,
     ahead: () => ahead,
     close: () => {
       closedPlayer = true;
@@ -68,7 +70,10 @@ function setup(refuse?: string, chat: string | (() => Promise<string>) = "concie
         level: () => 0.8,
       } satisfies Microphone;
     },
-    openSocket: () => socket as never,
+    openSocket: () => {
+      if (opened === sockets.length) sockets.push(fakeSocket());
+      return sockets[opened++] as never;
+    },
     createPlayer: () => player,
   };
   const states: string[] = [];
@@ -76,6 +81,7 @@ function setup(refuse?: string, chat: string | (() => Promise<string>) = "concie
   const unsent: string[] = [];
   const heard: string[] = [];
   const captions: string[] = [];
+  const reconnecting: boolean[] = [];
   const turns: Array<[string, string]> = [];
   const conversation = startVoiceConversation(
     chat,
@@ -86,7 +92,10 @@ function setup(refuse?: string, chat: string | (() => Promise<string>) = "concie
         unsent.push(words);
       },
       onHeard: (text) => heard.push(text),
-      onCaption: (text) => captions.push(text),
+      onCaption: (text, own) => captions.push(own ? `(${text})` : text),
+      // A blank stands for the reply's end, and a dash for a pause in it.
+      onPlayed: (over) => captions.push(over ? "" : "-"),
+      onReconnecting: (on) => reconnecting.push(on),
       onTurn: (text, inputId) => turns.push([text, inputId]),
     },
     deps,
@@ -99,6 +108,8 @@ function setup(refuse?: string, chat: string | (() => Promise<string>) = "concie
     unsent,
     heard,
     captions,
+    reconnecting,
+    sockets,
     turns,
     setAhead: (seconds: number) => {
       ahead = seconds;
@@ -129,7 +140,6 @@ describe("a voice conversation in the browser", () => {
     c.socket.onmessage?.({ data: new ArrayBuffer(480) });
     expect(c.states).toEqual(["speaking"]);
     expect(c.played).toEqual([[480, 24000]]);
-    expect(c.conversation.replyLevel()).toBe(0.5);
 
     c.socket.say({ type: "clear" });
     expect(c.cleared()).toBe(1);
@@ -266,7 +276,6 @@ describe("a voice conversation in the browser", () => {
     const before = c.socket.sent.length;
     c.speak(320);
     expect(c.socket.sent.length).toBe(before);
-    expect(c.conversation.micLevel()).toBe(0);
     c.conversation.setMuted(false);
     c.speak(320);
     expect(c.socket.sent.length).toBe(before + 1);
@@ -391,5 +400,212 @@ describe("a voice conversation in the browser", () => {
     const blocked = setup("NotAllowedError");
     await settle();
     expect(blocked.ended).toEqual(["microphone-blocked"]);
+  });
+
+  it("tells a pause in the reply, once its audio has played, from its end", async () => {
+    rs.useFakeTimers();
+    try {
+      const c = setup();
+      await rs.advanceTimersByTimeAsync(0);
+      c.socket.open();
+      c.socket.say({ type: "ready", sampleRate: 24000 });
+      const audio = () => c.socket.onmessage?.({ data: new ArrayBuffer(480) });
+      c.socket.say({ type: "caption", text: "One moment." });
+      audio();
+      c.socket.say({ type: "state", state: "speaking" });
+      rs.advanceTimersByTime(0);
+      c.setAhead(0.3);
+      c.socket.say({ type: "state", state: "thinking" });
+      rs.advanceTimersByTime(300);
+      expect(c.captions).toEqual(["One moment.", "-"]);
+
+      c.setAhead(0);
+      c.socket.say({ type: "caption", text: "Okay, bye.", own: true });
+      audio();
+      c.socket.say({ type: "state", state: "listening" });
+      rs.advanceTimersByTime(0);
+      expect(c.captions).toEqual(["One moment.", "-", "(Okay, bye.)", ""]);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("calls again when a call Rome answered loses its connection, as the same call", async () => {
+    rs.useFakeTimers();
+    try {
+      const c = setup();
+      await rs.advanceTimersByTimeAsync(0);
+      c.socket.open();
+      c.socket.say({ type: "ready", sampleRate: 24000 });
+      rs.advanceTimersByTime(2_000);
+      c.socket.say({ type: "heard", settled: "Remind", pending: "" });
+      // Nothing from Rome for 3 s.
+      rs.advanceTimersByTime(3_000);
+      expect(c.reconnecting).toEqual([true]);
+      expect(c.heard.at(-1)).toBe("");
+      expect(c.cleared()).toBe(1);
+
+      // The first try fails; the next comes a second later.
+      rs.advanceTimersByTime(1);
+      expect(c.sockets).toHaveLength(2);
+      c.sockets[1]?.onclose?.();
+      rs.advanceTimersByTime(1_000);
+      const next = c.sockets[2];
+      next?.open();
+      expect(next?.text()).toEqual([
+        { type: "start", chatId: "concierge", sampleRate: 16000, elapsedMs: 6_001 },
+      ]);
+      // Audio is dropped until Rome is ready.
+      c.speak(320);
+      expect(next?.sent).toHaveLength(1);
+      next?.say({ type: "ready", sampleRate: 24000 });
+      expect(c.reconnecting).toEqual([true, false]);
+      c.speak(320);
+      expect(next?.sent).toHaveLength(2);
+      expect(c.ended).toEqual([]);
+
+      // The guardian hangs up as on any call.
+      c.conversation.end();
+      expect(next?.text().at(-1)).toEqual({ type: "stop" });
+      expect(c.ended).toEqual([null]);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("keeps calling while Rome cannot reach its speech service either, but not when the chat refuses", async () => {
+    rs.useFakeTimers();
+    try {
+      const c = setup();
+      await rs.advanceTimersByTimeAsync(0);
+      c.socket.open();
+      c.socket.say({ type: "ready", sampleRate: 24000 });
+      window.dispatchEvent(new Event("offline"));
+      rs.advanceTimersByTime(1);
+      c.sockets.at(-1)?.open();
+      c.sockets.at(-1)?.say({ type: "error", reason: "speaking-failed" });
+      expect(c.ended).toEqual([]);
+      rs.advanceTimersByTime(1_000);
+      expect(c.sockets).toHaveLength(3);
+      c.sockets.at(-1)?.open();
+      c.sockets.at(-1)?.say({ type: "ready", sampleRate: 24000 });
+      expect(c.reconnecting).toEqual([true, false]);
+
+      c.sockets.at(-1)?.onclose?.();
+      rs.advanceTimersByTime(1);
+      c.sockets.at(-1)?.open();
+      c.sockets.at(-1)?.say({ type: "error", reason: "chat-refused" });
+      expect(c.ended).toEqual(["chat-refused"]);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("gives up 30 s after the connection was lost", async () => {
+    rs.useFakeTimers();
+    try {
+      const c = setup();
+      await rs.advanceTimersByTimeAsync(0);
+      c.socket.open();
+      c.socket.say({ type: "ready", sampleRate: 24000 });
+      c.socket.onclose?.();
+      for (let i = 0; i < 29; i++) {
+        rs.advanceTimersByTime(1_000);
+        c.sockets.at(-1)?.onclose?.();
+      }
+      expect(c.ended).toEqual([]);
+      for (let i = 0; i < 3; i++) {
+        rs.advanceTimersByTime(1_000);
+        c.sockets.at(-1)?.onclose?.();
+      }
+      expect(c.ended).toEqual(["connection-lost"]);
+      expect(c.micClosed()).toBe(true);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  /** A call Rome answered, on fake timers. */
+  async function answered() {
+    const c = setup();
+    await rs.advanceTimersByTimeAsync(0);
+    c.socket.open();
+    c.socket.say({ type: "ready", sampleRate: 24000 });
+    return c;
+  }
+
+  it("gives up after 30 s though a new connection is open and Rome says it is there", async () => {
+    rs.useFakeTimers();
+    try {
+      const c = await answered();
+      c.socket.onclose?.();
+      rs.advanceTimersByTime(1);
+      const next = c.sockets.at(-1);
+      next?.open();
+      for (let i = 0; i < 29; i++) {
+        rs.advanceTimersByTime(1_000);
+        next?.say({ type: "alive" });
+      }
+      expect(c.ended).toEqual([]);
+      rs.advanceTimersByTime(1_000);
+      expect(c.ended).toEqual(["connection-lost"]);
+      expect(c.sockets).toHaveLength(2);
+      expect(c.micClosed()).toBe(true);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("tells Rome of a hang-up while it calls again, on a connection of its own", async () => {
+    rs.useFakeTimers();
+    try {
+      const c = await answered();
+      c.socket.onclose?.();
+      rs.advanceTimersByTime(1);
+      c.conversation.end();
+      expect(c.ended).toEqual([null]);
+      expect(c.sockets).toHaveLength(3);
+      c.sockets[2]?.open();
+      expect(c.sockets[2]?.text().map((m) => m.type)).toEqual(["start", "stop"]);
+
+      // A call Rome never answered has no meeting to end.
+      const unanswered = setup();
+      await rs.advanceTimersByTimeAsync(0);
+      unanswered.conversation.end();
+      expect(unanswered.sockets).toHaveLength(1);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
+  it("keeps the words heard before the connection was lost until a later turn goes", async () => {
+    rs.useFakeTimers();
+    try {
+      const hungUp = await answered();
+      hungUp.socket.say({ type: "heard", settled: "Remind", pending: " me" });
+      hungUp.socket.onclose?.();
+      hungUp.conversation.end();
+      expect(hungUp.unsent).toEqual(["Remind me"]);
+
+      const lost = await answered();
+      lost.socket.say({ type: "heard", settled: "Remind", pending: "" });
+      lost.socket.onclose?.();
+      rs.advanceTimersByTime(30_000);
+      expect(lost.ended).toEqual(["connection-lost"]);
+      expect(lost.unsent).toEqual(["Remind"]);
+
+      const back = await answered();
+      back.socket.say({ type: "heard", settled: "Remind", pending: "" });
+      back.socket.onclose?.();
+      rs.advanceTimersByTime(1);
+      const next = back.sockets.at(-1);
+      next?.open();
+      next?.say({ type: "ready", sampleRate: 24000 });
+      next?.say({ type: "turn", text: "Remind me at nine", inputId: "in-1" });
+      back.conversation.end();
+      expect(back.unsent).toEqual([""]);
+    } finally {
+      rs.useRealTimers();
+    }
   });
 });

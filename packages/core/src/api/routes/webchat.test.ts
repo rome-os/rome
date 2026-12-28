@@ -1,7 +1,6 @@
 import { type Action, withAccounts } from "../../apps/actions/types.js";
 import { getProjectsRoot } from "../../paths.js";
 import { canVacuumTraces } from "../../webchat/trace-archive-maintenance.js";
-import { SPOKEN_TURN_NOTE } from "../../voice-conversation/conversation.js";
 import { ConciergeService, type ConciergeDeps } from "../../concierge/service.js";
 import { askQuestionToolOutput, type Question, questionCardUi } from "../../agent/index.js";
 import { connectCardUiFromProps } from "../../core/connect-service-tool.js";
@@ -3674,7 +3673,7 @@ describe("Webchat API", () => {
     }
   });
 
-  it("puts the voice conversation's note after the spoken note, for that turn only, and stores only the words", async () => {
+  it("opens a spoken turn's prompt with what its meeting says first, for that turn only, and stores only the words", async () => {
     const prompts: string[] = [];
     deps.agentSessionManager = fakeSessionManager(async () => ({
       key: { agentName: "main", channelThreadKey: "webchat:test" },
@@ -3697,22 +3696,14 @@ describe("Webchat API", () => {
     rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
     const { runtime } = createWebchatRuntime(deps);
     const id = await conciergeTopic();
-    await runtime.sendSpoken(
-      id,
-      "念一下",
-      undefined,
-      undefined,
-      "<voice_offer>asked</voice_offer>",
-    );
-    expect(prompts[0]).toMatch(
-      typedByGuardian("念一下", `${SPOKEN_TURN_NOTE}\n<voice_offer>asked</voice_offer>\n\n`),
-    );
+    await runtime.sendSpoken(id, "念一下", undefined, undefined, "The meeting begins.");
+    expect(prompts[0]).toMatch(typedByGuardian("念一下", "The meeting begins.\n\n"));
     const words = (await deps.webchatRepo.getMessages(id)).filter((m) => m.role === "user");
     expect(JSON.parse(words.at(-1)?.content ?? "[]")).toEqual([
       { type: "text", content: "念一下" },
     ]);
     await runtime.sendSpoken(id, "明天呢");
-    expect(prompts[1]).toMatch(typedByGuardian("明天呢", `${SPOKEN_TURN_NOTE}\n\n`));
+    expect(prompts[1]).toMatch(typedByGuardian("明天呢"));
   });
 
   it("rejects a spoken input whose agent cannot be opened, rather than waiting for a turn", async () => {
@@ -3984,6 +3975,27 @@ describe("Webchat API", () => {
     expect(generateTitle).toHaveBeenCalledOnce();
     expect((await deps.webchatRepo.getSession("concierge"))?.name).toBe("Concierge");
     expect((await deps.webchatRepo.getSession("topic-2"))?.name).toBe("Trips");
+
+    // Rome spoke there first, as when a voice conversation starts the chat.
+    await deps.webchatRepo.createSession(
+      "topic-3",
+      "",
+      undefined,
+      undefined,
+      null,
+      undefined,
+      "core:concierge",
+    );
+    await deps.webchatRepo.addBackendReplyMessage("topic-3", "start-turn", "I'm here.");
+    await app.request("/chat/sessions/topic-3/turns", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "Plan my week" }),
+    });
+    await rs.waitFor(async () =>
+      expect((await deps.webchatRepo.getSession("topic-3"))?.name).toBe("Calendar"),
+    );
+    expect(generateTitle).toHaveBeenLastCalledWith("Plan my week");
   });
 
   it("does not delay the turn terminal event while conversation naming is still running", async () => {
@@ -5666,7 +5678,10 @@ describe("Webchat API", () => {
       }
     });
 
-    it("checks OpenCode on create, pick and send without rewriting a saved choice", async () => {
+    it("admits a ready model only at web chat creation and keeps the route fixed", async () => {
+      const manager = mockScriptedManager();
+      const generate = rs.fn(async () => "remote title");
+      deps.conversationTitleGenerator = { generate };
       const candidate = "opencode/google/gemini-3.8-flash";
       let ready = false;
       deps.nextModel = {
@@ -5676,27 +5691,62 @@ describe("Webchat API", () => {
         canSelectOpenCode: async (model) => ready && model === "google/gemini-3.8-flash",
       };
       const app = createWebchatRuntime(deps).routes;
-      const id = await newSession(app);
       const send = (path: string, body: object, method = "POST") =>
         app.request("/chat/sessions" + path, {
           method,
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         });
-      const pick = (largeModelSelection: string) =>
+      const pick = (id: string, largeModelSelection: string) =>
         send(`/${id}/model`, { largeModelSelection }, "PATCH");
-      expect((await send("", { largeModelSelection: candidate })).status).toBe(400);
-      expect((await pick(candidate)).status).toBe(400);
+      const choice = { largeModelSelection: candidate };
       expect(
-        (await send(`/${id}/turns`, { text: "hi", largeModelSelection: candidate })).status,
+        (await send("", { ...choice, deviceFolder: { deviceId: "mac", path: "/work" } })).status,
       ).toBe(400);
       ready = true;
-      expect((await pick("opencode/qwen/qwen3-32b")).status).toBe(400);
-      expect((await pick(candidate)).status).toBe(200);
+      expect((await send("", { largeModelSelection: "opencode/qwen/qwen3-32b" })).status).toBe(400);
+      expect((await send("", { ...choice, agentName: "assistant:explore" })).status).toBe(400);
+      const normal = await newSession(app);
+      expect((await pick(normal, candidate)).status).toBe(409);
+      expect((await send(`/${normal}/turns`, { ...choice, text: "no" })).status).toBe(409);
+      expect((await send("", { ...choice, reasoningEffort: "high" })).status).toBe(400);
+      const created = await send("", choice);
+      expect(created.status).toBe(200);
+      const { id } = (await created.json()) as { id: string };
+      await drainTurn(app, await send(`/${id}/turns`, { ...choice, text: "hello" }));
+      expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ selectionId: candidate, reasoningEffort: undefined }),
+      );
+      expect((await send(`/${id}/turns`, { text: "no", reasoningEffort: "low" })).status).toBe(400);
+      expect(generate).not.toHaveBeenCalled();
+      expect((await deps.webchatRepo.getSession(id))?.name).toBe("hello");
+      const count = await deps.webchatRepo.getMessageCount(id);
+      expect((await send(`/${id}/model/follow-default`, {})).status).toBe(409);
+      for (const model of ["auto", "openai/gpt-6-luna", "anthropic/claude-sonnet-5-5"]) {
+        expect((await pick(id, model)).status).toBe(409);
+        expect(
+          (await send(`/${id}/turns`, { text: "no", largeModelSelection: model })).status,
+        ).toBe(409);
+      }
       ready = false;
       expect((await send(`/${id}/turns`, { text: "hi" })).status).toBe(409);
+      expect(await deps.webchatRepo.getMessageCount(id)).toBe(count);
       expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(candidate);
-      expect((await pick("auto")).status).toBe(200);
+
+      ready = true;
+      rs.mocked(deps.agentSessionManager.open).mockRejectedValueOnce(new Error("Worker stopped"));
+      manager.setEvents(() => {
+        throw new Error("Session closed");
+      });
+      for (const suffix of ["1", "2"]) {
+        const body = { inputId: "00000000-0000-4000-8000-00000000000" + suffix, text: "test" };
+        expect((await send(`/${id}/turns`, body)).status).toBe(500);
+        expect(await (await send(`/${id}/turns`, body)).json()).toMatchObject({
+          inputState: "failed",
+        });
+      }
+      expect(manager.sentTurns).toHaveLength(2);
     });
 
     it("stores one qualified key, freezes legacy picks, and retains unknown saved values", async () => {
@@ -11299,15 +11349,6 @@ describe("Webchat API", () => {
       expect(prompts[1].startsWith("<workspace_context/>\n\n")).toBe(true);
       expect(prompts[2]).not.toContain("workspace_context");
       expect(prompts[3]).toContain("surfaces open in their workspace");
-    });
-
-    it("opens a spoken turn's prompt with the voice note, for that turn only, and stores only the words", async () => {
-      const { send, lastUser } = await setup();
-      await send({ text: "明天几点开会", spoken: true });
-      expect(prompts[0]).toMatch(typedByGuardian("明天几点开会", `${SPOKEN_TURN_NOTE}\n\n`));
-      expect(await lastUser()).toEqual([{ type: "text", content: "明天几点开会" }]);
-      await send({ text: "typed" });
-      expect(prompts[1]).toMatch(typedByGuardian("typed"));
     });
 
     it("rejects an id that is not a message of this chat", async () => {

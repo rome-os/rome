@@ -31,6 +31,10 @@ describe("runnable models", () => {
     expect(canRunModel(id, signedIn(true, true, true))).toBe(false);
     expect(runnableLargeModelOptions(null, id).map((option) => option.id)).toContain(id);
     expect(runnableLargeModelOptions(null, "auto").map((option) => option.id)).not.toContain(id);
+    const draft = runnableLargeModelOptions(null, "auto", [id]);
+    expect(
+      draft.filter((option) => option.providerId === "opencode").map((option) => option.id),
+    ).toEqual([id]);
   });
 
   it("hides nothing while the sign-ins are unknown", () => {

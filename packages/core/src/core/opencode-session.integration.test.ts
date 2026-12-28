@@ -28,9 +28,7 @@ import { startAfter } from "../test/turn-handle.js";
 import type { AgentEvent } from "../types.js";
 import { romeToolPorts } from "./rome-tool-ports.js";
 
-const entry = fileURLToPath(
-  new URL("../agent/infrastructure/model/opencode/worker.ts", import.meta.url),
-);
+const entry = fileURLToPath(new URL("../../opencode-worker/worker.ts", import.meta.url));
 const model = "google/gemini-3.8-flash";
 const key = { agentName: "oc_fixture", channelThreadKey: "webchat:opencode-test" };
 const selectionId = "opencode/google/gemini-3.8-flash";
@@ -88,6 +86,7 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
   const ready = new Set([model, alternate]);
   let billingScope = "fixture";
   const managers: Sessions[] = [];
+  let sessionId = "";
   let count = 0;
   let started!: () => void;
   const waiting = new Promise<void>((resolve) => {
@@ -118,8 +117,15 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
                 stopped = true;
                 return;
               }
-              if (count === 1) yield reply(null);
-              else {
+              if (count === 1) {
+                expect(body.messages.at(-1)?.content).toContain("<thread_context>");
+                expect(await repository.session(sessionId)).toMatchObject({
+                  provider: "opencode",
+                  model,
+                  modelThreadId: expect.stringMatching(/^ses_/),
+                });
+                yield reply(null);
+              } else {
                 if (count === 2)
                   expect(body.messages.at(-1)).toMatchObject({
                     role: "tool",
@@ -172,6 +178,7 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
       JSON.stringify({
         name: key.agentName,
         description: "Worker acceptance",
+        reasoningEffort: "high",
         tier: "large",
         systemPromptPrefix: "Fixture",
         tools: [],
@@ -180,7 +187,39 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
     );
     await loader.loadAll(root);
     const first = manager();
-    const session = await first.open(key, { workingDir: root, selectionId });
+    const session = await first.open(key, {
+      workingDir: root,
+      selectionId,
+      threadContext: { channel: "webchat", threadId: "opencode-test" },
+    });
+    sessionId = session.sessionId;
+    const states: string[] = [];
+    const refused = session.submit(
+      { prompt: "x".repeat(1_000_001), inputId: "oversized" },
+      {
+        onInputStatus: ({ state }) => {
+          states.push(state);
+        },
+      },
+    );
+    const refusal = await collect((await refused.turn).events());
+    expect(refusal.some((event) => event.type === "error")).toBe(true);
+    await rs.waitFor(() => expect(states).toContain("failed"));
+    expect(states).not.toContain("submitted");
+
+    states.length = 0;
+    const earlyStop = session.submit(
+      { prompt: "never dispatch", inputId: "early" },
+      {
+        onInputStatus: async ({ state }) => {
+          states.push(state);
+          if (state === "submitted") await session.stop();
+        },
+      },
+    );
+    await collect((await earlyStop.turn).events());
+    await rs.waitFor(() => expect(states).toEqual(["queued", "submitted", "failed"]));
+    expect(count).toBe(0);
     const run = await startAfter(session, { prompt: "list skills", inputId: "one" });
     const events = await collect(run.events());
     expect(events.filter((e) => e.type === "error")).toEqual([]);
@@ -213,7 +252,7 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
     const cold = manager();
     await expect(
       cold.open(key, { workingDir: root, selectionId: "opencode/qwen/qwen3-32b" }),
-    ).rejects.toThrow("OpenCode session stopped unexpectedly");
+    ).rejects.toThrow("new chat");
     billingScope = "replacement";
     await expect(cold.open(key, { workingDir: root })).rejects.toThrow(
       "OpenCode session stopped unexpectedly",

@@ -1156,6 +1156,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
   } | null> => {
     const chat = await deps.webchatRepo.getSession(turn.chatId);
     if (!chat) return null;
+    if (openCodeCandidate(chat.largeModelSelection)) return null;
     const classified = classify(turn.failure, turn.chatId);
     if (!classified) return null;
     // A retry's failure is final: a temporary error is retried once.

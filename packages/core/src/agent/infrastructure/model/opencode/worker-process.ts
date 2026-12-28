@@ -14,7 +14,7 @@ export interface OpenCodeProcess {
   usedIDs?: Set<string>;
   sessionID: string;
   signal: AbortSignal;
-  send(message: object): Promise<void>;
+  send(message: object, onDispatch?: () => void): Promise<void>;
   next(): Promise<unknown>;
 }
 
@@ -32,6 +32,7 @@ export async function runOpenCodeProcess(
   },
   interact: (worker: OpenCodeProcess) => Promise<"settled">,
 ): Promise<void> {
+  request = { ...request };
   request.signal.throwIfAborted();
   if (!isAbsolute(request.entry)) throw new Error("Expected an absolute worker entry");
   await withOpenCodeThread(request, async (thread) => {
@@ -47,6 +48,7 @@ export async function runOpenCodeProcess(
       lifetime.abort();
       child.kill("SIGKILL");
     };
+    child.once("disconnect", stop);
     const exit = new Promise<number | null>((resolve) =>
       child.once("close", (code) => {
         lifetime.abort();
@@ -59,10 +61,12 @@ export async function runOpenCodeProcess(
       if (item.done) throw new Error("OpenCode worker stopped");
       return item.value[0] as unknown;
     };
-    const send = (message: object) =>
+    const send = (message: object, onDispatch?: () => void) =>
       new Promise<void>((resolve, reject) => {
         if (!child.connected || lifetime.signal.aborted)
           throw new Error("OpenCode worker unavailable");
+        // Once IPC is attempted even an error cannot prove the child saw nothing.
+        onDispatch?.();
         child.send(message, (err: Error | null) => (err ? reject(err) : resolve()));
       });
     request.signal.addEventListener("abort", stop, { once: true });
@@ -101,6 +105,7 @@ export async function runOpenCodeProcess(
       request.signal.throwIfAborted();
       if (outcome !== "settled") throw new Error("Unsettled OpenCode session");
       deadline = setTimeout(stop, 10000);
+      child.off("disconnect", stop);
       await send({ type: "close" });
       z.strictObject({ type: z.literal("closed") }).parse(await next());
       const exitCode = await exit;

@@ -162,7 +162,6 @@ describe("continuation notice through Sessions", () => {
     options: {
       state?: ReturnType<typeof healthyState>;
       handoffs?: (resolver: ModelResolver) => RenewalHandoffs;
-      opencode?: ModelProvider;
       /** Codex runs on the Rome credits login, with ChatGPT the default. */
       creditsLogin?: boolean;
       defaultProvider?: () => "openai" | "anthropic";
@@ -182,12 +181,7 @@ describe("continuation notice through Sessions", () => {
     rs.spyOn(systemPrompts, "build").mockReturnValue("Continuation test prompt");
     const state = options.state ?? healthyState();
     const modelResolver = createModelResolver({
-      providers: [
-        openai.provider,
-        anthropic.provider,
-        ...(options.opencode ? [options.opencode] : []),
-      ],
-      openCodeModels: options.opencode ? new Set(["google/gemini-3.8-flash"]) : undefined,
+      providers: [openai.provider, anthropic.provider],
       accounts: fakeAccounts(() => state),
       codexLogins: loginsOn(options.creditsLogin === true),
       ...(options.defaultProvider
@@ -349,44 +343,6 @@ describe("continuation notice through Sessions", () => {
         ? handoffs
         : { ...handoffs, executedActions: async () => executedActions };
     };
-
-  it.each([
-    "live",
-    "cold",
-  ])("changes to and from OpenCode without a private turn on a different route (%s)", async (mode) => {
-    const oc = createProvider("opencode");
-    const fallback = rs.fn(async () => "unexpected");
-    const fresh = () =>
-      createManager({
-        opencode: oc.provider,
-        handoffs: (resolver) => ({ ...handoffsOver("- recorded action")(resolver), fallback }),
-      });
-    let manager = fresh();
-    let session = await acquire(manager, "openai/gpt-6-luna");
-    await chatTurn(session, "Remember the blue bike.");
-    if (mode === "cold") {
-      await manager.shutdown();
-      managers.pop();
-      manager = fresh();
-    }
-    session = await acquire(manager, "opencode/google/gemini-3.8-flash");
-    await chatTurn(session, "Which bike?");
-    expect(openai.calls).toHaveLength(1);
-    expect(oc.calls[0]?.prompt).toContain("Remember the blue bike.");
-    expect(oc.calls[0]?.prompt).toContain("- recorded action");
-    if (mode === "cold") {
-      await manager.shutdown();
-      managers.pop();
-      manager = fresh();
-    }
-    session = await acquire(manager, "openai/gpt-6-luna");
-    await chatTurn(session, "Repeat the color.");
-    expect(openai.calls.at(-1)?.prompt).toContain("Which bike?");
-    expect(openai.calls).toHaveLength(2);
-    expect(oc.calls).toHaveLength(1);
-    expect(anthropic.calls).toHaveLength(0);
-    expect(fallback).not.toHaveBeenCalled();
-  });
 
   it("has the old model write a handoff when the default moves off a provider that still runs", async () => {
     const manager = createManager({ handoffs: handoffsOver("- send_email(to: a@b.c)") });

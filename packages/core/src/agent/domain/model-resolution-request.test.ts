@@ -70,8 +70,17 @@ describe("modelResolutionRequest", () => {
 
   it.each(
     Object.keys(MODEL_SELECTIONS) as ModelSelectionId[],
-  )("lets explicit selection %s override both the saved and agent pins without a tier", (selectionId) => {
+  )("respects the provider boundary for explicit selection %s", (selectionId) => {
     const { providerId, model } = MODEL_SELECTIONS[selectionId];
+    if (providerId === "opencode") {
+      expect(() => modelResolutionRequest(selectionId, sessionPin, config)).toThrow("new chat");
+      expect(modelResolutionRequest(selectionId, undefined, config)).toEqual({
+        kind: "exact",
+        providerId,
+        model,
+      });
+      return;
+    }
     expect(modelResolutionRequest(selectionId, sessionPin, config)).toEqual({
       kind: "exact",
       providerId,

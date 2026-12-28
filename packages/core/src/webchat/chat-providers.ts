@@ -465,13 +465,6 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         const chat = await deps.webchatRepo.getSession(chatId);
         if (!chat) return;
         const stored = selection ?? autoSelection(chat);
-        if (
-          !selection &&
-          isModelSelectionId(chat.largeModelSelection) &&
-          MODEL_SELECTIONS[chat.largeModelSelection].providerId === "opencode"
-        ) {
-          await deps.forgetModel?.(chatId, chat.agentName ?? null);
-        }
         await deps.webchatRepo.updateSessionLargeModelSelection(
           chatId,
           stored,
@@ -482,7 +475,7 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         const key = chatSessionKey(chat);
         const provider = selection ? MODEL_SELECTIONS[selection].providerId : null;
         await changeHeld((map) => {
-          if (provider === null || provider === "opencode") map.delete(key);
+          if (provider === null) map.delete(key);
           else if (map.has(key) && (provider === "anthropic" || provider === "openai")) {
             map.set(key, provider);
           }

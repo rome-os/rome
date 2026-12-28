@@ -407,9 +407,6 @@
     <string name="working_folders">工作目录</string>
     <string name="working_folders_footer">Rome 会在其中一个目录里开始这个聊天的任务。</string>
     <string name="remove_folder">移除 %1$s</string>
-    <string name="chat_memory">记忆</string>
-    <string name="chat_memory_footer">Rome 在这个聊天和它的任务里照此行事。要修改，直接在聊天里告诉 Rome。</string>
-    <string name="chat_memory_none">这个聊天还没有记下内容。</string>
     <string name="settings_load_failed">无法载入这个聊天的设置。</string>
     <string name="settings_changed_meanwhile">设置刚被改过，请检查后再保存。</string>
     <string name="settings_save_failed">保存失败，请重试</string>
@@ -722,7 +719,13 @@
     <string name="routine_turn_on_failed">开启失败</string>
     <string name="routine_turn_on_offline">连接不上你的 Rome</string>
 
-    <!-- Provider failure cards and the pinned-model hint (CHAT-GAPS #12) -->
+    <!-- The chat's model, in the composer (CHAT-GAPS #32) -->
+    <string name="model">模型</string>
+    <string name="model_auto">自动</string>
+    <string name="more_models">更多模型</string>
+    <string name="model_change_failed">没能更换模型，请重试。</string>
+
+    <!-- Provider failure cards (CHAT-GAPS #12) -->
     <string name="failure_needs_you">等你处理</string>
     <string name="failure_model_unavailable">模型不可用</string>
     <string name="failure_paused">已暂停</string>
@@ -766,14 +769,6 @@
     <string name="failure_credits_body">所有聊天都改用 Rome 额度，停下的那一轮会接着跑。</string>
     <string name="failure_switch_body">这个聊天改用 %1$s 继续，停下的那一轮会接着跑。</string>
     <string name="failure_others_move">你的其他聊天也会切到 %1$s。</string>
-    <string name="pinned_you_picked">你选了 %1$s</string>
-    <string name="pinned_on">在 %1$s 上</string>
-    <string name="pinned_back_to_default">改回默认</string>
-    <string name="pinned_back_question">改回默认？</string>
-    <string name="pinned_confirm_follows">这个聊天从下一次回复起改用你的默认。</string>
-    <string name="pinned_confirm_stops">这个聊天从下一次回复起不再用 %1$s，改用你的默认 %2$s。</string>
-    <string name="pinned_confirm_moves">这个聊天从下一次回复起，从 %1$s 改用你的默认 %2$s。</string>
-    <string name="pinned_follow_failed">没能改回默认，请重试。</string>
     <plurals name="failure_tasks_waiting">
         <item quantity="other">%1$d 个任务在等待</item>
     </plurals>
@@ -837,4 +832,50 @@
     <string name="connect_connecting">连接中…</string>
     <string name="connect_check_failed">无法检查连接状态</string>
     <string name="connect_unavailable">无法在此连接</string>
+
+    <!-- Voice conversation, and Settings → Voice. -->
+    <string name="voice_conversation">语音对话</string>
+    <string name="mute">静音</string>
+    <string name="unmute">取消静音</string>
+    <string name="voice_conversation_end">结束语音对话</string>
+    <string name="voice_conversation_return">回到语音对话</string>
+    <string name="voice_conversation_in_progress">语音对话进行中</string>
+    <string name="voice_conversation_listening">在听</string>
+    <string name="voice_conversation_thinking">在想</string>
+    <string name="voice_conversation_speaking">在说</string>
+    <string name="voice_conversation_muted">已静音</string>
+    <string name="voice_conversation_unavailable">现在用不了语音对话</string>
+    <string name="voice_conversation_listening_failed">Rome 听不到，语音对话已结束</string>
+    <string name="voice_conversation_speaking_failed">Rome 说不出来，语音对话已结束</string>
+    <string name="voice_conversation_chat_refused">这个聊天不能语音对话</string>
+    <string name="voice_conversation_time_limit">语音对话到了时间上限，已结束</string>
+    <string name="voice_conversation_error">出错了，语音对话已结束</string>
+    <string name="voice_conversation_idle">很久没人说话，已自动挂断</string>
+    <string name="voice_conversation_mic_failed">麦克风没能打开</string>
+    <string name="voice_conversation_connection_lost">和 Rome 的连接断了，语音对话已结束</string>
+    <string name="voice_conversation_interrupted">别的应用用了麦克风，语音对话已结束</string>
+    <string name="settings_voice">语音</string>
+    <string name="voice_input_group">输入</string>
+    <string name="voice_input">语音输入</string>
+    <string name="voice_input_not_configured">Rome Cloud 尚未设置</string>
+    <string name="voice_input_signed_out">请重新登录 Rome Cloud</string>
+    <string name="voice_input_unreachable">无法连接 Rome Cloud</string>
+    <string name="microphone">麦克风</string>
+    <string name="microphone_default">系统默认</string>
+    <string name="microphone_phone">手机麦克风</string>
+    <string name="microphone_headset">耳机</string>
+    <string name="conversation_voice">对话声音</string>
+    <string name="conversation_voice_hint">轻点一个声音即可试听。</string>
+    <string name="conversation_speed">对话语速</string>
+    <string name="conversation_voice_failed">语音对话设置加载失败</string>
+    <string name="conversation_sample_failed">这个声音没能播放，请再试一次。</string>
+    <string name="conversation_sample_loading">正在准备试听</string>
+    <string name="conversation_sample_stop">停止试听</string>
+    <string name="conversation_sample_play">试听 %1$s</string>
+    <string name="voice_iris">女声 · 清晰、耐心</string>
+    <string name="voice_grace">女声 · 美式，平静从容</string>
+    <string name="voice_nina">女声 · 英式，年轻活泼</string>
+    <string name="voice_adrian">男声 · 低沉、沉稳</string>
+    <string name="voice_daniel">男声 · 英式男中音，低沉稳重</string>
+    <string name="voice_reid">男声 · 美式，低沉不急</string>
 </resources>
