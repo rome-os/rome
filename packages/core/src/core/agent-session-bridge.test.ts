@@ -276,14 +276,13 @@ describe("AgentSessionBridge when a turn cannot open", () => {
     let changed = false;
     const manager = {
       open: async (_key: unknown, init: SessionOpening) => {
-        if (stage !== "open")
-          expect(assign).toHaveBeenCalledWith(
-            "chat-900",
-            "800000000000000001",
-            null,
-            "queued",
-            "google/gemini-3.8-flash",
-          );
+        expect(assign).toHaveBeenCalledWith(
+          "chat-900",
+          "800000000000000001",
+          null,
+          "queued",
+          stage === "open" ? undefined : "google/gemini-3.8-flash",
+        );
         if (stage === "replacement") {
           await init.verifySelection?.();
           changed = true;
@@ -360,15 +359,13 @@ describe("AgentSessionBridge when a turn cannot open", () => {
         messageKey: "800000000000000001",
       },
     ]);
-    if (stage === "open") expect(assign).not.toHaveBeenCalled();
-    else
-      expect(assign).toHaveBeenCalledWith(
-        "chat-900",
-        "800000000000000001",
-        null,
-        "cancelled",
-        undefined,
-      );
+    expect(assign).toHaveBeenLastCalledWith(
+      "chat-900",
+      "800000000000000001",
+      null,
+      stage === "open" ? "failed" : "cancelled",
+      undefined,
+    );
     if (stage === "submit") {
       expect(submit).toHaveBeenCalledWith(
         { prompt: "hi" },
@@ -1092,8 +1089,13 @@ describe("AgentSessionBridge worker disconnect", () => {
     const turn = controllableTurn("turn-1");
     const webchatRepo = {
       recordSessionInChat: async () => null,
-      assignConversationMessageTurn: async () => {
-        throw new Error("db down");
+      assignConversationMessageTurn: async (
+        _chat: string,
+        _platform: string,
+        turnId: string | null,
+      ) => {
+        // Reservation succeeds. Assignment fails only after the turn starts.
+        if (turnId !== null) throw new Error("db down");
       },
     } as unknown as WebChatRepository;
     const { sent, requestTurn, response, workerGone } = setup([turn.handle], {

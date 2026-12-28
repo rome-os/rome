@@ -5374,7 +5374,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         actor,
         saidBy,
         replyTo,
-        modelSelection?.providerId === "opencode" ? modelSelection.model : undefined,
+        // followDefault can refresh the pick while a send is being prepared.
+        // A crash before the final check must not erase the original route.
+        savedCandidate?.modelId ??
+          (modelSelection?.providerId === "opencode" ? modelSelection.model : undefined),
       ))
     ) {
       const existing = await deps.webchatRepo.getUserInput(sessionId, inputId);
@@ -5577,6 +5580,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // A task's caller handles ordinary opening failures.
       cancelBeforeAdmission ||= err instanceof ChatSelectionChanged;
       await persistUserMessage();
+      if (!cancelBeforeAdmission) settleCards();
       const message = err instanceof Error ? err.message : "Failed to open agent session";
       return answer({ error: message }, 500);
     }
@@ -6097,6 +6101,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         // A switch can also race the last attribution check. The caller
         // fails an unchanged queued claim, preserving any later receipt.
         await persistUserMessage();
+        if (!cancelBeforeAdmission) settleCards();
         return answer({ error: "Task input attribution is unavailable" }, 409);
       }
     }
