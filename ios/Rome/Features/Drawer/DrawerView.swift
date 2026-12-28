@@ -248,7 +248,7 @@ struct DrawerView: View {
             // or backgrounds of its own, and 2 pt between rows.
             let topics = workspace.topics
             let chats = topics.chats
-            let archived = workspace.archivedTopics.chats
+            let archived = workspace.archivedTopics.chats.filter { workspace.isArchivedTopic($0.id) }
             let openId: String? = if case .topic(let id) = section { id } else { nil }
             let groups = TopicChatsStore.groups(chats, held: topics.heldCurrent, heldChannel: topics.heldChannel)
             let rows = folded ? TopicChatsStore.foldedRows(chats, openId: openId) : TopicChatsStore.page(
@@ -266,6 +266,15 @@ struct DrawerView: View {
                 return chats.contains { $0.id == id } ? .current : .unlisted
             } ?? .none
             List {
+                // No list, read or kept: say why instead of leaving it blank.
+                if !folded, !topics.loaded, let error = topics.loadError, error == .offline || error == .network {
+                    Text(verbatim: error.errorDescription ?? "")
+                        .romeFont(15)
+                        .foregroundStyle(Palette.sub)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 44)
+                        .drawerRow()
+                }
                 ForEach(rows) { chat in topicRow(chat) }
                     .onMove { from, offset in drop(from, at: offset, in: rows) }
                 if folded {

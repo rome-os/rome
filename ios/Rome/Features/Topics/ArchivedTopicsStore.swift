@@ -10,6 +10,10 @@ import Observation
 final class ArchivedTopicsStore {
     private let backend: RomeBackend
     private(set) var chats: [ConciergeChat] = []
+    /// The instance answered the list at least once since the launch.
+    @ObservationIgnored private(set) var read = false
+    /// Where the list is kept for the next launch; nil keeps nothing.
+    @ObservationIgnored private let cache: TranscriptCache?
     private var refreshWork: Task<Void, Never>?
     private var refreshAgain = false
     /// Chats restored or deleted here, and when: a list asked for before
@@ -17,8 +21,20 @@ final class ArchivedTopicsStore {
     /// entry, so a chat archived again elsewhere shows again.
     @ObservationIgnored private var gone: [String: Date] = [:]
 
-    init(backend: RomeBackend) {
+    init(backend: RomeBackend, cache: TranscriptCache? = nil) {
         self.backend = backend
+        self.cache = cache
+    }
+
+    /// Shows the list kept last time, unless one was read already. A chat
+    /// noted meanwhile stays, as the last one. The two lists are read apart:
+    /// a chat the active list holds too (`active`) is not shown as archived.
+    func showKept(besides active: Set<String>) async {
+        guard let kept = await cache?.kept(.archivedTopics, as: [ConciergeChat].self), !read else { return }
+        let listed = kept.filter { gone[$0.id] == nil && !active.contains($0.id) }
+        let ids = Set(listed.map(\.id))
+        let next = listed + chats.filter { !ids.contains($0.id) }
+        if next != chats { chats = next }
     }
 
     /// How many archived topic chats there are.
@@ -37,9 +53,11 @@ final class ArchivedTopicsStore {
                 let asked = Date.now
                 // Unreachable, or an instance without the Concierge: keep what is held.
                 if let archived = try? await backend.archivedTopicChats() {
+                    read = true
                     gone = Self.pending(gone, askedAt: asked)
                     let listed = archived.filter { gone[$0.id] == nil }
                     if listed != chats { chats = listed }
+                    cache?.keep(listed.map(\.kept), as: .archivedTopics)
                 }
             } while refreshAgain
             refreshWork = nil

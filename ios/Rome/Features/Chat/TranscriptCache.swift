@@ -2,14 +2,17 @@ import Foundation
 
 /// The newest messages of the main Chat and each topic chat, kept on this
 /// phone, per instance, so a chat shows its last page at once on the next
-/// launch, offline too. Task chats are not kept.
+/// launch, offline too. Task chats are not kept. Beside them, the lists the
+/// instance answered last: the topic chats, the archived ones, the apps and
+/// the Agent's name.
 ///
 /// One JSON file per chat in Application Support, not backed up, readable
 /// after the first unlock. A copy older than `maxAge`, or written in another
 /// format, is thrown away. Writes wait a moment and run on one serial queue
 /// shared by every instance, so a wipe always lands after the writes before it.
 /// A write for an account that has since ended is dropped there, so a late
-/// reload never brings a chat back after the wipe.
+/// reload never brings a chat back after the wipe. So is a write of a cache
+/// made before its instance was removed.
 @MainActor
 final class TranscriptCache {
     let root: URL
@@ -23,6 +26,11 @@ final class TranscriptCache {
     nonisolated static let maxAge: TimeInterval = 3 * 24 * 3600
     nonisolated static let saveDelay: Duration = .milliseconds(800)
     nonisolated private static let queue = DispatchQueue(label: "cc.romeos.transcripts", qos: .utility)
+    /// How often each instance's folder was removed (`removeInstances`), for
+    /// every folder a cache was made for. Read and written on `queue` alone.
+    nonisolated(unsafe) private static var removals: [String: Int] = [:]
+    /// The folder's count when this cache was made: its writes stop once it moves.
+    private let removalsAtStart: Int
 
     nonisolated static var defaultRoot: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -33,6 +41,26 @@ final class TranscriptCache {
         self.root = root
         self.instance = instance
         self.account = account
+        let folder = Self.key(root.appending(path: DraftStore.safe(instance), directoryHint: .isDirectory))
+        removalsAtStart = Self.queue.sync {
+            let count = Self.removals[folder] ?? 0
+            Self.removals[folder] = count
+            return count
+        }
+    }
+
+    /// Writes `value` on the disk's queue, unless the account has ended or the
+    /// instance was removed since this cache was made. Encoded there too, and
+    /// before the account's lock is taken: fifty messages take a while.
+    private func write<Value: Encodable & Sendable>(_ value: Value, to file: URL) {
+        let folder = folder, account = account, count = removalsAtStart
+        Self.queue.async {
+            guard Self.removals[Self.key(folder)] == count, let data = try? JSONEncoder().encode(value) else { return }
+            account.ifCurrent {
+                Self.prepare(folder)
+                try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            }
+        }
     }
 
     struct Snapshot: Codable, Sendable {
@@ -42,7 +70,7 @@ final class TranscriptCache {
         var messages: [ChatMessage]
     }
 
-    private struct MainChat: Codable {
+    private struct MainChat: Codable, Sendable {
         var chatId: String
     }
 
@@ -105,14 +133,8 @@ final class TranscriptCache {
     }
 
     func setMainChat(_ chatId: String) {
-        guard !chatId.isEmpty, let data = try? JSONEncoder().encode(MainChat(chatId: chatId)) else { return }
-        let folder = folder, account = account
-        Self.queue.async {
-            account.ifCurrent {
-                Self.prepare(folder)
-                try? data.write(to: folder.appending(path: "main.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            }
-        }
+        guard !chatId.isEmpty else { return }
+        write(MainChat(chatId: chatId), to: folder.appending(path: "main.json"))
     }
 
     /// Writes every waiting save now.
@@ -129,16 +151,35 @@ final class TranscriptCache {
         debounce[chat]?.cancel()
         debounce[chat] = nil
         guard let messages = pending.removeValue(forKey: chat), account.isCurrent else { return }
-        let snapshot = Snapshot(format: Self.format, savedAt: .now, chatId: chat, messages: messages)
-        let folder = folder, file = file(chat), account = account
-        // Encoded on the disk's queue too: fifty messages take a while.
-        Self.queue.async {
-            guard let data = try? JSONEncoder().encode(snapshot) else { return }
-            account.ifCurrent {
-                Self.prepare(folder)
-                try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        write(Snapshot(format: Self.format, savedAt: .now, chatId: chat, messages: messages), to: file(chat))
+    }
+
+    // MARK: Lists
+
+    /// A list and the Agent's name, by the file each is kept in.
+    enum KeptName: String {
+        case topics = "kept-topics", archivedTopics = "kept-archived", apps = "kept-apps", agentName = "kept-agent-name"
+    }
+
+    private struct KeptValue<Value: Codable & Sendable>: Codable, Sendable {
+        var format: Int
+        var value: Value
+    }
+
+    /// The value kept last, however old: each holds one answer of the
+    /// instance, replaced by the next. Nil when there is none that decodes.
+    func kept<Value: Codable & Sendable>(_ name: KeptName, as type: Value.Type) async -> Value? {
+        let file = folder.appending(path: name.rawValue + ".json")
+        return await withCheckedContinuation { continuation in
+            Self.queue.async {
+                let kept = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(KeptValue<Value>.self, from: $0) }
+                continuation.resume(returning: kept?.format == Self.format ? kept?.value : nil)
             }
         }
+    }
+
+    func keep<Value: Codable & Sendable>(_ value: Value, as name: KeptName) {
+        write(KeptValue(format: Self.format, value: value), to: folder.appending(path: name.rawValue + ".json"))
     }
 
     // MARK: Removing
@@ -152,9 +193,14 @@ final class TranscriptCache {
     nonisolated static func removeInstances(keeping hosts: Set<String>, root: URL = defaultRoot) {
         let kept = Set(hosts.map(DraftStore.safe)).union([DraftStore.safe(DraftStore.demoInstance)])
         let localPrefix = DraftStore.safe(DraftStore.localInstance(""))
+        let isGone = { (dir: URL) in !kept.contains(dir.lastPathComponent) && !dir.lastPathComponent.hasPrefix(localPrefix) }
         queue.sync {
-            for dir in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-            where !kept.contains(dir.lastPathComponent) && !dir.lastPathComponent.hasPrefix(localPrefix) {
+            // Those not written yet too: a read under way may still write one.
+            for (folder, count) in removals
+            where key(URL(filePath: folder).deletingLastPathComponent()) == key(root) && isGone(URL(filePath: folder)) {
+                removals[folder] = count + 1
+            }
+            for dir in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where isGone(dir) {
                 try? FileManager.default.removeItem(at: dir)
             }
         }
@@ -164,6 +210,11 @@ final class TranscriptCache {
 
     private var folder: URL {
         root.appending(path: DraftStore.safe(instance), directoryHint: .isDirectory)
+    }
+
+    /// A folder's path without a trailing slash, however its URL was put together.
+    nonisolated private static func key(_ folder: URL) -> String {
+        folder.path
     }
 
     private func file(_ chat: String) -> URL {

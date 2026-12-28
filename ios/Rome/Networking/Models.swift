@@ -495,6 +495,16 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
     }
 }
 
+extension ConciergeChat {
+    /// The chat as it is kept on this phone: what it does now is not true at
+    /// the next launch.
+    var kept: ConciergeChat {
+        var chat = self
+        chat.activity = nil
+        return chat
+    }
+}
+
 /// Where a chat on a connection is, as `GET /concierge/chats` and
 /// `GET /chat/sessions/:id` give it.
 struct ChatConnection: Codable, Hashable, Sendable {
