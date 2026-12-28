@@ -58,6 +58,7 @@ function stubCoarsePointer(matches: boolean) {
 interface RenderComposerOptions {
   composerRef?: Ref<ChatComposerHandle>;
   settings?: Record<string, unknown>;
+  newChatModels?: string[];
   settingsPromise?: Promise<Record<string, unknown>>;
 }
 
@@ -65,6 +66,8 @@ interface RenderComposerOptions {
 function mockComposerFetch(options: RenderComposerOptions = {}) {
   return rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
     const url = String(input);
+    if (url === "/api/ai-tools/default" && options.newChatModels)
+      return Response.json({ defaultProvider: { newChatModels: options.newChatModels } });
     if (url === "/api/settings") {
       const settings = options.settingsPromise ? await options.settingsPromise : options.settings;
       return Response.json({ guardianName: "Ada", ...settings });
@@ -1271,6 +1274,27 @@ describe("composer model picker in an open chat", () => {
     fireEvent.keyDown(textarea, { key: "Enter" });
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(onSend.mock.calls[0][0].largeModelSelection).toBeUndefined();
+  });
+
+  it("sends a ready draft-only pick without changing the dashboard default", async () => {
+    stubCoarsePointer(false);
+    const user = userEvent.setup();
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    const id = "opencode/google/gemini-3.8-flash";
+    const { fetchSpy } = renderComposer(
+      { onSend, newWebChat: true, showModelSelector: true },
+      { newChatModels: [id] },
+    );
+    await user.click(await screen.findByRole("button", { name: "Model" }));
+    await user.type(screen.getByPlaceholderText("Search models…"), "gemini");
+    await user.click(await screen.findByRole("option", { name: /Gemini/ }));
+    expect(fetchSpy.mock.calls.some(([, init]) => init?.method && init.method !== "GET")).toBe(
+      false,
+    );
+    const textarea = screen.getByRole("textbox");
+    fireEvent.input(textarea, { target: { value: "hello" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend.mock.calls[0][0].largeModelSelection).toBe(id);
   });
 
   it("sends a draft's pick with its first message", async () => {

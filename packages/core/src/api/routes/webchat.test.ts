@@ -5678,6 +5678,55 @@ describe("Webchat API", () => {
       }
     });
 
+    it("admits a ready model only at web chat creation and keeps the route fixed", async () => {
+      mockScriptedManager();
+      const candidate = "opencode/google/gemini-3.8-flash";
+      let ready = false;
+      deps.nextModel = {
+        forChat: async () => null,
+        forNewChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async (model) => ready && model === "google/gemini-3.8-flash",
+      };
+      const app = createWebchatRuntime(deps).routes;
+      const send = (path: string, body: object, method = "POST") =>
+        app.request("/chat/sessions" + path, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const pick = (id: string, largeModelSelection: string) =>
+        send(`/${id}/model`, { largeModelSelection }, "PATCH");
+      const choice = { largeModelSelection: candidate };
+      expect((await send("", choice)).status).toBe(409);
+      ready = true;
+      expect((await send("", { largeModelSelection: "opencode/qwen/qwen3-32b" })).status).toBe(409);
+      expect((await send("", { ...choice, agentName: "assistant:explore" })).status).toBe(400);
+      const normal = await newSession(app);
+      expect((await pick(normal, candidate)).status).toBe(409);
+      expect((await send(`/${normal}/turns`, { ...choice, text: "no" })).status).toBe(409);
+      const created = await send("", choice);
+      expect(created.status).toBe(200);
+      const { id } = (await created.json()) as { id: string };
+      await drainTurn(app, await send(`/${id}/turns`, { ...choice, text: "hello" }));
+      expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ selectionId: candidate }),
+      );
+      const count = await deps.webchatRepo.getMessageCount(id);
+      expect((await send(`/${id}/model/follow-default`, {})).status).toBe(409);
+      for (const model of ["auto", "openai/gpt-6-luna", "anthropic/claude-sonnet-5-5"]) {
+        expect((await pick(id, model)).status).toBe(409);
+        expect(
+          (await send(`/${id}/turns`, { text: "no", largeModelSelection: model })).status,
+        ).toBe(409);
+      }
+      ready = false;
+      expect((await send(`/${id}/turns`, { text: "hi" })).status).toBe(409);
+      expect(await deps.webchatRepo.getMessageCount(id)).toBe(count);
+      expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(candidate);
+    });
+
     it("stores one qualified key, freezes legacy picks, and retains unknown saved values", async () => {
       const app = createWebchatRuntime(deps).routes;
       const id = await newSession(app);

@@ -54,6 +54,8 @@ export interface NextModelChat {
 }
 
 export interface NextModel {
+  /** True only for a ready, exact OpenCode model with its own billing route. */
+  canSelectOpenCode?(model: string): Promise<boolean>;
   /** The model a new chat on Auto runs, at its large tier, or null when Rome cannot name it. */
   forNewChat(): Promise<string | null>;
   /** The model `chat`'s next turn runs on its agent `agentName`, or null when Rome cannot name it. */
@@ -103,6 +105,11 @@ export function createNextModel(deps: NextModelDeps): NextModel {
   };
 
   return {
+    canSelectOpenCode: async (model) => {
+      if (deps.onRomeCredits()) return false;
+      const available = await preview({ kind: "exact", providerId: "opencode", model });
+      return available?.providerId === "opencode" && available.model === model;
+    },
     forNewChat: async () => named(await preview({ kind: "tier", tier: "large" })),
     forChat: (chat, agentName) => forChat(chat, agentName, deps.heldProvider(chat)),
     forChatOnAuto: (chat, agentName) =>

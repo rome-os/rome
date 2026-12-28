@@ -22,7 +22,7 @@ import type {
 import type { ModelLoginKind } from "./model-login.js";
 import type { RomeTools } from "./rome-tools.js";
 
-export type ProviderId = "anthropic" | "openai" | "mock";
+export type ProviderId = "anthropic" | "openai" | "opencode" | "mock";
 
 export type ModelReasoningEffort = ReasoningEffort;
 

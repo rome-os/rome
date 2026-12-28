@@ -1,9 +1,9 @@
 import type { TFunction } from "i18next";
-import { MODEL_CATALOG, modelDisplayName } from "@rome/api-types/models";
+import { KNOWN_MODELS, modelDisplayName } from "@rome/api-types/models";
 
 export const LARGE_MODEL_OPTIONS = [
   { id: "auto", providerId: null, model: null },
-  ...MODEL_CATALOG.map(({ id, providerId, modelId }) => ({ id, providerId, model: modelId })),
+  ...KNOWN_MODELS.map(({ id, providerId, modelId }) => ({ id, providerId, model: modelId })),
 ] as const;
 
 export function modelOptionLabel(

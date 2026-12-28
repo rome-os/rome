@@ -1,4 +1,8 @@
-import { modelDisplayName, readModelSelectionInput } from "@rome/api-types/models";
+import {
+  modelDisplayName,
+  openCodeCandidate,
+  readModelSelectionInput,
+} from "@rome/api-types/models";
 import { withTaskCards } from "../../concierge/task-cards.js";
 import { withConnectCardMarks } from "../../webchat/connect-card-marks.js";
 import {
@@ -2624,11 +2628,15 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   };
 
+  const newChatRequired = { error: "Start a new chat to use a different model." };
+
   const resolveRequestedInitialModelSelection = async (
     requested: unknown,
   ): Promise<ModelSelection | null> => {
     const stored =
       requested ?? (await deps.settingsRepo.get<string>(WEBCHAT_LARGE_MODEL_SETTING_KEY));
+    if (requested == null && openCodeCandidate(stored))
+      throw new Error("OpenCode requires an explicit chat selection");
     return resolveWebchatLargeModelSelection(stored);
   };
 
@@ -3407,6 +3415,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } catch (error) {
       return answer({ error: String(error) }, 400);
     }
+    const candidate = openCodeCandidate(body.largeModelSelection);
+    if (candidate) {
+      if (body.agentName?.trim() && !isCoreMainAgentId(body.agentName.trim()))
+        return answer({ error: "Choose this model in a new chat without an agent mention." }, 400);
+      if (!(await deps.nextModel?.canSelectOpenCode?.(candidate.modelId)))
+        return answer({ error: "The selected model is unavailable" }, 409);
+    }
     let deviceFolder: StoredDeviceFolder | null = null;
     if (body.deviceFolder) {
       const { deviceId, path } = body.deviceFolder;
@@ -3816,6 +3831,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return c.json({ error: String(error) }, 400);
     }
     if (requested === undefined) return c.json({ error: "A model selection is required" }, 400);
+    if (openCodeCandidate(requested) || openCodeCandidate(lookup.session.largeModelSelection))
+      return c.json(newChatRequired, 409);
     const selection = resolveWebchatLargeModelSelection(requested);
     // One transition with the chat's hold: Auto lets a held conversation go,
     // and a pick on another provider takes the hold there.
@@ -3849,6 +3866,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if ("response" in lookup) return lookup.response;
     const refused = isConciergeChat(lookup.session) ? await settingsRefusal(c) : null;
     if (refused) return refused;
+    if (openCodeCandidate(lookup.session.largeModelSelection)) return c.json(newChatRequired, 409);
     if (!deps.chatProviders) return c.json({ error: "Not available" }, 404);
     await deps.chatProviders.follow(sessionId);
     const session = await deps.webchatRepo.getSession(sessionId);
@@ -4203,6 +4221,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     const lookup = await getStoredWebchatSession(c, sessionId);
     if ("response" in lookup) return lookup.response;
     const { session } = lookup;
+    if (openCodeCandidate(session.largeModelSelection)) return c.json(newChatRequired, 409);
     const turnInSession = await deps.webchatRepo.hasTurnInSession(sessionId, turnId);
     if (!turnInSession) return c.json({ error: "Turn not found in session" }, 404);
     if (!deps.agentRunner.runForked) {
@@ -4808,6 +4827,23 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     const session = await findContinuableSession(sessionId);
     if (!session) return answer({ error: "Session not found" }, 404);
+
+    const saved = openCodeCandidate(session.largeModelSelection);
+    const requested = body.largeModelSelection;
+    if (
+      requested !== undefined &&
+      (saved || openCodeCandidate(requested)) &&
+      requested !== session.largeModelSelection
+    )
+      return answer(newChatRequired, 409);
+    if (
+      saved &&
+      (session.type !== "webchat" ||
+        session.parentSessionId ||
+        session.agentName ||
+        !(await deps.nextModel?.canSelectOpenCode?.(saved.modelId)))
+    )
+      return answer({ error: "The selected model is unavailable" }, 409);
 
     // Defense in depth: an archived top-level chat is read-only. The composer is
     // hidden client-side, but the server must also refuse turns so a stale tab or
@@ -6376,6 +6412,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return { ok: true, messageId: inputId, at: new Date(), ...(landing ? { landing } : {}) };
     },
     async startChat({ model, modelBy, reasoningEffort, ...input }, ownerKey) {
+      if (openCodeCandidate(model)) throw new Error("This model requires a new web chat");
       // A task chat is the owner's whose Concierge started it. It starts on
       // Auto, not on the dashboard's default for new chats, so a task with no
       // model runs on its agent's model or Rome's choice.

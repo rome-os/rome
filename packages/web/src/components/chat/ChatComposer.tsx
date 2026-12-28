@@ -1,4 +1,4 @@
-import { canonicalModelSelection } from "@rome/api-types/models";
+import { canonicalModelSelection, openCodeCandidate } from "@rome/api-types/models";
 import { useVoiceCallSelect } from "@/lib/voice-conversation/call";
 import {
   forwardRef,
@@ -20,7 +20,7 @@ import { cn } from "@/lib/utils";
 import { ChatApiError, saveSetting } from "@/lib/chat-api";
 import { useProjectCreator } from "@/hooks/use-project-creator";
 import { useInvalidateSettings, useSettings } from "@/hooks/use-settings";
-import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
+import { useAutoModelName, useDefaultProvider } from "@/hooks/use-default-provider";
 import { useChatLocations } from "@/hooks/use-chat-locations";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import {
@@ -182,6 +182,7 @@ export interface ChatComposerProps {
   showProjectSelector?: boolean;
   // Whether the large-model picker is shown.
   showModelSelector?: boolean;
+  newWebChat?: boolean;
   // An open chat's own model pick. When set, the picker shows and changes it,
   // and sends carry no selection: the chat stores it. A draft leaves it unset,
   // so the picker edits the default for new chats.
@@ -280,6 +281,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     chatId,
     showProjectSelector = false,
     showModelSelector = false,
+    newWebChat = false,
     chatModelSelection,
     taskRunsAt,
     effortLocked = false,
@@ -374,7 +376,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   useSaveDraftField(saveDraft, "skill", draftSkill);
 
   const { data: settings } = useSettings();
-  const signedInProviders = useSignedInProviders();
+  const { data: defaults } = useDefaultProvider();
   const autoModelName = useAutoModelName(chatModelSelection, draftAgentMention !== null);
   const invalidateSettings = useInvalidateSettings();
   const toolbarRail = useHorizontalScrollRail(`${showProjectSelector}:${showModelSelector}`);
@@ -390,7 +392,9 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     if (!settings || seededFromSettingsRef.current) return;
     const stored = settings.webchatLargeModel;
     if (typeof stored === "string") {
-      setLargeModelSelection(canonicalModelSelection(stored) ?? stored);
+      setLargeModelSelection((current) =>
+        openCodeCandidate(current) ? current : (canonicalModelSelection(stored) ?? stored),
+      );
     }
     if (isReasoningEffort(settings.webchatReasoningEffort)) {
       setDashboardEffort(settings.webchatReasoningEffort);
@@ -575,6 +579,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       if (uploadInFlightRef.current) return;
       setLargeModelSelection(next);
       setComposerError(null);
+      if (openCodeCandidate(next)) return;
       const ok = await saveSetting("webchatLargeModel", next).catch(() => false);
       if (!ok) {
         setComposerError(t("modelSelector.saveFailed"));
@@ -1163,7 +1168,10 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                     : void updateLargeModelSelection(next)
                 }
                 disabled={uploadInFlight}
-                signedIn={signedInProviders}
+                signedIn={defaults?.signedIn ?? null}
+                newChatModels={
+                  newWebChat && !effectiveMention ? defaults?.newChatModels : undefined
+                }
                 autoModelName={autoModelName}
               />
             )}
