@@ -628,6 +628,36 @@ describe("continuation notice through Sessions", () => {
     expect(openai.calls).toHaveLength(0);
   });
 
+  it("does not expand a failed reset note into full pre-reset history on a later setup change", async () => {
+    Object.assign(loader.find(AGENT)!.definition, {
+      policy: { freshSessionOnSetupChange: true, handoffOnRenewal: true },
+    });
+    const make = () =>
+      createManager({
+        handoffs: (resolver) => ({ ...handoffsOver()(resolver), fallback: async () => null }),
+      });
+    const selectionId = "openai/gpt-6-luna";
+    const first = await acquire(make(), selectionId);
+    await chatTurn(first, "old instruction");
+    await chatTurn(first, "x".repeat(70000));
+    await managers.pop()!.shutdown();
+    at(900);
+    openai.failing.next = 1;
+    const reset = await make().open(key, {
+      workingDir: directory,
+      threadContext,
+      selectionId,
+      resetPolicy: { mode: "idle", idleMinutes: 5 },
+    });
+    await chatTurn(reset, "after failed note");
+    expect(openai.calls.at(-1)?.prompt).not.toContain("old instruction");
+    await managers.pop()!.shutdown();
+    Object.assign(loader.find(AGENT)!.definition, { systemPromptPrefix: "New setup." });
+    await chatTurn(await acquire(make(), selectionId), "after setup");
+    expect(openai.calls.at(-1)?.prompt).toContain("after failed note");
+    expect(openai.calls.at(-1)?.prompt).not.toContain("old instruction");
+  });
+
   it("preserves the earlier conversation when both note writers fail before a provider switch", async () => {
     Object.assign(loader.find(AGENT)!.definition, {
       policy: { freshSessionOnSetupChange: true, handoffOnRenewal: true },

@@ -62,12 +62,16 @@ function setup(steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolved
 }
 
 describe("conversational input lane", () => {
-  it("keeps uncertain delivery but cancels an unsent follower when OpenCode closes", async () => {
-    const { queue, statuses } = setup();
+  it.each([
+    "next",
+    "now",
+  ] as const)("preserves uncertain delivery when OpenCode closes before a %s follower", async (priority) => {
+    const { queue, statuses, started } = setup();
     const submit = (inputId: string) =>
       queue.submit(
         { inputId, prompt: inputId },
         {
+          priority: inputId === "second" ? priority : "next",
           openCodeRoute: "google/gemini-3.8-flash",
           onInputStatus(event) {
             statuses.push(event);
@@ -85,6 +89,13 @@ describe("conversational input lane", () => {
     queue.finish(first.turnId);
     queue.finish((await second.turn).id);
     await tick();
+    expect(started.map((input) => input.prompt)).toEqual(["first", "second"]);
+    expect(statuses.filter((e) => e.inputId === "first").map((e) => e.state)).toEqual([
+      "queued",
+      "submitted",
+      "accepted",
+      "unknown",
+    ]);
     expect(statuses.filter((e) => e.inputId === "first").at(-1)?.state).toBe("unknown");
     expect(statuses.filter((e) => e.inputId === "second").at(-1)?.state).toBe("cancelled");
   });

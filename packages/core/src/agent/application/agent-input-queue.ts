@@ -435,7 +435,19 @@ export class AgentInputQueue {
       // `after` turn's never was.
       const carried = carryOver(active.turn, this.queued, completed);
       this.carried = {
-        inputs: carried.inputs.filter(isSteerable),
+        inputs: carried.inputs.filter((entry) => {
+          // A worker can die after accepting a prompt but before reporting
+          // consumption. Never requeue that prompt into its replacement.
+          if (
+            active.openCodeRoute &&
+            active.dispatchAttempted &&
+            (entry.state === "accepted" || entry.state === "submitted")
+          ) {
+            void this.update(entry, "unknown").catch(this.reportError);
+            return false;
+          }
+          return isSteerable(entry);
+        }),
         interrupted: carried.interrupted.filter(isSteerable),
       };
     } else {

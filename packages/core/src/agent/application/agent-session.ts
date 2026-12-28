@@ -1540,6 +1540,10 @@ async function heldBy(
     seen.add(held.id);
     const before = await repository.predecessorOf(held.id);
     if (!before) break;
+    // An empty marker on a reset means only the recent page was read.
+    // A later full replay must not restore instructions that page omitted.
+    const reason = before.supersededFor ?? "reset";
+    if (reason === "idle" || reason === "daily" || reason === "reset") break;
     held = before;
   }
   return {
