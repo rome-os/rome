@@ -39,6 +39,7 @@ for (const kind of ["legacy", "chats"] as const) {
       await repo.recordUserInput("new", chat, text("GPT only"), undefined, undefined, "root");
       for (const state of ["queued", "submitted", "accepted", "consumed"] as const) {
         await repo.updateUserInput(chat, { type: "input_status", inputId: "new", state });
+        expect(Boolean(await repo.getReplyTarget(chat, "new"))).toBe(state === "consumed");
         const history = await readWebchatMessages(repo, chat, new Date(0));
         expect(history.map((m) => m.text).sort()).toEqual(
           state === "consumed" ? ["GPT only", "question"] : ["question"],

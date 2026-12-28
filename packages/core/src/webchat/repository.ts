@@ -3230,7 +3230,7 @@ export class WebChatRepository {
       .where(
         and(
           eq(romeAgentMessages.id, messageId),
-          sql`${romeAgentMessages.inputState} IS NOT 'cancelled'`,
+          sql`coalesce(${romeAgentMessages.inputState}, '') NOT IN ('queued','submitted','accepted','cancelled')`,
           eq(romeAgentMessages.sessionId, sessionId),
           inArray(romeAgentMessages.role, ["user", "assistant"]),
         ),

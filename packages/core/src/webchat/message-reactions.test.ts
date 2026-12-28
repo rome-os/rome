@@ -42,6 +42,11 @@ describe("message reactions", () => {
     );
     expect(await reactionsOf("other")).toEqual(new Map([["o1", null]]));
     // The message a turn reads carries it too.
+    await repo.updateUserInput("concierge", {
+      type: "input_status",
+      inputId: "m1",
+      state: "consumed",
+    });
     expect((await repo.getReplyTarget("concierge", "m1"))?.reaction).toBe("👀");
   });
 

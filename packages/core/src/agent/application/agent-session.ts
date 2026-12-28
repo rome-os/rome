@@ -4069,6 +4069,7 @@ class AgentSessionImpl implements AgentSession {
       sink.turnId,
       turnStatus({ terminal: sink.saidTerminal, stoppedByRome: false }) === "completed" ||
         sink.stoppedByGuardian,
+      sink.stoppedByGuardian,
     );
   }
 
@@ -4677,7 +4678,10 @@ class AgentSessionImpl implements AgentSession {
     const turnId = uuidv7();
     const { turn, writer } = createTurn(turnId, async (reason) => {
       if (sink.done) return;
-      if (reason !== SUPERSEDED_INTERRUPT_REASON) this.taskInputEpoch++;
+      if (reason !== SUPERSEDED_INTERRUPT_REASON) {
+        this.taskInputEpoch++;
+        sink.stoppedByGuardian = true;
+      }
       sink.lifecycleInterrupted = true;
       if (this.currentSink === sink) await this.stopRunning(reason);
     });
@@ -4894,7 +4898,6 @@ class AgentSessionImpl implements AgentSession {
     this.currentTurnSkillWritten = false;
     this.currentTurnStartMs = Date.now();
     this.dispatchTurnStarted(sink, input);
-    options?.onRecoveryStart?.();
 
     // `model.turn` aggregates the whole SDK query() for this turn — accounting
     // attrs (tokens/cost/num_turns/stop_reason) are stamped on it when the
@@ -5218,13 +5221,14 @@ class AgentSessionImpl implements AgentSession {
         try {
           await context.with(turnCtx, async () => {
             await this.inputs.beforeSend(turnId);
-            if (options?.onPlatformInput) {
-              await options.onPlatformInput(turnId, "submitted");
-              if (sink.lifecycleInterrupted) {
-                await options.onPlatformInput(turnId, "cancelled");
-                this.finalizeTurn(sink, { type: "result", content: "" });
-                return;
-              }
+            if (options?.onPlatformInput) await options.onPlatformInput(turnId, "submitted");
+            if (
+              sink.lifecycleInterrupted &&
+              (options?.onPlatformInput || expectedRoute || options?.recoveringInput)
+            ) {
+              await options?.onPlatformInput?.(turnId, "cancelled");
+              this.finalizeTurn(sink, { type: "result", content: "" });
+              return;
             }
             // The login kind this turn is sent under; Codex holds a queued turn to it.
             sink.loginKind = this.modelSession.loginKind;
@@ -5237,6 +5241,8 @@ class AgentSessionImpl implements AgentSession {
             }
             if (input.inputId) this.keptSteers.delete(input.inputId);
             sink.platformReceipt = options?.onPlatformInput;
+            options?.onRecoveryStart?.();
+            this.inputs.beginDispatch(turnId);
             await this.modelSession.sendUserInput({
               inputId: sink.platformReceipt ? turnId : input.inputId,
               text: mwInput.prompt,
