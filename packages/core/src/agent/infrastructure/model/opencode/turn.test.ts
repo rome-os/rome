@@ -324,3 +324,24 @@ it("keeps a last persisted delta without streaming it after Stop", async () => {
   expect(await f.run()).toMatchObject({ content: "tail" });
   expect(f.seen.map((e) => e.type)).toEqual(["input_status", "text"]);
 });
+
+it("permits an empty live catalog with a historical tool result", async () => {
+  const history = [
+    messages[0],
+    messages[1],
+    {
+      role: "assistant",
+      content: null,
+      tool_calls: [{ id: "one", type: "function", function: { name: "former", arguments: "{}" } }],
+    },
+    { role: "tool", tool_call_id: "one", content: "denied" },
+    messages[1],
+  ];
+  const f = fixture([
+    accepted,
+    consumed,
+    { ...request, body: { ...body, tools: [], messages: history } },
+    result,
+  ]);
+  expect(await f.run()).toMatchObject({ content: "answer" });
+});
