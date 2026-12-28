@@ -61,7 +61,29 @@ private func text(_ text: String) -> [[String: Any]] { [["type": "text", "conten
         #expect(widths([40, 60], [40, 60], in: 300) == [40, 60])
         #expect(widths([40, 500, 500], [20, 20, 20], in: 240) == [40, 100, 100])
         #expect(widths([500, 500], [150, 20], in: 200) == [150, 50])
-        #expect(widths([500, 500], [300, 100], in: 200) == [150, 50])
+        #expect(widths([500, 500], [300, 100], in: 200) == [100, 100])
+        #expect(widths([500, 500, 60], [300, 200, 30], in: 230) == [100, 100, 30])
+    }
+
+    /// Two columns of long names ask for all the width; the others still get some.
+    @Test func aColumnWithoutLatinWordsKeepsAWidth() {
+        let path = "packages/core/src/webchat/repository.ts", name = "recoverInterruptedInputs"
+        let (_, words) = MarkdownTable.fitting(
+            header: ["文件", "函数", "说明", "图"], rows: [[path, name, "重启后恢复没处理完的消息", "![a](a.png)"]], fontSize: 15)
+        let widths = WrappedTable.widths([220, 200, 180, 120], longestWords: words, in: ChatImage.bubbleText)
+        #expect(widths[2] >= 30 && widths[3] >= 59)
+        #expect(widths.reduce(0, +) <= ChatImage.bubbleText - 3 * WrappedTable.gap)
+    }
+
+    /// At two pixels to a point a page's height is often not a whole number of them.
+    @Test func noDarkRowAtTheEdges() throws {
+        let page = Color.white.frame(width: ChatImage.width, height: ChatImage.maxPixels / 3 + 10 + 1.0 / 3)
+        let image = try ChatImage.draw(page)
+        #expect(image.width == 750)
+        for y in [0, image.height - 1] {
+            let row = try #require(image.cropping(to: CGRect(x: 0, y: y, width: 1, height: 1))?.dataProvider?.data as Data?)
+            #expect(row.prefix(3).allSatisfy { $0 == 255 }, "row \(y)")
+        }
     }
 
     @Test func theImageOpensOverShareMode() async throws {

@@ -129,12 +129,12 @@
         }
       }
     },
-    "Couldn't load a picture. Try again." : {
+    "Couldn't load a picture. Try again, or unselect its messages." : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "有图片没加载出来，请重试。"
+            "value" : "有图片没加载出来，请重试，或取消选择它所在的消息。"
           }
         }
       }

@@ -22,7 +22,7 @@ struct ChatImage: Identifiable {
 
         var text: String {
             switch self {
-            case .picture: String(localized: "Couldn't load a picture. Try again.")
+            case .picture: String(localized: "Couldn't load a picture. Try again, or unselect its messages.")
             case .tooLong: String(localized: "Too long for one image. Pick fewer messages.")
             case .drawing: String(localized: "Couldn't create the image.")
             }
@@ -93,8 +93,9 @@ struct ChatImage: Identifiable {
         renderer.scale = 3
         renderer.render(rasterizationScale: 3) { size, render in
             guard let scale = scale(height: size.height) else { return result = .failure(.tooLong) }
+            // Rounded down: a row the page only partly covers would mix with the bitmap's black.
             guard let context = CGContext(
-                data: nil, width: Int((size.width * scale).rounded()), height: Int((size.height * scale).rounded(.up)),
+                data: nil, width: Int((size.width * scale).rounded()), height: Int((size.height * scale).rounded(.down)),
                 bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                 bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
             else { return }

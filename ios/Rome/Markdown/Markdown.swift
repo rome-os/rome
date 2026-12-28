@@ -1214,6 +1214,8 @@ struct MarkdownTable: View {
     /// The narrowest a column gets to keep its pictures inside the bubble.
     /// Past it, the table scrolls sideways.
     static let minPictureColumn: CGFloat = 120
+    /// The same in an image, where the table cannot scroll.
+    static let minFittedPicture: CGFloat = 60
 
     /// The widest a column grows. With pictures in its cells, the columns
     /// share the bubble's width, so no picture is cut at the bubble's edge.
@@ -1307,20 +1309,28 @@ struct MarkdownTable: View {
     }
 
     /// The largest type at which the columns of an image's table fit their
-    /// longest words, and those words' widths. CJK text breaks anywhere.
+    /// longest words, and those words' widths. CJK text breaks anywhere, and
+    /// counts as words of up to three characters. A picture keeps `minFittedPicture`.
     nonisolated static func fitting(header: [String], rows: [[String]], fontSize: CGFloat) -> (size: CGFloat, words: [CGFloat]) {
-        let words = header.indices.map { column in
-            ([header] + rows).filter { column < $0.count }.flatMap { pieces($0[column]) }.flatMap { piece -> [Substring] in
+        func isCJK(_ character: Character) -> Bool { (character.unicodeScalars.first?.value ?? 0) >= 0x2E80 }
+        let cells = header.indices.map { column in
+            ([header] + rows).filter { column < $0.count }.flatMap { pieces($0[column]) }
+        }
+        let words = cells.map { pieces in
+            pieces.flatMap { piece -> [String] in
                 guard case .paragraph(let text) = piece else { return [] }
-                return String(MarkdownParser.inline(text).characters)
-                    .split { $0.isWhitespace || ($0.unicodeScalars.first?.value ?? 0) >= 0x2E80 }
+                let shown = String(MarkdownParser.inline(text).characters)
+                return shown.split { $0.isWhitespace || isCJK($0) }.map(String.init) + shown.split { !isCJK($0) }.map { String($0.prefix(3)) }
             }
         }
+        let least = cells.map { $0.contains(where: isImage) ? minFittedPicture : 0 }
         let room = ChatImage.bubbleText - WrappedTable.gap * CGFloat(max(0, header.count - 1))
         var size = fontSize
         while true {
             let font = UIFont.systemFont(ofSize: size, weight: .semibold)
-            let widths = words.map { $0.map { (String($0) as NSString).size(withAttributes: [.font: font]).width.rounded(.up) }.max() ?? 0 }
+            let widths = zip(words, least).map { words, least in
+                words.map { ($0 as NSString).size(withAttributes: [.font: font]).width.rounded(.up) }.reduce(least, max)
+            }
             if widths.reduce(0, +) <= room || size <= fontSize * 0.7 { return (size, widths) }
             size -= 0.5
         }
@@ -1406,11 +1416,12 @@ struct WrappedTable: Layout {
         let room = max(0, total - gap * CGFloat(max(0, ideal.count - 1)))
         guard ideal.reduce(0, +) > room else { return ideal }
         let least = zip(ideal, longestWords).map { min($0, $1) }
-        let needed = least.reduce(0, +)
-        // Even the longest words do not fit: every column gives up as much.
-        guard needed < room else { return least.map { ($0 * room / needed).rounded(.down) } }
+        // Not even the longest words fit: the longest break, and narrow columns keep theirs.
+        let breaks = least.reduce(0, +) >= room
         // The widest share at which every column fits, each between its least and its own width.
-        func widths(share: CGFloat) -> [CGFloat] { zip(ideal, least).map { min($0, max($1, share)) } }
+        func widths(share: CGFloat) -> [CGFloat] {
+            zip(ideal, least).map { breaks ? min($1, share) : min($0, max($1, share)) }
+        }
         var low: CGFloat = 0, high = room
         while high - low > 0.5 {
             let middle = (low + high) / 2
