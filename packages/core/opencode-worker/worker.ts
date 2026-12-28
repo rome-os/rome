@@ -86,7 +86,7 @@ function accumulate(turn: Turn, t: Turn["tokens"]) {
     turn.tokens.cache.read += t.cache.read;
     turn.tokens.cache.write += t.cache.write;
   }
-  turn.tokens.lastInput = t.input + t.cache.read + t.cache.write;
+  if (turn.round > 1) turn.tokens.lastInput = t.input + t.cache.read + t.cache.write;
 }
 
 let host: OpenCode.Interface | undefined;

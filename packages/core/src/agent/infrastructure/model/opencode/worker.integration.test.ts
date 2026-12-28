@@ -100,7 +100,9 @@ it("streams from the parent, stops one turn and retains history after a clean cl
       child.send({ type: "end", id });
       expect((await next("delta", id)).text).toBe(" second");
       if (usage !== true) return;
-      expect(await next("result", id)).toMatchObject({
+      const result = await next("result", id);
+      expect(result.tokens).not.toHaveProperty("lastInput");
+      expect(result).toMatchObject({
         text: id + " second",
         tokens: { input: 17, output: 3 },
       });
@@ -227,7 +229,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
         ) +
         "data: [DONE]\n\n";
       child.send({ type: "chunk", id, text });
-      child.send({ type: "end", id });
+      if (id !== "msg_committed") child.send({ type: "end", id });
     }
     try {
       child.send({ type: "open", sessionID, model, system, tools, resume });
