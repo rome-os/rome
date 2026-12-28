@@ -5709,6 +5709,7 @@ describe("Webchat API", () => {
       const normal = await newSession(app);
       expect((await pick(normal, candidate)).status).toBe(409);
       expect((await send(`/${normal}/turns`, { ...choice, text: "no" })).status).toBe(409);
+      expect((await send("", { ...choice, reasoningEffort: "high" })).status).toBe(400);
       const created = await send("", choice);
       expect(created.status).toBe(200);
       const { id } = (await created.json()) as { id: string };

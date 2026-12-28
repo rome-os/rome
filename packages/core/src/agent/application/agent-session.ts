@@ -5029,7 +5029,8 @@ class AgentSessionImpl implements AgentSession {
             if (openCode && firstContext) this.threadContextInjected = true;
             // Taking the input may have replaced a Claude query, and its login kind.
             sink.loginKind = this.modelSession.loginKind;
-            this.inputs.ready(turnId);
+            // An OpenCode worker takes one prompt at a time, never a steer.
+            if (!openCode) this.inputs.ready(turnId);
             if (threadShown) this.threadsRead.set(threadShown.thread, threadShown.last);
             if (this.deps.promptFacts && unseenMessageIds.length > 0) {
               try {

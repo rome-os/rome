@@ -292,6 +292,23 @@ describe("agent model pins through Sessions", () => {
     }
   });
 
+  it("queues a follow-up while the OpenCode worker is answering", async () => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    openCode = createProvider("opencode");
+    const session = await createManager().open(key, {
+      workingDir: directory,
+      selectionId: "opencode/google/gemini-3.8-flash",
+    });
+    const native = await openCode.openSession.mock.results[0]!.value;
+    const send = rs.spyOn(native, "sendUserInput").mockResolvedValueOnce(undefined);
+    const first = session.submit({ inputId: "one", prompt: "first" });
+    await rs.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    const next = session.submit({ inputId: "two", prompt: "second" });
+    expect(next.landed).toBe("queued");
+    await native.close();
+    await collect((await first.turn).events());
+  });
+
   it("loads a no-tier YAML pin and uses it on the first and later turns", async () => {
     expect(loader.find(AGENT)?.definition).toMatchObject({ providerId: "openai", modelId: MODEL });
     expect(loader.find(AGENT)?.definition.tier).toBeUndefined();

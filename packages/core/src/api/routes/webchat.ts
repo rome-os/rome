@@ -2628,6 +2628,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   };
 
+  const unsupportedEffort = { error: "This model does not support a reasoning effort setting." };
   const newChatRequired = { error: "Start a new chat to use a different model." };
 
   const resolveRequestedInitialModelSelection = async (
@@ -3420,6 +3421,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     const candidate = openCodeCandidate(body.largeModelSelection);
     if (candidate) {
+      if (body.reasoningEffort != null) return answer(unsupportedEffort, 400);
       if (body.agentName?.trim() && !isCoreMainAgentId(body.agentName.trim()))
         return answer({ error: "Choose this model in a new chat without an agent mention." }, 400);
       if (!(await deps.nextModel?.canSelectOpenCode?.(candidate.modelId)))
@@ -4832,8 +4834,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (!session) return answer({ error: "Session not found" }, 404);
 
     const saved = openCodeCandidate(session.largeModelSelection);
-    if (saved && body.reasoningEffort != null)
-      return answer({ error: "This model does not support a reasoning effort setting." }, 400);
+    if (saved && body.reasoningEffort != null) return answer(unsupportedEffort, 400);
     const requested = body.largeModelSelection;
     if (
       requested !== undefined &&
