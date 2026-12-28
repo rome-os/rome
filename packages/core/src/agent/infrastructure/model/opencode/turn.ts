@@ -364,8 +364,7 @@ export async function runOpenCodeTurn(
                     f.description === t.description &&
                     isDeepStrictEqual(t.input, f.parameters),
                 ),
-            ) ||
-            (grant && !grant.canRequest() && !stop.aborted)
+            )
           )
             invalid();
           if (!body) {
@@ -489,7 +488,11 @@ export async function runOpenCodeTurn(
           return { type: "result", content, reasoningEffort: "default", accounting };
         }
       }
-      if (body && consumed && !relay && !signal.aborted) relay = forward(body, step);
+      if (body && consumed && !relay && !signal.aborted) {
+        // A request can wait for delivery. Check the grant when it leaves Rome.
+        if (grant && !grant.canRequest()) invalid();
+        relay = forward(body, step);
+      }
     }
   }
   stop.addEventListener("abort", interrupt, { once: true });

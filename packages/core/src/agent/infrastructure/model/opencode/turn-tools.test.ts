@@ -47,6 +47,7 @@ function fixture(
   const inbox = [{ type: "accepted" }, { type: "consumed" }, ...events];
   let id = "";
   let waiting = false;
+  const canRequest = rs.fn(() => !waiting);
   const execute = rs.fn(
     async (): Promise<import("../../../domain/rome-tools.js").RomeToolResult> => {
       if (stopDuring) stop.abort();
@@ -91,7 +92,7 @@ function fixture(
         grant: () => ({
           definitions: [{ name, description: "probe", input: {} }],
           execute,
-          canRequest: () => !waiting,
+          canRequest,
           settled: true,
           get paused() {
             return waiting;
@@ -99,8 +100,20 @@ function fixture(
         }),
       },
     );
-  return { run, execute, stream, seen, sent, stop };
+  return { run, execute, stream, seen, sent, stop, inbox, canRequest };
 }
+
+it("checks permission after a model request waits for delivery", async () => {
+  const f = fixture([end]);
+  f.inbox.splice(1, 1, request, {
+    get type() {
+      f.canRequest.mockReturnValue(false);
+      return "consumed";
+    },
+  });
+  await expect(f.run()).rejects.toThrow("Unexpected OpenCode turn state");
+  expect(f.stream).not.toHaveBeenCalled();
+});
 
 it("checks a tool round before streaming the next step", async () => {
   const f = fixture([request, tool, follow(), end]);
