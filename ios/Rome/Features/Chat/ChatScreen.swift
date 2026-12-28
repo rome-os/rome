@@ -26,10 +26,9 @@ struct ChatScreen: View {
 
     /// What shows is read: the drawer's Chat row loses its count now, not
     /// at the list's next read. Only when the store marks it read: on
-    /// screen, with no reply chain in focus. A chat that failed to load
-    /// showed nothing to read.
+    /// screen, with no reply chain in focus.
     private func clearDrawerCount() {
-        guard store.onScreen, store.threadFocus == nil, store.showsMessages else { return }
+        guard store.onScreen, store.threadFocus == nil else { return }
         workspace.topics.markRead(store.sessionId)
     }
 

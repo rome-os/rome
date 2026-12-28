@@ -16,21 +16,13 @@ final class TopicChatsStore {
     private let backend: RomeBackend
     /// The chat list, shared with the task cards: what a chat is.
     private let list: ChatListStore
-    private(set) var chats: [ConciergeChat] = [] { didSet { keepSoon() } }
+    private(set) var chats: [ConciergeChat] = []
     /// A list shows: one read from the instance, or the one kept on this phone.
-    private(set) var loaded = false { didSet { keepSoon() } }
+    private(set) var loaded = false
     /// Why the last read failed; nil once one works.
     private(set) var loadError: APIError?
-    /// A list read from the instance shows, not only a kept one.
-    @ObservationIgnored private(set) var read = false
-    /// How new each chat's place in this list is.
-    @ObservationIgnored private(set) var ages = ListAges()
-    /// Called once each list read shows.
-    @ObservationIgnored var onRead: () -> Void = {}
     /// Where the list is kept for the next launch; nil keeps nothing.
     @ObservationIgnored private let cache: TranscriptCache?
-    @ObservationIgnored private var keepWork: Task<Void, Never>?
-    @ObservationIgnored private var lastKept: Kept?
     private var statusToken: UUID?
     private var activityToken: UUID?
     /// What the Concierge is doing in each chat, the main chat included, by
@@ -48,7 +40,7 @@ final class TopicChatsStore {
     @ObservationIgnored private var openNameFor: String?
     /// When each pinned chat was pinned, from the Concierge's list. A chat
     /// missing here is not pinned.
-    private(set) var pinnedAt: [String: Date] = [:] { didSet { keepSoon() } }
+    private(set) var pinnedAt: [String: Date] = [:]
     /// The chat whose pin just changed, for the second its row takes to
     /// slide to its new place: the drawer draws it above the rows it passes.
     private(set) var moving: String?
@@ -111,7 +103,8 @@ final class TopicChatsStore {
         archivedExpanded = fold?.loadArchivedExpanded() ?? false
     }
 
-    /// What the drawer shows, as kept on this phone.
+    /// The list as the instance last answered it. A change made here is not
+    /// written: it is in the instance's next answer.
     struct Kept: Codable, Equatable, Sendable {
         var chats: [ConciergeChat]
         var pinnedAt: [String: Date]
@@ -123,31 +116,10 @@ final class TopicChatsStore {
     /// read replaces it.
     func showKept() async {
         guard let kept = await cache?.kept(.topics, as: Kept.self), !loaded else { return }
-        lastKept = kept
         pinnedAt = kept.pinnedAt
         mainUnread = kept.mainUnread
         mainChatId = kept.mainChatId
         apply(kept.chats)
-    }
-
-    /// Takes out chats a newer list holds as archived.
-    func drop(_ ids: Set<String>) {
-        if !ids.isEmpty { apply(chats.filter { !ids.contains($0.id) }) }
-    }
-
-    /// Keeps the list once the changes of this step are all in.
-    private func keepSoon() {
-        guard cache != nil, keepWork == nil else { return }
-        keepWork = Task { [weak self] in
-            await Task.yield()
-            guard let self else { return }
-            self.keepWork = nil
-            guard self.loaded else { return }
-            let next = Kept(chats: self.chats.map(\.kept), pinnedAt: self.pinnedAt, mainUnread: self.mainUnread, mainChatId: self.mainChatId)
-            guard next != self.lastKept else { return }
-            self.lastKept = next
-            self.cache?.keep(next, as: .topics)
-        }
     }
 
     func setFolded(_ folded: Bool) {
@@ -212,7 +184,7 @@ final class TopicChatsStore {
 
     /// Replies waiting unread in the main chat, for its row in the drawer.
     /// The main chat is no topic chat: the folded header leaves it out.
-    private(set) var mainUnread = 0 { didSet { keepSoon() } }
+    private(set) var mainUnread = 0
 
     /// Whether a reply waits unread in a chat of the list other than
     /// `chatId`, the main chat included, for the dot on the drawer button.
@@ -303,9 +275,7 @@ final class TopicChatsStore {
                         setActivity(chat.activity, for: chat.id)
                     }
                     apply(Self.topics(in: all))
-                    read = true
-                    ages.read(askedAt: asked)
-                    onRead()
+                    cache?.keep(Kept(chats: chats.map(\.kept), pinnedAt: pinnedAt, mainUnread: mainUnread, mainChatId: mainChatId), as: .topics)
                 }
             } while refreshAgain || renamedDuringRead
             refreshWork = nil
@@ -372,7 +342,6 @@ final class TopicChatsStore {
     /// A chat this app just started: listed now, ahead of the next refetch,
     /// under the pinned chats, where the newest chat goes.
     func add(_ chat: ConciergeChat) {
-        ages.note(chat.id)
         guard !chat.main, !chats.contains(where: { $0.id == chat.id }) else { return }
         var list = chats
         list.insert(chat, at: list.firstIndex(where: { pinnedAt[$0.id] == nil }) ?? list.endIndex)

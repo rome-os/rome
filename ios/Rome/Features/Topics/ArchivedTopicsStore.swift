@@ -9,15 +9,9 @@ import Observation
 @Observable
 final class ArchivedTopicsStore {
     private let backend: RomeBackend
-    private(set) var chats: [ConciergeChat] = [] {
-        didSet { if loaded, chats != oldValue { cache?.keep(chats.map(\.kept), as: .archivedTopics) } }
-    }
-    /// The list was read from the instance, or from this phone.
-    @ObservationIgnored private var loaded = false
-    /// How new each chat's place in this list is.
-    @ObservationIgnored private(set) var ages = ListAges()
-    /// Called once each list read shows.
-    @ObservationIgnored var onRead: () -> Void = {}
+    private(set) var chats: [ConciergeChat] = []
+    /// The instance answered the list at least once since the launch.
+    @ObservationIgnored private(set) var read = false
     /// Where the list is kept for the next launch; nil keeps nothing.
     @ObservationIgnored private let cache: TranscriptCache?
     private var refreshWork: Task<Void, Never>?
@@ -33,19 +27,14 @@ final class ArchivedTopicsStore {
     }
 
     /// Shows the list kept last time, unless one was read already. A chat
-    /// noted meanwhile stays, as the last one.
-    func showKept() async {
-        guard let kept = await cache?.kept(.archivedTopics, as: [ConciergeChat].self), !loaded else { return }
-        let listed = kept.filter { gone[$0.id] == nil }
+    /// noted meanwhile stays, as the last one. The two lists are read apart:
+    /// a chat the active list holds too (`active`) is not shown as archived.
+    func showKept(besides active: Set<String>) async {
+        guard let kept = await cache?.kept(.archivedTopics, as: [ConciergeChat].self), !read else { return }
+        let listed = kept.filter { gone[$0.id] == nil && !active.contains($0.id) }
         let ids = Set(listed.map(\.id))
         let next = listed + chats.filter { !ids.contains($0.id) }
         if next != chats { chats = next }
-        loaded = true
-    }
-
-    /// Takes out chats a newer list holds as active.
-    func drop(_ ids: Set<String>) {
-        if !ids.isEmpty { chats.removeAll { ids.contains($0.id) } }
     }
 
     /// How many archived topic chats there are.
@@ -64,12 +53,11 @@ final class ArchivedTopicsStore {
                 let asked = Date.now
                 // Unreachable, or an instance without the Concierge: keep what is held.
                 if let archived = try? await backend.archivedTopicChats() {
-                    loaded = true
+                    read = true
                     gone = Self.pending(gone, askedAt: asked)
                     let listed = archived.filter { gone[$0.id] == nil }
                     if listed != chats { chats = listed }
-                    ages.read(askedAt: asked)
-                    onRead()
+                    cache?.keep(listed.map(\.kept), as: .archivedTopics)
                 }
             } while refreshAgain
             refreshWork = nil
@@ -87,7 +75,6 @@ final class ArchivedTopicsStore {
     /// A chat archived here: listed first now, ahead of the refetch.
     func add(_ chat: ConciergeChat) {
         gone[chat.id] = nil
-        ages.note(chat.id)
         guard !contains(chat.id) else { return }
         chats.insert(chat, at: 0)
         refresh()
@@ -101,7 +88,6 @@ final class ArchivedTopicsStore {
     func note(_ session: ChatSession) -> Bool {
         guard session.isArchivedTopicChat, gone[session.id] == nil else { return false }
         // Last: its place comes with the next read of the list.
-        ages.note(session.id)
         if !contains(session.id) { chats.append(ConciergeChat(id: session.id, name: session.name, main: false)) }
         return true
     }
@@ -123,21 +109,4 @@ final class ArchivedTopicsStore {
         gone.filter { $0.value >= askedAt }
     }
 
-}
-
-/// How new a list's word on each chat is: when the list was asked for, or
-/// when this app put the chat there since. A list kept on this phone is older
-/// than any read.
-struct ListAges {
-    private var askedAt = Date.distantPast
-    private var noted: [String: Date] = [:]
-
-    mutating func read(askedAt: Date) {
-        self.askedAt = askedAt
-        noted = noted.filter { $0.value >= askedAt }
-    }
-
-    mutating func note(_ id: String) { noted[id] = .now }
-
-    func age(of id: String) -> Date { max(askedAt, noted[id] ?? .distantPast) }
 }

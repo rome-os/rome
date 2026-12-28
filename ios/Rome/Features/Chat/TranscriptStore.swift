@@ -40,9 +40,6 @@ final class TranscriptStore {
     /// an empty transcript is a chat with nothing in it, not one that failed
     /// to load: only then do its empty-chat prompts show.
     private(set) var readOnce = false
-    /// Messages show, or the chat is known to hold none. False for a chat
-    /// that only failed to load: nothing in it was seen.
-    var showsMessages: Bool { readOnce || !rowsEmpty }
     private(set) var loadError: APIError?
     /// A load the guardian started (Retry, or coming back to the chat) is on
     /// its way: the bar's Retry shows a spinner.

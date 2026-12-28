@@ -175,9 +175,9 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         await first.shelve([InstalledApp(id: "habits", displayName: "Habits", fullHref: "/full/apps/habits")])
         first.debugSetAgentName("YoYo")
         await until { first.topics.loaded && !first.archivedTopics.chats.isEmpty }
-        // The drawer keeps a change of its own too.
+        // Opened offline, the chat may show only older messages: its unread
+        // count is kept as the instance gave it.
         first.topics.markRead("topic-1")
-        try? await Task.sleep(for: .milliseconds(50))
         first.stop()
         TranscriptCache.settle()
 
@@ -189,7 +189,7 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         await until { next.topics.loadError != nil }
         #expect(next.topics.loaded && next.topics.loadError == .network)
         #expect(next.topics.chats.map(\.name) == ["Taxes", "Kyoto"])
-        #expect(next.topics.isPinned("topic-1") && next.topics.chat("topic-1")?.unread == 0)
+        #expect(next.topics.isPinned("topic-1") && next.topics.chat("topic-1")?.unread == 2)
         #expect(next.topics.chat("topic-1")?.activity == nil)
         #expect(next.topics.chat("topic-2")?.older == true)
         #expect(next.isArchivedTopic("topic-3"))
@@ -228,83 +228,32 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         next.stop()
     }
 
-    /// A chat restored, or archived, elsewhere is in one group even when only
-    /// that group's list could be read, and stays so at the next launch.
-    @Test func aListReadCorrectsTheOtherKeptList() async {
+    /// A chat deleted here while the list is being read is not kept: the
+    /// lists are read again. One in both kept lists shows as active only.
+    @Test func aDeletedChatIsNotKept() async {
         defer { cleanUp() }
-        func seed(active: [ConciergeChat], archived: [ConciergeChat]) {
-            let kept = cache("t")
-            kept.keep(TopicChatsStore.Kept(chats: active, pinnedAt: [:], mainUnread: 0), as: .topics)
-            kept.keep(archived, as: .archivedTopics)
-        }
-        let chat = ConciergeChat(id: "topic-1", name: "Taxes", main: false)
-        seed(active: [], archived: [chat])
         let backend = FakeBackend()
-        backend.topicChats = [chat]
-        let restored = workspace(backend)
-        await restored.keptShown()
-        #expect(restored.isArchivedTopic("topic-1"))
-        restored.topics.refresh()
-        await until { restored.topics.read }
-        #expect(!restored.isArchivedTopic("topic-1") && restored.topics.chat("topic-1") != nil)
-        TranscriptCache.settle()
-        #expect(await cache("t").kept(.archivedTopics, as: [ConciergeChat].self) == [])
-
-        seed(active: [chat], archived: [])
-        let other = FakeBackend()
-        other.archivedRows = [ChatSession(id: "topic-1", name: "Taxes", agentName: ChatSession.conciergeAgent, archivedAt: RomeDate.string(.now), activityAt: RomeDate.string(.now))]
-        let archived = workspace(other)
-        await archived.keptShown()
-        archived.archivedTopics.refresh()
-        await until { archived.isArchivedTopic("topic-1") }
-        #expect(archived.isArchivedTopic("topic-1") && archived.topics.chat("topic-1") == nil)
-        restored.stop()
-        archived.stop()
-    }
-
-    /// Restored elsewhere after both lists were read: the newer active list
-    /// alone moves the chat back. A chat archived here stays archived when an
-    /// active list asked for before that still names it.
-    @Test func theNewerListPlacesTheChat() async {
-        defer { cleanUp() }
-        let chat = ConciergeChat(id: "topic-1", name: "Taxes", main: false)
-        let row = ChatSession(id: "topic-1", name: "Taxes", agentName: ChatSession.conciergeAgent, archivedAt: RomeDate.string(.now), activityAt: RomeDate.string(.now))
-        let backend = FakeBackend()
-        backend.archivedRows = [row]
-        let workspace = workspace(backend)
-        await workspace.keptShown()
-        workspace.topics.refresh()
-        workspace.archivedTopics.refresh()
-        await until { workspace.topics.read && workspace.isArchivedTopic("topic-1") }
-
-        backend.archivedRows = []
-        backend.topicChats = [chat]
-        workspace.topics.refresh()
-        await until { workspace.topics.chat("topic-1") != nil }
-        #expect(workspace.topics.chat("topic-1") != nil && !workspace.isArchivedTopic("topic-1"))
-
+        let topic = ConciergeChat(id: "topic-1", name: "Taxes", main: false)
+        backend.topicChats = [topic, ConciergeChat(id: "topic-2", name: "Kyoto", main: false)]
+        let first = workspace(backend)
+        await first.keptShown()
         backend.duringChatsFetch = {
             backend.duringChatsFetch = nil
-            await workspace.archiveTopic("topic-1")
+            await first.deleteTopic("topic-1")
+            backend.topicChats.removeAll { $0.id == "topic-1" }
         }
-        workspace.topics.refresh()
-        await until { workspace.isArchivedTopic("topic-1") && workspace.topics.chat("topic-1") == nil }
-        #expect(workspace.isArchivedTopic("topic-1") && workspace.topics.chat("topic-1") == nil)
-        workspace.stop()
-    }
+        first.topics.refresh()
+        await until { first.topics.chats.map(\.id) == ["topic-2"] }
+        await until { first.archivedTopics.read }
+        first.stop()
+        TranscriptCache.settle()
+        #expect(await cache("t").kept(.topics, as: TopicChatsStore.Kept.self)?.chats.map(\.id) == ["topic-2"])
 
-    /// Offline, a chat with nothing kept shows no messages, so its unread
-    /// count is not cleared by opening it.
-    @Test func aChatThatFailedToLoadWasNotRead() async {
-        let backend = FakeBackend()
-        backend.messagesError = .offline
-        let store = TranscriptStore(sessionId: "topic-1", kind: .concierge, backend: backend)
-        await store.reload()
-        await store.reload()
-        #expect(store.loaded && !store.showsMessages)
-        backend.messagesError = nil
-        await store.reload()
-        #expect(store.showsMessages)
+        cache("t").keep([ConciergeChat(id: "topic-2", name: "Kyoto", main: false), topic], as: .archivedTopics)
+        let next = workspace(backend)
+        await next.keptShown()
+        #expect(next.topics.chat("topic-2") != nil && !next.isArchivedTopic("topic-2") && next.isArchivedTopic("topic-1"))
+        next.stop()
     }
 
     /// An answer that lands after its instance was removed writes nothing,

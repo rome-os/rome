@@ -272,18 +272,7 @@ final class Workspace {
             await self.shelve(AppLinks.mine(apps))
             return apps
         }
-        topics.onRead = { [weak self] in self?.settleTopicGroups() }
-        archivedTopics.onRead = { [weak self] in self?.settleTopicGroups() }
         keptRead = Task { [weak self] in await self?.showKept() }
-    }
-
-    /// The active and the archived topic chats are read apart, and either read
-    /// can fail. A chat in both is where the newer list has it.
-    private func settleTopicGroups() {
-        let both = Set(topics.chats.map(\.id)).intersection(archivedTopics.chats.map(\.id))
-        let archived = both.filter { archivedTopics.ages.age(of: $0) > topics.ages.age(of: $0) }
-        topics.drop(archived)
-        archivedTopics.drop(both.subtracting(archived))
     }
 
     /// The read of the lists kept on this phone, from the launch.
@@ -292,7 +281,7 @@ final class Workspace {
     /// Shows the lists and the Agent's name this phone kept last time.
     private func showKept() async {
         await topics.showKept()
-        await archivedTopics.showKept()
+        await archivedTopics.showKept(besides: Set(topics.chats.map(\.id)))
         if let apps = await transcripts.kept(.apps, as: [InstalledApp].self), appsCache == nil { appsCache = apps }
         if let name = await transcripts.kept(.agentName, as: String.self), agentName == nil, !name.isEmpty { agentName = name }
     }
@@ -653,6 +642,10 @@ final class Workspace {
         if voiceConversation.active, voiceConversation.chatId == chatId { voiceConversation.end() }
         topics.remove(chatId)
         archivedTopics.remove(chatId)
+        // Read again: the lists kept for the next launch leave the chat too,
+        // and an answer already on its way may still name it.
+        topics.refresh()
+        archivedTopics.refresh()
         topicStores.removeValue(forKey: chatId)?.close()
     }
 
