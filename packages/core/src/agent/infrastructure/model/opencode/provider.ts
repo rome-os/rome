@@ -7,6 +7,7 @@ import { AsyncMessageQueue } from "../anthropic/async-message-queue.js";
 const log = createLogger("opencode-provider");
 
 interface Turn {
+  onWorkerDispatch?(): void;
   inputId?: string;
   text: string;
   stop: AbortSignal;
@@ -119,8 +120,8 @@ export function openCodeProvider(
               resolve(session(worker.sessionID));
               for await (const item of inbox.iter()) {
                 if (closed || item !== pending) break;
-                item.onWorkerDispatch?.();
                 const terminal = await worker.run({
+                  onWorkerDispatch: item.onWorkerDispatch,
                   inputId: item.inputId,
                   text: item.text,
                   stop: item.stop.signal,

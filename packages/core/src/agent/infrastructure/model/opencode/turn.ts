@@ -124,6 +124,7 @@ interface ToolGrant {
 }
 
 interface Turn {
+  onWorkerDispatch?(): void;
   grant?(inputID: string, signal: AbortSignal): ToolGrant;
   model: string;
   system: string;
@@ -241,7 +242,7 @@ export async function runOpenCodeTurn(
   }
   async function run(): Promise<Extract<ModelSessionEvent, { type: "result" | "error" }>> {
     worker.signal.throwIfAborted();
-    await worker.send({ type: "prompt", id, text });
+    await worker.send({ type: "prompt", id, text }, turn.onWorkerDispatch);
     for (;;) {
       const parsed = event.safeParse(await worker.next());
       if (!parsed.success || parsed.data.id !== id || lifetime.signal.aborted) invalid();

@@ -66,7 +66,8 @@ it("keeps one event stream across a stop and a follow-up", async () => {
 });
 
 it("fails a send before acceptance without a duplicate terminal", async () => {
-  const session = await fixture(async () => {
+  const session = await fixture(async (turn) => {
+    turn.onWorkerDispatch?.();
     throw new Error("private payload");
   }).openSession(params);
   const onWorkerDispatch = rs.fn();
