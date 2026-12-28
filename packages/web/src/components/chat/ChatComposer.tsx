@@ -392,6 +392,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   const draftModel = modelsNotInPlan?.includes(largeModelSelection)
     ? DEFAULT_LARGE_MODEL_SELECTION
     : largeModelSelection;
+  const [pickedDraftModel, setPickedDraftModel] = useState(false);
   const [dashboardEffort, setDashboardEffort] = useState<ReasoningEffort>(DEFAULT_REASONING_EFFORT);
   // What the menu shows and a send carries: the chat's own effort, else the dashboard's.
   const reasoningEffort = taskRunsAt?.effort ?? dashboardEffort;
@@ -577,12 +578,18 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   }, []);
 
   // Only a draft's first send carries the pick; an open chat has stored it.
-  const draftModelSelection = showModelSelector && !chatModelSelection ? draftModel : undefined;
+  // While the plan is unknown, a preference nobody picked here is left out, so core
+  // applies the saved one, or Auto when the plan does not serve it.
+  const draftModelSelection =
+    showModelSelector && !chatModelSelection && (pickedDraftModel || modelsNotInPlan)
+      ? draftModel
+      : undefined;
 
   const updateLargeModelSelection = useCallback(
     async (next: string) => {
       if (uploadInFlightRef.current) return;
       setLargeModelSelection(next);
+      setPickedDraftModel(true);
       setComposerError(null);
       const ok = await saveSetting("webchatLargeModel", next).catch(() => false);
       if (!ok) {

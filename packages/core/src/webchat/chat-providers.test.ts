@@ -150,6 +150,21 @@ describe("which provider a chat that follows the default runs on", () => {
     expect(await providers.followingCount()).toBe(2);
   });
 
+  it("keeps a chat on the stand-in it runs when the ChatGPT plan does not serve its model", async () => {
+    const { providers, row, selected, webchatRepo } = await setup({
+      modelsDenied: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"],
+    });
+    await webchatRepo.updateSessionLargeModelSelection("fast", "openai/gpt-6.2-sol", "auto");
+    await providers.beforeDefaultChange({
+      from: "openai",
+      to: "anthropic",
+      by: "guardian",
+      moveExisting: false,
+    });
+    expect(await row("fast")).toEqual({ selection: "openai/gpt-5.6-terra", by: "kept" });
+    expect(selected).toContainEqual(["fast", "openai/gpt-5.6-terra"]);
+  });
+
   it("lets every kept chat follow again when the default moves the chats", async () => {
     const { providers, row } = await setup();
     await providers.beforeDefaultChange({

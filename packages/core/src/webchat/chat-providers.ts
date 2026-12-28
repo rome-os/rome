@@ -15,7 +15,6 @@ import {
   type ModelTier,
   providerOfDefault,
   selectionOfStrength,
-  strengthOfSelection,
   walkToRoot,
   type AccountedProviderId,
   type DefaultProvider,
@@ -218,7 +217,8 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
   /**
    * The model a chat is kept on, on `provider`: its stored model, else the one
    * its session last ran, else its agent's tier, each at the same strength.
-   * The strength the chat runs never changes because it is kept.
+   * The strength the chat runs never changes because it is kept. A model the
+   * ChatGPT plan does not serve gives way to the stand-in the chat runs.
    */
   const on = async (
     chatId: string,
@@ -253,8 +253,7 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
       return null;
     }
     if (ran) {
-      if (MODEL_SELECTIONS[ran].providerId === provider) return ran;
-      return selectionOfStrength(provider, strengthOfSelection(ran, codexAccount), codexAccount);
+      return followingSelection(ran, provider, codexAccount);
     }
     const tier = deps.agentTier?.(agentName);
     return selectionOfStrength(provider, tier === "large" ? "strong" : "fast", codexAccount);

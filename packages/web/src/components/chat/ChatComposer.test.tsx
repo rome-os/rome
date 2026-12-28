@@ -1283,20 +1283,45 @@ describe("composer model picker in an open chat", () => {
     expect(onSend.mock.calls[0][0].largeModelSelection).toBeUndefined();
   });
 
-  it("sends a draft's pick with its first message", async () => {
+  it("sends the saved model with a draft's first message once the ChatGPT plan is known", async () => {
     stubCoarsePointer(false);
     const onSend = rs.fn().mockResolvedValue(undefined);
     renderComposer(
       { onSend, showModelSelector: true },
-      { settings: { webchatLargeModel: "claude-opus-5-5" } },
+      { settings: { webchatLargeModel: "claude-opus-5-5" }, modelsNotInPlan: [] },
     );
     const trigger = await screen.findByRole("button", { name: "Model" });
     await waitFor(() => expect(trigger.textContent).toContain("Opus 5.5"));
 
     const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    await waitFor(() => {
+      fireEvent.input(textarea, { target: { value: "hello" } });
+      fireEvent.keyDown(textarea, { key: "Enter" });
+      expect(onSend.mock.lastCall?.[0].largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
+    });
+  });
+
+  it("leaves the saved model to core while the ChatGPT plan is unknown, and sends one picked here", async () => {
+    stubCoarsePointer(false);
+    const user = userEvent.setup();
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    renderComposer(
+      { onSend, showModelSelector: true },
+      { settings: { webchatLargeModel: "openai/gpt-6.2-sol" } },
+    );
+    const trigger = await screen.findByRole("button", { name: "Model" });
+    await waitFor(() => expect(trigger.textContent).toContain("GPT-6.2 Sol"));
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: "hello" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
-    expect(onSend.mock.calls[0][0].largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
+    expect(onSend.mock.calls[0][0].largeModelSelection).toBeUndefined();
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: /Opus 5\.6/ }));
+    fireEvent.input(textarea, { target: { value: "again" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend.mock.calls[1][0].largeModelSelection).toBe("anthropic/claude-opus-5-6[1m]");
   });
 
   it("starts a draft on Auto when the ChatGPT plan does not serve the saved model", async () => {
