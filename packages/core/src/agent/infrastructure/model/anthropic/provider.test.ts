@@ -445,6 +445,48 @@ describe("AnthropicProvider", () => {
       expect(turn.at(-1)).toMatchObject({ type: "result", content: "Done" });
     });
 
+    it("compacts a resumed thread on request, and ends it with the size it left", async () => {
+      const prompts: string[] = [];
+      scripted(async function* (sent) {
+        const prompt = (await sent()) as { uuid: string; message?: unknown };
+        prompts.push(JSON.stringify(prompt.message));
+        yield {
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "manual", pre_tokens: 250_000, post_tokens: 4_000 },
+        };
+        yield result("", [prompt.uuid], "human", 0);
+      });
+      const session = await new AnthropicProvider().openSession(
+        buildParams({ thread: { kind: "resume", modelThreadId: "thread-1" } }),
+      );
+      await session.compact?.();
+      const events = await nextTurn(session.events[Symbol.asyncIterator]());
+      await session.close();
+
+      expect(prompts).toEqual([expect.stringContaining("/compact Keep the last reply")]);
+      expect(events.map((m) => m.type)).toEqual(["model_context_compacted", "result"]);
+    });
+
+    it.each([
+      [{ ephemeral_1h_input_tokens: 900, ephemeral_5m_input_tokens: 0 }, 60],
+      [{ ephemeral_1h_input_tokens: 0, ephemeral_5m_input_tokens: 900 }, undefined],
+    ])("tells how long the cache a response wrote lasts (%o)", async (cache_creation, minutes) => {
+      scripted(async function* (sent) {
+        const prompt = await sent();
+        const reply = say("Done", prompt.uuid);
+        yield { ...reply, message: { ...reply.message, usage: { cache_creation } } };
+        yield result("Done", [prompt.uuid], "human");
+      });
+      const session = await new AnthropicProvider().openSession(buildParams());
+      expect(session.promptCacheMinutes).toBeUndefined();
+      await session.sendUserInput({ text: "go on", inputId: p });
+      await nextTurn(session.events[Symbol.asyncIterator]());
+      await session.close();
+
+      expect(session.promptCacheMinutes).toBe(minutes);
+    });
+
     it("reports a compaction without the size the SDK left out", async () => {
       scripted(async function* (sent) {
         const prompt = await sent();

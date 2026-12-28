@@ -255,6 +255,12 @@ export class Session {
     }
   }
 
+  /** The provider compacted the thread between turns, to this many tokens, or null when it did not say. */
+  recordCompaction(contextTokens: number | null): void {
+    this.state.contextTokens = contextTokens;
+    this.changes.add("contextTokens");
+  }
+
   /**
    * The session goes on in another thread of the same provider. The model pin
    * stays: only a turn that succeeds changes it.

@@ -76,8 +76,9 @@ export interface ModelTurnStartedEvent {
 }
 
 /**
- * The provider compacted the thread while a turn ran: what the thread read
- * before, such as an input's header blocks, may be gone from it.
+ * The provider compacted the thread, while a turn ran or because Rome asked:
+ * what the thread read before, such as an input's header blocks, may be gone
+ * from it.
  */
 export interface ModelContextCompactedEvent {
   type: "model_context_compacted";
@@ -248,11 +249,26 @@ export interface ModelSession {
    */
   readonly needsNewThread?: boolean;
 
+  /**
+   * How long the provider keeps an idle thread's prompt cache, in minutes, on
+   * the login the session's turns run on. Unset when it is too short to act
+   * on, or when Rome cannot tell.
+   */
+  readonly promptCacheMinutes?: number;
+
   /** Push a new user turn. Resolves once the provider accepts it. */
   sendUserInput(input: ModelUserInput): Promise<void>;
 
   /** Append without interrupting. Only `deferred` is safe to submit again. */
   steerUserInput?(input: ModelUserInput): Promise<"accepted" | "deferred">;
+
+  /**
+   * Compact the thread now, between turns. Resolves once the provider accepts
+   * it. The events are a turn's, with a `model_context_compacted` when it
+   * worked, and end with a result or an error. An interrupt stops it and
+   * leaves the thread usable. Unset when the provider cannot.
+   */
+  compact?(): Promise<void>;
 
   /** Stop the in-flight turn. The session takes the next input as usual. */
   interrupt(reason?: string): Promise<void>;

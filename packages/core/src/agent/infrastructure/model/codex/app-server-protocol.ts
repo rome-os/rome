@@ -315,6 +315,7 @@ export const Method = {
   threadResume: "thread/resume",
   threadFork: "thread/fork",
   threadRevert: "thread/revert",
+  threadCompactStart: "thread/compact/start",
   threadTurnsList: "thread/turns/list",
   threadUnsubscribe: "thread/unsubscribe",
   turnStart: "turn/start",

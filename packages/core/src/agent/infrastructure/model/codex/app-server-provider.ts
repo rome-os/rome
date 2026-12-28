@@ -606,6 +606,18 @@ interface CodexAppServerProviderOptions {
   compaction?: CodexCompactionLimits;
 }
 
+/**
+ * How long OpenAI keeps an idle thread's prompt cache. The API documents a
+ * minimum of 30 minutes. For a ChatGPT login it documents nothing: measured in
+ * late 2026, about nine in ten threads still read theirs within the hour, and
+ * a third or more had lost it in the hour after
+ * (docs/concepts/sessions.md#idle-compaction).
+ */
+function codexPromptCacheMinutes(login: ModelLoginKind | undefined): number | undefined {
+  if (login === undefined) return undefined;
+  return login === "subscription" ? 60 : 30;
+}
+
 /** Enough for every chat a Rome runs at once. */
 const MAX_TOO_LARGE_THREADS = 1000;
 
@@ -932,6 +944,9 @@ export class CodexAppServerProvider implements ModelProvider {
       },
       get loginKind(): ModelLoginKind | undefined {
         return loginKind?.();
+      },
+      get promptCacheMinutes(): number | undefined {
+        return codexPromptCacheMinutes(loginKind?.());
       },
       get needsNewThread(): boolean {
         return (
@@ -1356,12 +1371,18 @@ export class CodexAppServerProvider implements ModelProvider {
     // process while an input waits in the turn lane or in buildTurnInput.
     const loginAtSend = new WeakMap<ModelUserInput, CodexLoginChoice["kind"]>();
 
-    const runOne = async (inputs: ModelUserInput[], runtime: CodexTurnRuntime): Promise<void> => {
+    // `compacts` runs a compaction in place of a turn on `inputs`, which Codex
+    // reports as a turn of its own.
+    const runOne = async (
+      inputs: ModelUserInput[],
+      runtime: CodexTurnRuntime,
+      compacts = false,
+    ): Promise<void> => {
       const text = inputs
         .map((i) => i.text)
         .join("\n")
         .trim();
-      if (!text || closed || runtime.isClosed()) return;
+      if ((!text && !compacts) || closed || runtime.isClosed()) return;
       if (contaminatedReason) {
         runtime.sink.push({ type: "error", error: contaminatedReason });
         return;
@@ -1439,19 +1460,21 @@ export class CodexAppServerProvider implements ModelProvider {
         );
         const started = (await this.appServerManager.requestForThread(
           tid,
-          Method.turnStart,
-          {
-            threadId: tid,
-            input: turnInput,
-            // Codex keeps a loaded thread's model across thread/resume, so a
-            // session that moved to another model of the provider names it
-            // on each turn (docs/domains/agents.md#provider-failure).
-            ...(params.config.model ? { model: params.config.model } : {}),
-            effort,
-            ...(params.config.outputSchema ? { outputSchema: params.config.outputSchema } : {}),
-            ...(inputs[0]?.inputId ? { clientUserMessageId: inputs[0].inputId } : {}),
-            ...toolOverrides,
-          },
+          compacts ? Method.threadCompactStart : Method.turnStart,
+          compacts
+            ? { threadId: tid }
+            : {
+                threadId: tid,
+                input: turnInput,
+                // Codex keeps a loaded thread's model across thread/resume, so a
+                // session that moved to another model of the provider names it
+                // on each turn (docs/domains/agents.md#provider-failure).
+                ...(params.config.model ? { model: params.config.model } : {}),
+                effort,
+                ...(params.config.outputSchema ? { outputSchema: params.config.outputSchema } : {}),
+                ...(inputs[0]?.inputId ? { clientUserMessageId: inputs[0].inputId } : {}),
+                ...toolOverrides,
+              },
           { expectedLogin },
         )) as { turn?: { id?: string } } | undefined;
         nameProviderTurn(turn, started?.turn?.id);
@@ -1466,6 +1489,8 @@ export class CodexAppServerProvider implements ModelProvider {
         // after it is dropped.
         await Promise.allSettled(turn.pending);
         settleCompaction(turn, undefined);
+        // The compaction's own request read the context it replaced.
+        if (compacts) turn.context = undefined;
         try {
           for (const m of await runtime.imageTracker.collectTraceMessages(runtime.imageTraceCtx)) {
             runtime.sink.push(m);
@@ -1586,6 +1611,12 @@ export class CodexAppServerProvider implements ModelProvider {
         loginAtSend.set(input, this.appServerManager.login().kind);
         dispatcher.enqueue(input);
       }
+    };
+
+    session.compact = async () => {
+      if (closed || closing) throw new Error("ModelSession is closed");
+      if (contaminatedReason) throw new Error(contaminatedReason);
+      void turnCoordinator.run(async () => await runOne([], sourceRuntime, true));
     };
 
     session.steerUserInput = async (input) => {

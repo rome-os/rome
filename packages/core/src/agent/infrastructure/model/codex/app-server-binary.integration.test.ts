@@ -3,8 +3,15 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "@rstest/core";
-import { codexToolOverrides, turnToolOverrides } from "./app-server-provider.js";
+import { noRomeTools } from "../../../../test/tool-calls.js";
+import type { ModelSession, ModelSessionEvent } from "../../../domain/model-port.js";
+import {
+  CodexAppServerProvider,
+  codexToolOverrides,
+  turnToolOverrides,
+} from "./app-server-provider.js";
 import { AppServerClient } from "./app-server-client.js";
+import { CodexAppServerManager } from "./app-server-manager.js";
 import { Method } from "./app-server-protocol.js";
 import { codexAppServerConfigArgs } from "./rome-credits-provider.js";
 
@@ -15,8 +22,8 @@ interface MockModel {
   close: () => Promise<void>;
 }
 
-/** What the mock model outputs for one request: by default, a message "ok". */
-type MockReply = (body: unknown, index: number) => Record<string, unknown> | null;
+/** What the mock model outputs for one request: by default, a message "ok". `hang` never answers. */
+type MockReply = (body: unknown, index: number) => Record<string, unknown> | "hang" | null;
 
 const OK_MESSAGE = {
   type: "message",
@@ -42,6 +49,7 @@ async function startMockModel(reply?: MockReply): Promise<MockModel> {
       const body = JSON.parse(raw);
       requests.push(body);
       const item = reply?.(body, requests.length - 1) ?? OK_MESSAGE;
+      if (item === "hang") return;
       const events = [
         { type: "response.created", response: { id: "resp-1" } },
         { type: "response.output_item.done", item },
@@ -89,6 +97,7 @@ async function startMockModel(reply?: MockReply): Promise<MockModel> {
     home,
     requests,
     close: async () => {
+      modelServer.closeAllConnections();
       await new Promise<void>((resolve) => modelServer.close(() => resolve()));
       await new Promise((resolve) => setTimeout(resolve, 100));
       await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 });
@@ -365,4 +374,84 @@ describe("bundled Codex app-server", () => {
       await rm(marker, { force: true });
     }
   }, 30_000);
+
+  it("compacts a resumed thread between turns, and stops a compaction for a turn", async () => {
+    const say = (text: string) => ({ ...OK_MESSAGE, content: [{ type: "output_text", text }] });
+    let hangs = false;
+    const { home, requests, close } = await startMockModel((_body, index) => {
+      if (hangs) return "hang";
+      return index === 0 ? say("the long first answer") : index === 1 ? say("the summary") : null;
+    });
+    const provider = new CodexAppServerProvider({
+      warmup: false,
+      appServerManager: new CodexAppServerManager({
+        env: { HOME: home, CODEX_HOME: home, PATH: process.env.PATH ?? "" },
+      }),
+    });
+    const open = async (modelThreadId?: string) => {
+      const session = await provider.openSession({
+        config: {
+          model: "gpt-6-astra",
+          systemPrompt: "Integration-test thread.",
+          builtinTools: [],
+          reasoningEffort: "low",
+          workingDir: home,
+          env: {},
+        },
+        tools: noRomeTools(),
+        thread: modelThreadId ? { kind: "resume", modelThreadId } : { kind: "new" },
+      });
+      return { session, events: session.events[Symbol.asyncIterator]() };
+    };
+    const untilTerminal = async (events: AsyncIterator<ModelSessionEvent>) => {
+      const types: string[] = [];
+      for (;;) {
+        const { value, done } = await events.next();
+        if (done) return types;
+        types.push(value.type);
+        if (value.type === "result" || value.type === "error") return types;
+      }
+    };
+
+    const sessions: ModelSession[] = [];
+    try {
+      const first = await open();
+      sessions.push(first.session);
+      await first.session.sendUserInput({ text: "The first question" });
+      expect((await untilTerminal(first.events)).at(-1)).toBe("result");
+      const threadId = first.session.modelThreadId;
+      await first.session.close();
+
+      const idle = await open(threadId);
+      sessions.push(idle.session);
+      await idle.session.compact!();
+      const compacted = await untilTerminal(idle.events);
+      expect(compacted).toContain("model_context_compacted");
+      expect(compacted.at(-1)).toBe("result");
+      expect(idle.session.modelThreadId).toBe(threadId);
+
+      await idle.session.sendUserInput({ text: "The second question" });
+      expect((await untilTerminal(idle.events)).at(-1)).toBe("result");
+      const afterwards = JSON.stringify(requests.at(-1));
+      expect(afterwards).toContain("the summary");
+      expect(afterwards).not.toContain("the long first answer");
+
+      const sent = requests.length;
+      hangs = true;
+      await idle.session.compact!();
+      await expect.poll(() => requests.length, { timeout: 5_000 }).toBeGreaterThan(sent);
+      hangs = false;
+      await idle.session.interrupt("a turn came");
+      const stopped = await untilTerminal(idle.events);
+      expect(stopped).not.toContain("model_context_compacted");
+      expect(stopped.at(-1)).toBe("result");
+      await idle.session.sendUserInput({ text: "The third question" });
+      expect((await untilTerminal(idle.events)).at(-1)).toBe("result");
+      expect(JSON.stringify(requests.at(-1))).toContain("The second question");
+    } finally {
+      for (const session of sessions) await session.close();
+      provider.close();
+      await close();
+    }
+  }, 60_000);
 });

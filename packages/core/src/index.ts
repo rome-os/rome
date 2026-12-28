@@ -1974,6 +1974,8 @@ async function main() {
       }),
       // A session an approval waits to resume mid-turn stays until it ends.
       heldMidTurn: (sessionId) => approvalsRepo.holdsSession(sessionId),
+      compactsWhenIdle: async (chatId) =>
+        (await concierge.deps.tasks.repo.findBySession(chatId)) !== null,
       // A thread reads which chat it is in, whom it serves and the open
       // workspace again only when they change.
       stickyHeaders: STICKY_HEADERS,
