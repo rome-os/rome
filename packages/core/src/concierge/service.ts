@@ -2162,9 +2162,10 @@ export class ConciergeService {
   }
 
   /**
-   * The model `followDefault` stores for `chat` before its next turn, read
-   * only: a model Rome chose, on the default provider now. Null when the
-   * chat's stored model is not Rome's choice, which its turn runs as stored.
+   * The model `chat` runs from its next turn, read only: a model Rome chose,
+   * on the default provider now, or its stand-in when the ChatGPT plan does
+   * not serve it. Null when the chat's stored model is not Rome's choice, which
+   * its turn runs as stored.
    */
   followingModel(chat: {
     id: string;
@@ -2188,7 +2189,9 @@ export class ConciergeService {
    * Before a turn in chat `chatId`: a model Rome chose for it follows the
    * default provider, a Concierge chat's on its strong model and any other at
    * the same strength. A saved choice with no recorded provenance stays on its
-   * original target. Returns the provider the chat moved from and to, or null
+   * original target. A stand-in for a model the ChatGPT plan does not serve
+   * runs without being stored, so the chat gets its own model back once the
+   * plan serves it. Returns the provider the chat moved from and to, or null
    * when it stayed.
    */
   async followDefault(
@@ -2198,14 +2201,22 @@ export class ConciergeService {
     const stored = chat?.largeModelSelection;
     if (!chat || chat.largeModelSelectionBy !== "auto" || !isModelSelectionId(stored)) return null;
     const next = this.followingModel(chat) ?? stored;
-    if (next === stored) return null;
-    await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
-    const agentName = chat.agentName ?? CONCIERGE_AGENT_ID;
-    this.deps.agentSessionManager
-      .find({ agentName, channelThreadKey: webchatSessionKey(chatId) })
-      ?.selectModel(next);
     const from = MODEL_SELECTIONS[stored].providerId;
     const to = MODEL_SELECTIONS[next].providerId;
+    const agentName = chat.agentName ?? CONCIERGE_AGENT_ID;
+    const live = this.deps.agentSessionManager.find({
+      agentName,
+      channelThreadKey: webchatSessionKey(chatId),
+    });
+    // A Concierge chat's model is picked anew each time, so it is always stored.
+    if (from === to && this.romeModel(chat) === null) {
+      // The live session can still hold a stand-in from before the plan changed.
+      if (this.deps.defaults?.current()) live?.selectModel(next);
+      return null;
+    }
+    if (next === stored) return null;
+    await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
+    live?.selectModel(next);
     log.info("chat follows the default provider", { chatId, from: stored, to: next });
     return from === to ||
       (from !== "anthropic" && from !== "openai") ||

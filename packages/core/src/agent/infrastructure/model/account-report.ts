@@ -18,15 +18,18 @@ function windowExhausted(window: ModelUsageWindow): boolean {
   );
 }
 
-/**
- * The used share past which a window explains a refusal that stated no end.
- * The provider's usage lags the turn it refused, so the window that ran out
- * can still read just under full.
- */
 const NEARLY_EXHAUSTED_PERCENT = 90;
 
-function windowNearlyExhausted(window: ModelUsageWindow): boolean {
-  return windowExhausted(window) || (window.usedPercent ?? 0) >= NEARLY_EXHAUSTED_PERCENT;
+/**
+ * The reset of the window that explains a refusal that stated no end. The
+ * provider's usage lags the turn it refused, so the window that ran out can
+ * still read just under full. Undefined with several windows: which of them
+ * ran out is then unknown.
+ */
+function refusingWindowReset(windows: ModelUsageWindow[]): string | undefined {
+  const [only, ...others] = windows;
+  if (!only || others.length > 0) return undefined;
+  return (only.usedPercent ?? 0) >= NEARLY_EXHAUSTED_PERCENT ? latestReset([only]) : undefined;
 }
 
 /** Usage was read and no window is exhausted: the provider has capacity again. */
@@ -69,7 +72,8 @@ export function refusalAfterReport(
  * or an error when it could not be read) and the usage refusal it holds. The
  * exhausted windows say when a limit ends better than a refusal's assumed end
  * does: a weekly window outlasts it, a five-hour window may reset before it.
- * The same goes for a nearly exhausted window under a refusal that stated no end.
+ * The same goes for an account's only window, nearly exhausted, under a refusal
+ * that stated no end.
  * A window without a reset time is assumed to end the fallback after the
  * usage was checked, so reading the same usage again never moves the end.
  * Usage that could not be read (null, or an error) proves neither capacity
@@ -119,8 +123,6 @@ export function accountReport(
   }
   const refusedUntil = ahead(refusal?.until, now);
   if (!refusedUntil) return base;
-  const windowReset = refusal?.assumed
-    ? ahead(latestReset(windows.filter(windowNearlyExhausted)), now)
-    : undefined;
+  const windowReset = refusal?.assumed ? ahead(refusingWindowReset(windows), now) : undefined;
   return limit(windowReset ?? refusedUntil);
 }

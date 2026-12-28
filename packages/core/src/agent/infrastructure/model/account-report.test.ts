@@ -54,7 +54,7 @@ describe("accountReport", () => {
     });
   });
 
-  it("ends a refusal that stated no end at the reset of the window that nearly ran out", () => {
+  it("ends a refusal that stated no end at the reset of the only window when it nearly ran out", () => {
     const inThirtyDays = new Date(readAt + 30 * 24 * 3_600_000).toISOString();
     const lagging = {
       checkedAt: new Date(readAt).toISOString(),
@@ -64,6 +64,16 @@ describe("accountReport", () => {
     expect(accountReport(signedIn, lagging, usageRefusalAt({}, readAt), readAt)).toMatchObject({
       state: "usage_limit_reached",
       usageLimitUntil: inThirtyDays,
+    });
+    // With two windows, which one ran out is unknown, so the assumed end holds.
+    const both = {
+      ...lagging,
+      otherWindows: undefined,
+      fiveHour: { usedPercent: 99, resetsAt: hourLater },
+      sevenDay: { usedPercent: 91, resetsAt: inThirtyDays },
+    };
+    expect(accountReport(signedIn, both, usageRefusalAt({}, readAt), readAt)).toMatchObject({
+      usageLimitUntil: fallback,
     });
     // An end the provider stated stands.
     expect(

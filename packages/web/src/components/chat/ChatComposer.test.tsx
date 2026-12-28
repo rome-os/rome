@@ -59,6 +59,7 @@ interface RenderComposerOptions {
   composerRef?: Ref<ChatComposerHandle>;
   settings?: Record<string, unknown>;
   settingsPromise?: Promise<Record<string, unknown>>;
+  modelsNotInPlan?: string[];
 }
 
 /** Answers the requests a mounted composer makes. */
@@ -68,6 +69,15 @@ function mockComposerFetch(options: RenderComposerOptions = {}) {
     if (url === "/api/settings") {
       const settings = options.settingsPromise ? await options.settingsPromise : options.settings;
       return Response.json({ guardianName: "Ada", ...settings });
+    }
+    if (url === "/api/ai-tools/default" && options.modelsNotInPlan) {
+      return Response.json({
+        defaultProvider: {
+          provider: "openai",
+          signedIn: { anthropic: false, openai: true, rome_credits: false },
+          modelsNotInPlan: options.modelsNotInPlan,
+        },
+      });
     }
     if (url === "/api/chat/locations?needsUpdate=1") {
       return Response.json({
@@ -1287,6 +1297,33 @@ describe("composer model picker in an open chat", () => {
     fireEvent.input(textarea, { target: { value: "hello" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
     expect(onSend.mock.calls[0][0].largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
+  });
+
+  it("starts a draft on Auto when the ChatGPT plan does not serve the saved model", async () => {
+    stubCoarsePointer(false);
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    const { fetchSpy } = renderComposer(
+      { onSend, showModelSelector: true },
+      {
+        settings: { webchatLargeModel: "openai/gpt-6.2-sol" },
+        modelsNotInPlan: ["openai/gpt-6.2-sol"],
+      },
+    );
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const trigger = await screen.findByRole("button", { name: "Model" });
+    await waitFor(() =>
+      expect(fetchSpy.mock.calls.some(([input]) => String(input) === "/api/ai-tools/default")).toBe(
+        true,
+      ),
+    );
+    await waitFor(() => expect(trigger.textContent).toContain("Auto"));
+    fireEvent.input(textarea, { target: { value: "hello" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend.mock.calls[0][0].largeModelSelection).toBe("auto");
+    // The saved preference is left as it was.
+    expect(fetchSpy.mock.calls.some(([, init]) => init?.method && init.method !== "GET")).toBe(
+      false,
+    );
   });
 });
 

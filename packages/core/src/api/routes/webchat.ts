@@ -2346,7 +2346,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       heldSource = undefined;
     };
     try {
-      const modelSelection = resolveStoredModelSelection(input.session.largeModelSelection);
+      const stored = resolveStoredModelSelection(input.session.largeModelSelection);
+      const following = resolveStoredModelSelection(
+        deps.concierge?.followingModel(input.session) ?? null,
+      );
+      // A stand-in for a model the ChatGPT plan does not serve is not stored. The
+      // turn stays on its provider, which holds the thread the fork continues.
+      const modelSelection = following?.providerId === stored?.providerId ? following : stored;
       const [traceRow] = await deps.webchatRepo.getTraceAccountingByTurns([
         { sessionId: input.session.id, turnId: input.turnId },
       ]);
@@ -5178,8 +5184,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // A model Rome chose follows the default provider.
       await deps.concierge?.followDefault(sessionId);
       // A background turn may also have moved the chat since this send read it.
+      const chat = await deps.webchatRepo.getSession(sessionId);
       largeModelSelection =
-        (await deps.webchatRepo.getSession(sessionId))?.largeModelSelection ?? null;
+        (chat && deps.concierge?.followingModel(chat)) ?? chat?.largeModelSelection ?? null;
     }
     // A branch continues the model thread `persistForkThread` saved, on the
     // model that thread pinned, unless it stores one of its own: kept by a
