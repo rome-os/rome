@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.AnchoredDraggableState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -56,6 +57,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -85,6 +87,7 @@ import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.ThreadView
 import cc.romeos.mobile.chat.Row as TranscriptRow
 import cc.romeos.mobile.chat.Screen
+import cc.romeos.mobile.chat.ShareTurns
 import cc.romeos.mobile.chat.TopicList
 import cc.romeos.mobile.chat.LoadBar
 import cc.romeos.mobile.chat.Workspace
@@ -493,6 +496,10 @@ fun ChatScreen(
     var layer by remember(store) { mutableStateOf<ThreadView?>(null) }
     if (thread != null) layer = thread
     ThreadBackHandler(drawerVisible, thread != null, store::closeThread)
+    val share = remember(store) { ShareMode() }
+    val turns = remember(state.rows) { store.shareTurns() }
+    val sharing = share.selecting
+    BackHandler(enabled = sharing && !drawerVisible, onBack = share::cancel)
     var unreadNotFound by remember(store) { mutableStateOf(false) }
     val account by workspace.account.collectAsStateWithLifecycle()
     val chats by workspace.chats.collectAsStateWithLifecycle()
@@ -503,6 +510,17 @@ fun ChatScreen(
     // On a landscape cover screen the keyboard can push the editor under the header.
     val compact = LocalWindowInfo.current.containerDpSize.height < WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND.dp
     val compactEditing = compact && WindowInsets.isImeVisible
+    // A message's Share: share mode with its turn picked.
+    val onShare: (String) -> Unit = { turn ->
+        focusManager.clearFocus()
+        TextSelection.current.end()
+        store.closeThread()
+        share.begin(turn)
+    }
+    val imageRows = remember(turns, share.picked) { turns.imageRows(state.rows, share.picked.orEmpty()) }
+    // An older page on its way can hold the start of a picked turn, so the image waits for it.
+    if (share.drawing && !state.loadingOlder) ChatImageStage(imageRows, onMade = share::made, onFailed = share::failed)
+    share.image?.let { ChatImagePreview(it, onClose = { share.image = null }) }
     val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
         // The composer floats over the transcript's foot, as on iOS: the transcript runs on under
         // it, seen blurred through its glass, and its last row rests above it.
@@ -563,6 +581,9 @@ fun ChatScreen(
                             side = side,
                             handoff = handoff,
                             covered = layer != null,
+                            share = share,
+                            turns = turns,
+                            onShare = onShare,
                         )
                         layer?.let { view ->
                             ThreadLayer(
@@ -577,7 +598,7 @@ fun ChatScreen(
                                 onLoad = store::loadThread,
                                 onRetry = store::retryThread,
                                 onClose = store::closeThread,
-                            ) { row -> TranscriptRowView(row, store, workspace, onReply = { store.composer.replyTo = it }, onQuote = null, inLayer = true) }
+                            ) { row -> TranscriptRowView(row, store, workspace, turns, onShare, onReply = { store.composer.replyTo = it }, onQuote = null, inLayer = true) }
                         }
                     }
                     // Never read, and the bar above says why: nothing under it, as on iOS.
@@ -642,7 +663,9 @@ fun ChatScreen(
                     .onSizeChanged { composerHeight = with(density) { it.height.toDp() } },
             ) {
                 CompositionLocalProvider(LocalBackdrop provides backdrop) {
-                    Column(Modifier.verticalScroll(rememberScrollState(), reverseScrolling = true)) {
+                    // Share mode covers the composer, which keeps its place and its draft, so the rows hold still.
+                    val covered = if (sharing) Modifier.graphicsLayer { alpha = 0f }.clearAndSetSemantics { } else Modifier
+                    Column(covered.verticalScroll(rememberScrollState(), reverseScrolling = true)) {
                         notice?.invoke()
                         if (footer != null) footer() else Composer(
                             store = store,
@@ -662,6 +685,12 @@ fun ChatScreen(
                             },
                         )
                     }
+                    if (sharing) {
+                        // As tall as the composer, which nothing reaches meanwhile. The footer may stand taller, over the rows.
+                        Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } }) {
+                            ShareFooter(share, enabled = imageRows.isNotEmpty(), Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true))
+                        }
+                    }
                 }
             }
         }
@@ -674,7 +703,15 @@ fun ChatScreen(
     val content = if (compactEditing) Modifier.fillMaxSize().statusBarsPadding() else Modifier.fillMaxSize()
     if (header == null) {
         Scaffold(
-            topBar = { if (!compactEditing) TopAppBar(title = title, navigationIcon = navigation, actions = actions) },
+            topBar = {
+                if (!compactEditing) TopAppBar(
+                    title = { if (sharing) Text(stringResource(R.string.selected_count, share.picked?.size ?: 0)) else title() },
+                    navigationIcon = {
+                        if (sharing) IconButton(onClick = share::cancel) { Icon(RomeIcons.Close, contentDescription = stringResource(R.string.action_cancel)) } else navigation()
+                    },
+                    actions = { if (!sharing) actions() },
+                )
+            },
             // The chat body and composer already account for the keyboard and navigation bar.
             contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal),
         ) { padding ->
@@ -687,7 +724,9 @@ fun ChatScreen(
     Surface(color = page, contentColor = MaterialTheme.colorScheme.onBackground, modifier = Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()) {
             body(content, if (compactEditing) 0.dp else headerHeight)
-            if (!compactEditing) {
+            if (sharing) {
+                ShareBar(share)
+            } else if (!compactEditing) {
                 header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null)
             }
         }
@@ -734,6 +773,10 @@ private fun Transcript(
     bottom: Dp = 0.dp,
     /** Its padding on each side, which keeps its rows in the readable column. */
     side: Dp = Layout.PagePadding,
+    share: ShareMode,
+    turns: ShareTurns,
+    /** A message's Share, by its turn. */
+    onShare: (String) -> Unit,
 ) {
     // Newest at the bottom: the list runs upward from the composer.
     val rows = remember(state.rows) { state.rows.asReversed() }
@@ -762,9 +805,10 @@ private fun Transcript(
         val fade = Modifier.graphicsLayer { alpha = 1f - (handoff?.layerAlpha?.value ?: 0f) }
         items(rows, key = { it.key }) { row ->
             val parseNow = remember { !opening.passed }
-            Box(Modifier.padding(top = rowGap(row)).graphicsLayer { alpha = handoff?.alpha(row.key, inLayer = false) ?: 1f }.handoff(handoff, row.key, inLayer = false)) {
+            val glide = Modifier.graphicsLayer { alpha = handoff?.alpha(row.key, inLayer = false) ?: 1f }.handoff(handoff, row.key, inLayer = false)
+            ShareRow(share, turns, row, gap = rowGap(row), side = side, modifier = glide) {
                 CompositionLocalProvider(LocalTranscriptList provides list) {
-                    TranscriptRowView(row, store, workspace, onReply, onQuote, parseNow = parseNow)
+                    TranscriptRowView(row, store, workspace, turns, onShare, onReply, onQuote, parseNow = parseNow)
                 }
             }
         }
@@ -789,6 +833,8 @@ private fun TranscriptRowView(
     row: TranscriptRow,
     store: ChatStore,
     workspace: Workspace,
+    turns: ShareTurns,
+    onShare: (String) -> Unit,
     onReply: (Quote) -> Unit,
     onQuote: ((String, String?, String) -> Unit)?,
     inLayer: Boolean = false,
@@ -801,6 +847,7 @@ private fun TranscriptRowView(
         workspace.openPage(approvalPage(workspace.api.originUrl, store.sessionId, main))
     }
     val card = if (inLayer) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
+    val share = turns.turnOfRow[row.key]?.let { turn -> { onShare(turn) } }
     when (row) {
         is TranscriptRow.Time -> TimeLine(row.at)
         is TranscriptRow.UserText -> UserBubble(
@@ -808,6 +855,7 @@ private fun TranscriptRowView(
             canReply = store.concierge && store.composer.canEdit,
             onReply = onReply,
             onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
+            onShare = share,
             onSendAgain = { store.retry(row.key) },
         )
         is TranscriptRow.AgentText -> AgentBubble(
@@ -816,6 +864,7 @@ private fun TranscriptRowView(
             onReply = onReply,
             onJump = onQuote?.let { quote -> { original -> quote(row.key, row.messageId, original) } },
             onReport = { store.beginReport(row.messageId, row.text) },
+            onShare = share,
             parseNow = parseNow,
         )
         is TranscriptRow.Error -> TurnErrorCard(row.error, onSeeUsage = workspace::openSettings)

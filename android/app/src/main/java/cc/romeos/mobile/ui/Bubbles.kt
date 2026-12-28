@@ -95,7 +95,7 @@ fun TimeLine(at: Instant) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?, onSendAgain: () -> Unit) {
+fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) -> Unit, onJump: ((String) -> Unit)?, onShare: (() -> Unit)? = null, onSendAgain: () -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val press = rememberPressPoint()
     // The elements it picked with Point and Chat, each a card above the bubble, and its words without them.
@@ -180,6 +180,7 @@ fun UserBubble(row: TranscriptRow.UserText, canReply: Boolean, onReply: (Quote) 
                 } else {
                     null
                 },
+                share = onShare,
             )
         }
         when (row.state) {
@@ -237,6 +238,7 @@ fun AgentBubble(
     onReply: (Quote) -> Unit,
     onJump: ((String) -> Unit)?,
     onReport: () -> Unit,
+    onShare: (() -> Unit)? = null,
     parseNow: Boolean = false,
 ) {
     var menu by remember { mutableStateOf(false) }
@@ -296,6 +298,7 @@ fun AgentBubble(
             } else {
                 null
             },
+            share = onShare,
             report = onReport,
         )
     }
@@ -313,6 +316,7 @@ private fun MessageMenu(
     text: String,
     select: () -> Unit,
     reply: (() -> Unit)?,
+    share: (() -> Unit)?,
     report: (() -> Unit)? = null,
 ) {
     @Suppress("DEPRECATION") val clipboard = LocalClipboardManager.current
@@ -322,6 +326,7 @@ private fun MessageMenu(
             add(MenuAction(stringResource(R.string.copy), RomeIcons.Copy) { clipboard.setText(AnnotatedString(text)) })
             add(MenuAction(stringResource(R.string.select_text), RomeIcons.SelectText, onClick = select))
         }
+        if (share != null) add(MenuAction(stringResource(R.string.share), RomeIcons.Share, onClick = share))
     }
     // Report on the Agent's replies, apart from the rest, as on iOS.
     val apart = report?.let { listOf(MenuAction(stringResource(R.string.report), RomeIcons.Report, onClick = it)) }.orEmpty()

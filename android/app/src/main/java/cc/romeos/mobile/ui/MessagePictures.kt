@@ -57,7 +57,6 @@ import cc.romeos.mobile.chat.PictureItem
 import cc.romeos.mobile.chat.PictureLayout
 import cc.romeos.mobile.chat.PictureSet
 import cc.romeos.mobile.chat.Pictures
-import coil3.compose.AsyncImage
 import com.mikepenz.markdown.compose.LocalImageTransformer
 import com.mikepenz.markdown.compose.LocalMarkdownTypography
 import kotlin.math.roundToInt
@@ -112,7 +111,7 @@ fun ReplyPicture(link: String, alt: String?, modifier: Modifier = Modifier) {
     ) {
         if (pixels == null) Spinner()
         key(attempt) {
-            AsyncImage(
+            MessagePicture(
                 model = address,
                 contentDescription = alt ?: stringResource(R.string.image),
                 contentScale = ContentScale.Crop,
@@ -285,7 +284,7 @@ private fun PictureTile(item: PictureItem, aspect: Float, modifier: Modifier) {
     Box(frame.clip(PictureCorner).background(surfaceColors().fill), contentAlignment = Alignment.Center) {
         if (state == LOADING) Spinner()
         key(attempt) {
-            AsyncImage(
+            MessagePicture(
                 model = address,
                 contentDescription = item.title.ifEmpty { stringResource(R.string.image) },
                 contentScale = ContentScale.Crop,
@@ -358,7 +357,7 @@ private fun Caption(item: PictureItem, lines: Int?, modifier: Modifier = Modifie
 @Composable
 fun SentPhoto(address: String, name: String, single: Boolean, onOpen: () -> Unit) {
     if (!single) {
-        AsyncImage(
+        MessagePicture(
             model = address,
             contentDescription = name,
             contentScale = ContentScale.Crop,
@@ -368,7 +367,7 @@ fun SentPhoto(address: String, name: String, single: Boolean, onOpen: () -> Unit
     }
     var pixels by remember(address) { mutableStateOf(PictureSizes[address]) }
     val (width, height) = pixels?.let { Pictures.fitted(it.width, it.height, 320f, 240f) } ?: (240f to 180f)
-    AsyncImage(
+    MessagePicture(
         model = address,
         contentDescription = name,
         contentScale = ContentScale.Crop,

@@ -184,6 +184,16 @@
     <string name="image">Image</string>
     <string name="diagram">Diagram</string>
     <string name="share">Share</string>
+    <!-- Share mode: picked turns as an image. -->
+    <string name="select_turn">Select turn</string>
+    <string name="selected_count">%1$d selected</string>
+    <string name="create_image">Create image</string>
+    <string name="creating_image">Creating…</string>
+    <string name="image_picture_failed">Couldn\'t load a picture. Try again.</string>
+    <string name="image_too_long">Too long for one image. Pick fewer messages.</string>
+    <string name="image_failed">Couldn\'t create the image.</string>
+    <string name="image_saved">Saved to your photos</string>
+    <string name="image_save_failed">Couldn\'t save the image.</string>
     <string name="view_original">View original (%1$s MB)</string>
     <string name="page_of">%1$d of %2$d</string>
 

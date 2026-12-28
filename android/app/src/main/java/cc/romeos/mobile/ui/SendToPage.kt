@@ -105,14 +105,21 @@ fun SendToPage(workspace: Workspace, app: AppModel) {
     }
 }
 
-/** The list's window comes and goes at once, and its system bars' icons follow the page's background: a window's own are light. */
+/** The list's window comes and goes at once. */
 @Composable
 private fun ListWindow() {
+    val view = LocalView.current
+    SideEffect { (view.parent as? DialogWindowProvider)?.window?.setWindowAnimations(0) }
+    PageBarIcons()
+}
+
+/** In a dialog that fills the screen: its system bars' icons follow the page's background. A window's own are light. */
+@Composable
+internal fun PageBarIcons() {
     val view = LocalView.current
     val light = MaterialTheme.colorScheme.background.luminance() > 0.5f
     SideEffect {
         val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
-        window.setWindowAnimations(0)
         WindowCompat.getInsetsController(window, view).run {
             isAppearanceLightStatusBars = light
             isAppearanceLightNavigationBars = light
