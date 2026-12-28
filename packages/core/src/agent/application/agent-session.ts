@@ -4684,7 +4684,7 @@ class AgentSessionImpl implements AgentSession {
       // non-subagent session's first turn: a resumed session already carries the
       // block in its provider history (re-injecting would duplicate it), and
       // subagents get no such framing (they get no contextSuffix either). The
-      // one-shot flag flips here regardless — if a brand-new session's first turn
+      // one-shot flag normally flips here — if a brand-new session's first turn
       // short-circuits (e.g. the not-logged-in gate) we don't carry it forward;
       // that path means Rome isn't usable yet, so the loss is benign.
       let userPrompt = input.prompt;
@@ -4826,8 +4826,12 @@ class AgentSessionImpl implements AgentSession {
       }
       // A thread that starts in this session, the first one or one that
       // replaced it on another provider, has not seen the block yet.
-      if (!this.isSubagent && this.threadFresh && !this.threadContextInjected && tc) {
-        this.threadContextInjected = true;
+      const openCode = this.modelSession.providerId === "opencode";
+      const firstContext =
+        !this.isSubagent && this.threadFresh && !this.threadContextInjected && tc;
+      if (firstContext) {
+        // An OpenCode refusal leaves the first message for the next accepted input.
+        if (!openCode) this.threadContextInjected = true;
         const workingPath = this.workingDir?.trim();
         const accountName = tc.connectionId
           ? await this.deps.ownAccountName?.(tc.connectionId).catch(() => null)
@@ -4963,7 +4967,7 @@ class AgentSessionImpl implements AgentSession {
           await context.with(turnCtx, async () => {
             // A refusal here is local. After submission an unconfirmed input stays unknown.
             if (
-              this.modelSession.providerId === "opencode" &&
+              openCode &&
               (!mwInput.prompt ||
                 mwInput.prompt.length > 1_000_000 ||
                 input.images?.length ||
@@ -4971,6 +4975,35 @@ class AgentSessionImpl implements AgentSession {
             )
               throw new Error("Unsupported OpenCode input");
             await this.inputs.beforeSend(turnId);
+            if (openCode) {
+              // A worker can die after reading the first input but before returning a result.
+              // A cold open must then check that same thread, never start a fresh one.
+              if (!sink.lifecycleInterrupted && !this.sessionPin) {
+                const { model, modelThreadId } = this.modelSession;
+                try {
+                  if (!modelThreadId) throw new Error("Missing OpenCode thread");
+                  this.session.recordTurn({ provider: "opencode", model, modelThreadId });
+                  await this.deps.sessionRepository.save(this.session);
+                  this.sessionPin = { providerId: "opencode", model };
+                } catch (err) {
+                  if (input.inputId)
+                    await this.inputs.observe(
+                      { type: "input_status", inputId: input.inputId, state: "failed" },
+                      turnId,
+                    );
+                  throw err;
+                }
+              }
+              if (sink.lifecycleInterrupted) {
+                if (input.inputId && sink.stoppedByGuardian)
+                  await this.inputs.observe(
+                    { type: "input_status", inputId: input.inputId, state: "failed" },
+                    turnId,
+                  );
+                this.finalizeTurn(sink, { type: "result", content: "" });
+                return;
+              }
+            }
             // The login kind this turn is sent under; Codex holds a queued turn to it.
             sink.loginKind = this.modelSession.loginKind;
             await this.modelSession.sendUserInput({
@@ -4979,6 +5012,7 @@ class AgentSessionImpl implements AgentSession {
               images: input.images,
               reasoningEffort: mwInput.reasoningEffort,
             });
+            if (openCode && firstContext) this.threadContextInjected = true;
             // Taking the input may have replaced a Claude query, and its login kind.
             sink.loginKind = this.modelSession.loginKind;
             this.inputs.ready(turnId);
