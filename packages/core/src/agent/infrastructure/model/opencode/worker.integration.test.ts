@@ -254,6 +254,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
               "sibling",
               "truncated",
               "unknown",
+              "zero",
             ]
           : [],
       );
@@ -307,6 +308,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
       expect(await next()).toMatchObject({ type: "interrupted", tokens: { input: 17, output: 3 } });
       for (const [callID, answer, reason] of [
         ["empty", "  ", "empty_response"],
+        ["zero", "", "empty_response"],
         ["output", "part", "output_limit"],
         ["reasoning", "", "output_limit"],
         ["filtered", "safe", "content_filter"],
@@ -330,6 +332,8 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
             : reason === "output_limit"
               ? chunk(null).replace('"stop"', '"length"')
               : chunk(null);
+        if (callID === "zero")
+          last = last.replace('"completion_tokens":3', '"completion_tokens":0');
         if (callID === "reasoning")
           last = last.replace(
             '"completion_tokens":3',
@@ -349,7 +353,7 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
           reason,
           tokens: {
             input: 34,
-            output: callID === "reasoning" ? 3 : 6,
+            output: callID === "reasoning" || callID === "zero" ? 3 : 6,
             reasoning: callID === "reasoning" ? 3 : 0,
             lastInput: 17,
           },

@@ -374,9 +374,10 @@ async function start(init: Extract<Command, { type: "open" }>) {
         break;
       case "session.step.ended":
         const usage = event.data.tokens;
+        const emptyStop = event.data.finish === "stop" && !turn.text.join("").trim();
         if (
           turn.complete ||
-          !(usage.output || usage.reasoning) ||
+          !(usage.output || usage.reasoning || emptyStop) ||
           !(usage.input || usage.cache.read || usage.cache.write)
         )
           fail();
@@ -386,7 +387,7 @@ async function start(init: Extract<Command, { type: "open" }>) {
             turn.blocked ??= [...turn.names.keys()].some((key) => !dispatched.has(key))
               ? "invalid_tool_input"
               : "output_limit";
-          else if (!turn.text.join("").trim()) turn.blocked ??= "empty_response";
+          else if (emptyStop) turn.blocked ??= "empty_response";
         } else if (event.data.finish === "tool-calls" && (allowed.size || turn.blocked))
           turn.text = [];
         else fail();
