@@ -239,6 +239,7 @@ import {
   storedLocationAnswer,
 } from "../../webchat/location-card.js";
 import { LOCATION_CARD_ID } from "@rome/api-types/location-card";
+import { modelsNotInPlan } from "./models.js";
 import { cameThroughWidgetEvent } from "./widget-events.js";
 
 /** The agent of a chat that saved no agent, under the name its sessions are saved by. */
@@ -2633,9 +2634,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const resolveRequestedInitialModelSelection = async (
     requested: unknown,
   ): Promise<ModelSelection | null> => {
-    const stored =
-      requested ?? (await deps.settingsRepo.get<string>(WEBCHAT_LARGE_MODEL_SETTING_KEY));
-    return resolveWebchatLargeModelSelection(stored);
+    if (requested !== undefined && requested !== null) {
+      return resolveWebchatLargeModelSelection(requested);
+    }
+    const saved = resolveWebchatLargeModelSelection(
+      await deps.settingsRepo.get<string>(WEBCHAT_LARGE_MODEL_SETTING_KEY),
+    );
+    // A saved default the ChatGPT plan does not serve starts the chat on Auto. The
+    // setting stays, for when the plan serves it.
+    await deps.defaultProviders?.ready();
+    return saved && modelsNotInPlan(deps).includes(saved.id) ? null : saved;
   };
 
   const resolveRequestedReasoningEffort = async (

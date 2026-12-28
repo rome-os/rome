@@ -5845,6 +5845,27 @@ describe("Webchat API", () => {
       expect((await deps.webchatRepo.getSession(sessionId))?.largeModelSelection).toBeNull();
     });
 
+    it("starts a chat that names no model on Auto when the ChatGPT plan does not serve the saved default", async () => {
+      await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6.2-sol");
+      rs.spyOn(deps.modelAccounts, "read").mockReturnValue({
+        openai: reportOf("available", { modelsDenied: ["gpt-6.2-sol"] }),
+      });
+      const app = createWebchatRuntime(deps).routes;
+      const inherited = await newSession(app);
+      expect((await deps.webchatRepo.getSession(inherited))?.largeModelSelection).toBeNull();
+      expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("openai/gpt-6.2-sol");
+      // A model the request names is kept as asked.
+      const named = await app.request("/chat/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ largeModelSelection: "openai/gpt-6.2-sol" }),
+      });
+      const { id } = (await named.json()) as { id: string };
+      expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(
+        "openai/gpt-6.2-sol",
+      );
+    });
+
     it("keeps the same qualified key through JSON creation and multipart validation", async () => {
       const app = createWebchatRuntime(deps).routes;
       const created = await app.request("/chat/sessions", {

@@ -23,6 +23,8 @@ async function setup(
     romeModel?: Record<string, "anthropic/claude-opus-5-5[1m]" | "openai/gpt-6.1-sol">;
     /** Claude is an Anthropic-compatible provider. */
     compatible?: boolean;
+    /** The models the ChatGPT plan does not serve. */
+    modelsDenied?: string[];
   } = {},
 ) {
   const testDb = createTestDb();
@@ -63,7 +65,7 @@ async function setup(
     webchatRepo,
     accounts: {
       read: () => ({
-        openai: reportOf("available"),
+        openai: reportOf("available", { modelsDenied: options.modelsDenied ?? [] }),
         anthropic: reportOf(
           "available",
           options.compatible ? { authMethod: "stored-compatible" } : {},
@@ -642,6 +644,17 @@ describe("a pinned chat always reports it is pinned", () => {
     expect(await row("fast")).toEqual({ selection: "openai/gpt-6.2-sol", by: "auto" });
     expect(providers.heldProvider("webchat:fast")).toBeUndefined();
     expect(selected.at(-1)).toEqual(["fast", "openai/gpt-6.2-sol"]);
+  });
+
+  it("Back to default keeps a chat's own model stored while the ChatGPT plan does not serve it", async () => {
+    const { providers, row, selected, webchatRepo } = await setup({
+      currentDefault: "openai",
+      modelsDenied: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"],
+    });
+    await webchatRepo.updateSessionLargeModelSelection("fast", "openai/gpt-6.2-sol", "kept");
+    expect(await providers.follow("fast")).toBe("openai/gpt-5.6-terra");
+    expect(selected.at(-1)).toEqual(["fast", "openai/gpt-5.6-terra"]);
+    expect(await row("fast")).toEqual({ selection: "openai/gpt-6.2-sol", by: "auto" });
   });
 
   it("Back to default turns an owner's pick to Auto and forgets its session's pin, even on the default provider", async () => {

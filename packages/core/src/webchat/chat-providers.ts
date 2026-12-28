@@ -173,8 +173,8 @@ export interface ChatProviders {
    * Rome picks a model for takes that one. A kept chat runs the default at the
    * strength it runs now, since Rome chose that strength. An owner's pick
    * turns to Auto and its session forgets the model it ran, so it runs its
-   * agent's tier on the default. Returns the model it stores, or null when it
-   * stores none or already followed the default.
+   * agent's tier on the default. Returns the model it runs, or null when that
+   * is its agent's or it already followed the default.
    */
   follow(chatId: string): Promise<ModelSelectionId | null>;
   /**
@@ -452,7 +452,18 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         }
         // Kept: its strength stays, on the default's model of that strength.
         else next = followingSelection(stored, current, deps.accounts.read().openai?.account);
-        await deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
+        // A stand-in on the same provider, for a model the ChatGPT plan does not
+        // serve, runs without being stored, as `followDefault` keeps it.
+        const standIn =
+          !rome &&
+          next !== null &&
+          isModelSelectionId(stored) &&
+          MODEL_SELECTIONS[next].providerId === MODEL_SELECTIONS[stored].providerId;
+        await deps.webchatRepo.updateSessionLargeModelSelection(
+          chatId,
+          standIn ? stored : next,
+          "auto",
+        );
         deps.selectModel(chatId, agentName, next);
         return next;
       }),
