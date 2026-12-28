@@ -55,6 +55,9 @@ import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import java.io.File
 import java.io.IOException
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -240,10 +243,10 @@ private suspend fun draw(context: Context, graphics: GraphicsContext, page: Grap
     }
     picture.setHasAlpha(false)
     return withContext(Dispatchers.IO) {
-        // An earlier image has been read by whatever it was shared to; the picture viewer clears this folder too.
-        val folder = File(PictureFiles.folder(context), "chat").apply { deleteRecursively() }
-        if (!folder.mkdirs()) throw IOException("no folder")
-        val file = File(folder, "${context.getString(R.string.chat)}.png")
+        // A file of its own: an app may read the one it was handed much later. `pruneOutputs` deletes it after a day.
+        val time = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss", Locale.ROOT))
+        val file = outputFile(context.cacheDir, "${context.getString(R.string.chat)}-$time.png")
+        if (!file.parentFile!!.mkdirs()) throw IOException("no folder")
         file.outputStream().use { if (!picture.compress(Bitmap.CompressFormat.PNG, 100, it)) throw IOException("not written") }
         ChatImage(picture, file)
     }

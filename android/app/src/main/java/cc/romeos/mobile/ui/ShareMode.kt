@@ -153,9 +153,10 @@ fun ShareRow(share: ShareMode, turns: ShareTurns, row: TranscriptRow, gap: Dp, s
             Box(
                 Modifier
                     .matchParentSize()
+                    // One element per turn for TalkBack, on its first row: the others lose their click's too.
+                    .then(if (lead) Modifier else Modifier.clearAndSetSemantics { })
                     .clickable(interactionSource = null, indication = null) { if (turn != null) share.toggle(turn) }
-                    // One element per turn, on its first row.
-                    .clearAndSetSemantics {
+                    .semantics {
                         if (lead) {
                             contentDescription = label
                             role = Role.Checkbox

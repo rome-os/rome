@@ -189,7 +189,7 @@
     <string name="selected_count">%1$d selected</string>
     <string name="create_image">Create image</string>
     <string name="creating_image">Creating…</string>
-    <string name="image_picture_failed">Couldn\'t load a picture. Try again.</string>
+    <string name="image_picture_failed">Couldn\'t load a picture. Try again, or unselect its messages.</string>
     <string name="image_too_long">Too long for one image. Pick fewer messages.</string>
     <string name="image_failed">Couldn\'t create the image.</string>
     <string name="image_saved">Saved to your photos</string>

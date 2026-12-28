@@ -13,11 +13,11 @@ class ShareTurns private constructor(
     /** The first row of each turn, where its check circle sits. */
     val leadRows: Set<String>,
 ) {
-    /** The rows of the `picked` turns an image shows, in the chat's order: what was said, without quotes and marks. */
+    /** The rows of the `picked` turns an image shows, in the chat's order: what was said, without quotes, marks and send errors. */
     fun imageRows(rows: List<Row>, picked: Set<String>): List<Row> = rows.mapNotNull { row ->
         when {
             turnOfRow[row.key] !in picked -> null
-            row is Row.UserText -> row.copy(quote = null, mark = null).takeIf { row.text.isNotBlank() || row.uploads.isNotEmpty() }
+            row is Row.UserText -> row.copy(quote = null, mark = null, state = SendState.Sent).takeIf { row.text.isNotBlank() || row.uploads.isNotEmpty() }
             row is Row.AgentText -> row.copy(quote = null)
             else -> null
         }

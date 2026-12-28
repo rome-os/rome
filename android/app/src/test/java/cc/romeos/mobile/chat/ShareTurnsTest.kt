@@ -40,11 +40,11 @@ class ShareTurnsTest {
     }
 
     @Test
-    fun `an image shows the picked turns in the chat's order, without quotes and marks`() {
+    fun `an image shows the picked turns in the chat's order, without quotes, marks and send errors`() {
         val quote = Quote("x", "agent", null, "not picked")
         val marked = rows.map { row ->
             when (row) {
-                is Row.UserText -> row.copy(quote = quote, mark = "👀")
+                is Row.UserText -> row.copy(quote = quote, mark = "👀", state = SendState.Unknown)
                 is Row.AgentText -> row.copy(quote = quote)
                 else -> row
             }
