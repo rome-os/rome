@@ -3420,7 +3420,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       if (body.agentName?.trim() && !isCoreMainAgentId(body.agentName.trim()))
         return answer({ error: "Choose this model in a new chat without an agent mention." }, 400);
       if (!(await deps.nextModel?.canSelectOpenCode?.(candidate.modelId)))
-        return answer({ error: "The selected model is unavailable" }, 409);
+        return answer({ error: "The selected model is unavailable" }, 400);
     }
     let deviceFolder: StoredDeviceFolder | null = null;
     if (body.deviceFolder) {

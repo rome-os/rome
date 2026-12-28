@@ -3643,7 +3643,7 @@ export function Chat({
                                 subagentIconByName={subagentIconByName}
                                 actions={blockActions}
                                 feedback={!onConnection}
-                                fork={forkable}
+                                fork={forkable && !openCodeCandidate(storedModelSelection)}
                                 variant={variant}
                                 unreadFrom={unread?.firstId ?? null}
                                 voiced={spokenReply.voiced}

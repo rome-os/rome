@@ -326,6 +326,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     track: trackUpload,
   } = usePendingAttachments(draft.saved?.uploads ?? storedDraft?.uploads);
 
+  const [largeModelSelection, setLargeModelSelection] = useState(DEFAULT_LARGE_MODEL_SELECTION);
   // When `pinnedAgentMention` is set, the session is already bound to an
   // agent — the `@` menu and the local draftAgentMention are inert.
   const [draftAgentMention, setDraftAgentMention] = useState<AgentMention | null>(
@@ -335,7 +336,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   // locked session — the session's bound agent wins. `lockAgentMention` covers
   // the default-to-main case where no chip is shown but the agent is still
   // fixed for the session.
-  const agentMentionLocked = pinnedAgentMention !== null || lockAgentMention;
+  const agentMentionLocked =
+    pinnedAgentMention !== null || lockAgentMention || !!openCodeCandidate(largeModelSelection);
   const mentionPicker = useTokenPicker({
     findToken: findMentionToken,
     enabled: !agentMentionLocked,
@@ -383,7 +385,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   // Persisted preferences are seeded from settings on first load, then owned
   // locally so the picker reflects the user's in-session choice immediately
   // (the save round-trip + invalidation lands afterwards).
-  const [largeModelSelection, setLargeModelSelection] = useState(DEFAULT_LARGE_MODEL_SELECTION);
   const [dashboardEffort, setDashboardEffort] = useState<ReasoningEffort>(DEFAULT_REASONING_EFFORT);
   // What the menu shows and a send carries: the chat's own effort, else the dashboard's.
   const reasoningEffort = taskRunsAt?.effort ?? dashboardEffort;

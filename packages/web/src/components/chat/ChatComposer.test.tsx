@@ -1292,8 +1292,9 @@ describe("composer model picker in an open chat", () => {
       false,
     );
     const textarea = screen.getByRole("textbox");
-    fireEvent.input(textarea, { target: { value: "hello" } });
+    fireEvent.input(textarea, { target: { value: "@helper hello" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend.mock.calls[0][0].agentMention).toBeFalsy();
     expect(onSend.mock.calls[0][0].largeModelSelection).toBe(id);
   });
 
