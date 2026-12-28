@@ -36,6 +36,7 @@ import { type AgentFolders, projectPath } from "../domain/agent-folders.js";
 import { CATCH_UP_LIMIT, catchUpPrompt } from "../domain/catch-up.js";
 import {
   handoffSections,
+  HANDOFF_RECENT_TOKENS,
   LIGHT_HANDOFF,
   lightHandoffCap,
   type RenewalHandoffs,
@@ -1554,14 +1555,16 @@ async function lightReplayTooLarge(
   deps: ManagerDeps,
   retired: Session,
   chatId: string | undefined,
+  transcript: boolean,
 ): Promise<boolean> {
   const limit = deps.handoffs?.contextLimitTokens;
-  if (!deps.handoffs || !limit || !chatId) return false;
+  if (!deps.handoffs || (!limit && !transcript) || !chatId) return false;
   try {
     const held = await heldBy(deps.sessionRepository, retired);
     const context = await deps.handoffs.context(chatId, "", held.since);
     const tokens = replayTokens(held.handoff, context.recent);
-    const cap = lightHandoffCap(limit);
+    const lightCap = limit ? lightHandoffCap(limit) : Infinity;
+    const cap = transcript ? Math.min(HANDOFF_RECENT_TOKENS, lightCap) : lightCap;
     if (tokens <= cap) return false;
     deps.log.info("session_handoff.light_too_large", {
       oldSessionId: retired.id,
@@ -1594,9 +1597,11 @@ async function storeContextSuccessor(
     setup: still.setup ?? undefined,
     reason: "context",
     workingDir: still.workingDir ?? undefined,
-    // OpenCode does not write a private summary. Keep an earlier note
-    // instead of losing it when it falls outside the recent transcript.
-    handoff: handoff ?? (await heldBy(deps.sessionRepository, still)).handoff ?? undefined,
+    // A copied note would appear to cover everything through this rotation.
+    // Inherit its original boundary so later setup changes keep the gap.
+    handoff:
+      handoff ??
+      ((await heldBy(deps.sessionRepository, still)).handoff ? LIGHT_HANDOFF : undefined),
   });
   await deps.sessionRepository.replace(still, successor);
   log.info("provider_session.rotated", {
@@ -1758,9 +1763,9 @@ async function openSession(
       reason = undefined;
     }
     const handsOff = !!deps.handoffs && !config.codeBacked && policy.handoffOnRenewal;
-    // A successor that started from chat history has no note to pass
-    // along. Read recent history again without paying for a private turn.
-    replayTranscript =
+    // A transcript-only successor can reuse recent history until its own
+    // Claude or GPT thread grows beyond what that replay would preserve.
+    const transcript =
       reason === "setup" &&
       handsOff &&
       !resumed.handoff &&
@@ -1768,15 +1773,14 @@ async function openSession(
       // The empty marker inherits the first actual note in a light chain.
       (resumed.handoff === null ||
         (await heldBy(deps.sessionRepository, resumed)).handoff === null);
-    const light =
+    const needsNote =
       reason === "setup" &&
-      !replayTranscript &&
-      !(
-        handsOff &&
-        !openCodeCandidate(init.selectionId) &&
-        resumed.provider !== "opencode" &&
-        (await lightReplayTooLarge(deps, resumed, init.threadContext?.romeSessionId))
-      );
+      handsOff &&
+      !openCodeCandidate(init.selectionId) &&
+      resumed.provider !== "opencode" &&
+      (await lightReplayTooLarge(deps, resumed, init.threadContext?.romeSessionId, transcript));
+    replayTranscript = transcript && !needsNote;
+    const light = reason === "setup" && !replayTranscript && !needsNote;
     if (reason) {
       // Written at send time, before the fresh session opens, so the message
       // that caused the cold open is answered by a session that has read it.
@@ -3728,15 +3732,20 @@ class AgentSessionImpl implements AgentSession {
     if (this.carriesMessages === "held") {
       const held = await this.heldByPredecessor().catch(() => null);
       if (held) {
+        const bounded = this.carriesActions || this.modelSession.providerId === "opencode";
         const context = await handoffs
-          .context(sink.romeSessionId, sink.turnId, held.since)
+          .context(
+            sink.romeSessionId,
+            sink.turnId,
+            bounded ? { recentSince: held.since } : held.since,
+          )
           .catch(failed);
         // A cold retry of a light successor can have a different
         // destination from the one the setup check ran for.
         const limit = handoffs.contextLimitTokens;
         const fits = !limit || replayTokens(held.handoff, context.recent) <= lightHandoffCap(limit);
         return handoffSections(held.handoff, context, {
-          all: fits && !this.carriesActions && this.modelSession.providerId !== "opencode",
+          all: fits && !bounded,
           executedActions: await actions(),
         });
       }
@@ -5385,8 +5394,10 @@ class AgentSessionImpl implements AgentSession {
                 mwInput.prompt.length > 1_000_000 ||
                 mwInput.reasoningEffort ||
                 input.images?.length)
-            )
+            ) {
+              await this.refuseRoute(turnId, input, options);
               throw new OpenCodeInputRefused();
+            }
             await this.inputs.beforeSend(turnId);
             if (options?.onPlatformInput) await options.onPlatformInput(turnId, "submitted");
             // Stop can arrive during the durable write, before a worker request

@@ -5801,34 +5801,6 @@ describe("Webchat API", () => {
         expect.objectContaining({ reasoningEffort }),
       );
     });
-    it("settles a recorded OpenCode input on a driver open failure", async () => {
-      mockScriptedManager();
-      deps.nextModel = {
-        forChat: async () => null,
-        forNewChat: async () => null,
-        forChatOnAuto: async () => null,
-        canSelectOpenCode: async () => true,
-      };
-      deps.agentSessionManager = fakeSessionManager(async () => {
-        throw new Error("OpenCode session stopped unexpectedly");
-      });
-      const app = createWebchatRuntime(deps).routes;
-      const id = await newSession(app);
-      await deps.webchatRepo.updateSessionLargeModelSelection(
-        id,
-        "opencode/google/gemini-3.8-flash",
-        "owner",
-      );
-      const response = await app.request(`/chat/sessions/${id}/turns`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: "hello" }),
-      });
-      expect(response.status).toBe(200);
-      expect(
-        (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.inputState,
-      ).toBe("failed");
-    });
     it("ignores task depth on OpenCode but refuses an explicit effort", async () => {
       mockScriptedManager();
       deps.nextModel = {
@@ -5957,7 +5929,9 @@ describe("Webchat API", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: "Gemini only" }),
       });
-      expect(response.status).toBe(failure === "adapter" ? 500 : 200);
+      // OpenCode adapter errors, like resolution errors, terminate on the turn stream.
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ turnId: expect.any(String) });
       expect(
         (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.inputState,
       ).toBe("cancelled");

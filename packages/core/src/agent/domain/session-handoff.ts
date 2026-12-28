@@ -37,8 +37,8 @@ export const HANDOFF_REQUEST = [
 ].join("\n");
 
 /**
- * The handoff a renewal for a setup change stores: no note, since no turn
- * writes one. The successor reads what its predecessor held instead: the
+ * The marker a renewal stores when it inherits a note instead of writing one.
+ * The successor reads what its predecessor held: the
  * handoff that one started from and the chat's messages since it opened.
  * docs/concepts/sessions.md#renewal
  */
