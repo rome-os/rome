@@ -4,6 +4,7 @@ import { currentSessionActor, guardianSignedIn } from "../../access/session-acto
 import { isDefaultProvider } from "../../agent/index.js";
 import { createLogger } from "../../logger.js";
 import type { ApiDeps } from "../deps.js";
+import { modelsNotInPlan } from "./models.js";
 import {
   accountAllowsModel,
   providerAuthorized,
@@ -86,7 +87,8 @@ export function aiToolsRoutes(
 
   // The default provider, the providers it can be, the note a logout left,
   // how many chats a change moves, whether Rome credits could run chats
-  // once no AI account is logged in, and the model a chat on Auto runs.
+  // once no AI account is logged in, the model a chat on Auto runs, and the
+  // models the ChatGPT plan does not serve.
   const defaultJson = async () => {
     const defaults = deps.defaultProviders;
     if (!defaults) return null;
@@ -101,6 +103,7 @@ export function aiToolsRoutes(
       romeCreditsUsable: deps.romeCreditsUsable?.() ?? false,
       // The model a new chat on Auto runs, at its large tier.
       autoModel: (await deps.nextModel?.forNewChat()) ?? null,
+      modelsNotInPlan: modelsNotInPlan(deps),
     };
   };
 

@@ -54,6 +54,27 @@ describe("accountReport", () => {
     });
   });
 
+  it("ends a refusal that stated no end at the reset of the window that nearly ran out", () => {
+    const inThirtyDays = new Date(readAt + 30 * 24 * 3_600_000).toISOString();
+    const lagging = {
+      checkedAt: new Date(readAt).toISOString(),
+      source: "test",
+      otherWindows: [{ usedPercent: 99, resetsAt: inThirtyDays, durationMinutes: 43_200 }],
+    };
+    expect(accountReport(signedIn, lagging, usageRefusalAt({}, readAt), readAt)).toMatchObject({
+      state: "usage_limit_reached",
+      usageLimitUntil: inThirtyDays,
+    });
+    // An end the provider stated stands.
+    expect(
+      accountReport(signedIn, lagging, usageRefusalAt({ until: hourLater }, readAt), readAt),
+    ).toMatchObject({ usageLimitUntil: hourLater });
+    // Without a refusal the account still has capacity.
+    expect(accountReport(signedIn, lagging, undefined, readAt)).toMatchObject({
+      state: "available",
+    });
+  });
+
   it("assumes the fallback end for an exhausted window with no reset, counted from when the usage was checked", () => {
     expect(accountReport(signedIn, usage(), undefined, readAt)).toMatchObject({
       state: "usage_limit_reached",

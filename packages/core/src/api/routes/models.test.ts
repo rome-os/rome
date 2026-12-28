@@ -4,12 +4,29 @@ import {
   type ModelOptionsResponse,
   readModelSelectionInput,
 } from "@rome/api-types/models";
-import type { SignedInProviders } from "../../agent/index.js";
+import type { DefaultProvider, SignedInProviders } from "../../agent/index.js";
 import { modelsRoutes } from "./models.js";
 
-async function read(signedIn?: SignedInProviders, autoModel: string | null = null) {
+async function read(
+  signedIn?: SignedInProviders,
+  autoModel: string | null = null,
+  { current = null, denied }: { current?: DefaultProvider | null; denied?: string[] } = {},
+) {
   const app = modelsRoutes({
-    ...(signedIn ? { defaultProviders: { ready: async () => {}, signedIn: () => signedIn } } : {}),
+    ...(signedIn
+      ? {
+          defaultProviders: {
+            ready: async () => {},
+            signedIn: () => signedIn,
+            current: () => current,
+          },
+        }
+      : {}),
+    modelAccounts: {
+      read: () => ({
+        openai: { state: "available", account: { loggedIn: true, modelsDenied: denied } },
+      }),
+    },
     nextModel: { forNewChat: async () => autoModel },
   } as unknown as Parameters<typeof modelsRoutes>[0]);
   const res = await app.request("/models");
@@ -49,6 +66,21 @@ describe("GET /models", () => {
     expect(availableProviders(await read({ ...none, openai: true }))).toEqual(["openai"]);
     expect(availableProviders(await read({ ...none, rome_credits: true }))).toEqual(["openai"]);
     expect(availableProviders(await read(none))).toEqual([]);
+  });
+
+  it("marks a model unavailable when the ChatGPT plan does not serve it", async () => {
+    const signedIn = { anthropic: false, openai: true, rome_credits: false };
+    const denied = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"];
+    const names = (body: ModelOptionsResponse) =>
+      body.models.filter((model) => model.available).map((model) => model.name);
+    expect(names(await read(signedIn, null, { current: "openai", denied }))).toEqual([
+      "GPT-5.6 Terra",
+    ]);
+    // Rome credits run the gateway's models, whatever the plan serves.
+    const credits = { ...signedIn, openai: false, rome_credits: true };
+    expect(names(await read(credits, null, { current: "rome_credits", denied }))).toContain(
+      "GPT-6.1 Sol",
+    );
   });
 
   it("names the model Auto runs, or null when Rome cannot name it", async () => {

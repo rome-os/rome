@@ -33,6 +33,8 @@ export interface ModelSelectorMenuProps {
   disabled: boolean;
   /** Signed-in providers. Models of the others are not offered; null offers all. */
   signedIn?: Record<DefaultModelProvider, boolean> | null;
+  /** Models the ChatGPT plan does not serve, which are not offered. */
+  notInPlan?: readonly string[];
   /** The name of the model Auto runs, which its row shows. Null names the default provider instead. */
   autoModelName?: string | null;
   /** A button to open the menu from instead of its own. */
@@ -63,6 +65,7 @@ export function ModelSelectorMenu({
   onChange,
   disabled,
   signedIn = null,
+  notInPlan,
   autoModelName = null,
   trigger,
   searchable = true,
@@ -80,7 +83,7 @@ export function ModelSelectorMenu({
   // "Auto" follows the default provider, so its row names the model that runs.
   const options = useMemo(
     () =>
-      runnableLargeModelOptions(signedIn, value).map((option) => {
+      runnableLargeModelOptions(signedIn, value, notInPlan).map((option) => {
         const label = modelOptionLabel(option, t("modelSelector.options.auto"));
         return {
           ...option,
@@ -89,7 +92,7 @@ export function ModelSelectorMenu({
             option.id === DEFAULT_LARGE_MODEL_SELECTION ? autoRowLabel(t, autoModelName) : label,
         };
       }),
-    [t, signedIn, value, autoModelName],
+    [t, signedIn, notInPlan, value, autoModelName],
   );
 
   // `auto` is a value like any other, so the trigger always has something to
@@ -129,6 +132,8 @@ export function ModelSelectorMenu({
       COMMON_LARGE_MODEL_IDS.includes(option.id) || option.id === value;
     if (rowsShown === undefined) {
       const common = options.filter(isCommon);
+      // The "show all" row takes as much room as the one row it would hide.
+      if (options.length - common.length <= 1) return { rows: options, showAllRow: false };
       return { rows: common, showAllRow: common.length < options.length };
     }
     const rank = (option: (typeof options)[number]) =>

@@ -42,17 +42,19 @@ export const USAGE_REFUSAL_HOLD_MS = 5 * 60_000;
 export interface UsageRefusal {
   /** The provider's stated end, else the fallback after the refusal. */
   until: string;
+  /** `until` is the fallback: the provider stated no end. */
+  assumed?: true;
   refusedAt: number;
 }
 
 /** The refusal an account holds for a usage refusal the adapter saw at `refusedAt`. */
 export function usageRefusalAt(refusal: { until?: string }, refusedAt: number): UsageRefusal {
   const stated = Date.parse(refusal.until ?? "");
-  const until =
-    Number.isNaN(stated) || stated <= refusedAt
-      ? new Date(refusedAt + USAGE_LIMIT_FALLBACK_MS).toISOString()
-      : refusal.until!;
-  return { until, refusedAt };
+  if (Number.isNaN(stated) || stated <= refusedAt) {
+    const until = new Date(refusedAt + USAGE_LIMIT_FALLBACK_MS).toISOString();
+    return { until, assumed: true, refusedAt };
+  }
+  return { until: refusal.until!, refusedAt };
 }
 
 /** Whether the refusal's end has passed at `now`. */

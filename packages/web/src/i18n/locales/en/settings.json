@@ -858,6 +858,10 @@
       "unavailable": "Usage is unavailable right now.",
       "fiveHour": "5-hour window",
       "sevenDay": "7-day window",
+      "days_one": "{{count}}-day window",
+      "days_other": "{{count}}-day window",
+      "hours_one": "{{count}}-hour window",
+      "hours_other": "{{count}}-hour window",
       "resetsIn": "Resets in <1>{{time}}</1>"
     },
     "logIn": "Log in",

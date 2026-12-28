@@ -270,6 +270,25 @@ describe("AI Tools refresh", () => {
     );
   });
 
+  it("shows ChatGPT Free's one 30-day window without the usual two", async () => {
+    const usage = {
+      checkedAt: new Date().toISOString(),
+      source: "test",
+      otherWindows: [{ usedPercent: 41, durationMinutes: 30 * 24 * 60 }],
+    };
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input) =>
+      ok(
+        String(input) === "/api/ai-tools/status"
+          ? { codex: { loggedIn: true, authMode: "chatgpt", accountType: "free", usage } }
+          : {},
+      )) as typeof fetch);
+    render(<AiToolsPanel showUsage />);
+    expect(await screen.findByText("30-day window")).toBeTruthy();
+    expect(screen.getByText("41%")).toBeTruthy();
+    expect(screen.queryByText("5-hour window")).toBeNull();
+    expect(screen.queryByText("7-day window")).toBeNull();
+  });
+
   it("shows a usage probe failure instead of an old percentage and recovers on refresh", async () => {
     let refreshCount = 0;
     const snapshot = (usedPercent: number) => ({

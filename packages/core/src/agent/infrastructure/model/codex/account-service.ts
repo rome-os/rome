@@ -10,6 +10,7 @@ import {
 } from "./cli-auth.js";
 import { getErrorMessage } from "../../../../lib/error-message.js";
 import {
+  hasUsageWindows,
   normalizeUsageStatus,
   readLiveOrCachedUsage,
   type AIToolUsageStatus,
@@ -139,7 +140,7 @@ const FULL_MODEL_ACCESS_PLANS = new Set<CodexPlanType>([
   "edu",
 ]);
 
-/** The frontier models a restricted plan does not serve: the Sol, Luna and Astra family. */
+/** What a restricted plan does not serve: the Sol, Luna and Astra family, and the newer Terra. */
 export const RESTRICTED_PLAN_DENIED_MODELS: readonly string[] = [
   "gpt-6.3-astra",
   "gpt-6-astra",
@@ -149,6 +150,7 @@ export const RESTRICTED_PLAN_DENIED_MODELS: readonly string[] = [
   "gpt-5.6-sol",
   CODEX_LUNA_MODEL,
   "gpt-5.6-luna",
+  "gpt-6.1-terra",
 ];
 
 /** What the account's plan withholds and whether the provider limits its usage. */
@@ -251,7 +253,7 @@ export class SharedCodexAccountService
     }
     const refusal = this.heldRefusal();
     const now = this.now();
-    const subscriptionUsage = usage?.fiveHour || usage?.sevenDay ? usage : null;
+    const subscriptionUsage = usage && hasUsageWindows(usage) ? usage : null;
     const subscription = accountReport(
       status,
       subscriptionUsage,
@@ -262,7 +264,12 @@ export class SharedCodexAccountService
     this.lastSubscription = subscription;
     // Credits cover subscription windows; a refused turn still blocks requests.
     this.last = useCredits
-      ? accountReport(status, { ...usage, fiveHour: undefined, sevenDay: undefined }, refusal, now)
+      ? accountReport(
+          status,
+          { ...usage, fiveHour: undefined, sevenDay: undefined, otherWindows: undefined },
+          refusal,
+          now,
+        )
       : subscription;
     if (this.last.state === "available" && subscription.state === "usage_limit_reached") {
       this.last.requiresChatgptCredits = true;

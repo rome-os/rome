@@ -20,7 +20,11 @@ import { cn } from "@/lib/utils";
 import { ChatApiError, saveSetting } from "@/lib/chat-api";
 import { useProjectCreator } from "@/hooks/use-project-creator";
 import { useInvalidateSettings, useSettings } from "@/hooks/use-settings";
-import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
+import {
+  useAutoModelName,
+  useModelsNotInPlan,
+  useSignedInProviders,
+} from "@/hooks/use-default-provider";
 import { useChatLocations } from "@/hooks/use-chat-locations";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import {
@@ -375,6 +379,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
 
   const { data: settings } = useSettings();
   const signedInProviders = useSignedInProviders();
+  const modelsNotInPlan = useModelsNotInPlan();
   const autoModelName = useAutoModelName(chatModelSelection, draftAgentMention !== null);
   const invalidateSettings = useInvalidateSettings();
   const toolbarRail = useHorizontalScrollRail(`${showProjectSelector}:${showModelSelector}`);
@@ -1164,6 +1169,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 }
                 disabled={uploadInFlight}
                 signedIn={signedInProviders}
+                notInPlan={modelsNotInPlan}
                 autoModelName={autoModelName}
               />
             )}

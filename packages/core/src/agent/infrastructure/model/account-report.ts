@@ -2,24 +2,36 @@
 // availability the account reports. Both adapters read their provider the
 // same way, so the reading lives here, beside the refusal it reads.
 
-import type {
-  ModelAccountStatus,
-  ModelAccountUsage,
-  ModelUsageWindow,
+import {
+  type ModelAccountStatus,
+  type ModelAccountUsage,
+  type ModelUsageWindow,
+  usageWindows,
 } from "../../domain/model-account.js";
 import type { ModelAccountReport } from "../../domain/model-account-report.js";
 import { USAGE_LIMIT_FALLBACK_MS, type UsageRefusal } from "./refused-turn.js";
 
-function windowExhausted(window: ModelUsageWindow | undefined): window is ModelUsageWindow {
+function windowExhausted(window: ModelUsageWindow): boolean {
   return (
-    window?.remainingPercent === 0 ||
-    (typeof window?.usedPercent === "number" && window.usedPercent >= 100)
+    window.remainingPercent === 0 ||
+    (typeof window.usedPercent === "number" && window.usedPercent >= 100)
   );
+}
+
+/**
+ * The used share past which a window explains a refusal that stated no end.
+ * The provider's usage lags the turn it refused, so the window that ran out
+ * can still read just under full.
+ */
+const NEARLY_EXHAUSTED_PERCENT = 90;
+
+function windowNearlyExhausted(window: ModelUsageWindow): boolean {
+  return windowExhausted(window) || (window.usedPercent ?? 0) >= NEARLY_EXHAUSTED_PERCENT;
 }
 
 /** Usage was read and no window is exhausted: the provider has capacity again. */
 export function usageShowsCapacity(usage: ModelAccountUsage): boolean {
-  const windows = [usage.fiveHour, usage.sevenDay].filter((w) => w !== undefined);
+  const windows = usageWindows(usage);
   return !usage.error && windows.length > 0 && !windows.some(windowExhausted);
 }
 
@@ -57,6 +69,7 @@ export function refusalAfterReport(
  * or an error when it could not be read) and the usage refusal it holds. The
  * exhausted windows say when a limit ends better than a refusal's assumed end
  * does: a weekly window outlasts it, a five-hour window may reset before it.
+ * The same goes for a nearly exhausted window under a refusal that stated no end.
  * A window without a reset time is assumed to end the fallback after the
  * usage was checked, so reading the same usage again never moves the end.
  * Usage that could not be read (null, or an error) proves neither capacity
@@ -95,7 +108,8 @@ export function accountReport(
       ? { ...limit(carried), usageLimitUnconfirmed: true }
       : limit(carried);
   }
-  const exhausted = [usage.fiveHour, usage.sevenDay].filter(windowExhausted);
+  const windows = usageWindows(usage);
+  const exhausted = windows.filter(windowExhausted);
   if (exhausted.length > 0) {
     const checkedAt = Date.parse(usage.checkedAt);
     const seenAt = Number.isNaN(checkedAt) ? now : checkedAt;
@@ -104,5 +118,9 @@ export function accountReport(
     if (windowEnd) return limit(windowEnd);
   }
   const refusedUntil = ahead(refusal?.until, now);
-  return refusedUntil ? limit(refusedUntil) : base;
+  if (!refusedUntil) return base;
+  const windowReset = refusal?.assumed
+    ? ahead(latestReset(windows.filter(windowNearlyExhausted)), now)
+    : undefined;
+  return limit(windowReset ?? refusedUntil);
 }
