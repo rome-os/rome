@@ -3936,7 +3936,10 @@ class AgentSessionImpl implements AgentSession {
       sink.turnId,
       turnStatus({ terminal: sink.saidTerminal, stoppedByRome: false }) === "completed" ||
         sink.stoppedByGuardian,
-      sink.workerDispatch,
+      sink.workerDispatch && {
+        dispatch: sink.workerDispatch,
+        allowHandoff: !sink.stoppedByGuardian && sink.saidTerminal?.type !== "error",
+      },
     );
   }
 
@@ -4469,7 +4472,10 @@ class AgentSessionImpl implements AgentSession {
     const turnId = uuidv7();
     const { turn, writer } = createTurn(turnId, async (reason) => {
       if (sink.done) return;
-      if (reason !== SUPERSEDED_INTERRUPT_REASON) this.taskInputEpoch++;
+      if (reason !== SUPERSEDED_INTERRUPT_REASON) {
+        this.taskInputEpoch++;
+        if (sink.workerDispatch) sink.stoppedByGuardian = true;
+      }
       sink.lifecycleInterrupted = true;
       if (this.currentSink === sink) await this.stopRunning(reason);
     });

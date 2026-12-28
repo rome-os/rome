@@ -255,6 +255,43 @@ describe("agent model pins through Sessions", () => {
     expect(worker.calls[0]?.reasoningEffort).toBeUndefined();
   });
 
+  it.each([
+    "stop",
+    "write failure",
+    "supersede",
+  ])("separates a now input from an OpenCode submission on %s", async (action) => {
+    await writeConfig({ provider: undefined, modelId: undefined, tier: "large" });
+    const worker = createProvider("opencode");
+    openCode = worker;
+    const session = await createManager().open(key, {
+      workingDir: directory,
+      selectionId: "opencode/google/gemini-3.8-flash",
+    });
+    const states: string[] = [];
+    let next: ReturnType<typeof session.submit> | undefined;
+    const first = session.submit(
+      { inputId: "one", prompt: "old request" },
+      {
+        onInputStatus: async ({ state }) => {
+          states.push(state);
+          if (state !== "submitted" || next) return;
+          if (action === "stop") await session.stop();
+          next = session.submit({ inputId: "two", prompt: "new request" }, { priority: "now" });
+          if (action === "write failure") throw new Error("write rejected");
+        },
+      },
+    );
+    await collect((await first.turn).events());
+    await collect((await next!.turn).events());
+    expect(worker.calls).toHaveLength(1);
+    expect(worker.calls[0]?.prompt).toContain("new request");
+    if (action === "supersede") expect(worker.calls[0]?.prompt).toContain("old request");
+    else {
+      expect(worker.calls[0]?.prompt).not.toContain("old request");
+      expect(states).toEqual(["queued", "submitted", "failed"]);
+    }
+  });
+
   it("loads a no-tier YAML pin and uses it on the first and later turns", async () => {
     expect(loader.find(AGENT)?.definition).toMatchObject({ providerId: "openai", modelId: MODEL });
     expect(loader.find(AGENT)?.definition.tier).toBeUndefined();
