@@ -1276,24 +1276,45 @@ describe("composer model picker in an open chat", () => {
     expect(onSend.mock.calls[0][0].largeModelSelection).toBeUndefined();
   });
 
-  it("sends a ready draft-only pick without changing the dashboard default", async () => {
+  it.each([
+    false,
+    true,
+  ])("keeps the model local to the draft (new agent draft: %s)", async (prefill) => {
     stubCoarsePointer(false);
     const user = userEvent.setup();
     const onSend = rs.fn().mockResolvedValue(undefined);
     const id = "opencode/google/gemini-3.8-flash";
-    const { fetchSpy } = renderComposer(
+    const { fetchSpy, rerenderWith } = renderComposer(
       { onSend, newWebChat: true, showModelSelector: true },
-      { newChatModels: [id] },
+      { newChatModels: [id], settings: { webchatLargeModel: "openai/gpt-6-luna" } },
     );
     await user.click(await screen.findByRole("button", { name: "Model" }));
     await user.type(screen.getByPlaceholderText("Search models…"), "gemini");
     await user.click(await screen.findByRole("option", { name: /Gemini/ }));
+    if (prefill) {
+      rerenderWith({
+        onSend,
+        newWebChat: true,
+        showModelSelector: true,
+        initialAgentMention: { appId: "app", agentName: "app/agent", appLabel: "App" },
+      });
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "Model" }).textContent).toContain("GPT-6 Luna"),
+      );
+    }
     expect(fetchSpy.mock.calls.some(([, init]) => init?.method && init.method !== "GET")).toBe(
       false,
     );
     const textarea = screen.getByRole("textbox");
     fireEvent.input(textarea, { target: { value: "@helper hello" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
+    if (prefill) {
+      expect(onSend.mock.calls[0][0]).toMatchObject({
+        agentMention: { agentName: "app/agent" },
+        largeModelSelection: "openai/gpt-6-luna",
+      });
+      return;
+    }
     expect(onSend.mock.calls[0][0].agentMention).toBeFalsy();
     expect(onSend.mock.calls[0][0].largeModelSelection).toBe(id);
   });

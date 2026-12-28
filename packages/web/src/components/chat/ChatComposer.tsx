@@ -402,6 +402,15 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     }
     seededFromSettingsRef.current = true;
   }, [settings]);
+  // An app can start a new agent draft without remounting the composer.
+  useEffect(() => {
+    if (effectiveMention && openCodeCandidate(largeModelSelection)) {
+      const stored = canonicalModelSelection(settings?.webchatLargeModel);
+      setLargeModelSelection(
+        stored && !openCodeCandidate(stored) ? stored : DEFAULT_LARGE_MODEL_SELECTION,
+      );
+    }
+  }, [effectiveMention, largeModelSelection, settings?.webchatLargeModel]);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [reasoningMenuOpen, setReasoningMenuOpen] = useState(false);
 
