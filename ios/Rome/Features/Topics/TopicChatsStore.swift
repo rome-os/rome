@@ -21,6 +21,10 @@ final class TopicChatsStore {
     private(set) var loaded = false { didSet { keepSoon() } }
     /// Why the last read failed; nil once one works.
     private(set) var loadError: APIError?
+    /// A list read from the instance shows, not only a kept one.
+    @ObservationIgnored private(set) var read = false
+    /// Told of each list read, once it shows.
+    @ObservationIgnored var onRead: ([ConciergeChat]) -> Void = { _ in }
     /// Where the list is kept for the next launch; nil keeps nothing.
     @ObservationIgnored private let cache: TranscriptCache?
     @ObservationIgnored private var keepWork: Task<Void, Never>?
@@ -124,6 +128,14 @@ final class TopicChatsStore {
         apply(kept.chats)
     }
 
+    /// Takes chats the instance just listed as archived out of a kept list
+    /// that no read has replaced yet.
+    func dropKept(archived: [ConciergeChat]) {
+        guard !read, loaded else { return }
+        let ids = Set(archived.map(\.id))
+        apply(chats.filter { !ids.contains($0.id) })
+    }
+
     /// Keeps the list once the changes of this step are all in.
     private func keepSoon() {
         guard cache != nil, keepWork == nil else { return }
@@ -132,13 +144,7 @@ final class TopicChatsStore {
             guard let self else { return }
             self.keepWork = nil
             guard self.loaded else { return }
-            // What a chat does now is not true at the next launch.
-            let chats = self.chats.map { chat in
-                var chat = chat
-                chat.activity = nil
-                return chat
-            }
-            let next = Kept(chats: chats, pinnedAt: self.pinnedAt, mainUnread: self.mainUnread, mainChatId: self.mainChatId)
+            let next = Kept(chats: self.chats.map(\.kept), pinnedAt: self.pinnedAt, mainUnread: self.mainUnread, mainChatId: self.mainChatId)
             guard next != self.lastKept else { return }
             self.lastKept = next
             self.cache?.keep(next, as: .topics)
@@ -298,6 +304,8 @@ final class TopicChatsStore {
                         setActivity(chat.activity, for: chat.id)
                     }
                     apply(Self.topics(in: all))
+                    read = true
+                    onRead(chats)
                 }
             } while refreshAgain || renamedDuringRead
             refreshWork = nil

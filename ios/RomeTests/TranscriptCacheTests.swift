@@ -161,16 +161,19 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         let backend = FakeBackend()
         backend.topicChats = [
             ConciergeChat(id: "topic-1", name: "Taxes", main: false, unread: 2, activity: .working),
-            ConciergeChat(id: "topic-2", name: "Kyoto", main: false, unread: 0, older: true),
+            ConciergeChat(id: "topic-2", name: "Kyoto", main: false, unread: 0),
         ]
-        backend.sessionRows = [ChatSession(id: "topic-1", name: "Taxes", agentName: ChatSession.conciergeAgent, pinnedAt: RomeDate.string(.now))]
+        backend.sessionRows = [
+            ChatSession(id: "topic-1", name: "Taxes", agentName: ChatSession.conciergeAgent, pinnedAt: RomeDate.string(.now)),
+            ChatSession(id: "topic-2", name: "Kyoto", agentName: ChatSession.conciergeAgent, activityAt: RomeDate.string(.now.addingTimeInterval(-30 * 86400))),
+        ]
         backend.archivedRows = [ChatSession(id: "topic-3", name: "Old", agentName: ChatSession.conciergeAgent, archivedAt: RomeDate.string(.now), activityAt: RomeDate.string(.now))]
         let first = workspace(backend)
         await first.keptShown()
         first.topics.start()
         first.archivedTopics.refresh()
         await first.shelve([InstalledApp(id: "habits", displayName: "Habits", fullHref: "/full/apps/habits")])
-        first.transcripts.keep("YoYo", as: .agentName)
+        first.debugSetAgentName("YoYo")
         await until { first.topics.loaded && !first.archivedTopics.chats.isEmpty }
         // The drawer keeps a change of its own too.
         first.topics.markRead("topic-1")
@@ -188,7 +191,7 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         #expect(next.topics.chats.map(\.name) == ["Taxes", "Kyoto"])
         #expect(next.topics.isPinned("topic-1") && next.topics.chat("topic-1")?.unread == 0)
         #expect(next.topics.chat("topic-1")?.activity == nil)
-        #expect(next.topics.chat("topic-2")?.older == first.topics.chat("topic-2")?.older)
+        #expect(next.topics.chat("topic-2")?.older == true)
         #expect(next.isArchivedTopic("topic-3"))
         #expect(next.apps.map(\.name) == ["Habits"])
         #expect(next.agentName == "YoYo")
@@ -223,6 +226,60 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         await until { next.topics.chats.map(\.id) == ["topic-2"] }
         #expect(next.topics.chats.map(\.id) == ["topic-2"])
         next.stop()
+    }
+
+    /// A chat restored, or archived, elsewhere is in one group even when only
+    /// that group's list could be read, and stays so at the next launch.
+    @Test func aListReadCorrectsTheOtherKeptList() async {
+        defer { cleanUp() }
+        func seed(active: [ConciergeChat], archived: [ConciergeChat]) {
+            let kept = cache("t")
+            kept.keep(TopicChatsStore.Kept(chats: active, pinnedAt: [:], mainUnread: 0), as: .topics)
+            kept.keep(archived, as: .archivedTopics)
+        }
+        let chat = ConciergeChat(id: "topic-1", name: "Taxes", main: false)
+        seed(active: [], archived: [chat])
+        let backend = FakeBackend()
+        backend.topicChats = [chat]
+        let restored = workspace(backend)
+        await restored.keptShown()
+        #expect(restored.isArchivedTopic("topic-1"))
+        restored.topics.refresh()
+        await until { restored.topics.read }
+        #expect(!restored.isArchivedTopic("topic-1") && restored.topics.chat("topic-1") != nil)
+        TranscriptCache.settle()
+        #expect(await cache("t").kept(.archivedTopics, as: [ConciergeChat].self) == [])
+
+        seed(active: [chat], archived: [])
+        let other = FakeBackend()
+        other.archivedRows = [ChatSession(id: "topic-1", name: "Taxes", agentName: ChatSession.conciergeAgent, archivedAt: RomeDate.string(.now), activityAt: RomeDate.string(.now))]
+        let archived = workspace(other)
+        await archived.keptShown()
+        archived.archivedTopics.refresh()
+        await until { archived.isArchivedTopic("topic-1") }
+        #expect(archived.isArchivedTopic("topic-1") && archived.topics.chat("topic-1") == nil)
+        restored.stop()
+        archived.stop()
+    }
+
+    /// An answer that lands after its instance was removed writes nothing,
+    /// whether or not the folder was there; the instance listed again keeps anew.
+    @Test func aRemovedInstanceIsNotWrittenAgain() async {
+        defer { cleanUp() }
+        let written = cache("gone.romeos.cc"), unwritten = cache("new.romeos.cc")
+        written.keep("Ada", as: .agentName)
+        TranscriptCache.settle()
+        TranscriptCache.removeInstances(keeping: ["me.romeos.cc"], root: root)
+        for late in [written, unwritten] {
+            late.keep("Ada", as: .agentName)
+            late.setMainChat("concierge")
+            late.save(chat: "concierge", messages: [row(1)])
+            late.flush()
+        }
+        TranscriptCache.settle()
+        #expect((try? FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? [] == [])
+        cache("gone.romeos.cc").keep("Ada", as: .agentName)
+        #expect(await cache("gone.romeos.cc").kept(.agentName, as: String.self) == "Ada")
     }
 
     /// The server names the main chat: remembered for the next launch.

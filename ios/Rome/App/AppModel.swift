@@ -272,6 +272,9 @@ final class Workspace {
             await self.shelve(AppLinks.mine(apps))
             return apps
         }
+        // One list may be read while the other still shows what was kept.
+        topics.onRead = { [weak self] in self?.archivedTopics.dropKept(active: $0) }
+        archivedTopics.onRead = { [weak self] in self?.topics.dropKept(archived: $0) }
         keptRead = Task { [weak self] in await self?.showKept() }
     }
 

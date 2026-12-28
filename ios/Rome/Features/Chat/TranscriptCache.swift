@@ -11,7 +11,8 @@ import Foundation
 /// format, is thrown away. Writes wait a moment and run on one serial queue
 /// shared by every instance, so a wipe always lands after the writes before it.
 /// A write for an account that has since ended is dropped there, so a late
-/// reload never brings a chat back after the wipe.
+/// reload never brings a chat back after the wipe. So is a write of a cache
+/// made before its instance was removed.
 @MainActor
 final class TranscriptCache {
     let root: URL
@@ -25,6 +26,11 @@ final class TranscriptCache {
     nonisolated static let maxAge: TimeInterval = 3 * 24 * 3600
     nonisolated static let saveDelay: Duration = .milliseconds(800)
     nonisolated private static let queue = DispatchQueue(label: "cc.romeos.transcripts", qos: .utility)
+    /// How often each instance's folder was removed (`removeInstances`), for
+    /// every folder a cache was made for. Read and written on `queue` alone.
+    nonisolated(unsafe) private static var removals: [String: Int] = [:]
+    /// The folder's count when this cache was made: its writes stop once it moves.
+    private let removalsAtStart: Int
 
     nonisolated static var defaultRoot: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -35,6 +41,22 @@ final class TranscriptCache {
         self.root = root
         self.instance = instance
         self.account = account
+        let folder = Self.key(root.appending(path: DraftStore.safe(instance), directoryHint: .isDirectory))
+        removalsAtStart = Self.queue.sync {
+            let count = Self.removals[folder] ?? 0
+            Self.removals[folder] = count
+            return count
+        }
+    }
+
+    /// Runs `work` on the disk's queue, unless the account has ended or the
+    /// instance was removed since this cache was made.
+    private func onDisk(_ work: @escaping @Sendable () -> Void) {
+        let folder = Self.key(folder), account = account, count = removalsAtStart
+        Self.queue.async {
+            guard Self.removals[folder] == count else { return }
+            account.ifCurrent(work)
+        }
     }
 
     struct Snapshot: Codable, Sendable {
@@ -108,12 +130,10 @@ final class TranscriptCache {
 
     func setMainChat(_ chatId: String) {
         guard !chatId.isEmpty, let data = try? JSONEncoder().encode(MainChat(chatId: chatId)) else { return }
-        let folder = folder, account = account
-        Self.queue.async {
-            account.ifCurrent {
-                Self.prepare(folder)
-                try? data.write(to: folder.appending(path: "main.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            }
+        let folder = folder
+        onDisk {
+            Self.prepare(folder)
+            try? data.write(to: folder.appending(path: "main.json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
 
@@ -132,14 +152,12 @@ final class TranscriptCache {
         debounce[chat] = nil
         guard let messages = pending.removeValue(forKey: chat), account.isCurrent else { return }
         let snapshot = Snapshot(format: Self.format, savedAt: .now, chatId: chat, messages: messages)
-        let folder = folder, file = file(chat), account = account
+        let folder = folder, file = file(chat)
         // Encoded on the disk's queue too: fifty messages take a while.
-        Self.queue.async {
+        onDisk {
             guard let data = try? JSONEncoder().encode(snapshot) else { return }
-            account.ifCurrent {
-                Self.prepare(folder)
-                try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            }
+            Self.prepare(folder)
+            try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
 
@@ -168,13 +186,11 @@ final class TranscriptCache {
     }
 
     func keep<Value: Codable & Sendable>(_ value: Value, as name: KeptName) {
-        let folder = folder, account = account
-        Self.queue.async {
+        let folder = folder
+        onDisk {
             guard let data = try? JSONEncoder().encode(KeptValue(format: Self.format, value: value)) else { return }
-            account.ifCurrent {
-                Self.prepare(folder)
-                try? data.write(to: folder.appending(path: name.rawValue + ".json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            }
+            Self.prepare(folder)
+            try? data.write(to: folder.appending(path: name.rawValue + ".json"), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         }
     }
 
@@ -189,9 +205,14 @@ final class TranscriptCache {
     nonisolated static func removeInstances(keeping hosts: Set<String>, root: URL = defaultRoot) {
         let kept = Set(hosts.map(DraftStore.safe)).union([DraftStore.safe(DraftStore.demoInstance)])
         let localPrefix = DraftStore.safe(DraftStore.localInstance(""))
+        let isGone = { (dir: URL) in !kept.contains(dir.lastPathComponent) && !dir.lastPathComponent.hasPrefix(localPrefix) }
         queue.sync {
-            for dir in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
-            where !kept.contains(dir.lastPathComponent) && !dir.lastPathComponent.hasPrefix(localPrefix) {
+            // Those not written yet too: a read under way may still write one.
+            for (folder, count) in removals
+            where key(URL(filePath: folder).deletingLastPathComponent()) == key(root) && isGone(URL(filePath: folder)) {
+                removals[folder] = count + 1
+            }
+            for dir in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where isGone(dir) {
                 try? FileManager.default.removeItem(at: dir)
             }
         }
@@ -201,6 +222,11 @@ final class TranscriptCache {
 
     private var folder: URL {
         root.appending(path: DraftStore.safe(instance), directoryHint: .isDirectory)
+    }
+
+    /// A folder's path without a trailing slash, however its URL was put together.
+    nonisolated private static func key(_ folder: URL) -> String {
+        folder.path
     }
 
     private func file(_ chat: String) -> URL {
