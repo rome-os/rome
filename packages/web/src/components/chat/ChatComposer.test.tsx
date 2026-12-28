@@ -1317,6 +1317,7 @@ describe("composer model picker in an open chat", () => {
     }
     expect(onSend.mock.calls[0][0].agentMention).toBeFalsy();
     expect(onSend.mock.calls[0][0].largeModelSelection).toBe(id);
+    expect(onSend.mock.calls[0][0].reasoningEffort).toBeUndefined();
   });
 
   it("sends a draft's pick with its first message", async () => {
@@ -1337,6 +1338,15 @@ describe("composer model picker in an open chat", () => {
 });
 
 describe("composer reasoning effort", () => {
+  it("leaves effort to the server until the chat's model is known", async () => {
+    const composerRef = createRef<ChatComposerHandle>();
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    renderComposer({ effortLocked: true, onSend }, { composerRef });
+    expect(composerRef.current?.getMetadataSnapshot().reasoningEffort).toBeUndefined();
+    await act(async () => composerRef.current?.submit("hello"));
+    expect(onSend.mock.calls[0][0].reasoningEffort).toBeUndefined();
+  });
+
   it("offers Balanced, saves it as the default, and sends the message at medium", async () => {
     stubCoarsePointer(false);
     const user = userEvent.setup();

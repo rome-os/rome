@@ -5679,7 +5679,7 @@ describe("Webchat API", () => {
     });
 
     it("admits a ready model only at web chat creation and keeps the route fixed", async () => {
-      mockScriptedManager();
+      const manager = mockScriptedManager();
       const generate = rs.fn(async () => "remote title");
       deps.conversationTitleGenerator = { generate };
       const candidate = "opencode/google/gemini-3.8-flash";
@@ -5709,14 +5709,16 @@ describe("Webchat API", () => {
       const normal = await newSession(app);
       expect((await pick(normal, candidate)).status).toBe(409);
       expect((await send(`/${normal}/turns`, { ...choice, text: "no" })).status).toBe(409);
+      expect((await send("", { ...choice, reasoningEffort: "high" })).status).toBe(400);
       const created = await send("", choice);
       expect(created.status).toBe(200);
       const { id } = (await created.json()) as { id: string };
       await drainTurn(app, await send(`/${id}/turns`, { ...choice, text: "hello" }));
       expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
         expect.anything(),
-        expect.objectContaining({ selectionId: candidate }),
+        expect.objectContaining({ selectionId: candidate, reasoningEffort: undefined }),
       );
+      expect((await send(`/${id}/turns`, { text: "no", reasoningEffort: "low" })).status).toBe(400);
       expect(generate).not.toHaveBeenCalled();
       expect((await deps.webchatRepo.getSession(id))?.name).toBe("hello");
       const count = await deps.webchatRepo.getMessageCount(id);
@@ -5731,6 +5733,20 @@ describe("Webchat API", () => {
       expect((await send(`/${id}/turns`, { text: "hi" })).status).toBe(409);
       expect(await deps.webchatRepo.getMessageCount(id)).toBe(count);
       expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(candidate);
+
+      ready = true;
+      rs.mocked(deps.agentSessionManager.open).mockRejectedValueOnce(new Error("Worker stopped"));
+      manager.setEvents(() => {
+        throw new Error("Session closed");
+      });
+      for (const suffix of ["1", "2"]) {
+        const body = { inputId: "00000000-0000-4000-8000-00000000000" + suffix, text: "test" };
+        expect((await send(`/${id}/turns`, body)).status).toBe(500);
+        expect(await (await send(`/${id}/turns`, body)).json()).toMatchObject({
+          inputState: "failed",
+        });
+      }
+      expect(manager.sentTurns).toHaveLength(2);
     });
 
     it("stores one qualified key, freezes legacy picks, and retains unknown saved values", async () => {

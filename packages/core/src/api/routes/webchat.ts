@@ -2628,6 +2628,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     });
   };
 
+  const unsupportedEffort = { error: "This model does not support a reasoning effort setting." };
   const newChatRequired = { error: "Start a new chat to use a different model." };
 
   const resolveRequestedInitialModelSelection = async (
@@ -3420,6 +3421,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     const candidate = openCodeCandidate(body.largeModelSelection);
     if (candidate) {
+      if (body.reasoningEffort != null) return answer(unsupportedEffort, 400);
       if (body.agentName?.trim() && !isCoreMainAgentId(body.agentName.trim()))
         return answer({ error: "Choose this model in a new chat without an agent mention." }, 400);
       if (!(await deps.nextModel?.canSelectOpenCode?.(candidate.modelId)))
@@ -4832,6 +4834,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (!session) return answer({ error: "Session not found" }, 404);
 
     const saved = openCodeCandidate(session.largeModelSelection);
+    if (saved && body.reasoningEffort != null) return answer(unsupportedEffort, 400);
     const requested = body.largeModelSelection;
     if (
       requested !== undefined &&
@@ -5240,7 +5243,9 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     } catch (error) {
       return answer({ error: String(error) }, 409);
     }
-    const reasoningEffort = await chatReasoningEffort(session, body.reasoningEffort);
+    const reasoningEffort = saved
+      ? undefined
+      : await chatReasoningEffort(session, body.reasoningEffort);
     const channelThreadKey = webchatSessionKey(sessionId);
 
     // Session-locked agent (null ⇒ "main"). Validated at creation, but we
@@ -5483,6 +5488,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
         return answer({ turnId, sessionId, startedAt: stream.startedAt, content: userContent });
       }
+      if (saved) await deps.webchatRepo.failQueuedUserInput(sessionId, inputId);
       const message = err instanceof Error ? err.message : "Failed to open agent session";
       return answer({ error: message }, 500);
     }
@@ -6002,9 +6008,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         return answer({ error: "Task input attribution is unavailable" }, 409);
       }
     }
-    const receipt = said.taskInput
-      ? admitTaskInput(said.taskInput, () => agentSess.submit(input, options))
-      : agentSess.submit(input, options);
+    let receipt;
+    try {
+      receipt = said.taskInput
+        ? admitTaskInput(said.taskInput, () => agentSess.submit(input, options))
+        : agentSess.submit(input, options);
+    } catch (error) {
+      if (!saved) throw error;
+      agentSess.release();
+      await deps.webchatRepo.failQueuedUserInput(sessionId, inputId);
+      return answer({ error: "OpenCode could not take this message" }, 500);
+    }
     // The turn this input started gets its stream here, and so does one a
     // queued input starts later. A turn it was folded or steered into has one.
     said.onTurn?.(receipt.turn);

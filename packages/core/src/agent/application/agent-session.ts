@@ -1941,7 +1941,8 @@ async function openSession(
       ...(setup.source.definition.policy?.delegatesWork || onConnection
         ? { imageReader: false as const }
         : {}),
-      reasoningEffort: reasoningEffortOf(setup),
+      reasoningEffort:
+        resolution.modelProvider.id === "opencode" ? openedEffort : reasoningEffortOf(setup),
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
       externalMcpServers: setup.source.externalMcpServers,
@@ -2505,6 +2506,8 @@ interface TurnSink {
   endLimitCheck?: () => void;
   lifecycleFinishDispatched: boolean;
   lifecycleInterrupted: boolean;
+  /** A submitted input is still known unsent until the call to the worker. */
+  workerDispatch?: "pending" | "started";
   /** The guardian stopped the turn, not a `now` input superseding it. Its
    *  read inputs are then done with: the next turn hands none of them on. */
   stoppedByGuardian: boolean;
@@ -3923,7 +3926,7 @@ class AgentSessionImpl implements AgentSession {
       this.currentSink = null;
     }
     this.lastActiveAt = Date.now();
-    this.status = "idle";
+    if (!sink.workerDispatch || this.status !== "closed") this.status = "idle";
     this.currentTurnId = undefined;
     this.emitStatus();
     // A turn the provider finished before the stop reached it completed, so its
@@ -3933,6 +3936,10 @@ class AgentSessionImpl implements AgentSession {
       sink.turnId,
       turnStatus({ terminal: sink.saidTerminal, stoppedByRome: false }) === "completed" ||
         sink.stoppedByGuardian,
+      sink.workerDispatch && {
+        dispatch: sink.workerDispatch,
+        allowHandoff: !sink.stoppedByGuardian && sink.saidTerminal?.type !== "error",
+      },
     );
   }
 
@@ -4465,13 +4472,17 @@ class AgentSessionImpl implements AgentSession {
     const turnId = uuidv7();
     const { turn, writer } = createTurn(turnId, async (reason) => {
       if (sink.done) return;
-      if (reason !== SUPERSEDED_INTERRUPT_REASON) this.taskInputEpoch++;
+      if (reason !== SUPERSEDED_INTERRUPT_REASON) {
+        this.taskInputEpoch++;
+        if (sink.workerDispatch) sink.stoppedByGuardian = true;
+      }
       sink.lifecycleInterrupted = true;
       if (this.currentSink === sink) await this.stopRunning(reason);
     });
     const sink: TurnSink = {
       turnId,
       userPrompt: input.prompt,
+      workerDispatch: this.modelSession.providerId === "opencode" ? "pending" : undefined,
       turnStartEmitted: false,
       writer,
       done: false,
@@ -4632,6 +4643,8 @@ class AgentSessionImpl implements AgentSession {
     // Before the model hears the turn, so its first tool call already acts
     // for the turn's person. A failure fails the turn.
     await this.tellTurnActs(sink);
+    if (this.modelSession.providerId === "opencode" && this.closing)
+      throw new Error("OpenCode session closed before dispatch");
     this.currentSink = sink;
     this.currentTurnId = turnId;
     this.status = "running";
@@ -4683,7 +4696,7 @@ class AgentSessionImpl implements AgentSession {
       // non-subagent session's first turn: a resumed session already carries the
       // block in its provider history (re-injecting would duplicate it), and
       // subagents get no such framing (they get no contextSuffix either). The
-      // one-shot flag flips here regardless — if a brand-new session's first turn
+      // one-shot flag normally flips here — if a brand-new session's first turn
       // short-circuits (e.g. the not-logged-in gate) we don't carry it forward;
       // that path means Rome isn't usable yet, so the loss is benign.
       let userPrompt = input.prompt;
@@ -4825,8 +4838,12 @@ class AgentSessionImpl implements AgentSession {
       }
       // A thread that starts in this session, the first one or one that
       // replaced it on another provider, has not seen the block yet.
-      if (!this.isSubagent && this.threadFresh && !this.threadContextInjected && tc) {
-        this.threadContextInjected = true;
+      const openCode = this.modelSession.providerId === "opencode";
+      const firstContext =
+        !this.isSubagent && this.threadFresh && !this.threadContextInjected && tc;
+      if (firstContext) {
+        // An OpenCode refusal leaves the first message for the next accepted input.
+        if (!openCode) this.threadContextInjected = true;
         const workingPath = this.workingDir?.trim();
         const accountName = tc.connectionId
           ? await this.deps.ownAccountName?.(tc.connectionId).catch(() => null)
@@ -4960,18 +4977,64 @@ class AgentSessionImpl implements AgentSession {
         modelRan = true;
         try {
           await context.with(turnCtx, async () => {
+            // A refusal here is local. After submission an unconfirmed input stays unknown.
+            if (
+              openCode &&
+              (!mwInput.prompt ||
+                mwInput.prompt.length > 1_000_000 ||
+                input.images?.length ||
+                mwInput.reasoningEffort)
+            )
+              throw new Error("Unsupported OpenCode input");
             await this.inputs.beforeSend(turnId);
-            // The login kind this turn is sent under; Codex holds a queued turn to it.
-            sink.loginKind = this.modelSession.loginKind;
-            await this.modelSession.sendUserInput({
-              inputId: input.inputId,
-              text: mwInput.prompt,
-              images: input.images,
-              reasoningEffort: mwInput.reasoningEffort,
-            });
+            const { model, modelThreadId } = this.modelSession;
+            let provisional = false;
+            try {
+              if (openCode) {
+                if (sink.done) return;
+                if (this.closing) throw new Error("OpenCode session closed before dispatch");
+                if (!modelThreadId) throw new Error("Missing OpenCode thread");
+                // A worker can die before its first result. Save the binding before dispatch,
+                // but keep it only if the adapter actually handed the input to the worker.
+                if (!sink.lifecycleInterrupted && this.session.modelThreadId !== modelThreadId) {
+                  if (this.session.modelThreadId) throw new Error("OpenCode thread mismatch");
+                  provisional = true;
+                  this.session.recordTurn({ provider: "opencode", model, modelThreadId });
+                  await this.deps.sessionRepository.save(this.session);
+                }
+                if (sink.done) return;
+                if (this.closing) throw new Error("OpenCode session closed before dispatch");
+                if (sink.lifecycleInterrupted) {
+                  this.finalizeTurn(sink, { type: "result", content: "" });
+                  return;
+                }
+              }
+              // The login kind this turn is sent under; Codex holds a queued turn to it.
+              sink.loginKind = this.modelSession.loginKind;
+              await this.modelSession.sendUserInput({
+                inputId: input.inputId,
+                text: mwInput.prompt,
+                images: input.images,
+                reasoningEffort: mwInput.reasoningEffort,
+                ...(openCode && {
+                  onWorkerDispatch: () => {
+                    sink.workerDispatch = "started";
+                    this.sessionPin = { providerId: "opencode", model };
+                  },
+                }),
+              });
+              provisional = false;
+            } finally {
+              if (provisional && sink.workerDispatch === "pending") {
+                this.session.recordTurn({ provider: "opencode", model });
+                await this.deps.sessionRepository.save(this.session);
+              }
+            }
+            if (openCode && firstContext) this.threadContextInjected = true;
             // Taking the input may have replaced a Claude query, and its login kind.
             sink.loginKind = this.modelSession.loginKind;
-            this.inputs.ready(turnId);
+            // An OpenCode worker takes one prompt at a time, never a steer.
+            if (!openCode) this.inputs.ready(turnId);
             if (threadShown) this.threadsRead.set(threadShown.thread, threadShown.last);
             if (this.deps.promptFacts && unseenMessageIds.length > 0) {
               try {
@@ -4990,7 +5053,8 @@ class AgentSessionImpl implements AgentSession {
           // Provider failed before completing the turn (e.g. mock that throws,
           // or a real SDK transport error). Close the sink with a synthetic
           // error so the consumer's iterator terminates cleanly.
-          this.failTurn(sink, err instanceof Error ? err.message : String(err));
+          if (!openCode || !sink.done)
+            this.failTurn(sink, err instanceof Error ? err.message : String(err));
         }
 
         await waitForSinkClose();

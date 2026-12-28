@@ -97,7 +97,7 @@ export interface ChatComposerSnapshot {
   text: string;
   uploads: PendingUpload[];
   largeModelSelection?: string;
-  reasoningEffort: ReasoningEffort;
+  reasoningEffort?: ReasoningEffort;
   projectPath: string;
   // Set only in draft mode, and only when no project is: the two exclude each other.
   deviceFolder?: DraftDeviceFolder;
@@ -161,7 +161,7 @@ export interface ChatComposerHandle {
    * the stored reasoning effort.
    */
   getMetadataSnapshot: () => {
-    reasoningEffort: ReasoningEffort;
+    reasoningEffort?: ReasoningEffort;
   };
   /**
    * Stops listening, as the voice control's stop does, and keeps the heard
@@ -183,6 +183,7 @@ export interface ChatComposerProps {
   // Whether the large-model picker is shown.
   showModelSelector?: boolean;
   newWebChat?: boolean;
+  openCodeChat?: boolean;
   // An open chat's own model pick. When set, the picker shows and changes it,
   // and sends carry no selection: the chat stores it. A draft leaves it unset,
   // so the picker edits the default for new chats.
@@ -282,6 +283,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     showProjectSelector = false,
     showModelSelector = false,
     newWebChat = false,
+    openCodeChat = false,
     chatModelSelection,
     taskRunsAt,
     effortLocked = false,
@@ -387,7 +389,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   // (the save round-trip + invalidation lands afterwards).
   const [dashboardEffort, setDashboardEffort] = useState<ReasoningEffort>(DEFAULT_REASONING_EFFORT);
   // What the menu shows and a send carries: the chat's own effort, else the dashboard's.
-  const reasoningEffort = taskRunsAt?.effort ?? dashboardEffort;
+  const menuEffort =
+    openCodeChat || (newWebChat && openCodeCandidate(largeModelSelection))
+      ? undefined
+      : (taskRunsAt?.effort ?? dashboardEffort);
+  const reasoningEffort = effortLocked ? undefined : menuEffort;
   const seededFromSettingsRef = useRef(false);
   useEffect(() => {
     if (!settings || seededFromSettingsRef.current) return;
@@ -1163,7 +1169,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
             {taskRunsAt ? (
               <TaskRunsAt
                 model={taskRunsAt.model ?? runsOnModel(chatModelSelection?.value, autoModelName, t)}
-                effort={reasoningEffort}
+                effort={taskRunsAt.effort}
                 depth={taskRunsAt.depth ?? null}
               />
             ) : null}
@@ -1185,11 +1191,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 autoModelName={autoModelName}
               />
             )}
-            {textOnly || taskRunsAt ? null : (
+            {textOnly || taskRunsAt || !menuEffort ? null : (
               <ReasoningEffortMenu
                 open={reasoningMenuOpen}
                 onOpenChange={setReasoningMenuOpen}
-                value={reasoningEffort}
+                value={menuEffort}
                 onChange={(next) => void updateReasoningEffort(next)}
                 disabled={uploadInFlight || effortLocked}
               />

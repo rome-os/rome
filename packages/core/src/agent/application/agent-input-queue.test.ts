@@ -4,6 +4,8 @@ import type { InputStatusEvent } from "@rome-os/app-runtime";
 import type { AgentTurnHandle, AgentTurnInput } from "./agent-session.js";
 import type { ModelSession } from "../domain/model-port.js";
 import type { TurnActor } from "../domain/turn-facts.js";
+import { openCodeProvider } from "../infrastructure/model/opencode/provider.js";
+import { NO_ROME_TOOLS } from "../domain/rome-tools.js";
 import { AgentInputQueue } from "./agent-input-queue.js";
 import { INTERRUPTED_WORK_NOTE, NEW_INPUT_NOTE } from "../domain/input-queue.js";
 
@@ -62,6 +64,82 @@ function setup(steer = rs.fn<ModelSession["steerUserInput"] & {}>().mockResolved
 }
 
 describe("conversational input lane", () => {
+  it("does not dispatch when the worker exits in the submitted callback", async () => {
+    const { queue } = setup();
+    let fail!: () => void;
+    const run = rs.fn(async () => {
+      throw new Error("unexpected dispatch");
+    });
+    const session = await openCodeProvider(async (_, use) => {
+      void use({ sessionID: "worker", run });
+      await new Promise<never>((_, reject) => {
+        fail = () => reject(new Error("lost worker"));
+      });
+    }).openSession({
+      thread: { kind: "new" },
+      config: {
+        model: "google/gemini-3.8-flash",
+        systemPrompt: "test",
+        workingDir: "/tmp",
+        builtinTools: [],
+      },
+      tools: NO_ROME_TOOLS,
+    });
+    const first = queue.submit(
+      { inputId: "first", prompt: "first" },
+      {
+        onInputStatus: ({ state }) => {
+          if (state === "submitted") fail();
+        },
+      },
+    );
+    const onWorkerDispatch = rs.fn();
+    await queue.beforeSend(first.turnId);
+    await expect(session.sendUserInput({ text: "first", onWorkerDispatch })).rejects.toThrow();
+    expect(onWorkerDispatch).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+    await session.close();
+  });
+
+  it.each([
+    false,
+    true,
+  ])("does not resend an unconfirmed OpenCode input (accepted: %s)", async (accepted) => {
+    const { queue, submit, started, statuses } = setup();
+    const first = submit("first");
+    const provider = openCodeProvider(async (_, use) => {
+      await use({
+        sessionID: "worker",
+        async run(turn) {
+          if (accepted) turn.accepted();
+          queue.submit({ inputId: "second", prompt: "second" }, { priority: "now" });
+          throw new Error("lost worker");
+        },
+      });
+    });
+    const session = await provider.openSession({
+      thread: { kind: "new" },
+      config: {
+        model: "google/gemini-3.8-flash",
+        systemPrompt: "test",
+        workingDir: "/tmp",
+        builtinTools: [],
+      },
+      tools: NO_ROME_TOOLS,
+    });
+    await queue.beforeSend(first.turnId);
+    const send = session.sendUserInput({ inputId: "first", text: "first" });
+    if (accepted) {
+      await send;
+      expect((await session.events[Symbol.asyncIterator]().next()).value.type).toBe("error");
+    } else await expect(send).rejects.toThrow("stopped unexpectedly");
+    queue.finish(first.turnId, false, { dispatch: "started", allowHandoff: true });
+    await tick();
+    expect(statuses.map((s) => s.state)).toEqual(["queued", "submitted", "unknown"]);
+    expect(started.map((s) => s.prompt)).toEqual(["first", "second"]);
+    await session.close();
+  });
+
   it("reserves one turn before async startup, then steers in submission order", async () => {
     const s = setup();
     const a = s.submit("a");
