@@ -5679,7 +5679,7 @@ describe("Webchat API", () => {
     });
 
     it("admits a ready model only at web chat creation and keeps the route fixed", async () => {
-      mockScriptedManager();
+      const manager = mockScriptedManager();
       const generate = rs.fn(async () => "remote title");
       deps.conversationTitleGenerator = { generate };
       const candidate = "opencode/google/gemini-3.8-flash";
@@ -5732,6 +5732,20 @@ describe("Webchat API", () => {
       expect((await send(`/${id}/turns`, { text: "hi" })).status).toBe(409);
       expect(await deps.webchatRepo.getMessageCount(id)).toBe(count);
       expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(candidate);
+
+      ready = true;
+      rs.mocked(deps.agentSessionManager.open).mockRejectedValueOnce(new Error("Worker stopped"));
+      manager.setEvents(() => {
+        throw new Error("Session closed");
+      });
+      for (const suffix of ["1", "2"]) {
+        const body = { inputId: "00000000-0000-4000-8000-00000000000" + suffix, text: "test" };
+        expect((await send(`/${id}/turns`, body)).status).toBe(500);
+        expect(await (await send(`/${id}/turns`, body)).json()).toMatchObject({
+          inputState: "failed",
+        });
+      }
+      expect(manager.sentTurns).toHaveLength(2);
     });
 
     it("stores one qualified key, freezes legacy picks, and retains unknown saved values", async () => {

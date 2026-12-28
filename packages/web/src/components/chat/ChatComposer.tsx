@@ -389,10 +389,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   // (the save round-trip + invalidation lands afterwards).
   const [dashboardEffort, setDashboardEffort] = useState<ReasoningEffort>(DEFAULT_REASONING_EFFORT);
   // What the menu shows and a send carries: the chat's own effort, else the dashboard's.
-  const reasoningEffort =
+  const menuEffort =
     openCodeChat || (newWebChat && openCodeCandidate(largeModelSelection))
       ? undefined
       : (taskRunsAt?.effort ?? dashboardEffort);
+  const reasoningEffort = effortLocked ? undefined : menuEffort;
   const seededFromSettingsRef = useRef(false);
   useEffect(() => {
     if (!settings || seededFromSettingsRef.current) return;
@@ -1190,11 +1191,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 autoModelName={autoModelName}
               />
             )}
-            {textOnly || taskRunsAt || !reasoningEffort ? null : (
+            {textOnly || taskRunsAt || !menuEffort ? null : (
               <ReasoningEffortMenu
                 open={reasoningMenuOpen}
                 onOpenChange={setReasoningMenuOpen}
-                value={reasoningEffort}
+                value={menuEffort}
                 onChange={(next) => void updateReasoningEffort(next)}
                 disabled={uploadInFlight || effortLocked}
               />

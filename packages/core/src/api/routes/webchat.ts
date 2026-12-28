@@ -5487,6 +5487,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
         return answer({ turnId, sessionId, startedAt: stream.startedAt, content: userContent });
       }
+      if (saved) await deps.webchatRepo.failQueuedUserInput(sessionId, inputId);
       const message = err instanceof Error ? err.message : "Failed to open agent session";
       return answer({ error: message }, 500);
     }
@@ -6006,9 +6007,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         return answer({ error: "Task input attribution is unavailable" }, 409);
       }
     }
-    const receipt = said.taskInput
-      ? admitTaskInput(said.taskInput, () => agentSess.submit(input, options))
-      : agentSess.submit(input, options);
+    let receipt;
+    try {
+      receipt = said.taskInput
+        ? admitTaskInput(said.taskInput, () => agentSess.submit(input, options))
+        : agentSess.submit(input, options);
+    } catch (error) {
+      if (!saved) throw error;
+      agentSess.release();
+      await deps.webchatRepo.failQueuedUserInput(sessionId, inputId);
+      return answer({ error: "OpenCode could not take this message" }, 500);
+    }
     // The turn this input started gets its stream here, and so does one a
     // queued input starts later. A turn it was folded or steered into has one.
     said.onTurn?.(receipt.turn);

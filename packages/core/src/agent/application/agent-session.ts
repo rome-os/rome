@@ -4961,6 +4961,15 @@ class AgentSessionImpl implements AgentSession {
         modelRan = true;
         try {
           await context.with(turnCtx, async () => {
+            // A refusal here is local. After submission an unconfirmed input stays unknown.
+            if (
+              this.modelSession.providerId === "opencode" &&
+              (!mwInput.prompt ||
+                mwInput.prompt.length > 1_000_000 ||
+                input.images?.length ||
+                mwInput.reasoningEffort)
+            )
+              throw new Error("Unsupported OpenCode input");
             await this.inputs.beforeSend(turnId);
             // The login kind this turn is sent under; Codex holds a queued turn to it.
             sink.loginKind = this.modelSession.loginKind;

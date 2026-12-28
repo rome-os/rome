@@ -3874,7 +3874,7 @@ export function Chat({
                         }
                         // Until the chat is read, its own effort is unknown: no pick
                         // may go to the dashboard's in its place.
-                        effortLocked={Boolean(mainSessionId) && sessionLoading}
+                        effortLocked={Boolean(mainSessionId) && (sessionLoading || !sessionKind)}
                         initialProjectName={initialProjectName}
                         initialDeviceFolder={initialDeviceFolder}
                         initialAgentMention={initialAgentMention}
