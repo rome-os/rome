@@ -75,7 +75,16 @@ export function openCodeToolCatalog({
     for (const tool of tools.listTools(group)) {
       if (signal.aborted || !allowed(group, tool.name)) continue;
       const name = "rome_" + group + "_" + tool.name;
-      if (!/^[a-zA-Z0-9_-]{1,64}$/.test(name) || catalog.has(name)) denied();
+      // Match the worker's open command before it claims the thread's idle marker.
+      if (
+        catalog.size >= 128 ||
+        !tool.name ||
+        !/^[a-zA-Z0-9_-]{1,64}$/.test(name) ||
+        catalog.has(name) ||
+        typeof tool.description !== "string" ||
+        tool.description.length > 32_768
+      )
+        denied();
       const input = structuredClone(tool.inputSchema);
       // Rome subagent schemas imply an object. The SDK adds that type on the wire.
       if (input.type === undefined && input.properties) input.type = "object";

@@ -98,7 +98,8 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
     root: join(root, "private"),
     entry,
     signal: controller.signal,
-    allowed: (group, name) => skills && group === "skills" && name === "list_skills",
+    allowed: (group, name) =>
+      skills && group === "skills" && (name === "list_skills" || name.startsWith("fixture_")),
     route: (selected) =>
       !ready.has(selected)
         ? undefined
@@ -269,6 +270,25 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
       billingScope = "fixture";
       skills = true;
       if (change === "payer") warm = await manager().open(key, { workingDir: root });
+    }
+    for (const size of [1, 129]) {
+      const catalog = Array.from({ length: size }, (_, index) => ({
+        name: "fixture_" + index,
+        description: size === 1 ? "x".repeat(32_769) : "tool",
+        inputSchema: { type: "object" },
+      }));
+      await expect(
+        provider.openSession({
+          config: { model, systemPrompt: "Fixture system", workingDir: root, builtinTools: [] },
+          thread: { kind: "resume", modelThreadId: saved!.modelThreadId! },
+          tools: {
+            listTools: (group) => (group === "skills" ? catalog : []),
+            callTool: async () => {
+              throw new Error("unexpected tool call");
+            },
+          },
+        }),
+      ).rejects.toThrow("OpenCode session stopped unexpectedly");
     }
     // The exact same native thread must not be reopened for another model
     // or payer. Neither refusal consumes the original thread's clean marker.
