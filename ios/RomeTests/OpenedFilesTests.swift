@@ -10,6 +10,8 @@ final class FileServerProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var etag: String? = #"W/"1-5""#
     nonisolated(unsafe) static var status = 200
     nonisolated(unsafe) static var offline = false
+    /// The connection drops after the headers.
+    nonisolated(unsafe) static var cutOff = false
     nonisolated(unsafe) static var asked: [(path: String, ifNoneMatch: String?)] = []
 
     static func reset(body: String, etag: String? = #"W/"1-5""#) {
@@ -17,6 +19,7 @@ final class FileServerProtocol: URLProtocol, @unchecked Sendable {
         self.etag = etag
         status = 200
         offline = false
+        cutOff = false
         asked = []
     }
 
@@ -37,6 +40,10 @@ final class FileServerProtocol: URLProtocol, @unchecked Sendable {
         headers["Content-Length"] = String(body.count)
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if Self.cutOff {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -99,8 +106,10 @@ final class FileServerProtocol: URLProtocol, @unchecked Sendable {
         FileServerProtocol.offline = true
         #expect(text(try await backend.linkedFile(report)) == "first")
         FileServerProtocol.offline = false
-        FileServerProtocol.status = 503
-        #expect(text(try await backend.linkedFile(report)) == "first")
+        for status in [503, 530] {
+            FileServerProtocol.status = status
+            #expect(text(try await backend.linkedFile(report)) == "first")
+        }
         FileServerProtocol.offline = true
         let other = LinkedFile(apiPath: "/projects/download", query: "path=projects%2Fdemo%2Fother.pdf", name: "other.pdf", logicalPath: "projects/demo/other.pdf")
         await #expect(throws: APIError.offline) { try await backend.linkedFile(other) }
@@ -116,6 +125,8 @@ final class FileServerProtocol: URLProtocol, @unchecked Sendable {
         let backend = backend()
         _ = try await backend.linkedFile(report)
         FileServerProtocol.status = 404
+        // Said in the headers: a body that is cut off changes nothing.
+        FileServerProtocol.cutOff = true
         await #expect(throws: APIError.notFound) { try await backend.linkedFile(report) }
         FileServerProtocol.offline = true
         await #expect(throws: APIError.offline) { try await backend.linkedFile(report) }

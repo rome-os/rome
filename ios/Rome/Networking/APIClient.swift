@@ -17,7 +17,8 @@ enum APIError: Error, Equatable, LocalizedError {
     var isOutOfReach: Bool {
         switch self {
         case .offline, .network: return true
-        case .server(let status, _): return [502, 503, 504].contains(status)
+        // 520 to 530 are Cloudflare's own, as on the web.
+        case .server(let status, _): return [502, 503, 504].contains(status) || (520...530).contains(status)
         default: return false
         }
     }
@@ -707,7 +708,9 @@ private final class CappedReceiver: NSObject, URLSessionDataDelegate, @unchecked
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error {
+        // A refusal stands even when its body was cut off.
+        let refused = ((response as? HTTPURLResponse)?.statusCode ?? 0) >= 400 && (error as? URLError)?.code != .cancelled
+        if let error, !refused {
             finish(.failure(error))
         } else if let response {
             finish(.success((file, response)))
