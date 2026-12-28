@@ -248,7 +248,7 @@ struct DrawerView: View {
             // or backgrounds of its own, and 2 pt between rows.
             let topics = workspace.topics
             let chats = topics.chats
-            let archived = workspace.archivedTopics.chats
+            let archived = workspace.archivedTopics.chats.filter { workspace.isArchivedTopic($0.id) }
             let openId: String? = if case .topic(let id) = section { id } else { nil }
             let groups = TopicChatsStore.groups(chats, held: topics.heldCurrent, heldChannel: topics.heldChannel)
             let rows = folded ? TopicChatsStore.foldedRows(chats, openId: openId) : TopicChatsStore.page(

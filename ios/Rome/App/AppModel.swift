@@ -286,6 +286,9 @@ final class Workspace {
         if let name = await transcripts.kept(.agentName, as: String.self), agentName == nil, !name.isEmpty { agentName = name }
     }
 
+    /// `stop()` ran: a start still waiting for the kept lists goes no further.
+    @ObservationIgnored private var ended = false
+
     /// Waits until the lists kept on this phone show.
     func keptShown() async { await keptRead?.value }
 
@@ -685,6 +688,7 @@ final class Workspace {
         drafts.discardBlankChats()
         // Before anything is asked: an answer always lands over a kept list.
         await keptShown()
+        guard !ended else { return }
         watchInstance()
         taskChats.start()
         topics.start()
@@ -878,6 +882,7 @@ final class Workspace {
     }
 
     func stop() {
+        ended = true
         voiceConversation.end()
         if let nameWatch { backend.events.unsubscribe(nameWatch) }
         nameWatch = nil

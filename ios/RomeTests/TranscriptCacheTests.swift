@@ -265,6 +265,17 @@ private func row(_ index: Double, chat: String = "concierge", id: String? = nil)
         next.stop()
     }
 
+    /// A workspace closed while it waits for the kept lists asks nothing.
+    @Test func aClosedWorkspaceDoesNotStart() async {
+        defer { cleanUp() }
+        let backend = FakeBackend()
+        let closed = workspace(backend)
+        closed.stop()
+        await closed.start()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(backend.conciergeChatsFetches == 0)
+    }
+
     /// An answer that lands after its instance was removed writes nothing,
     /// whether or not the folder was there; the instance listed again keeps anew.
     @Test func aRemovedInstanceIsNotWrittenAgain() async {
