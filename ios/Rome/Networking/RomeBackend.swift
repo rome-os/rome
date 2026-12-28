@@ -608,7 +608,8 @@ final class LiveBackend: RomeBackend {
             answer = try await client.download(apiPath: file.readPath, percentEncodedQuery: file.query, limit: APIClient.outputLimit, ifNoneMatch: kept?.etag)
         } catch let error as APIError where error.isOutOfReach {
             // The instance cannot be reached: the copy kept opens as it is.
-            guard let kept else { throw error }
+            // Since a sign-out, the copy may be the next account's.
+            guard let kept, account.isCurrent else { throw error }
             return kept.url
         } catch APIError.notFound {
             await forget(file)
@@ -629,8 +630,10 @@ final class LiveBackend: RomeBackend {
     /// Drops the copy kept of a file the instance says is gone, so it does
     /// not open again without a network.
     private func forget(_ file: LinkedFile) async {
-        let files = openedFiles, instance = APIClient.originString(client.origin), key = file.id
-        await Task.detached(priority: .utility) { files.remove(instance: instance, key: key) }.value
+        let files = openedFiles, instance = APIClient.originString(client.origin), key = file.id, account = account
+        await Task.detached(priority: .utility) {
+            _ = account.ifCurrent { files.remove(instance: instance, key: key) }
+        }.value
     }
 
     func linkedFileKind(_ file: LinkedFile) async throws -> LinkedFileKind {
@@ -639,7 +642,9 @@ final class LiveBackend: RomeBackend {
         let data = try await client.getData("/\(folder)/resolve", query: [URLQueryItem(name: "path", value: logical)])
         let answer = try JSONDecoder().decode(JSONValue.self, from: data)
         switch answer["type"]?.string {
-        case "directory": return .folder
+        case "directory":
+            await forget(file)
+            return .folder
         case "missing":
             await forget(file)
             return .missing

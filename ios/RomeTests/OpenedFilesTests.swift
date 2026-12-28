@@ -128,6 +128,26 @@ final class FileServerProtocol: URLProtocol, @unchecked Sendable {
         await #expect(throws: APIError.offline) { try await backend.linkedFile(report) }
     }
 
+    /// Answers for an ended account neither drop nor open the next one's copy.
+    @Test func anEndedAccountLeavesTheNextOnesCopy() async throws {
+        defer {
+            FileServerProtocol.offline = false
+            try? FileManager.default.removeItem(at: root)
+        }
+        let generation = AccountGeneration()
+        let ended = backend(account: generation.stamp())
+        generation.end()
+        let current = backend(account: generation.stamp())
+        FileServerProtocol.reset(body: "second")
+        _ = try await current.linkedFile(report)
+
+        FileServerProtocol.status = 404
+        await #expect(throws: APIError.notFound) { try await ended.linkedFile(report) }
+        FileServerProtocol.offline = true
+        await #expect(throws: APIError.offline) { try await ended.linkedFile(report) }
+        #expect(text(try await current.linkedFile(report)) == "second")
+    }
+
     /// Without an ETag nothing can be checked, so each open downloads.
     @Test func aFileWithoutAnETagIsDownloadedEachTime() async throws {
         defer { try? FileManager.default.removeItem(at: root) }
