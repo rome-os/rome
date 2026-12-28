@@ -5925,7 +5925,11 @@ describe("Webchat API", () => {
       expect(generate).not.toHaveBeenCalled();
     });
 
-    it("cancels a Gemini send if the replacement provider fails during acquisition", async () => {
+    it.each([
+      "replacement",
+      "unavailable",
+      "adapter",
+    ])("cancels Gemini on cold acquisition failure: %s", async (failure) => {
       deps.nextModel = {
         forChat: async () => null,
         forNewChat: async () => null,
@@ -5940,7 +5944,9 @@ describe("Webchat API", () => {
         "owner",
       );
       deps.agentSessionManager = fakeSessionManager(async () => {
-        await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
+        if (failure === "adapter") throw new Error("adapter failed");
+        if (failure === "replacement")
+          await deps.webchatRepo.updateSessionLargeModelSelection(id, "openai/gpt-6-luna", "owner");
         throw new ModelResolutionError("Unavailable", {
           code: "model_unavailable",
           reason: "no_available_provider",
@@ -5951,7 +5957,7 @@ describe("Webchat API", () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: "Gemini only" }),
       });
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(failure === "adapter" ? 500 : 200);
       expect(
         (await deps.webchatRepo.getMessages(id)).find((m) => m.role === "user")?.inputState,
       ).toBe("cancelled");

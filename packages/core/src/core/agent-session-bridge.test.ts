@@ -264,6 +264,7 @@ describe("AgentSessionBridge turn setup", () => {
 describe("AgentSessionBridge when a turn cannot open", () => {
   it.each([
     "open",
+    "openCodeAdapter",
     "changed",
     "replacement",
     "submit",
@@ -281,7 +282,7 @@ describe("AgentSessionBridge when a turn cannot open", () => {
           throw new Error("model_provider_unavailable");
         }
         if (stage === "changed") throw new ChatRouteChanged();
-        if (stage === "open") throw new Error("model_provider_unavailable");
+        if (stage === "open" || stage === "openCodeAdapter") throw new Error("adapter failed");
         return {
           sessionId: "session-1",
           key: { agentName: "core:concierge", channelThreadKey: "discord_app:900" },
@@ -310,7 +311,15 @@ describe("AgentSessionBridge when a turn cannot open", () => {
       undefined,
       undefined,
       undefined,
-      async () => ({ opening: null, model: changed ? null : "opencode/google/gemini-3.8-flash" }),
+      async () => ({
+        opening: null,
+        model:
+          stage === "open"
+            ? "openai/gpt-6-luna"
+            : changed
+              ? null
+              : "opencode/google/gemini-3.8-flash",
+      }),
       async (turn) => {
         told.push(turn);
       },
@@ -364,9 +373,11 @@ describe("AgentSessionBridge when a turn cannot open", () => {
       expect(JSON.stringify(child.sent)).toContain("model changed");
     } else
       expect(JSON.stringify(child.sent)).toContain(
-        stage === "open" || stage === "replacement"
-          ? "model_provider_unavailable"
-          : "model changed",
+        stage === "open" || stage === "openCodeAdapter"
+          ? "adapter failed"
+          : stage === "replacement"
+            ? "model_provider_unavailable"
+            : "model changed",
       );
   });
 });

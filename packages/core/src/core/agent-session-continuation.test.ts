@@ -167,6 +167,7 @@ describe("continuation notice through Sessions", () => {
       state?: ReturnType<typeof healthyState>;
       handoffs?: (resolver: ModelResolver) => RenewalHandoffs;
       opencode?: ModelProvider;
+      openCodeModels?: ReadonlySet<string>;
       /** Codex runs on the Rome credits login, with ChatGPT the default. */
       creditsLogin?: boolean;
       defaultProvider?: () => "openai" | "anthropic";
@@ -192,7 +193,7 @@ describe("continuation notice through Sessions", () => {
         ...(options.opencode ? [options.opencode] : []),
       ],
       openCodeModels: options.opencode
-        ? new Set(["google/gemini-3.8-flash", "qwen/qwen3-32b"])
+        ? (options.openCodeModels ?? new Set(["google/gemini-3.8-flash", "qwen/qwen3-32b"]))
         : undefined,
       accounts: fakeAccounts(() => state),
       codexLogins: loginsOn(options.creditsLogin === true),
@@ -1098,6 +1099,68 @@ describe("continuation notice through Sessions", () => {
     ).toThrow("Unsupported OpenCode input");
     session.release();
     expect(oc.calls).toHaveLength(0);
+  });
+
+  it("keeps a queued dashboard prompt out of GPT when Gemini readiness lapses before resolution", async () => {
+    const oc = createProvider("opencode");
+    const ready = new Set(["google/gemini-3.8-flash"]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let started!: () => void;
+    const sending = new Promise<void>((resolve) => {
+      started = resolve;
+    });
+    const open = oc.provider.openSession;
+    oc.provider.openSession = async (params) => {
+      const backend = await open(params);
+      return {
+        ...backend,
+        async sendUserInput(input) {
+          started();
+          await gate;
+          await backend.sendUserInput(input);
+        },
+      };
+    };
+    const manager = createManager({
+      opencode: oc.provider,
+      openCodeModels: ready,
+      handoffs: handoffsOver(),
+    });
+    const session = await acquire(manager, "opencode/google/gemini-3.8-flash");
+    const first = chatTurn(session, "keep this");
+    await sending;
+    const inputId = randomUUID();
+    await webchatRepo.recordUserInput(
+      inputId,
+      CHAT,
+      JSON.stringify([{ type: "text", content: "never forward" }]),
+    );
+    const receipt = session.submit(
+      { prompt: "never forward", inputId },
+      {
+        threadContext,
+        romeSessionId: CHAT,
+        priority: "next",
+        onInputStatus: async (event) => {
+          await webchatRepo.updateUserInput(CHAT, event);
+        },
+      },
+    );
+    ready.clear();
+    release();
+    expect(receipt.landed).toBe("queued");
+    await first;
+    for await (const _ of (await receipt.turn).events()) {
+      /* drain */
+    }
+    expect(oc.calls).toHaveLength(1);
+    expect((await webchatRepo.getUserInput(CHAT, inputId))?.inputState).toBe("cancelled");
+    await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "continue");
+    expect(openai.calls[0]?.prompt).toContain("keep this");
+    expect(openai.calls[0]?.prompt).not.toContain("never forward");
   });
 
   it("excludes a dashboard prompt when a replaced OpenCode backend fails to open", async () => {
