@@ -32,8 +32,8 @@ export interface ModelAccountReport {
   usage?: ModelAccountUsage;
 }
 
-/** The providers that run under an account. The mock has none. */
-export type AccountedProviderId = Exclude<ProviderId, "mock">;
+/** Providers with a Rome login. OpenCode availability belongs to each upstream model. */
+export type AccountedProviderId = "anthropic" | "openai";
 
 /**
  * A provider is absent until its account was read once, or when it has no

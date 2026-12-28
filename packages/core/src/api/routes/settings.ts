@@ -1,4 +1,4 @@
-import { canonicalModelSelection } from "@rome/api-types/models";
+import { canonicalModelSelection, openCodeCandidate } from "@rome/api-types/models";
 import { AGENT_REPORTS_ENABLED_KEY } from "../../instance/feedback-client.js";
 import { renameGuardianIn } from "../../access/application/members.js";
 import {
@@ -211,7 +211,8 @@ export function settingsRoutes(deps: ApiDeps): Hono {
 
     if ("webchatLargeModel" in body && body.webchatLargeModel !== "auto") {
       const id = canonicalModelSelection(body.webchatLargeModel);
-      if (!id) return c.json({ error: "Unknown fixed model selection" }, 400);
+      if (!id || openCodeCandidate(id))
+        return c.json({ error: "Unknown fixed model selection" }, 400);
       body.webchatLargeModel = id;
     }
 

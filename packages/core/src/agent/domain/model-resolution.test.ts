@@ -56,6 +56,48 @@ const reports = (
 });
 
 describe("resolveModel", () => {
+  it("requires a registered adapter and the exact ready candidate outside Rome credits", () => {
+    const model = "google/gemini-3.8-flash";
+    const selection = "opencode/google/gemini-3.8-flash";
+    const pin = { providerId: "opencode", model } as const;
+    const ready = new Set([model, "unknown"]);
+    const registered = facts({
+      providers: ["anthropic", "openai", "opencode"],
+      defaultProvider: "openai",
+      openCodeModels: ready,
+    });
+    const agent = { tier: "large" } as const;
+    const ask = modelResolutionRequest(selection, undefined, agent);
+    const gpt = { providerId: "openai", model: "gpt-6-luna" } as const;
+    expect(() => modelResolutionRequest(selection, gpt, agent)).toThrow("new chat");
+    expect(() => modelResolutionRequest("openai/gpt-6-luna", pin, agent)).toThrow("new chat");
+    expect(resolveModel(ask, registered)).toEqual({ ok: true, ...pin });
+    expect(resolveModel(modelResolutionRequest(undefined, pin, agent), registered)).toEqual({
+      ok: true,
+      ...pin,
+    });
+    for (const blocked of [
+      facts({ openCodeModels: ready }),
+      { ...registered, openCodeModels: undefined },
+      { ...registered, defaultProvider: "rome_credits" as const },
+    ])
+      expect(resolveModel(ask, blocked).ok).toBe(false);
+    const denied: ModelResolutionRequest[] = [
+      { kind: "exact", providerId: "opencode", model: "unknown" },
+      { kind: "tier", providerId: "opencode", tier: "large" },
+      modelResolutionRequest(selection, undefined, agent, true, "openai"),
+    ];
+    for (const request of denied) expect(resolveModel(request, registered).ok).toBe(false);
+    ready.delete(model);
+    expect(resolveModel(ask, registered).ok).toBe(false);
+    for (const id of [undefined, "anthropic/claude-sonnet-5-5", "openai/gpt-6-luna"] as const) {
+      const request = modelResolutionRequest(id, undefined, agent);
+      expect(resolveModel(request, registered)).toEqual(
+        resolveModel(request, facts({ defaultProvider: "openai" })),
+      );
+    }
+  });
+
   it.each([
     [available, "anthropic"],
     [limited, "openai"],

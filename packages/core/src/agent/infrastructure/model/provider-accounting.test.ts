@@ -3,8 +3,8 @@ import { MODEL_SELECTIONS } from "../../domain/model-selection.js";
 import { buildAgentAccounting, calculateImpliedCostUsd } from "./provider-accounting.js";
 
 describe("provider-accounting", () => {
-  // A model without a pricing rule records no cost at all, and the session
-  // shows "API cost unknown". Adding a selectable model must add its price.
+  // An OpenCode candidate has no fixed price across upstream services.
+  // Never show a cost inferred from another provider's rate table.
   it.each(Object.values(MODEL_SELECTIONS))("prices selectable model $id ($providerId $model)", ({
     providerId,
     model,
@@ -15,7 +15,8 @@ describe("provider-accounting", () => {
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
     });
-    expect(cost).toBeGreaterThan(0);
+    if (providerId === "opencode") expect(cost).toBeUndefined();
+    else expect(cost).toBeGreaterThan(0);
   });
 
   it("calculates Anthropic Fable 5.1 costs using cache read and 5-minute cache write rates", () => {

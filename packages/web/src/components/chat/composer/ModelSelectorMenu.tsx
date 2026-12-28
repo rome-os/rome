@@ -26,6 +26,7 @@ import { autoRowLabel, modelOptionLabel } from "@/lib/model-options";
 const SHOW_ALL_VALUE = "__show_all__";
 
 export interface ModelSelectorMenuProps {
+  newChatModels?: readonly string[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
   value: string;
@@ -67,6 +68,7 @@ export function ModelSelectorMenu({
   trigger,
   searchable = true,
   rowsShown,
+  newChatModels,
 }: ModelSelectorMenuProps) {
   const { t } = useTranslation("chat");
   const [query, setQuery] = useState("");
@@ -80,7 +82,7 @@ export function ModelSelectorMenu({
   // "Auto" follows the default provider, so its row names the model that runs.
   const options = useMemo(
     () =>
-      runnableLargeModelOptions(signedIn, value).map((option) => {
+      runnableLargeModelOptions(signedIn, value, newChatModels).map((option) => {
         const label = modelOptionLabel(option, t("modelSelector.options.auto"));
         return {
           ...option,
@@ -89,7 +91,7 @@ export function ModelSelectorMenu({
             option.id === DEFAULT_LARGE_MODEL_SELECTION ? autoRowLabel(t, autoModelName) : label,
         };
       }),
-    [t, signedIn, value, autoModelName],
+    [t, signedIn, value, autoModelName, newChatModels],
   );
 
   // `auto` is a value like any other, so the trigger always has something to

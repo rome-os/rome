@@ -4,6 +4,7 @@ import {
   MODEL_CATALOG,
   REASONING_EFFORT_VALUES,
   canRunProviderModels,
+  openCodeCandidate,
 } from "@rome/api-types/models";
 import type { DefaultModelProvider } from "@rome/api-types/chat";
 import type { ReasoningEffort } from "./chat-types";
@@ -38,6 +39,8 @@ export function canRunModel(
   modelId: string,
   signedIn: Record<DefaultModelProvider, boolean> | null | undefined,
 ): boolean {
+  // Neither a Claude nor a ChatGPT login makes an OpenCode candidate ready.
+  if (openCodeCandidate(modelId)) return false;
   if (!signedIn) return true;
   const family = modelFamily(modelId);
   return family === null || canRunProviderModels(family, signedIn);
@@ -50,9 +53,14 @@ export function canRunModel(
 export function runnableLargeModelOptions(
   signedIn: Record<DefaultModelProvider, boolean> | null | undefined,
   selected: string,
+  newChatModels?: readonly string[],
 ): ReadonlyArray<(typeof LARGE_MODEL_OPTIONS)[number]> {
   return LARGE_MODEL_OPTIONS.filter(
-    (option) => option.id === selected || canRunModel(option.id, signedIn),
+    (option) =>
+      option.id === selected ||
+      (option.providerId === "opencode"
+        ? newChatModels?.includes(option.id)
+        : canRunModel(option.id, signedIn)),
   );
 }
 

@@ -4,7 +4,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import i18n from "@/i18n";
 import { ModelSelectorMenu } from "./ModelSelectorMenu";
-import { LARGE_MODEL_OPTIONS } from "@/lib/chat-constants";
+import { MODEL_CATALOG } from "@rome/api-types/models";
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -12,7 +12,7 @@ beforeAll(async () => {
 
 afterEach(cleanup);
 
-const SHOW_ALL = `Show all ${LARGE_MODEL_OPTIONS.length} models`;
+const SHOW_ALL = `Show all ${MODEL_CATALOG.length + 1} models`;
 
 function baseProps() {
   return {
@@ -62,9 +62,11 @@ describe("ModelSelectorMenu", () => {
     await user.click(screen.getByText(SHOW_ALL));
 
     await waitFor(() =>
-      expect(screen.getAllByRole("option").length).toBe(LARGE_MODEL_OPTIONS.length),
+      expect(screen.getAllByRole("option").length).toBe(MODEL_CATALOG.length + 1),
     );
     expect(optionNames()).toContain("Opus 5.5");
+    expect(optionNames()).not.toContain("Gemini 3.8 Flash");
+    expect(optionNames()).not.toContain("Qwen3 32B");
     expect(optionNames()).toContain("Sonnet 5.5");
     // The show-all row is gone once everything is shown.
     expect(screen.queryByText(SHOW_ALL)).toBeNull();
