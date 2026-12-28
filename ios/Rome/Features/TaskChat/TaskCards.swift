@@ -26,6 +26,8 @@ struct BriefCard: View {
 struct ToolSummary: View {
     let count: Int
     let calls: [ToolCall]?
+    /// The calls could not be read: a row offers to try again.
+    let failed: Bool
     let onExpand: () -> Void
     @State private var expanded = false
     @State private var detail: ToolCall?
@@ -84,6 +86,20 @@ struct ToolSummary: View {
                             .buttonStyle(RowPressStyle())
                             .overlay(alignment: .top) { Rectangle().fill(Palette.hair).frame(height: 0.5) }
                         }
+                    } else if failed {
+                        Button(action: onExpand) {
+                            HStack {
+                                Text("Could not load tool calls").foregroundStyle(Palette.sub)
+                                Spacer(minLength: 8)
+                                Text("Try again").foregroundStyle(Palette.primaryText)
+                            }
+                            .romeFont(13)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RowPressStyle())
+                        .overlay(alignment: .top) { Rectangle().fill(Palette.hair).frame(height: 0.5) }
                     } else {
                         Spinner(size: 16, color: Palette.sub)
                             .frame(maxWidth: .infinity)

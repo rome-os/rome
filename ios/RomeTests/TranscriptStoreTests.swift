@@ -582,7 +582,11 @@ final class FakeBackend: RomeBackend {
         if let resolveError { throw resolveError }
         resolved.append(id)
     }
-    func toolCalls(traceMessageId: String) async throws -> [ToolCall] { [] }
+    var toolCallsFail = false
+    func toolCalls(traceMessageId: String) async throws -> [ToolCall] {
+        if toolCallsFail { throw APIError.offline }
+        return []
+    }
     /// What the AI status reads answer; nil fails them.
     var aiStatus: AIToolsStatus?
     var aiReads = 0

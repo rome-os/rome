@@ -13,6 +13,16 @@ enum APIError: Error, Equatable, LocalizedError {
     /// A file past the app's limit, such as an image of more than 20 MB.
     case tooLarge
 
+    /// The instance did not answer: no network, or a gateway answered in its place.
+    var isOutOfReach: Bool {
+        switch self {
+        case .offline, .network: return true
+        // 520 to 530 are Cloudflare's own, as on the web.
+        case .server(let status, _): return [502, 503, 504].contains(status) || (520...530).contains(status)
+        default: return false
+        }
+    }
+
     var errorDescription: String? {
         switch self {
         case .unauthorized: return String(localized: "Session expired")
@@ -691,13 +701,16 @@ private final class CappedReceiver: NSObject, URLSessionDataDelegate, @unchecked
         do {
             try handle?.write(contentsOf: data)
         } catch {
-            finish(.failure(APIError.network))
+            // The phone's own failure, such as a full disk: the instance answered.
+            finish(.failure(error))
             dataTask.cancel()
         }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if let error {
+        // A refusal stands even when its body was cut off.
+        let refused = ((response as? HTTPURLResponse)?.statusCode ?? 0) >= 400 && (error as? URLError)?.code != .cancelled
+        if let error, !refused {
             finish(.failure(error))
         } else if let response {
             finish(.success((file, response)))

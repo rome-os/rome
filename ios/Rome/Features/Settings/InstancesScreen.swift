@@ -151,6 +151,8 @@ final class MessageSearch {
     private(set) var hits: [SearchHit] = []
     private(set) var searching = false
     private(set) var searched = false
+    /// The newest search could not be answered, which says nothing about matches.
+    private(set) var failed = false
     @ObservationIgnored private var latest = 0
 
     func run(_ query: String, using search: (String) async throws -> [SearchHit]) async {
@@ -159,9 +161,16 @@ final class MessageSearch {
         latest += 1
         let serial = latest
         searching = hits.isEmpty
-        let result = (try? await search(trimmed)) ?? []
+        var result: [SearchHit]?
+        do {
+            result = try await search(trimmed)
+        } catch is CancellationError {
+            // Given up on for the next query, which runs in its place.
+            return
+        } catch {}
         guard serial == latest else { return }
-        hits = result
+        hits = result ?? []
+        failed = result == nil
         searched = true
         searching = false
     }
@@ -174,6 +183,7 @@ final class MessageSearch {
         if clearing {
             hits = []
             searched = false
+            failed = false
         }
     }
 }
@@ -223,6 +233,10 @@ struct SearchScreen: View {
                 Spacer()
                 Spinner(size: 20, color: Palette.sub)
                 Spacer()
+            } else if search.failed {
+                CenteredMessage(title: "Could not search", detail: "Check the network and try again", actionTitle: "Try again") {
+                    Task { await run() }
+                }
             } else if searched && hits.isEmpty {
                 Spacer()
                 Text("No matching messages").romeFont(17, .semibold)

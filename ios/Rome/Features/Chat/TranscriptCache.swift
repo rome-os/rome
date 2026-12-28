@@ -8,7 +8,8 @@ import Foundation
 ///
 /// One JSON file per chat in Application Support, not backed up, readable
 /// after the first unlock. A copy older than `maxAge`, or written in another
-/// format, is thrown away. Writes wait a moment and run on one serial queue
+/// format, is thrown away, and so are the copies saved longest ago past
+/// `maxChats` and the copy of a chat that is gone. Writes wait a moment and run on one serial queue
 /// shared by every instance, so a wipe always lands after the writes before it.
 /// A write for an account that has since ended is dropped there, so a late
 /// reload never brings a chat back after the wipe. So is a write of a cache
@@ -20,10 +21,13 @@ final class TranscriptCache {
     let account: AccountStamp
     private var pending: [String: [ChatMessage]] = [:]
     private var debounce: [String: Task<Void, Never>] = [:]
+    /// Chats deleted here: a read still on its way never brings one back.
+    private var removed: Set<String> = []
 
     nonisolated static let format = 1
     nonisolated static let keep = 50
-    nonisolated static let maxAge: TimeInterval = 3 * 24 * 3600
+    nonisolated static let maxAge: TimeInterval = 30 * 24 * 3600
+    nonisolated static let maxChats = 100
     nonisolated static let saveDelay: Duration = .milliseconds(800)
     nonisolated private static let queue = DispatchQueue(label: "cc.romeos.transcripts", qos: .utility)
     /// How often each instance's folder was removed (`removeInstances`), for
@@ -52,14 +56,26 @@ final class TranscriptCache {
     /// Writes `value` on the disk's queue, unless the account has ended or the
     /// instance was removed since this cache was made. Encoded there too, and
     /// before the account's lock is taken: fifty messages take a while.
-    private func write<Value: Encodable & Sendable>(_ value: Value, to file: URL) {
+    /// `trims`: a new file makes the folder drop what is past the limits.
+    private func write<Value: Encodable & Sendable>(_ value: Value, to file: URL, trims: Bool = false) {
         let folder = folder, account = account, count = removalsAtStart
         Self.queue.async {
             guard Self.removals[Self.key(folder)] == count, let data = try? JSONEncoder().encode(value) else { return }
             account.ifCurrent {
                 Self.prepare(folder)
+                let isNew = trims && !FileManager.default.fileExists(atPath: file.path(percentEncoded: false))
                 try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+                if isNew { Self.trim(folder) }
             }
+        }
+    }
+
+    /// Runs `work` on the disk's queue, under the same two conditions.
+    private func onDisk(_ work: @escaping @Sendable () -> Void) {
+        let folder = Self.key(folder), account = account, count = removalsAtStart
+        Self.queue.async {
+            guard Self.removals[folder] == count else { return }
+            account.ifCurrent(work)
         }
     }
 
@@ -122,7 +138,7 @@ final class TranscriptCache {
 
     /// Keeps the chat's newest `keep` messages; written a moment later.
     func save(chat: String, messages: [ChatMessage]) {
-        guard account.isCurrent else { return }
+        guard account.isCurrent, !removed.contains(chat) else { return }
         pending[chat] = Array(messages.suffix(Self.keep))
         debounce[chat]?.cancel()
         debounce[chat] = Task { [weak self] in
@@ -151,13 +167,13 @@ final class TranscriptCache {
         debounce[chat]?.cancel()
         debounce[chat] = nil
         guard let messages = pending.removeValue(forKey: chat), account.isCurrent else { return }
-        write(Snapshot(format: Self.format, savedAt: .now, chatId: chat, messages: messages), to: file(chat))
+        write(Snapshot(format: Self.format, savedAt: .now, chatId: chat, messages: messages), to: file(chat), trims: true)
     }
 
     // MARK: Lists
 
     /// A list and the Agent's name, by the file each is kept in.
-    enum KeptName: String {
+    enum KeptName: String, CaseIterable {
         case topics = "kept-topics", archivedTopics = "kept-archived", apps = "kept-apps", agentName = "kept-agent-name"
     }
 
@@ -183,6 +199,49 @@ final class TranscriptCache {
     }
 
     // MARK: Removing
+
+    /// The chat was deleted: its copy goes, and none is written again.
+    func remove(chat: String) {
+        removed.insert(chat)
+        pending[chat] = nil
+        debounce.removeValue(forKey: chat)?.cancel()
+        let file = file(chat)
+        onDisk { try? FileManager.default.removeItem(at: file) }
+    }
+
+    /// Drops the copies of chats not in `chats`, such as one deleted on the
+    /// web. A chat with a save waiting stays.
+    func prune(keeping chats: Set<String>) {
+        let folder = folder, kept = Set(chats.union(pending.keys).map { DraftStore.safe($0) + ".json" })
+        onDisk {
+            for file in Self.transcripts(in: folder) where !kept.contains(file.lastPathComponent) {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+    }
+
+    /// The folder's chat copies, without the main chat's id and the lists.
+    nonisolated private static func transcripts(in folder: URL) -> [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        let others = Set(KeptName.allCases.map { $0.rawValue + ".json" } + ["main.json"])
+        return files.filter { !others.contains($0.lastPathComponent) }
+    }
+
+    /// Drops what is past the limits, for copies no new one ever makes room for.
+    func trim() {
+        let folder = folder
+        onDisk { Self.trim(folder) }
+    }
+
+    /// Drops the copies past `maxAge`, then the ones saved longest ago past `maxChats`.
+    nonisolated private static func trim(_ folder: URL, now: Date = .now) {
+        let dated = transcripts(in: folder).map { file in
+            (file: file, saved: (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast)
+        }.sorted { $0.saved > $1.saved }
+        for (index, copy) in dated.enumerated() where index >= maxChats || now.timeIntervalSince(copy.saved) >= maxAge {
+            try? FileManager.default.removeItem(at: copy.file)
+        }
+    }
 
     /// Sign-out: every instance's chats.
     nonisolated static func removeAll(root: URL = defaultRoot) {

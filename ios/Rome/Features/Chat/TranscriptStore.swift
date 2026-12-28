@@ -120,6 +120,8 @@ final class TranscriptStore {
     @ObservationIgnored private var routinesRead: (at: Date, task: Task<Void, Never>)?
     /// Tool calls fetched for an expanded tool summary, by trace message id.
     private(set) var toolCalls: [String: [ToolCall]] = [:]
+    /// Traces whose tool calls could not be read; `loadToolCalls` tries again.
+    private(set) var failedToolCalls: Set<String> = []
 
     private var cursor: String?
     private var tokens: [UUID] = []
@@ -1894,11 +1896,12 @@ final class TranscriptStore {
 
     func loadToolCalls(_ traceMessageId: String) {
         guard toolCalls[traceMessageId] == nil else { return }
+        failedToolCalls.remove(traceMessageId)
         Task {
             if let calls = try? await backend.toolCalls(traceMessageId: traceMessageId) {
                 toolCalls[traceMessageId] = calls
             } else {
-                toolCalls[traceMessageId] = []
+                failedToolCalls.insert(traceMessageId)
             }
         }
     }

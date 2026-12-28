@@ -9,18 +9,27 @@ final class FileServerProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) static var body = Data()
     nonisolated(unsafe) static var etag: String? = #"W/"1-5""#
     nonisolated(unsafe) static var status = 200
+    nonisolated(unsafe) static var offline = false
+    /// The connection drops after the headers.
+    nonisolated(unsafe) static var cutOff = false
     nonisolated(unsafe) static var asked: [(path: String, ifNoneMatch: String?)] = []
 
     static func reset(body: String, etag: String? = #"W/"1-5""#) {
         self.body = Data(body.utf8)
         self.etag = etag
         status = 200
+        offline = false
+        cutOff = false
         asked = []
     }
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
+        if Self.offline {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
         let ifNoneMatch = request.value(forHTTPHeaderField: "If-None-Match")
         Self.asked.append((request.url?.path() ?? "", ifNoneMatch))
         var headers = ["Content-Type": "application/octet-stream"]
@@ -31,6 +40,10 @@ final class FileServerProtocol: URLProtocol, @unchecked Sendable {
         headers["Content-Length"] = String(body.count)
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: headers)!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        if Self.cutOff {
+            client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+            return
+        }
         client?.urlProtocol(self, didLoad: body)
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -79,6 +92,71 @@ final class FileServerProtocol: URLProtocol, @unchecked Sendable {
         #expect(FileServerProtocol.asked.last?.ifNoneMatch == #"W/"1-5""#)
         _ = try await backend.linkedFile(report)
         #expect(FileServerProtocol.asked.last?.ifNoneMatch == #"W/"2-6""#)
+    }
+
+    /// Offline, the copy kept opens; a file never opened still says why.
+    @Test func aKeptFileOpensOffline() async throws {
+        defer {
+            FileServerProtocol.offline = false
+            try? FileManager.default.removeItem(at: root)
+        }
+        FileServerProtocol.reset(body: "first")
+        let backend = backend()
+        _ = try await backend.linkedFile(report)
+        FileServerProtocol.offline = true
+        #expect(text(try await backend.linkedFile(report)) == "first")
+        FileServerProtocol.offline = false
+        for status in [503, 530] {
+            FileServerProtocol.status = status
+            #expect(text(try await backend.linkedFile(report)) == "first")
+        }
+        FileServerProtocol.offline = true
+        let other = LinkedFile(apiPath: "/projects/download", query: "path=projects%2Fdemo%2Fother.pdf", name: "other.pdf", logicalPath: "projects/demo/other.pdf")
+        await #expect(throws: APIError.offline) { try await backend.linkedFile(other) }
+    }
+
+    /// Once the instance says the file is gone, its copy does not open offline.
+    @Test func aFileGoneFromTheInstanceLeavesNoCopy() async throws {
+        defer {
+            FileServerProtocol.offline = false
+            try? FileManager.default.removeItem(at: root)
+        }
+        FileServerProtocol.reset(body: "first")
+        let backend = backend()
+        _ = try await backend.linkedFile(report)
+        FileServerProtocol.status = 404
+        // Said in the headers: a body that is cut off changes nothing.
+        FileServerProtocol.cutOff = true
+        await #expect(throws: APIError.notFound) { try await backend.linkedFile(report) }
+        FileServerProtocol.offline = true
+        await #expect(throws: APIError.offline) { try await backend.linkedFile(report) }
+
+        FileServerProtocol.reset(body: "again")
+        _ = try await backend.linkedFile(report)
+        FileServerProtocol.body = Data(#"{"type":"missing"}"#.utf8)
+        #expect(try await backend.linkedFileKind(report) == .missing)
+        FileServerProtocol.offline = true
+        await #expect(throws: APIError.offline) { try await backend.linkedFile(report) }
+    }
+
+    /// Answers for an ended account neither drop nor open the next one's copy.
+    @Test func anEndedAccountLeavesTheNextOnesCopy() async throws {
+        defer {
+            FileServerProtocol.offline = false
+            try? FileManager.default.removeItem(at: root)
+        }
+        let generation = AccountGeneration()
+        let ended = backend(account: generation.stamp())
+        generation.end()
+        let current = backend(account: generation.stamp())
+        FileServerProtocol.reset(body: "second")
+        _ = try await current.linkedFile(report)
+
+        FileServerProtocol.status = 404
+        await #expect(throws: APIError.notFound) { try await ended.linkedFile(report) }
+        FileServerProtocol.offline = true
+        await #expect(throws: APIError.offline) { try await ended.linkedFile(report) }
+        #expect(text(try await current.linkedFile(report)) == "second")
     }
 
     /// Without an ETag nothing can be checked, so each open downloads.
