@@ -5680,6 +5680,8 @@ describe("Webchat API", () => {
 
     it("admits a ready model only at web chat creation and keeps the route fixed", async () => {
       mockScriptedManager();
+      const generate = rs.fn(async () => "remote title");
+      deps.conversationTitleGenerator = { generate };
       const candidate = "opencode/google/gemini-3.8-flash";
       let ready = false;
       deps.nextModel = {
@@ -5715,6 +5717,8 @@ describe("Webchat API", () => {
         expect.anything(),
         expect.objectContaining({ selectionId: candidate }),
       );
+      expect(generate).not.toHaveBeenCalled();
+      expect((await deps.webchatRepo.getSession(id))?.name).toBe("hello");
       const count = await deps.webchatRepo.getMessageCount(id);
       expect((await send(`/${id}/model/follow-default`, {})).status).toBe(409);
       for (const model of ["auto", "openai/gpt-6-luna", "anthropic/claude-sonnet-5-5"]) {

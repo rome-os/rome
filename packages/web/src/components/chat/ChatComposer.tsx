@@ -336,11 +336,11 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   // locked session — the session's bound agent wins. `lockAgentMention` covers
   // the default-to-main case where no chip is shown but the agent is still
   // fixed for the session.
-  const agentMentionLocked =
-    pinnedAgentMention !== null || lockAgentMention || !!openCodeCandidate(largeModelSelection);
+  const agentMentionLocked = pinnedAgentMention !== null || lockAgentMention;
+  const allowMentionPicker = !agentMentionLocked && !openCodeCandidate(largeModelSelection);
   const mentionPicker = useTokenPicker({
     findToken: findMentionToken,
-    enabled: !agentMentionLocked,
+    enabled: allowMentionPicker,
   });
   const closeMentionPicker = mentionPicker.close;
   useEffect(() => {
@@ -1041,7 +1041,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 <div className="relative">
                   <AgentMentionMenu
                     ref={mentionPicker.menuRef}
-                    open={mentionPicker.open && !agentMentionLocked && !uploadInFlight}
+                    open={mentionPicker.open && allowMentionPicker && !uploadInFlight}
                     onOpenChange={(next) => {
                       if (uploadInFlightRef.current) return;
                       mentionPicker.onOpenChange(next);

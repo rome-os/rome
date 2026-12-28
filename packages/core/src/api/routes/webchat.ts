@@ -3016,14 +3016,17 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     sessionId: string,
     currentName: string,
     firstMessage: string | undefined,
+    localOnly = false,
   ): Promise<void> => {
     if (!firstMessage) return;
 
     let title: string | null = null;
     try {
-      title = normalizeConversationTitle(
-        await deps.conversationTitleGenerator.generate(firstMessage),
-      );
+      // The title generator uses the default account, not the chat's OpenCode route.
+      if (!localOnly)
+        title = normalizeConversationTitle(
+          await deps.conversationTitleGenerator.generate(firstMessage),
+        );
     } catch (err) {
       log.warn("conversation title generation failed; using first-message fallback", {
         sessionId,
@@ -5408,7 +5411,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         const stream = await createStream(sessionId, turnId, channelThreadKey, agentName);
         enqueueStream(sessionId, stream);
         if (autoTitle) {
-          void generateAndPersistConversationTitle(sessionId, session.name, firstMessageForTitle);
+          void generateAndPersistConversationTitle(
+            sessionId,
+            session.name,
+            firstMessageForTitle,
+            !!saved,
+          );
         }
         // The chat shows why, and what the guardian can do, beside the error,
         // which older clients read.
@@ -5517,7 +5525,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       }
       enqueueStream(sessionId, stream);
       if (autoTitle) {
-        void generateAndPersistConversationTitle(sessionId, session.name, firstMessageForTitle);
+        void generateAndPersistConversationTitle(
+          sessionId,
+          session.name,
+          firstMessageForTitle,
+          !!saved,
+        );
       }
 
       const unsubscribeStatus = agentSess.onStatusChange((evt) => {
