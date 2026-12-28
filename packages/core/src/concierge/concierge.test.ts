@@ -7408,10 +7408,11 @@ describe("Concierge chat", () => {
 
     it("runs a task chat on a stand-in while the ChatGPT plan does not serve its model, and on its own again after", async () => {
       let denied = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"];
-      const { service, update, selectModel } = withChats(
+      const { service, update, selectModel, find } = withChats(
         {
+          // A chat on the main agent stores no agent name.
           task: {
-            agentName: "main",
+            agentName: null,
             largeModelSelection: "openai/gpt-6.2-sol",
             largeModelSelectionBy: "auto",
           },
@@ -7421,6 +7422,10 @@ describe("Concierge chat", () => {
       );
       expect(await service.followDefault("task")).toBeNull();
       expect(selectModel).toHaveBeenLastCalledWith("openai/gpt-5.6-terra");
+      expect(find).toHaveBeenLastCalledWith({
+        agentName: "main",
+        channelThreadKey: "webchat:task",
+      });
       denied = [];
       expect(await service.followDefault("task")).toBeNull();
       expect(selectModel).toHaveBeenLastCalledWith("openai/gpt-6.2-sol");

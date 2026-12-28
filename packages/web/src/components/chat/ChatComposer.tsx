@@ -387,12 +387,13 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   // locally so the picker reflects the user's in-session choice immediately
   // (the save round-trip + invalidation lands afterwards).
   const [largeModelSelection, setLargeModelSelection] = useState(DEFAULT_LARGE_MODEL_SELECTION);
-  // A saved preference the ChatGPT plan does not serve starts a new chat on Auto. The
-  // preference stays saved, for when the plan serves it.
-  const draftModel = modelsNotInPlan?.includes(largeModelSelection)
-    ? DEFAULT_LARGE_MODEL_SELECTION
-    : largeModelSelection;
   const [pickedDraftModel, setPickedDraftModel] = useState(false);
+  // A saved preference the ChatGPT plan does not serve starts a new chat on Auto. The
+  // preference stays saved, for when the plan serves it. A model picked here stands.
+  const draftModel =
+    !pickedDraftModel && modelsNotInPlan?.includes(largeModelSelection)
+      ? DEFAULT_LARGE_MODEL_SELECTION
+      : largeModelSelection;
   const [dashboardEffort, setDashboardEffort] = useState<ReasoningEffort>(DEFAULT_REASONING_EFFORT);
   // What the menu shows and a send carries: the chat's own effort, else the dashboard's.
   const reasoningEffort = taskRunsAt?.effort ?? dashboardEffort;

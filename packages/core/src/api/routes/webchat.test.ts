@@ -3923,6 +3923,27 @@ describe("Webchat API", () => {
     ]);
   });
 
+  it("opens a chat's first runtime on the stand-in for a model the ChatGPT plan does not serve", async () => {
+    const open = rs.fn(async (_key: unknown, _init?: SessionOpening) => ({
+      sessionId: "runtime-task",
+      key: {},
+      release: () => {},
+    }));
+    deps.agentSessionManager = {
+      open,
+      find: () => undefined,
+      shutdown: async () => undefined,
+    } as unknown as typeof deps.agentSessionManager;
+    deps.concierge = { followingModel: () => "openai/gpt-5.6-terra" } as never;
+    await deps.webchatRepo.createSession("task", "Task");
+    await deps.webchatRepo.updateSessionLargeModelSelection("task", "openai/gpt-6.2-sol", "auto");
+    await createWebchatRuntime(deps).runtime.openSession("task");
+    expect(open).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ selectionId: "openai/gpt-5.6-terra" }),
+    );
+  });
+
   it("names an untitled topic chat from its first message, and never a named one or the main chat", async () => {
     deps.agentSessionManager = {
       open: rs.fn(async () => {

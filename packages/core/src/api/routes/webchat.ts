@@ -2736,6 +2736,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     return project;
   };
 
+  /** The selection a chat's next run opens on: Rome's choice as it runs now, else the stored one. */
+  const nextSelectionOf = (chat: StoredWebchatSession | null): string | null =>
+    chat && (deps.concierge?.followingModel(chat) ?? chat.largeModelSelection ?? null);
+
   const resolveSessionModelSelectionForTurn = async (
     session: { id: string; largeModelSelection?: string | null },
     messageCount: number,
@@ -5192,9 +5196,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // A model Rome chose follows the default provider.
       await deps.concierge?.followDefault(sessionId);
       // A background turn may also have moved the chat since this send read it.
-      const chat = await deps.webchatRepo.getSession(sessionId);
-      largeModelSelection =
-        (chat && deps.concierge?.followingModel(chat)) ?? chat?.largeModelSelection ?? null;
+      largeModelSelection = nextSelectionOf(await deps.webchatRepo.getSession(sessionId));
     }
     // A branch continues the model thread `persistForkThread` saved, on the
     // model that thread pinned, unless it stores one of its own: kept by a
@@ -6427,7 +6429,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       const workingDir = resolveWebchatProjectPath(project.path, getWebchatProjectsRoot());
       const guardian = await deps.guardianPerson();
       const modelSelection = await resolveSessionModelSelectionForTurn(
-        { id: chatId, largeModelSelection: session.largeModelSelection },
+        { id: chatId, largeModelSelection: nextSelectionOf(session) },
         await deps.webchatRepo.getMessageCount(chatId),
         undefined,
       );

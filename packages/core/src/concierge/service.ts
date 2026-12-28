@@ -2203,7 +2203,7 @@ export class ConciergeService {
     const next = this.followingModel(chat) ?? stored;
     const from = MODEL_SELECTIONS[stored].providerId;
     const to = MODEL_SELECTIONS[next].providerId;
-    const agentName = chat.agentName ?? CONCIERGE_AGENT_ID;
+    const agentName = chat.agentName ?? (isConciergeChat(chat) ? CONCIERGE_AGENT_ID : "main");
     const live = this.deps.agentSessionManager.find({
       agentName,
       channelThreadKey: webchatSessionKey(chatId),

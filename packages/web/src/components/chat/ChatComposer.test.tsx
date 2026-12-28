@@ -59,7 +59,7 @@ interface RenderComposerOptions {
   composerRef?: Ref<ChatComposerHandle>;
   settings?: Record<string, unknown>;
   settingsPromise?: Promise<Record<string, unknown>>;
-  modelsNotInPlan?: string[];
+  modelsNotInPlan?: string[] | Promise<string[]>;
 }
 
 /** Answers the requests a mounted composer makes. */
@@ -75,7 +75,7 @@ function mockComposerFetch(options: RenderComposerOptions = {}) {
         defaultProvider: {
           provider: "openai",
           signedIn: { anthropic: false, openai: true, rome_credits: false },
-          modelsNotInPlan: options.modelsNotInPlan,
+          modelsNotInPlan: await options.modelsNotInPlan,
         },
       });
     }
@@ -1322,6 +1322,29 @@ describe("composer model picker in an open chat", () => {
     fireEvent.keyDown(textarea, { key: "Enter" });
     await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
     expect(onSend.mock.calls[1][0].largeModelSelection).toBe("anthropic/claude-opus-5-6[1m]");
+  });
+
+  it("sends a model picked before the ChatGPT plan was known, whatever the plan serves", async () => {
+    stubCoarsePointer(false);
+    const user = userEvent.setup();
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    let planRead!: (models: string[]) => void;
+    renderComposer(
+      { onSend, showModelSelector: true },
+      { modelsNotInPlan: new Promise((resolve) => (planRead = resolve)) },
+    );
+    const trigger = await screen.findByRole("button", { name: "Model" });
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: /GPT-6\.3 Astra/ }));
+    await act(async () => {
+      planRead(["openai/gpt-6.3-astra", "openai/gpt-6.2-sol"]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(trigger.textContent).toContain("GPT-6.3 Astra");
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "hello" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend.mock.calls[0][0].largeModelSelection).toBe("openai/gpt-6.3-astra");
   });
 
   it("starts a draft on Auto when the ChatGPT plan does not serve the saved model", async () => {
