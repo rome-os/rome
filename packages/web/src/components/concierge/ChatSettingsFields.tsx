@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { type ReactNode, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Folder, Laptop, Plus, X } from "lucide-react";
 import type { WorkingFolder, WorkingFolderInput } from "@rome/api-types/concierge";
@@ -45,12 +45,15 @@ export function WorkingFoldersField({
   disabled,
   canEdit,
   onChange,
+  status,
 }: {
   folders: WorkingFolder[];
   loading: boolean;
   disabled: boolean;
   canEdit: boolean;
   onChange: (update: (current: WorkingFolder[]) => WorkingFolder[]) => void;
+  /** Shown beside the heading, such as that a change was saved. */
+  status?: ReactNode;
 }) {
   const { t } = useTranslation("chat");
   const headingId = useId();
@@ -95,9 +98,12 @@ export function WorkingFoldersField({
 
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-2">
-      <h3 id={headingId} className="text-ui font-medium text-foreground">
-        {t("chatSettings.folders")}
-      </h3>
+      <div className="flex items-center justify-between gap-3">
+        <h3 id={headingId} className="text-ui font-medium text-foreground">
+          {t("chatSettings.folders")}
+        </h3>
+        {status}
+      </div>
       {loading ? (
         <Skeleton className="h-[var(--control-h-md)] w-full" />
       ) : folders.length === 0 ? (

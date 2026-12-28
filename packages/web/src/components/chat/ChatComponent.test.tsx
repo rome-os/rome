@@ -956,7 +956,7 @@ describe("ChatComponent Concierge", () => {
     expect(document.querySelector("[data-draft-center-spacer]")).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Suggestions" })).toBeNull();
     expect(screen.queryByText("What's on your mind?")).toBeNull();
-    expect(screen.queryByRole("button", { name: /working folder/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add working folder" })).toBeNull();
   });
 
   it("greets another person's blank main chat as a main chat, by the kind its read says", async () => {

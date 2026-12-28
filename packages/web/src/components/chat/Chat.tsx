@@ -206,6 +206,7 @@ import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDial
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
 import { foldersStored } from "@/components/concierge/chat-settings-saves";
 import { ConciergeQuickBar } from "@/components/concierge/quick-bar/ConciergeQuickBar";
+import { refreshChatSettings } from "@/components/concierge/quick-bar/use-working-folders";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
 import { useConciergeActivity } from "@/components/concierge/use-concierge-activity";
 import { type TurnPollOutcome, useTurnPoll } from "@/components/chat/use-turn-poll";
@@ -1649,8 +1650,11 @@ export function Chat({
       try {
         const fetchPage = () => listSessionMessagePage(id, { limit: pageSize });
         let page = await fetchPage();
-        if (page === null && (await recoverMissingSessionRef.current?.(id)))
+        if (page === null && (await recoverMissingSessionRef.current?.(id))) {
+          // The quick bar asked for its folders before the chat was there too.
+          refreshChatSettings(queryClient, id);
           page = await fetchPage();
+        }
         if (page === null) {
           // Server says this session doesn't exist (HTTP 404). Hand it back
           // to the host so they can redirect to the draft surface instead of
@@ -1813,7 +1817,8 @@ export function Chat({
       void loadMessages(mainSessionId, { force: true, onlyNew: true });
       // Its Outputs hear no live change either: the next look reads them again.
       void queryClient.invalidateQueries({ queryKey: chatOutputsKey(mainSessionId) });
-      // Nor its model, which anyone on the team may change.
+      // Nor its working folders and its model, which anyone on the team may change.
+      refreshChatSettings(queryClient, mainSessionId);
       void pickSettled.current.then(refreshModels);
     };
     const timer = window.setInterval(reread, CONNECTION_CHAT_REREAD_MS);
@@ -2239,10 +2244,11 @@ export function Chat({
       // task's change of state sends this too, with no turn ended.
       else {
         resyncSessionMessages(event.sessionId);
+        refreshChatSettings(queryClient, event.sessionId);
         void pickSettled.current.then(refreshModels);
       }
     },
-    [kickTurnPoll, resyncSessionMessages, refreshModels],
+    [kickTurnPoll, resyncSessionMessages, queryClient, refreshModels],
   );
   // Events missed while the stream was down may include a turn's start.
   const handleSessionEventsReconnect = useCallback(
@@ -2264,10 +2270,11 @@ export function Chat({
       if (sid === mainSessionIdRef.current) {
         kickTurnPoll();
         // A turn may have ended meanwhile. `turnEnds` stays: it says one did.
+        refreshChatSettings(queryClient, sid);
         void pickSettled.current.then(refreshModels);
       }
     },
-    [resyncSessionMessages, kickTurnPoll, refreshModels],
+    [resyncSessionMessages, kickTurnPoll, queryClient, refreshModels],
   );
 
   // Shared lifecycle for "post a turn → attach SSE → consume" so both the
@@ -3083,6 +3090,8 @@ export function Chat({
   // stored: its answer may come from before the turn ended.
   useEffect(() => {
     if (turnEnds === 0 || !mainSessionId) return;
+    // The Concierge may have changed the working folders in it.
+    refreshChatSettings(queryClient, mainSessionId);
     let current = true;
     void pickSettled.current.then(() => {
       if (current) void refreshModels();
@@ -3090,7 +3099,7 @@ export function Chat({
     return () => {
       current = false;
     };
-  }, [turnEnds, mainSessionId, refreshModels]);
+  }, [turnEnds, mainSessionId, queryClient, refreshModels]);
   // Read through a ref, so the context stays the same object and the
   // memoized transcript does not draw again when the list or pane changes.
   const outputsLatest = useRef({ chatId: outputsChatId, open: outputsPane.open });
@@ -3185,7 +3194,7 @@ export function Chat({
   const actions: HeaderMenuItem[] = connection
     ? connectionActions
     : [
-        // A Concierge chat is renamed in its quick bar and the chat list.
+        // A Concierge chat is renamed in the chat list.
         ...(concierge
           ? []
           : [
@@ -3307,13 +3316,6 @@ export function Chat({
       <ConciergeQuickBar
         key={mainSessionId}
         chatId={mainSessionId}
-        keptName={
-          isMainChat
-            ? t("recentChats.mainChat", { ns: "common" })
-            : appMainChat
-              ? (appChatName ?? "")
-              : undefined
-        }
         model={
           chatModelPickable
             ? {
