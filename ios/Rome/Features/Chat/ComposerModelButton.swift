@@ -180,7 +180,7 @@ struct ComposerModelPanel: View {
 
 /// A pressed control shows a soft fill at once and lets go slowly, so a quick
 /// tap is seen too.
-private struct SoftPressStyle<S: Shape>: ButtonStyle {
+struct SoftPressStyle<S: Shape>: ButtonStyle {
     let shape: S
     let inset: CGFloat
 

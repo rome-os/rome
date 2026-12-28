@@ -1,0 +1,32 @@
+[
+  {
+    "case": "two devices in one message",
+    "text": "@Macbook 桌面上的 report.key 转成 PDF，放到@macmini",
+    "picked": [{ "id": "24674d86", "label": "Macbook" }, { "id": "461b6b0a", "label": "macmini" }],
+    "sent": "[@Macbook](#rome-device=24674d86) 桌面上的 report.key 转成 PDF，放到[@macmini](#rome-device=461b6b0a)"
+  },
+  {
+    "case": "the longest name wins",
+    "text": "@iPhone 17 Pro and @iPhone",
+    "picked": [{ "id": "a", "label": "iPhone" }, { "id": "b", "label": "iPhone 17 Pro" }],
+    "sent": "[@iPhone 17 Pro](#rome-device=b) and [@iPhone](#rome-device=a)"
+  },
+  {
+    "case": "two devices with one name",
+    "text": "@Pixel to @Pixel (2)",
+    "picked": [{ "id": "a", "label": "Pixel" }, { "id": "b", "label": "Pixel (2)" }],
+    "sent": "[@Pixel](#rome-device=a) to [@Pixel (2)](#rome-device=b)"
+  },
+  {
+    "case": "an edited name and a mail address stay text",
+    "text": "@Macbook2 ray@Macbook @Macbook?",
+    "picked": [{ "id": "a", "label": "Macbook" }],
+    "sent": "@Macbook2 ray@Macbook [@Macbook](#rome-device=a)?"
+  },
+  {
+    "case": "a picked device whose name was deleted",
+    "text": "what is on my disk",
+    "picked": [{ "id": "a", "label": "Macbook" }],
+    "sent": "what is on my disk"
+  }
+]

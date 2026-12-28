@@ -221,6 +221,8 @@ final class Workspace {
     let aiModel: AIModelStore
     /// What a chat's model menu offers.
     let modelOptions: ModelOptionsStore
+    /// The devices `@` offers in a message field.
+    let chatDevices: ChatDevicesStore
     /// The voice and speed a voice conversation speaks with, as Settings'
     /// Voice row and page show them.
     let conversationVoice: ConversationVoiceModel
@@ -243,6 +245,7 @@ final class Workspace {
         voiceConversation = VoiceConversationController()
         aiModel = AIModelStore(backend: backend)
         modelOptions = ModelOptionsStore(backend: backend)
+        chatDevices = ChatDevicesStore(backend: backend)
         conversationVoice = ConversationVoiceModel(backend: backend)
         release = InstanceRelease(backend: backend, host: host, defaults: defaults)
         // Beside the drafts: a test's drafts in a temporary folder bring their transcripts along.

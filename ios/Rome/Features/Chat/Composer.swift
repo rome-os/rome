@@ -8,6 +8,7 @@ import SwiftUI
 /// one is offered; during a conversation, its end, which moves before Mute
 /// while typed words wait to be sent.
 struct Composer: View {
+    /// The draft. A device picked with `@` is its link here and `@name` in the field.
     @Binding var text: String
     let placeholder: String
     /// Set when `placeholder` names something: a long name is shortened to fit.
@@ -20,6 +21,9 @@ struct Composer: View {
     /// The chat's model, which the open field names and changes; nil where it
     /// picks none: a task chat, and a new chat before its first message.
     var model: ChatModel? = nil
+    /// The guardian's devices, which `@` offers; nil where the chat takes none:
+    /// a task chat.
+    var devices: ChatDevicesStore? = nil
     /// The instance's voice input; nil (demo data, previews) shows no control.
     var voiceInput: VoiceInputService? = nil
     /// The chat this field writes in, so voice input stopped by leaving it
@@ -55,12 +59,22 @@ struct Composer: View {
     /// `ComposerModelPanel` is open over the field.
     @State private var choosingModel = false
     @State private var place = ComposerPlace()
+    @State private var mention = DeviceMention()
     /// Under the screen's top edge and over the field, for `ComposerModelPanel`.
     private var roomAbove: CGFloat {
         place.field.minY - (Self.window?.safeAreaInsets.top ?? 0) - 16
     }
     private static var window: UIWindow? {
         UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+    }
+    /// The draft as the field shows it.
+    private var shown: Binding<String> {
+        Binding { DeviceMentions.shown(text).text } set: { text = mention.draft(for: $0, replacing: text) }
+    }
+    /// The devices the `@` being typed offers; none closes the menu.
+    private var mentioned: [ChatDevice] {
+        guard let devices, focused, onScreen, !voice.active else { return [] }
+        return mention.matches(devices)
     }
     /// Only the open field shows the model: a resting one stays plain.
     private var showsModel: Bool { model != nil && usesRows && !voice.active && !callHere && !press.motion.aloft }
@@ -232,6 +246,21 @@ struct Composer: View {
             .alignmentGuide(.top) { $0[.bottom] + 8 }
             .animation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.26, extraBounce: 0.08), value: choosingModel)
         }
+        .overlay(alignment: .topLeading) {
+            let mentioned = mentioned
+            ZStack(alignment: .bottomLeading) {
+                if !mentioned.isEmpty {
+                    DeviceMentionPanel(devices: mentioned, thisDevice: devices?.thisDevice, maxHeight: min(320, max(roomAbove, 150))) {
+                        mention.pick($0, in: shown.wrappedValue, handle: textHandle)
+                    }
+                    .transition(reduceMotion ? .opacity : .scale(scale: 0.9, anchor: .bottomLeading).combined(with: .opacity))
+                }
+            }
+            .alignmentGuide(.top) { $0[.bottom] + 8 }
+            .animation(.easeOut(duration: 0.15), value: mentioned.isEmpty)
+        }
+        // Read only while an `@` is being typed.
+        .task(id: mention.token != nil) { if mention.token != nil { await devices?.watch() } }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place.field = $0 }
         .onChange(of: showsModel) { _, shows in if !shows { choosingModel = false } }
         .onChange(of: text) { choosingModel = false }
@@ -404,7 +433,7 @@ struct Composer: View {
     // One editor and one set of controls retain focus and move through the morph.
     private var editor: some View {
         ComposerTextView(
-            text: $text,
+            text: shown,
             focused: $focused,
             placeholder: holding ? String(localized: "Listening") : placeholder,
             named: holding ? nil : named,
@@ -423,6 +452,7 @@ struct Composer: View {
                 call?.edited(in: conversationKey)
                 hint = nil
             },
+            onCursor: { mention.cursorMoved(in: $0, to: $1) },
             expanded: expanded && !holding,
             compactWidth: compactWidth,
             onMeasure: { multiple, height, overflow in
@@ -556,7 +586,7 @@ struct Composer: View {
             call?.edited(in: conversationKey)
             hint = nil
             slotRoomListening = slotRoom
-            voice.start(service: voiceInput, chat: voiceKey, field: voiceField, text: $text, handle: textHandle)
+            voice.start(service: voiceInput, chat: voiceKey, field: voiceField, text: shown, handle: textHandle)
         }
         // An empty Send's place folds away as Stop ends a task chat's turn,
         // which can bring voice input under the second tap of a double tap.
@@ -635,7 +665,7 @@ struct Composer: View {
                 if attachments?.isPreparing ?? false { voice.stop() } else { stopAndSend(needsWords: true) }
             case .cancel:
                 withAnimation(holdAnimation) {
-                    voice.discard(service: voiceInput, chat: voiceKey, text: $text, handle: textHandle)
+                    voice.discard(service: voiceInput, chat: voiceKey, text: shown, handle: textHandle)
                 }
             case .edit:
                 keepsKeyboard = true

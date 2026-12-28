@@ -8091,6 +8091,16 @@
         }
       }
     },
+    "This device" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此设备"
+          }
+        }
+      }
+    },
     "This iPhone" : {
       "localizations" : {
         "zh-Hans" : {

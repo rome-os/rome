@@ -487,10 +487,14 @@ enum MarkdownParser {
     /// round nor hold an image, so `TaskChipRenderer` draws the fill behind the
     /// chip's runs; on iOS 17, which has no text renderer, the mark sits just
     /// before the tinted name.
+    ///
+    /// A link to a device, `[@name](#rome-device=ID)`, is the same chip with a
+    /// device mark and the link's own text, and opens nothing
+    /// (docs/domains/chats.md#device-link).
     @MainActor
     static func text(_ source: String, linksAsText: Bool, tasks: TaskLinkStore?, marks: TaskMarkStyle) -> Text {
         let styled = inline(source, linksAsText: linksAsText)
-        guard !linksAsText, let tasks, source.contains(TaskLink.prefix) else { return Text(styled) }
+        guard !linksAsText, hasChips(source, tasks: tasks) else { return Text(styled) }
         var out: Text?
         var plain = AttributedString()
         // The last character drawn: a chip takes a space before it only after text.
@@ -502,13 +506,20 @@ enum MarkdownParser {
             plain = AttributedString()
         }
         for run in styled.runs {
-            guard let url = run.link, let id = TaskLink.chatId(of: url) else {
+            let device = DeviceLink.deviceId(ofHref: run.link?.absoluteString)
+            let task = tasks == nil ? nil : run.link.flatMap(TaskLink.chatId(of:))
+            guard device != nil || task != nil else {
                 plain.append(styled[run.range])
                 continue
             }
             flush()
             let written = String(styled[run.range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
-            let chip = chip(id: id, written: written, tasks: tasks, marks: marks, spaced: TaskLink.spacesChip(after: previous))
+            let spaced = TaskLink.spacesChip(after: previous)
+            let chip = if let task, let tasks {
+                chip(id: task, written: written, tasks: tasks, marks: marks, spaced: spaced)
+            } else {
+                deviceChip(id: device ?? "", name: written, size: marks.size, color: Palette.fg, fill: Palette.taskChip, spaced: spaced)
+            }
             previous = "\u{00A0}"
             out = out.map { $0 + chip } ?? chip
         }
@@ -534,6 +545,46 @@ enum MarkdownParser {
             chip = marks.mark(info) + Text(name)
         }
         return spaced ? Text(verbatim: " ") + chip : chip
+    }
+
+    /// Whether `source` may hold a chip: a task link in a chat that knows its
+    /// tasks, or a device link.
+    static func hasChips(_ source: String, tasks: TaskLinkStore?) -> Bool {
+        tasks != nil && source.contains(TaskLink.prefix) || source.contains(DeviceLink.prefix)
+    }
+
+    @MainActor
+    private static func deviceChip(id: String, name: String, size: CGFloat, color: Color, fill: Color, spaced: Bool) -> Text {
+        var label = AttributedString("\u{00A0}\(name)\u{00A0}")
+        label.foregroundColor = color
+        let mark = Text(Image(systemName: DeviceLink.symbol)).font(.system(size: size)).foregroundColor(color)
+        let chip: Text
+        if #available(iOS 18.0, *) {
+            chip = (Text(verbatim: "\u{00A0}") + mark + Text(label)).customAttribute(TaskChipRun(id: DeviceLink.prefix + id))
+        } else {
+            label.backgroundColor = fill
+            chip = mark + Text(label)
+        }
+        return spaced ? Text(verbatim: " ") + chip : chip
+    }
+
+    /// The guardian's own words, shown as written, with each device link in
+    /// them as its chip.
+    @MainActor
+    static func sent(_ words: String, size: CGFloat, color: Color, fill: Color) -> Text {
+        var out = Text(verbatim: "")
+        var previous: Character?
+        for piece in DeviceLink.pieces(of: words) {
+            switch piece {
+            case .text(let text):
+                out = out + Text(verbatim: text)
+                previous = text.last
+            case .device(let id, let label):
+                out = out + deviceChip(id: id, name: "@\(label)", size: size, color: color, fill: fill, spaced: TaskLink.spacesChip(after: previous))
+                previous = "\u{00A0}"
+            }
+        }
+        return out
     }
 
     /// The blocks with each image and picture set drawn as its description,
@@ -1149,7 +1200,7 @@ struct MarkdownParagraph: View {
 
     /// Whether this paragraph may draw a chip; the rest keep the plain text drawing.
     private var hasChips: Bool {
-        !linksAsText && tasks != nil && source.contains(TaskLink.prefix)
+        !linksAsText && MarkdownParser.hasChips(source, tasks: tasks)
     }
 
     /// Whether a chip in this paragraph is active and its ring may turn.

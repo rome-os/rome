@@ -185,6 +185,12 @@ protocol RomeBackend: AnyObject, Sendable {
     func chatSession(_ id: String) async throws -> ChatSession
     /// The models a chat can be set to; not found on an older instance.
     func modelOptions() async throws -> ModelOptions
+    /// The guardian's devices, read once they say whether they are online.
+    func devices() async throws -> [ChatDevice]
+    /// The devices as the server last read them, at once; empty before it did.
+    func lastDevices() async throws -> [ChatDevice]
+    /// This phone's id among them; nil without a Cloud sign-in.
+    var thisDeviceId: String? { get }
     /// Sets the model a chat runs from its next turn: an option's id, or
     /// `ModelOptions.auto` to follow the default.
     func setModel(sessionId: String, _ selection: String) async throws -> ChatSession
@@ -707,6 +713,18 @@ final class LiveBackend: RomeBackend {
         try await client.get("/models")
     }
 
+    var thisDeviceId: String? { client.deviceId }
+
+    func devices() async throws -> [ChatDevice] {
+        let response: ChatDevicesResponse = try await client.get("/devices")
+        return response.devices
+    }
+
+    func lastDevices() async throws -> [ChatDevice] {
+        let response: ChatDevicesResponse = try await client.get("/devices/last")
+        return response.devices
+    }
+
     func setModel(sessionId: String, _ selection: String) async throws -> ChatSession {
         let data = try await client.patch("/chat/sessions/\(escape(sessionId))/model", json: .object(["largeModelSelection": .string(selection)]))
         do { return try JSONDecoder().decode(ChatSession.self, from: data) } catch { throw APIError.decoding }
@@ -1132,6 +1150,9 @@ extension RomeBackend {
     func setDefaultProvider(_ provider: DefaultModelProvider, moveExisting: Bool) async throws { throw APIError.notFound }
     func chatSession(_ id: String) async throws -> ChatSession { throw APIError.notFound }
     func modelOptions() async throws -> ModelOptions { throw APIError.notFound }
+    func devices() async throws -> [ChatDevice] { throw APIError.notFound }
+    func lastDevices() async throws -> [ChatDevice] { throw APIError.notFound }
+    var thisDeviceId: String? { nil }
     func setModel(sessionId: String, _ selection: String) async throws -> ChatSession { throw APIError.notFound }
     func romeCredits() async throws -> RomeCreditsResponse.Credits? { nil }
     func claudeLoginSocket() -> LoginSocket? { nil }

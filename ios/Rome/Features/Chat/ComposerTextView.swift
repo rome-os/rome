@@ -28,6 +28,9 @@ struct ComposerTextView: UIViewRepresentable {
     /// Called on each change the guardian makes, typed, pasted or deleted. Text
     /// the app sets (a restored draft, a send clearing the field) is not one.
     var onEdit: () -> Void = {}
+    /// Gets the field's text and where its cursor is (UTF-16), nil while text
+    /// is selected, on each edit and each move of the cursor.
+    var onCursor: (String, Int?) -> Void = { _, _ in }
 
     var expanded = false
     var compactWidth: CGFloat = 240
@@ -197,6 +200,7 @@ struct ComposerTextView: UIViewRepresentable {
             parent.text = textView.text
             parent.committedText?.wrappedValue = Self.committed(in: textView)
             parent.onEdit()
+            reportCursor(in: textView)
             (textView as? PastingTextView)?.setNeedsDisplay()
             if textView.isScrollEnabled { textView.scrollRangeToVisible(textView.selectedRange) }
         }
@@ -214,6 +218,12 @@ struct ComposerTextView: UIViewRepresentable {
             // Only the guardian's own: text the app sets moves the selection too.
             guard textView.isFirstResponder else { return }
             parent.handle?.caret = textView.selectedRange
+            reportCursor(in: textView)
+        }
+
+        private func reportCursor(in textView: UITextView) {
+            let range = textView.selectedRange
+            parent.onCursor(textView.text, range.length == 0 ? range.location : nil)
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {

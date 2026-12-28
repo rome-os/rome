@@ -1068,6 +1068,21 @@ final class DemoBackend: RomeBackend {
         return ChatSession(id: id, name: "", followsDefault: pin == nil, pinnedModel: pin, nextModel: pin?.model ?? Self.autoModel, autoModel: pin == nil ? nil : Self.autoModel, savedReasoningEffort: chats[id]?.triggerKind == "concierge" ? "medium" : nil)
     }
 
+    var thisDeviceId: String? { "demo-iphone" }
+
+    func devices() async throws -> [ChatDevice] {
+        let seen = { (minutes: Double) in RomeDate.string(Date(timeIntervalSinceNow: -60 * minutes)) }
+        return [
+            ChatDevice(id: "demo-mac", name: "MacBook Pro", platform: "macos", status: "connected"),
+            ChatDevice(id: "demo-iphone", name: "iPhone 18", platform: "ios", status: "connected"),
+            ChatDevice(id: "demo-mini", name: "Mac mini", platform: "macos", status: "connected"),
+            ChatDevice(id: "demo-pc", name: "Windows PC", platform: "windows", status: "not_connected", lastSeenAt: seen(125)),
+            ChatDevice(id: "demo-pixel", name: "Pixel 12", platform: "android", status: "not_connected", lastSeenAt: seen(25)),
+        ]
+    }
+
+    func lastDevices() async throws -> [ChatDevice] { [] }
+
     private static let autoModel = "gpt-6.3-astra"
 
     func modelOptions() async throws -> ModelOptions {

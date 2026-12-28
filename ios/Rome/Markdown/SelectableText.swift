@@ -66,6 +66,35 @@ enum SelectableText {
         ]))
     }
 
+    /// The guardian's own words as `MarkdownParser.sent` draws them: plain,
+    /// with each device link in them as its chip.
+    static func sent(_ words: String, style: SelectableTextStyle) -> NSAttributedString {
+        guard words.contains(DeviceLink.prefix) else { return plain(words, style: style) }
+        let out = NSMutableAttributedString()
+        for piece in DeviceLink.pieces(of: words) {
+            switch piece {
+            case .text(let text): out.append(plain(text, style: style))
+            case .device(_, let label):
+                let attributes = plain("x", style: style).attributes(at: 0, effectiveRange: nil)
+                appendDeviceChip("@\(label)", attributes: attributes, size: style.scaled(style.fontSize * 0.8), to: out)
+            }
+        }
+        return out
+    }
+
+    /// A device link's chip, with the width it takes on screen: a space after
+    /// text, then (from iOS 18) a no-break space, the mark, and the name
+    /// between no-break spaces.
+    private static func appendDeviceChip(_ name: String, attributes: [NSAttributedString.Key: Any], size: CGFloat, to out: NSMutableAttributedString) {
+        var lead = TaskLink.spacesChip(after: out.string.last) ? " " : ""
+        if #available(iOS 18.0, *) { lead += "\u{00A0}" }
+        if !lead.isEmpty { out.append(NSAttributedString(string: lead, attributes: attributes)) }
+        var mark = attributes
+        mark[.attachment] = symbolMark(DeviceLink.symbol, size: size)
+        out.append(NSAttributedString(string: "\u{FFFC}", attributes: mark))
+        out.append(NSAttributedString(string: "\u{00A0}\(name)\u{00A0}", attributes: attributes))
+    }
+
     /// The message's blocks as segments: each run of text blocks one text
     /// view, each code block one, and the rest drawn as they are.
     static func segments(_ blocks: [MarkdownBlock], style: SelectableTextStyle, tasks: TaskLinkStore? = nil) -> [SelectableSegment] {
@@ -222,6 +251,11 @@ enum SelectableText {
             ]
             if intent.contains(.code) { attributes[.backgroundColor] = UIColor(Palette.fill) }
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+            if DeviceLink.deviceId(ofHref: run.link?.absoluteString) != nil {
+                attributes[.backgroundColor] = UIColor(Palette.taskChip)
+                appendDeviceChip(text.trimmingCharacters(in: .whitespacesAndNewlines), attributes: attributes, size: (size * 0.8).rounded(), to: out)
+                continue
+            }
             if let url = run.link {
                 if chips, let tasks, let id = TaskLink.chatId(of: url) {
                     let written = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -258,12 +292,19 @@ enum SelectableText {
     /// ring, at the size and on the baseline `TaskMarkStyle.mark` draws it,
     /// so the chip takes the same width in the text view as on screen.
     static func chipMark(_ info: TaskLinkInfo, size: CGFloat) -> NSTextAttachment {
-        let attachment = NSTextAttachment()
         if info.tone == .running {
+            let attachment = NSTextAttachment()
             let image = TaskMarkRing.image(size: size, frame: 0)
             attachment.image = image
             attachment.bounds = CGRect(x: 0, y: -size * 0.09, width: image.size.width, height: image.size.height)
-        } else if let image = UIImage(systemName: info.symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: size)) {
+            return attachment
+        }
+        return symbolMark(info.symbol, size: size)
+    }
+
+    private static func symbolMark(_ symbol: String, size: CGFloat) -> NSTextAttachment {
+        let attachment = NSTextAttachment()
+        if let image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: size)) {
             attachment.image = image
             attachment.bounds = CGRect(x: 0, y: -(image.baselineOffsetFromBottom ?? 0), width: image.size.width, height: image.size.height)
         }

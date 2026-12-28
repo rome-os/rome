@@ -107,6 +107,7 @@ struct TaskChipRun: TextAttribute {
 /// the name sit on the same fill and the line grows no taller.
 @available(iOS 18.0, *)
 struct TaskChipRenderer: TextRenderer {
+    var fill: Color = Palette.taskChip
     /// The web chip's corner (`rounded-4`).
     static let cornerRadius: CGFloat = 4
 
@@ -117,11 +118,11 @@ struct TaskChipRenderer: TextRenderer {
             var chip: String?
             var minX: CGFloat = 0
             var maxX: CGFloat = 0
-            func fill() {
+            func drawFill() {
                 guard chip != nil else { return }
                 let rect = CGRect(x: minX, y: bounds.minY, width: maxX - minX, height: bounds.height)
                 let shape = Path(roundedRect: rect, cornerRadius: Self.cornerRadius, style: .continuous)
-                context.fill(shape, with: .color(Palette.taskChip))
+                context.fill(shape, with: .color(fill))
                 chip = nil
             }
             for run in line {
@@ -132,14 +133,14 @@ struct TaskChipRenderer: TextRenderer {
                     maxX = max(maxX, rect.maxX)
                     continue
                 }
-                fill()
+                drawFill()
                 if let id {
                     chip = id
                     minX = rect.minX
                     maxX = rect.maxX
                 }
             }
-            fill()
+            drawFill()
             context.draw(line)
         }
     }
