@@ -30,7 +30,6 @@ import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.Diagrams
 import cc.romeos.mobile.chat.Picture
-import coil3.compose.AsyncImage
 
 private val DiagramCorner = RoundedCornerShape(14.dp)
 
@@ -52,8 +51,11 @@ fun MarkdownDiagram(source: String, fallback: @Composable () -> Unit) {
     var drawing by remember(key) { mutableStateOf(DiagramRenderer.cached(context, key)) }
     // How many times this row found a kept picture that did not decode.
     var broken by remember(key) { mutableIntStateOf(0) }
+    val ended = rememberChatImageLoad(key, broken)
     LaunchedEffect(key, broken) {
         if (drawing == null) drawing = DiagramRenderer.draw(context, key, source, theme, density.density)
+        // One that cannot be drawn shows its source, in an image too.
+        ended(true)
     }
     val shown = drawing
     if (shown == null) {
@@ -75,7 +77,7 @@ fun MarkdownDiagram(source: String, fallback: @Composable () -> Unit) {
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val (width, height) = Diagrams.shown(shown.width * density.fontScale, shown.height * density.fontScale, maxWidth.value)
-            AsyncImage(
+            MessagePicture(
                 model = shown.link,
                 contentDescription = null,
                 contentScale = ContentScale.Fit,

@@ -47,6 +47,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -106,6 +107,7 @@ import cc.romeos.mobile.chat.Pictures
 import cc.romeos.mobile.chat.shareSheet
 import cc.romeos.mobile.net.Http
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.request.ImageRequest
 import com.mikepenz.markdown.coil3.Coil3ImageTransformerImpl
 import com.mikepenz.markdown.model.ImageData
@@ -164,8 +166,16 @@ class ViewerImages(val onOpen: (String) -> Unit) : ImageTransformer {
     @Composable
     override fun transform(link: String): ImageData {
         if (ChatLinks.media(link) != null) return ImageData(MediaSpace)
-        return Coil3ImageTransformerImpl.transform(Pictures.address(link, ImageAuth.session?.origin, Pictures.CHAT_WIDTH))
-            .copy(modifier = Modifier.clickable { onOpen(link) })
+        val image = Coil3ImageTransformerImpl.transform(Pictures.address(link, ImageAuth.session?.origin, Pictures.CHAT_WIDTH))
+        (image.painter as? AsyncImagePainter)?.let { painter ->
+            val ended = rememberChatImageLoad(link)
+            val state by painter.state.collectAsState()
+            LaunchedEffect(state) {
+                if (state is AsyncImagePainter.State.Success) ended(true)
+                if (state is AsyncImagePainter.State.Error) ended(false)
+            }
+        }
+        return image.copy(modifier = Modifier.clickable { onOpen(link) })
     }
 
     @Composable
@@ -624,7 +634,7 @@ internal class Zoom {
  * cache for a share, named for what it is. Requests to the open Rome carry its session
  * (`ImageAuth`), as the chat's pictures do.
  */
-private object PictureFiles {
+internal object PictureFiles {
     private val http get() = Http.pictures
 
     data class Head(val size: Long?, val type: String?)

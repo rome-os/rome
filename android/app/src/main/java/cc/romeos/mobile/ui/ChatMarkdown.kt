@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.Layout
@@ -76,6 +77,7 @@ import org.intellij.markdown.MarkdownTokenTypes
 import org.intellij.markdown.ast.ASTNode
 import org.intellij.markdown.flavours.gfm.GFMElementTypes
 import org.intellij.markdown.flavours.gfm.GFMTokenTypes
+import kotlin.math.roundToInt
 
 /*
  * A chat message's Markdown, laid out as the iOS app draws it (ios/Rome/Markdown/Markdown.swift
@@ -298,9 +300,10 @@ private fun Header(model: MarkdownComponentModel, style: () -> TextStyle) {
     }
 }
 
-/** A fenced code block: 13 sp monospace, unwrapped in a sideways scroll, on the fill with 14 dp corners. */
+/** A fenced code block: 13 sp monospace, unwrapped in a sideways scroll, on the fill with 14 dp corners. In an image of the chat it wraps. */
 @Composable
 private fun CodePanel(code: String) {
+    val still = LocalChatImageLoads.current != null
     Box(
         Modifier
             .fillMaxWidth()
@@ -310,8 +313,8 @@ private fun CodePanel(code: String) {
             code,
             style = LocalMarkdownTypography.current.code,
             color = MaterialTheme.colorScheme.onSurface,
-            softWrap = false,
-            modifier = Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp),
+            softWrap = still,
+            modifier = (if (still) Modifier else Modifier.horizontalScroll(rememberScrollState())).padding(horizontal = 16.dp, vertical = 14.dp),
         )
     }
 }
@@ -390,10 +393,14 @@ private val MaxColumn = 220.dp
 /** The space between a table's columns. */
 private val ColumnGap = 16.dp
 
+/** The same in an image, where the columns share the bubble's width, and the smallest such a table is drawn. */
+private val FitGap = 10.dp
+private const val SmallestTable = 0.7f
+
 /**
  * A table: the header in medium weight, hairlines between rows, no borders or fills. Each column is
  * as wide as its widest cell up to [MaxColumn], past which its cells wrap; wider than the bubble, it
- * scrolls sideways inside it.
+ * scrolls sideways inside it. In an image of the chat its columns share the bubble's width.
  */
 @Composable
 private fun Table(model: MarkdownComponentModel) {
@@ -406,8 +413,9 @@ private fun Table(model: MarkdownComponentModel) {
     val aligns = remember(model.node, model.content) { alignments(model.node, model.content) }
     val style = model.typography.table
     val line = surfaceColors().hair
-    Box(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-        TableLayout(columns = columns, rows = rows.size, line = line) {
+    val still = LocalChatImageLoads.current != null
+    Box(if (still) Modifier else Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+        TableLayout(columns = columns, rows = rows.size, line = line, fit = still) {
             for ((rowIndex, row) in rows.withIndex()) {
                 for (column in 0 until columns) {
                     val cell = row.getOrNull(column)
@@ -437,10 +445,12 @@ private fun Table(model: MarkdownComponentModel) {
 
 /**
  * Lays a table's cells (row by row, `columns` to a row) in a grid: each column as wide as its
- * widest cell up to [MaxColumn], [ColumnGap] between columns, a hairline between rows.
+ * widest cell up to [MaxColumn], [ColumnGap] between columns, a hairline between rows. With `fit`
+ * the columns share the width offered ([tableWidths]), and a table whose longest words need more
+ * is drawn smaller.
  */
 @Composable
-private fun TableLayout(columns: Int, rows: Int, line: Color, content: @Composable () -> Unit) {
+private fun TableLayout(columns: Int, rows: Int, line: Color, fit: Boolean, content: @Composable () -> Unit) {
     var rowTops = IntArray(0)
     Layout(
         content = content,
@@ -450,30 +460,45 @@ private fun TableLayout(columns: Int, rows: Int, line: Color, content: @Composab
                 drawLine(line, Offset(0f, top - stroke / 2), Offset(size.width, top - stroke / 2), stroke)
             }
         },
-    ) { measurables, _ ->
+    ) { measurables, constraints ->
         val cap = MaxColumn.roundToPx()
-        val widths = IntArray(columns) { column ->
+        val ideal = IntArray(columns) { column ->
             (0 until rows).maxOf { row -> measurables[row * columns + column].maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(cap) }
         }
+        val gap = (if (fit) FitGap else ColumnGap).roundToPx()
+        val gaps = gap * (columns - 1).coerceAtLeast(0)
+        val least = IntArray(columns) { column ->
+            if (!fit) 0 else (0 until rows).maxOf { row -> measurables[row * columns + column].minIntrinsicWidth(Constraints.Infinity) }.coerceAtMost(ideal[column])
+        }
+        val scale = if (fit) (constraints.maxWidth.toFloat() / (least.sum() + gaps).coerceAtLeast(1)).coerceIn(SmallestTable, 1f) else 1f
+        val widths = if (fit) tableWidths(ideal, least, (constraints.maxWidth / scale).toInt() - gaps) else ideal
         val placeables = measurables.mapIndexed { index, measurable ->
             val width = widths[index % columns]
             measurable.measure(Constraints(minWidth = width, maxWidth = width))
         }
-        val gap = ColumnGap.roundToPx()
         // A row's cells line up on their first line's baseline, as iOS's grid rows do: a Latin cell
         // and a Chinese one start their text at different heights.
         fun baseline(index: Int) = placeables[index][FirstBaseline].takeIf { it != AlignmentLine.Unspecified } ?: 0
         val baselines = IntArray(rows) { row -> (0 until columns).maxOf { baseline(row * columns + it) } }
         val heights = IntArray(rows) { row -> (0 until columns).maxOf { placeables[row * columns + it].height + baselines[row] - baseline(row * columns + it) } }
         val tops = IntArray(rows).also { for (row in 1 until rows) it[row] = it[row - 1] + heights[row - 1] }
-        rowTops = tops
-        val width = widths.sum() + gap * (columns - 1).coerceAtLeast(0)
-        layout(width, heights.sum()) {
+        rowTops = IntArray(rows) { (tops[it] * scale).roundToInt() }
+        val width = widths.sum() + gaps
+        layout((width * scale).roundToInt(), (heights.sum() * scale).roundToInt()) {
             for ((index, placeable) in placeables.withIndex()) {
                 val row = index / columns
                 val column = index % columns
                 val x = (0 until column).sumOf { widths[it] + gap }
-                placeable.place(x, tops[row] + baselines[row] - baseline(index))
+                val y = tops[row] + baselines[row] - baseline(index)
+                if (scale == 1f) {
+                    placeable.place(x, y)
+                } else {
+                    placeable.placeWithLayer((x * scale).roundToInt(), (y * scale).roundToInt()) {
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = TransformOrigin(0f, 0f)
+                    }
+                }
             }
         }
     }

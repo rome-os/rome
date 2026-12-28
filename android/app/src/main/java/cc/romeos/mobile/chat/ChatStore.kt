@@ -640,6 +640,9 @@ class ChatStore(
         scope.launch { readThread(focus) }
     }
 
+    /** The turns of the rows shown now, which share mode picks. */
+    fun shareTurns(): ShareTurns = ShareTurns.of(messages, _state.value.rows)
+
     /** The chain closes: the chat under it shows again as it was. */
     fun closeThread() {
         if (thread == null) return

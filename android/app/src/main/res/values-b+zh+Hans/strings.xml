@@ -182,6 +182,15 @@
     <string name="image">图片</string>
     <string name="diagram">图表</string>
     <string name="share">分享</string>
+    <string name="select_turn">选择这一轮</string>
+    <string name="selected_count">已选择 %1$d 项</string>
+    <string name="create_image">生成图片</string>
+    <string name="creating_image">生成中…</string>
+    <string name="image_picture_failed">有图片没加载出来，请重试，或取消选择它所在的消息。</string>
+    <string name="image_too_long">内容太长，一张图片放不下，请少选几条。</string>
+    <string name="image_failed">图片没有生成成功。</string>
+    <string name="image_saved">已保存到相册</string>
+    <string name="image_save_failed">图片没有保存成功。</string>
     <string name="view_original">查看原图（%1$s MB）</string>
     <string name="page_of">第 %1$d 张，共 %2$d 张</string>
 

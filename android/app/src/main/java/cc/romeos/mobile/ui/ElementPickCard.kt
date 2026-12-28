@@ -45,7 +45,6 @@ import cc.romeos.mobile.chat.ElementPick
 import cc.romeos.mobile.chat.Picture
 import cc.romeos.mobile.chat.Pictures
 import cc.romeos.mobile.chat.Upload
-import coil3.compose.AsyncImage
 import kotlin.math.abs
 
 /** As wide as the web's card, at phone scale (iOS `ElementPickCard.width`). */
@@ -167,7 +166,7 @@ private fun PickPicture(picture: Upload, onOpen: (String) -> Unit) {
     var pixels by remember(address) { mutableStateOf(PictureSizes[address]) }
     val height = pixels?.let { (CardWidth * (it.height / it.width)).coerceAtMost(PictureMaxHeight) } ?: (CardWidth * 0.75f)
     val openPicture = stringResource(R.string.pick_open_picture)
-    AsyncImage(
+    MessagePicture(
         model = address,
         contentDescription = picture.name,
         contentScale = ContentScale.Crop,

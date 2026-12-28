@@ -47,9 +47,8 @@ import kotlinx.coroutines.launch
  * With animations removed in the system settings it stays still, and a tap only blinks.
  */
 @Composable
-fun Mascot(modifier: Modifier = Modifier, alive: Boolean = false, blinks: Boolean = false, pokes: Int = 0) {
+fun Mascot(modifier: Modifier = Modifier, alive: Boolean = false, blinks: Boolean = false, pokes: Int = 0, ink: Color = MaterialTheme.colorScheme.onBackground) {
     val canMove = ValueAnimator.areAnimatorsEnabled()
-    val ink = MaterialTheme.colorScheme.onBackground
     val screen = MaterialTheme.colorScheme.background
     val box = Modifier.aspectRatio(MascotPaths.WIDTH / MascotPaths.HEIGHT)
     if (alive && canMove) {
