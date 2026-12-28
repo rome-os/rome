@@ -37,6 +37,7 @@ import { CATCH_UP_LIMIT, catchUpPrompt } from "../domain/catch-up.js";
 import {
   handoffSections,
   HANDOFF_RECENT_TOKENS,
+  recentWithin,
   LIGHT_HANDOFF,
   lightHandoffCap,
   type RenewalHandoffs,
@@ -1569,7 +1570,12 @@ async function lightReplayTooLarge(
       if (!transcript) return false;
       // Short turns can fit the token budget but span more than one page.
       const page = await deps.handoffs.context(chatId, "", { recentSince: held.since });
-      return page.recent.length < context.recent.length;
+      // The rendered page also shortens individual assistant replies.
+      const { shown } = recentWithin(page.recent, cap);
+      return (
+        shown.length !== context.recent.length ||
+        shown.some((m, i) => m.text !== context.recent[i]?.text)
+      );
     }
     deps.log.info("session_handoff.light_too_large", {
       oldSessionId: retired.id,
@@ -1818,11 +1824,9 @@ async function openSession(
       }
       // Only in memory until the fresh backend opens: a failed open writes
       // nothing, and the next cold open tries again.
-      const inherit =
-        handsOff &&
-        reason !== "setup" &&
-        !handoff &&
-        (resumed.provider === "opencode" || !!openCodePick);
+      // Null on a reset means start fresh. An unsuccessful note still
+      // carries recent history, even if another provider opens it later.
+      const inherit = handsOff && reason !== "setup" && !handoff;
       const successor = resumed.replace({
         setup: setupNow ?? resumed.setup ?? undefined,
         reason,
@@ -2501,7 +2505,7 @@ async function openSession(
       !opts.isSubagent &&
       !config.codeBacked &&
       (policy.handoffOnRenewal || transcriptOnly)
-        ? policy.handoffOnRenewal && session.handoff === LIGHT_HANDOFF
+        ? policy.handoffOnRenewal && session.handoff === LIGHT_HANDOFF && (!reset || transcriptOnly)
           ? "held"
           : "recent"
         : undefined,
@@ -3742,8 +3746,10 @@ class AgentSessionImpl implements AgentSession {
         : null;
     if (this.carriesMessages === "held") {
       const held = await this.heldByPredecessor().catch(() => null);
-      if (held) {
-        const bounded = this.carriesActions || this.modelSession.providerId === "opencode";
+      const bounded = this.carriesActions || this.modelSession.providerId === "opencode";
+      // A transcript-only rotation writes no note. Its timestamp is not
+      // a history boundary: the earlier thread may itself have carried chat.
+      if (held && (!bounded || held.handoff)) {
         const context = await handoffs
           .context(
             sink.romeSessionId,
@@ -3815,7 +3821,7 @@ class AgentSessionImpl implements AgentSession {
     ) {
       this.carriesActions = true;
       const held = await heldBy(this.deps.sessionRepository, old).catch(() => null);
-      this.handoff ??= held?.handoff ?? undefined;
+      this.handoff ||= held?.handoff ?? undefined;
       return;
     }
     const handoff = new AbortController();

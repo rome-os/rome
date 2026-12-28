@@ -549,6 +549,7 @@ describe("continuation notice through Sessions", () => {
   it.each([
     "tokens",
     "page",
+    "reply",
   ])("lets GPT write its own note after leaving OpenCode when a thread exceeds the %s cap", async (cap) => {
     const oc = createProvider("opencode");
     const pick = "openai/gpt-6-luna";
@@ -560,6 +561,15 @@ describe("continuation notice through Sessions", () => {
     });
     const gpt = await acquire(make(), pick);
     await chatTurn(gpt, "remember the decision");
+    if (cap === "reply") {
+      await webchatRepo.addMessage(
+        randomUUID(),
+        CHAT,
+        "assistant",
+        JSON.stringify([{ type: "text", content: "x".repeat(6500) + "final decision" }]),
+        "decision",
+      );
+    }
     if (cap === "page") {
       for (let i = 0; i < 201; i++)
         await webchatRepo.addMessage(
@@ -583,6 +593,69 @@ describe("continuation notice through Sessions", () => {
     });
     await chatTurn(renewed, "continue");
     expect(openai.calls[3]?.prompt).toContain("<handoff>\ndone\n</handoff>");
+  });
+
+  it("retains recent messages across a transcript rotation and an idle renewal", async () => {
+    const policy = { freshSessionOnSetupChange: true, handoffOnRenewal: true };
+    Object.assign(loader.find(AGENT)!.definition, { policy });
+    const oc = createProvider("opencode", 1);
+    const selectionId = "opencode/google/gemini-3.8-flash";
+    const make = () =>
+      createManager({
+        opencode: oc.provider,
+        handoffs: (resolver) => ({ ...handoffsOver()(resolver), contextLimitTokens: 500 }),
+      });
+    const manager = make();
+    const first = await acquire(manager, selectionId);
+    await chatTurn(first, "first decision");
+    await rs.waitFor(async () =>
+      expect((await sessionRepository.session(first.sessionId))?.supersededFor).toBe("context"),
+    );
+    at(60);
+    await chatTurn(await acquire(manager, selectionId), "after rotation");
+    await managers.pop()!.shutdown();
+    at(900);
+    const next = await make().open(key, {
+      workingDir: directory,
+      threadContext,
+      selectionId,
+      resetPolicy: { mode: "idle", idleMinutes: 5 },
+    });
+    await chatTurn(next, "after idle");
+    expect(oc.calls).toHaveLength(3);
+    expect(oc.calls[2]?.prompt).toContain("first decision");
+    expect(oc.calls[2]?.prompt).toContain("after rotation");
+    expect(openai.calls).toHaveLength(0);
+  });
+
+  it("preserves the earlier conversation when both note writers fail before a provider switch", async () => {
+    Object.assign(loader.find(AGENT)!.definition, {
+      policy: { freshSessionOnSetupChange: true, handoffOnRenewal: true },
+    });
+    const oc = createProvider("opencode");
+    const fallback = rs.fn(async () => null);
+    const make = () =>
+      createManager({
+        opencode: oc.provider,
+        handoffs: (resolver) => ({ ...handoffsOver()(resolver), fallback }),
+      });
+    const selectionId = "openai/gpt-6-luna";
+    await chatTurn(await acquire(make(), selectionId), "before failed note");
+    await managers.pop()!.shutdown();
+    at(900);
+    openai.failing.next = 1;
+    const manager = make();
+    const next = await manager.open(key, {
+      workingDir: directory,
+      threadContext,
+      selectionId,
+      resetPolicy: { mode: "idle", idleMinutes: 5 },
+    });
+    expect(fallback).toHaveBeenCalledTimes(1);
+    await chatTurn(next, "after failed note");
+    await chatTurn(await acquire(manager, "opencode/google/gemini-3.8-flash"), "switch");
+    expect(oc.calls[0]?.prompt).toContain("before failed note");
+    expect(oc.calls[0]?.prompt).toContain("after failed note");
   });
 
   it("drains an accepted OpenCode turn when its first ownership save fails", async () => {
