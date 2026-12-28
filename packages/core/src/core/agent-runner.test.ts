@@ -5403,8 +5403,8 @@ describe("AgentRunner", () => {
           expect(renewed?.id).not.toBe(
             first.find((event) => event.type === "turn_start")?.sessionId,
           );
-          // An empty marker carries chat history without a written note.
-          expect(renewed?.handoff).toBe("");
+          // A blank marker carries recent chat history without a written note.
+          expect(renewed?.handoff?.trim()).toBe("");
           // The successor still reads the chat's open tasks and recent messages.
           expect(asked.context).toBe(1);
           expect(provider.calls.at(-1)?.prompt).toContain("<continuation>");

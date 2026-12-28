@@ -198,8 +198,9 @@ export class Session {
   }
   /**
    * The note the session it replaced wrote for it in a renewal: what was in
-   * progress, agreed and still open. Fixed for the session's life. Null when
-   * no renewal handoff was written. docs/concepts/sessions.md#handoff
+   * progress, agreed and still open. Fixed for the session's life. Blank
+   * markers distinguish inherited and recent-only context; null carries no
+   * note or marker. docs/concepts/sessions.md#handoff
    */
   get handoff(): string | null {
     return this.state.handoff;

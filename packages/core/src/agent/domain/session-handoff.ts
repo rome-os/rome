@@ -44,6 +44,13 @@ export const HANDOFF_REQUEST = [
  */
 export const LIGHT_HANDOFF = "";
 
+/**
+ * A reset whose note writers failed keeps recent messages, but must not
+ * inherit an older note. Written notes are trimmed and nonempty, so a
+ * single space stays distinct from both an inherited note and a fresh reset.
+ */
+export const RECENT_HANDOFF = " ";
+
 /** One message said in the chat, as the handoff reads it. */
 export interface RecentMessage {
   /** Who Rome knows the sender to be, such as the guardian or the agent

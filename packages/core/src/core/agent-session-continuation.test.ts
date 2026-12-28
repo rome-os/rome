@@ -474,6 +474,7 @@ describe("continuation notice through Sessions", () => {
     "setup",
     "idle",
     "idle then setup",
+    "switch before setup",
   ])("retains the original note across two OpenCode renewals: %s", async (kind) => {
     const policy = { freshSessionOnSetupChange: true, handoffOnRenewal: true };
     Object.assign(loader.find(AGENT)!.definition, { policy });
@@ -497,7 +498,7 @@ describe("continuation notice through Sessions", () => {
     await managers.pop()!.shutdown();
     for (const [i, prefix] of ["first change", "second change"].entries()) {
       at(900 * (i + 1));
-      const idle = kind === "idle" || (kind === "idle then setup" && i === 0);
+      const idle = kind === "idle" || (kind !== "setup" && i === 0);
       if (!idle) Object.assign(loader.find(AGENT)!.definition, { systemPromptPrefix: prefix });
       const session = await make().open(key, {
         workingDir: directory,
@@ -509,9 +510,12 @@ describe("continuation notice through Sessions", () => {
       expect(oc.calls[i]?.prompt).toContain("remember the original note");
       expect(oc.calls[i]?.prompt).toContain("after the note");
       expect(oc.calls[i]?.prompt).not.toContain("before the note");
+      if (kind === "switch before setup" && i === 0) {
+        await chatTurn(await acquire(managers.at(-1)!, gpt), "back on GPT");
+      }
       await managers.pop()!.shutdown();
     }
-    expect(openai.calls).toHaveLength(2);
+    expect(openai.calls).toHaveLength(kind === "switch before setup" ? 3 : 2);
   });
 
   it("preserves the note boundary through an OpenCode context rotation then a setup change", async () => {
@@ -682,6 +686,19 @@ describe("continuation notice through Sessions", () => {
         handoffs: (resolver) => ({ ...handoffsOver()(resolver), fallback }),
       });
     const selectionId = "openai/gpt-6-luna";
+    await chatTurn(await acquire(make(), selectionId), "before old note");
+    await managers.pop()!.shutdown();
+    at(60);
+    const old = (await sessionRepository.current(key.channelThreadKey, `core:${AGENT}`))!;
+    await sessionRepository.replace(
+      old,
+      old.replace({
+        reason: "context",
+        workingDir: directory,
+        handoff: "obsolete agreement",
+        setup: old.setup ?? undefined,
+      }),
+    );
     await chatTurn(await acquire(make(), selectionId), "before failed note");
     await managers.pop()!.shutdown();
     at(900);
@@ -698,6 +715,12 @@ describe("continuation notice through Sessions", () => {
     await chatTurn(await acquire(manager, "opencode/google/gemini-3.8-flash"), "switch");
     expect(oc.calls[0]?.prompt).toContain("before failed note");
     expect(oc.calls[0]?.prompt).toContain("after failed note");
+    expect(oc.calls[0]?.prompt).not.toContain("obsolete agreement");
+    await manager.shutdown();
+    Object.assign(loader.find(AGENT)!.definition, { systemPromptPrefix: "Changed setup." });
+    await chatTurn(await acquire(make(), "opencode/google/gemini-3.8-flash"), "after setup");
+    expect(oc.calls[1]?.prompt).not.toContain("obsolete agreement");
+    expect(oc.calls[1]?.prompt).toContain("after failed note");
   });
 
   it("drains an accepted OpenCode turn when its first ownership save fails", async () => {
@@ -914,7 +937,10 @@ describe("continuation notice through Sessions", () => {
     }
   });
 
-  it("cancels a platform prompt stopped during OpenCode continuation assembly", async () => {
+  it.each([
+    true,
+    false,
+  ])("settles a platform prompt stopped during continuation assembly (OpenCode: %s)", async (toOpenCode) => {
     const oc = createProvider("opencode");
     let session: AgentSession;
     const manager = createManager({
@@ -927,8 +953,10 @@ describe("continuation notice through Sessions", () => {
         },
       }),
     });
-    await chatTurn(await acquire(manager, "openai/gpt-6-luna"), "first");
-    session = await acquire(manager, "opencode/google/gemini-3.8-flash");
+    const gpt = "openai/gpt-6-luna";
+    const pick = "opencode/google/gemini-3.8-flash";
+    await chatTurn(await acquire(manager, toOpenCode ? gpt : pick), "first");
+    session = await acquire(manager, toOpenCode ? pick : gpt);
     await webchatRepo.addMessage(
       "stopped-platform",
       CHAT,
@@ -960,8 +988,10 @@ describe("continuation notice through Sessions", () => {
     for await (const _ of turn.events()) {
       // Drain the interrupted turn.
     }
-    expect(oc.calls).toHaveLength(0);
-    expect(links.linkOf(CHAT, line.id)?.inputState).toBe("cancelled");
+    expect(toOpenCode ? oc.calls : openai.calls).toHaveLength(0);
+    await rs.waitFor(() =>
+      expect(links.linkOf(CHAT, line.id)?.inputState).toBe(toOpenCode ? "cancelled" : "failed"),
+    );
   });
 
   it("resets a threadless OpenCode setup successor after its idle boundary", async () => {

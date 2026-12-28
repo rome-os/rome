@@ -39,6 +39,7 @@ import {
   HANDOFF_RECENT_TOKENS,
   recentWithin,
   LIGHT_HANDOFF,
+  RECENT_HANDOFF,
   lightHandoffCap,
   type RenewalHandoffs,
   replayTokens,
@@ -1541,16 +1542,15 @@ async function heldBy(
     seen.add(held.id);
     const before = await repository.predecessorOf(held.id);
     if (!before) break;
-    // A failed note carries only recent messages. OpenCode can also
-    // inherit an earlier note, but without one the same replay limit applies.
+    // Follow inherited notes across resets, but without a note bound the
+    // replay to the latest reset. A recent-only marker ends the walk.
     const reason = before.supersededFor ?? "reset";
     if (reason === "idle" || reason === "daily" || reason === "reset") {
       recentOnly ??= held.createdAt;
-      if (before.provider !== "opencode" && held.provider !== "opencode") break;
     }
     held = before;
   }
-  const handoff = held.handoff === LIGHT_HANDOFF ? null : held.handoff;
+  const handoff = held.handoff?.trim() || null;
   return { handoff, since: handoff ? held.createdAt : (recentOnly ?? held.createdAt) };
 }
 
@@ -1785,7 +1785,7 @@ async function openSession(
     const transcript =
       reason === "setup" &&
       handsOff &&
-      !resumed.handoff &&
+      !resumed.handoff?.trim() &&
       (await isTranscriptSuccessor(deps.sessionRepository, resumed, init.selectionId)) &&
       // The empty marker inherits the first actual note in a light chain.
       (resumed.handoff === null ||
@@ -1832,12 +1832,14 @@ async function openSession(
       // nothing, and the next cold open tries again.
       // Null on a reset means start fresh. An unsuccessful note still
       // carries recent history, even if another provider opens it later.
-      const inherit = handsOff && reason !== "setup" && !handoff;
+      const withoutNote = handsOff && reason !== "setup" && !handoff;
+      const inherit = withoutNote && (resumed.provider === "opencode" || !!openCodePick);
       const successor = resumed.replace({
         setup: setupNow ?? resumed.setup ?? undefined,
         reason,
         workingDir,
-        handoff: light || inherit ? LIGHT_HANDOFF : (handoff ?? undefined),
+        handoff:
+          light || inherit ? LIGHT_HANDOFF : withoutNote ? RECENT_HANDOFF : (handoff ?? undefined),
       });
       renewing = { retired: resumed, successor, reason };
       resumed = undefined;
@@ -2502,7 +2504,7 @@ async function openSession(
     replacedThread: (!threadResumed && !!resumed?.modelThreadId) || continuesChat,
     renewal,
     // Shown with the continuation notice until a turn of this session succeeds.
-    handoff: continuesChat ? (session.handoff ?? undefined) : undefined,
+    handoff: continuesChat ? session.handoff?.trim() || undefined : undefined,
     // A successor of an agent that renews with a handoff reads the chat's
     // open tasks and its messages, whether or not a handoff was written: all
     // its predecessor held after a setup change, else the recent ones.
@@ -2511,7 +2513,7 @@ async function openSession(
       !opts.isSubagent &&
       !config.codeBacked &&
       (policy.handoffOnRenewal || transcriptOnly)
-        ? policy.handoffOnRenewal && session.handoff === LIGHT_HANDOFF && (!reset || transcriptOnly)
+        ? policy.handoffOnRenewal && session.handoff === LIGHT_HANDOFF
           ? "held"
           : "recent"
         : undefined,
@@ -5025,12 +5027,8 @@ class AgentSessionImpl implements AgentSession {
       return;
     }
     const expectedRoute = this.selectedOpenCodeModel();
-    const stoppedBeforeSend = async () => {
-      await this.inputs.stoppedBeforeSend(turnId, sink.stoppedByGuardian);
-      // Unlike a queue entry, an after-priority platform prompt is not
-      // handed to the superseding turn.
-      await options?.onPlatformInput?.(turnId, "cancelled");
-    };
+    // A queued platform prompt settles via the provider-specific ended receipt.
+    const stoppedBeforeSend = () => this.inputs.stoppedBeforeSend(turnId, sink.stoppedByGuardian);
     // Only this turn's own position is a place to branch at, and it may leave none.
     this.lastPosition = undefined;
     // Turns are FIFO-serialized by turnMutex. Resolve exactly once at this
@@ -5432,6 +5430,9 @@ class AgentSessionImpl implements AgentSession {
               (options?.onPlatformInput || expectedRoute || options?.recoveringInput)
             ) {
               await stoppedBeforeSend();
+              // We recorded submission but never dispatched it. Without a
+              // correction the ended receipt would mark delivery unknown.
+              await options?.onPlatformInput?.(turnId, "cancelled");
               this.finalizeTurn(sink, { type: "result", content: "" });
               return;
             }
