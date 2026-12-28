@@ -16,6 +16,7 @@ import { Controlled as ControlledZoom } from "react-medium-image-zoom";
 import "./composer/pending-image-preview.css";
 import { useDesktop } from "@/hooks/use-desktop";
 import { mediaKindOfSrc, thumbnailSrc } from "@/lib/asset-links";
+import { desktopPictures } from "@/lib/electron-shell";
 import { replyPictures, VIEWER_PICTURE_ATTR } from "@/lib/reply-pictures";
 import { resolveViewerSource, useViewerSource, VIEWER_LARGE_WIDTH } from "@/lib/viewer-sources";
 import { cn } from "@/lib/utils";
@@ -51,7 +52,8 @@ const ORIGINAL_FALLBACK_WIDTH = 900;
 const OPEN_WAIT_MS = 400;
 
 /**
- * Opens its picture in the viewer on a tap. `src` is the original, which
+ * Opens its picture in the viewer on a tap: over the chat, or in a window of
+ * its own in a desktop app that has one. `src` is the original, which
  * Download saves; `thumbnail` is what `children` shows. The viewer swaps in
  * the original, or for a picture past `VIEWER_ORIGINAL_MAX_BYTES` its 2048
  * px version with a button for the original. A hover or press starts asking
@@ -98,13 +100,30 @@ export function ZoomableImage({
       },
     [],
   );
-  const open = () => {
+  const openWindow = async (): Promise<boolean> => {
+    const bridge = desktopPictures();
+    if (!bridge) return false;
+    const { pictures, index } = replyPictures(trigger.current);
+    try {
+      await bridge.open({
+        pictures: pictures.length > 0 ? pictures : [{ src, alt: alt ?? "" }],
+        index,
+        dark: document.documentElement.classList.contains("dark"),
+        theme: document.documentElement.dataset.theme ?? "",
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const open = async () => {
     if (opening.current) return;
     opening.current = true;
-    void resolveViewerSource(src, OPEN_WAIT_MS).then(() => {
-      opening.current = false;
+    if (!(await openWindow())) {
+      await resolveViewerSource(src, OPEN_WAIT_MS);
       setZoomed(true);
-    });
+    }
+    opening.current = false;
   };
   const askSize = () => void resolveViewerSource(src);
   const marked = isValidElement(children)
@@ -120,7 +139,7 @@ export function ZoomableImage({
   return (
     <ControlledZoom
       isZoomed={zoomed}
-      onZoomChange={(next) => (next ? open() : setZoomed(false))}
+      onZoomChange={(next) => (next ? void open() : setZoomed(false))}
       a11yNameButtonZoom={t("composer.previewImage")}
       a11yNameButtonUnzoom={t("composer.closeImagePreview")}
       classDialog="pending-image-preview"

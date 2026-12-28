@@ -70,6 +70,7 @@ describe("preload bridge", () => {
       "setAppLocale",
       "account",
       "tray",
+      "pictures",
       "appUpdate",
     ]);
     expect(remote.microphone).toBe(true);
@@ -97,6 +98,7 @@ describe("preload bridge", () => {
       "setAppLocale",
       "account",
       "tray",
+      "pictures",
       "appUpdate",
       "apps",
       "quickStartShortcut",

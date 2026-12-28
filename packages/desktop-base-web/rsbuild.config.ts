@@ -9,6 +9,7 @@ const rendererOutDir = fileURLToPath(new URL("../desktop/src/renderer", import.m
 const ENTRY_TITLES: Record<string, string> = {
   onboarding: "Rome",
   audit: "Computer Use Log",
+  pictures: "Rome",
 };
 
 export default defineConfig({
@@ -22,10 +23,12 @@ export default defineConfig({
     entry: {
       onboarding: resolve(srcDir, "entries/onboarding.tsx"),
       audit: resolve(srcDir, "entries/audit.tsx"),
+      pictures: resolve(srcDir, "entries/pictures.tsx"),
     },
   },
   html: {
-    template: "./index.html",
+    // Pictures load from anywhere a chat may show them, so that page has its own policy.
+    template: ({ entryName }) => (entryName === "pictures" ? "./pictures.html" : "./index.html"),
     scriptLoading: "module",
     title: ({ entryName }) => ENTRY_TITLES[entryName] ?? "Rome",
   },

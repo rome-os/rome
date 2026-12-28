@@ -33,6 +33,7 @@ import {
 import { isQuitting, requestStopAndQuit, setupLifecycle } from "./lifecycle";
 import { setupUpdater, updateManager } from "./updater";
 import { RESTART_BUTTON, updateDialogFor } from "./update-dialog";
+import { registerPictureScheme, setupPictureWindow } from "./picture-window";
 import { setupTray } from "./tray";
 import type { TrayChat } from "./tray-chats";
 import { openPath, showDesktopNotification } from "./notifications";
@@ -378,6 +379,7 @@ async function bootstrap() {
     });
 
     installMicrophonePermission(session.defaultSession, instanceOrigin);
+    setupPictureWindow({ instanceOrigin, locale: locale.resolve });
     // An app on the Desktop that finds Rome closed launches it with this
     // argument, and only wants its own window.
     const launchedByAppShim = process.argv.includes(APP_SHIM_LAUNCH_ARG);
@@ -681,6 +683,9 @@ registerProtocolClient();
 // installer gives the Start menu shortcut the same one (electron-builder.yml
 // appId), so notifications carry Rome's name and icon.
 if (process.platform === "win32") app.setAppUserModelId(WINDOWS_APP_USER_MODEL_ID);
+
+// Electron takes it only before the app is ready.
+registerPictureScheme();
 
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {

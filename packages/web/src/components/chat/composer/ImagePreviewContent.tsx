@@ -10,22 +10,25 @@ import {
 import { ChevronLeft, ChevronRight, Download, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ControlledProps } from "react-medium-image-zoom";
-import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
-import { IconButton } from "@/components/ui/icon-button";
-import { useDesktop } from "@/hooks/use-desktop";
+import { Button } from "@rome-os/ui/button";
+import { cn } from "@rome-os/ui/cn";
+import { IconButton } from "@rome-os/ui/icon-button";
+import { Spinner } from "@rome-os/ui/spinner";
+// The desktop app bundles this file too (PictureWindow.tsx), where `@/` is
+// another package, so it and what it imports use relative paths.
+import { useDesktop } from "../../../hooks/use-desktop";
 import {
   placeOf,
   type ReplyPicture,
   samePictures,
   VIEWER_PICTURE_ATTR,
-} from "@/lib/reply-pictures";
+} from "../../../lib/reply-pictures";
 import {
   resolveViewerSource,
   showViewerOriginal,
   useViewerSource,
   viewerSourceOf,
-} from "@/lib/viewer-sources";
+} from "../../../lib/viewer-sources";
 
 export type PreviewContentProps = Parameters<NonNullable<ControlledProps["ZoomContent"]>>[0];
 type ModalImage = ReactElement<ImgHTMLAttributes<HTMLImageElement>>;
@@ -60,7 +63,22 @@ export type ImagePreviewContentProps = PreviewContentProps & {
    * more, the viewer pages between them.
    */
   pictures?: () => { pictures: ReplyPicture[]; index: number; root: Element | null };
+  /**
+   * The viewer is a window of its own, not a layer over the chat. The window
+   * has its own close button, there is no page behind to click back to, and no
+   * thumbnail the picture grew from, so every picture comes from `pictures`.
+   */
+  standalone?: boolean;
 };
+
+/** The file name at the end of `src`, or nothing for an address that does not parse. */
+function fileName(src: string): string {
+  try {
+    return decodeURIComponent(new URL(src, window.location.href).pathname.split("/").pop() ?? "");
+  } catch {
+    return "";
+  }
+}
 
 /**
  * Saves the picture at `src`. A same-origin file downloads through a link. A
@@ -74,7 +92,7 @@ export function downloadImage(src: string) {
     if (url.origin === window.location.origin) {
       const link = document.createElement("a");
       link.href = url.href;
-      link.download = decodeURIComponent(url.pathname.split("/").pop() ?? "") || "image";
+      link.download = fileName(src) || "image";
       link.click();
       return;
     }
@@ -91,6 +109,7 @@ export function ImagePreviewContent({
   inReply = false,
   downloadSrc,
   pictures: readPictures,
+  standalone = false,
 }: ImagePreviewContentProps) {
   const { t } = useTranslation("chat");
   const desktop = useDesktop();
@@ -108,11 +127,16 @@ export function ImagePreviewContent({
   const touches = useRef(new Set<number>());
   const multiTouch = useRef(false);
   const paging = inReply && group.length >= 2;
-  const index = paging ? placeOf(group, view.src, view.hint) : 0;
-  const current = paging ? group[index] : undefined;
+  const listed = paging || (standalone && group.length > 0);
+  const index = listed ? placeOf(group, view.src, view.hint) : 0;
+  const current = listed ? group[index] : undefined;
   // Only the picture the viewer grew from shows through the library's own
   // image. Every other page is drawn here, from what `viewer-sources` picks.
-  const paged = paging && current?.src !== downloadSrc;
+  const paged = listed && current?.src !== downloadSrc;
+  const pageKey = `${index}:${current?.src}`;
+  // How the last picture that finished loading, or failed to, ended.
+  const [settled, setSettled] = useState<{ page: string; loaded: boolean } | null>(null);
+  const pageState = settled?.page === pageKey ? (settled.loaded ? "loaded" : "failed") : "loading";
   const currentOriginal = inReply ? (paged ? current?.src : downloadSrc) : undefined;
   const pageSource = useViewerSource(currentOriginal ?? "");
   const [loadingOriginal, setLoadingOriginal] = useState(false);
@@ -170,6 +194,12 @@ export function ImagePreviewContent({
   useEffect(() => {
     if (currentOriginal) void resolveViewerSource(currentOriginal);
   }, [currentOriginal]);
+
+  // A window names the picture it shows, as an app's window names its file.
+  const title = standalone && current ? current.alt || fileName(current.src) : undefined;
+  useEffect(() => {
+    if (title) document.title = title;
+  }, [title]);
 
   // The neighbours load before they are asked for, as the viewer would show them.
   useEffect(() => {
@@ -259,7 +289,7 @@ export function ImagePreviewContent({
           suppressBackdropClick.current = false;
           return;
         }
-        if (event.target === event.currentTarget) onUnzoom(event.nativeEvent);
+        if (event.target === event.currentTarget && !standalone) onUnzoom(event.nativeEvent);
       }}
       onWheel={(event) => {
         // The viewer's default window listener closes on wheel events.
@@ -362,17 +392,28 @@ export function ImagePreviewContent({
         {paged && current && (
           <div
             className="absolute flex items-center justify-center"
-            style={{ inset: viewerMargin(desktop) }}
+            style={{ inset: standalone ? 0 : viewerMargin(desktop) }}
           >
+            {standalone && pageState === "loading" && (
+              <Spinner className="absolute text-muted-foreground" />
+            )}
+            {standalone && pageState === "failed" && (
+              <span role="alert" className="absolute text-ui text-muted-foreground">
+                {t("markdown.imageNotAvailable")}
+              </span>
+            )}
             <img
-              key={`${index}:${current.src}`}
+              key={pageKey}
               data-preview-current=""
               src={pageSource.shown}
               alt={current.alt}
               draggable={false}
+              onLoad={() => setSettled({ page: pageKey, loaded: true })}
+              onError={() => setSettled({ page: pageKey, loaded: false })}
               className={cn(
                 "max-h-full max-w-full object-contain transition-opacity",
                 modalState === "UNLOADING" ? "opacity-0" : "opacity-100",
+                standalone && pageState === "failed" && "invisible",
               )}
               // The page leaves with the backdrop, not back to a thumbnail it
               // did not come from.
@@ -383,14 +424,16 @@ export function ImagePreviewContent({
       </div>
       {/* Close comes first in the DOM, so it keeps the viewer's initial focus. */}
       <div className="absolute right-4 top-4 flex flex-row-reverse gap-2">
-        <IconButton
-          data-preview-controls
-          label={t("composer.closeImagePreview")}
-          icon={<X aria-hidden />}
-          onClick={(event) => onUnzoom(event.nativeEvent)}
-          disabled={modalState === "UNLOADING"}
-          className="rounded-full border-border bg-surface shadow-sm"
-        />
+        {!standalone && (
+          <IconButton
+            data-preview-controls
+            label={t("composer.closeImagePreview")}
+            icon={<X aria-hidden />}
+            onClick={(event) => onUnzoom(event.nativeEvent)}
+            disabled={modalState === "UNLOADING"}
+            className="rounded-full border-border bg-surface shadow-sm"
+          />
+        )}
         {inReply && saveSrc && (
           <IconButton
             data-preview-controls
