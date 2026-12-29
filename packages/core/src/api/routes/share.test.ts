@@ -98,6 +98,30 @@ describe("Share chat", () => {
     expect(payload.snapshot.messages).toHaveLength(2);
   });
 
+  it("serves a voice conversation stored as its own part as a status line", async () => {
+    const sessionId = await seedTwoTurnSession();
+    await deps.webchatRepo.addMessage(
+      "call",
+      sessionId,
+      "assistant",
+      JSON.stringify([{ type: "voice_call", seconds: 7 }]),
+      "turn-call",
+    );
+    const { id } = (await (
+      await createWebchatRuntime(deps).routes.request(`/chat/sessions/${sessionId}/share`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ turnIds: ["turn-call"] }),
+      })
+    ).json()) as { id: string };
+    const { snapshot } = (await (
+      await shareRoutes(deps).request(`/share/${id}`)
+    ).json()) as PublicSharePayload;
+    expect(snapshot.messages.map((m) => JSON.parse(m.content))).toMatchObject([
+      [{ type: "status_line", text: { en: "Voice conversation 0:07" } }],
+    ]);
+  });
+
   it("freezes no trace into a common chat's share either", async () => {
     const sessionId = await seedTwoTurnSession();
     await deps.webchatRepo.addMessage(

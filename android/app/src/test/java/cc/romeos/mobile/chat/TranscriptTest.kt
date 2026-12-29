@@ -1,10 +1,14 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.R
 import cc.romeos.mobile.net.ChatMessage
 import cc.romeos.mobile.net.MessageSender
 import cc.romeos.mobile.net.TraceSummary
+import java.io.File
 import java.time.ZoneOffset
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -65,6 +69,32 @@ class TranscriptTest {
         assertEquals(waiting.key, done.key)
         assertTrue(waiting != running)
         assertTrue(running != done)
+    }
+
+    /** Every kind of part a chat holds draws here, or its sample says Android does not draw it yet and it falls back. */
+    @Test fun everyKindOfPartDrawsAsItsSampleSays() {
+        val samples = Json.parseToJsonElement(File("../../tests/fixtures/transcript-parts.json").readText()).jsonArray.map { it.jsonObject }
+        assertTrue(samples.isNotEmpty())
+        for (sample in samples) {
+            val part = sample.getValue("part").jsonObject
+            val drawn = when (rows(listOf(msg("m", "assistant", "[$part]"))).firstOrNull()) {
+                null -> "none"
+                is Row.AgentText, is Row.UserText -> "bubble"
+                is Row.Notice, is Row.StatusLine -> "line"
+                is Row.WebOnly -> "fallback"
+                else -> "card"
+            }
+            assertEquals(part.str("type"), sample.obj("clients")?.str("android") ?: sample.str("draws"), drawn)
+        }
+    }
+
+    @Test fun aStatusLineSaysTheInstancesWordsAndSettlesNoError() {
+        val line = """{"type":"status_line","text":{"en":"Paused","zh-CN":"已暂停"}}"""
+        val words = Words(R.string.status_line, Words.Arg.Written(mapOf("en" to "Paused", "zh-CN" to "已暂停")))
+        val error = """{"type":"error","error":"limit"}"""
+        assertEquals(listOf(Row.Error("a1:0", TurnError("limit")), Row.StatusLine("a1:1", words)), rows(listOf(msg("a1", "assistant", "[$error,$line]"))))
+        assertTrue(rows(listOf(msg("a2", "assistant", """[{"type":"status_line","text":{"en":" "}},{"type":"voice_call"}]"""))).isEmpty())
+        assertEquals(listOf("0:07", "2:05", "1:02:05"), listOf(7L, 125L, 3725L).map(Part::callTime))
     }
 
     @Test fun anApprovalWithoutATitleIsNamedByItsAction() {

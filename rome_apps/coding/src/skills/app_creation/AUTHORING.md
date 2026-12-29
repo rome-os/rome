@@ -18,7 +18,7 @@ The harness already provides much of what an app needs — messaging, scheduling
 
 - **Actions** — `search_actions { query }` finds actions granted to the agent by name, description, or argument text; `read_action { action_name }` returns a per-argument summary (name, type, required, enums, description) plus metadata (`sideEffects`, `requiresApproval`). Nested argument shapes are **not** expanded — confirm complex inputs against the owning app's docs or source. The catalog is live, so granted actions from an app you just applied show up immediately.
 - **Skills** — `search_skills { query }` / `read_skill { skill_name }` surface procedure docs shipped by installed apps.
-- **Events** — the `system:search_event_catalog` action finds emittable event types, for features that should react to something happening (routine triggers). Each result carries a `payloadSchema` (JSON Schema for the event payload — the fields a routine `trigger.filter` dot-path can match); `schemaOrigin: "observed"` means it was inferred from a recent emission, so treat it as a guide rather than a contract.
+- **Events** — `system:search_event_catalog { query }` finds the events of the services Rome connects to, such as GitHub and Gmail, for features that should react to something happening (routine triggers). The query is a regular expression. Each result is `{ service, name, description, inputSchema }`: a routine waits for `provider:event:<service>.<name>`, and the action's description says how to name what to watch in `trigger.filter`. GitHub's event data is its webhook payload.
 
 Two consequences for the code you write:
 

@@ -61,8 +61,9 @@ export default class Install extends Command {
       // Unreachable: oclif's exactlyOne guarantees one of the three is set.
       this.error("Pass exactly one of --source, --bundle, or --appstore.");
     }
-    const { appId, sourcePath } = await installLocal(mode, path, enabled);
+    const { appId, sourcePath, warnings } = await installLocal(mode, path, enabled);
     this.log(`Installed app "${appId}" via daemon (${mode}=${sourcePath}, enabled=${enabled})`);
+    for (const warning of warnings) this.warn(warning);
     log.info("install complete", { appId, mode, sourcePath, enabled });
   }
 }

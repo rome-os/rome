@@ -486,28 +486,6 @@ final class StubBackend: RomeBackend {
 @Suite struct AppLinksTests {
     private let origin = URL(string: "https://me.romeos.cc")!
 
-    /// Only what the guardian made or installed: as the web splits them.
-    @Test func leavesOutBuiltinAndHiddenApps() {
-        let apps = [
-            InstalledApp(id: "habits", origin: "local"),
-            InstalledApp(id: "packing", origin: "appstore"),
-            InstalledApp(id: "browser-automation", origin: "builtin"),
-            InstalledApp(id: "quiet", origin: "local", hideInLauncher: true),
-            InstalledApp(id: "user-skills", origin: "local"),
-            InstalledApp(id: "unknown"),
-        ]
-        #expect(AppLinks.mine(apps).map(\.id) == ["habits", "packing"])
-    }
-
-    /// The server's `isInLauncher` wins over the rule kept for an older server.
-    @Test func followsTheServersLauncherAnswer() {
-        let apps = [
-            InstalledApp(id: "habits", origin: "local", isInLauncher: false),
-            InstalledApp(id: "user-skills", origin: "local", isInLauncher: true),
-        ]
-        #expect(AppLinks.mine(apps).map(\.id) == ["user-skills"])
-    }
-
     @Test func buildsTheFullScreenURL() {
         #expect(AppLinks.fullURL(origin: origin, app: InstalledApp(id: "habits", fullHref: "/full/apps/habits"))?.absoluteString == "https://me.romeos.cc/full/apps/habits")
         // Without a href, built as the server builds it.

@@ -30,6 +30,7 @@ import {
   type ReplySource,
 } from "@/components/chat/reply/reply-source";
 import type { AgentIdentity, ChatRow } from "@/components/chat/chat-view";
+import { StatusLineNotice } from "@/components/chat/StatusLineNotice";
 import { EMPTY_LIVE_TEXT, type LiveTextStore } from "@/hooks/live-text";
 import type { ChatMessage } from "@/lib/chat-types";
 import { SelectableRow } from "@/components/chat/SelectableRow";
@@ -228,6 +229,7 @@ const RowView = memo(function RowView({
   if (row.kind === "user") return <UserMessage msg={row.message} />;
   if (row.kind === "model_switch")
     return <ModelSwitchNotice model={row.model} fromModel={row.fromModel} quota={row.quota} />;
+  if (row.kind === "status_line") return <StatusLineNotice text={row.line.text} />;
   // Only a Concierge chat runs a turn on an automated input; it draws the line itself.
   if (row.kind === "automated_input") return null;
   const avatar = <AgentAvatar iconUrl={row.identity.iconUrl} label={row.identity.name} />;
@@ -423,7 +425,7 @@ function StandaloneLiveTail({
 function rowTurnRef(row: ChatRow): { turnId: string | null; sessionId: string } {
   if (row.kind === "model_switch") return { turnId: null, sessionId: row.sessionId };
   if (row.kind === "automated_input") return { turnId: null, sessionId: "" };
-  if (row.kind === "user" || row.kind === "trace") {
+  if (row.kind === "user" || row.kind === "trace" || row.kind === "status_line") {
     return { turnId: row.message.turnId ?? null, sessionId: row.message.sessionId };
   }
   const first = row.messages[0] ?? row.trace;

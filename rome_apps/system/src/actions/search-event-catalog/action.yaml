@@ -1,6 +1,19 @@
 name: search_event_catalog
 type: system
-description: Search the event types an event-bus routine or an event `defer` can wait on. Pass keywords describing the event ("gmail new email", "github workflow run", "pull request") and a limit; returns the best-matching event types plus a total match count. Each result can carry a payloadSchema (JSON Schema for the payload; schemaOrigin "observed" means it was inferred from a recent emission and is a guide, not a contract) so you can write a filter against real fields. `subscribable` types come from an app that subscribes at the provider when you wait on them; their `keys` list the filter fields that pick where to subscribe, and a wait must filter on every field of one inner list (e.g. repository.full_name). Pass `match` (e.g. {"repository.full_name":"acme/widgets"}) to see whether each subscribable type is already `active` there. Types that are not subscribable appear only after they were first emitted, and payloadSchema is absent until a type was emitted with a non-empty payload.
+description: >-
+  Find an event that a routine or `defer` can wait for, among those of the services Rome itself connects to, such as
+  GitHub and Gmail. It answers the same whether or not a service is connected.
+  The query is a JavaScript regular expression such as disconnect|unlink; matching already ignores case, and inline
+  markers such as (?i) are not accepted. It is matched against each event's service, name and description. Write a short
+  word in full or with its boundaries, such as pull.?request or \bpr\b: a bare pr also finds project and protection.
+  Returns events as { service, name, description, inputSchema }. Read each one's service: linear|issue finds GitHub's
+  issue events, not Linear's.
+  To wait for one, use the event name provider:event:<service>.<name>, such as provider:event:github.pull_request.
+  inputSchema holds what to name when waiting. Name it in the filter: GitHub's repo as repository.full_name, or its org
+  as organization.login. The other filter fields are paths into the event's data.
+  `defer` subscribes to a GitHub event by itself. A routine does not: call core:github_subscribe for it too.
+  Events of third-party apps connected through Composio, such as Linear and Stripe, are not here: find those with
+  connector:connector_event_search. An app's own events are not here either: the app says their names.
 complexity: simple
 speed: fast
 reliability: high

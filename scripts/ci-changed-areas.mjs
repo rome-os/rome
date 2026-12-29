@@ -36,6 +36,7 @@ export const AREA_PATHS = {
     "infra/",
   ],
   web: [
+    "design/colors.json",
     "packages/app-web-sdk/",
     // The dashboard's tests read every app: the first-party fixtures check each
     // app.yaml, and the app token contract walks each app's web bundle and the
@@ -57,6 +58,7 @@ export const AREA_PATHS = {
     "scripts/ci-changed-areas.test.mjs",
   ],
   rest: [
+    "design/colors.json",
     "packages/lib/",
     "packages/discord-cli/",
     "packages/signer/",
@@ -98,7 +100,7 @@ export function areasForFiles(files) {
   const areas = Object.fromEntries(AREAS.map((area) => [area, false]));
 
   for (const file of files) {
-    if (/^(android|ios|design)\//.test(file)) continue;
+    if (/^(android|ios)\//.test(file)) continue;
 
     // A path claimed by no shard is one this mapping has not been taught —
     // a new top-level directory, or a root config every package loads. Run

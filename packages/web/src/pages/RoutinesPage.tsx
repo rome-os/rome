@@ -377,7 +377,7 @@ function NextUpBlock({ routine, loading }: { routine: Routine | undefined; loadi
 function StatsBar({ routines, loading }: { routines: Routine[]; loading: boolean }) {
   const { t } = useTranslation("routines");
   const active = routines.filter((r) => r.enabled).length;
-  // The same paused routines the list hides and the menu counts.
+  // The same paused routines the menu counts.
   const paused = routines.filter(isPaused).length;
   const nextRoutine = routines
     .filter((r) => r.enabled && r.nextRunAt && !isPast(r.nextRunAt))
@@ -758,12 +758,14 @@ function CalendarView({ routines }: { routines: Routine[] }) {
 // The friendly replacement for the old data table: every line a guardian reads
 // is derived from mechanism (describeTrigger / describeOutcome / describeRun) so
 // it can't drift from the schedule. Takes what the toolbar's filter and search
-// kept, hides paused routines unless the guardian shows them, then groups the
-// rest into "on a schedule" vs "when something happens".
+// kept, hides paused routines unless the guardian shows them or just paused
+// them here, then groups the rest into "on a schedule" vs "when something
+// happens".
 function RoutineCardsView({
   routines,
   hasActiveFilter,
   showPaused,
+  pausedHere,
   onShowPaused,
   onToggle,
   onDelete,
@@ -772,6 +774,7 @@ function RoutineCardsView({
   routines: Routine[];
   hasActiveFilter: boolean;
   showPaused: boolean;
+  pausedHere: ReadonlySet<string>;
   onShowPaused: () => void;
   onToggle: (id: string, enabled: boolean) => void;
   onDelete: (id: string) => void;
@@ -783,8 +786,8 @@ function RoutineCardsView({
   // past work never crowds what's still scheduled to run.
   const doneRoutines = routines.filter(isCompletedOneOff);
   const live = routines.filter((r) => !isCompletedOneOff(r));
-  const hiddenPaused = showPaused ? 0 : live.filter(isPaused).length;
-  const shown = showPaused ? live : live.filter((r) => !isPaused(r));
+  const shown = live.filter((r) => showPaused || !isPaused(r) || pausedHere.has(r.id));
+  const hiddenPaused = live.length - shown.length;
   const scheduleRoutines = shown.filter(isSchedule);
   const eventRoutines = shown.filter(isEventBus);
   const manualRoutines = shown.filter(isManual);
@@ -1079,7 +1082,7 @@ function RoutineCard({
   const isStoppable = routine.lastRun?.status === "running";
   // A Done card never fires again, so it would carry the mark for good (#345).
   const failed = !done && lastRunFailed(routine);
-  // Shown only when the guardian asks for paused routines: drawn faded, marked.
+  // A paused routine that is in the list is drawn faded and marked.
   const paused = !done && isPaused(routine);
 
   // A routine owned by an app is the app's to remove: the delete control is
@@ -2274,6 +2277,10 @@ export default function RoutinesPage() {
   const [tableSearch, setTableSearch] = useState("");
   // Paused routines stay out of the list until the guardian shows them.
   const [showPaused, setShowPaused] = useState(false);
+  // Routines switched off on this page keep their place, so the switch that
+  // paused one can resume it. Leaving the page or turning "Show paused" off
+  // hides them with the rest.
+  const [pausedHere, setPausedHere] = useState<ReadonlySet<string>>(new Set());
   const [actionError, setActionError] = useState<string | null>(null);
   // Every delete path routes through this one id, so the confirmation can't be
   // skipped by whichever view the guardian happens to be on.
@@ -2285,6 +2292,8 @@ export default function RoutinesPage() {
   };
 
   const handleToggle = async (id: string, enabled: boolean) => {
+    // Before the request: a refetch can see the pause before the PATCH answers.
+    if (!enabled) setPausedHere((ids) => new Set(ids).add(id));
     try {
       const res = await fetch(`/api/routines/${id}`, {
         method: "PATCH",
@@ -2353,8 +2362,8 @@ export default function RoutinesPage() {
     (o) => o.value === tableFilter,
   )?.label;
 
-  // The menu's count and the list's "hidden" line read the same routines: what
-  // the filter and search keep, outside Done.
+  // The menu counts every paused routine the filter and search keep, outside
+  // Done. The list's "hidden" line leaves out those in pausedHere.
   const listed = useMemo(
     () => filterRoutines(routineData ?? [], tableFilter, tableSearch),
     [routineData, tableFilter, tableSearch],
@@ -2460,7 +2469,8 @@ export default function RoutinesPage() {
                         aria-checked={showPaused}
                         onSelect={(event) => {
                           event.preventDefault();
-                          setShowPaused((shown) => !shown);
+                          if (showPaused) setPausedHere(new Set());
+                          setShowPaused(!showPaused);
                         }}
                         className="justify-between gap-3"
                       >
@@ -2516,6 +2526,7 @@ export default function RoutinesPage() {
                 routines={listed}
                 hasActiveFilter={tableSearch.trim() !== "" || tableFilter !== "all"}
                 showPaused={showPaused}
+                pausedHere={pausedHere}
                 onShowPaused={() => setShowPaused(true)}
                 onToggle={handleToggle}
                 onDelete={setPendingDelete}

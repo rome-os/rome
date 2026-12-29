@@ -9,10 +9,12 @@
 // that only says goodbye goes to no one: Rome says a short farewell, and the
 // conversation ends once it has played. A message the agent sends outside the
 // guardian's spoken turns, such as its answer to one they typed, is read once
-// both are quiet. A call no one speaks on ends by itself, after Rome asks
-// whether the guardian is still there, and Rome says when a minute is left
-// (`idle.ts`). The socket, listening and the chat are the caller's: this file
-// holds no I/O of its own, so tests drive it by hand.
+// both are quiet. A reply does not start while the guardian goes on speaking:
+// what they add is a turn, and the reply to that turn takes its place. A call
+// no one speaks on ends by itself, after Rome asks whether the guardian is
+// still there, and Rome says when a minute is left (`idle.ts`). The socket,
+// listening and the chat are the caller's: this file holds no I/O of its own,
+// so tests drive it by hand.
 
 import type {
   VoiceConversationEndReason,
@@ -60,6 +62,12 @@ const log = createLogger("voice-conversation");
 export const THINKING_TONE_ON_WORK_MS = WORKING_GRACE_MS;
 /** How long the guardian and Rome are both quiet before Rome reads a message sent outside the spoken turns. */
 export const READ_AFTER_QUIET_MS = 3_000;
+/**
+ * How long a reply waits for the guardian to go on, with no new word and no
+ * end of the turn. Listening ends a turn sooner than this, so by then
+ * recognition has lost the end, or the guardian has muted.
+ */
+export const GOES_ON_WITHIN_MS = 5_000;
 /** How long the agent may think, with no working tool call, before the tone plays. */
 export const THINKING_TONE_AFTER_MS = 5_000;
 /** How often the tone plays again, from its start, while the quiet goes on. */
@@ -171,6 +179,12 @@ interface Reply {
   working: boolean;
   /** Rome said a line that names the agent's slow work. */
   lined: boolean;
+  /** Some of its audio has gone to the client, so the guardian hears it. */
+  sounded: boolean;
+  /** When the turn it answers was sent. Null for one that answers no spoken turn. */
+  sentAt: number | null;
+  /** When it first had to wait for the guardian to stop speaking. */
+  heldFrom: number | null;
   /** Aborts once the conversation moves on from this reply. */
   left: AbortController;
 }
@@ -344,6 +358,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       !waitingFor.ended &&
       waitingFor.said === 0 &&
       !playing &&
+      !holding() &&
       queue.length === 0;
     if (waitingFor && quiet && !stopTone) {
       const after = waitingFor.toned
@@ -385,6 +400,15 @@ export function createConversation(deps: ConversationDeps): Conversation {
   // a sentence counts as said from its first audio, not from its turn to play.
   const playOf = (head: Queued, pcm: Uint8Array) => {
     if (pcm.byteLength === 0) return;
+    if (reply && !reply.sounded) {
+      reply.sounded = true;
+      if (reply.sentAt !== null) {
+        log.info("voice reply started", {
+          ms: now() - reply.sentAt,
+          heldMs: reply.heldFrom === null ? 0 : now() - reply.heldFrom,
+        });
+      }
+    }
     if (!head.sounded) {
       head.sounded = true;
       // Rome's words are kept while any of its audio may still be heard, however far
@@ -410,8 +434,10 @@ export function createConversation(deps: ConversationDeps): Conversation {
   };
 
   // Sends the head sentence's audio, and moves on past each finished one.
+  // Sends nothing while the reply waits for the guardian to stop speaking.
   const pump = () => {
-    while (queue.length > 0) {
+    if (queue.length > 0 && reply && holding()) reply.heldFrom ??= now();
+    while (queue.length > 0 && !holding()) {
       const head = queue[0] as Queued;
       if (!head.started) {
         head.started = true;
@@ -464,6 +490,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
     toned: false,
     working: false,
     lined: false,
+    sounded: false,
+    sentAt: null,
+    heldFrom: null,
     left: new AbortController(),
   });
 
@@ -668,8 +697,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
       const unfinished = speakingNow()
         ? Math.min(audioAt + MUTED_AFTER_MS, heardAt + STALLED_AFTER_MS) - now()
         : 0;
-      const next = Math.max(playing, unfinished);
-      if (next > 0) stopIdle = schedule(next, update);
+      // A reply waits for the guardian only as long as their words go on.
+      const next = holding() ? heardAt + GOES_ON_WITHIN_MS - now() : Math.max(playing, unfinished);
+      if (next > 0) stopIdle = schedule(next, pump);
       return;
     }
     const at = now();
@@ -744,8 +774,15 @@ export function createConversation(deps: ConversationDeps): Conversation {
     maybeLeave();
   };
 
+  // The guardian went on speaking before they heard any of the reply, so Rome
+  // does not start it. Their words are the rest of their own turn.
+  function holding() {
+    const goesOn = begun && now() - heardAt < GOES_ON_WITHIN_MS;
+    return goesOn && !leaving && reply !== null && !reply.sounded;
+  }
+
   // Rome can be heard speaking: its audio plays, or a sentence waits to.
-  const audible = () => now() < playsUntil || queue.length > 0;
+  const audible = () => now() < playsUntil || (queue.length > 0 && !holding());
 
   // Rome's words that may come back in the turn under way. A turn begun after
   // the audio keeps the sentences that could come back then, even once their
@@ -870,7 +907,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
       log.info("guardian listened along", { ms: now() - startedAt });
       held.push(text);
       if (!begun) deps.message({ type: "heard", settled: "", pending: "" });
-      update();
+      pump();
     };
     const stopWait = schedule(OVER_SPEECH_WAIT_MS, () => {
       if (done) return;
@@ -912,6 +949,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
     lastSaid = [];
     replies++;
     const to = replyIn(languageOf(text));
+    to.sentAt = now();
     reply = to;
     // The client shows the turn as this message until the chat has it.
     const inputId = randomUUID();
@@ -945,8 +983,8 @@ export function createConversation(deps: ConversationDeps): Conversation {
       onAudio(frame) {
         const queued = queue.find((q) => q.id === frame.sentenceId);
         if (!queued) return;
-        if (queued === queue[0]) playOf(queued, frame.pcm);
-        else queued.waiting.push(frame.pcm);
+        queued.waiting.push(frame.pcm);
+        if (queued === queue[0]) pump();
       },
       onSentenceEnd(sentenceId) {
         const queued = queue.find((q) => q.id === sentenceId);
@@ -993,6 +1031,9 @@ export function createConversation(deps: ConversationDeps): Conversation {
       if (!begun && words.trim()) {
         begun = true;
         begunAt = now();
+        if (reply?.sentAt != null && !reply.sounded) {
+          log.info("guardian went on before the reply", { ms: begunAt - reply.sentAt });
+        }
         // Recognition runs behind the audio, so Rome's words may come back after it played.
         const playing = begunAt < playsUntil;
         const back = echoAt(begunAt);
@@ -1001,7 +1042,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
         lateAfter = [];
       }
       // The guardian speaks: the quiet starts anew once their words stop.
-      if (words !== before) watchIdle();
+      if (words !== before) update();
       const back = backOf();
       if (deps.judge && !unjudged) {
         if (!words.trim() || !answering()) return;
@@ -1043,7 +1084,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
         (late ? isLateEcho(text, late, after) : isEcho(text, echoAt(begunAt)));
       if (!text || romes) {
         if (text) deps.message({ type: "heard", settled: "", pending: "" });
-        update();
+        pump();
         return;
       }
       // Asked whether they are still there, an answer that only says so, such
@@ -1054,7 +1095,7 @@ export function createConversation(deps: ConversationDeps): Conversation {
         lastLanguage = languageOf(text);
         busy = true;
         deps.message({ type: "heard", settled: "", pending: "" });
-        update();
+        pump();
         return;
       }
       // Said while Rome answers: Rome goes on if the guardian only listens

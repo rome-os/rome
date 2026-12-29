@@ -93,7 +93,8 @@ internal val ROW_SHAPE = RoundedCornerShape(14.dp)
  * app's icon or a chat on a connection's platform mark, those two with a small pin on their
  * corner) and its unread count at its end. Channels, Older and Archived open in place under the
  * list. A long press on a row offers Pin or Unpin, Rename, Archive and Delete (an app's main
- * chat and a chat on a connection only Pin); on an archived one Unarchive and Delete. On a
+ * chat only Pin and Archive, a chat on a connection only Pin); on an archived one Unarchive and
+ * Delete (an app's main chat only Unarchive). On a
  * pinned one the finger can move on from there, which moves the chat among the pinned ones ([PinDrag]).
  * The account row is last.
  */
@@ -480,9 +481,10 @@ private fun pinMoves(chat: ConciergeChat, pins: List<ConciergeChat>, place: Int,
 }
 
 /**
- * An app's main chat, and a chat on a connection, which keeps its platform's name and stays while
- * its platform has it, only Pin; an archived chat Unarchive and Delete. A chat's Settings are in
- * its header's menu.
+ * An app's main chat, which keeps its app's name and is never deleted, Pin and Archive; a chat on a
+ * connection, which keeps its platform's name and stays while its platform has it, only Pin; an
+ * archived chat Unarchive and, but for an app's main chat, Delete. A chat's Settings are in its
+ * header's menu.
  */
 @Composable
 private fun rowActions(
@@ -493,17 +495,22 @@ private fun rowActions(
 ): List<MenuAction> {
     val enabled = actions.enabled
     val delete = MenuAction(stringResource(R.string.delete), RomeIcons.Delete, destructive = true, enabled = enabled) { actions.delete(chat) }
-    if (archived) return listOf(MenuAction(stringResource(R.string.unarchive), RomeIcons.Unarchive, enabled = enabled) { actions.restore(chat) }, delete)
+    if (archived) {
+        val unarchive = MenuAction(stringResource(R.string.unarchive), RomeIcons.Unarchive, enabled = enabled) { actions.restore(chat) }
+        return if (chat.appMain) listOf(unarchive) else listOf(unarchive, delete)
+    }
     val pin = if (pinned) {
         MenuAction(stringResource(R.string.unpin), RomeIcons.PinOff, enabled = enabled) { actions.pin(chat) }
     } else {
         MenuAction(stringResource(R.string.pin), RomeIcons.Pin, enabled = enabled) { actions.pin(chat) }
     }
-    if (chat.appMain || chat.connection != null) return listOf(pin)
+    if (chat.connection != null) return listOf(pin)
+    val archive = MenuAction(stringResource(R.string.archive), RomeIcons.Archive, enabled = enabled) { actions.archive(chat) }
+    if (chat.appMain) return listOf(pin, archive)
     return listOf(
         pin,
         MenuAction(stringResource(R.string.rename), RomeIcons.Edit, enabled = enabled) { actions.rename(chat) },
-        MenuAction(stringResource(R.string.archive), RomeIcons.Archive, enabled = enabled) { actions.archive(chat) },
+        archive,
         delete,
     )
 }
@@ -683,8 +690,11 @@ internal class TopicActions(
         else if (!workspace.restoreTopic(chat.id, movingFollowsBack = false)) failed(R.string.unarchive_failed)
     }
 
+    /** Unarchive from the chat's own bar: it asks what the drawer's does. */
     fun restoreFromBar(chatId: String, onFailure: () -> Unit) = run {
-        if (!workspace.restoreTopic(chatId, movingFollowsBack = false)) onFailure()
+        val moved = workspace.topicWork(chatId)?.movedFollows.orEmpty()
+        if (moved.isNotEmpty()) asking = Ask.Restore(workspace.archived.value.firstOrNull { it.id == chatId } ?: ConciergeChat(chatId), moved)
+        else if (!workspace.restoreTopic(chatId, movingFollowsBack = false)) onFailure()
     }
 
     /** A task chat's, from its own menu: held here, so a failure is still said once the guardian has left the chat. */

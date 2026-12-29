@@ -79,7 +79,7 @@ export interface ConciergeChatRef {
   /**
    * The chat is its owner's app main chat with `appId`
    * (docs/domains/chats.md#app-main-chat): one per person and app, never
-   * archived or deleted. Absent for every other chat. Not `main`, which
+   * deleted. Absent for every other chat. Not `main`, which
    * clients read as the owner's main chat.
    */
   appMain?: true;
@@ -293,7 +293,7 @@ export interface ConciergeChatStartRequest {
   /**
    * With `appId`: opens the caller's app main chat with the app instead
    * (docs/domains/chats.md#app-main-chat), the existing one when there is
-   * one, else a new one named after the app. `name` and `workingFolders` are
+   * one, unarchived if it was archived, else a new one named after the app. `name` and `workingFolders` are
    * ignored. The server answers 200 for an existing chat and 201 for a new one.
    */
   main?: boolean;

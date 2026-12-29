@@ -4,7 +4,7 @@
  * A theme carries two things:
  *
  *   - `palette` — a value for every primitive in the canonical scale. The scale
- *     is a fixed set of names (`--neutral-500`, `--red-400`, `--orange-300`);
+ *     is a fixed set of names (`--neutral-500`, `--red-400`, `--orange-400`);
  *     every theme defines all of them and gives them its own values. Nothing is
  *     shared at runtime: switching theme swaps the values the names hold.
  *   - `light` / `dark` — which primitive each semantic token reads. A theme
@@ -26,10 +26,9 @@
  * The scale — every primitive name and why the values are what they are — is
  * documented in `docs/ui/primitive-token/color-primitives.md`.
  *
- * The native apps read their copy of the Ember theme's colors from
- * `design/colors.json`, and nothing checks that the two agree. A change to
- * Ember's palette or mapping changes the matching color there in the same PR,
- * unless the PR says why they differ.
+ * Ember's shared colors come directly from `design/colors.json`, the same JSON
+ * file iOS and Android read. The other six Web themes keep their JSON data
+ * inside `packages/web/src/lib/theme-data/` with no codegen step.
  *
  * To add a theme, append a definition here. Nothing else changes: the picker,
  * the CSS injection, and the no-flash bootstrap are all data-driven.
@@ -38,6 +37,10 @@
  * today. When themes become backend-served, that function merges fetched
  * definitions of this exact shape — the generator and injector are unchanged.
  */
+
+import sharedColors from "../../../../design/colors.json" with { type: "json" };
+import neutralsData from "./theme-data/neutrals.json" with { type: "json" };
+import rampsData from "./theme-data/ramps.json" with { type: "json" };
 
 /** A primitive-token → value map: one theme's whole palette. Keys are primitive
  *  names without the `--` prefix; values are literals or self-contained
@@ -59,6 +62,13 @@ export type ThemeDefinition = {
   /** Dark mapping — applied under `[data-theme="<id>"].dark`. */
   dark: ThemeTokens;
 };
+
+type SharedColorShade = string | { hex: string; alpha: number };
+
+function sharedHex(shade: SharedColorShade): string {
+  const raw = typeof shade === "string" ? shade : shade.hex;
+  return raw.toLowerCase();
+}
 
 /** Elevation scale — four mode-halved steps, spread into every mapping half.
  *  The dark half deepens the ink and widens the blur: a black-at-10% cast
@@ -133,243 +143,63 @@ const LEGACY_STATUS_LABELS_SLATE_DARK = {
 } satisfies ThemeTokens;
 
 // ─── Chromatic ramps ──────────────────────────────────────────────────────────
-// A theme that has no opinion about a hue still carries it — the scale is the
-// same set of names under every theme, so any semantic token can be re-pointed
-// without adding a primitive. Sharing a constant here is authoring convenience;
-// each theme still emits its own copy, and overriding one is a value edit.
+// Stored as JSON in `./theme-data/ramps.json`, with Ember's shared accents
+// sourced directly from `design/colors.json` so Web, iOS, and Android cannot
+// drift on the default theme.
 
-const RED: Palette = {
-  "red-50": "oklch(0.97 0.04 27)",
-  "red-100": "oklch(0.94 0.06 27)",
-  "red-200": "oklch(0.86 0.08 27)",
-  "red-250": "oklch(0.85 0.13 27)",
-  "red-300": "oklch(0.7 0.2 27)",
-  "red-400": "oklch(0.58 0.245 27)",
-  "red-500": "oklch(0.45 0.18 27)",
-  "red-600": "oklch(0.4 0.12 27)",
-  "red-700": "oklch(0.32 0.09 27)",
-  "red-800": "oklch(0.27 0.07 27)",
-};
-
-const AMBER: Palette = {
-  "amber-50": "oklch(0.97 0.05 80)",
-  "amber-100": "oklch(0.94 0.07 80)",
-  "amber-150": "oklch(0.88 0.12 80)",
-  "amber-200": "oklch(0.86 0.09 80)",
-  "amber-300": "oklch(0.82 0.14 80)",
-  "amber-400": "oklch(0.78 0.15 80)",
-  "amber-500": "oklch(0.45 0.11 80)",
-  "amber-600": "oklch(0.36 0.09 80)",
-  "amber-700": "oklch(0.3 0.07 80)",
-};
-
-const BLUE: Palette = {
-  "blue-50": "oklch(0.97 0.04 250)",
-  "blue-100": "oklch(0.86 0.08 250)",
-  "blue-150": "oklch(0.85 0.13 250)",
-  "blue-200": "oklch(0.7 0.17 250)",
-  "blue-300": "oklch(0.62 0.18 250)",
-  "blue-500": "oklch(0.45 0.16 250)",
-  "blue-600": "oklch(0.42 0.11 250)",
-  "blue-700": "oklch(0.28 0.06 250)",
-};
-
-/** A cool green at hue 150 — Slate's, and the deep end of Ember's and Ash's. */
-const GREEN_COOL: Palette = {
-  "green-50": "oklch(0.97 0.05 150)",
-  "green-100": "oklch(0.86 0.09 150)",
-  "green-150": "oklch(0.85 0.13 150)",
-  "green-200": "oklch(0.72 0.16 150)",
-  "green-300": "oklch(0.65 0.17 150)",
-  "green-500": "oklch(0.45 0.13 150)",
-  "green-600": "oklch(0.4 0.1 150)",
-  "green-700": "oklch(0.27 0.06 150)",
-};
-
-/** Ember's and Ash's green. The pale end is warm, so a confirmation on a warm
- *  canvas doesn't read as a cool foreign chip; the deep end stays at hue 150,
- *  which is why the light and dark mappings pick from opposite halves. Steps 100
- *  and 150 sit .02 apart in lightness and swap places against the cool ramp —
- *  a theme's mapping picks the step, so both ramps stay ordered. */
+const RED: Palette = rampsData.red;
+const AMBER: Palette = rampsData.amber;
+const BLUE: Palette = rampsData.blue;
+const BLUE_INDIGO: Palette = rampsData.blueIndigo;
+const GREEN_COOL: Palette = rampsData.greenCool;
 const GREEN_WARM: Palette = {
-  "green-50": "#e4ead5",
-  "green-100": "oklch(0.85 0.13 150)",
-  "green-150": "#c5d2b5",
-  "green-200": "oklch(0.72 0.16 150)",
-  "green-300": "#5b7a4a",
-  "green-500": "#44603a",
-  "green-600": "oklch(0.4 0.1 150)",
-  "green-700": "oklch(0.27 0.06 150)",
+  ...rampsData.greenWarm,
+  "green-300": sharedHex(sharedColors.success.light),
 };
+const GREEN_FRESH: Palette = rampsData.greenFresh;
+const GREEN_GRASS: Palette = rampsData.greenGrass;
 
-/** The pastel themes' green. Slate's cool green with step 300 a hair deeper:
- *  the sidebar's upgrade disc is `--success` under a `--surface` glyph, and on a
- *  hue-tinted card the lighter step lands just under the 3:1 non-text bar. */
-const GREEN_FRESH: Palette = {
-  ...GREEN_COOL,
-  "green-300": "oklch(0.63 0.17 150)",
-};
-
-/** The same ramp rotated to a yellow-leaning hue 135 — Mint's, so a
- *  confirmation does not read as the mint brand beside it. */
-const GREEN_GRASS: Palette = {
-  "green-50": "oklch(0.97 0.05 135)",
-  "green-100": "oklch(0.86 0.09 135)",
-  "green-150": "oklch(0.85 0.13 135)",
-  "green-200": "oklch(0.72 0.16 135)",
-  "green-300": "oklch(0.63 0.17 135)",
-  "green-500": "oklch(0.45 0.13 135)",
-  "green-600": "oklch(0.4 0.1 135)",
-  "green-700": "oklch(0.27 0.06 135)",
-};
-
-/** Blue rotated toward indigo (hue 270) — Sky's, so the informational blue
- *  stays apart from the sky-blue brand. Same lightness and chroma steps. */
-const BLUE_INDIGO: Palette = {
-  "blue-50": "oklch(0.97 0.04 270)",
-  "blue-100": "oklch(0.86 0.08 270)",
-  "blue-150": "oklch(0.85 0.13 270)",
-  "blue-200": "oklch(0.7 0.17 270)",
-  "blue-300": "oklch(0.62 0.18 270)",
-  "blue-500": "oklch(0.45 0.16 270)",
-  "blue-600": "oklch(0.42 0.11 270)",
-  "blue-700": "oklch(0.28 0.06 270)",
-};
-
-/** The ember family. Steps 500–600 span .04 lightness and differ mainly in
- *  chroma — they are the deeper variants Ash needs to clear AA against its
- *  lighter surfaces, not three visibly different depths. */
+/** Single-hue orange ramp (OKLCH hue 43.7°). Steps 400 and 600 read directly
+ *  from `design/colors.json` (`primary` and light `primaryText`), so updating
+ *  the shared accent file updates Web, iOS, and Android together. */
 const ORANGE: Palette = {
-  "orange-50": "#ffead9",
-  "orange-100": "#fbcda6",
-  "orange-200": "#f4a268",
-  "orange-300": "#d86f4c",
-  "orange-400": "#e55a22",
-  "orange-500": "#d1490f",
-  "orange-550": "#c05433",
-  "orange-600": "#c2410c",
-  "orange-650": "#ad5622",
-  "orange-700": "#b0421a",
-  "orange-800": "#a63a08",
-  "orange-850": "#8d481a",
-  "orange-900": "oklch(0.27 0.05 45)",
+  ...rampsData.orange,
+  "orange-400": sharedHex(sharedColors.primary.light),
+  "orange-600": sharedHex(sharedColors.primaryText.light),
 };
 
-// ─── Accent ramps ─────────────────────────────────────────────────────────────
-// One ramp per accent hue, on the same step set and lightness ladder as
-// `--orange-*`. The four pastel themes each read one of them (`pastelLight` and
-// `pastelDark` below). Every theme carries all four, per the rule above, so a
-// theme that wants a different accent re-points a mapping and adds nothing.
-// Steps 50 and 100 are pale fills, 300 is the dark-mode brand tone, 550 is the
-// white-label step, 600 is the light-mode brand text, 800 is the deep ring, and
-// 200 and 500 serve the dark half.
+const SKY: Palette = rampsData.sky;
+const TEAL: Palette = rampsData.teal;
+const VIOLET: Palette = rampsData.violet;
+const PINK: Palette = rampsData.pink;
 
-/** Sky blue, hue 242 — cooler and softer than `--blue-*`, which stays the
- *  informational blue. */
-const SKY: Palette = {
-  "sky-50": "oklch(0.975 0.006 242)",
-  "sky-100": "oklch(0.948 0.016 242)",
-  "sky-200": "oklch(0.875 0.066 242)",
-  "sky-300": "oklch(0.78 0.085 242)",
-  "sky-400": "oklch(0.68 0.08 242)",
-  "sky-500": "oklch(0.57 0.096 242)",
-  "sky-550": "oklch(0.55 0.084 242)",
-  "sky-600": "oklch(0.5 0.08 242)",
-  "sky-700": "oklch(0.45 0.076 242)",
-  "sky-800": "oklch(0.26 0.052 242)",
-  "sky-900": "oklch(0.2 0.032 242)",
-};
-
-/** Teal, hue 174 — a seafoam-sage at low chroma. Step 550 sits .01 lower than the
- *  other accents: a green-teal clears AA for a white label at lower lightness. */
-const TEAL: Palette = {
-  "teal-50": "oklch(0.975 0.006 174)",
-  "teal-100": "oklch(0.948 0.016 174)",
-  "teal-200": "oklch(0.875 0.075 174)",
-  "teal-300": "oklch(0.78 0.075 174)",
-  "teal-400": "oklch(0.68 0.064 174)",
-  "teal-500": "oklch(0.57 0.0768 174)",
-  "teal-550": "oklch(0.54 0.0672 174)",
-  "teal-600": "oklch(0.5 0.064 174)",
-  "teal-700": "oklch(0.45 0.0608 174)",
-  "teal-800": "oklch(0.26 0.0416 174)",
-  "teal-900": "oklch(0.2 0.0256 174)",
-};
-
-/** Violet, hue 286 — a quiet blue-violet. */
-const VIOLET: Palette = {
-  "violet-50": "oklch(0.975 0.006 286)",
-  "violet-100": "oklch(0.948 0.016 286)",
-  "violet-200": "oklch(0.895 0.052 286)",
-  "violet-300": "oklch(0.78 0.1 286)",
-  "violet-400": "oklch(0.68 0.095 286)",
-  "violet-500": "oklch(0.59 0.114 286)",
-  "violet-550": "oklch(0.55 0.0997 286)",
-  "violet-600": "oklch(0.5 0.095 286)",
-  "violet-700": "oklch(0.45 0.0902 286)",
-  "violet-800": "oklch(0.26 0.0617 286)",
-  "violet-900": "oklch(0.2 0.038 286)",
-};
-
-/** Pink, hue 352 — a dusty mauve-rose that leans blue, well away from `--red-*`
- *  (hue 27). */
-const PINK: Palette = {
-  "pink-50": "oklch(0.975 0.006 352)",
-  "pink-100": "oklch(0.948 0.016 352)",
-  "pink-200": "oklch(0.895 0.062 352)",
-  "pink-300": "oklch(0.78 0.09 352)",
-  "pink-400": "oklch(0.68 0.082 352)",
-  "pink-500": "oklch(0.59 0.0984 352)",
-  "pink-550": "oklch(0.55 0.0861 352)",
-  "pink-600": "oklch(0.5 0.082 352)",
-  "pink-700": "oklch(0.45 0.0779 352)",
-  "pink-800": "oklch(0.26 0.0533 352)",
-  "pink-900": "oklch(0.2 0.0328 352)",
-};
-
-// ─── Ember ────────────────────────────────────────────────────────────────────
-
-/** Ember (default) — warm-linen canvas, warm-paper cards, a coral accent, and
- *  warm ember standing in for the informational blue. Its neutral runs warm the
- *  whole way: hand-authored hex through the light half, then OKLCH at hue 55 and
- *  chroma ≤ .009 through the dark half, so the dark canvas reads as warm
- *  charcoal rather than coffee-brown, and its depth still lines up with Slate's.
- *
- *  Steps 250, 350 and 400 are interpolated between their neighbours: no Ember
- *  mapping reads them, but Ash and Slate distinguish depths there, and the scale
- *  is the same set of names under every theme. */
-const emberPalette: Palette = {
-  "neutral-0": "#ffffff",
-  "neutral-25": "#fdfcf9",
-  "neutral-50": "#f4f3ef",
-  "neutral-100": "#efe9e1",
-  "neutral-150": "#ece6de",
-  "neutral-200": "#eae6df",
-  "neutral-250": "#e5dfd6",
-  "neutral-300": "#e0d8cd",
-  "neutral-350": "#d0c6ba",
-  "neutral-400": "#c0b4a7",
-  "neutral-450": "#b0a294",
-  "neutral-500": "#8a7868",
-  "neutral-550": "#7a6857",
-  "neutral-600": "#6f5c50",
-  "neutral-650": "oklch(0.4 0.009 55)",
-  "neutral-700": "oklch(0.32 0.009 55)",
-  "neutral-750": "oklch(0.27 0.009 55)",
-  "neutral-800": "#2a211b",
-  "neutral-850": "oklch(0.215 0.008 55)",
-  "neutral-900": "#1a130f",
-  "neutral-925": "oklch(0.18 0.007 55)",
-  "neutral-950": "oklch(0.14 0.005 55)",
-  ...RED,
-  ...GREEN_WARM,
-  ...AMBER,
-  ...BLUE,
+const SHARED_ACCENT_RAMPS: Palette = {
   ...ORANGE,
   ...SKY,
   ...TEAL,
   ...VIOLET,
   ...PINK,
+};
+
+// ─── Ember ────────────────────────────────────────────────────────────────────
+
+/** Ember (default) — warm-linen canvas, warm-paper cards, a single-hue orange
+ *  accent anchored on `design/colors.json`, and orange standing in for the
+ *  informational blue. Shared light neutrals read directly from
+ *  `design/colors.json`; dark steps stay on the warm charcoal OKLCH ladder. */
+const emberPalette: Palette = {
+  ...neutralsData.ember,
+  "neutral-0": sharedHex(sharedColors.elevated.light),
+  "neutral-50": sharedHex(sharedColors.bg.light),
+  "neutral-100": sharedHex(sharedColors.fill.light),
+  "neutral-450": sharedHex(sharedColors.sub.dark),
+  "neutral-550": sharedHex(sharedColors.sub.light),
+  "neutral-900": sharedHex(sharedColors.fg.light),
+  ...RED,
+  ...GREEN_WARM,
+  ...AMBER,
+  ...BLUE,
+  ...SHARED_ACCENT_RAMPS,
 };
 
 const ember: ThemeDefinition = {
@@ -404,14 +234,16 @@ const ember: ThemeDefinition = {
     ring: "var(--orange-400)",
     input: "var(--neutral-150)",
 
-    // The action deepens to Rust Ember, a browner step, so a white label reads
-    // at 5.1:1 and a link at 4.6:1 on the canvas. `brand` keeps the coral.
-    primary: "var(--orange-650)",
+    // Single-hue orange standard (see #4304): `primary` and `brand` share the
+    // vibrant orange (`--orange-400`), while light-mode links and hover darken
+    // along the same hue (`--orange-600`) to clear AA (4.62:1 on canvas,
+    // 5.13:1 with white labels).
+    primary: "var(--orange-400)",
     "primary-foreground": "var(--neutral-0)",
-    "primary-hover": "var(--orange-850)",
-    "primary-text": "var(--orange-650)",
+    "primary-hover": "var(--orange-600)",
+    "primary-text": "var(--orange-600)",
 
-    brand: "var(--orange-300)",
+    brand: "var(--orange-400)",
     "brand-fg": "var(--neutral-900)",
 
     overlay: "color-mix(in srgb, var(--neutral-900) 45%, transparent)",
@@ -440,8 +272,7 @@ const ember: ThemeDefinition = {
     "warning-hover-bg": "var(--amber-100)",
 
     // Info reads the ember ramp, not the blue one — the Ember palette has no
-    // blue in play. At 5.0:1 on `--info-bg` `info-fg` carries the alert title;
-    // a lighter step drops it under AA.
+    // blue in play. At 5.46:1 on `--info-bg` `info-fg` carries the alert title.
     info: "var(--orange-400)",
     "info-bg": "var(--orange-50)",
     "info-fg": "var(--orange-700)",
@@ -482,15 +313,15 @@ const ember: ThemeDefinition = {
     ring: "var(--orange-400)",
     input: "var(--neutral-700)",
 
-    // The fill is the light half's rust, so a sent message and a button keep a
-    // white label (5.1:1). As text the rust reads at only 3.9:1 on this
-    // canvas, so links and highlighted labels keep the coral (6.0:1).
-    primary: "var(--orange-650)",
+    // In dark mode the vibrant orange clears AA directly as text (5.49:1 on
+    // canvas, 5.19:1 on cards, 4.84:1 on elevated surfaces), so `primary`,
+    // `primary-text`, and `brand` all resolve to `--orange-400`.
+    primary: "var(--orange-400)",
     "primary-foreground": "var(--neutral-0)",
-    "primary-hover": "var(--orange-850)",
-    "primary-text": "var(--orange-300)",
+    "primary-hover": "var(--orange-600)",
+    "primary-text": "var(--orange-400)",
 
-    brand: "var(--orange-300)",
+    brand: "var(--orange-400)",
     "brand-fg": "var(--neutral-950)",
 
     overlay: "color-mix(in srgb, black 60%, transparent)",
@@ -539,46 +370,14 @@ const ember: ThemeDefinition = {
 /** Ash — Ember cooled. Its neutral desaturates Ember's at constant lightness
  *  through the light half (red minus blue held under 10, against up to 33 on
  *  Ember's) so nothing large carries a yellow cast, while the ink steps stay
- *  warm — warmth in text and highlights reads as character, warmth across a
- *  full-page canvas reads as a tint. The dark half is Ember's verbatim: those
- *  steps already sit at chroma ≤ .009, so there is no yellow there to remove.
- *
- *  `primary` is Ember's `--orange-650` (white label 5.1:1, link 4.9:1 on the
- *  canvas), and muted text is `--neutral-550` at 5.2:1 on a card. Don't
- *  re-point those at lighter steps without re-measuring. `brand` stays on the
- *  coral, so logo and marketing marks stay on-brand across themes. */
+ *  warm. The dark half is Ember's verbatim. */
 const ashPalette: Palette = {
-  "neutral-0": "#ffffff",
-  "neutral-25": "#fefdfb",
-  "neutral-50": "#fbfaf7",
-  "neutral-100": "#f8f7f4",
-  "neutral-150": "#f5f4f1",
-  "neutral-200": "#e7e5e2",
-  "neutral-250": "#dfddd9",
-  "neutral-300": "#d6d4d0",
-  "neutral-350": "#cecbc7",
-  "neutral-400": "#bcb8b3",
-  "neutral-450": "#b0a294",
-  "neutral-500": "#8a7868",
-  "neutral-550": "#7a6857",
-  "neutral-600": "#6f5c50",
-  "neutral-650": "oklch(0.4 0.009 55)",
-  "neutral-700": "oklch(0.32 0.009 55)",
-  "neutral-750": "oklch(0.27 0.009 55)",
-  "neutral-800": "#2a211b",
-  "neutral-850": "oklch(0.215 0.008 55)",
-  "neutral-900": "#1a130f",
-  "neutral-925": "oklch(0.18 0.007 55)",
-  "neutral-950": "oklch(0.14 0.005 55)",
+  ...neutralsData.ash,
   ...RED,
   ...GREEN_WARM,
   ...AMBER,
   ...BLUE,
-  ...ORANGE,
-  ...SKY,
-  ...TEAL,
-  ...VIOLET,
-  ...PINK,
+  ...SHARED_ACCENT_RAMPS,
 };
 
 const ash: ThemeDefinition = {
@@ -613,12 +412,12 @@ const ash: ThemeDefinition = {
     // should read as a control before you focus it.
     input: "var(--neutral-350)",
 
-    primary: "var(--orange-650)",
+    primary: "var(--orange-400)",
     "primary-foreground": "var(--neutral-0)",
-    "primary-hover": "var(--orange-850)",
-    "primary-text": "var(--orange-650)",
+    "primary-hover": "var(--orange-600)",
+    "primary-text": "var(--orange-600)",
 
-    brand: "var(--orange-300)",
+    brand: "var(--orange-400)",
     "brand-fg": "var(--neutral-900)",
 
     overlay: "color-mix(in srgb, var(--neutral-900) 45%, transparent)",
@@ -658,60 +457,19 @@ const ash: ThemeDefinition = {
 
     ...LEGACY_STATUS_LABELS_WARM_LIGHT,
   },
-  // Spread rather than copied: the two dark mappings are meant to stay
-  // identical, so a future Ember dark change should land here too instead of
-  // silently leaving Ash behind.
-  //
-  // It resolves against Ash's palette, not Ember's, so the two dark halves are
-  // no longer pixel-identical: every step from 450 down is shared, but the ink
-  // reads `--neutral-50`, and Ash's is its own cooler near-white (.985 against
-  // Ember's .964). That is the theme being consistent with itself — Ash is
-  // Ember cooled, in both modes — rather than borrowing Ember's swatch.
   dark: { ...ember.dark },
 };
 
 // ─── Slate ────────────────────────────────────────────────────────────────────
 
-/** Slate — cool grey canvas, white cards, ink accent, blue info. Modeled after
- *  shadcn's neutral preset: `primary`, `brand` and the focus ring all read the
- *  ink end of the neutral ramp, which is also why Slate is the one theme whose
- *  accent inverts between modes. Its orange ramp is Ember's, carried but unread.
- *
- *  Steps 25, 150, 350, 450, 550 and 925 are interpolated between their
- *  neighbours: no Slate mapping reads them, but Ember and Ash distinguish depths
- *  there, and the scale is the same set of names under every theme. */
+/** Slate — cool grey canvas, white cards, ink accent, blue info. */
 const slatePalette: Palette = {
-  "neutral-0": "oklch(1 0 0)",
-  "neutral-25": "oklch(0.992 0 0)",
-  "neutral-50": "oklch(0.985 0 0)",
-  "neutral-100": "oklch(0.97 0 0)",
-  "neutral-150": "oklch(0.945 0 0)",
-  "neutral-200": "oklch(0.92 0 0)",
-  "neutral-250": "oklch(0.9 0 0)",
-  "neutral-300": "oklch(0.83 0 0)",
-  "neutral-350": "oklch(0.769 0 0)",
-  "neutral-400": "oklch(0.708 0 0)",
-  "neutral-450": "oklch(0.632 0 0)",
-  "neutral-500": "oklch(0.556 0 0)",
-  "neutral-550": "oklch(0.493 0 0)",
-  "neutral-600": "oklch(0.43 0 0)",
-  "neutral-650": "oklch(0.4 0 0)",
-  "neutral-700": "oklch(0.3 0 0)",
-  "neutral-750": "oklch(0.265 0 0)",
-  "neutral-800": "oklch(0.24 0 0)",
-  "neutral-850": "oklch(0.21 0 0)",
-  "neutral-900": "oklch(0.18 0 0)",
-  "neutral-925": "oklch(0.163 0 0)",
-  "neutral-950": "oklch(0.145 0 0)",
+  ...neutralsData.slate,
   ...RED,
   ...GREEN_COOL,
   ...AMBER,
   ...BLUE,
-  ...ORANGE,
-  ...SKY,
-  ...TEAL,
-  ...VIOLET,
-  ...PINK,
+  ...SHARED_ACCENT_RAMPS,
 };
 
 const slate: ThemeDefinition = {
@@ -861,43 +619,7 @@ const slate: ThemeDefinition = {
 };
 
 // ─── Pastel themes ────────────────────────────────────────────────────────────
-// Sky, Mint, Lavender and Blossom are modeled on Ash. They share one mapping,
-// parameterized by the accent ramp it reads, and both halves keep Ash's
-// structure: the surfaces stay near-neutral and color goes only where a hand
-// lands.
-//
-//   - The neutral ramp follows Ash's lightness step for step and is cool and
-//     nearly achromatic: OKLCH chroma never above .004, hue 210–280. Nothing large
-//     takes the theme's color, so a canvas reads as white or grey with a cool
-//     hint, and never as a tint. Dark is the same
-//     ramp, a near-neutral charcoal.
-//   - Color reaches `primary` (buttons, the user's message bubble, links),
-//     `primary-hover`, `ring`, `brand`, and nothing else. The accent is a dusty,
-//     low-chroma mid-tone of the hue, held just inside AA for a white label.
-//   - Each theme's accent is its own hue ramp (`--sky-*`, `--teal-*`, `--violet-*`,
-//     `--pink-*`), defined once above and carried by every theme, and the factory
-//     below reads the ramp it is given. `--orange-*` keeps Ember's values here.
-//     Status ramps stay apart from the accent.
-//
-// Steps the mapping picks, and why:
-//   - `primary` is step 550 of the accent: a white label clears AA on it, and it
-//     clears AA as link ink on the canvas. Moving it lighter breaks both. `brand`
-//     is step 600 in light with a white label, because `text-brand` is body text
-//     on the canvas, a card and a 15% tint of itself, and step 600 clears AA on all
-//     three. In dark it is the soft step 300 with dark ink, which clears AA on the
-//     dark surfaces.
-//   - `ring` is step 800 in light and step 500 in dark. The gate holds the ring
-//     3:1 away from the canvas *and* from the primary fill, so it sits on the
-//     opposite side of the primary from the canvas: deeper than the primary on a
-//     light canvas, dimmer than it on a dark one. The dark primary is therefore a
-//     pale step 200 (L .875–.895); a mid-tone leaves no room for a ring.
-//     `--neutral-700`, the dark `input`, sits at L .30 for the same reason: a
-//     lighter field edge pushes the ring, and so the primary, lighter.
-//   - Dark muted text is `--neutral-400` and the third tier `--neutral-450`: the
-//     light half's `--neutral-500` is held at AA on the canvas, which puts it too
-//     dim to carry a dark canvas.
 
-/** The accent ramps a pastel theme can read. */
 type PastelAccent = "sky" | "teal" | "violet" | "pink";
 
 const pastelLight = (accent: PastelAccent) =>
@@ -925,8 +647,6 @@ const pastelLight = (accent: PastelAccent) =>
     "rome-shadow-card-hover": SHADOWS_LIGHT["rome-shadow-4"],
 
     ring: `var(--${accent}-800)`,
-    // One step darker than the dividers, as in Ash: a field reads as a field
-    // before you focus it.
     input: "var(--neutral-350)",
 
     primary: `var(--${accent}-550)`,
@@ -934,9 +654,6 @@ const pastelLight = (accent: PastelAccent) =>
     "primary-hover": `var(--${accent}-700)`,
     "primary-text": `var(--${accent}-550)`,
 
-    // Text-safe in light: `text-brand` paints the canvas, a card and a 15% tint of
-    // itself, so it takes the deeper step 600 with a white label rather than the
-    // soft step 300 the dark half uses.
     brand: `var(--${accent}-600)`,
     "brand-fg": "var(--neutral-0)",
 
@@ -1049,193 +766,62 @@ const pastelDark = (accent: PastelAccent) =>
     ...LEGACY_STATUS_LABELS_SLATE_DARK,
   }) satisfies ThemeTokens;
 
-// ─── Sky ───────────────────────────────────────────────────────────────────
-
-/** Sky — Ash's structure on a cool, near-achromatic neutral (hue 262) with a dusty
- *  sky-blue accent (hue 242). `--blue-*` is rotated toward indigo (hue 270), so the
- *  informational blue stays distinguishable from the brand blue. */
-const skyPalette: Palette = {
-  "neutral-0": "oklch(1 0 262)",
-  "neutral-25": "oklch(0.994 0.001 262)",
-  "neutral-50": "oklch(0.985 0.004 262)",
-  "neutral-100": "oklch(0.976 0.004 262)",
-  "neutral-150": "oklch(0.967 0.004 262)",
-  "neutral-200": "oklch(0.923 0.004 262)",
-  "neutral-250": "oklch(0.898 0.004 262)",
-  "neutral-300": "oklch(0.87 0.004 262)",
-  "neutral-350": "oklch(0.843 0.004 262)",
-  "neutral-400": "oklch(0.784 0.004 262)",
-  "neutral-450": "oklch(0.72 0.004 262)",
-  "neutral-500": "oklch(0.55 0.004 262)",
-  "neutral-550": "oklch(0.5 0.004 262)",
-  "neutral-600": "oklch(0.45 0.004 262)",
-  "neutral-650": "oklch(0.4 0.004 262)",
-  "neutral-700": "oklch(0.3 0.004 262)",
-  "neutral-750": "oklch(0.27 0.004 262)",
-  "neutral-800": "oklch(0.24 0.004 262)",
-  "neutral-850": "oklch(0.215 0.004 262)",
-  "neutral-900": "oklch(0.19 0.004 262)",
-  "neutral-925": "oklch(0.18 0.004 262)",
-  "neutral-950": "oklch(0.14 0.004 262)",
-  ...RED,
-  ...GREEN_FRESH,
-  ...AMBER,
-  ...BLUE_INDIGO,
-  ...ORANGE,
-  ...SKY,
-  ...TEAL,
-  ...VIOLET,
-  ...PINK,
-};
-
 const sky: ThemeDefinition = {
   id: "sky",
   label: "Sky",
-  palette: skyPalette,
+  palette: {
+    ...neutralsData.sky,
+    ...RED,
+    ...GREEN_FRESH,
+    ...AMBER,
+    ...BLUE_INDIGO,
+    ...SHARED_ACCENT_RAMPS,
+  },
   light: pastelLight("sky"),
   dark: pastelDark("sky"),
-};
-
-// ─── Mint ──────────────────────────────────────────────────────────────────
-
-/** Mint — Ash's structure on a cool grey neutral (hue 210) with a seafoam-sage
- *  accent (hue 174) at low chroma, so it reads as eucalyptus and not as a success
- *  state. `--green-*` is a yellower grass green (hue 135), which keeps the two apart.
- *  The accent is held a notch darker than its siblings: a green clears AA for a
- *  white label at lower lightness. */
-const mintPalette: Palette = {
-  "neutral-0": "oklch(1 0 210)",
-  "neutral-25": "oklch(0.994 0.003 210)",
-  "neutral-50": "oklch(0.985 0.004 210)",
-  "neutral-100": "oklch(0.976 0.004 210)",
-  "neutral-150": "oklch(0.967 0.004 210)",
-  "neutral-200": "oklch(0.923 0.004 210)",
-  "neutral-250": "oklch(0.898 0.004 210)",
-  "neutral-300": "oklch(0.87 0.004 210)",
-  "neutral-350": "oklch(0.843 0.004 210)",
-  "neutral-400": "oklch(0.784 0.004 210)",
-  "neutral-450": "oklch(0.72 0.004 210)",
-  "neutral-500": "oklch(0.55 0.004 210)",
-  "neutral-550": "oklch(0.5 0.004 210)",
-  "neutral-600": "oklch(0.45 0.004 210)",
-  "neutral-650": "oklch(0.4 0.004 210)",
-  "neutral-700": "oklch(0.3 0.004 210)",
-  "neutral-750": "oklch(0.27 0.004 210)",
-  "neutral-800": "oklch(0.24 0.004 210)",
-  "neutral-850": "oklch(0.215 0.004 210)",
-  "neutral-900": "oklch(0.19 0.004 210)",
-  "neutral-925": "oklch(0.18 0.004 210)",
-  "neutral-950": "oklch(0.14 0.004 210)",
-  ...RED,
-  ...GREEN_GRASS,
-  ...AMBER,
-  ...BLUE,
-  ...ORANGE,
-  ...SKY,
-  ...TEAL,
-  ...VIOLET,
-  ...PINK,
 };
 
 const mint: ThemeDefinition = {
   id: "mint",
   label: "Mint",
-  palette: mintPalette,
+  palette: {
+    ...neutralsData.mint,
+    ...RED,
+    ...GREEN_GRASS,
+    ...AMBER,
+    ...BLUE,
+    ...SHARED_ACCENT_RAMPS,
+  },
   light: pastelLight("teal"),
   dark: pastelDark("teal"),
-};
-
-// ─── Lavender ──────────────────────────────────────────────────────────────
-
-/** Lavender — Ash's structure on a cool neutral (hue 280) with a quiet blue-violet
- *  accent (hue 286), between indigo and a true lilac. The informational
- *  blue stays the standard hue-250 ramp, a clear step away from the brand. */
-const lavenderPalette: Palette = {
-  "neutral-0": "oklch(1 0 280)",
-  "neutral-25": "oklch(0.994 0.001 280)",
-  "neutral-50": "oklch(0.985 0.004 280)",
-  "neutral-100": "oklch(0.976 0.004 280)",
-  "neutral-150": "oklch(0.967 0.004 280)",
-  "neutral-200": "oklch(0.923 0.004 280)",
-  "neutral-250": "oklch(0.898 0.004 280)",
-  "neutral-300": "oklch(0.87 0.004 280)",
-  "neutral-350": "oklch(0.843 0.004 280)",
-  "neutral-400": "oklch(0.784 0.004 280)",
-  "neutral-450": "oklch(0.72 0.004 280)",
-  "neutral-500": "oklch(0.55 0.004 280)",
-  "neutral-550": "oklch(0.5 0.004 280)",
-  "neutral-600": "oklch(0.45 0.004 280)",
-  "neutral-650": "oklch(0.4 0.004 280)",
-  "neutral-700": "oklch(0.3 0.004 280)",
-  "neutral-750": "oklch(0.27 0.004 280)",
-  "neutral-800": "oklch(0.24 0.004 280)",
-  "neutral-850": "oklch(0.215 0.004 280)",
-  "neutral-900": "oklch(0.19 0.004 280)",
-  "neutral-925": "oklch(0.18 0.004 280)",
-  "neutral-950": "oklch(0.14 0.004 280)",
-  ...RED,
-  ...GREEN_FRESH,
-  ...AMBER,
-  ...BLUE,
-  ...ORANGE,
-  ...SKY,
-  ...TEAL,
-  ...VIOLET,
-  ...PINK,
 };
 
 const lavender: ThemeDefinition = {
   id: "lavender",
   label: "Lavender",
-  palette: lavenderPalette,
+  palette: {
+    ...neutralsData.lavender,
+    ...RED,
+    ...GREEN_FRESH,
+    ...AMBER,
+    ...BLUE,
+    ...SHARED_ACCENT_RAMPS,
+  },
   light: pastelLight("violet"),
   dark: pastelDark("violet"),
-};
-
-// ─── Blossom ───────────────────────────────────────────────────────────────
-
-/** Blossom — Ash's structure on a cool, essentially achromatic neutral (hue 280, so
- *  nothing large goes pink) with a dusty mauve-rose accent (hue 352). The accent
- *  leans toward blue, away from the red ramp (hue 27), so it reads as a quiet pink
- *  and a destructive action is not mistaken for the brand. */
-const blossomPalette: Palette = {
-  "neutral-0": "oklch(1 0 280)",
-  "neutral-25": "oklch(0.994 0.001 280)",
-  "neutral-50": "oklch(0.985 0.004 280)",
-  "neutral-100": "oklch(0.976 0.004 280)",
-  "neutral-150": "oklch(0.967 0.004 280)",
-  "neutral-200": "oklch(0.923 0.004 280)",
-  "neutral-250": "oklch(0.898 0.004 280)",
-  "neutral-300": "oklch(0.87 0.004 280)",
-  "neutral-350": "oklch(0.843 0.004 280)",
-  "neutral-400": "oklch(0.784 0.004 280)",
-  "neutral-450": "oklch(0.72 0.004 280)",
-  "neutral-500": "oklch(0.55 0.004 280)",
-  "neutral-550": "oklch(0.5 0.004 280)",
-  "neutral-600": "oklch(0.45 0.004 280)",
-  "neutral-650": "oklch(0.4 0.004 280)",
-  "neutral-700": "oklch(0.3 0.004 280)",
-  "neutral-750": "oklch(0.27 0.004 280)",
-  "neutral-800": "oklch(0.24 0.004 280)",
-  "neutral-850": "oklch(0.215 0.004 280)",
-  "neutral-900": "oklch(0.19 0.004 280)",
-  "neutral-925": "oklch(0.18 0.004 280)",
-  "neutral-950": "oklch(0.14 0.004 280)",
-  ...RED,
-  ...GREEN_FRESH,
-  ...AMBER,
-  ...BLUE,
-  ...ORANGE,
-  ...SKY,
-  ...TEAL,
-  ...VIOLET,
-  ...PINK,
 };
 
 const blossom: ThemeDefinition = {
   id: "blossom",
   label: "Blossom",
-  palette: blossomPalette,
+  palette: {
+    ...neutralsData.blossom,
+    ...RED,
+    ...GREEN_FRESH,
+    ...AMBER,
+    ...BLUE,
+    ...SHARED_ACCENT_RAMPS,
+  },
   light: pastelLight("pink"),
   dark: pastelDark("pink"),
 };

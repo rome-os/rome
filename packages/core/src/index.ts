@@ -13,6 +13,7 @@ import {
 } from "./core/connections-header.js";
 import { canStartConnecting, offersKind } from "./connections/offered-kinds.js";
 import { kindOffered } from "./api/kinds-on-trial.js";
+import { installedAppsBlock } from "./core/installed-apps.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
 import { conciergeOpenTasks } from "./concierge/open-tasks.js";
 import {
@@ -416,6 +417,7 @@ import { stopActiveConversationTurn } from "./core/chat-stop.js";
 import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { Events } from "./events/events.js";
+import { type EventCatalog, searchEventCatalog } from "./events/event-search.js";
 import { EventService } from "./events/event-service.js";
 import { MailSubscriptions } from "./concierge/mail-subscriptions.js";
 import { collectMail } from "./concierge/mail-collector.js";
@@ -443,7 +445,6 @@ import { githubWatchWorkerCalls } from "./app-host/github-watch-calls.js";
 import { composioWorkerCalls } from "./app-host/composio-calls.js";
 import { registerComposioAction } from "./composio/actions.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
-import { EventCatalog } from "./event-catalog.js";
 import {
   resolveOneOffDate,
   ScheduleTriggerProvider,
@@ -1522,9 +1523,9 @@ async function main() {
   );
   routineEngine.registerProvider("schedule", scheduleTriggerProvider);
 
-  // Registry of event types producer apps can emit; empty until a producer
-  // registers, read by routine creation.
-  const eventCatalog = new EventCatalog();
+  const eventCatalog: EventCatalog = {
+    search: async (query, limit) => searchEventCatalog(connections.events(), query, limit),
+  };
 
   // Events (data plane): apps publish into it via the `events.publish` RPC;
   // each event is kept once and handed to listeners, such as event-bus
@@ -1541,17 +1542,16 @@ async function main() {
   // action depends on. The same instances back both the in-process action path
   // (injected into appActionDeps) and the WorkerRPC handlers, so a worker's
   // proxy and a main-process call resolve to identical behavior.
-  // Event types apps declare in app.yaml (`eventSources`). `defer` subscribes
-  // through them; catalog search lists their types before the first emission
-  // and, given `match`, probes them as the system.
+  // Where `defer` subscribes: core's own events, and those apps declare in app.yaml
+  // (`eventSources`).
   const eventSources = new EventSources({
     listSources: () => [
       ...MAILBOXES.map((mailbox) => ({
         appId: EVENT_PUBLISHER,
         events: mailbox.topic,
-        types: [],
         keys: [],
-        ensure: (wait: { account?: string; dryRun: boolean }) => newMail.ensure(mailbox, wait),
+        ensure: ({ account }: { account?: string }) =>
+          newMail.ensure(mailbox, { account, dryRun: false }),
       })),
       githubEvents.source(),
       ...appCatalog
@@ -1560,14 +1560,10 @@ async function main() {
           (app.manifest.eventSources ?? []).map((source) => ({ ...source, appId: app.appId })),
         ),
     ],
-    isKnownEventType: (eventName) => eventCatalog.get(eventName) !== undefined,
     eventAccountFor: accountOfEvents,
   });
   const mailSubscriptions = new MailSubscriptions(events);
-  const eventService = new EventService(events, eventCatalog, {
-    sources: eventSources,
-    run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
-  });
+  const eventService = new EventService(events);
   const chatSettings = new ChatSettingsService({
     repository: new ChatSettingsRepository(db, chatsWired),
     connections: connectionRegistry,
@@ -2003,12 +1999,9 @@ async function main() {
       // Composio services as last read: a hint for planning, read again by
       // the thread only when it changes.
       turnHeaders: async ({ agentName, romeSessionId, steered, limited }) => {
+        const isConcierge = agentName === CONCIERGE_AGENT_ID || agentName === "concierge";
         const connections =
-          !steered &&
-          !limited &&
-          (agentName === CONCIERGE_AGENT_ID ||
-            agentName === "concierge" ||
-            isCoreMainAgentId(agentName))
+          !steered && !limited && (isConcierge || isCoreMainAgentId(agentName))
             ? await readConnectionsHeader({
                 connections: async () => [
                   ...(await registryServices(
@@ -2040,11 +2033,17 @@ async function main() {
                 },
               })
             : null;
+        // The Concierge's system prompt names no app: this list does. Every
+        // other core agent reads the apps in its system prompt.
+        const apps =
+          !steered && !limited && isConcierge
+            ? installedAppsBlock(appCatalog.listResolved())
+            : null;
         // A Concierge chat's every turn and its tasks' open with the chat's
         // memory, one Rome starts itself, such as a wake-up, included, and so
         // does what is steered into one.
         const memory = await concierge.memoryHeader(agentName, romeSessionId).catch(() => null);
-        return joinHeaders([connections, memory]);
+        return joinHeaders([connections, apps, memory]);
       },
       // A renewal whose agent asks for it starts from a handoff (Concierge chats).
       handoffs: createRenewalHandoffs({
@@ -2657,7 +2656,7 @@ async function main() {
     // (see worker-runtime.ts) so the event/app-lifecycle actions are
     // process-agnostic — they never branch on where they run.
     eventBus: eventService,
-    eventCatalog: eventService,
+    eventCatalog,
     appStore,
     appManager: appLifecycle,
     // Real service in the main process; the worker injects SystemUpgradeServiceProxy
@@ -3492,6 +3491,7 @@ async function main() {
   const workerRpcServer = new WorkerRpcServer(
     {
       eventService,
+      eventCatalog,
       appLifecycle,
       appStore,
       hasRegisteredAction: (name) => actionRegistry.has(name),
@@ -3687,7 +3687,6 @@ async function main() {
       backendTurnRunner,
       routineEngine,
       eventAccountFor: accountOfEvents,
-      eventCatalog,
       routinesRepo,
       routineRunsRepo,
       appCatalog,

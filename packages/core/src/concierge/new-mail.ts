@@ -149,8 +149,8 @@ export class NewMail {
 
   /**
    * Subscribes to the new mail of `account`, or with `dryRun` only says whether Rome has.
-   * Without an account it is the service's only one. With several, a `dryRun` answers for
-   * all of them, and a subscription is refused, as is a name that several have.
+   * Without an account it is the service's only one. With several it is refused, as is a
+   * name that several have.
    */
   async ensure(
     { service, label }: Mailbox,
@@ -162,21 +162,19 @@ export class NewMail {
     const [connection] = meant;
     if (!connection)
       return { ok: false, error: `${service}_not_connected: ${label} is not connected.` };
-    if (meant.length > 1 && !(dryRun && account === undefined))
+    if (meant.length > 1)
       return {
         ok: false,
         error: `${label} has more than one account, so name the one it is about: ${meant.map((each) => each.account).join(", ")}.`,
       };
-    // One that is broken does not decide for the others when all are asked about.
-    const working = meant.filter(({ state }) => state === "working");
-    if (working.length === 0) {
+    if (connection.state !== "working") {
       const name = nameIn(all, label)(connection.account);
       return {
         ok: false,
         error: `${service}_connection_broken: ${name} needs reconnecting. Ask the guardian to reconnect ${name} in Settings → Connections.`,
       };
     }
-    const there = working.every((each) => this.deps.subscribed(newMailOf(each).id));
+    const there = this.deps.subscribed(newMailOf(connection).id);
     if (dryRun) return { ok: true, subscription: there ? "active" : "inactive" };
     const answer = await Effect.runPromise(Effect.result(this.#subscribe(connection)));
     // A pass during this call took the mailbox for subscribed to.

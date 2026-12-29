@@ -463,8 +463,8 @@ struct ConciergeRow: View, Equatable {
             ErrorLine(error: error)
         case .notice(_, let text):
             NoticeLine(text: text)
-        case .voiceCall(_, let seconds):
-            NoticeLine(text: MessagePart.voiceCallText(seconds: seconds))
+        case .statusLine(_, let text):
+            NoticeLine(text: text)
         case .unreadDivider:
             UnreadDivider()
         }
@@ -513,6 +513,10 @@ struct ChatHeader: View {
     /// An app chat's app icon, cut round inside the avatar in place of the
     /// mascot; `name` is then the app's.
     var tile: AnyView? = nil
+    /// An app chat's app, opened by a tap on the avatar, in place of the
+    /// Agent page, which Tasks and "…" still open. Nil in any other chat, and
+    /// for an app with no page to open: the tap opens the Agent page.
+    var onOpenApp: (() -> Void)? = nil
 
     /// How wide the right is. The left takes as much, so the identity stays in
     /// the middle.
@@ -529,7 +533,7 @@ struct ChatHeader: View {
             DrawerButton(action: onMenu)
                 .frame(width: sideWidth, alignment: .leading)
             ChatIdentity.Slot {
-                ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: { onAgent(nil) }, tile: tile, statusOverhang: sideWidth - ChatHeaderButtons.width(phone: false))
+                ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: onOpenApp ?? { onAgent(nil) }, tile: tile, statusOverhang: sideWidth - ChatHeaderButtons.width(phone: false))
             }
             if let onCloseThread {
                 GlassCircleButton(accessibilityLabel: "Close reply chain", action: onCloseThread) {

@@ -36,6 +36,34 @@ Where the instance offers one, the phone in the header of Chat or a topic chat s
 
 The emulator covers everything but the sound: check echo, talking over Rome and headsets on a phone. `adb emu gsm call 5551234` rings the emulator, which pauses the conversation, and `adb emu gsm cancel 5551234` hangs up, which resumes it.
 
+## This phone's connections
+
+The app connects the phone as a rome-node device (`node/`), as the iOS app does (`ios/Rome/Node`), so an agent can use what the guardian allows. Settings → Connections lists the phone's capabilities under This phone (This tablet on a tablet). There are two: Calendar (`calendar.*`) hands the agent Android's own calendar API, and Device (`device.status`) answers with the battery and network. Each has a page with Connect, then its Live access switch, whether the Rome can reach the phone now, and its recent live reads. A chat's connect card opens the same Connect in a sheet (`ui/PhoneConnections.kt`).
+
+`PhoneSession` is the one place that starts and stops this. `AppModel` gives it who is signed in and which Rome is open, or none while the AI data consent is missing, and everything below runs inside that session and ends with it. A request that is still running then is lost, and the agent asks again. The next session waits until the last one's requests are over.
+
+- `NodeHost` holds one WebSocket to the Rome Cloud Gateway with the app's own sign-in, while a Live access is on. After a drop it tries again by itself, at once when the phone gets a network or the app comes to the front. One replaced by a newer connection comes back after a minute, twice as long each time that repeats, up to 30 minutes, as the desktop app does. A phone removed from the account says so and tries again only at the front or on a new network.
+- `PhoneService` keeps the app running in the background and behind the lock screen while that socket is up or on its way back, and shows "Rome is connected to this phone". There is no switch of its own: it stops with the last Live access, a sign-out or another Rome, and with the app.
+- `DeviceConnections` tells the open Rome what this phone offers and what is on (`PUT /api/device-connections`), at the start of a session and at each change.
+- `NodeAuditLog` writes each request down before it runs, never an answer, and keeps 30 days on the phone.
+
+What the service does on Android:
+
+- Its type is `specialUse`. No other type fits a lasting connection to a server, and Android 15 stops `dataSync` after six hours a day. Google Play reviews this type; the app comes from its GitHub releases.
+- Swiping the app out of Recents, or Stop in the system's list of active apps, ends the service and the connection, and Android does not start it again. The next connection is when the app is opened.
+- In Doze a foreground service keeps its network. Rome never keeps the phone from sleeping (no wake lock). A sleeping phone may answer late, and one whose connection dropped in its sleep comes back when it next wakes or gets another network.
+- Connect asks nothing for it: running in the background is the default. The notification shows only once the app may show notifications, which a voice conversation asks for. Without it the connection is the same, and from Android 13 the app is still in the system's list of active apps. Some phones end an app in the background by battery rules of their own, and then the next connection is when the app is opened.
+
+Signing out turns every Live access off, clears the log and ends the session, and then takes the phone's connections off the Rome.
+
+`CalendarCapability` passes a call on to the `ContentResolver` as it is: what an edit means is the agent's to put together, and `HOW` in its usage says what Android's reference leaves out. Keep it that way: a rule about calendars belongs in `HOW`, with a test in `CalendarProviderTest`, not in code around the API. Robolectric has no calendar store, so that test runs on an emulator or a phone, and CI does not run it. It keeps to calendars of its own:
+
+```bash
+./gradlew connectedDebugAndroidTest
+```
+
+To add a capability, implement `NodeCapability` and list it where `AppModel` makes its `NodeHost`. The protocol, the actions and their errors are in [`docs/rome-node.md`](../docs/rome-node.md#android-phone).
+
 ## Updating the Rome
 
 The app updates the Rome it opens (`romeupdate/`), by the iOS app's rules (`ios/README.md`, "Instance versions"). `UpdateGate` holds two minimum releases, the iOS app's: below `BLOCKING_MINIMUM` the update page covers the app until the Rome is updated, with Switch instance and Sign out still there. Below `MINIMUM` only, the page asks once and the upgrade runs in the background. A Rome at or above both that is behind its latest release gets one row in the drawer: a tap asks to confirm, the upgrade runs in the background, the row shows its progress and offers Retry on a failure, and "{Agent} updated to X" shows once above the composer when it lands. An upgrade this phone started is remembered per Rome, so a relaunch goes back to waiting. When the iOS app raises its minimums, raise these with it. The app's own update from its GitHub releases is apart from this (`update/`, see Release).
@@ -51,6 +79,7 @@ The app updates the Rome it opens (`romeupdate/`), by the iOS app's rules (`ios/
 | `app/src/main/java/cc/romeos/mobile/agent` | The Agent page's data: the chat's task list (`TaskListStore`), its task links' live names and statuses (`TaskLinkStore`), its outputs (`OutputsStore`), the Concierge's status line and row rules (`AgentModel`) |
 | `app/src/main/java/cc/romeos/mobile/widget` | Cards described as data: the A2UI data model and rules (`WidgetModel`), drawn with Material 3 (`WidgetCard`) |
 | `app/src/main/java/cc/romeos/mobile/voice` | Dictation over `/ws/voice-input` (`Dictation`, `VoiceWire`); a voice conversation over `/ws/voice-conversation` (`ConversationController`, `Conversation`), its sound (`SpeakerphoneAudio`), notification (`ConversationService`) and voice (`ConversationVoice`) |
+| `app/src/main/java/cc/romeos/mobile/node` | This phone as a device: when it runs (`PhoneSession`), in the background too (`PhoneService`), the Gateway socket (`NodeHost`, `NodeProtocol`), what it can do (`NodeCapability`, `DeviceCapability`, `CalendarCapability`), its audit log (`NodeAuditLog`) and the report to the open Rome (`DeviceConnections`) |
 | `app/src/main/java/cc/romeos/mobile/romeupdate` | Updating the open Rome (the server): the minimum releases and rules (`UpdateGate`), and the upgrade through Rome Cloud (`InstanceUpdater`) |
 | `app/src/main/java/cc/romeos/mobile/update` | Updating this app from its GitHub releases (`AppUpdater`, `ReleaseFeed`) |
 | `app/src/main/java/cc/romeos/mobile/ui` | Compose screens, bubbles, cards, the composer and the theme |

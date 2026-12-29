@@ -63,7 +63,7 @@ id: coding                       # Required, globally unique — lowercase-hyphe
 name: Coding                     # Display name — Title Case words ("Morning Brief"), never the kebab id
 icon: assets/icon.svg            # Optional
 version: 0.2.8                   # Semantic version
-description: Short description
+description: What it does and when to use it # For agents, ≤ 300 chars: they see only that much when they look for an app. How to use it goes in the action and skill descriptions
 # tagline: One sentence for the share card   # Optional — uncomment and fill in: ≤ 80 chars (40 CJK), benefit-first, no jargon, like an App Store subtitle. It is the card's only description (no fallback). Existing apps without one are backfilled by `app_tagline_backfill`.
 appRoot: dist                    # Optional; defaults to source root if omitted
 includeSource: true              # Optional; publish src/ with the Store bundle
@@ -131,7 +131,7 @@ Use these fixed ids instead of guessing the owner of a platform artifact:
 | Run another agent | `system:summon` |
 | Create/delete a routine | `system:create_routine`, `system:delete_routine` |
 | Send a message / read channel history | `system:send_message`, `system:fetch_channel_history` |
-| Publish/search event types | `system:publish_event`, `system:search_event_catalog` |
+| Publish an event / find the events of services | `system:publish_event`, `system:search_event_catalog` |
 | Call Gmail, Outlook, Slack, Notion, GitHub or Shopify | the service's own action, such as `github:call` |
 | Call another connected provider API | `connector:connector_proxy` |
 | Core agents | `core:main` |
@@ -686,7 +686,7 @@ authoritative reference):
 | `trigger.localTime` | `"HH:mm"` | schedule | Local wall-clock time in the timezone `tzMode` picks. |
 | `trigger.rrule` | string | recurring | iCal RRULE, e.g. `FREQ=DAILY`, `FREQ=WEEKLY;BYDAY=MO,WE,FR`. Mutually exclusive with `date`. `FREQ=MONTHLY` must pin `BYMONTHDAY=N`. |
 | `trigger.date` | `"YYYY-MM-DD"` | one-off | Mutually exclusive with `rrule`. Omit both to fire once at the next `localTime`; the routine stores that date. |
-| `trigger.eventName` | string | event-bus | Watchable event type — find it with `system:search_event_catalog`, which also returns each type's `payloadSchema` (JSON Schema for the fields a `trigger.filter` dot-path can match). |
+| `trigger.eventName` | string | event-bus | The event to watch: `provider:event:<service>.<name>` of a result of `system:search_event_catalog`, or the name an app publishes its own event under. |
 | `trigger.account` | string | no | The account whose events fire it, when `eventName` is an event of a connected service such as new mail. With one account you may leave it out. |
 | `actionName` | string | yes | Canonical `<app-id>:<local-name>` action id to invoke at trigger time. |
 | `account` | string | no | The account it runs on, when `actionName` is a connected service's tool such as `shopify:call`. With one account you may leave it out. |

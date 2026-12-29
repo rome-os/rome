@@ -1,17 +1,17 @@
 import XCTest
 
-/// Rome apps on the phone, on the demo data: a link in a chat opens the app
-/// in its sheet, and nothing in the app lists, makes or manages apps. Each
-/// check keeps a screenshot.
+/// Rome apps on the phone, on the demo data: a link in a chat, or a tap on an
+/// app chat's avatar, opens the app in its sheet, and nothing in the app
+/// lists, makes or manages apps. Each check keeps a screenshot.
 final class AppLinkTests: XCTestCase {
     override func setUp() {
         continueAfterFailure = false
     }
 
     @MainActor
-    private func launch() -> XCUIApplication {
+    private func launch(demo: String = "1") -> XCUIApplication {
         let app = XCUIApplication.forUITests()
-        app.launchEnvironment["ROME_DEMO"] = "1"
+        app.launchEnvironment["ROME_DEMO"] = demo
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         let menu = app.buttons["Open navigation"].firstMatch
@@ -42,22 +42,45 @@ final class AppLinkTests: XCTestCase {
         let link = app.links["Habit tracker"].firstMatch
         XCTAssertTrue(app.waitToTap(link, timeout: 15), "no link to tap:\n\(app.debugDescription)")
         link.tap()
-        // In Rome, not in Safari: the app's page in a web view, with Close.
-        let page = app.webViews.firstMatch
-        XCTAssertTrue(page.staticTexts["Read 20 pages"].firstMatch.waitForExistence(timeout: 15), "the app does not show:\n\(app.debugDescription)")
-        XCTAssertEqual(app.state, .runningForeground)
-        keep("app-sheet")
-
-        // The menu holds what a page needs and nothing that manages the app.
-        app.buttons["More"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Reload"].firstMatch.waitForExistence(timeout: 5))
-        for item in ["Uninstall", "Disable", "Pin to sidebar", "Remix…", "View details"] {
-            XCTAssertFalse(app.buttons[item].exists, "the menu offers \(item)")
-        }
+        checkTheAppAlone(app)
         keep("app-menu")
         app.buttons["Reload"].firstMatch.tap()
 
         app.buttons["Close"].firstMatch.tap()
         XCTAssertTrue(app.waitToTap(link), "the chat is not back")
+    }
+
+    @MainActor
+    func testAnAppChatsAvatarOpensItsApp() {
+        let app = launch(demo: "app-chat")
+        let row = app.buttons.matching(identifier: "topic-chat").matching(NSPredicate(format: "label BEGINSWITH %@", "Habit tracker")).firstMatch
+        for _ in 0..<6 where !app.waitToTap(row, timeout: 2) { app.swipeUp() }
+        row.tap()
+
+        let avatar = app.descendants(matching: .any).matching(identifier: "chat-identity").matching(NSPredicate(format: "label CONTAINS %@", "Habit tracker")).firstMatch
+        XCTAssertTrue(app.waitToTap(avatar, timeout: 15), "no avatar to tap:\n\(app.debugDescription)")
+        keep("app-chat")
+        avatar.tap()
+        checkTheAppAlone(app)
+        app.buttons["Reload"].firstMatch.tap()
+
+        app.buttons["Close"].firstMatch.tap()
+        XCTAssertTrue(app.waitToTap(avatar), "the app chat is not back")
+    }
+
+    /// The app shows in Rome, not in Safari: its page in a web view, with
+    /// Close. Its menu, left open, holds what a page needs and nothing that
+    /// manages the app.
+    @MainActor
+    private func checkTheAppAlone(_ app: XCUIApplication) {
+        let page = app.webViews.firstMatch
+        XCTAssertTrue(page.staticTexts["Read 20 pages"].firstMatch.waitForExistence(timeout: 15), "the app does not show:\n\(app.debugDescription)")
+        XCTAssertEqual(app.state, .runningForeground)
+        keep("app-sheet")
+        app.buttons["More"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Reload"].firstMatch.waitForExistence(timeout: 5))
+        for item in ["Uninstall", "Disable", "Pin to sidebar", "Remix…", "View details"] {
+            XCTAssertFalse(app.buttons[item].exists, "the menu offers \(item)")
+        }
     }
 }

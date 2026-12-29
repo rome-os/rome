@@ -58,8 +58,8 @@ export interface DeferDeps {
    *  names none, and whether it follows the owner when their zone changes.
    *  Absent, UTC, fixed. */
   zoneOf?: (ownerKey: string | undefined) => Promise<{ tzid: string; floating: boolean }>;
-  /** Make sure an event wait can fire: subscribe through the app that
-   * declares the event, or confirm an undeclared event is known. Called
+  /** Make sure an event wait can fire: subscribe through whoever
+   * declares the event, or warn when no one declares a service's event. Called
    * before the routine is created; on `ok: false` no routine is created.
    * Absent = no check. */
   prepareEventWait?: (
@@ -98,8 +98,8 @@ export type DeferResult =
       /** For an app-declared event: whether the provider subscription was
        * already there or was created for this wait. */
       subscription?: "existing" | "created";
-      /** Set when the wait was created but may never fire, e.g. nothing has
-       * emitted the event since boot. */
+      /** Set when the wait was created but may never fire, as no one declares
+       * the event. */
       warning?: string;
       routineId?: string;
     };

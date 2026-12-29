@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import sharedColors from "../../../../design/colors.json" with { type: "json" };
 import { INHERITED_TOKENS } from "../../../ui/src/token-contract";
 import { describe, expect, it } from "@rstest/core";
 import {
@@ -194,6 +195,30 @@ describe("theme registry", () => {
     for (const theme of rest) {
       expect(Object.keys(theme.palette).sort()).toEqual(Object.keys(first.palette).sort());
     }
+  });
+
+  it("keeps Ember core colors aligned with design/colors.json", () => {
+    const ember = getThemeDefinitions().find((theme) => theme.id === "ember");
+    expect(ember).toBeDefined();
+    const resolve = (mode: "light" | "dark", token: string) => {
+      const value = ember?.[mode][token] ?? "";
+      const ref = value.match(/^var\(--([a-z0-9-]+)\)$/);
+      return (ref ? ember?.palette[ref[1]] : value)?.toLowerCase();
+    };
+    const hex = (shade: string | { hex: string }) =>
+      (typeof shade === "string" ? shade : shade.hex).toLowerCase();
+
+    expect(resolve("light", "primary")).toBe(hex(sharedColors.primary.light));
+    expect(resolve("dark", "primary")).toBe(hex(sharedColors.primary.dark));
+    expect(resolve("light", "primary-text")).toBe(hex(sharedColors.primaryText.light));
+    expect(resolve("dark", "primary-text")).toBe(hex(sharedColors.primaryText.dark));
+    expect(resolve("light", "brand")).toBe(hex(sharedColors.primary.light));
+    expect(resolve("dark", "brand")).toBe(hex(sharedColors.primary.dark));
+    expect(resolve("light", "background")).toBe(hex(sharedColors.bg.light));
+    expect(resolve("light", "foreground")).toBe(hex(sharedColors.fg.light));
+    expect(resolve("light", "surface-elevated")).toBe(hex(sharedColors.elevated.light));
+    expect(resolve("light", "muted")).toBe(hex(sharedColors.fill.light));
+    expect(resolve("light", "success")).toBe(hex(sharedColors.success.light));
   });
 
   it("points each pastel theme at its own accent ramp and leaves --orange-* to Ember", () => {

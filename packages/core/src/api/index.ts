@@ -21,6 +21,7 @@ import { attachNodeConsoleServer } from "../desktops/node-console-server.js";
 import { attachDesktopProxy } from "../desktops/desktop-proxy-server.js";
 import { attachAppWebSocket } from "./routes/app-websocket-server.js";
 import { attachVoiceInputServer, NO_VOICE_INPUT } from "../voice-input/index.js";
+import { voiceCallLine } from "../voice-conversation/call-line.js";
 import { attachVoiceConversationServer } from "../voice-conversation/conversation-server.js";
 import {
   beginMeeting,
@@ -101,7 +102,6 @@ import { appStoreRoutes } from "./routes/app-store.js";
 import { showcasePresetRoutes } from "./routes/showcase-presets.js";
 import { shareRoutes } from "./routes/share.js";
 import { routinesRoutes } from "./routes/routines.js";
-import { eventCatalogRoutes } from "./routes/event-catalog.js";
 import { favorRoutes } from "./routes/favors.js";
 import { sessionsRoutes } from "./routes/sessions.js";
 import { SessionQueryRepository } from "../db/repositories/session-query.js";
@@ -239,7 +239,6 @@ export function buildApp(
   api.route("/", appKeysRoutes(deps));
   api.route("/", vaultRoutes(deps));
   api.route("/", routinesRoutes(deps));
-  api.route("/", eventCatalogRoutes(deps));
   for (const feature of deps.features ?? []) api.route("/", feature.routes);
   api.route("/", assistantsRoutes(deps));
   api.route("/", webhookInvocationsRoutes(deps));
@@ -489,7 +488,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
                         // A line of the chat's own: no turn said it, and the agent does not get it.
                         keep: (id, ms) =>
                           deps.webchatRepo.addBackendMessage(id, uuidv7(), [
-                            { type: "voice_call", seconds: Math.round(ms / 1000) },
+                            voiceCallLine(Math.round(ms / 1000)),
                           ]),
                       },
                       chatId,

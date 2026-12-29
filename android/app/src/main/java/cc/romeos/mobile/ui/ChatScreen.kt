@@ -1,6 +1,5 @@
 package cc.romeos.mobile.ui
 
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.SharedTransitionLayout
@@ -128,10 +127,6 @@ fun ChatShell(workspace: Workspace, app: AppModel, listShown: MutableState<Boole
     }
     val calling = workspace.voiceCall().active
     KeepScreenOn(calling)
-    // Before Android 12, Back from the first page closes the app, and the voice conversation with it.
-    // First here, so every page's own Back comes before it.
-    val activity = LocalActivity.current
-    BackHandler(enabled = calling && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) { activity?.moveTaskToBack(true) }
     Box(Modifier.fillMaxSize()) {
         ChatPanes(workspace, app, actions, listShown)
         TopicActionDialogs(actions)
@@ -369,8 +364,13 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                     entry<Screen.AppChat>(metadata = ScreenMotion.page) { page ->
                                         val chat = page.store
                                         val shownApp = chatApp(workspace, chat) ?: page.app
+                                        // Archived from the list pinned beside it, or elsewhere.
+                                        val isArchived = archived.any { it.id == chat.sessionId }
                                         ChatScreen(
                                             store = chat,
+                                            footer = if (isArchived) {
+                                                { ArchivedBar(chat.sessionId, actions) }
+                                            } else null,
                                             workspace = workspace,
                                             mainChatApp = shownApp,
                                             // The same header as from the drawer, with Back; its avatar goes back to the app under it.
@@ -384,7 +384,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                     onCloseThread = onCloseThread,
                                                     modifier = modifier,
                                                     zoomSource = chat,
-                                                    onSettings = { workspace.openChatSettings(ChatSettingsRequest(chat.sessionId, appMain = true)) },
+                                                    onSettings = if (isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(chat.sessionId, appMain = true)) } },
                                                     onShare = onShare,
                                                     onCall = onCall,
                                                     tile = { size -> AppIcon(workspace, shownApp.id, shownApp.name, size) },
@@ -922,6 +922,7 @@ private fun TranscriptRowView(
         )
         is TranscriptRow.Error -> TurnErrorCard(row.error, onSeeUsage = workspace::openSettings)
         is TranscriptRow.Notice -> NoticeLine(row.text)
+        is TranscriptRow.StatusLine -> NoticeLine(row.text)
         is TranscriptRow.ProviderFailure -> Box(card) { ProviderFailureCard(row.part, row.messageId, store, workspace) }
         is TranscriptRow.ProviderOutage -> ProviderOutageNotice(row.part)
         is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), onOpen = ::openOnWeb)
@@ -939,7 +940,7 @@ private fun TranscriptRowView(
 
 /** Space above a row: bubbles of one run sit close, everything else apart. */
 internal fun rowGap(row: TranscriptRow) = when (row) {
-    TranscriptRow.UnreadDivider, is TranscriptRow.Notice, is TranscriptRow.ProviderOutage -> 14.dp
+    TranscriptRow.UnreadDivider, is TranscriptRow.Notice, is TranscriptRow.StatusLine, is TranscriptRow.ProviderOutage -> 14.dp
     is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
     else -> 12.dp
 }

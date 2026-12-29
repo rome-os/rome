@@ -862,7 +862,6 @@
     "hangUp": "End",
     "fold": "Fold the call",
     "unfold": "Show the call",
-    "took": "Voice conversation {{time}}",
     "state": {
       "connecting": "Connecting",
       "reconnecting": "Reconnecting",

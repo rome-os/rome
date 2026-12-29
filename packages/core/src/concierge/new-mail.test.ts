@@ -56,8 +56,6 @@ describe("new mail of two mailboxes of one service", () => {
     expect([...subscribed]).toEqual([newMailOf(accounts[1]!).id]);
     expect(await ask("me@home.example", true)).toEqual({ ok: true, subscription: "active" });
     expect(await ask("me@work.example", true)).toEqual({ ok: true, subscription: "inactive" });
-    // Asked for no account, as the event catalog does, it answers for all of them.
-    expect(await ask(undefined, true)).toEqual({ ok: true, subscription: "inactive" });
     expect(await ask(undefined, false)).toMatchObject({
       error: expect.stringContaining("me@work.example, me@home.example"),
     });
@@ -107,8 +105,6 @@ describe("new mail of two mailboxes of one service", () => {
     expect(
       await newMail.ensure(GMAIL!, { account: "me@home.example", dryRun: false }),
     ).toMatchObject({ error: expect.stringContaining("Gmail (me@home.example)") });
-    // The one that works answers for the service where no account is named.
-    expect(await newMail.ensure(GMAIL!, { dryRun: true })).toMatchObject({ ok: true });
     const [work, home, outlook] = newMail.sources();
     expect(await work!.status()).toEqual({ status: "ready", account: "me@work.example" });
     expect(home!.address).toBe("me@home.example");

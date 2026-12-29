@@ -159,6 +159,18 @@ import Testing
         #expect(workspace.archivedTopics.chats.map(\.id) == ["topic-2"])
     }
 
+    /// A hit the archived list does not hold yet keeps what it says of the
+    /// app, so its menu offers no Delete for an app's main chat.
+    @Test func anArchivedHitOfAnAppsMainChatOffersNoDelete() throws {
+        let json = #"{"id":"concierge-app-1","name":"Weather","kind":"topic","archivedAt":"2026-12-29T00:00:00.000Z","appId":"weather","appMain":true}"#
+        let hit = try JSONDecoder().decode(ChatSession.self, from: Data(json.utf8))
+        let workspace = workspace(FakeBackend())
+        #expect(workspace.openSearchHit(hit) == .topic("concierge-app-1"))
+        let chat = try #require(workspace.topicChat("concierge-app-1"))
+        #expect(chat.appId == "weather")
+        #expect(TopicHeaderMenu(blank: false, archived: true, appMain: chat.appMain == true).items == [.unarchive])
+    }
+
     /// A hit that says the chat is archived wins over the drawer's older
     /// list: it opens read only and leaves the drawer.
     @Test func anArchivedHitOfAChatTheDrawerStillListsOpensReadOnly() async {
@@ -238,8 +250,9 @@ import Testing
         #expect(TopicHeaderMenu(blank: false, archived: true).items == [.unarchive, .delete])
         #expect(TopicHeaderMenu(blank: false, archived: false).items == [.settings, .pin, .archive, .delete])
         #expect(TopicHeaderMenu(blank: true, archived: false).items.isEmpty)
-        // An app's main chat is never archived or deleted.
-        #expect(TopicHeaderMenu(blank: false, archived: false, appMain: true).items == [.settings, .pin])
+        // An app's main chat is archived as any topic chat, and never deleted.
+        #expect(TopicHeaderMenu(blank: false, archived: false, appMain: true).items == [.settings, .pin, .archive])
+        #expect(TopicHeaderMenu(blank: false, archived: true, appMain: true).items == [.unarchive])
     }
 
     /// As on the web, a row's menu has no Settings, and offers Rename only
@@ -247,12 +260,13 @@ import Testing
     @Test func aRowsMenuOffersRenameWhereTheNameCanChange() {
         #expect(TopicHeaderMenu(blank: false, archived: false, row: true).items == [.pin, .rename, .archive, .delete])
         #expect(!TopicHeaderMenu(blank: false, archived: true, row: true).has(.rename))
-        #expect(TopicHeaderMenu(blank: false, archived: false, appMain: true, row: true).items == [.pin])
+        #expect(TopicHeaderMenu(blank: false, archived: false, appMain: true, row: true).items == [.pin, .archive])
+        #expect(TopicHeaderMenu(blank: false, archived: true, appMain: true, row: true).items == [.unarchive])
         #expect(TopicHeaderMenu(blank: false, archived: false, onConnection: true, row: true).items == [.pin])
     }
 
     /// The server marks an app's main chat, whose menus then offer no
-    /// Archive or Delete; an older instance marks nothing.
+    /// Delete; an older instance marks nothing.
     @Test func anAppMainChatIsReadFromItsFlag() throws {
         let json = #"{"id":"concierge-app-1","name":"Weather","main":false,"appId":"weather","appMain":true}"#
         let chat = try JSONDecoder().decode(ConciergeChat.self, from: Data(json.utf8))

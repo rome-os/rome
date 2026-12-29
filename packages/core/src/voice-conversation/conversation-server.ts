@@ -161,6 +161,8 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
   // Each spoken turn's hold on the chat, until its reply is read.
   const following = new Set<() => void>();
   let chatId: string | null = null;
+  // Where the speech heard so far ends, in the stream's audio.
+  let spokeUntilMs = 0;
   // Opened once the conversation starts, for a chat that takes spoken turns.
   let judge: OverSpeechJudge | null = null;
   // How it speaks: as picked when it starts, then as picked while it runs.
@@ -341,8 +343,18 @@ export function serve(ws: WebSocket, deps: VoiceConversationDeps, actor?: Sessio
     stream = opened.source.transcriber.open(
       { sampleRate, mode: "conversation", ...(terms.length ? { terms } : {}) },
       {
-        onText: (settled, pending) => conversation.heard(settled, pending),
-        onEndpoint: () => conversation.endpoint(),
+        onText: (settled, pending, untilMs) => {
+          if (untilMs !== undefined) spokeUntilMs = Math.max(spokeUntilMs, untilMs);
+          conversation.heard(settled, pending);
+        },
+        onEndpoint: () => {
+          // PCM s16le mono: two bytes a sample.
+          const listenedMs = ((stream?.sentBytes ?? 0) / 2 / sampleRate) * 1000;
+          log.info("voice turn ended", {
+            pauseMs: Math.max(0, Math.round(listenedMs - spokeUntilMs)),
+          });
+          conversation.endpoint();
+        },
         onEnd: () => close({ type: "ended" }),
         onFailure: (failure, detail) => {
           log.warn("voice conversation provider failed", { failure, detail });

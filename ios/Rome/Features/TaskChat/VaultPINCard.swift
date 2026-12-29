@@ -96,6 +96,10 @@ struct VaultPINCard: View {
         !offScreen && !busy && failure?.blocksEntry != true && VaultGrant.accepts(pin)
     }
 
+    /// Never `privacySensitive()`: as the app leaves, iOS 26 swaps in a
+    /// redacted copy of the field, and on the return both are there and take
+    /// focus from each other, so the first tap is lost. Leaving the app
+    /// clears the digits instead, before the app switcher's picture is taken.
     private var pinField: some View {
         SecureField("Vault PIN", text: $pin)
             .keyboardType(.numberPad)
@@ -124,7 +128,6 @@ struct VaultPINCard: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
             }
-            .privacySensitive()
             .accessibilityIdentifier("vault-pin")
     }
 

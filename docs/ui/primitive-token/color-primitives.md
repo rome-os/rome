@@ -2,11 +2,11 @@
 
 A primitive token doc for the color dimension. [ui-primitive-tokens.md](../../authoring/ui-primitive-tokens.md) is the rulebook.
 
-The scale is a set of names, and a theme supplies the values, one literal per name. The palettes live in `packages/web/src/lib/themes.ts`. The theme mappings in that file are the only reader. `[mech]`
+The scale is a set of names, and a theme supplies the values, one literal per name. Ember's shared colors live in `design/colors.json`, and Web's theme data lives in `packages/web/src/lib/theme-data/` and `packages/web/src/lib/themes.ts`. The theme mappings in `themes.ts` are the only reader. `[mech]`
 
 ## Tokens
 
-Ten ramps, 112 names. Every theme carries all of them.
+Ten ramps, 109 names. Every theme carries all of them.
 
 `--neutral-*` — 22 steps spanning both modes, from white at 0 to the deepest canvas at 950.
 
@@ -40,13 +40,13 @@ A bare figure is the lightness of an OKLCH value. Slate's sit at chroma 0. Ember
 | 700 | .32 / .09 | .27 / .06 | .27 / .06 | .3 / .07 | .28 / .06 |
 | 800 | .27 / .07 | — | — | — | — |
 
-`--orange-*` — 13 steps. Every theme holds the same values. Steps 650 and 850 are browner than their neighbours; they carry the light `primary` and its hover:
+`--orange-*` — 10 steps at hue 43.7°. Every theme holds the same values. Step 400 (`primary`) and step 600 (light `primary-text`) read directly from `design/colors.json`, so Web, iOS, and Android share one Ember accent with no codegen:
 
-| Step | 50 | 100 | 200 | 300 | 400 | 500 | 550 | 600 | 650 | 700 | 800 | 850 | 900 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Value | `#ffead9` | `#fbcda6` | `#f4a268` | `#d86f4c` | `#e55a22` | `#d1490f` | `#c05433` | `#c2410c` | `#ad5622` | `#b0421a` | `#a63a08` | `#8d481a` | oklch(0.27 0.05 45) |
+| Step | 50 | 100 | 200 | 300 | 400 | 500 | 600 | 700 | 800 | 900 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Value | `#fff0e8` | `#ffd2bc` | `#ffa47c` | `#f37d48` | `#df5f1a` | `#c95108` | `#bb4a01` | `#a54511` | `#8c3b11` | `#3a1c0f` |
 
-`--sky-*` at hue 242, `--teal-*` at hue 174, `--violet-*` at hue 286 and `--pink-*` at hue 352 — 11 steps each, on the step set of `--orange-*` without its brown 650 and 850. Every theme holds the same four ramps. Lightness and chroma per step:
+`--sky-*` at hue 242, `--teal-*` at hue 174, `--violet-*` at hue 286 and `--pink-*` at hue 352 — 11 steps each. Every theme holds the same four ramps. Lightness and chroma per step:
 
 | Step | Sky | Teal | Violet | Pink |
 |---|---|---|---|---|
@@ -74,7 +74,7 @@ A bare figure is the lightness of an OKLCH value. Slate's sit at chroma 0. Ember
 - **A half step on a status ramp moves chroma, not lightness.** Each carries two steps near L .85: a low-chroma light-mode border and a high-chroma partner beside it. On a neutral ramp the half step means a lightness between two existing steps. `[mech]`
 - **No one step of a hue reads on both ends of its own ramp.** A deep step clears AA on that hue's pale steps and on the neutral canvases. Nothing clears it on the saturated middle, where only a near-white or near-black neutral does. A ramp therefore supports a text role against its pale end or against its mid fill, never one role against both.
 - **Ash desaturates Ember at constant lightness through the pale half, and copies it through the deep half.** Red minus blue stays at or under 9 across Ash's steps 25 to 400, against 19 on Ember's surfaces and 35 on its text steps. Desaturating rather than lightening holds the contrast ratios steady. Steps 450 and deeper are identical in the two palettes, because those steps sit at chroma .009, where there is no yellow to remove.
-- **`--orange-*` bunches at 500 to 600.** Those three span .04 lightness and differ mainly in chroma. They are the deeper variants Ash needs to clear AA against its lighter surfaces, not three visibly different depths.
+- **`--orange-*` holds one hue across all 10 steps.** Step 400 (`#df5f1a`) carries `primary`, `brand`, `ring`, `info`, and dark `primary-text`. Step 600 (`#bb4a01`) darkens the same hue for light `primary-text` and `primary-hover`.
 - **The four accent ramps share one lightness ladder.** Steps 50 to 900 sit at the same lightness in each, apart from steps 200 and 500, where it shifts by .02, and Teal's step 550, which sits .01 lower. Their chroma runs lower than a status ramp's: the peak is .114 against the red ramp's .245.
 - **Step 550 is the white-label depth on each accent ramp, and step 800 the depth that holds 3:1 against it.** A white label measures 4.8:1 to 5.1:1 on step 550, and step 800 measures 3.1:1 to 3.2:1 against it.
 
@@ -84,21 +84,18 @@ Each ratio holds against the named step in the same palette. Moving the value br
 
 | Palette | Token | Constraint | Measured |
 |---|---|---|---|
-| every theme | `--orange-300` | Link text clears AA on the dark canvas. A white label on it misses AA. | 6.0:1 on `--neutral-950` |
-| every theme | `--orange-400` | Ring clears the 3:1 non-text bar | 3.6:1 on white |
-| every theme | `--orange-500` | Ring and chip clear the 3:1 non-text bar. A white label on it misses AA. | 4.4958:1 on white |
-| every theme | `--orange-550` | White label clears AA | 4.6:1 on white |
-| every theme | `--orange-650` | White label clears AA, and link text clears AA on the canvas | 5.1:1 on white, 4.6:1 on Ember's `--neutral-50` |
-| every theme | `--orange-850` | White label clears AA on the hover fill | 6.8:1 on white |
-| every theme | `--orange-700` | Info text clears AA standalone on a card | 5.7:1 on Ash's `--neutral-25` |
-| every theme | `--orange-700` | Info text clears AA on the info fill | 5.0:1 on `--orange-50` |
+| every theme | `--orange-200` | Dark info text clears AA on the dark info fill and canvas | 8.0:1 on `--orange-900`, 10.3:1 on `--neutral-950` |
+| every theme | `--orange-400` | Dark link text clears AA on dark canvas, cards, and elevated fills, ring clears the 3:1 non-text bar, and white labels on primary are a recorded exception (#4304) | 5.5:1 on `--neutral-950`, 4.8:1 on `--neutral-850`, 3.6:1 on white |
+| every theme | `--orange-500` | Ash ring and info clear the 3:1 non-text bar | 4.3:1 on Ash's `--neutral-50` |
+| every theme | `--orange-600` | White label on hover clears AA, and light link text clears AA on Ember and Ash canvases | 5.1:1 on white, 4.6:1 on Ember's `--neutral-50`, 4.9:1 on Ash's `--neutral-50` |
+| every theme | `--orange-700` | Light info text clears AA on the info fill and standalone on cards | 5.5:1 on `--orange-50` and Ember's `--neutral-50` |
 | every theme | `--sky-550`, `--teal-550`, `--violet-550`, `--pink-550` | White label clears AA | 4.8:1 to 5.1:1 on white |
 | every theme | `--sky-800`, `--teal-800`, `--violet-800`, `--pink-800` | Deep step clears the 3:1 non-text bar against its own 550 | 3.1:1 to 3.2:1 on `--*-550` |
 | Ash | `--neutral-550` | Muted text clears AA on a card | 5.2:1 on `--neutral-25` |
 | Ember | `--neutral-600` | Muted text clears AA on the muted fill | 5.2:1 on `--neutral-100` |
 | Ember | `--neutral-450` | Muted text clears AA on the dark canvas | 8.0:1 on `--neutral-950` |
 
-Brand identity fixes `--orange-300` and `--orange-400`. A contrast failure resolves by pointing the semantic token at the matching deeper step, never by moving the brand value. `[human]`
+Ember's shared accent anchors (`--orange-400` and `--orange-600`) come from `design/colors.json`. Changing them there updates Web, iOS, and Android together. `[mech]`
 
 `themes-contrast.test.ts` measures every pairing the mapping declares, per theme and mode, and holds each to its bar. The pairings that ship below it are recorded there with the ratio each measures and tracked in [issue #2167](https://github.com/amantru/rome-internal/issues/2167). The record is two-sided, so a value that improves past its bar fails the test until the stale entry goes. `[mech]`
 

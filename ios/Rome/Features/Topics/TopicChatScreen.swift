@@ -18,6 +18,8 @@ struct TopicChatScreen: View {
     /// Nothing covers the chat, the drawer included; read for a blank chat,
     /// which `visibleChat` cannot name.
     var inFront = true
+    /// An app chat's app, from a tap on the header's avatar.
+    let onOpenApp: (InstalledApp) -> Void
 
     @Environment(\.visibleChat) private var visibleChat
     @State private var draft = ""
@@ -90,6 +92,11 @@ struct TopicChatScreen: View {
                 onArchive: { title in retire(.archive, title) },
                 onUnarchive: unarchive,
                 onDelete: { title in retire(.delete, title) },
+                onOpenApp: { app in
+                    // The keyboard goes down under the app.
+                    composerFocused = false
+                    onOpenApp(app)
+                },
                 // While the chat is being made, a call would make another.
                 onCall: readOnly || starting != nil || startingVoice ? nil : { callRequests += 1 }
             )
@@ -402,6 +409,8 @@ private struct TopicChatHeader: View {
     let onUnarchive: () -> Void
     /// Delete, with the chat's current title.
     let onDelete: (String) -> Void
+    /// Opens an app chat's app.
+    let onOpenApp: (InstalledApp) -> Void
     /// Starts a voice conversation in the chat; nil in one with no composer.
     let onCall: (() -> Void)?
     @Environment(AppModel.self) private var model
@@ -443,7 +452,8 @@ private struct TopicChatHeader: View {
             onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
             onCall: VoiceConversationOffer.shows(in: workspace, store: chatId.map(workspace.topicStore)) ? onCall : nil,
             blank: chatId == nil,
-            tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) }
+            tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) },
+            onOpenApp: workspace.headerApp(chatId).map { app in { onOpenApp(app) } }
         )
         .shareModeHeader(share)
         // Rows blur under the header as in the main Chat, past the status
@@ -457,9 +467,9 @@ private struct TopicChatHeader: View {
 /// What a topic chat's header "…" and its row's menu in the drawer offer for
 /// the chat itself, besides Share: a blank chat nothing yet; an archived one,
 /// as on the web, only Unarchive and Delete, since it is set up and pinned
-/// once it is back; an app's main chat, which the server never archives or
-/// deletes, and a chat on a connection, which stays while its platform has
-/// it, only Settings and Pin. A row's menu has Rename in place of Settings, for
+/// once it is back; an app's main chat, which the server never deletes, no
+/// Delete; a chat on a connection, which stays while its platform has it,
+/// only Settings and Pin. A row's menu has Rename in place of Settings, for
 /// a chat whose name is its owner's to change.
 struct TopicHeaderMenu: Equatable {
     enum Item: Hashable, CaseIterable { case settings, pin, rename, archive, unarchive, delete }
@@ -470,9 +480,11 @@ struct TopicHeaderMenu: Equatable {
         if blank {
             items = []
         } else if archived {
-            items = [.unarchive, .delete]
-        } else if appMain || onConnection {
+            items = appMain ? [.unarchive] : [.unarchive, .delete]
+        } else if onConnection {
             items = row ? [.pin] : [.settings, .pin]
+        } else if appMain {
+            items = (row ? [.pin] : [.settings, .pin]) + [.archive]
         } else {
             items = (row ? [.pin, .rename] : [.settings, .pin]) + [.archive, .delete]
         }
