@@ -57,7 +57,6 @@
     "green-100": "oklch(0.85 0.13 150)",
     "green-150": "#c5d2b5",
     "green-200": "oklch(0.72 0.16 150)",
-    "green-300": "#5b7a4a",
     "green-500": "#44603a",
     "green-600": "oklch(0.4 0.1 150)",
     "green-700": "oklch(0.27 0.06 150)"
@@ -87,9 +86,7 @@
     "orange-100": "#ffd2bc",
     "orange-200": "#ffa47c",
     "orange-300": "#f37d48",
-    "orange-400": "#df5f1a",
     "orange-500": "#c95108",
-    "orange-600": "#bb4a01",
     "orange-700": "#a54511",
     "orange-800": "#8c3b11",
     "orange-900": "#3a1c0f"

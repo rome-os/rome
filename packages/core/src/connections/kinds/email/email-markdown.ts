@@ -186,15 +186,16 @@ export function inboundBodyToMarkdown(body: RomeMailBody, preview?: string): str
 //
 // Colours are the resolved values of Rome's DEFAULT theme — Ember, light mode —
 // since an email has no theme/mode toggle. Source of truth: packages/web's
-// src/lib/themes.ts (EMBER.light). If those tokens change, refresh the hex
-// values here.
+// src/lib/themes.ts (`ember.light`), which takes the two oranges from
+// design/colors.json. If those tokens change, refresh the hex values here.
 const ROME = {
   background: "#f4f3ef", // background  = sand-50
   foreground: "#1a130f", // foreground  = sand-900
   muted: "#8a7868", // muted-foreground = sand-500
   border: "#ece6de", // border       = sand-150
   surfaceMuted: "#efe9e1", // surface-muted = sand-100
-  primary: "#d86f4c", // primary/links = ember-brand
+  primary: "#df5f1a", // primary = orange-400, the header band
+  primaryText: "#bb4a01", // primary-text = orange-600, links on the white card
 } as const;
 
 // The footer's Settings link when the instance has no public origin to send
@@ -248,7 +249,7 @@ const OUTBOUND_BASE_CSS = `
 
   /* ── Body content: prose defaults with Rome's tokens ── */
   p { margin: 1.25em 0; }
-  a { color: ${ROME.primary}; text-decoration: underline; font-weight: 500; }
+  a { color: ${ROME.primaryText}; text-decoration: underline; font-weight: 500; }
   strong { color: ${ROME.foreground}; font-weight: 600; }
   em { font-style: italic; }
   h1 { color: ${ROME.foreground}; font-weight: 800; font-size: 2.25em;

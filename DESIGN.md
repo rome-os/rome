@@ -420,7 +420,7 @@ Components are precise and restrained. Each one declares its own typography role
 
 ### Buttons
 - **Shape.** Medium is 32px tall with a 10px radius and horizontal padding of 14px for centered content or 12px for start-aligned content. Small is 28px tall with an 8px radius and 10px padding. Extra-small is 24px tall with the small radius. Large is 44px tall with a 12px radius. Icon-only buttons are square at each height.
-- **Primary:** Rust Ember fill with a white label at weight 500 in both modes. Hover is the solid `primary-hover` step, so the label keeps its contrast; an 80% alpha fill let the canvas through and dropped it under AA. Under Slate it is ink.
+- **Primary:** Coral Ember fill with a white label at weight 500 in both modes. Hover is the solid `primary-hover` step, Rust Ember, which raises the label to 5.13:1; an 80% alpha fill would let the canvas through and lower it instead. Under Slate it is ink.
 - **Outline:** Canvas fill, hairline border, ink label. Hover switches to the recessed fill. Dark mode uses a 30% input tint.
 - **Ghost:** No fill or border at rest. Hover takes the recessed fill.
 - **Secondary:** Pressed Linen fill, ink label. Hover mixes 5% ink into the fill.
