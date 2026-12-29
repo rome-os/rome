@@ -752,6 +752,11 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
     setLogin(undefined);
     setError(null);
   }, [connected]);
+  useEffect(() => {
+    if (!login || connected || busy) return;
+    const timer = setInterval(() => void invalidate(), 2500);
+    return () => clearInterval(timer);
+  }, [login, connected, busy, invalidate]);
   if (!pilot) return null;
 
   function close() {
@@ -762,7 +767,7 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
     setDialog(null);
   }
   function request(action: string, value?: string) {
-    return fetchJson<{ url?: string }>("/api/ai-tools/gemini", {
+    return fetchJson<{ url?: string; connected?: boolean }>("/api/ai-tools/gemini", {
       method: "POST",
       json: { action, value },
       fallback: "Unavailable",
@@ -780,6 +785,11 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
     try {
       const response = await request(action, value);
       if (action === "start") {
+        if (response.connected) {
+          setDialog(null);
+          await invalidate();
+          return;
+        }
         if (!response.url || new URL(response.url).origin !== "https://accounts.google.com")
           throw Error("Unexpected login");
         setLogin(response.url);

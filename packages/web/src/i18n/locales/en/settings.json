@@ -1,7 +1,7 @@
 {
   "gemini": {
     "connect": "Log in to Gemini",
-    "notice": "OpenCode uses your personal Google AI Ultra plan. Google may retain and review chat context to improve its models. Do not send sensitive data.",
+    "notice": "OpenCode uses your personal Google AI Ultra plan. Google may retain and review chat context to improve its models. Do not send sensitive data. Google lists OpenCode but not Rome. If this use is ineligible, you could permanently lose access to this feature.",
     "open": "Continue with Google",
     "instructions": "After signing in, your browser may say it can’t reach 127.0.0.1. Copy the entire address from that tab and paste it here, not in chat.",
     "redirect": "Full callback URL",

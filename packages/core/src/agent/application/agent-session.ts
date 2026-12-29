@@ -4706,13 +4706,16 @@ class AgentSessionImpl implements AgentSession {
       // one-shot flag normally flips here — if a brand-new session's first turn
       // short-circuits (e.g. the not-logged-in gate) we don't carry it forward;
       // that path means Rome isn't usable yet, so the loss is benign.
+      // The text-only Google plan may receive the web message, not Rome's
+      // inventory of connected accounts, project path or automatic history.
+      const planTurn = this.modelSession.providerId === "opencode" && !!input.openCodePermit;
       let userPrompt = input.prompt;
       // The opener's own headers, which no one wrote, stand apart from the
       // prompt, so what the turn catches up on never wraps them.
-      let settingsOpening = sink.opening ?? "";
+      let settingsOpening = planTurn ? "" : (sink.opening ?? "");
       // What Rome opens every turn of the agent with goes first, so it stays
       // in the run of headers a thread reads again only when they change.
-      const headers = await this.romeHeaders(sink, false);
+      const headers = planTurn ? null : await this.romeHeaders(sink, false);
       if (headers) settingsOpening = settingsOpening ? `${headers}\n${settingsOpening}` : headers;
       // Headers the thread already read on an input of its own are left out.
       const stickyHeaders = this.isSubagent ? undefined : this.deps.stickyHeaders;
@@ -4743,7 +4746,9 @@ class AgentSessionImpl implements AgentSession {
       // that no turn of it took, gave or saw (docs/domains/participation.md#projection).
       // The prompt facts answer null where it catches up on nothing.
       const promptFacts =
-        this.kind === "conversation" && sink.threadContext ? this.deps.promptFacts : undefined;
+        !planTurn && this.kind === "conversation" && sink.threadContext
+          ? this.deps.promptFacts
+          : undefined;
       const unseen = promptFacts ? await promptFacts.unseen(sink.romeSessionId) : null;
       if (promptFacts && unseen) {
         unseenMessageIds = unseen.map((message) => message.id);
@@ -4825,11 +4830,11 @@ class AgentSessionImpl implements AgentSession {
       if (settingsOpening) userPrompt = `${settingsOpening}\n\n${userPrompt}`;
       const tierBlock = turnTierBlock(sink.tier);
       if (tierBlock) userPrompt = `${tierBlock}\n\n${userPrompt}`;
-      const deviceFolderBlock = buildDeviceFolderBlock(tc, { withRules });
+      const deviceFolderBlock = planTurn ? null : buildDeviceFolderBlock(tc, { withRules });
       if (deviceFolderBlock) {
         userPrompt = `${deviceFolderBlock}\n\n${userPrompt}`;
       }
-      if (!this.isSubagent && this.continuationPending) {
+      if (!planTurn && !this.isSubagent && this.continuationPending) {
         sink.carriesContinuation = true;
         const previousModel =
           this.previousModel && this.previousModel !== this.modelSession.model
@@ -4847,7 +4852,7 @@ class AgentSessionImpl implements AgentSession {
       // replaced it on another provider, has not seen the block yet.
       const openCode = this.modelSession.providerId === "opencode";
       const firstContext =
-        !this.isSubagent && this.threadFresh && !this.threadContextInjected && tc;
+        !planTurn && !this.isSubagent && this.threadFresh && !this.threadContextInjected && tc;
       if (firstContext) {
         // An OpenCode refusal leaves the first message for the next accepted input.
         if (!openCode) this.threadContextInjected = true;

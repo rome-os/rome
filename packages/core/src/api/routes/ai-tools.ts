@@ -161,8 +161,10 @@ export function aiToolsRoutes(
       c.header("Cache-Control", "no-store");
       try {
         switch (body?.action) {
-          case "start":
-            return c.json({ url: await pilot.start() });
+          case "start": {
+            const url = await pilot.start();
+            return c.json(url ? { url } : pilot.status());
+          }
           case "cancel":
             pilot.cancel();
             break;

@@ -19,7 +19,7 @@ const account = z.object({
         status: z.unknown().optional(),
       }),
     )
-    .length(1),
+    .min(1),
 });
 
 // Only the official CLI owns the profile, performs OAuth, and talks to Google.
@@ -64,13 +64,13 @@ export async function googlePlanCli(root: string, binary: string) {
       agents: {
         rome: {
           mode: "primary",
-          steps: 1,
+          steps: 2,
           system: "Answer the user in text. No tools are available.",
         },
       },
     }),
   };
-  function command(args: string[], signal?: AbortSignal, prompt?: string) {
+  function command(args: string[], signal?: AbortSignal, prompt?: string, dispatch?: () => void) {
     return new Promise<string>((resolve, reject) => {
       const child = execFile(
         binary,
@@ -89,7 +89,16 @@ export async function googlePlanCli(root: string, binary: string) {
         },
       );
       child.stdin?.on("error", () => reject(Error("OpenCode input failed")));
-      child.stdin?.end(prompt);
+      child.once("spawn", () => {
+        try {
+          signal?.throwIfAborted();
+          dispatch?.();
+          child.stdin?.end(prompt);
+        } catch {
+          child.kill("SIGKILL");
+          reject(Error("OpenCode dispatch refused"));
+        }
+      });
     });
   }
   if ((await command(["--version"])).trim() !== "opencode v2.6.7")
@@ -102,7 +111,11 @@ export async function googlePlanCli(root: string, binary: string) {
         .parse(JSON.parse(await command(["auth", "list", "--format", "json"])));
       const saved = entries[0]?.connections[0];
       if (!saved) return;
-      const available = !saved.status && (await command(["models"])).split(/\r?\n/).includes(neon);
+      // Ambiguous profiles can still sign out, but must not spend.
+      const available =
+        entries[0]?.connections.length === 1 &&
+        !saved.status &&
+        (await command(["models"]).catch(() => "")).split(/\r?\n/).includes(neon);
       return { id: saved.id, available };
     },
     async logout(id: string) {
@@ -155,9 +168,12 @@ export async function googlePlanCli(root: string, binary: string) {
           throw Error("Login ended");
         }),
       ]);
-      const redirect = new URL(url).searchParams.get("redirect_uri");
+      const params = new URL(url).searchParams;
+      const redirect = params.get("redirect_uri");
+      const state = params.get("state");
       return {
         url,
+        exit,
         async complete(value: unknown) {
           if (
             typeof value !== "string" ||
@@ -166,6 +182,14 @@ export async function googlePlanCli(root: string, binary: string) {
             !value.startsWith(redirect + "?") ||
             !/^[!-~]{1,4000}$/.test(value) ||
             signal.aborted
+          )
+            return false;
+          // A rejected paste reopens the CLI prompt instead of exiting.
+          const reply = new URL(value).searchParams;
+          if (
+            !state ||
+            reply.get("state") !== state ||
+            !(reply.get("code")?.trim() || reply.get("error"))
           )
             return false;
           child.write(value + "\r");
@@ -187,7 +211,6 @@ export async function googlePlanCli(root: string, binary: string) {
         if (!sessions.some((s: { id: string }) => s.id === id)) throw Error("Session missing");
       }
       signal.throwIfAborted();
-      dispatch();
       return command(
         [
           "run",
@@ -204,6 +227,7 @@ export async function googlePlanCli(root: string, binary: string) {
         ],
         signal,
         text,
+        dispatch,
       );
     },
   };

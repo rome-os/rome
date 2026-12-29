@@ -274,7 +274,7 @@ export interface ApiDeps {
     revision(): string | undefined;
     admit(chatId: string, revision: string | undefined): boolean;
     permit(chatId: string): object | undefined;
-    start(): Promise<string>;
+    start(): Promise<string | undefined>;
     cancel(): void;
     connect(input: unknown): Promise<boolean>;
     disconnect(): Promise<void>;

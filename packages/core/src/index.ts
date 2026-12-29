@@ -1444,7 +1444,10 @@ async function main() {
             await pilot.restore();
             return pilot;
           })
-          .catch(() => undefined)
+          .catch(() => {
+            createLogger("google-plan").warn("OpenCode account check unavailable");
+            return undefined;
+          })
       : undefined;
   const modelResolver = createModelResolver({
     accounts: modelAccounts,

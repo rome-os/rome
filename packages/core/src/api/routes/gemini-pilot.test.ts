@@ -15,6 +15,7 @@ it("limits Gemini connection and visibility to the signed-in owner without chang
     account: async () => (connected ? { id: "test", available: true } : undefined),
     login: async () => ({
       url: "https://accounts.google.com/example",
+      exit: new Promise<boolean>(() => {}),
       complete: async () => {
         connected = true;
         return true;

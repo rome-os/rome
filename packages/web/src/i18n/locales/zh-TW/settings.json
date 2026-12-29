@@ -1,7 +1,7 @@
 {
   "gemini": {
     "connect": "登入 Gemini",
-    "notice": "OpenCode 使用你的個人 Google AI Ultra 方案。Google 可能儲存和人工稽核聊天上下文以改進模型，請勿傳送敏感資料。",
+    "notice": "OpenCode 使用你的個人 Google AI Ultra 方案。Google 可能儲存和人工稽核聊天上下文以改進模型，請勿傳送敏感資料。Google 名單中有 OpenCode，沒有 Rome。如果這種用法不符合規則，你可能永久失去這項功能。",
     "open": "通過 Google 登入",
     "instructions": "登入後，如果瀏覽器提示無法存取 127.0.0.1，請複製那個分頁的完整網址並貼上到下方。不要發到聊天裡。",
     "redirect": "完整回撥網址",

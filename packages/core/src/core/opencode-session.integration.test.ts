@@ -122,7 +122,11 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
                 return;
               }
               if (count === 1) {
-                expect(body.messages.at(-1)?.content).toContain("<thread_context>");
+                const prompt = body.messages.at(-1)?.content;
+                expect(prompt).toContain("list skills");
+                expect(prompt).not.toContain("<thread_context>");
+                expect(prompt).not.toContain(root);
+                expect(prompt).not.toContain("private@example.invalid");
                 expect(await repository.session(sessionId)).toMatchObject({
                   provider: "opencode",
                   model,
@@ -160,6 +164,7 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
           accounts: { read: () => ({}), refresh: async () => true },
           openCodeModels: ready,
         }),
+        turnHeaders: async () => "<connections>private@example.invalid</connections>",
         networkMcpServers: () => ({
           "cdp-local-chromium": { command: "npx", args: ["chrome-devtools-mcp"] },
         }),
