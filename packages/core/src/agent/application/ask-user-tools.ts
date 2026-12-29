@@ -31,8 +31,9 @@ const DEFER_DESCRIPTION =
 
 const DEFER_EVENT_CATALOG =
   "Look up the event name with the system:search_event_catalog action first. An event of a third-party app " +
-  "connected through Composio is not in it: find and subscribe to it with the Connector's tools, starting " +
-  "from connector:connector_event_search. ";
+  "connected through Composio is not in it: find it with connector:connector_event_search and read its event name " +
+  "with connector:connector_event_schema. Subscribe with connector:connector_event_subscribe only when defer " +
+  "warns that nothing declares the event. ";
 
 const DEFER_EVENTS =
   "For a GitHub event, filter on repository.full_name or organization.login; defer then subscribes " +

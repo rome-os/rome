@@ -95,8 +95,8 @@ export class EventSources {
         ok: true,
         warning:
           `Neither Rome nor an app declares "${eventName}". The wait is set, but the name may be ` +
-          "wrong: check it with system:search_event_catalog, or with connector:connector_event_search " +
-          "for an app connected through Composio.",
+          "wrong: check it with system:search_event_catalog. An event of an app connected through " +
+          "Composio only arrives once connector:connector_event_subscribe subscribed to it.",
       };
     }
     // One subscribing call per source at a time: a provider subscription is
