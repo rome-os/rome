@@ -1071,10 +1071,6 @@ struct InstalledApp: Codable, Identifiable, Hashable, Sendable {
     var fullHref: String?
     /// `local` (made here), `appstore` (installed) or `builtin` (ships with Rome).
     var origin: String?
-    var hideInLauncher: Bool?
-    /// The app shows on the launcher. An older server leaves it out, and the
-    /// app works it out from `hideInLauncher` (`AppLinks.isInLauncher`).
-    var isInLauncher: Bool?
     var status: String?
 
     var name: String { displayName ?? id }
