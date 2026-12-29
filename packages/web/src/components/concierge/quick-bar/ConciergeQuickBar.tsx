@@ -1,5 +1,5 @@
 import { type ComponentProps, type ReactNode, useState } from "react";
-import { Brain, ChevronDown, Cpu, FileOutput, Folder, ListChecks } from "lucide-react";
+import { Brain, Cpu, FileOutput, Folder, ListChecks } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { WorkingFolder } from "@rome/api-types/concierge";
 import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu";
@@ -183,7 +183,6 @@ function QuickChip({
   text,
   label,
   mark,
-  chevron = false,
   iconOnlyWhenNarrow = false,
   className,
   ...props
@@ -194,7 +193,6 @@ function QuickChip({
   label: string;
   /** Drawn after the text, and never cut with it. */
   mark?: ReactNode;
-  chevron?: boolean;
   iconOnlyWhenNarrow?: boolean;
 } & Omit<ComponentProps<"button">, "children">) {
   return (
@@ -215,7 +213,6 @@ function QuickChip({
         </span>
       ) : null}
       {mark}
-      {chevron ? <ChevronDown aria-hidden className="hidden opacity-60 @md:block" /> : null}
     </button>
   );
 }
@@ -334,8 +331,8 @@ function ModelChip({
   const kept = model.keptOn;
   const offDefault = !auto || kept !== undefined;
   const picked = option ? modelOptionLabel(option, t("modelSelector.options.auto")) : model.value;
-  // Where the model that runs is not the pick, as on Auto, the chip names it, and the pick
-  // where there is room.
+  // Where the model that runs is not the pick, the chip names it, and the pick where there
+  // is room. On Auto it names the running model alone, and only its label says Auto.
   const next = auto ? autoModelName : model.nextModel && modelDisplayName(model.nextModel);
   const running = !kept && next && next !== picked ? next : null;
   return (
@@ -358,7 +355,7 @@ function ModelChip({
           text={
             running ? (
               <>
-                <span className="hidden @md:inline">{picked} · </span>
+                {auto ? null : <span className="hidden @md:inline">{picked} · </span>}
                 {running}
               </>
             ) : (
@@ -378,7 +375,6 @@ function ModelChip({
               />
             ) : null
           }
-          chevron
           className="min-w-0"
         />
       }

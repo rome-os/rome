@@ -183,9 +183,12 @@ describe("quickTasks", () => {
 });
 
 describe("ConciergeQuickBar", () => {
-  it("names the running model on Auto, and marks Tasks only while one needs you", () => {
+  it("names only the running model on Auto, and marks Tasks only while one needs you", () => {
     show({ tasksNeedYou: true });
-    expect(screen.getByRole("button", { name: "Model: Auto · Opus 5.6" })).toBeTruthy();
+    // Its label still says Auto.
+    expect(screen.getByRole("button", { name: "Model: Auto · Opus 5.6" }).textContent).toBe(
+      "Opus 5.6",
+    );
     expect(screen.getByRole("button", { name: "Tasks, A task needs you" }).textContent).toBe(
       "Tasks",
     );
@@ -368,8 +371,9 @@ describe("ConciergeQuickBar", () => {
     const sonnet = { value: "anthropic/claude-sonnet-5-5", onChange: rs.fn() };
     show({ model: { ...sonnet, nextModel: "gpt-6-luna" } });
     expect(
-      screen.getByRole("button", { name: /^Model: Sonnet 5.5 · GPT-6 Luna, not your default$/ }),
-    ).toBeTruthy();
+      screen.getByRole("button", { name: /^Model: Sonnet 5.5 · GPT-6 Luna, not your default$/ })
+        .textContent,
+    ).toBe("Sonnet 5.5 · GPT-6 Luna");
     cleanup();
     // Kept on a provider with no model stored: its pick reads Auto.
     const user = userEvent.setup();
