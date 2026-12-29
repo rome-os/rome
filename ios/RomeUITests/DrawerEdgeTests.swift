@@ -145,22 +145,4 @@ final class DrawerEdgeTests: XCTestCase {
         XCTAssertTrue(moves.allSatisfy { $0 > 60 }, "the drag did not scroll the messages: \(moves)")
         XCTAssertFalse(drawerIsOpen(app))
     }
-
-    /// What reaches into the edge's strip on other pages takes taps there too:
-    /// the first app in Apps, from its left edge.
-    @MainActor
-    func testAnAppTakesTapsAtItsLeftEdge() throws {
-        let app = try launch()
-        // From the button's right half, clear of the edge.
-        let button = menuButton(app).frame
-        point(app, CGPoint(x: button.maxX - 12, y: button.midY)).tap()
-        XCTAssertTrue(waitForDrawer(app, open: true))
-        app.buttons["Apps"].firstMatch.tap()
-        XCTAssertTrue(waitForDrawer(app, open: false))
-        let tile = app.buttons["Habit tracker"].firstMatch
-        XCTAssertTrue(tile.waitForExistence(timeout: 10))
-        XCTAssertLessThan(tile.frame.minX, 21, "the tile no longer reaches the edge's strip")
-        point(app, CGPoint(x: 21, y: tile.frame.minY + 30)).tap()
-        XCTAssertTrue(app.buttons["app-chat"].waitForExistence(timeout: 10), "a tap at the tile's left edge did nothing")
-    }
 }

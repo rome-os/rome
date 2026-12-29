@@ -17,7 +17,7 @@ struct RoutineDraftCardView: View {
 
     @RowOpen("details") private var showsAction
     @Environment(AppModel.self) private var model
-    @Environment(\.openInstancePage) private var openInstancePage
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -107,7 +107,7 @@ struct RoutineDraftCardView: View {
             } else if canTurnOn, let routineId = status?.routineId, let origin = model.webURL {
                 // Pausing or deleting it stays on the dashboard.
                 Button {
-                    openInstancePage(InstancePages.routines(origin: origin, routineId: routineId))
+                    openURL(InstancePages.routines(origin: origin, routineId: routineId))
                 } label: {
                     HStack(spacing: 4) {
                         Text("Open in Routines")

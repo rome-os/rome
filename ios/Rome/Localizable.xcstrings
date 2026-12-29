@@ -1903,16 +1903,6 @@
         }
       }
     },
-    "An app that…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一个能……的应用"
-          }
-        }
-      }
-    },
     "Answered" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1939,16 +1929,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "应用"
-          }
-        }
-      }
-    },
-    "App not found" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "找不到这个应用"
           }
         }
       }
@@ -2039,16 +2019,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已批准，但%@没有完成"
-          }
-        }
-      }
-    },
-    "Apps" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "应用"
           }
         }
       }
@@ -2283,16 +2253,6 @@
         }
       }
     },
-    "Books, pages and notes" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "读过的书、页数和笔记"
-          }
-        }
-      }
-    },
     "Build Rome" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2499,16 +2459,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "检查模型权限，或换一个模型"
-          }
-        }
-      }
-    },
-    "Check off habits every day" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "每天打卡，养成好习惯"
           }
         }
       }
@@ -3063,16 +3013,6 @@
         }
       }
     },
-    "Could not load apps" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法加载应用"
-          }
-        }
-      }
-    },
     "Could not open the app" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3469,16 +3409,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "删除“%@”？"
-          }
-        }
-      }
-    },
-    "Describe your own" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "描述你自己的想法"
           }
         }
       }
@@ -4043,16 +3973,6 @@
         }
       }
     },
-    "Ideas" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "灵感"
-          }
-        }
-      }
-    },
     "Image" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4601,56 +4521,6 @@
         }
       }
     },
-    "Make an app: " : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帮我做一个 App："
-          }
-        }
-      }
-    },
-    "Make me an app: a habit tracker" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帮我做一个应用：习惯打卡"
-          }
-        }
-      }
-    },
-    "Make me an app: a reading log" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帮我做一个应用：读书记录"
-          }
-        }
-      }
-    },
-    "Make me an app: a trip packing list" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帮我做一个应用：旅行打包清单"
-          }
-        }
-      }
-    },
-    "Make your own app" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "做一个你自己的应用"
-          }
-        }
-      }
-    },
     "Manual routine" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4861,16 +4731,6 @@
         }
       }
     },
-    "My apps" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "我的应用"
-          }
-        }
-      }
-    },
     "Name" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4907,26 +4767,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "等你处理"
-          }
-        }
-      }
-    },
-    "Never forget the charger again" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "再也不会忘带充电器"
-          }
-        }
-      }
-    },
-    "New app" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新建应用"
           }
         }
       }
@@ -6147,16 +5987,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "读书记录"
-          }
-        }
-      }
-    },
-    "Recent" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近使用"
           }
         }
       }
@@ -7717,26 +7547,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "任务"
-          }
-        }
-      }
-    },
-    "Tell Chat what you need. Rome builds it as an app you can open here." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Chat 里说说你想要什么，Rome 会把它做成应用，做好后在这里打开"
-          }
-        }
-      }
-    },
-    "Tell Chat what you need. Rome builds it as an app." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Chat 里说说你想要什么，Rome 会把它做成应用。"
           }
         }
       }
@@ -9389,16 +9199,6 @@
         }
       }
     },
-    "Your own idea…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自己的想法…"
-          }
-        }
-      }
-    },
     "and %lld more" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10291,52 +10091,12 @@
         }
       }
     },
-    "Choose app" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选择应用"
-          }
-        }
-      }
-    },
-    "Search apps" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜索应用"
-          }
-        }
-      }
-    },
-    "No apps with a page" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有带页面的应用"
-          }
-        }
-      }
-    },
     "What should we do with %@?" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "和 %@ 一起做点什么？"
-          }
-        }
-      }
-    },
-    "Chat with %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "和 %@ 聊天"
           }
         }
       }
@@ -10537,246 +10297,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "区域 %@"
-          }
-        }
-      }
-    },
-    "Remix…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "复刻…"
-          }
-        }
-      }
-    },
-    "Upgrade to v%@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "升级到 v%@"
-          }
-        }
-      }
-    },
-    "Upgrading…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在升级…"
-          }
-        }
-      }
-    },
-    "View details" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查看详情"
-          }
-        }
-      }
-    },
-    "Pin to sidebar" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "固定到侧边栏"
-          }
-        }
-      }
-    },
-    "Unpin from sidebar" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "从侧边栏取消固定"
-          }
-        }
-      }
-    },
-    "Access" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "访问权限"
-          }
-        }
-      }
-    },
-    "Publish" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "发布"
-          }
-        }
-      }
-    },
-    "Disable" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停用"
-          }
-        }
-      }
-    },
-    "Enable" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启用"
-          }
-        }
-      }
-    },
-    "Disabling…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在停用…"
-          }
-        }
-      }
-    },
-    "Enabling…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在启用…"
-          }
-        }
-      }
-    },
-    "Uninstall" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "卸载"
-          }
-        }
-      }
-    },
-    "Uninstall and erase data" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "卸载并清除数据"
-          }
-        }
-      }
-    },
-    "Uninstall %@?" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "卸载 %@？"
-          }
-        }
-      }
-    },
-    "Its data is deleted permanently and cannot be recovered." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "它的数据会被永久删除，无法恢复。"
-          }
-        }
-      }
-    },
-    "Its data is kept for a later reinstall. The routines it manages are deleted." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "它的数据会保留，以便日后重新安装。它管理的例程会被删除。"
-          }
-        }
-      }
-    },
-    "Failed to upgrade %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 升级失败"
-          }
-        }
-      }
-    },
-    "Failed to enable %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 启用失败"
-          }
-        }
-      }
-    },
-    "Failed to disable %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 停用失败"
-          }
-        }
-      }
-    },
-    "Failed to uninstall %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 卸载失败"
-          }
-        }
-      }
-    },
-    "Failed to pin %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 固定失败"
-          }
-        }
-      }
-    },
-    "Failed to unpin %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 取消固定失败"
-          }
-        }
-      }
-    },
-    "Not running" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未运行"
           }
         }
       }

@@ -24,10 +24,6 @@ enum DebugCommand: Equatable {
     case composerPhotos(Int)
     /// The photo viewer on a demo image, or closed.
     case photoViewer(Bool)
-    /// The Apps page's "New app" sheet, or closed.
-    case appIdeas(Bool)
-    /// A page of the instance in its sheet; nil closes it.
-    case page(URL?)
     /// An app in its sheet; nil closes it.
     case app(InstalledApp?)
     /// A card's connect sheet for a capability, in a stand-in frame; nil closes it.
@@ -406,7 +402,10 @@ enum SnapshotRunner {
             model.debugCommand = .agent(nil)
             try? await Task.sleep(for: .seconds(0.8))
             // An app chat's Agent page: the app's icon and name, as its header.
-            if let workspace = model.workspace, let app = await workspace.openAppMainChat("habits") {
+            if let workspace = model.workspace, let demo = workspace.backend as? DemoBackend {
+                let chat = demo.addAppMainChat(appId: "habits", name: demoText("习惯打卡", "Habit tracker"))
+                workspace.topics.add(chat)
+                let app = chat.id
                 await capture("57f-app-chat", style: styleName, in: directory, wait: 2) { model.debugCommand = .section(.topic(app)) }
                 await capture("57g-app-agent-tasks", style: styleName, in: directory, wait: 1.6) { model.debugCommand = .agentChat(app, .tasks) }
                 model.debugCommand = .agent(nil)
@@ -783,54 +782,11 @@ enum SnapshotRunner {
             }
             model.debugCommand = .route([])
             try? await Task.sleep(for: .seconds(0.6))
-            // No apps opened from this phone yet: one untitled group.
-            UserDefaults.standard.removeObject(forKey: "recentApps.me.romeos.cc")
-            await capture("37a-apps-no-recent", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .section(.apps) }
-            model.debugCommand = .section(.chat)
-            try? await Task.sleep(for: .seconds(0.4))
-            for id in ["habits", "reading", "packing"] { RecentApps(host: "me.romeos.cc").record(id) }
-            await capture("37-apps", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .section(.apps) }
             await capture("39-app-open", style: styleName, in: directory, wait: 2.5) {
                 model.debugCommand = .app(InstalledApp(id: "habits", displayName: demoText("习惯打卡", "Habit tracker"), fullHref: "/full/apps/habits", origin: "local"))
             }
             model.debugCommand = .app(nil)
             try? await Task.sleep(for: .seconds(0.6))
-            // A dashboard page a card opened, in the app's web view, as a sheet.
-            await capture("49-dashboard-page", style: styleName, in: directory, wait: 2.5) {
-                model.debugCommand = .page(URL(string: "https://me.romeos.cc/routines")!)
-            }
-            model.debugCommand = .page(nil)
-            try? await Task.sleep(for: .seconds(0.6))
-            await capture("37b-apps-new", style: styleName, in: directory, wait: 1.2) {
-                model.debugCommand = .section(.apps)
-                Task {
-                    try? await Task.sleep(for: .seconds(0.6))
-                    model.debugCommand = .appIdeas(true)
-                }
-            }
-            model.debugCommand = .appIdeas(false)
-            try? await Task.sleep(for: .seconds(0.4))
-            await capture("40-apps-many", style: styleName, in: directory, wait: 2) {
-                model.openDemo(.manyApps)
-                model.debugCommand = nil
-                Task {
-                    try? await Task.sleep(for: .seconds(0.6))
-                    model.debugCommand = .section(.apps)
-                }
-            }
-            // Large text: names cut, nothing overlaps; three columns at accessibility sizes.
-            for (name, size) in [("41-apps-many-ax3", DynamicTypeSize.accessibility3), ("42-apps-many-xxxl", .xxxLarge)] {
-                model.dynamicTypeOverride = size
-                await capture(name, style: styleName, in: directory, wait: 2) {
-                    model.openDemo(.manyApps)
-                    model.debugCommand = nil
-                    Task {
-                        try? await Task.sleep(for: .seconds(0.6))
-                        model.debugCommand = .section(.apps)
-                    }
-                }
-            }
-            model.dynamicTypeOverride = nil
             // A dashboard admin of the shared Rome: the drawer footer, Settings and the instance list.
             model.openDemo(.visitor)
             try? await Task.sleep(for: .seconds(2))
@@ -843,14 +799,6 @@ enum SnapshotRunner {
             model.debugCommand = .settings(nil)
             try? await Task.sleep(for: .seconds(0.6))
             await capture("16-chat-empty", style: styleName, in: directory, wait: 2) { model.openDemo(.empty) }
-            await capture("38-apps-empty", style: styleName, in: directory, wait: 2) {
-                model.openDemo(.empty)
-                model.debugCommand = nil
-                Task {
-                    try? await Task.sleep(for: .seconds(0.6))
-                    model.debugCommand = .section(.apps)
-                }
-            }
             await capture("17-chat-off", style: styleName, in: directory, wait: 2) { model.openDemo(.conciergeOff) }
             await capture("18-tasks-empty", style: styleName, in: directory, wait: 1.6) {
                 model.openDemo(.empty)

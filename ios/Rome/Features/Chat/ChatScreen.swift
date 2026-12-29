@@ -85,13 +85,10 @@ struct ChatScreen: View {
             clearDrawerCount()
         }
         .background { ChatLeaveWatch(store: store) }
-        .composerDraft(workspace.drafts, chat: workspace.concierge.sessionId, text: $draft, attachments: attachments, transcript: workspace.concierge, onReply: { store.restoreReply($0) }, prefill: Binding(
-            get: { workspace.composerPrefills[conciergeChatID] },
-            set: { workspace.composerPrefills[conciergeChatID] = $0 }
-        ), share: Binding(
+        .composerDraft(workspace.drafts, chat: workspace.concierge.sessionId, text: $draft, attachments: attachments, transcript: workspace.concierge, onReply: { store.restoreReply($0) }, share: Binding(
             get: { workspace.composerShares[conciergeChatID] },
             set: { workspace.composerShares[conciergeChatID] = $0 }
-        )) { composerFocused = true }
+        ))
         .toolbar(.hidden, for: .navigationBar)
         #if DEBUG
         .onChange(of: model.debugCommand) { _, command in
@@ -516,13 +513,6 @@ struct ChatHeader: View {
     /// An app chat's app icon, cut round inside the avatar in place of the
     /// mascot; `name` is then the app's.
     var tile: AnyView? = nil
-    /// Pushed over a page, as an app's chat over its app: Back in place of
-    /// the drawer button, and `onMenu` goes back.
-    var backs = false
-    /// An app chat's app, opened by a tap on the avatar, in place of the
-    /// Agent page, which Tasks and "…" still open. Nil in any other chat, and
-    /// for an app with no page to open: the tap opens the Agent page.
-    var onOpenApp: (() -> Void)? = nil
 
     /// How wide the right is. The left takes as much, so the identity stays in
     /// the middle.
@@ -536,17 +526,10 @@ struct ChatHeader: View {
         // row, over the transcript, never pushing it.
         // No spacing: on a narrow phone the name needs the room.
         HStack(alignment: .center, spacing: 0) {
-            if backs {
-                GlassCircleButton(accessibilityLabel: "Back", action: onMenu) {
-                    Image(systemName: "chevron.left").romeFont(17, .semibold)
-                }
+            DrawerButton(action: onMenu)
                 .frame(width: sideWidth, alignment: .leading)
-            } else {
-                DrawerButton(action: onMenu)
-                    .frame(width: sideWidth, alignment: .leading)
-            }
             ChatIdentity.Slot {
-                ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: onOpenApp ?? { onAgent(nil) }, tile: tile, statusOverhang: sideWidth - ChatHeaderButtons.width(phone: false))
+                ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: { onAgent(nil) }, tile: tile, statusOverhang: sideWidth - ChatHeaderButtons.width(phone: false))
             }
             if let onCloseThread {
                 GlassCircleButton(accessibilityLabel: "Close reply chain", action: onCloseThread) {

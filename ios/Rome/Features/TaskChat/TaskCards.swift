@@ -218,7 +218,7 @@ struct ApprovalCardView: View {
     let onResolve: (Bool) -> Void
 
     @Environment(AppModel.self) private var model
-    @Environment(\.openInstancePage) private var openInstancePage
+    @Environment(\.openURL) private var openURL
 
     private var title: String { part.title.flatMap { $0.isEmpty ? nil : $0 } ?? displayActionName(part.actionName) }
 
@@ -447,7 +447,7 @@ struct ApprovalCardView: View {
     private var openOnTheWeb: some View {
         Button("Approve on the web") {
             if let origin = model.webURL {
-                openInstancePage(InstancePages.chat(origin: origin, sessionId: chatId, mainChatServerID: model.workspace?.mainChatServerID))
+                openURL(InstancePages.chat(origin: origin, sessionId: chatId, mainChatServerID: model.workspace?.mainChatServerID))
             }
         }
         .romeFont(CardScale.actionFont, .medium)
@@ -533,7 +533,7 @@ struct OptionDivider: View {
 }
 
 /// A part the phone does not draw: its name, and a button that opens its
-/// chat on the dashboard, in the app.
+/// chat on the dashboard, in Safari.
 struct WebOnlyCard: View {
     let kind: MessagePart.WebOnlyKind
     /// Answered already: it says so, instead of asking to be opened.
@@ -541,7 +541,7 @@ struct WebOnlyCard: View {
     /// The chat it is in, opened on the dashboard.
     var sessionId: String? = nil
     @Environment(AppModel.self) private var model
-    @Environment(\.openInstancePage) private var openInstancePage
+    @Environment(\.openURL) private var openURL
 
     private var title: String {
         guard case .app(let id) = kind else { return kind.title() }
@@ -568,7 +568,7 @@ struct WebOnlyCard: View {
             Spacer(minLength: 0)
             Button("Open") {
                 if let origin = model.webURL {
-                    openInstancePage(InstancePages.chat(origin: origin, sessionId: sessionId, mainChatServerID: model.workspace?.mainChatServerID))
+                    openURL(InstancePages.chat(origin: origin, sessionId: sessionId, mainChatServerID: model.workspace?.mainChatServerID))
                 }
             }
             .romeFont(CardScale.actionFont, .medium)

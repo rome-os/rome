@@ -5,7 +5,7 @@ import SwiftUI
 /// the screens so it can be tested.
 enum AppLinks {
     /// The apps the guardian made or installed: not the ones that ship with
-    /// Rome, not those off the launcher. The web splits them the same way.
+    /// Rome, not those off the dashboard's launcher. The web splits them the same way.
     static func mine(_ apps: [InstalledApp]) -> [InstalledApp] {
         apps.filter { app in
             guard let origin = app.origin, origin != "builtin" else { return false }
@@ -34,19 +34,49 @@ enum AppLinks {
         return URL(string: APIClient.originString(origin) + path)
     }
 
-    /// The app's details page on the dashboard, `/app-details/<id>`: where
-    /// the web's app menu has its access, publish and remix dialogs.
-    static func detailsURL(origin: URL, appId: String) -> URL? {
-        guard let segment = appId.addingPercentEncoding(withAllowedCharacters: segmentAllowed) else { return nil }
-        return URL(string: APIClient.originString(origin) + "/app-details/\(segment)")
+    /// Whether a page of the instance belongs in the sheet of `app`: the app's
+    /// own full page and what is under it, what the instance's API serves it
+    /// (a download, a sign-in it starts), and the sign-in page an expired
+    /// session lands on. Not the dashboard, whose sidebar leads to the list
+    /// of apps and the store.
+    static func isPage(_ url: URL, of app: InstalledApp) -> Bool {
+        guard ["http", "https"].contains(url.scheme?.lowercased()) else { return true }
+        let path = url.path(percentEncoded: true)
+        if path == "/login" || path.hasPrefix("/api/") { return true }
+        if let home = app.fullHref, path == home || path.hasPrefix(home + "/") { return true }
+        let parts = path.split(separator: "/").map { String($0).removingPercentEncoding ?? String($0) }
+        return parts.count >= 3 && parts[0] == "full" && parts[1] == "apps" && parts[2] == app.id
+    }
+
+    /// `url` as a page of `app`'s own full page, when it names the page the
+    /// dashboard shows that app on: `/apps/<id>/…`, the link apps make to
+    /// themselves. Nil for anything else.
+    static func ownPage(_ url: URL, of app: InstalledApp, origin: URL) -> URL? {
+        guard case .app(let id, let start) = chatLink(url, origin: origin, apps: [app]), id == app.id else { return nil }
+        return start ?? fullURL(origin: origin, app: app)
+    }
+
+    /// Whether `url` is the dashboard's blank chat, which an app opens to hand
+    /// a message over (`NewChatScript`).
+    static func isNewChat(_ url: URL, origin: URL) -> Bool {
+        staysInApp(url, origin: origin) && ["/chat", "/chat/"].contains(url.path(percentEncoded: true))
+    }
+
+    /// Whether a frame inside an app's page may show `url`: another site, or
+    /// what the instance's API or an app's files serve. No page of the
+    /// dashboard, not the app's own either: its router could move on to any
+    /// other page with no load and no new address for the view to see.
+    static func mayFrame(_ url: URL, origin: URL) -> Bool {
+        guard ["http", "https"].contains(url.scheme?.lowercased()), staysInApp(url, origin: origin) else { return true }
+        let path = url.path(percentEncoded: true)
+        return path.hasPrefix("/app-assets/") || path.hasPrefix("/api/")
     }
 
     /// Where a link in chat text goes.
     enum ChatLink: Equatable {
-        /// One of the instance's apps, in its sheet. `page` is the link on the
-        /// instance, for when the app cannot be found; `start`, the app's own
+        /// One of the instance's apps, in its sheet. `start` is the app's own
         /// page the link names, when it names one past the app's first.
-        case app(id: String, page: URL?, start: URL? = nil)
+        case app(id: String, start: URL? = nil)
         /// A chat by its server id: the main Chat, a topic chat or a task
         /// chat. `page` is the link on the instance, for a chat the app does
         /// not open.
@@ -59,7 +89,7 @@ enum AppLinks {
         /// the page of what the link names after it, a kind or an account by
         /// its id. `page` is the link on the instance.
         case connections(service: String?, page: URL?)
-        /// A page of the instance, in the in-app web view with the session.
+        /// Any other page of the instance, the dashboard's: Safari.
         case page(URL)
         /// Another site: Safari.
         case external
@@ -70,7 +100,8 @@ enum AppLinks {
     /// Classifies a link the Concierge wrote. A relative link, as Markdown
     /// gives `/apps/<id>`, is on the instance. `/apps/<id>`, `/full/apps/<id>`
     /// and an app's own `fullHref` name that app, and anything after the id
-    /// names a page of it. `/chat/<id>` names a chat, and
+    /// names a page of it. `/chat/<id>` names a chat, `/message` the main
+    /// Chat, and
     /// `/settings/connections/<id>` a connection. `/projects/…` and
     /// `/memory/…` files and `/api/assets/…` are files to download. A path on
     /// the instance's disk, absolute or `file://`, is the project or memory
@@ -97,18 +128,20 @@ enum AppLinks {
         }
         if let named = app(path: path, apps: apps) {
             let (id, rest) = named
-            let start = rest.isEmpty ? nil : origin.flatMap { origin in
+            let place = (rest.isEmpty ? "" : "/" + rest) + tail
+            let start = place.isEmpty ? nil : origin.flatMap { origin in
                 id.addingPercentEncoding(withAllowedCharacters: segmentAllowed).flatMap {
-                    URL(string: APIClient.originString(origin) + "/full/apps/\($0)/" + rest + tail)
+                    URL(string: APIClient.originString(origin) + "/full/apps/\($0)" + place)
                 }
             }
-            return .app(id: id, page: page, start: start)
+            return .app(id: id, start: start)
         }
         let decoded = path.removingPercentEncoding ?? path
         let parts = decoded.split(separator: "/", omittingEmptySubsequences: false).dropFirst().map(String.init)
         if parts.count == 2, parts[0] == "chat", !parts[1].isEmpty {
             return .chat(id: parts[1], page: page)
         }
+        if parts == ["message"] { return .chat(id: conciergeChatID, page: page) }
         if let settings = connections(path: path, page: page) { return settings }
         if let file = routeFile(decoded, origin: origin) ?? diskFile(decoded, origin: origin) { return .file(file) }
         if let first = parts.first, diskRoots.contains(first) { return .unopenableFile }
@@ -226,57 +259,7 @@ enum LinkedFileKind: Sendable {
     case file, folder, missing
 }
 
-/// An app the guardian can ask Chat to make, as a ready prompt.
-enum AppIdea: CaseIterable, Identifiable {
-    /// A blank start: the guardian writes the idea.
-    case own
-    case habitTracker, packingList, readingLog
-
-    var id: Self { self }
-
-    var title: LocalizedStringKey {
-        switch self {
-        case .own: return "Your own idea…"
-        case .habitTracker: return "Habit tracker"
-        case .packingList: return "Trip packing list"
-        case .readingLog: return "Reading log"
-        }
-    }
-
-    /// One line on what the idea is, under its title in the New app sheet.
-    var detail: LocalizedStringKey {
-        switch self {
-        case .own: return ""
-        case .habitTracker: return "Check off habits every day"
-        case .packingList: return "Never forget the charger again"
-        case .readingLog: return "Books, pages and notes"
-        }
-    }
-
-    var systemImage: String {
-        switch self {
-        case .own: return "plus"
-        case .habitTracker: return "checkmark.circle"
-        case .packingList: return "suitcase"
-        case .readingLog: return "book"
-        }
-    }
-
-    /// The ideas a sheet lists, without the blank start.
-    static var ideas: [AppIdea] { allCases.filter { $0 != .own } }
-
-    /// What goes into Chat's composer, unsent, for the guardian to edit.
-    var prompt: String {
-        switch self {
-        case .own: return String(localized: "Make an app: ")
-        case .habitTracker: return String(localized: "Make me an app: a habit tracker")
-        case .packingList: return String(localized: "Make me an app: a trip packing list")
-        case .readingLog: return String(localized: "Make me an app: a reading log")
-        }
-    }
-}
-
-/// A starting prompt put into a composer that may already hold a draft.
+/// Text put into a composer that may already hold a draft: what another app shared.
 enum ComposerPrefill {
     /// The draft stays and the prompt goes after it on a new line; an empty
     /// draft gives way to the prompt. A draft already ending with the prompt,

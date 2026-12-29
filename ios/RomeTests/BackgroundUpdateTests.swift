@@ -56,7 +56,7 @@ final class CloudStatusBox {
     }
 
     /// Only a composer the guardian sees uses the "updated" line up: Chat kept
-    /// mounted under Apps, Search or a topic chat, a chat under the drawer or a
+    /// mounted under Search or a topic chat, a chat under the drawer or a
     /// sheet, and every chat while the app is away leave it for later.
     @Test func onlyAVisibleComposerUsesUpTheUpdatedLine() {
         let model = AppModel()
@@ -65,7 +65,6 @@ final class CloudStatusBox {
             return UpdatedNotice.shows(chatInFront: inFront, pagesUncovered: model.pagesUncovered)
         }
         #expect(shows(conciergeChatID, in: .chat))
-        #expect(!shows(conciergeChatID, in: .apps))
         #expect(!shows(conciergeChatID, in: .search))
         // A topic chat in front: its composer says it, Chat's under it does not.
         #expect(shows("topic-1", in: .topic("topic-1")))
