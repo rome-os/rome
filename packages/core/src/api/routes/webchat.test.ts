@@ -5680,7 +5680,12 @@ describe("Webchat API", () => {
     });
 
     it("refuses files before storage and never transfers a Gemini chat to another connection", async () => {
-      mockScriptedManager();
+      const { sentTurns } = mockScriptedManager();
+      deps.skillCatalog = {
+        find: (name) => (name === "coding:app_creation" ? ({ name } as never) : undefined),
+        list: () => [],
+        getRegistryLoadFailures: () => [],
+      };
       const pilot = createGeminiPilot(async () => async () => {
         throw Error("unexpected request");
       });
@@ -5715,8 +5720,19 @@ describe("Webchat API", () => {
         });
         expect(response.status).toBe(400);
         expect(await response.json()).toMatchObject({ error: "OpenCode chats accept text only." });
+        for (const body of [
+          { skillName: "coding:app_creation" },
+          { text: "/coding:app_creation build" },
+        ]) {
+          expect((await post("/" + empty + "/turns", body)).status).toBe(400);
+        }
         expect(await deps.webchatRepo.getMessageCount(empty)).toBe(0);
-        await drainTurn(app, await post("/" + used + "/turns", { text: "first" }));
+        const workspace = { builtins: [{ kind: "desktop", line: "private window" }], apps: [] };
+        await drainTurn(app, await post("/" + used + "/turns", { text: "first", workspace }));
+        expect(sentTurns).toHaveLength(1);
+        expect(sentTurns[0]?.prompt).toContain("first");
+        expect(sentTurns[0]?.prompt).not.toContain("workspace_context");
+        expect(sentTurns[0]?.prompt).not.toContain("private window");
         pilot.connection.disconnect();
         await pilot.connection.connect(undefined);
         for (const id of [empty, used]) {

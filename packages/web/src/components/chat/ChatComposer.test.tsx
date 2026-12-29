@@ -916,6 +916,20 @@ describe("New chat draft", () => {
     expect(loadNewChatDraft()).toEqual({ ...draft, text: "edited before settings" });
   });
 
+  it("does not offer Gemini while a skill is selected", async () => {
+    stubCoarsePointer(false);
+    const user = userEvent.setup();
+    saveNewChatDraft({ ...empty, skill: { name: "skill" } });
+    renderComposer(
+      { persistNewChatDraft: true, newWebChat: true, showModelSelector: true },
+      { newChatModels: ["opencode/google/gemini-3.8-flash"] },
+    );
+    expect(screen.getByRole("button", { name: "Remove skill" })).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Model" }));
+    await user.type(screen.getByPlaceholderText("Search models…"), "gemini");
+    expect(screen.queryByRole("option", { name: /Gemini/ })).toBeNull();
+  });
+
   it("restores a draft device folder and sends it with the first turn", async () => {
     const deviceFolder = {
       deviceId: "mac",

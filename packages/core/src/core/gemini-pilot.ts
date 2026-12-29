@@ -128,13 +128,15 @@ export function createGeminiPilot(authorize = google) {
     // A resumed thread or a serializable input id is not permission to spend.
     consumePermit: (permit) => !!permit && active?.permits.delete(permit) === true,
     route(selected) {
-      const binding = active;
-      if (!binding || selected !== model) return;
+      // A warm worker retains its route after disconnect. Keep only the revision there.
+      const revision = active?.revision;
+      if (!revision || selected !== model) return;
       return {
         model,
-        billingScope: binding.revision,
+        billingScope: revision,
         async *stream(body, stop) {
-          if (active !== binding || body.tools?.length) throw Error("Unavailable");
+          const binding = active;
+          if (binding?.revision !== revision || body.tools?.length) throw Error("Unavailable");
           const [first, ...rest] = body.messages;
           if (first.role !== "system") throw Error("Expected a system message");
           const contents = rest.map((m) => {

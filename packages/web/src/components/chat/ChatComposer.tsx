@@ -598,10 +598,12 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   const draftModelSelection =
     showModelSelector && !chatModelSelection ? largeModelSelection : undefined;
 
+  const allowOpenCode =
+    newWebChat && !effectiveMention && !draftSkill && !draftDeviceFolder && !pendingUploads.length;
   const updateLargeModelSelection = useCallback(
     async (next: string) => {
       if (uploadInFlightRef.current) return;
-      if (openCodeCandidate(next) && pendingUploads.length) return;
+      if (openCodeCandidate(next) && !allowOpenCode) return;
       setLargeModelSelection(next);
       setComposerError(null);
       if (openCodeCandidate(next)) return;
@@ -611,7 +613,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       }
       invalidateSettings();
     },
-    [t, invalidateSettings, pendingUploads.length],
+    [t, invalidateSettings, allowOpenCode],
   );
 
   const updateReasoningEffort = useCallback(
@@ -1195,11 +1197,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 }
                 disabled={uploadInFlight}
                 signedIn={defaults?.signedIn ?? null}
-                newChatModels={
-                  newWebChat && !effectiveMention && pendingUploads.length === 0
-                    ? defaults?.newChatModels
-                    : undefined
-                }
+                newChatModels={allowOpenCode ? defaults?.newChatModels : undefined}
                 autoModelName={autoModelName}
               />
             )}

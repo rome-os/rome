@@ -5111,6 +5111,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       : skillName
         ? { skillName, task: modelBasePrompt.trim() }
         : parseSlashSkillInvocation(modelBasePrompt, deps.skillCatalog);
+    if (saved && skillInvocation)
+      return answer({ error: "OpenCode chats do not support skills." }, 400);
     const slashSkillPrompt = skillInvocation
       ? isConciergeChat(session)
         ? buildConciergeSkillPrompt(skillInvocation)
@@ -5171,7 +5173,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // user message so the cached fixed part of the system prompt stays stable.
     // The session leaves out a block that did not change, so the input after
     // one with an open workspace says it closed with an empty block.
-    const openWorkspace = appChatId ? null : buildWorkspaceContextSection(body.workspace);
+    const openWorkspace = appChatId || saved ? null : buildWorkspaceContextSection(body.workspace);
     const workspaceSection =
       openWorkspace ?? (workspaceOpenIn.has(sessionId) ? EMPTY_WORKSPACE_CONTEXT : null);
     if (openWorkspace) workspaceOpenIn.add(sessionId);
