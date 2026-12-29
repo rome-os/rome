@@ -1945,7 +1945,12 @@ async function openSession(
         resolution.modelProvider.id === "opencode" ? openedEffort : reasoningEffortOf(setup),
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
-      externalMcpServers: setup.source.externalMcpServers,
+      // OpenCode has no external MCP surface. Discovery is optional, but never
+      // drop an explicit requirement (even one with the same Chromium name).
+      externalMcpServers:
+        resolution.modelProvider.id === "opencode"
+          ? setup.source.definition.mcpServers
+          : setup.source.externalMcpServers,
       env: { ...init.toolEnv },
       maxTurns: setup.source.definition.maxTurns,
     },

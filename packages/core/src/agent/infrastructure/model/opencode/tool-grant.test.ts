@@ -200,3 +200,12 @@ it("makes the implicit subagent object explicit without changing Rome's schema",
   expect(grant.definitions[0].input).toEqual({ ...inputSchema, type: "object" });
   expect(inputSchema).not.toHaveProperty("type");
 });
+
+it("does not start an effect if Stop wins the mutex acquisition", async () => {
+  const { grant, callTool } = setup();
+  const stop = new AbortController();
+  const queued = grant.execute(call, stop.signal);
+  stop.abort();
+  expect(await queued).toMatchObject({ isError: true });
+  expect(callTool).not.toHaveBeenCalled();
+});

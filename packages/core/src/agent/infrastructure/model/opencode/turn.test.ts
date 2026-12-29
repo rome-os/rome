@@ -345,3 +345,41 @@ it("permits an empty live catalog with a historical tool result", async () => {
   ]);
   expect(await f.run()).toMatchObject({ content: "answer" });
 });
+
+it("clears a streamed draft when the upstream cuts off before DONE", async () => {
+  const f = fixture(
+    [accepted, consumed, request, { type: "delta", text: "draft" }],
+    async function* () {
+      yield "data: {}\n\n";
+    },
+  );
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (!f.seen.some((e) => e.type === "text_delta")) return next();
+    await new Promise<void>((r) => setImmediate(r));
+    return { ...f.sent.at(-1), type: "interrupted" };
+  };
+  expect(await f.run()).toMatchObject({ type: "error" });
+  expect(f.seen.at(-1)).toMatchObject({ type: "text", content: "", turnPhase: "commentary" });
+});
+
+it("retains the receipt if Stop precedes the SDK token report", async () => {
+  const f = fixture([accepted, consumed, request], async function* () {
+    yield 'data: {"usage":{"prompt_tokens":17,"completion_tokens":3}}\n\n';
+  });
+  const send = f.worker.send;
+  f.worker.send = async (message, ...args) => {
+    await send(message, ...args);
+    if ("type" in message && message.type === "chunk") f.stop.abort();
+  };
+  const next = f.worker.next;
+  f.worker.next = async () => {
+    if (!f.call.mock.calls.length) return next();
+    await new Promise<void>((r) => setImmediate(r));
+    return { ...f.sent.at(-1), type: "interrupted" };
+  };
+  expect(await f.run()).toMatchObject({
+    type: "result",
+    accounting: { stop: { reason: "interrupted" }, usage: { inputTokens: 17, outputTokens: 3 } },
+  });
+});

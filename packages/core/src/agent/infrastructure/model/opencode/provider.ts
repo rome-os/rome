@@ -1,3 +1,4 @@
+import type { AgentAccounting } from "@rome-os/app-runtime";
 import { createLogger } from "../../../../logger.js";
 import { openCodeCandidate } from "@rome/api-types/models";
 import type { ModelProvider, ModelSession, ModelSessionEvent } from "../../../domain/model-port.js";
@@ -7,6 +8,7 @@ import { AsyncMessageQueue } from "../anthropic/async-message-queue.js";
 const log = createLogger("opencode-provider");
 
 interface Turn {
+  checkpoint?(accounting: AgentAccounting): void;
   onWorkerDispatch?(): void;
   inputId?: string;
   text: string;
@@ -32,6 +34,8 @@ interface Pending {
   text: string;
   stop: AbortController;
   accepted: boolean;
+  draft?: boolean;
+  checkpoint?: AgentAccounting;
   resolve(): void;
   reject(error: Error): void;
 }
@@ -131,6 +135,9 @@ export function openCodeProvider(
                     item.accepted = true;
                     item.resolve();
                   },
+                  checkpoint(accounting) {
+                    if (item === pending && item.accepted) item.checkpoint = accounting;
+                  },
                   emit(event) {
                     if (
                       item !== pending ||
@@ -139,6 +146,8 @@ export function openCodeProvider(
                       event.type === "error"
                     )
                       throw new Error("Unexpected OpenCode event");
+                    if (event.type === "text_delta") item.draft = true;
+                    if (event.type === "text") item.draft = false;
                     events.push(event);
                   },
                 });
@@ -156,6 +165,7 @@ export function openCodeProvider(
           .catch(() => {
             // Never log raw driver errors: they can contain upstream request data.
             log.warn("opencode.driver_stopped", {
+              usage: pending?.checkpoint ? "confirmed_receipts" : "unknown",
               phase: closed
                 ? "closing"
                 : pending?.accepted
@@ -168,8 +178,15 @@ export function openCodeProvider(
             const error = new Error("OpenCode session stopped unexpectedly");
             reject(error);
             // Before acceptance the run already turns a rejected send into its terminal.
-            if (pending?.accepted) events.push({ type: "error", error: error.message });
-            else pending?.reject(error);
+            if (pending?.accepted) {
+              if (pending.draft)
+                events.push({ type: "text", content: "", turnPhase: "commentary" });
+              events.push({
+                type: "error",
+                error: error.message,
+                ...(pending.checkpoint ? { accounting: pending.checkpoint } : {}),
+              });
+            } else pending?.reject(error);
             pending = undefined;
           })
           .finally(() => events.end());

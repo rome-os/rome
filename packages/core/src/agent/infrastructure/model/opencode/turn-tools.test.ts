@@ -118,14 +118,17 @@ it("checks permission after a model request waits for delivery", async () => {
 it("checks a tool round before streaming the next step", async () => {
   const f = fixture([request, tool, follow(), end]);
   expect(await f.run()).toMatchObject({ type: "result", content: "done" });
-  expect(f.execute).toHaveBeenCalledWith({
-    sessionID: "thread",
-    inputID: expect.stringMatching(/^msg_/),
-    messageID: "message",
-    callID: "first",
-    name,
-    input: {},
-  });
+  expect(f.execute).toHaveBeenCalledWith(
+    {
+      sessionID: "thread",
+      inputID: expect.stringMatching(/^msg_/),
+      messageID: "message",
+      callID: "first",
+      name,
+      input: {},
+    },
+    f.stop.signal,
+  );
   expect(f.stream).toHaveBeenCalledTimes(2);
   expect(f.sent).toContainEqual(expect.objectContaining({ type: "chunk", step: 2 }));
 });

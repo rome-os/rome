@@ -1,3 +1,4 @@
+import type { AgentAccounting, AgentTokenUsage } from "@rome-os/app-runtime";
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -61,6 +62,13 @@ const request = z.strictObject({
   stream_options: z.strictObject({ include_usage: z.literal(true) }),
   max_completion_tokens: z.int().positive().max(32000),
 });
+// Keep a parent-side receipt even if the child dies before its terminal IPC.
+const receipt = z.object({
+  prompt_tokens: count,
+  completion_tokens: count,
+  prompt_tokens_details: z.object({ cached_tokens: count.optional() }).nullish(),
+  completion_tokens_details: z.object({ reasoning_tokens: count.optional() }).nullish(),
+});
 const id = z.string();
 const tokens = z.strictObject({
   lastInput: count.optional(),
@@ -119,11 +127,12 @@ interface ToolGrant {
   definitions: readonly ToolDefinition[];
   readonly settled: boolean;
   readonly paused: boolean;
-  execute(call: unknown): Promise<RomeToolResult>;
+  execute(call: unknown, stop: AbortSignal): Promise<RomeToolResult>;
   canRequest(): boolean;
 }
 
 interface Turn {
+  checkpoint?(accounting: AgentAccounting): void;
   onWorkerDispatch?(): void;
   grant?(inputID: string, signal: AbortSignal): ToolGrant;
   model: string;
@@ -165,6 +174,48 @@ export async function runOpenCodeTurn(
   let relay: Promise<void> | undefined;
   let partial = "";
   let upstreamFailed = false;
+  const receipts = new Map<number, z.infer<typeof receipt>>();
+  let checkpoint: AgentAccounting | undefined;
+  function observe(frame: string, round: number) {
+    if (!frame.includes('"usage"')) return;
+    const data = frame
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5))
+      .join("\n");
+    let value;
+    try {
+      value = JSON.parse(data);
+    } catch {
+      return;
+    }
+    const parsed = receipt.safeParse(value?.usage);
+    if (!parsed.success) return;
+    const r = parsed.data;
+    if (
+      (r.prompt_tokens_details?.cached_tokens ?? 0) > r.prompt_tokens ||
+      (r.completion_tokens_details?.reasoning_tokens ?? 0) > r.completion_tokens
+    )
+      return;
+    // Usage is cumulative within a request, additive across tool rounds.
+    receipts.set(round, r);
+    const usage: AgentTokenUsage = {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    };
+    for (const row of receipts.values()) {
+      const cached = row.prompt_tokens_details?.cached_tokens ?? 0;
+      usage.inputTokens += row.prompt_tokens - cached;
+      usage.cacheReadTokens += cached;
+      usage.outputTokens += row.completion_tokens;
+      const reasoning = row.completion_tokens_details?.reasoning_tokens;
+      if (reasoning !== undefined) usage.reasoningTokens = (usage.reasoningTokens ?? 0) + reasoning;
+    }
+    checkpoint = { provider: "opencode", model, stop: { reason: "error" }, usage };
+    turn.checkpoint?.(checkpoint);
+  }
   const upstream = new AbortController();
   const streamSignal = AbortSignal.any([signal, upstream.signal]);
   let rejectTurn!: (error: Error) => void;
@@ -200,6 +251,7 @@ export async function runOpenCodeTurn(
   }
   async function forward(body: z.infer<typeof request>, step: number) {
     let size = 0;
+    let pendingFrame = "";
     let tailComplete = false;
     try {
       // Stop reading at the protocol boundary, not at transport EOF. Keep
@@ -219,6 +271,10 @@ export async function runOpenCodeTurn(
         const done = /\r?\n\r?\ndata: ?\[DONE\]\r?\n\r?\n/.exec(window);
         const text = done ? chunk.slice(0, done.index + done[0].length - tail.length) : chunk;
         tail = window.slice(-24);
+        const frames = (pendingFrame + text).split(/\r?\n\r?\n/);
+        pendingFrame = frames.pop()!;
+        if (pendingFrame.length > 2_000_000) return fail();
+        for (const frame of frames) observe(frame, step);
         for (let start = 0; start < text.length; ) {
           if (streamSignal.aborted) return;
           let end = Math.min(start + 262144, text.length);
@@ -296,14 +352,17 @@ export async function runOpenCodeTurn(
           } else {
             executing = true;
             clearTimeout(timer);
-            output = await grant.execute({
-              sessionID: worker.sessionID,
-              inputID: id,
-              messageID,
-              callID,
-              name,
-              input,
-            });
+            output = await grant.execute(
+              {
+                sessionID: worker.sessionID,
+                inputID: id,
+                messageID,
+                callID,
+                name,
+                input,
+              },
+              stop,
+            );
             clearTimeout(timer);
             timer = watch();
           }
@@ -426,8 +485,13 @@ export async function runOpenCodeTurn(
             (item.type === "result" && effects.size)
           )
             invalid();
+          if (item.type === "result") await relay;
           upstream.abort();
           if (lifetime.signal.aborted || worker.signal.aborted) invalid();
+          if (upstreamFailed && partial) {
+            turn.emit({ type: "text", content: "", turnPhase: "commentary" });
+            partial = "";
+          }
           // Only a completed answer is deliverable. A paused tool step
           // has commentary, and a provider-filtered preview is discarded.
           if ((item.type === "paused" || item.type === "blocked") && partial) {
@@ -437,17 +501,17 @@ export async function runOpenCodeTurn(
             turn.emit({ type: "text", content: filtered ? "" : partial, turnPhase: "commentary" });
             partial = "";
           }
-          const content = item.type === "result" ? item.text : partial;
+          const content = item.type === "result" && !upstreamFailed ? item.text : partial;
           const tokens = item.tokens;
           if (content) turn.emit({ type: "text", content, turnPhase: "final" });
-          const accounting = {
+          const reported = {
             provider: "opencode",
             model,
             stop: {
               reason:
                 item.type === "blocked" && item.reason === "output_limit"
                   ? "max_tokens"
-                  : item.type === "blocked" || (upstreamFailed && stopped)
+                  : item.type === "blocked" || upstreamFailed
                     ? "error"
                     : stopped
                       ? "interrupted"
@@ -468,12 +532,18 @@ export async function runOpenCodeTurn(
               cacheWriteTokens: tokens?.cache.write ?? 0,
             },
           } as const;
-          if (upstreamFailed && stopped)
+          // A receipt can arrive before the child reports tokens, including during Stop.
+          const accounting =
+            checkpoint && (receipts.size === step || !tokens)
+              ? { ...reported, usage: checkpoint.usage }
+              : reported;
+          if (upstreamFailed) {
             return {
               type: "error",
               error: "OpenCode model request failed",
-              ...(tokens ? { accounting } : {}),
+              ...(tokens || checkpoint ? { accounting } : {}),
             };
+          }
           if (item.type === "blocked")
             return {
               type: "error",
