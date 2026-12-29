@@ -13,7 +13,9 @@ export const EVERY_EVENT = "*";
 
 /** When each event of GitHub's webhooks on a repository or an organization happens, the
  *  most used first: https://docs.github.com/webhooks/webhook-events-and-payloads
- *  A person's own words for it, such as PR and CI, are what a search finds it by. */
+ *  A person's own words for it, such as PR and CI, are what a search finds it by. Name
+ *  GitHub only within a product's name: in every text, it would make the search
+ *  `github|merged` rank them all alike. */
 const EVENTS = {
   push: "Commits were pushed to a branch, or a branch or tag was pushed or deleted.",
   pull_request:
@@ -85,22 +87,22 @@ const EVENTS = {
   pull_request_review_thread:
     "A review comment thread of a pull request (PR) was resolved or unresolved.",
   registry_package:
-    "A package was published or updated in GitHub Packages. GitHub recommends the package event instead.",
+    "A package was published or updated in GitHub Packages. The package event tells the same and is newer.",
   repository:
     "A repository was created, deleted, archived, renamed, transferred, or made public or private.",
   repository_advisory: "A security advisory of a repository was reported or published.",
-  repository_dispatch: "A custom event that someone sent through GitHub's API.",
-  repository_import: "The import of a repository into GitHub succeeded, failed or was cancelled.",
+  repository_dispatch: "A custom event that someone sent through the API.",
+  repository_import: "The import of a repository succeeded, failed or was cancelled.",
   repository_ruleset: "A repository's ruleset was created, edited or deleted.",
   repository_vulnerability_alert:
-    "A vulnerability alert on a dependency. GitHub is replacing it with dependabot_alert.",
+    "A vulnerability alert on a dependency. It is being replaced by dependabot_alert.",
   secret_scanning_alert:
     "A leaked secret, such as a key or token, was found in a repository, or its alert was resolved or reopened.",
   secret_scanning_alert_location: "A known leaked secret was found in one more place.",
   secret_scanning_scan: "A secret scan of a repository completed.",
   security_and_analysis:
     "A repository's security features, such as secret scanning, were turned on or off.",
-  sponsorship: "Someone started, changed or cancelled a GitHub sponsorship.",
+  sponsorship: "Someone started, changed or cancelled a sponsorship.",
   star: "Someone starred a repository, or took the star back.",
   sub_issues: "A sub-issue or a parent issue was added to an issue or removed.",
   team: "An organization's team was created, edited or deleted, or its access to a repository changed.",
@@ -126,7 +128,7 @@ const TARGET_SCHEMA = {
 export const GITHUB_EVENTS: readonly ServiceEventType[] = [
   ...Object.entries(EVENTS).map(([name, happens]) => ({
     name,
-    description: `${happens} Its data is GitHub's webhook body.`,
+    description: `${happens} Its data is the webhook's body.`,
     inputSchema: TARGET_SCHEMA,
   })),
   {
