@@ -35,6 +35,38 @@ function ok(json: unknown): Response {
 }
 
 describe("AI Tools refresh", () => {
+  it("puts Gemini beside ChatGPT and Claude and does not contact Google when the form opens", async () => {
+    const fetcher = rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) === "/api/ai-tools/default")
+        return ok({
+          defaultProvider: {
+            provider: null,
+            signedIn: { anthropic: false, openai: false, rome_credits: false },
+            geminiPilot: { connected: false, preview: false },
+          },
+        });
+      if (String(input) === "/api/ai-tools/status")
+        return ok({ codex: { loggedIn: false }, claude: { loggedIn: false } });
+      return ok({});
+    });
+    const { container } = render(<AiToolsPanel showUsage />);
+    const button = await screen.findByRole("button", { name: "Connect Gemini" });
+    const cards = Array.from(container.querySelectorAll("[data-ai-tool-card]"));
+    expect(cards.map((c) => c.getAttribute("data-ai-tool-card"))).toEqual([
+      "codex",
+      "claude",
+      "gemini",
+    ]);
+    expect(cards.every((c) => c.parentElement === cards[0].parentElement)).toBe(true);
+    await userEvent.click(button);
+    expect(screen.getByLabelText("Gemini API key").getAttribute("type")).toBe("password");
+    expect(
+      fetcher.mock.calls.some(
+        ([url]) => String(url).includes("googleapis.com") || String(url).endsWith("/gemini"),
+      ),
+    ).toBe(false);
+  });
+
   it.each([
     [true, "chatgpt", true],
     [true, "apikey", false],

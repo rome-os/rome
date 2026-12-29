@@ -1,4 +1,17 @@
 {
+  "gemini": {
+    "preview": "OpenCode · 模擬 Google 回覆",
+    "connect": "連接 Gemini",
+    "disconnect": "中斷連線",
+    "local": "使用實際 Rome Worker 和本機模擬回覆。不會傳送訊息至 Google。",
+    "notice": "僅限文字。連線只在記憶體保留 30 分鐘。聊天及上下文將傳送至 Google，專案可能產生費用。僅限私人瀏覽器。",
+    "try": "試用模擬連線",
+    "verify": "驗證並連接",
+    "cancel": "取消",
+    "new": "已連接 · 建立聊天並選擇 Gemini",
+    "blocked": "已連接，但目前的計費方式不支援 Gemini。",
+    "failed": "無法連接，請檢查模型權限後重試。"
+  },
   "page": {
     "title": "設定",
     "loading": "載入設定中…",

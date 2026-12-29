@@ -29,6 +29,18 @@ function optionNames(): string[] {
 }
 
 describe("ModelSelectorMenu", () => {
+  it("offers the ready Gemini pick without expanding or changing Auto", async () => {
+    const props = baseProps();
+    const { rerender } = render(<ModelSelectorMenu {...props} />);
+    expect(optionNames()).not.toContain("Gemini 3.8 Flash");
+    const id = "opencode/google/gemini-3.8-flash";
+    rerender(<ModelSelectorMenu {...props} newChatModels={[id]} />);
+    expect(optionNames()).toContain("Gemini 3.8 Flash");
+    expect(props.onChange).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByText("Gemini 3.8 Flash"));
+    expect(props.onChange).toHaveBeenCalledWith(id);
+  });
+
   it("shows only the curated common models and a show-all row when collapsed", () => {
     render(<ModelSelectorMenu {...baseProps()} />);
 

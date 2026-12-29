@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { Measure, Section } from "@rome-os/ui/page";
@@ -66,6 +67,7 @@ import {
   type DefaultModelProvider,
   type DefaultProviderState,
   useDefaultProvider,
+  useInvalidateDefaultProvider,
   useDismissDefaultProviderNote,
 } from "@/hooks/use-default-provider";
 import { fetchJson } from "@/lib/fetch-json";
@@ -731,6 +733,143 @@ function AiToolCardSkeleton({
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function GeminiConnection({ state }: { state: DefaultProviderState }) {
+  const { t } = useTranslation("settings");
+  const invalidate = useInvalidateDefaultProvider();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const pilot = state.geminiPilot;
+  if (!pilot) return null;
+  const { preview, connected } = pilot;
+  async function change(value?: string) {
+    if (value !== undefined && !window.isSecureContext) {
+      setFailed(true);
+      return;
+    }
+    setBusy(true);
+    setFailed(false);
+    try {
+      await fetchJson("/api/ai-tools/gemini", {
+        method: "POST",
+        json: { action: connected ? "disconnect" : "connect", preview, value },
+        fallback: "Unavailable",
+      });
+      setOpen(false);
+      await invalidate();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div
+      data-ai-tool-card="gemini"
+      className={`overflow-hidden rounded-12 border bg-surface ${connected ? "border-border" : "border-dashed border-border-strong"}`}
+    >
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
+        <div className="flex min-w-0 grow basis-60 items-center gap-3">
+          <AiToolIcon icon="gemini" muted={!connected} />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <h3 className="text-section text-foreground">Gemini</h3>
+              <StatusPill tone={connected ? "success" : "muted"}>
+                {connected ? t("aiTools.status.connected") : t("aiTools.status.notConnected")}
+              </StatusPill>
+            </div>
+            <p className="mt-1 text-ui text-muted-foreground">
+              3.8 Flash · {preview ? t("gemini.preview") : "OpenCode"}
+            </p>
+          </div>
+        </div>
+        {!open && (
+          <Button
+            className="ml-auto"
+            size="sm"
+            disabled={busy}
+            variant="outline"
+            onClick={() => (connected ? void change() : setOpen(true))}
+          >
+            {connected ? t("gemini.disconnect") : t("gemini.connect")}
+          </Button>
+        )}
+      </div>
+      {open && !connected && (
+        <form
+          className="grid gap-3 px-4 pb-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const form = e.currentTarget;
+            const value = preview
+              ? undefined
+              : String(new FormData(form).get("access") ?? "").trim();
+            form.reset();
+            void change(value);
+          }}
+        >
+          {!preview && (
+            <>
+              <a
+                className="text-primary underline"
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noreferrer"
+              >
+                Google AI Studio ↗
+              </a>
+              <Input
+                type="password"
+                name="access"
+                required
+                maxLength={512}
+                placeholder="Gemini API key"
+                aria-label="Gemini API key"
+                autoComplete="off"
+              />
+            </>
+          )}
+          <p className="text-sm text-muted-foreground">
+            {preview ? t("gemini.local") : t("gemini.notice")}
+          </p>
+          <div className="flex gap-2">
+            <Button disabled={busy} type="submit">
+              {preview ? t("gemini.try") : t("gemini.verify")}
+            </Button>
+            <Button
+              disabled={busy}
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setOpen(false);
+                setFailed(false);
+              }}
+            >
+              {t("gemini.cancel")}
+            </Button>
+          </div>
+        </form>
+      )}
+      {connected && (
+        <div className="px-4 pb-4 text-sm">
+          {state.newChatModels?.includes("opencode/google/gemini-3.8-flash") ? (
+            <Link className="text-primary underline" to="/chat" state={{ agentChat: true }}>
+              {t("gemini.new")}
+            </Link>
+          ) : (
+            t("gemini.blocked")
+          )}
+        </div>
+      )}
+      {failed && (
+        <p role="alert" className="px-4 pb-4 text-destructive">
+          {t("gemini.failed")}
+        </p>
+      )}
     </div>
   );
 }
@@ -1680,6 +1819,9 @@ export function AiToolsPanel({
               </div>
             );
           })}
+          {showHeader && defaultProvider?.geminiPilot && (
+            <GeminiConnection state={defaultProvider} />
+          )}
         </div>
 
         <Dialog

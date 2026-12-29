@@ -1,4 +1,17 @@
 {
+  "gemini": {
+    "preview": "OpenCode · 模拟 Google 回复",
+    "connect": "连接 Gemini",
+    "disconnect": "断开连接",
+    "local": "预览使用真实 Rome Worker，回复由本机模拟。不会向 Google 发送消息。",
+    "notice": "仅支持文本。连接仅在内存中保留 30 分钟。聊天及上下文将发送给 Google，项目可能产生费用。仅在私人浏览器中使用。",
+    "try": "试用模拟连接",
+    "verify": "验证并连接",
+    "cancel": "取消",
+    "new": "已连接 · 新建聊天并选择 Gemini",
+    "blocked": "已连接，但当前计费方式不支持 Gemini。",
+    "failed": "无法连接，请检查模型权限后重试。"
+  },
   "page": {
     "title": "设置",
     "loading": "加载设置中…",

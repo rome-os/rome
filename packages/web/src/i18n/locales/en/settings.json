@@ -1,4 +1,17 @@
 {
+  "gemini": {
+    "preview": "OpenCode · Simulated Google response",
+    "connect": "Connect Gemini",
+    "disconnect": "Disconnect",
+    "local": "This preview uses the real Rome worker with a simulated reply. Nothing goes to Google.",
+    "notice": "Text only. The connection stays in memory for 30 minutes. Google receives the chat and its context. Your project may be charged. Use a private browser only.",
+    "try": "Try offline",
+    "verify": "Verify and connect",
+    "cancel": "Cancel",
+    "new": "Connected · Open a new chat and choose Gemini",
+    "blocked": "Connected, but this billing route cannot run Gemini.",
+    "failed": "Could not connect. Check model access and try again."
+  },
   "page": {
     "title": "Settings",
     "loading": "Loading settings...",
