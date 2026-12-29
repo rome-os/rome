@@ -34,6 +34,8 @@ struct TopicChatScreen: View {
     @State private var startingImages: [ComposerImage] = []
     /// A voice conversation started on the blank page is making its chat.
     @State private var startingVoice = false
+    /// Taps on the header's phone, which the composer answers.
+    @State private var callRequests = 0
     /// Settings from the header, while its sheet is up.
     @State private var settings: ChatSettingsRequest?
     /// Archive or Delete from the header, while it is read and asked.
@@ -95,7 +97,9 @@ struct TopicChatScreen: View {
                 onArchive: { title in retire(.archive, title) },
                 onUnarchive: unarchive,
                 onDelete: { title in retire(.delete, title) },
-                onOpenApp: headerOpenApp
+                onOpenApp: headerOpenApp,
+                // While the chat is being made, a call would make another.
+                onCall: readOnly || starting != nil || startingVoice ? nil : { callRequests += 1 }
             )
         }
         .overlay(alignment: .top) {
@@ -162,7 +166,7 @@ struct TopicChatScreen: View {
                 if let connection, !archived {
                     ConnectionChatNote(connection: connection)
                 } else if !archived {
-                    TopicComposer(workspace: workspace, chatId: chatId, store: store, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, replying: store?.composerReply != nil || store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false, hasComments: !(store?.comments.isEmpty ?? true), newChat: chatId == nil ? NewChatConversation(draft: draftKey, make: startForVoice) : nil) { send() }
+                    TopicComposer(workspace: workspace, chatId: chatId, store: store, draft: $draft, focused: $composerFocused, attachments: attachments, inThread: store?.threadFocus != nil, sharing: store?.share.isSelecting ?? false, hasComments: !(store?.comments.isEmpty ?? true), newChat: chatId == nil ? NewChatConversation(draft: draftKey, make: startForVoice) : nil, callRequests: callRequests) { send() }
                 }
             }
             .shareModeComposer(store?.share)
@@ -203,7 +207,8 @@ struct TopicChatScreen: View {
         .onDisappear {
             store?.stop()
             // Left blank, the chat is never made, and its draft goes with it.
-            if chatId == nil && starting == nil { workspace.drafts.discard(chat: draftKey) }
+            // One a voice conversation is making takes the draft with it.
+            if chatId == nil && starting == nil && !startingVoice { workspace.drafts.discard(chat: draftKey) }
         }
     }
 
@@ -333,6 +338,8 @@ struct TopicChatScreen: View {
             startFailure = workspace.startFailure ?? .unknown
             return nil
         }
+        // What was typed or attached, not sent yet, waits in the chat.
+        workspace.drafts.move(chat: draftKey, to: store.sessionId)
         onCreated(store.sessionId)
         return (store.sessionId, store)
     }
@@ -374,14 +381,14 @@ private struct TopicComposer: View {
     @Binding var focused: Bool
     let attachments: ComposerAttachments
     let inThread: Bool
-    /// The field writes in a thread or replies to a message: no voice conversation.
-    let replying: Bool
     /// Share selection hides the field while it lasts.
     let sharing: Bool
     /// Comments wait for the send, so it may go with no text.
     var hasComments = false
     /// The blank page's, while the chat is not made yet.
     var newChat: NewChatConversation? = nil
+    /// `Composer.callRequests`.
+    let callRequests: Int
     let onSend: () -> Void
     @Environment(\.visibleChat) private var visibleChat
     @Environment(\.offScreen) private var offScreen
@@ -394,7 +401,7 @@ private struct TopicComposer: View {
         let chat = chatId.flatMap(workspace.topics.chat)
         // Only "Message in <name>" is fitted.
         let name = inThread ? nil : TopicChatsStore.composerName(chat)
-        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, model: store.map { ChatModel(options: workspace.modelOptions, store: $0) }, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, conversationHere: !replying, hasComments: hasComments, voiceWords: store, call: workspace.voiceConversation, newChat: newChat, onSend: onSend, onStop: { store?.stopTurn() })
+        Composer(text: $draft, placeholder: inThread ? String(localized: "Message in thread") : TopicChatsStore.composerPlaceholder(chat), named: name.map { NamedPlaceholder(name: $0, text: TopicChatsStore.messageIn) }, stopVisible: (store?.running ?? false) && (store?.visibleTurn ?? false), stopping: store?.stopping ?? false, focused: $focused, attachments: attachments, model: store.map { ChatModel(options: workspace.modelOptions, store: $0) }, voiceInput: workspace.voiceInput, voiceKey: chatId, voiceField: .topicChat, onScreen: onScreen, hasComments: hasComments, voiceWords: store, call: workspace.voiceConversation, callRequests: callRequests, newChat: newChat, onSend: onSend, onStop: { store?.stopTurn() })
     }
 }
 
@@ -422,6 +429,8 @@ private struct TopicChatHeader: View {
     let onDelete: (String) -> Void
     /// Opens an app chat's app.
     let onOpenApp: ((InstalledApp) -> Void)?
+    /// Starts a voice conversation in the chat; nil in one with no composer.
+    let onCall: (() -> Void)?
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
@@ -460,6 +469,7 @@ private struct TopicChatHeader: View {
             onArchive: menu.has(.archive) ? { onArchive(title) } : nil,
             onUnarchive: menu.has(.unarchive) ? onUnarchive : nil,
             onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
+            onCall: VoiceConversationOffer.shows(in: workspace, store: chatId.map(workspace.topicStore)) ? onCall : nil,
             blank: chatId == nil,
             tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) },
             backs: backs,

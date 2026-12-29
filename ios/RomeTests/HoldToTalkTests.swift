@@ -193,6 +193,19 @@ import UIKit
         #expect(!voice.capturing)
     }
 
+    /// The header's phone waits for a hold to end, its pending send included,
+    /// and works again after it.
+    @Test func aHoldEndsWithItsListening() {
+        let field = Field("")
+        let voice = field.listening()
+        voice.holding = true
+        voice.stopAndSend {}
+        if voice.active { #expect(voice.holding) }
+        voice.discard(service: field.service, chat: "chat", text: field.binding, handle: field.handle)
+        #expect(!voice.active)
+        #expect(!voice.holding)
+    }
+
     /// It would be sent with the words.
     @Test func aDraftThatComesBackUnderTheFingerStartsNoHold() {
         let surface = HoldField.Surface(frame: CGRect(x: 0, y: 0, width: 200, height: 50))

@@ -443,6 +443,7 @@ final class VoiceInputController {
         draftSync.finish()
         dictation = nil
         state = .idle
+        holding = false
         capturing = false
         UIApplication.shared.isIdleTimerDisabled = false
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
