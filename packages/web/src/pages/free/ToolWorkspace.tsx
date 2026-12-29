@@ -381,7 +381,7 @@ export function ToolWorkspace({
     closeTab("chat");
   }, [closeTab]);
   // A task chat opens in the Chat tab, in place of the chat it showed. It opens
-  // no Tasks tab: the chat's Tasks button does, and one already open stays.
+  // no Tasks tab: Tasks in the chat does, and one already open stays.
   const openTask = useCallback(
     (chatId: string, id: string, name = "") => {
       setChatMeta({ chatId: id, ownerId: chatId, name });
