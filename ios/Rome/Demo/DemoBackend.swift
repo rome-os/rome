@@ -2216,7 +2216,6 @@ final class DemoBackend: RomeBackend {
             parts([
                 .object(["type": .string("pending_interaction"), "toolUseId": .string("ai-1"), "appId": .string("rome"), "render": .object(["componentId": .string("ai-tools-card"), "builtin": .bool(true)])]),
                 .object(["type": .string("quota_switch"), "from": .string("claude"), "to": .string("codex"), "model": .string("GPT-5")]),
-                .object(["type": .string("voice_call"), "seconds": .number(125)]),
                 .object(["type": .string("poll_card"), "question": .string("?")]),
             ], at: at(11, 2), session: routine),
             // The AI tools card was answered on the web: its row says Done.
@@ -2305,7 +2304,7 @@ final class DemoBackend: RomeBackend {
             parts([failure(["provider": .string("openai"), "reason": .string("quota"), "card": .string("wait"), "until": .string(RomeDate.string(pauseEnd)), "alternatives": .array([.string("anthropic")])])], at: at(10, 16), session: provider),
             parts([failure(["provider": .string("openai"), "reason": .string("quota"), "card": .string("wait"), "resolved": .object(["at": .string(RomeDate.string(.now)), "by": .string("switched"), "provider": .string("anthropic"), "continued": .bool(true)])])], at: at(10, 17), session: provider),
             // A model at its limit, swapped for this reply only.
-            parts([.object(["type": .string("quota_switch"), "from": .string("anthropic"), "to": .string("anthropic"), "reason": .string("model_limit"), "fromModel": .string("claude-opus-5-5"), "model": .string("claude-sonnet-5-5"), "oneTurn": .bool(true)])], at: at(10, 17), session: provider),
+            parts([.object(["type": .string("quota_switch"), "from": .string("anthropic"), "to": .string("anthropic"), "reason": .string("model_limit"), "fromModel": .string("claude-opus-5-5"), "model": .string("claude-sonnet-5-5"), "oneTurn": .bool(true)]), .object(["type": .string("voice_call"), "seconds": .number(125)])], at: at(10, 17), session: provider),
             parts([.object(["type": .string("provider_outage"), "outageId": .string("out-1"), "provider": .string("openai"), "reason": .string("quota"), "until": .string(RomeDate.string(pauseEnd)), "chatIds": .array([.string("chat-site"), .string("chat-price")])])], at: at(10, 18), session: provider),
         ]
         // Every kind of link a reply holds: a project file whose name has a
