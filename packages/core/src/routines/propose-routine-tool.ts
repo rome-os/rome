@@ -328,7 +328,7 @@ export function proposeRoutineTools(input: {
     {
       name: ROUTINE_PROPOSAL_TOOL,
       description:
-        "Propose a routine (an automation) to the user as an interactive confirm card in web chat. A routine fires one of three ways: when a matching event arrives (kind: event), on a schedule (kind: schedule), or never on its own — a saved playbook that runs when the guardian asks, from the Routines page's 'Run now' or through system:run_routine (kind: manual). Use this — never create the routine silently — once you've gathered enough detail (the trigger, any narrowing, what to do). By default the card is a draft with a 'Turn it on' button that creates the routine directly; you do not call any create action afterwards. Set activate: true only when the guardian explicitly asked for this exact routine; the card then shows it already on. Gather missing detail first with the ask_question action. For event routines, discover the exact event type with system:search_event_catalog rather than guessing.",
+        "Propose a routine (an automation) to the user as an interactive confirm card in web chat. A routine fires one of three ways: when a matching event arrives (kind: event), on a schedule (kind: schedule), or never on its own — a saved playbook that runs when the guardian asks, from the Routines page's 'Run now' or through system:run_routine (kind: manual). Use this — never create the routine silently — once you've gathered enough detail (the trigger, any narrowing, what to do). By default the card is a draft with a 'Turn it on' button that creates the routine directly; you do not call any create action afterwards. Set activate: true only when the guardian explicitly asked for this exact routine; the card then shows it already on. Gather missing detail first with the ask_question action. For event routines, discover the exact event type with system:search_event_catalog, or for an app connected through Composio with connector:connector_event_search, rather than guessing.",
       inputSchema: {
         type: "object",
         required: ["sentence", "name", "watchLabel", "thenSummary", "kind", "actionName", "args"],
@@ -366,7 +366,7 @@ export function proposeRoutineTools(input: {
           eventName: {
             type: "string",
             description:
-              'Event routines (kind: event) only — required there. The exact bus event type to watch: provider:event:<service>.<name> of a result of system:search_event_catalog, e.g. "provider:event:gmail.new_message".',
+              'Event routines (kind: event) only — required there. The exact bus event type to watch: provider:event:<service>.<name> of a result of system:search_event_catalog, the eventName that connector:connector_event_subscribe returned, or an app\'s own event, e.g. "provider:event:gmail.new_message".',
           },
           eventAccount: {
             type: "string",

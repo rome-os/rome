@@ -77,7 +77,7 @@ const eventBusTriggerSchema = z.object({
     .string()
     .min(1)
     .describe(
-      "The event's name: provider:event:<service>.<name> of a result of system:search_event_catalog, or an app's own event",
+      "The event's name: provider:event:<service>.<name> of a result of system:search_event_catalog, the eventName that connector:connector_event_subscribe returned, or an app's own event",
     ),
   account: z
     .string()
