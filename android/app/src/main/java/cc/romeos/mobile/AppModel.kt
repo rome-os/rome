@@ -27,6 +27,7 @@ import cc.romeos.mobile.net.Connectivity
 import cc.romeos.mobile.net.Http
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.node.CalendarCapability
 import cc.romeos.mobile.node.DeviceCapability
 import cc.romeos.mobile.node.DeviceConnections
 import cc.romeos.mobile.node.DeviceKind
@@ -197,7 +198,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val node = NodeHost(
         store = store,
         audit = NodeAuditLog(File(application.noBackupFilesDir, "node-audit.jsonl")),
-        capabilities = listOf(DeviceCapability(application)),
+        capabilities = listOf(CalendarCapability(DeviceKind.of(application), application), DeviceCapability(application)),
         kind = DeviceKind.of(application),
         deviceName = deviceName,
         gatewayUrl = auth::gatewayUrl,
@@ -208,6 +209,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     val connections = DeviceConnections(
         context = application,
         node = node,
+        store = store,
         deviceName = deviceName,
         installId = installId(application),
     )
@@ -852,6 +854,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         front.value = on
         if (!on) return
         node.retry()
+        connections.refresh()
         keepRunning()
         update?.foreground()
         syncLanguage()
