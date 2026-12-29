@@ -6,6 +6,14 @@ import UIKit
 /// (`replying`), since spoken turns go to the chat itself, where neither would
 /// show them. One at a time: none while one runs, in any chat.
 enum VoiceConversationOffer {
+    /// Whether a tap on the phone starts one: not the second tap of a double
+    /// tap on End, whose place in the header the phone takes back.
+    @MainActor
+    static func takesTap(at now: Date, hungUpAt: Date?) -> Bool {
+        guard let hungUpAt else { return true }
+        return now.timeIntervalSince(hungUpAt) >= Composer.slotDoubleTap
+    }
+
     static func shows(available: Bool, replying: Bool, running: Bool) -> Bool {
         available && !replying && !running
     }
@@ -25,54 +33,188 @@ struct VoiceConversationPhone: View {
     }
 }
 
-/// Mutes the microphone during a voice conversation: the microphone, struck
-/// through and filled while muted.
-struct VoiceConversationMuteButton: View {
-    let muted: Bool
-    let action: () -> Void
+/// A voice conversation as a card in its chat's header, as on the dashboard:
+/// the avatar grown in place, with the agent, its name, how long the call has
+/// run, Mute and End. It stands below the header's buttons, which stay in use.
+/// Solid, like the avatar it grows out of. The mascot only blinks, whatever
+/// the call does.
+struct VoiceConversationCard: View {
+    let call: VoiceConversationController
+    let name: String
+    /// An app chat's app icon, in place of the mascot.
+    var tile: AnyView? = nil
 
-    private var label: LocalizedStringKey { muted ? "Unmute" : "Mute" }
+    static let width: CGFloat = 264
+    static let figure: CGFloat = 76
+    private static let buttonSize: CGFloat = 48
+    /// How far the card reaches up into the header row's own bottom edge.
+    private static let rise: CGFloat = 6
+    /// Between the card and the first message.
+    static let gap: CGFloat = 20
+    /// The largest text size the card grows to: past it a small iPhone would
+    /// have no room left for the chat.
+    private static let largest = DynamicTypeSize.accessibility1
+
+    /// The card's height, with room for two lines under the name, so it
+    /// stays as it is when they change.
+    static func height(for size: DynamicTypeSize) -> CGFloat {
+        func line(_ points: CGFloat, _ weight: UIFont.Weight = .regular) -> CGFloat {
+            UIFont.systemFont(ofSize: ScaledFont.scaled(points, for: min(size, largest)), weight: weight).lineHeight
+        }
+        return (24 + figure + 16 + line(17, .semibold) + 4 + 2 * line(15) + 20 + buttonSize + 4 + line(13) + 18).rounded(.up)
+    }
+
+    /// What the open card adds below the header row.
+    static func room(for size: DynamicTypeSize) -> CGFloat { height(for: size) - rise + gap }
+
+    /// Whether the header of `chat` shows the card: its conversation runs,
+    /// not folded, and share mode does not cover the header.
+    static func shows(in workspace: Workspace, chat: String, share: ChatShareFlow?) -> Bool {
+        guard let call = workspace.voiceConversation(in: chat) else { return false }
+        return !call.folded && !(share?.isSelecting ?? false)
+    }
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var muteLabel: LocalizedStringKey { call.muted ? "Unmute" : "Mute" }
 
     var body: some View {
+        VStack(spacing: 0) {
+            Group {
+                if let tile {
+                    tile.clipShape(Circle())
+                } else {
+                    Mascot(blinks: true)
+                }
+            }
+            .frame(height: Self.figure)
+            .accessibilityHidden(true)
+            Text(verbatim: name)
+                .romeFont(17, .semibold)
+                .foregroundStyle(Palette.fg)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.top, 16)
+            VoiceConversationLine(call: call, inCard: true)
+                .romeFont(15, monospacedDigits: true)
+                .foregroundStyle(Palette.sub)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .padding(.top, 4)
+            HStack(alignment: .top, spacing: 28) {
+                button("Mute", symbol: call.muted ? "mic.slash.fill" : "mic", ink: call.muted ? Palette.bg : Palette.fg, fill: call.muted ? Palette.fg : Palette.fillStrong) { call.toggleMute() }
+                    .accessibilityLabel(muteLabel)
+                    .accessibilityAddTraits(call.muted ? .isSelected : [])
+                    .accessibilityIdentifier("voice-conversation-mute")
+                button("End", symbol: "phone.down.fill", ink: .white, fill: Palette.destructive) { call.end() }
+                    .accessibilityLabel("End the voice conversation")
+                    .accessibilityIdentifier("voice-conversation-end")
+            }
+            .padding(.top, 20)
+            Spacer(minLength: 0)
+        }
+        .padding(.top, 24)
+        .padding(.horizontal, 24)
+        .frame(width: Self.width, height: Self.height(for: dynamicTypeSize))
+        .background(Palette.elevated, in: RoundedRectangle(cornerRadius: Metrics.groupRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Metrics.groupRadius, style: .continuous).strokeBorder(Palette.hair, lineWidth: 0.5))
+        .overlay(alignment: .topTrailing) {
+            Button { call.setFolded(true) } label: {
+                Image(systemName: "arrow.down.right.and.arrow.up.left")
+                    .romeFont(15, .medium)
+                    .foregroundStyle(Palette.sub)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressScaleStyle(scale: 0.9))
+            .padding(4)
+            .accessibilityLabel("Fold the call")
+            .accessibilityIdentifier("voice-conversation-fold")
+        }
+        .shadow(color: Palette.cardShadow, radius: 16, x: 0, y: 10)
+        .dynamicTypeSize(...Self.largest)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("voice-conversation-card")
+        .padding(.top, -Self.rise)
+        .padding(.bottom, Self.gap)
+    }
+
+    private func button(_ caption: LocalizedStringKey, symbol: String, ink: Color, fill: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: muted ? "mic.slash.fill" : "mic")
-                .romeFont(17, .medium)
-                .foregroundStyle(muted ? Palette.bg : Palette.sub)
-                .frame(width: 36, height: 36)
-                .background(muted ? Palette.fg : Color.clear, in: Circle())
-                .contentShape(Circle())
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(ink)
+                    .frame(width: Self.buttonSize, height: Self.buttonSize)
+                    .background(fill, in: Circle())
+                Text(caption)
+                    .romeFont(13)
+                    .foregroundStyle(Palette.sub)
+                    .lineLimit(1)
+            }
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressScaleStyle(scale: 0.9))
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(muted ? .isSelected : [])
-        .accessibilityIdentifier("voice-conversation-mute")
     }
 }
 
-/// Ends the voice conversation: a filled ×, in Send's place; before Mute,
-/// as Mute is drawn (`prominent` false), while Send holds that place.
-struct VoiceConversationEndButton: View {
-    var prominent = true
-    let action: () -> Void
+/// What a voice conversation waits on, or how long it has run: in its card,
+/// and in the name's place under the avatar while the card is folded, where
+/// it also says that the microphone is muted. The system counts the time up
+/// each second, with no redraw from the app.
+struct VoiceConversationLine: View {
+    let call: VoiceConversationController
+    var inCard = false
+
+    /// The words in place of the time; nil once the time shows.
+    static func words(_ connection: VoiceConversationConnection, muted: Bool, inCard: Bool) -> LocalizedStringKey? {
+        switch connection {
+        case .asking: inCard ? "Allow the microphone to talk with Rome" : "Connecting"
+        case .connecting: "Connecting"
+        case .reconnecting: "Reconnecting"
+        // The card's own button says it is muted.
+        case .connected: muted && !inCard ? "Muted" : nil
+        }
+    }
 
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark")
-                .romeFont(prominent ? 16 : 17, prominent ? .bold : .medium)
-                .foregroundStyle(prominent ? Color.white : Palette.sub)
-                .frame(width: 36, height: 36)
-                .background(prominent ? Palette.primary : Color.clear, in: Circle())
-                .contentShape(Circle())
+        if let words = Self.words(call.connection, muted: call.muted, inCard: inCard) {
+            Text(words)
+        } else if let startedAt = call.startedAt {
+            // Timer text takes all the width it is offered, so it is laid over
+            // the longest time there is: Rome ends a conversation at 30 minutes.
+            Text(verbatim: "00:00")
+                .hidden()
+                .overlay {
+                    Text(timerInterval: startedAt...Date.distantFuture, countsDown: false, showsHours: false)
+                        .multilineTextAlignment(.center)
+                }
         }
-        .buttonStyle(PressScaleStyle(scale: 0.9))
-        .accessibilityLabel("End the voice conversation")
-        .accessibilityIdentifier("voice-conversation-end")
+    }
+}
+
+/// Ends the voice conversation from the header while its card is folded, in
+/// the phone's place.
+struct VoiceConversationHangUp: View {
+    var body: some View {
+        Image(systemName: "phone.down.fill")
+            .romeFont(17, .medium)
+            .foregroundStyle(Palette.destructive)
+    }
+}
+
+extension Workspace {
+    /// The voice conversation while it talks in `chat`, whose header shows it.
+    func voiceConversation(in chat: String) -> VoiceConversationController? {
+        let call = voiceConversation
+        return Composer.conversationTalksHere(running: call.active, in: call.chatId, chat: chat) ? call : nil
     }
 }
 
 /// On another page while a voice conversation runs, in that page's banner
 /// column (`VoiceConversationReturnSlot`): it goes on there. A tap on the line returns to its chat; the × ends it, the
-/// only End outside that chat (another chat's field stays a plain one). While
+/// only End outside that chat. While
 /// a new topic chat's conversation is still making its chat, there is no chat
 /// to return to yet: the line offers only the ×.
 struct VoiceConversationReturnBanner: View {
@@ -182,126 +324,5 @@ struct VoiceConversationNotice: View {
             .romeFont(13)
             .foregroundStyle(Palette.sub)
             .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// The capsule above the message field during a voice conversation: the
-/// Rome mascot and a row of bars, on the composer's glass with no edge.
-/// Listening, the bars follow the guardian's microphone in the text color;
-/// speaking, they follow Rome's voice in the accent color; thinking, a slow
-/// wave runs over low dots; muted, the capsule turns grey and the bars rest.
-/// With Reduce Motion the bars stay still and only the color changes, as on
-/// the dashboard.
-struct VoiceConversationCapsule: View {
-    let state: VoiceConversationState
-    let muted: Bool
-    /// Read once a frame.
-    let level: @MainActor () -> Float
-
-    static let height: CGFloat = 48
-    static let barsSize = CGSize(width: 108, height: 28)
-    static let barWidth: CGFloat = 4
-    /// Each bar's share of the loudness, so the row reads as a voice rather than a meter.
-    static let shape: [CGFloat] = [0.5, 0.75, 1, 0.82, 0.95, 0.7, 0.55, 0.85, 0.62, 0.72, 0.48, 0.58, 0.36, 0.3]
-
-    enum Shown: Equatable { case listening, thinking, speaking, muted }
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.offScreen) private var offScreen
-    @State private var easing = LevelEasing()
-
-    private var shown: Shown {
-        if muted { return .muted }
-        switch state {
-        case .listening: return .listening
-        case .thinking: return .thinking
-        case .speaking: return .speaking
-        }
-    }
-
-    private var barColor: Color {
-        switch shown {
-        case .speaking: Palette.primary
-        case .muted: Palette.faint
-        case .listening, .thinking: Palette.fg
-        }
-    }
-
-    private var stateLabel: String {
-        switch shown {
-        case .listening: String(localized: "Listening")
-        case .thinking: String(localized: "Thinking")
-        case .speaking: String(localized: "Speaking")
-        case .muted: String(localized: "Muted")
-        }
-    }
-
-    var body: some View {
-        let shown = shown
-        let color = barColor
-        HStack(spacing: 12) {
-            Mascot()
-                .frame(width: 22)
-                .opacity(shown == .muted ? 0.4 : 1)
-            TimelineView(.animation(paused: offScreen || reduceMotion)) { timeline in
-                Canvas { context, size in
-                    let reading = shown == .listening || shown == .speaking ? level() : 0
-                    let values = Self.values(shown, at: timeline.date.timeIntervalSinceReferenceDate,
-                                             eased: easing.next(reading), still: reduceMotion)
-                    Self.draw(values, in: &context, size: size, color: color, dimmed: shown == .thinking)
-                }
-            }
-            .frame(width: Self.barsSize.width, height: Self.barsSize.height)
-        }
-        .padding(.horizontal, 16)
-        .frame(height: Self.height)
-        .glassSurface(Capsule(), frost: Frost.composer)
-        .shadow(color: Palette.softShadow, radius: 7, x: 0, y: 4)
-        .animation(.easeOut(duration: 0.2), value: shown)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(stateLabel)
-        .accessibilityAddTraits(.updatesFrequently)
-        .accessibilityIdentifier("voice-conversation-capsule")
-    }
-
-    /// Each bar's height, 0 to 1, at `time` seconds. `eased` is the loudness
-    /// eased toward each new reading, so a syllable rises and falls.
-    static func values(_ shown: Shown, at time: TimeInterval, eased: Float, still: Bool) -> [CGFloat] {
-        shape.enumerated().map { index, share in
-            let i = CGFloat(index)
-            let t = CGFloat(time)
-            if still { return shown == .muted ? 0 : share * 0.5 }
-            switch shown {
-            case .muted: return 0
-            case .thinking:
-                let wave = 0.5 + 0.5 * sin(t * 2.4 - i * 0.5)
-                return 0.12 + 0.3 * wave * wave
-            case .listening, .speaking:
-                return CGFloat(eased).squareRoot() * share * (0.7 + 0.3 * sin(t * (8 + i * 0.7) + i * 1.9))
-            }
-        }
-    }
-
-    /// Round-ended bars spread across `size`, each at least a dot.
-    static func draw(_ values: [CGFloat], in context: inout GraphicsContext, size: CGSize, color: Color, dimmed: Bool) {
-        guard values.count > 1 else { return }
-        let gap = (size.width - CGFloat(values.count) * barWidth) / CGFloat(values.count - 1)
-        context.opacity = dimmed ? 0.6 : 1
-        for (index, value) in values.enumerated() {
-            let height = barWidth + (size.height - barWidth) * min(1, max(0, value))
-            let rect = CGRect(x: CGFloat(index) * (barWidth + gap), y: (size.height - height) / 2, width: barWidth, height: height)
-            context.fill(Path(roundedRect: rect, cornerRadius: barWidth / 2), with: .color(color))
-        }
-    }
-}
-
-/// The loudness eased from frame to frame; a class so drawing a frame can
-/// move it without redrawing the view.
-final class LevelEasing {
-    private var value: Float = 0
-
-    func next(_ reading: Float) -> Float {
-        value += (reading - value) * 0.35
-        return value
     }
 }

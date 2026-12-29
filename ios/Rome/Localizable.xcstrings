@@ -419,6 +419,16 @@
         }
       }
     },
+    "Allow the microphone to talk with Rome" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许使用麦克风，就能和 Rome 语音对话"
+          }
+        }
+      }
+    },
     "Incorrect PIN. Attempts left: %lld" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2923,6 +2933,16 @@
         }
       }
     },
+    "Connecting" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在接通"
+          }
+        }
+      }
+    },
     "Connecting…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3769,6 +3789,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "爬楼层数"
+          }
+        }
+      }
+    },
+    "Fold the call" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起"
           }
         }
       }
@@ -6841,6 +6871,16 @@
         }
       }
     },
+    "Show the call" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展开"
+          }
+        }
+      }
+    },
     "Shown" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7097,16 +7137,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "这里已有同名的文件或文件夹。"
-          }
-        }
-      }
-    },
-    "Speaking" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在说"
           }
         }
       }
@@ -7707,16 +7737,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "然后"
-          }
-        }
-      }
-    },
-    "Thinking" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在想"
           }
         }
       }
@@ -10447,6 +10467,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请在网页上重新连接：在电脑上用浏览器打开「设置 → 连接」。"
+          }
+        }
+      }
+    },
+    "Reconnecting" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重连中"
           }
         }
       }
