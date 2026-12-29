@@ -37,6 +37,7 @@ import {
   Cpu,
   FileOutput,
   FolderOpen,
+  ListChecks,
   MessagesSquare,
   PanelRightOpen,
   Pencil,
@@ -2563,6 +2564,7 @@ export function Chat({
                     name: t("sidebar.newChat"),
                     projectPath: snapshot.projectPath,
                     largeModelSelection: snapshot.largeModelSelection,
+                    geminiRevision: snapshot.geminiRevision,
                     reasoningEffort: snapshot.reasoningEffort,
                     agentName: snapshot.agentMention?.agentName,
                     deviceFolder: snapshot.deviceFolder
@@ -2594,9 +2596,15 @@ export function Chat({
         adoptSession(sendingSessionId, snapshot.agentMention ?? null);
       }
       // A comment from an app's page or a file goes as part of the text.
+      // Never fold a private path or app URL into plain text for OpenCode.
+      // Until an existing chat loads, its provider may still be unknown.
+      const omitSources =
+        !!openCodeCandidate(snapshot.largeModelSelection ?? storedModelSelection) ||
+        (!concierge && !!mainSessionId && (sessionLoading || !sessionKind));
       const { text: sentText, comments } = foldSourcedComments(
         snapshot.text,
         snapshot.comments ?? [],
+        omitSources,
       );
       const baseOptimisticText = buildOptimisticUserText(sentText, snapshot.uploads);
       // Mirror the server's persisted form for a structured skill turn
@@ -2681,6 +2689,10 @@ export function Chat({
       ensureSession,
       adoptSession,
       concierge,
+      storedModelSelection,
+      mainSessionId,
+      sessionLoading,
+      sessionKind,
       chain.focus,
     ],
   );
@@ -3065,9 +3077,9 @@ export function Chat({
   const workspaceStore = useContext(WorkspaceStoreContext);
 
   const conciergeActivity = useConciergeActivity(concierge ? (mainSessionId ?? null) : null);
-  // The header's Tasks button opens the chat's task list: what runs for it.
+  // The header's ⋯ menu opens the chat's task list: what runs for it.
   const taskList = useTaskList(concierge ? (mainSessionId ?? null) : null);
-  // A dot on the header's Tasks button says a task chat needs its owner.
+  // A dot on the quick bar's Tasks says a task chat needs its owner.
   const { needsYou: tasksNeedYou } = useChatTaskList(concierge ? (mainSessionId ?? null) : null);
   // On a narrow screen the task list's sheet covers the composer.
   useEffect(() => {
@@ -3160,12 +3172,23 @@ export function Chat({
     workspaceEventBus?.emit("projects:opened", { paths: [logical], force: true });
     workspaceStore?.set("followTargetPath", logical);
   };
-  // The header's ⋯ menu, in three parts: what opens in the side pane (Outputs,
-  // the chosen project), what is done to the
+  // The header's ⋯ menu, in three parts: what opens in the side pane (Tasks,
+  // Outputs, the chosen project), what is done to the
   // chat (the main chat is only shared), and the model its next turn runs,
   // where no quick bar names it.
-  // Its Tasks have a button of their own beside it.
   const opens: HeaderMenuItem[] = [
+    // A Concierge chat's tasks; an ordinary chat, or any Concierge chat
+    // before its first message, has none.
+    ...(concierge && !conciergeEmpty
+      ? [
+          {
+            key: "tasks",
+            icon: <ListChecks />,
+            label: t("concierge.menu.tasks"),
+            run: () => taskList.open(),
+          },
+        ]
+      : []),
     {
       key: "outputs",
       icon: <FileOutput />,
@@ -3369,13 +3392,6 @@ export function Chat({
               : callOffered
                 ? { start: () => composerRef.current?.startVoiceConversation?.() }
                 : undefined
-          }
-          // A Concierge chat's tasks; an ordinary chat, or any Concierge chat
-          // before its first message, has none.
-          tasks={
-            concierge && !conciergeEmpty
-              ? { needsYou: tasksNeedYou, open: () => taskList.open() }
-              : undefined
           }
           menu={mainSessionId ? headerMenu : undefined}
         />

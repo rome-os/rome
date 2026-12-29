@@ -86,6 +86,10 @@ const configSchema = z.object({
     .positive()
     .default(24 * 60),
 
+  personalGemini: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
   hostExecutionSocket: z.string().startsWith("/").optional(),
   hostExecutionEnabled: z
     .enum(["true", "false"])
@@ -230,6 +234,8 @@ function envToRawConfig(env: NodeJS.ProcessEnv): Record<string, unknown> {
   if (env.STATSIG_SERVER_SECRET_KEY) {
     raw.statsigServerSecretKey = env.STATSIG_SERVER_SECRET_KEY;
   }
+
+  raw.personalGemini = env.ROME_PERSONAL_GEMINI;
 
   // Scalars
   if (env.SYSTEM_UPGRADE_COUNTDOWN_MINUTES) {

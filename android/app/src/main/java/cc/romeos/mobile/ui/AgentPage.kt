@@ -888,22 +888,25 @@ private fun OutputThumb(output: ChatOutput, type: OutputType) {
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(8.dp), modifier = Modifier.size(40.dp)) {
         Box(contentAlignment = Alignment.Center) {
             Icon(
-                when (type) {
-                    OutputType.Document -> RomeIcons.Document
-                    OutputType.Spreadsheet -> RomeIcons.Table
-                    OutputType.Page -> RomeIcons.Page
-                    OutputType.Picture -> RomeIcons.Photo
-                    OutputType.Audio -> RomeIcons.Audio
-                    OutputType.Video -> RomeIcons.Video
-                    OutputType.Code -> RomeIcons.Code
-                    OutputType.File -> RomeIcons.File
-                },
+                outputIcon(type),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(22.dp),
             )
         }
     }
+}
+
+@Composable
+internal fun outputIcon(type: OutputType) = when (type) {
+    OutputType.Document -> RomeIcons.Document
+    OutputType.Spreadsheet -> RomeIcons.Table
+    OutputType.Page -> RomeIcons.Page
+    OutputType.Picture -> RomeIcons.Photo
+    OutputType.Audio -> RomeIcons.Audio
+    OutputType.Video -> RomeIcons.Video
+    OutputType.Code -> RomeIcons.Code
+    OutputType.File -> RomeIcons.File
 }
 
 private fun typeText(type: OutputType) = when (type) {

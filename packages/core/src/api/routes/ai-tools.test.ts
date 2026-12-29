@@ -73,6 +73,29 @@ async function waitFor(predicate: () => boolean, timeoutMs = 1_000): Promise<voi
 }
 
 describe("AI tools status API", () => {
+  it("refreshes Claude and Codex even if OpenCode cannot read account status", async () => {
+    const testDb = createTestDb();
+    try {
+      const deps = await buildTestDeps(testDb.db);
+      const refresh = rs.spyOn(deps.modelAccounts, "refresh").mockResolvedValue(true);
+      const probe = rs.fn(async () => {
+        throw Error("CLI offline");
+      });
+      const app = asGuardian(new Hono()).route(
+        "/",
+        aiToolsRoutes({
+          ...deps,
+          geminiPilot: { refresh: probe } as unknown as NonNullable<typeof deps.geminiPilot>,
+        }),
+      );
+      expect((await app.request("/ai-tools/refresh", { method: "POST" })).status).toBe(200);
+      expect(probe).toHaveBeenCalledTimes(1);
+      expect(refresh).toHaveBeenCalledWith(undefined);
+    } finally {
+      testDb.close();
+    }
+  });
+
   it("refreshes the process state through the explicit refresh endpoint", async () => {
     const testDb = createTestDb();
     try {
@@ -372,9 +395,9 @@ describe("default provider API", () => {
       expect(await read()).toBe("claude-opus-5-5[1m]");
       expect(preview).toHaveBeenCalledWith({ kind: "tier", tier: "large" });
 
-      deps.nextModel.canSelectOpenCode = async (model) => model === "google/gemini-3.8-flash";
+      deps.nextModel.canSelectOpenCode = async (model) => model === "google-ai-plan/gemini-4-neon";
       expect(await (await app.request("/ai-tools/default")).json()).toMatchObject({
-        defaultProvider: { newChatModels: ["opencode/google/gemini-3.8-flash"] },
+        defaultProvider: { newChatModels: ["opencode/google-ai-plan/gemini-4-neon"] },
       });
 
       // DeepSeek runs its own model for Claude's, so Auto names the provider instead.

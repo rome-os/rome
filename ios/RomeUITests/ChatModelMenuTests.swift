@@ -64,7 +64,7 @@ final class ChatModelMenuTests: XCTestCase {
     }
 
     @MainActor
-    func testAChatOnAConnectionShowsNoModel() {
+    func testAChatOnAConnectionShowsNoModelAndNoShare() {
         let app = launch()
         // Channels are under the topic chats, folded. An iPad shows them already.
         let list = app.buttons["topic-chats-header"].firstMatch
@@ -81,6 +81,19 @@ final class ChatModelMenuTests: XCTestCase {
         if !row.waitForExistence(timeout: 2) { channels.tap() }
         XCTAssertTrue(app.waitToTap(row), "no chat on a connection:\n\(app.debugDescription)")
         row.tap()
+        // It is shared on its platform, not from here. A press that falls in
+        // a stop of a busy runner is only a tap, so press again.
+        let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'checking Jan 12 fares'")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 10), app.debugDescription)
+        let copy = app.buttons["Copy"].firstMatch
+        for _ in 0..<3 where !copy.exists {
+            reply.press(forDuration: 1.2)
+            _ = copy.waitForExistence(timeout: 5)
+        }
+        XCTAssertTrue(copy.exists, "no message menu:\n\(app.debugDescription)")
+        keep("channel-message-menu")
+        XCTAssertFalse(app.buttons["Share"].exists)
+        copy.tap()
         let settings = app.buttons["Settings"].firstMatch
         for _ in 0..<3 {
             onScreen("More", in: app).tap()

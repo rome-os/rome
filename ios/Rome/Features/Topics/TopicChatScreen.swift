@@ -121,6 +121,7 @@ struct TopicChatScreen: View {
             ChatSettingsSheet(workspace: workspace, chatId: asked.chatId, appMain: asked.appMain, connection: asked.connection)
         }
         .askRomeCard(connection == nil ? store : nil)
+        .environment(\.sharesMessages, connection == nil)
         .topicRetire($retiring, workspace: workspace) { _ in onArchived() }
         .topicRestore($restoring, workspace: workspace)
         .pageBackground()

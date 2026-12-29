@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "@rstest/core";
 
 const entry = fileURLToPath(new URL("../../../../../opencode-worker/worker.ts", import.meta.url));
-const model = "google/gemini-3.8-flash";
+const model = "google-ai-plan/gemini-4-neon";
 const system = "Fixture system message";
 
 function chunk(

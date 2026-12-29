@@ -1,7 +1,6 @@
 package cc.romeos.mobile.ui
 
 import android.content.ClipData
-import android.content.Intent
 import android.text.format.DateUtils
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,7 +45,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.Workspace
-import cc.romeos.mobile.chat.shareSheet
+import cc.romeos.mobile.chat.sendLink
 import cc.romeos.mobile.net.ChatShareLink
 import cc.romeos.mobile.settings.SharedLinksStore
 import java.time.Instant
@@ -99,11 +98,7 @@ internal fun SharedLinksPage(workspace: Workspace) {
                         val url = store.url(link)
                         LinkRow(
                             link,
-                            onShare = {
-                                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url)
-                                link.title?.takeIf { it.isNotBlank() }?.let { send.putExtra(Intent.EXTRA_SUBJECT, it) }
-                                runCatching { context.startActivity(shareSheet(context, send)) }
-                            },
+                            onShare = { sendLink(context, url, link.title) },
                             onCopy = { scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("link", url))) } },
                             onStop = { scope.launch { store.revoke(link) } },
                         )

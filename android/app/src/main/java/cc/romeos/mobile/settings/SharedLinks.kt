@@ -39,7 +39,7 @@ class SharedLinksStore(private val api: InstanceApi) {
     }
 
     /** The link to send: absolute, against the Rome when it is a path. */
-    fun url(link: ChatShareLink): String = if ("://" in link.url) link.url else InstanceApi.originOf(api.originUrl) + link.url
+    fun url(link: ChatShareLink): String = api.linkUrl(link.url)
 
     /**
      * Stops a link from opening. It leaves the list at once. If the instance refuses, that link

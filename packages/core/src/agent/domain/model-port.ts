@@ -216,6 +216,7 @@ export interface ModelSessionParams {
 }
 
 export interface ModelUserInput {
+  openCodePermit?: object;
   /** OpenCode calls this immediately before handing input to its worker, not on local refusal. */
   onWorkerDispatch?(): void;
   /** Stable identity of an independently submitted conversational input. */
