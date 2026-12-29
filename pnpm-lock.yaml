@@ -111,6 +111,9 @@ importers:
       '@rome-os/app-runtime':
         specifier: workspace:*
         version: link:../app-runtime-sdk
+      ajv:
+        specifier: ^8.18.0
+        version: 8.18.0
       zod:
         specifier: ^4.3.6
         version: 4.3.6

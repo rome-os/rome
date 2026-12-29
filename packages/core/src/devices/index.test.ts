@@ -289,6 +289,24 @@ describe("a call", () => {
     expect([...phone.received, ...other.received]).toEqual([]);
   });
 
+  it("is checked by the JSON Schema version the tool declares", async () => {
+    const [tool] = sketchpad.tools;
+    const declare = ($schema: string) =>
+      report(phone, [
+        { ...sketchpad, tools: [{ ...tool, inputSchema: { ...tool.inputSchema, $schema } }] },
+      ]);
+    phone.answer = () => ({});
+
+    declare("http://json-schema.org/draft-07/schema#");
+    expect(await call(phone.id, { length: "long" })).toMatchObject({ reason: "bad_arguments" });
+    expect(phone.received).toEqual([]);
+
+    // Rome cannot check this one, so it leaves the check to the device.
+    declare("http://json-schema.org/draft-04/schema#");
+    await call(phone.id, { length: "long" });
+    expect(phone.received).toEqual([{ tool: "sketch.draw", args: { length: "long" } }]);
+  });
+
   it("has no answer when the line is cut after sending, and is not sent again", async () => {
     phone.answer = () => CUT_LINE;
     expect(await call(phone.id)).toMatchObject({ _tag: "NoAnswer" });

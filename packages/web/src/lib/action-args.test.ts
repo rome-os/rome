@@ -164,6 +164,32 @@ describe("validateArgsAgainstSchema", () => {
     ]);
   });
 
+  it.each([
+    ["https://json-schema.org/draft/2020-12/schema", "prefixItems"],
+    ["https://json-schema.org/draft/2019-09/schema", "items"],
+    ["http://json-schema.org/draft-07/schema#", "items"],
+    ["http://json-schema.org/draft-06/schema#", "items"],
+  ])("reads a tuple as the version %s writes it", ($schema, keyword) => {
+    const versioned: ActionInputSchema = {
+      $schema,
+      properties: {
+        range: { type: "array", [keyword]: [{ type: "string" }, { type: "integer" }] },
+      },
+    };
+
+    expect(validateArgsAgainstSchema({ range: ["a", 1] }, versioned)).toEqual([]);
+    expect(validateArgsAgainstSchema({ range: ["a", "b"] }, versioned)).toEqual([
+      { kind: "type", name: "range.1", expected: "integer" },
+    ]);
+  });
+
+  it("names a JSON Schema version that Rome does not support", () => {
+    const draft04: ActionInputSchema = { $schema: "http://json-schema.org/draft-04/schema#" };
+    expect(validateArgsAgainstSchema({}, draft04)).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("which Rome does not support") }),
+    ]);
+  });
+
   it("fails closed when the action publishes an invalid schema", () => {
     const odd: ActionInputSchema = { properties: { blob: { type: "binary" } } };
     expect(validateArgsAgainstSchema({ blob: 42 }, odd)).toEqual([

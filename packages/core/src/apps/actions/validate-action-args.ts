@@ -1,10 +1,10 @@
-import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
+import {
+  argsErrorsText,
+  compileJsonSchema,
+  UnsupportedSchemaVersion,
+} from "@rome/api-types/json-schema";
+import type { ValidateFunction } from "ajv";
 
-// `useDefaults` fills a defaulted field before `required` runs. `defineAction`
-// emits its schema with `z.toJSONSchema`, which lists every `.default()` field
-// as required, though the action's own parse fills the field in.
-const newValidator = () => new Ajv2020({ allErrors: true, strict: false, useDefaults: true });
-const errorTexts = newValidator();
 const compiledArgsSchemas = new WeakMap<Record<string, unknown>, ValidateFunction>();
 
 // RoutineEngine merges the trigger payload into args under this key on every
@@ -37,14 +37,16 @@ export function validateActionArgs(
   let validator = compiledArgsSchemas.get(schema);
   if (!validator) {
     try {
-      // One of its own, as one Ajv refuses a second schema with the same `$id`, such
-      // as the same tool of another account.
-      validator = newValidator().compile(storedArgsSchema(schema));
+      // `useDefaults` fills a defaulted field before `required` runs. `defineAction`
+      // emits its schema with `z.toJSONSchema`, which lists every `.default()` field
+      // as required, though the action's own parse fills the field in.
+      validator = compileJsonSchema(storedArgsSchema(schema), { useDefaults: true });
       compiledArgsSchemas.set(schema, validator);
     } catch (error) {
-      return `cannot validate args for action "${actionName}": invalid input schema (${
-        error instanceof Error ? error.message : String(error)
-      })`;
+      const message = error instanceof Error ? error.message : String(error);
+      return `cannot validate args for action "${actionName}": ${
+        error instanceof UnsupportedSchemaVersion ? message : `invalid input schema (${message})`
+      }`;
     }
   }
   // Validate a copy: `useDefaults` writes the defaults into the value it checks.
@@ -55,8 +57,5 @@ export function validateActionArgs(
       ? { ...error, message: `must NOT have the property "${error.params.additionalProperty}"` }
       : error,
   );
-  return `args do not satisfy the input schema for action "${actionName}": ${errorTexts.errorsText(
-    errors,
-    { dataVar: "args", separator: "; " },
-  )}`;
+  return `args do not satisfy the input schema for action "${actionName}": ${argsErrorsText(errors, "; ")}`;
 }
