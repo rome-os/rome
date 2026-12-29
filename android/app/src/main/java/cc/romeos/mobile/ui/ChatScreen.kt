@@ -1,6 +1,5 @@
 package cc.romeos.mobile.ui
 
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.SharedTransitionLayout
@@ -127,10 +126,6 @@ fun ChatShell(workspace: Workspace, app: AppModel, listShown: MutableState<Boole
     }
     val calling = workspace.voiceCall().active
     KeepScreenOn(calling)
-    // Before Android 12, Back from the first page closes the app, and the voice conversation with it.
-    // First here, so every page's own Back comes before it.
-    val activity = LocalActivity.current
-    BackHandler(enabled = calling && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) { activity?.moveTaskToBack(true) }
     Box(Modifier.fillMaxSize()) {
         ChatPanes(workspace, app, actions, listShown)
         TopicActionDialogs(actions)

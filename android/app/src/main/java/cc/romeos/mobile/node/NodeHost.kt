@@ -50,15 +50,20 @@ class NodeHost(
     /** Asks Rome Cloud where the Gateway is. */
     private val gatewayUrl: suspend () -> String?,
     http: OkHttpClient,
+    /** Keeps the processor on with the screen off until closed, a minute at most: asleep it would leave a reply or a reconnect half done. */
+    private val keepAwake: () -> AutoCloseable,
     private val pause: suspend (Long) -> Unit = ::delay,
     private val nanoTime: () -> Long = System::nanoTime,
 ) {
     sealed interface Status {
+        /** It is up, or comes back by itself. */
+        val lasts get() = this == Connecting || this == Online
+
         data object Off : Status
         data object Connecting : Status
         data object Online : Status
 
-        /** Stopped for good, until the app comes to the front again or a switch is turned on. */
+        /** Stopped by the Gateway, until [retry] or a switch is turned on. */
         data class Stopped(val why: NodeStop) : Status
     }
 
@@ -73,7 +78,7 @@ class NodeHost(
     /** Each capability's Live access, by its connection id. Kept with the sign-in, so sign-out forgets it. */
     val live: StateFlow<Map<String, Boolean>> = _live.asStateFlow()
 
-    /** Goes up when a switch is turned on after the Gateway stopped the connection: it is tried again. */
+    /** Goes up when the connection is to be tried again now. */
     private val restarts = MutableStateFlow(0)
 
     private val _recent = MutableStateFlow<List<NodeAuditEntry>>(emptyList())
@@ -92,7 +97,12 @@ class NodeHost(
         if (capability(id) == null) return
         store.set(key(id), if (on) "1" else null)
         _live.update { it + (id to on) }
-        if (on && _status.value is Status.Stopped) restarts.value++
+        if (on && _status.value is Status.Stopped) retry()
+    }
+
+    /** Tries again now, without the rest of its wait, unless it is online or no Live access is on: the app is in front, or the phone got a network. */
+    fun retry() {
+        if (_status.value is Status.Stopped || _status.value == Status.Connecting) restarts.value++
     }
 
     /**
@@ -129,30 +139,40 @@ class NodeHost(
     /** Connects, serves, and connects again after a drop, until cancelled or told to stop. */
     private suspend fun run(credential: CloudCredential) {
         var attempt = 0
-        while (true) {
-            _status.value = Status.Connecting
-            var openedAt: Long? = null
-            var code: Int? = null
-            try {
-                // Asked on every connect, as rome-node does: the Gateway may have moved, and Rome
-                // Cloud is where a revoked device shows first.
-                GatewayUrl.parse(gatewayUrl())?.let { url ->
-                    code = connection(url, credential.accessToken) {
-                        openedAt = nanoTime()
-                        _status.value = Status.Online
+        // Through the waits between the tries too, for as long as it holds.
+        var awake = keepAwake()
+        try {
+            while (true) {
+                _status.value = Status.Connecting
+                var openedAt: Long? = null
+                var code: Int? = null
+                try {
+                    // Asked on every connect, as rome-node does: the Gateway may have moved, and Rome
+                    // Cloud is where a revoked device shows first.
+                    GatewayUrl.parse(gatewayUrl())?.let { url ->
+                        code = connection(url, credential.accessToken) {
+                            openedAt = nanoTime()
+                            _status.value = Status.Online
+                            awake.close()
+                        }
                     }
+                } catch (_: AuthException) {
+                    // Rome Cloud or the network failed: tried again below.
                 }
-            } catch (_: AuthException) {
-                // Rome Cloud or the network failed: tried again below.
+                NodeStop.of(code)?.let {
+                    _status.value = Status.Stopped(it)
+                    return
+                }
+                // A connection that held for 30 seconds starts the backoff over.
+                if (openedAt?.let { nanoTime() - it >= HELD_NANOS } == true) {
+                    attempt = 0
+                    awake = keepAwake()
+                }
+                _status.value = Status.Connecting
+                pause(NodeBackoff.millis(attempt++, Random.nextDouble()))
             }
-            NodeStop.of(code)?.let {
-                _status.value = Status.Stopped(it)
-                return
-            }
-            // A connection that held for 30 seconds starts the backoff over.
-            openedAt?.let { if (nanoTime() - it >= HELD_NANOS) attempt = 0 }
-            _status.value = Status.Connecting
-            pause(NodeBackoff.millis(attempt++, Random.nextDouble()))
+        } finally {
+            awake.close()
         }
     }
 
@@ -224,7 +244,7 @@ class NodeHost(
         }
         launch {
             try {
-                socket.send(NodeProtocol.reply(request, withContext(Dispatchers.IO) { execute(request) }))
+                keepAwake().use { socket.send(NodeProtocol.reply(request, withContext(Dispatchers.IO) { execute(request) })) }
             } finally {
                 if (counted) slots.release()
                 _answered.value++

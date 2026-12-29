@@ -951,6 +951,11 @@
     <string name="node_replaced">Replaced</string>
     <string name="node_removed">Removed from your account</string>
     <string name="live_access">Live access</string>
+    <string name="phone_connection">Connection</string>
+    <string name="phone_connected">Rome is connected to this phone</string>
+    <string name="tablet_connected">Rome is connected to this tablet</string>
+    <string name="background_power">Allow unrestricted battery use</string>
+    <string name="background_power_why">The connection may drop without it</string>
     <string name="recent_reads">Recent reads</string>
     <string name="live_reads">Live reads</string>
     <string name="live_reads_none">No live reads yet</string>

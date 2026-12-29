@@ -936,6 +936,11 @@
     <string name="node_replaced">已被替换</string>
     <string name="node_removed">已从账号移除</string>
     <string name="live_access">实时访问</string>
+    <string name="phone_connection">连接</string>
+    <string name="phone_connected">Rome 已连接这台手机</string>
+    <string name="tablet_connected">Rome 已连接这台平板</string>
+    <string name="background_power">允许不限制后台用电</string>
+    <string name="background_power_why">不允许时，切到后台后连接可能中断</string>
     <string name="recent_reads">最近读取</string>
     <string name="live_reads">实时读取</string>
     <string name="live_reads_none">还没有实时读取</string>

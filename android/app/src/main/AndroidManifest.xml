@@ -11,6 +11,10 @@
     <!-- It goes on with the screen locked or another app in front, and its notification mutes and ends it. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- The phone's connection to Rome goes on in the background, and its notification says so. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The app installs its own updates from its GitHub releases (update/AppUpdater.kt). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -68,6 +72,17 @@
             android:name=".voice.ConversationService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- specialUse: no other type fits a lasting connection to a server, and dataSync is cut off after six hours a day. -->
+        <service
+            android:name=".node.PhoneService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="true">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the connection the user turned on, over which the user's own Rome asks this device for what they allowed." />
+        </service>
 
         <service
             android:name=".ui.PdfService"

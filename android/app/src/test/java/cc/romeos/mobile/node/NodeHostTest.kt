@@ -15,12 +15,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -73,6 +75,15 @@ class NodeHostTest {
     private val upgrades = CopyOnWriteArrayList<Call>()
     private val credential = CloudCredential("romemob_token", "DEV-1")
     @Volatile private var cloudDown = false
+
+    /** The wait before the next try lasts until it is cut short. */
+    @Volatile private var endless = false
+
+    /** How far the host's clock is ahead. */
+    private val later = AtomicLong()
+
+    /** What keeps the processor on now. */
+    private val awake = AtomicInteger()
     private val hold = CompletableDeferred<Unit>()
 
     /** A capability whose `slow.read` waits for [hold]. */
@@ -126,10 +137,15 @@ class NodeHostTest {
             upgrades.add(chain.call())
             chain.proceed(chain.request())
         }.build(),
+        keepAwake = {
+            awake.incrementAndGet()
+            AutoCloseable { awake.decrementAndGet() }
+        },
         pause = {
             waits.add(it)
-            delay(5)
+            if (endless) awaitCancellation() else delay(5)
         },
+        nanoTime = { System.nanoTime() + later.get() },
     )
 
     /** Runs on the host's own thread, as the app runs it on the main one. */
@@ -274,17 +290,58 @@ class NodeHostTest {
         assertEquals(2, gateway.requestCount)
     }
 
+    @Test fun aNetworkThatArrivesEndsTheWaitAndLeavesAConnectionAlone() {
+        cloudDown = true
+        endless = true
+        val host = host()
+        on { host.setLive("device", true) }
+        serve(host)
+        runBlocking { withTimeout(5_000) { while (waits.isEmpty()) delay(5) } }
+        cloudDown = false
+        accept()
+        on { host.retry() }
+        host.awaits(NodeHost.Status.Online)
+        on { host.retry() }
+        ask(socket(), "device.status")
+        assertEquals("true", reply().payload.getValue("ok").jsonPrimitive.content)
+        assertEquals(1, gateway.requestCount)
+    }
+
+    @Test fun theProcessorStaysOnOnlyForARequestOrAReconnect() {
+        val host = host(slow)
+        accept()
+        on { host.setLive("slow", true) }
+        serve(host)
+        host.awaits(NodeHost.Status.Online)
+        val socket = socket()
+        on { assertEquals(0, awake.get()) }
+        ask(socket, "slow.read")
+        runBlocking { withTimeout(5_000) { while (awake.get() == 0) delay(5) } }
+        hold.complete(Unit)
+        reply()
+        runBlocking { withTimeout(5_000) { while (awake.get() > 0) delay(5) } }
+        // Through the wait before the next try too, and never past the connection's end.
+        endless = true
+        cloudDown = true
+        later.set(TimeUnit.MINUTES.toNanos(1))
+        socket.close(1001, null)
+        runBlocking { withTimeout(5_000) { while (waits.isEmpty()) delay(5) } }
+        assertEquals(1, awake.get())
+        on { host.setLive("slow", false) }
+        host.awaits(NodeHost.Status.Off)
+        assertEquals(0, awake.get())
+    }
+
     @Test fun removedOrReplacedItStopsUntilItIsAskedAgain() {
         val host = host()
         accept()
         on { host.setLive("device", true) }
-        val serving = serve(host)
+        serve(host)
         socket().close(4002, null)
         host.awaits(NodeHost.Status.Stopped(NodeStop.Superseded))
         // The app comes to the front again.
-        on { serving.cancelAndJoin() }
         accept()
-        serve(host)
+        on { host.retry() }
         socket().close(4001, null)
         host.awaits(NodeHost.Status.Stopped(NodeStop.Revoked))
         // Or a switch is turned on.
