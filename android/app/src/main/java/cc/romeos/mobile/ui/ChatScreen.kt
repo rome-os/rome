@@ -512,6 +512,8 @@ fun ChatScreen(
     val chats by workspace.chats.collectAsStateWithLifecycle()
     val listed = chats.firstOrNull { it.id == store.sessionId }
     val main = listed?.main == true
+    // A chat on a connection is shared on its platform, so its messages offer no Share.
+    val offersShare = listed?.connection == null
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
     // On a landscape cover screen the keyboard can push the editor under the header.
@@ -615,7 +617,7 @@ fun ChatScreen(
                             covered = layer != null,
                             share = share,
                             turns = turns,
-                            onShare = onShare,
+                            onShare = onShare.takeIf { offersShare },
                         )
                         layer?.let { view ->
                             ThreadLayer(
@@ -630,7 +632,7 @@ fun ChatScreen(
                                 onLoad = store::loadThread,
                                 onRetry = store::retryThread,
                                 onClose = store::closeThread,
-                            ) { row -> TranscriptRowView(row, store, workspace, turns, onShare, onReply = { store.composer.replyTo = it }, onQuote = null, inLayer = true) }
+                            ) { row -> TranscriptRowView(row, store, workspace, turns, onShare.takeIf { offersShare }, onReply = { store.composer.replyTo = it }, onQuote = null, inLayer = true) }
                         }
                     }
                     // Never read, and the bar above says why: nothing under it, as on iOS.
@@ -818,8 +820,8 @@ private fun Transcript(
     side: Dp = Layout.PagePadding,
     share: ShareMode,
     turns: ShareTurns,
-    /** A message's Share, by its turn. */
-    onShare: (String) -> Unit,
+    /** A message's Share, by its turn; null where messages offer none. */
+    onShare: ((String) -> Unit)?,
 ) {
     // Newest at the bottom: the list runs upward from the composer.
     val rows = remember(state.rows) { state.rows.asReversed() }
@@ -877,7 +879,7 @@ private fun TranscriptRowView(
     store: ChatStore,
     workspace: Workspace,
     turns: ShareTurns,
-    onShare: (String) -> Unit,
+    onShare: ((String) -> Unit)?,
     onReply: (Quote) -> Unit,
     onQuote: ((String, String?, String) -> Unit)?,
     inLayer: Boolean = false,
@@ -890,7 +892,7 @@ private fun TranscriptRowView(
         workspace.openPage(approvalPage(workspace.api.originUrl, store.sessionId, main))
     }
     val card = if (inLayer) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
-    val share = turns.turnOfRow[row.key]?.let { turn -> { onShare(turn) } }
+    val share = onShare?.let { begin -> turns.turnOfRow[row.key]?.let { turn -> { begin(turn) } } }
     when (row) {
         is TranscriptRow.Time -> TimeLine(row.at)
         is TranscriptRow.UserText -> UserBubble(
