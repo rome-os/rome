@@ -1287,7 +1287,8 @@ describe("ToolWorkspace Tasks tab", () => {
     await user.click(screen.getByRole("button", { name: "Close Tasks" }));
     expect(tabNames()).toEqual(["desktop", "projects", "Book flights"]);
     // The Concierge chat going asks the pane to hide its tabs.
-    await user.click(screen.getByRole("button", { name: "Open task link" }));
+    await user.click(screen.getByRole("button", { name: "Show tasks" }));
+    expect(tabNames()).toEqual(["desktop", "projects", "Book flights", "Tasks"]);
     await user.click(screen.getByRole("button", { name: "Hide tasks" }));
     expect(tabNames()).toEqual(["desktop", "projects"]);
   });
