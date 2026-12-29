@@ -2806,7 +2806,7 @@ describe("Webchat API", () => {
       expect(res.status).toBe(400);
     });
 
-    it("refuses to archive or delete an app main chat, as the main chat", async () => {
+    it("archives and unarchives an app main chat, and refuses to delete it", async () => {
       const app = createWebchatRuntime(deps).routes;
       const id = appMainChatIdOf("guardian", "weather");
       const appChat = (chatId: string) =>
@@ -2826,13 +2826,20 @@ describe("Webchat API", () => {
           "weather",
         );
       await appChat(id);
-      const archive = await app.request(`/chat/sessions/${id}/archive`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ archived: true }),
+      const archive = (archived: boolean) =>
+        app.request(`/chat/sessions/${id}/archive`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ archived }),
+        });
+      const remove = () => app.request(`/chat/sessions/${id}`, { method: "DELETE" });
+      expect((await remove()).status).toBe(409);
+      expect((await archive(true)).status).toBe(200);
+      await expect(deps.webchatRepo.getSession(id)).resolves.toMatchObject({
+        archivedAt: expect.any(Date),
       });
-      expect(archive.status).toBe(409);
-      expect((await app.request(`/chat/sessions/${id}`, { method: "DELETE" })).status).toBe(409);
+      expect((await remove()).status).toBe(409);
+      expect((await archive(false)).status).toBe(200);
       await expect(deps.webchatRepo.getSession(id)).resolves.toMatchObject({ archivedAt: null });
       // Another chat with the app is an app chat, which goes.
       await appChat("weather-topic");

@@ -1340,6 +1340,23 @@ describe("Chat agent identity", () => {
     ]);
   });
 
+  it.each([
+    [null, "navbar.archive"],
+    ["2026-12-29T00:00:00.000Z", "navbar.unarchive"],
+  ])("offers no Delete for an app main chat (archived at %s)", async (archivedAt, action) => {
+    const user = userEvent.setup();
+    mockUseSessionIdentity.mockReturnValue({
+      sessionName: "Weather",
+      pinnedAgentMention: null,
+      archivedAt,
+    });
+    renderChat(<Chat sessionId="concierge-app-1" concierge appChatId="weather" appMainChat />);
+    await user.click(screen.getByRole("button", { name: "navbar.more" }));
+    const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
+    expect(items.at(-1)).toBe(action);
+    expect(items).not.toContain("navbar.delete");
+  });
+
   it("shows no model in the menu when Rome cannot name the next one", async () => {
     const user = userEvent.setup();
     mockUseSessionIdentity.mockReturnValue({

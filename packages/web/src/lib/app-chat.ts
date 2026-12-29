@@ -17,6 +17,7 @@ import {
   saveChatDraft,
 } from "./chat-draft-storage";
 import { randomUUID } from "./random-uuid";
+import { emitSessionsChanged } from "./session-events";
 
 /**
  * App chats: Concierge chats with one app, which opens beside them
@@ -111,7 +112,8 @@ async function addDraftComment(
  * open, with the app beside it: at `page`, an address of the app's own page,
  * when one is given, as from the app's chat button. A `comment`, as Ask Rome
  * on the app's page makes, goes into the chat's draft first, and the chat
- * opens only once it is there. Answers whether the chat opened.
+ * opens only once it is there. An archived chat is unarchived by the open.
+ * Answers whether the chat opened.
  */
 export function useOpenAppChat(): (
   appId: string,
@@ -132,6 +134,8 @@ export function useOpenAppChat(): (
           // Listed before the page opens, so it opens as the app's chat at once.
           listConciergeChatInCache(queryClient, chat);
           void refreshTopicChats(queryClient);
+          // The open may have unarchived the chat, which may be the one on screen.
+          emitSessionsChanged();
           const target = appMainChatTarget(chat, appId, page);
           navigate(target.to, { state: target.state });
           return true;

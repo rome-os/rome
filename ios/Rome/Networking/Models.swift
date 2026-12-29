@@ -398,8 +398,8 @@ struct ConciergeChat: Codable, Identifiable, Hashable, Sendable {
     /// The app a topic chat is with, an app chat; nil for every other chat
     /// and on older instances.
     var appId: String? = nil
-    /// The chat is its owner's main chat with an app, which is never archived
-    /// or deleted. Absent for every other chat and on older instances.
+    /// The chat is its owner's main chat with an app, which is never deleted.
+    /// Absent for every other chat and on older instances.
     var appMain: Bool? = nil
     /// The topic chat is in the drawer's Older group, as the instance
     /// decides it. Absent for every other chat and on older instances.

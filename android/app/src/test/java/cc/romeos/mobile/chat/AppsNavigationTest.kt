@@ -124,6 +124,30 @@ class AppsNavigationTest {
         space.close()
     }
 
+    @Test fun theChatButtonUnarchivesTheAppsChat() = runBlocking {
+        val archived = """{"chats":[{"id":"concierge","main":true},{"id":"am","appId":"habits","appMain":true,"name":"Habits","archived":true}]}"""
+        val active = """{"chats":[{"id":"concierge","main":true},{"id":"am","appId":"habits","appMain":true,"name":"Habits"}]}"""
+        val posts = { requests.count { it.method == "POST" && it.url.encodedPath == "/api/concierge/chats" } }
+        chats = archived
+        val space = workspace()
+        space.load()
+        waitFor { space.archived.value.any { it.id == "am" } }
+        space.openApp(habits)
+        // The server lists it with the others from the open on.
+        chats = active
+        space.openAppChat(habits, space.topPage())
+        waitFor { space.pages.value.lastOrNull() is Screen.AppChat }
+        assertEquals("am", space.pages.value.last().chat?.sessionId)
+        assertTrue(space.archived.value.isEmpty())
+        assertTrue(space.chats.value.any { it.id == "am" })
+        // Listed here, it may have been archived elsewhere: the server is told of the open too.
+        space.back()
+        space.openAppChat(habits, space.topPage())
+        assertTrue(space.pages.value.last() is Screen.AppChat)
+        waitFor { posts() == 2 }
+        space.close()
+    }
+
     @Test fun aTaskUnderAnAppStaysWhenAnotherTaskOpensOverIt() = runBlocking {
         chats = """{"chats":[{"id":"concierge","main":true},{"id":"am","appId":"habits","appMain":true,"name":"Habits"}]}"""
         val space = workspace()

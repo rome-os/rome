@@ -138,8 +138,8 @@ struct DrawerView: View {
 
     /// The same items as the chat's header "…" (`TopicHeaderMenu`), with
     /// Rename for Settings: Pin, Rename, Archive and Delete; an archived chat
-    /// only Unarchive and Delete; an app's main chat and a chat on a connection
-    /// only Pin. No row has swipe actions: these are seldom used,
+    /// only Unarchive and Delete; an app's main chat Pin and Archive, or
+    /// Unarchive; a chat on a connection only Pin. No row has swipe actions: these are seldom used,
     /// and are in the menu.
     @ViewBuilder
     private func topicMenu(_ chat: ConciergeChat, pinned: Bool, archived: Bool = false) -> some View {

@@ -555,8 +555,8 @@ function ConciergeTopicEntry({
     onUnarchive: (moveBack) => void retire("unarchive", moveBack),
   });
   const clock = useRowClock();
-  // A chat that stays and keeps its name offers only its pin, and only to its owner.
-  const hasMenu = !((chat.appMain || connection) && chat.owner);
+  // A chat on a connection offers only its pin, and only to its owner.
+  const hasMenu = !(connection && chat.owner);
   return (
     <div
       className="group/topic relative mb-[var(--row-gap)] flex items-center"
@@ -683,9 +683,9 @@ function ConciergeTopicEntry({
                 {t("recentChats.rename")}
               </DropdownMenuItem>
             )}
-            {/* An app main chat stays, as the main chat does, and a chat on a
-              connection stays while its platform has it. */}
-            {chat.appMain || connection ? null : chat.archived ? (
+            {/* A chat on a connection stays while its platform has it. An app
+              main chat is archived, and never deleted. */}
+            {connection ? null : chat.archived ? (
               <DropdownMenuItem onSelect={() => void archiving.unarchive()}>
                 <ArchiveRestore className="h-3.5 w-3.5 shrink-0" aria-hidden />
                 {t("recentChats.unarchive")}

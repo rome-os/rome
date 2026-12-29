@@ -907,20 +907,28 @@ class Workspace(
 
     /**
      * The app's chat button: its main chat on top, made on the server at its first open while the
-     * button turns; nothing once the app's page `from` has closed meanwhile. A chat already on the
+     * button turns; nothing once the app's page `from` has closed meanwhile. The server unarchives
+     * an archived one, also one archived elsewhere that is still listed here. A chat already on the
      * stack is the same store; the chat right under the app has the app close onto it.
      */
     fun openAppChat(app: InstalledApp, from: AppPage, then: (ChatStore) -> Unit = {}) {
         if (_appChatOpening.value != null) return
         val listed = _chats.value.firstOrNull { it.appMain && it.appId == app.id }?.id
-        if (listed != null) return showAppChat(app, from, listed, then)
+        if (listed != null) {
+            scope.launch { runCatching { api.openAppMainChat(app.id) } }
+            return showAppChat(app, from, listed, then)
+        }
         _appChatOpening.value = app.id
         scope.launch {
             val chat = runCatching { api.openAppMainChat(app.id) }.getOrNull()
             _appChatOpening.value = null
             if (chat == null || closed) return@launch
             listChanged += 1
+            val wasArchived = _archived.value.any { it.id == chat.id }
+            _archived.value = _archived.value.filter { it.id != chat.id }
             setChats(TopicList.added(_chats.value, chat))
+            // Its pin and place come with the list.
+            if (wasArchived) refreshChats()
             showAppChat(app, from, chat.id, then)
         }
     }
