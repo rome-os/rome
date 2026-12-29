@@ -1,7 +1,4 @@
 import type { NodeThisDeviceState } from "@rome-os/node-ui";
-import { clearAllChatDrafts } from "@/lib/chat-draft-storage";
-import { clearAllPinnedMessages } from "@/lib/pinned-message-storage";
-import { invalidateNewChatDrafts } from "@/lib/new-chat-draft-storage";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -32,7 +29,12 @@ import { useDashboardIdentity } from "@/hooks/use-dashboard-identity";
 import { useHasOtherRomes } from "@/hooks/use-other-romes";
 import { useThisDevice } from "@/hooks/use-this-device";
 import { clearExplicitAppLanguage } from "@/i18n";
-import { cancelAccountSwitch, markAccountSwitch, takeFailedSwitch } from "@/lib/account-switch";
+import {
+  cancelAccountSwitch,
+  clearAccountData,
+  markAccountSwitch,
+  takeFailedSwitch,
+} from "@/lib/account-switch";
 import { beginCloudLogin } from "@/lib/cloud-login";
 import { markSignedOut } from "@/lib/login-autostart";
 import { desktopAccount, desktopPlatformContext, syncDesktopLocale } from "@/lib/electron-shell";
@@ -155,9 +157,7 @@ export function ProfileMenu({
     // holding this user's data along with the rest of the JS state.
     clearExplicitAppLanguage();
     void syncDesktopLocale(null);
-    invalidateNewChatDrafts();
-    clearAllChatDrafts();
-    clearAllPinnedMessages();
+    clearAccountData();
     markSignedOut();
     window.location.assign("/login");
   }

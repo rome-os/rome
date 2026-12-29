@@ -47,7 +47,8 @@ function takeSwitchingFrom(): string | null {
   }
 }
 
-function clearAccountData(): void {
+/** Drops what the browser kept for the account that leaves, on a switch, a sign-out or an ended session. */
+export function clearAccountData(): void {
   invalidateNewChatDrafts();
   clearAllChatDrafts();
   clearAllPinnedMessages();

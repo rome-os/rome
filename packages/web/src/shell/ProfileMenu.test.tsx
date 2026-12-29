@@ -1,5 +1,6 @@
 // @rstest-environment jsdom
 import { loadNewChatDraft, saveNewChatDraft } from "@/lib/new-chat-draft-storage";
+import { SIDEBAR_APPS_KEY } from "@/lib/sidebar-apps-storage";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -135,6 +136,7 @@ describe("ProfileMenu", () => {
       avatarUrl: null,
     });
     localStorage.setItem("rome:auth-epoch", "before-logout");
+    localStorage.setItem(SIDEBAR_APPS_KEY, JSON.stringify([{ id: "books" }]));
     saveNewChatDraft({
       version: 1,
       text: "private draft",
@@ -149,6 +151,7 @@ describe("ProfileMenu", () => {
     rs.stubGlobal("rome", { setAppLocale });
     const assign = rs.fn(() => {
       expect(sessionStorage.getItem("rome:new-chat-draft")).toBeNull();
+      expect(localStorage.getItem(SIDEBAR_APPS_KEY)).toBeNull();
       expect(localStorage.getItem("rome:auth-epoch")).toBeTruthy();
       expect(localStorage.getItem("rome:auth-epoch")).not.toBe("before-logout");
       expect(loadNewChatDraft()).toBeNull();

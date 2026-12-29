@@ -594,8 +594,8 @@ export function createApiHandler(ctx: RomeAppContext): RomeAppApiHandler {
   the app stops working. The exception is an app for data that only the guardian
   may see: gate its whole handler, and set `hideFromMembers: true` in `app.yaml` so
   members do not see an app they cannot use. Its actions do not pass this
-  handler, so an action that returns the data must also refuse a member's turn
-  (`getCurrentActionContext()` answers `actorKind: "visitor"`).
+  handler, so an action that returns the data must also refuse unless
+  `getCurrentActionContext()?.actorKind === "guardian"`.
   Never derive identity from headers yourself — the host strips identity
   headers (`X-Rome-User-Id`, `x-rome-visitor-*`) before dispatch, and on a
   public app any surviving header is attacker-controlled. In the web UI,
