@@ -5,6 +5,7 @@ import {
 } from "@rome/api-types/models";
 import { withTaskCards } from "../../concierge/task-cards.js";
 import { withConnectCardMarks } from "../../webchat/connect-card-marks.js";
+import { withVoiceCallLines } from "../../voice-conversation/call-line.js";
 import {
   ConciergeTurnTiming,
   reportConciergeTurn,
@@ -2117,7 +2118,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       sessionId,
       await attachTraceSummaries(
         sessionId,
-        await fillTaskCards(sessionId, withConnectCardMarks(messages)),
+        await fillTaskCards(sessionId, withVoiceCallLines(withConnectCardMarks(messages))),
       ),
     );
     // Only the shown user messages are read, so a page costs the same however long the chat is.

@@ -425,8 +425,7 @@ function StandaloneLiveTail({
 function rowTurnRef(row: ChatRow): { turnId: string | null; sessionId: string } {
   if (row.kind === "model_switch") return { turnId: null, sessionId: row.sessionId };
   if (row.kind === "automated_input") return { turnId: null, sessionId: "" };
-  if (row.kind === "status_line") return { turnId: null, sessionId: row.message.sessionId };
-  if (row.kind === "user" || row.kind === "trace") {
+  if (row.kind === "user" || row.kind === "trace" || row.kind === "status_line") {
     return { turnId: row.message.turnId ?? null, sessionId: row.message.sessionId };
   }
   const first = row.messages[0] ?? row.trace;

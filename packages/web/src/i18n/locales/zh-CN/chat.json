@@ -862,7 +862,6 @@
     "hangUp": "结束",
     "fold": "收起",
     "unfold": "展开",
-    "took": "语音对话 {{time}}",
     "state": {
       "connecting": "正在接通",
       "reconnecting": "重连中",

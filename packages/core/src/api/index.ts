@@ -21,6 +21,7 @@ import { attachNodeConsoleServer } from "../desktops/node-console-server.js";
 import { attachDesktopProxy } from "../desktops/desktop-proxy-server.js";
 import { attachAppWebSocket } from "./routes/app-websocket-server.js";
 import { attachVoiceInputServer, NO_VOICE_INPUT } from "../voice-input/index.js";
+import { voiceCallLine } from "../voice-conversation/call-line.js";
 import { attachVoiceConversationServer } from "../voice-conversation/conversation-server.js";
 import {
   beginMeeting,
@@ -489,7 +490,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
                         // A line of the chat's own: no turn said it, and the agent does not get it.
                         keep: (id, ms) =>
                           deps.webchatRepo.addBackendMessage(id, uuidv7(), [
-                            { type: "voice_call", seconds: Math.round(ms / 1000) },
+                            voiceCallLine(Math.round(ms / 1000)),
                           ]),
                       },
                       chatId,

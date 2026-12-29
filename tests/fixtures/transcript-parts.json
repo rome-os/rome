@@ -32,13 +32,6 @@
     }
   },
   {
-    "draws": "line",
-    "part": {
-      "type": "voice_call",
-      "seconds": 125
-    }
-  },
-  {
     "draws": "card",
     "why": "Approve and Reject",
     "part": {

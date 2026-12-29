@@ -114,12 +114,18 @@ describe("buildConciergeItems", () => {
     expect(items[2]).toMatchObject({ kind: "notice", outage: { outageId: "o1" } });
   });
 
-  it("draws a voice conversation that took place as a notice", () => {
-    const call = { type: "voice_call", seconds: 125 };
-    const message = { ...say("call", 1_000, "host"), content: JSON.stringify([call]) };
-    const items = build([agentRow(say("before", 0)), agentRow(message)]);
+  it("draws a status line as a notice", () => {
+    const line = {
+      type: "status_line",
+      text: { en: "Paused", "zh-CN": "已暂停", "zh-TW": "已暫停" },
+    };
+    const message = { ...say("status", 1_000, "host"), content: JSON.stringify([line]) };
+    const items = build([
+      agentRow(say("before", 0)),
+      { kind: "status_line", key: "status", line, message } as ChatRow,
+    ]);
     expect(shape(items)).toEqual(["sep", "A:before", "notice"]);
-    expect(items[2]).toMatchObject({ kind: "notice", call: { seconds: 125 } });
+    expect(items[2]).toMatchObject({ kind: "notice", line });
   });
 
   it("keeps what a message holds beside a status line", () => {

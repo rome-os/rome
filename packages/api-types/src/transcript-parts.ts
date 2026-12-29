@@ -34,7 +34,6 @@ const REQUIRED_FIELDS = {
     reason: "string",
     chatIds: "object",
   },
-  voice_call: { seconds: "number" },
   status_line: { text: "object" },
   task_chat: { chatId: "string", title: "string" },
   connect_card: { service: "string", label: "string", connect: "object" },

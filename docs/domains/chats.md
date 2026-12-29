@@ -187,7 +187,7 @@ A small centered line in a chat that says something happened there, such as a vo
 
 - Every new text-only status is a `status_line` part. Rome writes its words in each language it writes, and each client shows its own, else English. So a new status needs no new part type and no app release. A client that is older than `status_line` shows its fallback instead.
 - It is not the [status](#status) of a message, and it settles nothing: an error before it stays.
-- The model switch (`quota_switch`) and the voice conversation (`voice_call`) have their own parts, from before this one.
+- The model switch (`quota_switch`) has its own part, from before this one. A voice conversation had one too (`voice_call`): Rome hands out a stored one as a status line, and the apps still read it from an older instance.
 - A new part type is only for what a line of text cannot do: something to press, or a layout of its own.
 - `tests/fixtures/transcript-parts.json` holds one sample of every part type and how it draws, and the tests of the dashboard, iOS and Android each draw all of them. A new type fails the dashboard's tests until it has a sample and the dashboard draws it.
 - An app may draw a new card later than the dashboard. Its sample then names the app under `clients` as `fallback`, and that app's test checks that it sends people to the web. Once the app draws the card, the test fails until the entry goes.

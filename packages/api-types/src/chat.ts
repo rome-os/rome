@@ -436,12 +436,6 @@ export interface ProviderOutagePart {
   resolved?: ProviderFailureResolution;
 }
 
-/** Host-written line: a voice conversation took place in the chat, this long. */
-export interface VoiceCallPart {
-  type: "voice_call";
-  seconds: number;
-}
-
 /** Host-written line: something that happened in the chat and is only words. `text` holds
  * them in every language Rome writes, so a new line needs no client release. Every
  * text-only status is one of these, never a part type of its own:
@@ -464,7 +458,6 @@ export type TranscriptPart =
   | QuotaSwitchPart
   | ProviderFailurePart
   | ProviderOutagePart
-  | VoiceCallPart
   | StatusLinePart;
 
 /** The person or automation that sent a WebChat user message, resolved at load
