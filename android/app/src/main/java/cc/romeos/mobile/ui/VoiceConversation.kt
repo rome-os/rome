@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
+import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.voice.Call
 import cc.romeos.mobile.voice.ConversationState
@@ -73,6 +74,18 @@ import kotlin.math.sqrt
 /** The Rome's voice conversation as it is now; one that never ran where the phone offers none. */
 @Composable
 internal fun Workspace.voiceCall(): Call = calls?.call?.collectAsStateWithLifecycle()?.value ?: Call()
+
+/**
+ * Whether `store`'s header offers a voice conversation (ios `VoiceConversationOffer`): Chat and
+ * topic chats do, a new one's blank page too, but not while the field replies, for the turns go
+ * to the chat itself. One at a time: none while one runs anywhere. A blank page waits until its
+ * draft can move to the chat the conversation makes, so also while that chat is being made.
+ */
+@Composable
+internal fun Workspace.offersConversation(store: ChatStore): Boolean {
+    val available by voiceConversation.collectAsStateWithLifecycle()
+    return calls != null && available && store.concierge && store.composer.replyTo == null && (!store.blank || store.composer.movable) && !voiceCall().active
+}
 
 /** The bars of a voice conversation's capsule (ios `VoiceConversationCapsule`). */
 internal object VoiceBars {

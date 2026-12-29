@@ -43,12 +43,10 @@ data class TaskListState(
     /** An action that failed, shown for a moment. */
     val notice: TaskAction? = null,
     val loadingMore: Boolean = false,
-) {
-    val needsYou: Boolean get() = TaskGroups.needsYou(groups)
-}
+)
 
 /**
- * A chat's task list (Tasks on the Agent page, and the dot on the header's Tasks button).
+ * A chat's task list (Tasks on the Agent page).
  * Read on open, on `tasks_changed` for the chat and after a reconnect; one read at a time.
  */
 class TaskListStore(

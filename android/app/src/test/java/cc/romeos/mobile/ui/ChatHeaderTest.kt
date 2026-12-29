@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.agent.ActivityLine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -65,7 +66,6 @@ class ChatHeaderTest {
                         name = "Habits",
                         line = null,
                         topic = "Habits",
-                        needsYou = false,
                         onMenu = { opened += "back" },
                         onAgent = { opened += "agent" },
                         tile = { size -> Box(Modifier.size(size).testTag("icon")) },
@@ -82,6 +82,29 @@ class ChatHeaderTest {
             compose.onNodeWithContentDescription("Habits").performClick()
             compose.onNodeWithContentDescription("Back").performClick()
             assertEquals(listOf("app", "agent", "back"), opened)
+        }
+    }
+
+    @Test fun theRightHoldsThePhoneAndAMenuThatStartsWithTasks() {
+        val taps = mutableListOf<Any>()
+        var offered by mutableStateOf(true)
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            host.get().setContent {
+                RomeTheme { ChatHeaderActions("Trip", onAgent = { taps += it }, onCall = if (offered) { { taps += "call" } } else null) }
+            }
+            compose.onNodeWithContentDescription("Tasks").assertDoesNotExist()
+            compose.onNodeWithContentDescription("Voice conversation").performClick()
+            val more = compose.onNodeWithContentDescription("More options")
+            more.performClick()
+            val tasks = compose.onNodeWithText("Tasks", useUnmergedTree = true)
+            val outputs = compose.onNodeWithText("Outputs", useUnmergedTree = true)
+            assertTrue(tasks.fetchSemanticsNode().positionInRoot.y < outputs.fetchSemanticsNode().positionInRoot.y)
+            tasks.performClick()
+            assertEquals(listOf("call", AgentTab.Tasks), taps)
+            offered = false
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription("Voice conversation").assertDoesNotExist()
+            more.assertExists()
         }
     }
 

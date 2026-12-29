@@ -98,6 +98,7 @@ import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstalledApp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -145,7 +146,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val search by workspace.search.collectAsStateWithLifecycle()
     val agentName by workspace.agentName.collectAsStateWithLifecycle()
     val activity by workspace.activity.collectAsStateWithLifecycle()
-    val taskList by workspace.tasks.collectAsStateWithLifecycle()
     val taskLinks by workspace.taskLinks.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
     val pages by workspace.pages.collectAsStateWithLifecycle()
@@ -274,7 +274,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
                                         val session = current.sessionDetails()
                                         val isArchived = chat?.archived ?: (session?.archivedAt != null)
-                                        val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
                                         val connection = chat?.connection
                                         // An app chat goes by its app, whose page its avatar opens.
                                         val shownApp = chatApp(workspace, current)
@@ -284,7 +283,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                             workspace = workspace,
                                             mainChatApp = shownApp?.takeIf { chat?.appMain == true },
                                             drawerVisible = drawerVisible,
-                                            header = { modifier, onCloseThread, onShare ->
+                                            header = { modifier, onCloseThread, onShare, onCall ->
                                                 FloatingChatHeader(
                                                     name = shownApp?.name ?: agentDisplayName(agentName),
                                                     line = ActivityLine.of(activity[current.sessionId]),
@@ -294,7 +293,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                         chat.main -> null
                                                         else -> chatTitle(chat)
                                                     },
-                                                    needsYou = needsYou,
                                                     onMenu = onMenu,
                                                     onAgent = workspace::openAgentPage,
                                                     zoomSource = current,
@@ -304,6 +302,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                     onSettings = if (current.blank || isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
                                                     // A chat on a connection is shared on its platform, not from here.
                                                     onShare = onShare.takeIf { connection == null },
+                                                    onCall = onCall,
                                                     opening = opening,
                                                     tile = shownApp?.let { { size -> AppIcon(workspace, it.id, it.name, size) } },
                                                     // A blank page's app has no chat with it yet: the Agent page.
@@ -365,7 +364,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                     entry<Screen.AppChat>(metadata = ScreenMotion.page) { page ->
                                         val chat = page.store
                                         val shownApp = chatApp(workspace, chat) ?: page.app
-                                        val tasks by page.lists.tasks.state.collectAsStateWithLifecycle()
                                         // Archived from the list pinned beside it, or elsewhere.
                                         val isArchived = archived.any { it.id == chat.sessionId }
                                         ChatScreen(
@@ -376,12 +374,11 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                             workspace = workspace,
                                             mainChatApp = shownApp,
                                             // The same header as from the drawer, with Back; its avatar goes back to the app under it.
-                                            header = { modifier, onCloseThread, onShare ->
+                                            header = { modifier, onCloseThread, onShare, onCall ->
                                                 FloatingChatHeader(
                                                     name = shownApp.name,
                                                     line = ActivityLine.of(activity[chat.sessionId]),
                                                     topic = shownApp.name,
-                                                    needsYou = tasks.needsYou,
                                                     onMenu = workspace::back,
                                                     onAgent = { workspace.openAppAgent(page, it) },
                                                     onCloseThread = onCloseThread,
@@ -389,6 +386,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                     zoomSource = chat,
                                                     onSettings = if (isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(chat.sessionId, appMain = true)) } },
                                                     onShare = onShare,
+                                                    onCall = onCall,
                                                     tile = { size -> AppIcon(workspace, shownApp.id, shownApp.name, size) },
                                                     onOpenApp = if (ChatApps.opens(shownApp, apps)) { { openApp(shownApp) } } else null,
                                                     backs = true,
@@ -462,9 +460,10 @@ fun ChatScreen(
     /**
      * A header floating over the transcript (a Concierge chat's), in place of the top app bar.
      * While a reply chain is in focus it gets the chain's close action, and once the chat has a
-     * turn to share, the action that opens share mode.
+     * turn to share, the action that opens share mode. Last comes the action that starts a voice
+     * conversation, while the chat offers one.
      */
-    header: (@Composable (Modifier, (() -> Unit)?, (() -> Unit)?) -> Unit)? = null,
+    header: (@Composable (Modifier, (() -> Unit)?, (() -> Unit)?, (() -> Unit)?) -> Unit)? = null,
     /** Drawn in place of the composer, as an archived chat's Unarchive bar. */
     footer: (@Composable () -> Unit)? = null,
     /** A line just above the composer, part of its bar: the "updated" notice. */
@@ -501,6 +500,9 @@ fun ChatScreen(
     var layer by remember(store) { mutableStateOf<ThreadView?>(null) }
     if (thread != null) layer = thread
     ThreadBackHandler(drawerVisible, thread != null, store::closeThread)
+    // Taps on the header's phone, which the composer answers. It has one only while it shows.
+    val callTaps = remember(store) { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+    val offersCall = footer == null && layer == null && workspace.offersConversation(store)
     val share = remember(store) { ShareMode(store.shareLink(), store::shareTurns) }
     // Leaving the chat ends share mode, so a link still being made is revoked.
     DisposableEffect(share) { onDispose(share::cancel) }
@@ -714,6 +716,7 @@ fun ChatScreen(
                             compactEditing = compactEditing,
                             hold = hold,
                             holdFits = available >= HoldArc.FITS.dp,
+                            callTaps = callTaps,
                             onSent = {
                                 // The guardian's own message brings the list to it. Under a reply chain the
                                 // chat stays where it is; the chain shows the send at its end.
@@ -772,7 +775,12 @@ fun ChatScreen(
             if (sharing) {
                 ShareBar(share)
             } else if (!compactEditing) {
-                header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null, if (turns.turnOfRow.isEmpty()) null else ({ onShare(null) }))
+                header(
+                    Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } },
+                    if (layer != null) store::closeThread else null,
+                    if (turns.turnOfRow.isEmpty()) null else ({ onShare(null) }),
+                    if (offersCall) ({ callTaps.tryEmit(Unit) }) else null,
+                )
             }
         }
     }

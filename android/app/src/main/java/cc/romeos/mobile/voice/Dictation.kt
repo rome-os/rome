@@ -47,7 +47,10 @@ internal class Dictation(
     private var capture by mutableStateOf(Capture.Recording)
     val finishing get() = capture != Capture.Recording
     private var done = false
-    private var whenHeard: (() -> Unit)? = null
+    private var whenDone: (() -> Unit)? = null
+    private var needsWords = true
+    /** Something waits for the last words: see [stop]. */
+    val acts get() = whenDone != null
     /** How loud the microphone is, for a waveform. */
     val sound = SoundSteps()
 
@@ -109,11 +112,13 @@ internal class Dictation(
 
     /**
      * Stops listening, and runs [act] after `onEnd` once the last words are in. It never runs when
-     * nothing was heard, or when listening ends another way: an error, or [cancel].
+     * nothing was heard, unless it can do without ([needsWords] false), or when listening ends
+     * another way: an error, or [cancel].
      */
-    fun stop(act: () -> Unit) {
+    fun stop(needsWords: Boolean = true, act: () -> Unit) {
         if (done) return
-        whenHeard = act
+        this.needsWords = needsWords
+        whenDone = act
         stop()
     }
 
@@ -156,7 +161,7 @@ internal class Dictation(
         buffered.clear()
         if (ended) socket.close(1000, null) else socket.cancel()
         onEnd(stop)
-        if (ended && heard.isNotBlank()) whenHeard?.invoke()
+        if (ended && (heard.isNotBlank() || !needsWords)) whenDone?.invoke()
     }
 }
 

@@ -53,7 +53,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -136,7 +135,7 @@ private fun activityTitle(line: ActivityLine): String = when (line) {
     )
 }
 
-/** The side slots: as wide as the right capsule's two buttons, so the identity sits in the middle. */
+/** The side slots: as wide as the right capsule's two buttons with its phone, so the identity sits in the middle. */
 private val SIDE = 88.dp
 /** The header row: the avatar with its name tag over the lower edge; the buttons centre on it. */
 private val ROW = 66.dp
@@ -144,7 +143,7 @@ private val ROW = 66.dp
 /**
  * A Concierge chat's header, floating over the transcript as iOS has it: the drawer button,
  * the mascot in the middle with the Concierge's name on a tag over its lower edge and what it
- * does now in a capsule below, and one capsule with Tasks and the overflow menu. The page
+ * does now in a capsule below, and one capsule with the phone and the overflow menu. The page
  * shows through a fade from the top, so the transcript scrolls under it.
  */
 @Composable
@@ -153,20 +152,21 @@ fun FloatingChatHeader(
     line: ActivityLine?,
     /** A topic chat's name, atop the overflow menu; null in the main Chat. */
     topic: String?,
-    needsYou: Boolean,
     onMenu: () -> Unit,
     onAgent: (AgentTab) -> Unit,
-    /** A reply chain is in focus: a close button takes the place of Tasks and the menu. */
+    /** A reply chain is in focus: a close button takes the place of the phone and the menu. */
     onCloseThread: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     /** The chat whose Agent page grows out of the avatar ([agentZoomSource]); null for none. */
     zoomSource: ChatStore? = null,
-    /** A reply waits unread in another chat of the drawer: an orange dot on its button, like the Tasks dot. */
+    /** A reply waits unread in another chat of the drawer: an orange dot on its button. */
     menuDot: Boolean = false,
     /** The chat's Settings, in the overflow menu; null while the chat has none to show (a blank new chat). */
     onSettings: (() -> Unit)? = null,
     /** Opens share mode, in the overflow menu; null while the chat has nothing to share. */
     onShare: (() -> Unit)? = null,
+    /** Starts a voice conversation in the chat; null where none is offered. */
+    onCall: (() -> Unit)? = null,
     /** The Rome is still opening (what shows is what this phone kept): the drawer button turns. */
     opening: Boolean = false,
     /** An app chat's app icon, drawn at the size given, in place of the mascot; [name] is then the app's. */
@@ -222,7 +222,7 @@ fun FloatingChatHeader(
                         Icon(RomeIcons.Close, contentDescription = null)
                     }
                 } else {
-                    ChatHeaderActions(topic, needsYou, onAgent, onSettings, onShare)
+                    ChatHeaderActions(topic, onAgent, onSettings, onShare, onCall)
                 }
             }
         }
@@ -328,14 +328,18 @@ private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Un
 }
 
 /**
- * The header's right: one glass capsule with Tasks, which shows a dot while a task needs the
- * guardian, and ⋮, one menu with Outputs, the chat's Settings and Share, under the topic chat's name.
+ * The header's right: one glass capsule with a phone, where a voice conversation can start, and
+ * ⋮, one menu with Tasks, Outputs, the chat's Settings and Share, under the topic chat's name.
  */
 @Composable
-fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> Unit, onSettings: (() -> Unit)? = null, onShare: (() -> Unit)? = null) {
+fun ChatHeaderActions(
+    topic: String?,
+    onAgent: (AgentTab) -> Unit,
+    onSettings: (() -> Unit)? = null,
+    onShare: (() -> Unit)? = null,
+    onCall: (() -> Unit)? = null,
+) {
     var menu by remember { mutableStateOf(false) }
-    val tasks = stringResource(R.string.tasks)
-    val waiting = stringResource(R.string.task_needs_you)
     Surface(
         shape = RoundedCornerShape(50),
         color = surfaceColors().glass,
@@ -343,15 +347,9 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
         border = BorderStroke(0.5.dp, surfaceColors().hair),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(
-                onClick = { onAgent(AgentTab.Tasks) },
-                modifier = Modifier.size(44.dp).semantics {
-                    contentDescription = tasks
-                    if (needsYou) stateDescription = waiting
-                },
-            ) {
-                BadgedBox(badge = { if (needsYou) Badge(containerColor = MaterialTheme.colorScheme.primary) }) {
-                    Icon(RomeIcons.Checklist, contentDescription = null, modifier = Modifier.size(22.dp))
+            if (onCall != null) {
+                IconButton(onClick = onCall, modifier = Modifier.size(44.dp)) {
+                    Icon(RomeIcons.Call, contentDescription = stringResource(R.string.voice_conversation), modifier = Modifier.size(22.dp))
                 }
             }
             Box {
@@ -363,6 +361,7 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
                     onDismiss = { menu = false },
                     label = topic,
                     actions = listOfNotNull(
+                        MenuAction(stringResource(R.string.tasks), RomeIcons.Checklist) { onAgent(AgentTab.Tasks) },
                         MenuAction(stringResource(R.string.outputs), RomeIcons.Document) { onAgent(AgentTab.Outputs) },
                         onSettings?.let { MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = it) },
                         onShare?.let { MenuAction(stringResource(R.string.share), RomeIcons.Share, onClick = it) },
