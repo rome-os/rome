@@ -23,10 +23,10 @@ export interface ToolTasksHost {
   /** Removes the tab, and the task chat tab beside it. */
   hide: () => void;
   /**
-   * Opens task chat `taskChatId` in the Chat tab, in place of the chat it
-   * showed, with Concierge chat `chatId`'s Tasks tab open too. Absent where
-   * the pane cannot sit beside the chat: the caller then opens the task chat
-   * as its page. `name` names the tab until the chat's own name is read.
+   * Opens task chat `taskChatId` of Concierge chat `chatId` in the Chat tab, in
+   * place of the chat it showed. Absent where the pane cannot sit beside the
+   * chat: the caller then opens the task chat as its page. `name` names the tab
+   * until the chat's own name is read.
    */
   openTask?: (chatId: string, taskChatId: string, name?: string) => void;
 }

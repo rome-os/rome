@@ -410,15 +410,13 @@ export function autoPlaceProjects(activate = false): string | null {
 }
 
 /**
- * Opens the one tab of view-state kind `type` on `targetId`, and chooses it
- * unless `activate` is false. An open tab of that kind keeps its place and
- * shows `targetId` in place of what it showed; otherwise the tab goes to the
- * end of the row. docs/domains/chats.md#side-panel
+ * Opens the one tab of view-state kind `type` on `targetId`, and chooses it.
+ * An open tab of that kind keeps its place and shows `targetId` in place of
+ * what it showed; otherwise the tab goes to the end of the row. docs/domains/chats.md#side-panel
  */
 export function openTab(
   type: Exclude<WidgetType, "app" | "desktop" | "projects">,
   targetId?: string,
-  activate = true,
 ): string {
   const current = getSnapshot();
   const existing = current.find((p) => p.type === type);
@@ -432,7 +430,7 @@ export function openTab(
     id = genId();
     persist([...current, withTarget({ id, type, order: nextOrder(current) }, targetId)]);
   }
-  if (activate) selectTool(id);
+  selectTool(id);
   return id;
 }
 

@@ -193,10 +193,9 @@ interface ToolWorkspaceProps {
   removeWidget: (id: string) => void;
   /**
    * Opens the one tab of view-state kind `type` on `targetId`, in its place
-   * when it is open and at the row's end when not, and chooses it unless
-   * `activate` is false.
+   * when it is open and at the row's end when not, and chooses it.
    */
-  openTab: (type: ViewTabType, targetId?: string, activate?: boolean) => void;
+  openTab: (type: ViewTabType, targetId?: string) => void;
   /** Closes the tab of view-state kind `type`. */
   closeTab: (type: ViewTabType) => void;
   /** A saved tab's name. */
@@ -381,12 +380,11 @@ export function ToolWorkspace({
     closeTab("tasks");
     closeTab("chat");
   }, [closeTab]);
-  // A task chat opens in the Chat tab, in place of the chat it showed, with
-  // its Concierge chat's Tasks tab open too.
+  // A task chat opens in the Chat tab, in place of the chat it showed. It opens
+  // no Tasks tab: the chat's Tasks button does, and one already open stays.
   const openTask = useCallback(
     (chatId: string, id: string, name = "") => {
       setChatMeta({ chatId: id, ownerId: chatId, name });
-      openTab("tasks", chatId, false);
       openTab("chat", id);
     },
     [openTab],

@@ -1237,7 +1237,7 @@ describe("ToolWorkspace Tasks tab", () => {
     expect(chatMounts.mock.calls).toEqual([["task-7"], ["task-9"]]);
   });
 
-  it("opens a linked task chat over a collapsed pane, with the Tasks tab beside it", async () => {
+  it("opens a linked task chat over a collapsed pane, with no Tasks tab", async () => {
     const user = userEvent.setup();
     const setCollapsed = rs.fn();
     render(
@@ -1248,14 +1248,18 @@ describe("ToolWorkspace Tasks tab", () => {
       />,
     );
     await user.click(screen.getByRole("button", { name: "Open task link" }));
-    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Book flights"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Book flights"]);
     expect(shows("Task chat task-9")).toBe(true);
     expect(setCollapsed).not.toHaveBeenCalled();
 
-    // The header's Tasks button shows the list; the Chat tab stays.
+    // The header's Tasks button opens the list; the Chat tab stays.
     await user.click(screen.getByRole("button", { name: "Show tasks" }));
     expect(selected("Tasks")).toBe(true);
-    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Book flights"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Book flights", "Tasks"]);
+    // With the list open, another task chat keeps both tabs in their places.
+    await user.click(screen.getByRole("button", { name: "Open task row" }));
+    expect(tabNames()).toEqual(["desktop", "projects", "Review PRs", "Tasks"]);
+    expect(selected("Review PRs")).toBe(true);
   });
 
   it("closes the Chat tab on its own, and when the chat is not found or deleted", async () => {
@@ -1263,26 +1267,28 @@ describe("ToolWorkspace Tasks tab", () => {
     render(<TasksHarness withTaskChat />);
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     await user.click(screen.getByRole("button", { name: "Close Book flights" }));
-    expect(tabNames()).toEqual(["desktop", "projects", "Tasks"]);
+    expect(tabNames()).toEqual(["desktop", "projects"]);
 
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     await user.click(screen.getByRole("button", { name: "Lose the chat" }));
-    expect(tabNames()).toEqual(["desktop", "projects", "Tasks"]);
+    expect(tabNames()).toEqual(["desktop", "projects"]);
 
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     await user.click(screen.getByRole("button", { name: "Delete chat task-9" }));
-    expect(tabNames()).toEqual(["desktop", "projects", "Tasks"]);
+    expect(tabNames()).toEqual(["desktop", "projects"]);
     expect(screen.getByRole("textbox", { name: "Chat draft" })).toBeTruthy();
   });
 
   it("keeps the Chat tab when the Tasks tab closes, and closes both when the chat goes", async () => {
     const user = userEvent.setup();
     render(<TasksHarness withTaskChat />);
+    await user.click(screen.getByRole("button", { name: "Show tasks" }));
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     await user.click(screen.getByRole("button", { name: "Close Tasks" }));
     expect(tabNames()).toEqual(["desktop", "projects", "Book flights"]);
     // The Concierge chat going asks the pane to hide its tabs.
-    await user.click(screen.getByRole("button", { name: "Open task link" }));
+    await user.click(screen.getByRole("button", { name: "Show tasks" }));
+    expect(tabNames()).toEqual(["desktop", "projects", "Book flights", "Tasks"]);
     await user.click(screen.getByRole("button", { name: "Hide tasks" }));
     expect(tabNames()).toEqual(["desktop", "projects"]);
   });
@@ -1307,6 +1313,7 @@ describe("ToolWorkspace Tasks tab", () => {
   it("hides the Chat tab with visibility and zero opacity, not display, so it keeps its scroll", async () => {
     const user = userEvent.setup();
     render(<TasksHarness withTaskChat />);
+    await user.click(screen.getByRole("button", { name: "Show tasks" }));
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     await user.click(screen.getByRole("tab", { name: "Tasks" }));
     const tab = document
@@ -1322,6 +1329,7 @@ describe("ToolWorkspace Tasks tab", () => {
   it("tells the task chat whether it is on screen, so a hidden one stops listening", async () => {
     const user = userEvent.setup();
     render(<TasksHarness withTaskChat />);
+    await user.click(screen.getByRole("button", { name: "Show tasks" }));
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     const active = () => screen.getByTestId("active task-9").textContent;
     expect(active()).toBe("true");
@@ -1338,11 +1346,11 @@ describe("ToolWorkspace Tasks tab", () => {
     const view = render(<TasksHarness withTaskChat />);
     await user.click(screen.getByRole("button", { name: "Open task link" }));
     // At once, the name it was opened with.
-    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Book flights"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Book flights"]);
     // The chat's own name wins once read, as after a rename.
     sessionNames.set("task-9", "Book direct flights to Lisbon");
     view.rerender(<TasksHarness withTaskChat />);
-    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Book direct flights to Lisbon"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Book direct flights to Lisbon"]);
     // A long name is cut by the tab, and its full text is the tab's title.
     expect(screen.getByRole("tab", { name: "Book direct flights to Lisbon" }).className).toContain(
       "max-w-48",
@@ -1350,14 +1358,14 @@ describe("ToolWorkspace Tasks tab", () => {
     // Opening another task chat renames the one tab.
     await user.click(screen.getByRole("button", { name: "Show tasks" }));
     await user.click(screen.getByRole("button", { name: "Open task row" }));
-    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Review PRs"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Review PRs", "Tasks"]);
   });
 
   it("calls the Chat tab Chat while its task chat has no name", async () => {
     const user = userEvent.setup();
     render(<TasksHarness withTaskChat />);
     await user.click(screen.getByRole("button", { name: "Open nameless task" }));
-    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Chat"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Chat"]);
   });
 
   it("opens task chats as pages once the pane takes the whole width", async () => {
@@ -1399,7 +1407,7 @@ describe("ToolWorkspace Tasks tab", () => {
       store.autoPlaceApp("notes");
       store.placeChatWidget("fork-1");
     });
-    expect(tabNames()).toEqual(["desktop", "projects", "Tasks", "Chat", "app"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Chat", "app"]);
     expect(selected("Chat")).toBe(true);
     expect(shows("Task chat fork-1")).toBe(true);
     expect(screen.queryByText("Task chat task-9")).toBeNull();
@@ -1500,7 +1508,7 @@ describe("ToolWorkspace Outputs tab", () => {
 
     await user.click(screen.getByRole("button", { name: "Show Concierge outputs" }));
     await user.click(screen.getByRole("button", { name: "Open source task" }));
-    expect(tabNames()).toEqual(["desktop", "projects", "Outputs", "Tasks", "Q3 report"]);
+    expect(tabNames()).toEqual(["desktop", "projects", "Outputs", "Q3 report"]);
     expect(selected("Q3 report")).toBe(true);
     expect(shows("Task chat task-8")).toBe(true);
   });
