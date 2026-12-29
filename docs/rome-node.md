@@ -1071,7 +1071,9 @@ switches, audit log and report, with `platform: "android"`. Its settings say
 Unlike the iPhone, it stays online in the background and with the screen locked while a
 Live access is on, and a notification says so. It goes offline when the last Live access is
 turned off, on sign-out, or when the user swipes the app out of Recents or force stops it,
-and comes back when the app is opened.
+and comes back when the app is opened. Rome does not keep the phone from sleeping, so a
+sleeping phone may answer late, and after a drop it may be offline until it next wakes.
+Replaced by another connection (4002), it waits and connects again as the desktop does.
 
 `device.status` answers with the iPhone's fields. Android differs in three values:
 

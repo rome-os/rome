@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
-import android.os.PowerManager
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -48,14 +47,6 @@ class PhoneService : Service() {
 
         fun stop(context: Context) {
             context.stopService(Intent(context, PhoneService::class.java))
-        }
-
-        /** For [NodeHost]. */
-        fun keepAwake(context: Context): AutoCloseable {
-            val lock = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "rome:phone")
-            lock.setReferenceCounted(false)
-            lock.acquire(60_000)
-            return AutoCloseable(lock::release)
         }
 
         fun notification(context: Context): Notification {

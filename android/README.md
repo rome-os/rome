@@ -42,7 +42,7 @@ The app connects the phone as a rome-node device (`node/`), as the iOS app does 
 
 `PhoneSession` is the one place that starts and stops this. `AppModel` gives it who is signed in and which Rome is open, or none while the AI data consent is missing, and everything below runs inside that session and ends with it. A request that is still running then is lost, and the agent asks again. The next session waits until the last one's requests are over.
 
-- `NodeHost` holds one WebSocket to the Rome Cloud Gateway with the app's own sign-in, while a Live access is on. After a drop it tries again by itself, at once when the phone gets a network or the app comes to the front. A phone removed from the account or replaced by a newer connection says so and tries again only then.
+- `NodeHost` holds one WebSocket to the Rome Cloud Gateway with the app's own sign-in, while a Live access is on. After a drop it tries again by itself, at once when the phone gets a network or the app comes to the front. One replaced by a newer connection comes back after a minute, twice as long each time that repeats, up to 30 minutes, as the desktop app does. A phone removed from the account says so and tries again only at the front or on a new network.
 - `PhoneService` keeps the app running in the background and behind the lock screen while that socket is up or on its way back, and shows "Rome is connected to this phone". There is no switch of its own: it stops with the last Live access, a sign-out or another Rome, and with the app.
 - `DeviceConnections` tells the open Rome what this phone offers and what is on (`PUT /api/device-connections`), at the start of a session and at each change.
 - `NodeAuditLog` writes each request down before it runs, never an answer, and keeps 30 days on the phone.
@@ -51,7 +51,7 @@ What the service does on Android:
 
 - Its type is `specialUse`. No other type fits a lasting connection to a server, and Android 15 stops `dataSync` after six hours a day. Google Play reviews this type; the app comes from its GitHub releases.
 - Swiping the app out of Recents, or Stop in the system's list of active apps, ends the service and the connection, and Android does not start it again. The next connection is when the app is opened.
-- In Doze a foreground service keeps its network. The processor still sleeps with the screen off, so `NodeHost` keeps it on for each request and for a reconnect, a minute at most.
+- In Doze a foreground service keeps its network. Rome never keeps the phone from sleeping (no wake lock). A sleeping phone may answer late, and one whose connection dropped in its sleep comes back when it next wakes or gets another network.
 - Connect asks for the notification and for unrestricted battery use, and connects whatever the answers. Without the notification the connection is the same, and from Android 13 the app is still in the system's list of active apps. Without unrestricted battery use some phones end the app in the background, so the connection's page keeps a row that asks again.
 
 Signing out turns every Live access off, clears the log and ends the session, and then takes the phone's connections off the Rome.

@@ -202,7 +202,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         deviceName = deviceName,
         gatewayUrl = auth::gatewayUrl,
         http = Http.client,
-        keepAwake = { PhoneService.keepAwake(application) },
     )
 
     /** This phone's device connections, reported to the open Rome. */
