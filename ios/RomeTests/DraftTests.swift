@@ -285,6 +285,8 @@ import Testing
         await killed.flush()
         let next = store()
         next.discardBlankChats()
+        // Not in a chat a Rome app starts with its own message.
+        #expect(await next.load(chat: DraftStore.blankChat(UUID()), alone: true) == nil)
         let draft = await next.load(chat: DraftStore.blankChat(UUID()))
         #expect(draft?.text == "Mid-create")
         #expect(draft?.photos.count == 1)

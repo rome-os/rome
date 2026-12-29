@@ -68,11 +68,12 @@ final class DraftStore {
 
     /// The chat's draft. Unsent slots merge into it, oldest first, except
     /// ones whose message is already in `transcript`; photos past four stay
-    /// in a kept slot for later. Photos decode off the main actor.
-    func load(chat: String, transcript: [SentMessage] = []) async -> Draft? {
+    /// in a kept slot for later. Photos decode off the main actor. A blank
+    /// chat takes back another blank chat's unsent message, unless `alone`.
+    func load(chat: String, transcript: [SentMessage] = [], alone: Bool = false) async -> Draft? {
         if let draft = pending[chat] { return draft }
         let folder = folder(chat)
-        let others = Self.isBlank(chat) ? blankFolders(except: chat) : []
+        let others = Self.isBlank(chat) && !alone ? blankFolders(except: chat) : []
         let skip = unsettled
         let root = root
         return await disk.value(nil) {
@@ -538,8 +539,9 @@ private struct ComposerDraft: ViewModifier {
         content
             .task(id: "\(chat)|\(ready)") {
                 guard ready, !restored else { return }
+                let alone = share.wrappedValue?.startsChat == true
                 if text.isEmpty && attachments.images.isEmpty,
-                   let draft = await store.load(chat: chat, transcript: transcript?.sentMessages ?? []) {
+                   let draft = await store.load(chat: chat, transcript: transcript?.sentMessages ?? [], alone: alone) {
                     // The chat changed or closed while it loaded: this draft is not its.
                     guard !Task.isCancelled else { return }
                     // Typed into while it loaded: what was typed wins.

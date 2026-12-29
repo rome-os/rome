@@ -618,7 +618,7 @@ struct MainShell: View {
             await Presentations.dismissAll()
             if newChat {
                 if let project = start.projectPath { workspace.newTopicFolders = [.project(project)] }
-                send(IncomingShare(text: start.text), to: .newChat)
+                send(IncomingShare(newChatText: start.text), to: .newChat)
             }
             if case .chat(let id, let page) = link { await openLinkedChat(id, page: page) }
             if case .connections(let service, let page) = link { openLinkedConnections(service, page: page) }

@@ -27,6 +27,15 @@ export function inIosAppWebView(userAgent: string): boolean {
   return /\bRomeiOS\//.test(userAgent);
 }
 
+/**
+ * Whether the dashboard renders in this window. Not in a frame of the iOS app's
+ * web view: that view holds one app by its page's address, and the dashboard in
+ * a frame could move to any other page, the list of apps too, out of its sight.
+ */
+export function dashboardRenders(userAgent: string, framed: boolean): boolean {
+  return !(framed && inIosAppWebView(userAgent));
+}
+
 /** Whether the page runs in a phone app's web view rather than a browser. */
 export function inPhoneAppWebView(userAgent: string): boolean {
   return PHONE_APP_WEB_VIEW.test(userAgent);

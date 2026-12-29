@@ -9,13 +9,17 @@ final class IncomingShare: Identifiable, Sendable {
     let text: String
     /// Something in the share could not be read.
     let missed: Bool
+    /// Written by a Rome app for a chat of its own: nothing else goes in it.
+    let startsChat: Bool
     /// Nil for a text alone.
     private let folder: URL?
 
-    init(text: String) {
+    /// The text a Rome app wrote for a new chat.
+    init(newChatText text: String) {
         files = []
         self.text = text
         missed = false
+        startsChat = true
         folder = nil
     }
 
@@ -38,6 +42,7 @@ final class IncomingShare: Identifiable, Sendable {
         }
         text = note.text
         missed = note.missed
+        startsChat = false
         self.folder = folder
     }
 
