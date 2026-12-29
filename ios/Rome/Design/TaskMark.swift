@@ -110,6 +110,8 @@ struct TaskChipRenderer: TextRenderer {
     var fill: Color = Palette.taskChip
     /// The web chip's corner (`rounded-4`).
     static let cornerRadius: CGFloat = 4
+    /// A device's, in a message and in the field (`DeviceBlock`).
+    static let deviceCornerRadius: CGFloat = 8
 
     func draw(layout: Text.Layout, in context: inout GraphicsContext) {
         for line in layout {
@@ -119,9 +121,9 @@ struct TaskChipRenderer: TextRenderer {
             var minX: CGFloat = 0
             var maxX: CGFloat = 0
             func drawFill() {
-                guard chip != nil else { return }
+                guard let id = chip else { return }
                 let rect = CGRect(x: minX, y: bounds.minY, width: maxX - minX, height: bounds.height)
-                let shape = Path(roundedRect: rect, cornerRadius: Self.cornerRadius, style: .continuous)
+                let shape = Path(roundedRect: rect, cornerRadius: id.hasPrefix(DeviceLink.prefix) ? Self.deviceCornerRadius : Self.cornerRadius, style: .continuous)
                 context.fill(shape, with: .color(fill))
                 chip = nil
             }

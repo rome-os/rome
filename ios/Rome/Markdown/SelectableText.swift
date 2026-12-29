@@ -41,6 +41,11 @@ struct SelectableTextStyle {
     func scaled(_ size: CGFloat) -> CGFloat { ScaledFont.scaled(size, for: dynamicTypeSize) }
 }
 
+extension NSAttributedString.Key {
+    /// What a run of selectable text copies as, where that is not its own characters.
+    static let copiesAs = NSAttributedString.Key("cc.romeos.copiesAs")
+}
+
 @MainActor
 enum SelectableText {
     /// The space between blocks, `MarkdownText`'s stack spacing.
@@ -74,9 +79,9 @@ enum SelectableText {
         for piece in DeviceLink.pieces(of: words) {
             switch piece {
             case .text(let text): out.append(plain(text, style: style))
-            case .device(_, let label):
+            case .device(_, let name, _):
                 let attributes = plain("x", style: style).attributes(at: 0, effectiveRange: nil)
-                appendDeviceChip("@\(label)", attributes: attributes, size: style.scaled(style.fontSize * 0.8), to: out)
+                appendDeviceChip(name, attributes: attributes, size: style.scaled(style.fontSize * 0.8), to: out)
             }
         }
         return out
@@ -84,15 +89,21 @@ enum SelectableText {
 
     /// A device link's chip, with the width it takes on screen: a space after
     /// text, then (from iOS 18) a no-break space, the mark, and the name
-    /// between no-break spaces.
+    /// between no-break spaces. It copies as `@name`.
     private static func appendDeviceChip(_ name: String, attributes: [NSAttributedString.Key: Any], size: CGFloat, to out: NSMutableAttributedString) {
         var lead = TaskLink.spacesChip(after: out.string.last) ? " " : ""
         if #available(iOS 18.0, *) { lead += "\u{00A0}" }
-        if !lead.isEmpty { out.append(NSAttributedString(string: lead, attributes: attributes)) }
-        var mark = attributes
-        mark[.attachment] = symbolMark(DeviceLink.symbol, size: size)
-        out.append(NSAttributedString(string: "\u{FFFC}", attributes: mark))
-        out.append(NSAttributedString(string: "\u{00A0}\(name)\u{00A0}", attributes: attributes))
+        let add = { (text: String, copy: String?) in
+            var attributes = attributes
+            attributes[.copiesAs] = copy
+            if text == "\u{FFFC}" { attributes[.attachment] = symbolMark(DeviceLink.symbol, size: size) }
+            out.append(NSAttributedString(string: text, attributes: attributes))
+        }
+        if !lead.isEmpty { add(lead, "") }
+        add("\u{FFFC}", "@")
+        add("\u{00A0}", "")
+        add(name, nil)
+        add("\u{00A0}", "")
     }
 
     /// The message's blocks as segments: each run of text blocks one text
@@ -133,8 +144,8 @@ enum SelectableText {
                 let size = level <= 1 ? style.fontSize + 4 : (level == 2 ? style.fontSize + 2 : style.fontSize)
                 let paragraph = paragraphStyle(lineSpacing: 3)
                 paragraph.paragraphSpacingBefore = 2
-                // No chips: `MarkdownText` draws a heading's task link as a link.
-                pieces.append(Piece(text: inline(text, size: style.scaled(size), weight: .semibold, color: style.color), style: paragraph))
+                // No chips: `MarkdownText` draws a heading's task or device link as a link.
+                pieces.append(Piece(text: inline(text, size: style.scaled(size), weight: .semibold, color: style.color, chips: false), style: paragraph))
             case .list(let ordered, let start, let items):
                 list(ordered: ordered, start: start, items: items, indent: 0, style: style, tasks: tasks, into: &pieces)
             case .quote(let text):
@@ -142,7 +153,7 @@ enum SelectableText {
                 paragraph.firstLineHeadIndent = quoteIndent
                 paragraph.headIndent = quoteIndent
                 // No chips, as in a heading.
-                pieces.append(Piece(text: inline(text, size: style.scaled(style.fontSize), weight: .regular, color: UIColor(Palette.sub)),
+                pieces.append(Piece(text: inline(text, size: style.scaled(style.fontSize), weight: .regular, color: UIColor(Palette.sub), chips: false),
                                     style: paragraph))
             case .code, .rule, .image, .table, .pictures, .diagram, .elementPick:
                 continue
@@ -238,9 +249,9 @@ enum SelectableText {
     /// SwiftUI gives its runs: bold, italic, code in monospace on its fill,
     /// links in the link colour. A link to a task chat this chat knows reads
     /// as the task chat's name on the chip's fill; its status mark is left out.
-    static func inline(_ source: String, size: CGFloat, weight: UIFont.Weight, color: UIColor, tasks: TaskLinkStore? = nil) -> NSAttributedString {
+    static func inline(_ source: String, size: CGFloat, weight: UIFont.Weight, color: UIColor, tasks: TaskLinkStore? = nil, chips: Bool = true) -> NSAttributedString {
         let styled = MarkdownParser.inline(source)
-        let chips = tasks != nil && source.contains(TaskLink.prefix)
+        let taskChips = chips && tasks != nil && source.contains(TaskLink.prefix)
         let out = NSMutableAttributedString()
         for run in styled.runs {
             var text = String(styled[run.range].characters)
@@ -251,13 +262,14 @@ enum SelectableText {
             ]
             if intent.contains(.code) { attributes[.backgroundColor] = UIColor(Palette.fill) }
             if intent.contains(.strikethrough) { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-            if DeviceLink.deviceId(ofHref: run.link?.absoluteString) != nil {
+            if chips, DeviceLink.deviceId(ofHref: run.link?.absoluteString) != nil {
                 attributes[.backgroundColor] = UIColor(Palette.taskChip)
-                appendDeviceChip(text.trimmingCharacters(in: .whitespacesAndNewlines), attributes: attributes, size: (size * 0.8).rounded(), to: out)
+                let written = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                appendDeviceChip(written.hasPrefix("@") ? String(written.dropFirst()) : written, attributes: attributes, size: (size * 0.8).rounded(), to: out)
                 continue
             }
             if let url = run.link {
-                if chips, let tasks, let id = TaskLink.chatId(of: url) {
+                if taskChips, let tasks, let id = TaskLink.chatId(of: url) {
                     let written = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     if let info = tasks.info[id] {
                         // As `MarkdownParser.chip` draws it: a space after
@@ -389,7 +401,15 @@ enum SelectableText {
     }
 
     /// What Copy writes for `text` taken from these strings: its line
-    /// breaks as newlines.
+    /// breaks as newlines, and a run with a `copiesAs` as that.
+    nonisolated static func copied(_ text: NSAttributedString) -> String {
+        var out = ""
+        text.enumerateAttribute(.copiesAs, in: NSRange(location: 0, length: text.length)) { value, range, _ in
+            out += value as? String ?? copied((text.string as NSString).substring(with: range))
+        }
+        return out
+    }
+
     nonisolated static func copied(_ text: String) -> String {
         // A task chip's mark is an attachment, which copies as nothing.
         text.replacingOccurrences(of: "\u{2028}", with: "\n").replacingOccurrences(of: "\u{FFFC}", with: "")
@@ -654,8 +674,8 @@ final class SelectingTextView: UITextView {
 
     /// Copy writes plain text.
     override func copy(_ sender: Any?) {
-        guard let range = Range(selectedRange, in: text ?? ""), let text else { return }
-        UIPasteboard.general.string = SelectableText.copied(String(text[range]))
+        guard selectedRange.length > 0, NSMaxRange(selectedRange) <= textStorage.length else { return }
+        UIPasteboard.general.string = SelectableText.copied(textStorage.attributedSubstring(from: selectedRange))
     }
 
     override func didMoveToWindow() {

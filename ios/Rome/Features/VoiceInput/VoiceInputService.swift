@@ -174,27 +174,57 @@ final class ComposerTextHandle {
     /// `selectedRange` is not that once the field has lost focus.
     var caret: NSRange?
 
-    /// Where spoken words go in `text`: the guardian's cursor, else the end.
+    /// Where spoken words go in `text`, a draft: the guardian's cursor, else the end.
     func cursor(in text: String) -> NSRange {
-        let length = (text as NSString).length
-        guard let caret, NSMaxRange(caret) <= length else { return NSRange(location: length, length: 0) }
-        return caret
+        let end = NSRange(location: (text as NSString).length, length: 0)
+        guard let caret else { return end }
+        guard let view, view.draft == text else { return NSMaxRange(caret) <= end.location ? caret : end }
+        // The view shows a device's link as one character.
+        guard NSMaxRange(caret) <= view.textStorage.length else { return end }
+        let before = { (at: Int) in DeviceBlock.draft(of: view.textStorage.attributedSubstring(from: NSRange(location: 0, length: at))).utf16.count }
+        let start = before(caret.location)
+        return NSRange(location: start, length: before(NSMaxRange(caret)) - start)
     }
 
-    /// Puts `original` back, selects `range`, and types `text` there: the
-    /// field's change handler sees typed text, and one undo removes it.
+    /// A range of a draft as the view has it.
+    static func shown(_ range: NSRange, of draft: String) -> NSRange {
+        let before = { (at: Int) in DeviceBlock.length(of: (draft as NSString).substring(to: at)) }
+        let start = before(range.location)
+        return NSRange(location: start, length: before(NSMaxRange(range)) - start)
+    }
+
+    /// Puts the draft `original` back, selects `range` of it, and types `text`
+    /// there: the field's change handler sees typed text, and one undo removes it.
     func type(_ text: String, replacing range: NSRange, in original: String) -> Bool {
         guard let view else { return false }
         typing = true
         defer { typing = false }
         view.isEditable = true
-        view.text = original
+        view.draft = original
+        let range = Self.shown(range, of: original)
         view.selectedRange = range
         view.insertText(text)
         // The next words go after these.
         caret = NSRange(location: range.location + (text as NSString).length, length: 0)
         view.delegate?.textViewDidChange?(view)
         return true
+    }
+
+    /// Puts a device in place of the `@` at `at`, as one block, and a space
+    /// after it unless there is one.
+    func pick(_ device: ChatDevice, at: Int) {
+        guard let view, let font = view.font, DeviceLink.starts(in: view.text, at: at) else { return }
+        let link = DeviceLink.markdown(name: device.name, id: device.id)
+        guard case .device(_, let name, _) = DeviceLink.pieces(of: link).first else { return }
+        let after = (view.text as NSString).substring(from: at + 1).first
+        typing = true
+        defer { typing = false }
+        view.selectedRange = NSRange(location: at, length: 1)
+        // Typed, so that undo takes it back; the character is the block's from then on.
+        view.insertText(after?.isWhitespace == true ? "\u{FFFC}" : "\u{FFFC} ")
+        view.textStorage.addAttribute(.attachment, value: DeviceBlock(link: link, name: name, font: font, traits: view.traitCollection), range: NSRange(location: at, length: 1))
+        caret = view.selectedRange
+        view.delegate?.textViewDidChange?(view)
     }
 }
 
@@ -268,7 +298,7 @@ final class VoiceInputController {
             handlers: .init(
                 onCapture: { [weak self] in self?.capturing = true },
                 onText: { [weak self] heard in
-                    let insertion = SpokenText.insertion(before: before, heard: heard, after: after)
+                    let insertion = SpokenText.insertion(before: DeviceLink.plain(before), heard: heard, after: DeviceLink.plain(after))
                     self?.show(insertion, before: before, after: after, text: text, handle: handle)
                 },
                 onDone: { [weak self] heard, stop in
@@ -321,9 +351,10 @@ final class VoiceInputController {
         finishListening()
         self.anchor = nil
         handle.view?.crossfade()
-        handle.view?.text = anchor.original
-        handle.view?.selectedRange = anchor.range
-        handle.caret = anchor.range
+        let range = ComposerTextHandle.shown(anchor.range, of: anchor.original)
+        handle.view?.draft = anchor.original
+        handle.view?.selectedRange = range
+        handle.caret = range
         text.wrappedValue = anchor.original
         if let chat { service.stopped(in: chat, nil) }
     }
@@ -396,7 +427,7 @@ final class VoiceInputController {
         let original = anchor.original as NSString
         let before = original.substring(to: anchor.range.location)
         let after = original.substring(from: NSMaxRange(anchor.range))
-        let insertion = SpokenText.insertion(before: before, heard: heard, after: after)
+        let insertion = SpokenText.insertion(before: DeviceLink.plain(before), heard: heard, after: DeviceLink.plain(after))
         if insertion.isEmpty {
             text.wrappedValue = anchor.original
         } else if !handle.type(insertion, replacing: anchor.range, in: anchor.original) {

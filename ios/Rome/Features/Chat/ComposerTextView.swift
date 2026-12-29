@@ -3,7 +3,8 @@ import UIKit
 
 /// The message field. A UIKit text view, because SwiftUI's field takes no
 /// pasted image before iOS 27: here Paste (the edit menu or ⌘V) hands images
-/// to `onPasteImages` and pastes text as usual.
+/// to `onPasteImages` and pastes text as usual. A device link in `text` shows as
+/// one block (`DeviceBlock`).
 struct ComposerTextView: UIViewRepresentable {
     @Binding var text: String
     @Binding var focused: Bool
@@ -28,9 +29,9 @@ struct ComposerTextView: UIViewRepresentable {
     /// Called on each change the guardian makes, typed, pasted or deleted. Text
     /// the app sets (a restored draft, a send clearing the field) is not one.
     var onEdit: () -> Void = {}
-    /// Gets the field's text and where its cursor is (UTF-16), nil while text
-    /// is selected, on each edit and each move of the cursor.
-    var onCursor: (String, Int?) -> Void = { _, _ in }
+    /// Gets the place in the view of an `@` just typed that can start a device's
+    /// name, and nil once the guardian edits on or moves the cursor.
+    var onAt: (Int?) -> Void = { _ in }
 
     var expanded = false
     var compactWidth: CGFloat = 240
@@ -66,15 +67,18 @@ struct ComposerTextView: UIViewRepresentable {
     func updateUIView(_ view: PastingTextView, context: Context) {
         context.coordinator.parent = self
         let font = Self.font(for: context.environment.dynamicTypeSize)
-        if view.font != font { view.font = font }
+        if view.font != font {
+            view.font = font
+            view.redrawBlocks()
+        }
         let inset = Self.verticalInset(lineHeight: font.lineHeight)
         if view.textContainerInset.top != inset {
             view.textContainerInset = UIEdgeInsets(top: inset, left: 0, bottom: inset, right: 0)
         }
         // While voice input listens, the view shows the words before the binding has them.
-        if editable, view.text != text {
+        if editable, view.draft != text {
             // Only the guardian's typing can put the field ahead of the binding.
-            if view.isFirstResponder { context.coordinator.showBinding(in: view) } else { view.text = text }
+            if view.isFirstResponder { context.coordinator.showBinding(in: view) } else { view.draft = text }
         }
         view.named = named
         if view.placeholder != placeholder {
@@ -172,6 +176,10 @@ struct ComposerTextView: UIViewRepresentable {
         var parent: ComposerTextView
 
         private var showing = false
+        /// Where the edit under way types an `@`.
+        private var typedAt: Int?
+        /// The `@` `onAt` last told of.
+        private var offered: Int?
 
         init(parent: ComposerTextView) { self.parent = parent }
 
@@ -186,44 +194,59 @@ struct ComposerTextView: UIViewRepresentable {
             showing = true
             DispatchQueue.main.async { [weak view] in
                 self.showing = false
-                guard let view, self.parent.editable, view.text != self.parent.text else { return }
-                view.text = self.parent.text
+                guard let view, self.parent.editable, view.draft != self.parent.text else { return }
+                view.draft = self.parent.text
                 view.invalidateIntrinsicContentSize()
             }
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
-            parent.editable || parent.handle?.typing == true
+            let typing = parent.handle?.typing == true
+            guard parent.editable || typing else { return false }
+            // Only picking puts a device in: a link that is pasted or dropped in is its text.
+            let plain = DeviceLink.plain(text)
+            if !typing, plain != text {
+                textView.selectedRange = range
+                textView.insertText(plain)
+                return false
+            }
+            typedAt = !typing && text == "@" ? range.location : nil
+            return true
         }
 
         func textViewDidChange(_ textView: UITextView) {
-            parent.text = textView.text
+            guard let textView = textView as? PastingTextView else { return }
+            parent.text = textView.draft
             parent.committedText?.wrappedValue = Self.committed(in: textView)
             parent.onEdit()
-            reportCursor(in: textView)
-            (textView as? PastingTextView)?.setNeedsDisplay()
+            let at = typedAt.flatMap { textView.markedTextRange == nil && textView.selectedRange == NSRange(location: $0 + 1, length: 0) && DeviceLink.starts(in: textView.text, at: $0) ? $0 : nil }
+            typedAt = nil
+            offer(at)
+            textView.setNeedsDisplay()
             if textView.isScrollEnabled { textView.scrollRangeToVisible(textView.selectedRange) }
         }
 
         /// The text minus the marked (uncommitted) range.
-        static func committed(in textView: UITextView) -> String {
-            guard let marked = textView.markedTextRange else { return textView.text }
+        static func committed(in textView: PastingTextView) -> String {
+            guard let marked = textView.markedTextRange else { return textView.draft }
             let start = textView.offset(from: textView.beginningOfDocument, to: marked.start)
             let length = textView.offset(from: marked.start, to: marked.end)
-            let text = textView.text as NSString
-            return text.replacingCharacters(in: NSRange(location: start, length: length), with: "")
+            let text = NSMutableAttributedString(attributedString: textView.textStorage)
+            text.deleteCharacters(in: NSRange(location: start, length: length))
+            return DeviceBlock.draft(of: text)
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             // Only the guardian's own: text the app sets moves the selection too.
             guard textView.isFirstResponder else { return }
             parent.handle?.caret = textView.selectedRange
-            reportCursor(in: textView)
+            if let offered, textView.selectedRange != NSRange(location: offered + 1, length: 0) { offer(nil) }
         }
 
-        private func reportCursor(in textView: UITextView) {
-            let range = textView.selectedRange
-            parent.onCursor(textView.text, range.length == 0 ? range.location : nil)
+        private func offer(_ at: Int?) {
+            guard at != offered else { return }
+            offered = at
+            parent.onAt(at)
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -256,6 +279,66 @@ final class PastingTextView: UITextView {
     /// The general pasteboard; tests give it their own.
     var pasteboard: UIPasteboard = .general
     private var laidOutSize: CGSize = .zero
+
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        textDragDelegate = self
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: PastingTextView, _) in view.redrawBlocks() }
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The view's text, with the link of each device it shows as a block.
+    var draft: String {
+        get { DeviceBlock.draft(of: textStorage) }
+        set {
+            guard newValue.contains(DeviceLink.prefix) || text.contains("\u{FFFC}") else {
+                text = newValue
+                return
+            }
+            let font = font ?? .systemFont(ofSize: 16), color = textColor ?? UIColor(Palette.fg)
+            attributedText = DeviceBlock.shown(newValue, font: font, color: color, traits: traitCollection)
+            // Of the whole view: an attributed text brings its own, and an empty one none.
+            self.font = font
+            textColor = color
+            typingAttributes = [.font: font, .foregroundColor: color]
+        }
+    }
+
+    /// Draws the blocks anew, for another text size or appearance.
+    func redrawBlocks() {
+        guard text.contains("\u{FFFC}"), let font else { return }
+        textStorage.beginEditing()
+        textStorage.enumerateAttribute(.attachment, in: NSRange(location: 0, length: textStorage.length)) { value, range, _ in
+            guard let block = value as? DeviceBlock else { return }
+            textStorage.addAttribute(.attachment, value: DeviceBlock(link: block.link, name: block.name, font: font, traits: traitCollection), range: range)
+        }
+        textStorage.endEditing()
+    }
+
+    /// The selection as other apps get it, a device as `@name`; nil without a device in it.
+    private var plainSelection: String? {
+        let selected = textStorage.attributedSubstring(from: selectedRange)
+        guard selected.string.contains("\u{FFFC}") else { return nil }
+        return DeviceLink.plain(DeviceBlock.draft(of: selected))
+    }
+
+    override func copy(_ sender: Any?) {
+        guard let plain = plainSelection else { return super.copy(sender) }
+        pasteboard.string = plain
+    }
+
+    override func cut(_ sender: Any?) {
+        guard let plain = plainSelection else { return super.cut(sender) }
+        pasteboard.string = plain
+        deleteBackward()
+    }
+
+    /// VoiceOver reads a device by its name.
+    override var accessibilityValue: String? {
+        get { text.contains("\u{FFFC}") ? DeviceLink.plain(draft) : super.accessibilityValue }
+        set { super.accessibilityValue = newValue }
+    }
 
     override var text: String! { didSet { setNeedsDisplay() } }
     override var font: UIFont? { didSet { setNeedsDisplay() } }
@@ -343,5 +426,14 @@ final class PastingTextView: UITextView {
             if fits(cut(mid)) { low = mid } else { high = mid - 1 }
         }
         return cut(low)
+    }
+}
+
+extension PastingTextView: UITextDragDelegate {
+    func textDraggableView(_ textDraggableView: any UIView & UITextDraggable, itemsForDrag dragRequest: any UITextDragRequest) -> [UIDragItem] {
+        let range = NSRange(location: offset(from: beginningOfDocument, to: dragRequest.dragRange.start), length: offset(from: dragRequest.dragRange.start, to: dragRequest.dragRange.end))
+        let dragged = textStorage.attributedSubstring(from: range)
+        guard dragged.string.contains("\u{FFFC}") else { return dragRequest.suggestedItems }
+        return [UIDragItem(itemProvider: NSItemProvider(object: DeviceLink.plain(DeviceBlock.draft(of: dragged)) as NSString))]
     }
 }

@@ -10291,6 +10291,16 @@
         }
       }
     },
+    "Choose a device" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择设备"
+          }
+        }
+      }
+    },
     "Choose app" : {
       "localizations" : {
         "zh-Hans" : {

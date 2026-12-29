@@ -489,7 +489,7 @@ enum MarkdownParser {
     /// before the tinted name.
     ///
     /// A link to a device, `[@name](#rome-device=ID)`, is the same chip with a
-    /// device mark and the link's own text, and opens nothing
+    /// device mark and the name without its `@`, and opens nothing
     /// (docs/domains/chats.md#device-link).
     @MainActor
     static func text(_ source: String, linksAsText: Bool, tasks: TaskLinkStore?, marks: TaskMarkStyle) -> Text {
@@ -518,7 +518,7 @@ enum MarkdownParser {
             let chip = if let task, let tasks {
                 chip(id: task, written: written, tasks: tasks, marks: marks, spaced: spaced)
             } else {
-                deviceChip(id: device ?? "", name: written, size: marks.size, color: Palette.fg, fill: Palette.taskChip, spaced: spaced)
+                deviceChip(id: device ?? "", name: written.hasPrefix("@") ? String(written.dropFirst()) : written, size: marks.size, color: Palette.fg, fill: Palette.taskChip, spaced: spaced)
             }
             previous = "\u{00A0}"
             out = out.map { $0 + chip } ?? chip
@@ -579,8 +579,8 @@ enum MarkdownParser {
             case .text(let text):
                 out = out + Text(verbatim: text)
                 previous = text.last
-            case .device(let id, let label):
-                out = out + deviceChip(id: id, name: "@\(label)", size: size, color: color, fill: fill, spaced: TaskLink.spacesChip(after: previous))
+            case .device(let id, let name, _):
+                out = out + deviceChip(id: id, name: name, size: size, color: color, fill: fill, spaced: TaskLink.spacesChip(after: previous))
                 previous = "\u{00A0}"
             }
         }
@@ -1032,6 +1032,8 @@ struct MarkdownText: View {
                 openTaskChat?.run((chatId: id, title: taskLinks?.info[id]?.name ?? ""))
                 return .handled
             }
+            // A device in a heading, a quote or a table is drawn as a link, and is no page either.
+            if DeviceLink.deviceId(ofHref: url.absoluteString) != nil { return .handled }
             return linkOpener?.run(url) ?? .systemAction
         })
         // The task chats this text names are watched for their chips while
