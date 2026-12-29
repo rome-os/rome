@@ -110,8 +110,8 @@ struct UnreadPillButton: View {
 }
 
 /// The one faint centered line of the transcript: the chat moving to another
-/// model, a renewed session and why, an automatic location share. Plain: not
-/// tappable.
+/// model, a renewed session and why, an automatic location share, a voice
+/// conversation that took place. Plain: not tappable.
 struct NoticeLine: View {
     let text: String
 

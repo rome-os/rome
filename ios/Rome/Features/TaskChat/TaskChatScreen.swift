@@ -257,6 +257,8 @@ private struct TaskChatRow: View, Equatable {
             ErrorLine(error: error)
         case .notice(_, let text):
             NoticeLine(text: text)
+        case .voiceCall(_, let seconds):
+            NoticeLine(text: MessagePart.voiceCallText(seconds: seconds))
         case .taskCard(_, _, let title, _, _):
             TaskCard(title: title) {}
         case .taskAsk, .sourceLabel:
