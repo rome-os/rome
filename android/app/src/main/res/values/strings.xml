@@ -184,7 +184,7 @@
     <string name="image">Image</string>
     <string name="diagram">Diagram</string>
     <string name="share">Share</string>
-    <!-- Share mode: picked turns as an image. -->
+    <!-- Share mode: picked turns as a link or an image. -->
     <string name="select_turn">Select turn</string>
     <string name="selected_count">%1$d selected</string>
     <string name="create_image">Create image</string>
@@ -194,6 +194,28 @@
     <string name="image_failed">Couldn\'t create the image.</string>
     <string name="image_saved">Saved to your photos</string>
     <string name="image_save_failed">Couldn\'t save the image.</string>
+    <string name="create_link">Create link</string>
+    <string name="share_link_failed">Couldn\'t create the link.</string>
+    <string name="share_file_changed">A file changed. Check the files and try again.</string>
+    <plurals name="share_files_included">
+        <item quantity="one">%d file goes with the link</item>
+        <item quantity="other">%d files go with the link</item>
+    </plurals>
+    <string name="share_files_refused">%1$d can\'t be shared</string>
+    <string name="share_files_failed">Couldn\'t check the files</string>
+    <string name="share_files_failed_note">A link made now carries none.</string>
+    <string name="share_files_note">Anyone with the link can open a copy of each file as it is now.</string>
+    <string name="share_file_place">No. %1$d</string>
+    <string name="share_refused">This file can\'t be shared</string>
+    <string name="share_refused_memory">In Rome\'s memory, which is never shared</string>
+    <string name="share_refused_unknown_source">Rome can\'t tell which file this is a copy of</string>
+    <string name="share_refused_missing">The file is gone</string>
+    <string name="share_refused_too_large">Larger than 100 MB</string>
+    <string name="share_refused_on_connection">Files in this chat can\'t be shared</string>
+    <string name="share_refused_outside_projects">Leads outside the projects folder</string>
+    <string name="share_refused_sensitive">May hold passwords or keys</string>
+    <string name="share_refused_folder">A folder can\'t go with the link</string>
+    <string name="share_refused_not_on_rome">Not in Rome\'s project files, such as a file on your computer</string>
     <string name="view_original">View original (%1$s MB)</string>
     <string name="page_of">%1$d of %2$d</string>
 

@@ -826,6 +826,24 @@ data class ChatShareLink(
     val known: Boolean get() = kind == null || kind == "chat" || kind == "file"
 }
 
+/** A file the picked turns link to (`POST /chat/sessions/:id/share/files`), as `packages/api-types/src/shares.ts` has it. */
+@Serializable
+data class ChatShareFile(
+    /** Names the file when the link is made. */
+    val id: String,
+    val name: String,
+    /** The path the messages link it by, which tells files of one name apart. */
+    val link: String? = null,
+    val fileKind: String? = null,
+    /** In bytes; null for a file that cannot go with a link. */
+    val size: Long? = null,
+    /** Why it cannot go with a link; null when it can. */
+    val reason: String? = null,
+)
+
+@Serializable
+data class ChatShareFiles(val files: List<ChatShareFile> = emptyList())
+
 /**
  * One hit of `GET /chat/sessions/search`: a chat and its newest message that holds every word
  * of the search. The server answers one hit per chat, newest first.

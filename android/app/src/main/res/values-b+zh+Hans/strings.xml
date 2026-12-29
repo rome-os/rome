@@ -191,6 +191,27 @@
     <string name="image_failed">图片没有生成成功。</string>
     <string name="image_saved">已保存到相册</string>
     <string name="image_save_failed">图片没有保存成功。</string>
+    <string name="create_link">生成链接</string>
+    <string name="share_link_failed">链接没有生成成功。</string>
+    <string name="share_file_changed">有文件发生了变化。请查看文件后重试。</string>
+    <plurals name="share_files_included">
+        <item quantity="other">链接会带上 %d 个文件</item>
+    </plurals>
+    <string name="share_files_refused">%1$d 个不能分享</string>
+    <string name="share_files_failed">无法检查文件</string>
+    <string name="share_files_failed_note">现在生成的链接不会带任何文件。</string>
+    <string name="share_files_note">任何拿到链接的人都能打开这些文件此刻的副本。</string>
+    <string name="share_file_place">第 %1$d 个</string>
+    <string name="share_refused">这个文件不能分享</string>
+    <string name="share_refused_memory">记忆里的文件不会分享</string>
+    <string name="share_refused_unknown_source">Rome 无法确定这是哪个文件的副本</string>
+    <string name="share_refused_missing">文件已不存在</string>
+    <string name="share_refused_too_large">超过 100 MB</string>
+    <string name="share_refused_on_connection">这个对话里的文件不能分享</string>
+    <string name="share_refused_outside_projects">指向项目文件夹之外</string>
+    <string name="share_refused_sensitive">可能含有密码或密钥</string>
+    <string name="share_refused_folder">文件夹不能随链接分享</string>
+    <string name="share_refused_not_on_rome">不在 Rome 的项目文件里，例如只在你电脑上的文件</string>
     <string name="view_original">查看原图（%1$s MB）</string>
     <string name="page_of">第 %1$d 张，共 %2$d 张</string>
 

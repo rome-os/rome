@@ -165,6 +165,8 @@ fun FloatingChatHeader(
     menuDot: Boolean = false,
     /** The chat's Settings, in the overflow menu; null while the chat has none to show (a blank new chat). */
     onSettings: (() -> Unit)? = null,
+    /** Opens share mode, in the overflow menu; null while the chat has nothing to share. */
+    onShare: (() -> Unit)? = null,
     /** The Rome is still opening (what shows is what this phone kept): the drawer button turns. */
     opening: Boolean = false,
     /** An app chat's app icon, drawn at the size given, in place of the mascot; [name] is then the app's. */
@@ -220,7 +222,7 @@ fun FloatingChatHeader(
                         Icon(RomeIcons.Close, contentDescription = null)
                     }
                 } else {
-                    ChatHeaderActions(topic, needsYou, onAgent, onSettings)
+                    ChatHeaderActions(topic, needsYou, onAgent, onSettings, onShare)
                 }
             }
         }
@@ -327,10 +329,10 @@ private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Un
 
 /**
  * The header's right: one glass capsule with Tasks, which shows a dot while a task needs the
- * guardian, and ⋮, one menu with Outputs, then the chat's Settings, under the topic chat's name.
+ * guardian, and ⋮, one menu with Outputs, the chat's Settings and Share, under the topic chat's name.
  */
 @Composable
-fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> Unit, onSettings: (() -> Unit)? = null) {
+fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> Unit, onSettings: (() -> Unit)? = null, onShare: (() -> Unit)? = null) {
     var menu by remember { mutableStateOf(false) }
     val tasks = stringResource(R.string.tasks)
     val waiting = stringResource(R.string.task_needs_you)
@@ -363,6 +365,7 @@ fun ChatHeaderActions(topic: String?, needsYou: Boolean, onAgent: (AgentTab) -> 
                     actions = listOfNotNull(
                         MenuAction(stringResource(R.string.outputs), RomeIcons.Document) { onAgent(AgentTab.Outputs) },
                         onSettings?.let { MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = it) },
+                        onShare?.let { MenuAction(stringResource(R.string.share), RomeIcons.Share, onClick = it) },
                     ),
                 )
             }
