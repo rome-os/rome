@@ -2233,6 +2233,7 @@ final class DemoBackend: RomeBackend {
             parts([
                 .object(["type": .string("pending_interaction"), "toolUseId": .string("ai-1"), "appId": .string("rome"), "render": .object(["componentId": .string("ai-tools-card"), "builtin": .bool(true)])]),
                 .object(["type": .string("quota_switch"), "from": .string("claude"), "to": .string("codex"), "model": .string("GPT-5")]),
+                .object(["type": .string("voice_call"), "seconds": .number(125)]),
                 .object(["type": .string("poll_card"), "question": .string("?")]),
             ], at: at(11, 2), session: routine),
             // The AI tools card was answered on the web: its row says Done.
