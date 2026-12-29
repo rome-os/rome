@@ -761,6 +761,23 @@ describe("Webchat API", () => {
     });
   });
 
+  it("hands out a stored voice conversation as a status line, on every page", async () => {
+    const app = createWebchatRuntime(deps).routes;
+    await deps.webchatRepo.createSession("called", "Called");
+    await deps.webchatRepo.addBackendMessage("called", "call", [
+      { type: "voice_call", seconds: 7 } as never,
+    ]);
+    const read = async (query: string) =>
+      (await (await app.request(`/chat/sessions/called/messages${query}`)).json()) as unknown;
+    const [whole] = (await read("")) as { content: string }[];
+    const { messages } = (await read("?limit=10")) as { messages: { content: string }[] };
+    for (const { content } of [whole!, messages[0]!]) {
+      expect(JSON.parse(content)).toMatchObject([
+        { type: "status_line", text: { en: "Voice conversation 0:07" } },
+      ]);
+    }
+  });
+
   it("refuses a turn that carries Rome's own status line", async () => {
     const app = createWebchatRuntime(deps).routes;
     await deps.webchatRepo.createSession("forged", "Forged");

@@ -91,10 +91,10 @@ describe("the shared transcript part samples", () => {
   });
 
   it("add no text-only kind beside the status line", () => {
-    // The two others are older than it. A new text-only status is a
+    // The model switch is older than it. A new text-only status is a
     // `status_line` with its own words, so this list does not grow.
     const lines = all.filter(({ draws }) => draws === "line").map(({ part }) => part.type);
-    expect(lines.sort()).toEqual(["quota_switch", "status_line", "voice_call"]);
+    expect(lines.sort()).toEqual(["quota_switch", "status_line"]);
     for (const { draws, why } of all) expect(Boolean(why)).toBe(draws === "card");
   });
 

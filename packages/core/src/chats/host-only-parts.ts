@@ -10,9 +10,8 @@
  * that owns the action that showed it. A card the agent waits on is a widget
  * too, and an event on it can answer the agent, so only the drain writes one.
  * A provider failure card and an outage notice change the default provider
- * and resend turns, so only the host writes them. A voice call's line says how
- * long Rome was on the call, and a status line is Rome's own word on what
- * happened in the chat.
+ * and resend turns, so only the host writes them. A status line is Rome's own word on
+ * what happened in the chat, and a stored `voice_call` reads as one.
  */
 const HOST_ONLY_PART_TYPES: ReadonlySet<string> = new Set([
   "routine_draft_card",
