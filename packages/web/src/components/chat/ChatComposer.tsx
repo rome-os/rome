@@ -94,6 +94,7 @@ import type { DraftDeviceFolder } from "@/lib/device-folder";
 import type { DictationStop } from "@/lib/voice-input/dictation";
 
 export interface ChatComposerSnapshot {
+  geminiRevision?: string;
   text: string;
   uploads: PendingUpload[];
   largeModelSelection?: string;
@@ -328,6 +329,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     track: trackUpload,
   } = usePendingAttachments(draft.saved?.uploads ?? storedDraft?.uploads);
 
+  // Bind the draft to the login at selection, not a later status refresh.
+  const pickedRevision = useRef<string | undefined>(undefined);
   const [largeModelSelection, setLargeModelSelection] = useState(DEFAULT_LARGE_MODEL_SELECTION);
   const textOnly =
     plainText || openCodeChat || (newWebChat && !!openCodeCandidate(largeModelSelection));
@@ -604,6 +607,9 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     async (next: string) => {
       if (uploadInFlightRef.current) return;
       if (openCodeCandidate(next) && !allowOpenCode) return;
+      pickedRevision.current = openCodeCandidate(next)
+        ? defaults?.geminiPilot?.revision
+        : undefined;
       setLargeModelSelection(next);
       setComposerError(null);
       if (openCodeCandidate(next)) return;
@@ -613,7 +619,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       }
       invalidateSettings();
     },
-    [t, invalidateSettings, allowOpenCode],
+    [t, invalidateSettings, allowOpenCode, defaults?.geminiPilot?.revision],
   );
 
   const updateReasoningEffort = useCallback(
@@ -686,6 +692,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           text: trimmed,
           uploads: pendingUploads,
           largeModelSelection: draftModelSelection,
+          ...(openCodeCandidate(draftModelSelection) && { geminiRevision: pickedRevision.current }),
           reasoningEffort,
           projectPath: draftProjectName,
           deviceFolder: draftDeviceFolder ?? undefined,
@@ -769,6 +776,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       text,
       uploads,
       largeModelSelection: draftModelSelection,
+      ...(openCodeCandidate(draftModelSelection) && { geminiRevision: pickedRevision.current }),
       reasoningEffort,
       projectPath: draftProjectName,
       deviceFolder: draftDeviceFolder ?? undefined,

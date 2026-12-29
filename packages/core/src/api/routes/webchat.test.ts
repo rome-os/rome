@@ -5713,15 +5713,16 @@ describe("Webchat API", () => {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         });
+      const selection = { largeModelSelection: "opencode/google-ai-plan/gemini-4-neon" };
       const create = async () => {
-        const res = await post("", {
-          largeModelSelection: "opencode/google-ai-plan/gemini-4-neon",
-        });
+        const res = await post("", { ...selection, geminiRevision: pilot.connection.revision() });
         expect(res.status).toBe(200);
         return ((await res.json()) as { id: string }).id;
       };
       try {
         await pilot.restore();
+        const picked = pilot.connection.revision();
+        expect((await post("", selection)).status).toBe(409);
         const empty = await create(),
           used = await create();
         const upload = new FormData();
@@ -5749,6 +5750,8 @@ describe("Webchat API", () => {
         await pilot.connection.disconnect(pilot.connection.revision());
         signedIn = true;
         await pilot.restore();
+        expect((await post("", { ...selection, geminiRevision: picked })).status).toBe(409);
+        await create();
         for (const id of [empty, used]) {
           const before = await deps.webchatRepo.getMessageCount(id);
           expect((await post("/" + id + "/turns", { text: "refuse" })).status).toBe(409);

@@ -429,6 +429,7 @@ export interface ChatStart {
 }
 
 export interface NewChatBody {
+  geminiRevision?: string;
   name?: string;
   projectName?: string | null;
   projectPath?: string | null;
@@ -3426,7 +3427,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     const candidate = openCodeCandidate(body.largeModelSelection);
     const pilot = candidate ? deps.geminiPilot : undefined;
-    const revision = pilot?.revision();
     if (candidate) {
       if (deps.geminiPilot && !guardianSignedIn(await currentSessionActor()))
         return answer({ error: "Unavailable" }, 403);
@@ -3496,7 +3496,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     const storedAgentName = requestedAgent?.name ?? null;
 
-    if (pilot && !pilot.admit(id, revision)) return answer(newChatRequired, 409);
+    if (pilot && !pilot.admit(id, body.geminiRevision))
+      return answer(
+        { error: "The Gemini connection changed. Refresh and select Gemini again." },
+        409,
+      );
     await deps.webchatRepo.createSession(
       id,
       name,

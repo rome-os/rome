@@ -272,7 +272,6 @@ export interface ApiDeps {
   geminiPilot?: {
     status(): { connected: boolean; pending: boolean; revision?: string; cleanupOnly?: boolean };
     refresh(): Promise<void>;
-    revision(): string | undefined;
     admit(chatId: string, revision: string | undefined): boolean;
     permit(chatId: string): object | undefined;
     start(): Promise<{ url: string; attemptId: string } | undefined>;

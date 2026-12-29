@@ -67,7 +67,12 @@ function mockComposerFetch(options: RenderComposerOptions = {}) {
   return rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url === "/api/ai-tools/default" && options.newChatModels)
-      return Response.json({ defaultProvider: { newChatModels: options.newChatModels } });
+      return Response.json({
+        defaultProvider: {
+          newChatModels: options.newChatModels,
+          geminiPilot: { revision: "chosen" },
+        },
+      });
     if (url === "/api/settings") {
       const settings = options.settingsPromise ? await options.settingsPromise : options.settings;
       return Response.json({ guardianName: "Ada", ...settings });
@@ -1346,6 +1351,7 @@ describe("composer model picker in an open chat", () => {
     }
     expect(onSend.mock.calls[0][0].agentMention).toBeFalsy();
     expect(onSend.mock.calls[0][0].largeModelSelection).toBe(id);
+    expect(onSend.mock.calls[0][0].geminiRevision).toBe("chosen");
     expect(onSend.mock.calls[0][0].reasoningEffort).toBeUndefined();
   });
 
