@@ -1,6 +1,6 @@
 // Who in Rome asks for GitHub's events: the actions of watch-actions.ts, and a wait on an
-// event (`defer`, and a search of the event catalog that names a target). Each keeps its
-// subscriptions apart by their ids. Contract: docs/architecture/github-watch.md.
+// event (`defer`). Each keeps its subscriptions apart by their ids.
+// Contract: docs/architecture/github-watch.md.
 
 import type { EventFilterCondition } from "@rome-os/app-runtime";
 import { Data, Effect, Result } from "effect";
@@ -31,10 +31,7 @@ const REPO_FIELD = "repository.full_name";
 const ORG_FIELD = "organization.login";
 
 export interface GithubSubscriptionsDeps {
-  connections: Pick<
-    Connections,
-    "accountFor" | "callTool" | "events" | "list" | "subscribe" | "unsubscribe"
-  >;
+  connections: Pick<Connections, "accountFor" | "callTool" | "list" | "subscribe" | "unsubscribe">;
   /** Every subscription to GitHub, whoever made it. */
   subscriptions(): readonly Subscription[];
   /** The relay mailbox's URL, or null while there is none. */
@@ -112,32 +109,6 @@ export function githubSubscriptions({
         sameAccount(each.account, account) &&
         keyOf(targetOf(each)) === keyOf(target) &&
         [event, EVERY_EVENT].includes(each.event),
-    );
-
-  /** What a wait would meet, without asking GitHub. */
-  const check = (
-    named: string | undefined,
-    target: GithubTarget,
-    event: string,
-  ): Effect.Effect<WaitAnswer> =>
-    accountFor(named).pipe(
-      Effect.map((account): WaitAnswer => {
-        const { state } =
-          connections
-            .list()
-            .find((each) => each.service === SERVICE && sameAccount(each.account, account)) ?? {};
-        return state === "needs_reconnect"
-          ? {
-              ok: false,
-              error:
-                "github_connection_broken: GitHub needs reconnecting. Ask the guardian to reconnect it in Settings → Connections.",
-            }
-          : {
-              ok: true,
-              subscription: isSubscribed(account, target, event) ? "active" : "inactive",
-            };
-      }),
-      Effect.catch(({ message }) => Effect.succeed<WaitAnswer>({ ok: false, error: message })),
     );
 
   const wait = (
@@ -257,29 +228,22 @@ export function githubSubscriptions({
       };
     },
 
-    /** GitHub's events as `defer` and the event catalog know them. */
+    /** GitHub's events as `defer` knows them. */
     source() {
       return {
         appId: PUBLISHER,
         events: `${TOPIC_PREFIX}*`,
-        types: connections
-          .events()
-          .flatMap(({ service, name }) =>
-            service === SERVICE && name !== EVERY_EVENT ? name : [],
-          ),
         keys: [[REPO_FIELD], [ORG_FIELD]],
-        /** Checks, or makes, what a wait on one event needs, for the target its filter names. */
+        /** Makes what a wait on one event needs, for the target its filter names. */
         ensure: async ({
           eventName,
           filter,
           account,
-          dryRun,
         }: {
           eventName: string;
           /** Whose events. It may be left out while GitHub has one account. */
           account?: string;
           filter: readonly EventFilterCondition[];
-          dryRun: boolean;
         }): Promise<WaitAnswer> => {
           const event = eventName.slice(TOPIC_PREFIX.length);
           const target = targetIn(filter);
@@ -288,7 +252,6 @@ export function githubSubscriptions({
               ok: false,
               error: `${eventName} needs a filter on ${REPO_FIELD} (owner/name) or ${ORG_FIELD}`,
             };
-          if (dryRun) return Effect.runPromise(check(account, target, event));
           const done = await Effect.runPromise(Effect.result(wait(account, target, event)));
           if (Result.isSuccess(done)) return done.success;
           log.error("a wait on a GitHub event could not subscribe", {

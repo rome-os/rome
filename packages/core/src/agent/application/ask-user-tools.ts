@@ -30,10 +30,13 @@ const DEFER_DESCRIPTION =
   "merged, a reply): it wakes as soon as a matching event-bus event is published, once, on the first match. ";
 
 const DEFER_EVENT_CATALOG =
-  "Look up the event name and payload fields with the system:search_event_catalog action first. ";
+  "Look up the event name with the system:search_event_catalog action first. An event of a third-party app " +
+  "connected through Composio is not in it: find it with connector:connector_event_search and read its event name " +
+  "with connector:connector_event_schema. Subscribe with connector:connector_event_subscribe only when defer " +
+  "warns that nothing declares the event. ";
 
 const DEFER_EVENTS =
-  "For a `subscribable` type, filter on one of its `keys` (e.g. repository.full_name); defer then subscribes " +
+  "For a GitHub event, filter on repository.full_name or organization.login; defer then subscribes " +
   "at the provider and fails with the reason if it can't. Events are not replayed and a new subscription " +
   "only sees future events: after an event defer, check the current state once more, and if what you're " +
   "waiting for already happened, handle it now. ";
@@ -133,7 +136,7 @@ function deferTool(defer: DeferTool, turn: TurnFacts, run: RomeToolRunner): Rome
             eventName: {
               type: "string",
               description:
-                "The exact event type, from system:search_event_catalog, e.g. provider:event:github.workflow_run.",
+                "The exact event type, provider:event:<service>.<name> of a result of system:search_event_catalog, e.g. provider:event:github.workflow_run.",
             },
             account: {
               type: "string",

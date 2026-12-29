@@ -59,7 +59,6 @@ import { ApprovalHandler } from "../apps/actions/approval-handler.js";
 import { createBackendTurnRunner } from "../app-host/backend-turn.js";
 import { RoutineEngine } from "../routines/engine.js";
 import { systemClock } from "../lib/clock.js";
-import { EventCatalog } from "../event-catalog.js";
 import { Permissions } from "../access/permissions.js";
 import { loadAppPermissions } from "../apps/app-permissions.js";
 import { COOKIE_NAME, createSession } from "../access/auth.js";
@@ -833,7 +832,6 @@ export async function buildTestDeps(
         createNodeClient(createNodeConfig({ directory: join(appDomainRoot, "rome-node") })),
     }),
     routineEngine,
-    eventCatalog: new EventCatalog(),
     appCatalog,
     ogImageStore,
     appManager,

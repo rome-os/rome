@@ -101,7 +101,6 @@ import { appStoreRoutes } from "./routes/app-store.js";
 import { showcasePresetRoutes } from "./routes/showcase-presets.js";
 import { shareRoutes } from "./routes/share.js";
 import { routinesRoutes } from "./routes/routines.js";
-import { eventCatalogRoutes } from "./routes/event-catalog.js";
 import { favorRoutes } from "./routes/favors.js";
 import { sessionsRoutes } from "./routes/sessions.js";
 import { SessionQueryRepository } from "../db/repositories/session-query.js";
@@ -239,7 +238,6 @@ export function buildApp(
   api.route("/", appKeysRoutes(deps));
   api.route("/", vaultRoutes(deps));
   api.route("/", routinesRoutes(deps));
-  api.route("/", eventCatalogRoutes(deps));
   for (const feature of deps.features ?? []) api.route("/", feature.routes);
   api.route("/", assistantsRoutes(deps));
   api.route("/", webhookInvocationsRoutes(deps));

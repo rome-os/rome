@@ -1,13 +1,16 @@
-import type { EventCatalogEntry, EventFilterCondition } from "@rome-os/app-runtime";
+import type { EventFilterCondition } from "@rome-os/app-runtime";
 import { matchesSource } from "../routines/event-bus-trigger-provider.js";
 import type { RomeAppEventSource } from "../apps/types.js";
 import { createLogger } from "../logger.js";
 
 const log = createLogger("event-sources");
 
+/** Of the names of services' events, whoever delivers them. */
+const SERVICE_EVENT_PREFIX = "provider:event:";
+
 /** An `eventSources` entry from an enabled app's app.yaml, tagged with the app,
  *  or an event core itself delivers. */
-export type DeclaredEventSource = Omit<RomeAppEventSource, "ensureAction"> & {
+export type DeclaredEventSource = Omit<RomeAppEventSource, "ensureAction" | "types"> & {
   /** Who publishes it. */
   appId: string;
 } & (
@@ -20,14 +23,12 @@ export type DeclaredEventSource = Omit<RomeAppEventSource, "ensureAction"> & {
           filter: EventFilterCondition[];
           /** The account whose events are waited for. Left out, the service has one. */
           account?: string;
-          dryRun: boolean;
         }): Promise<{ ok: true; subscription: string } | { ok: false; error: string }>;
       }
   );
 
 /** Runs the source's `ensureAction`. Injected so the caller decides who the
- * call is attributed to (the agent turn for `defer`, the system for a
- * catalog lookup). Throws, or returns an `error` status, on failure. */
+ * call is attributed to. Throws, or returns an `error` status, on failure. */
 export type RunEnsureAction = (
   actionName: string,
   args: Record<string, unknown>,
@@ -44,8 +45,6 @@ export interface EventSourcesDeps {
   /** Core's own, then the declared sources of every enabled app, read live on
    * each call so an install or disable takes effect without a restart. */
   listSources: () => DeclaredEventSource[];
-  /** Whether a producer has emitted this type since boot. */
-  isKnownEventType: (eventName: string) => boolean;
   /** The account a wait on an event means, or why it means none
    * (connections/connection-layer/event-account.ts). */
   eventAccountFor?: (eventName: string, account?: string) => { account?: string; error?: string };
@@ -75,25 +74,11 @@ export class EventSources {
     return matches[0];
   }
 
-  /** One catalog entry per declared type, or the event itself when a source
-   * declares one exact name, so it is discoverable before its first emission. */
-  declaredEntries(): EventCatalogEntry[] {
-    return this.deps.listSources().flatMap((source) =>
-      (source.events.includes("*") ? source.types : [""]).map((type) => ({
-        eventType: source.events.replaceAll("*", type),
-        appId: source.appId,
-        subscribable: true,
-        keys: source.keys,
-      })),
-    );
-  }
-
   /**
    * Make sure an event wait can fire. A declared event subscribes at the
    * provider (or confirms the subscription exists), and the wait fails when it
-   * can't. An undeclared event is accepted; when nothing has emitted it since
-   * boot the result carries a warning, because the catalog starts empty on
-   * every boot and can't tell a typo from an event that just hasn't happened.
+   * can't. An undeclared event is accepted. One named as a service's carries a
+   * warning, and any other is an app's own.
    */
   async prepareWait(
     eventName: string,
@@ -105,12 +90,13 @@ export class EventSources {
     if (error !== undefined) return { ok: false, error };
     const source = this.sourceFor(eventName);
     if (!source) {
-      if (this.deps.isKnownEventType(eventName)) return { ok: true };
+      if (!eventName.startsWith(SERVICE_EVENT_PREFIX)) return { ok: true };
       return {
         ok: true,
         warning:
-          `Nothing has emitted "${eventName}" since Rome started, and no app declares it. ` +
-          "The wait is set; if the name may be wrong, check it with system:search_event_catalog.",
+          `Neither Rome nor an app declares "${eventName}". The wait is set, but the name may be ` +
+          "wrong: check it with system:search_event_catalog. An event of an app connected through " +
+          "Composio only arrives once connector:connector_event_subscribe subscribed to it.",
       };
     }
     // One subscribing call per source at a time: a provider subscription is
@@ -118,27 +104,10 @@ export class EventSources {
     // two at once can drop each other's event.
     const result = await this.serialized(
       `${source.appId}:${source.ensureAction ?? source.events}`,
-      () => this.ensure(source, eventName, filter, run, false, account),
+      () => this.ensure(source, eventName, filter, run, account),
     );
     if (!result.ok) return result;
     return { ok: true, subscription: result.subscription as Subscription };
-  }
-
-  /** Ask the source whether it already delivers `eventName` for the target in
-   * `filter`, without subscribing. */
-  async probe(
-    eventName: string,
-    filter: EventFilterCondition[],
-    run: RunEnsureAction,
-    asked?: string,
-  ): Promise<{ ok: true; active: boolean } | { ok: false; error: string }> {
-    const { account, error } = this.deps.eventAccountFor?.(eventName, asked) ?? {};
-    if (error !== undefined) return { ok: false, error };
-    const source = this.sourceFor(eventName);
-    if (!source) return { ok: false, error: `No app declares "${eventName}"` };
-    const result = await this.ensure(source, eventName, filter, run, true, account);
-    if (!result.ok) return result;
-    return { ok: true, active: result.subscription === "active" };
   }
 
   private serialized<T>(key: string, task: () => Promise<T>): Promise<T> {
@@ -156,23 +125,22 @@ export class EventSources {
     eventName: string,
     filter: EventFilterCondition[],
     run: RunEnsureAction,
-    dryRun: boolean,
     account?: string,
   ): Promise<{ ok: true; subscription: string } | { ok: false; error: string }> {
     const missing = missingKeys(source.keys, filter);
     if (missing) return { ok: false, error: `${eventName} needs ${missing}` };
     if (source.ensure) {
-      return source.ensure({ eventName, filter, ...(account ? { account } : {}), dryRun });
+      return source.ensure({ eventName, filter, ...(account ? { account } : {}) });
     }
 
-    const expected = dryRun ? ["active", "inactive"] : ["existing", "created"];
+    const expected = ["existing", "created"];
     // The manifest names the declaring app's own action, by its local name or
     // its full ID.
     const ensureAction = source.ensureAction.includes(":")
       ? source.ensureAction
       : `${source.appId}:${source.ensureAction}`;
     try {
-      const result = await run(ensureAction, { eventName, filter, dryRun });
+      const result = await run(ensureAction, { eventName, filter, dryRun: false });
       if (result.status === "error") {
         return { ok: false, error: result.error ?? `${ensureAction} failed` };
       }
@@ -202,9 +170,4 @@ function missingKeys(keys: string[][], filter: EventFilterCondition[]): string |
   const fields = new Set(filter.map((c) => c.field));
   if (keys.some((set) => set.every((field) => fields.has(field)))) return null;
   return `a filter on ${keys.map((set) => set.join(" and ")).join(" or ")}`;
-}
-
-/** Turn a `match` object into equality filter conditions. */
-export function matchToFilter(match: Record<string, string>): EventFilterCondition[] {
-  return Object.entries(match).map(([field, equals]) => ({ field, equals }));
 }
