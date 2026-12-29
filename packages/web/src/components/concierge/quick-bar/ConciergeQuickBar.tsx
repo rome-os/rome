@@ -332,7 +332,7 @@ function ModelChip({
   const offDefault = !auto || kept !== undefined;
   const picked = option ? modelOptionLabel(option, t("modelSelector.options.auto")) : model.value;
   // Where the model that runs is not the pick, the chip names it, and the pick where there
-  // is room. On Auto only its label does: the chip reads Auto.
+  // is room. On Auto it names the running model alone, and only its label says Auto.
   const next = auto ? autoModelName : model.nextModel && modelDisplayName(model.nextModel);
   const running = !kept && next && next !== picked ? next : null;
   return (
@@ -353,9 +353,9 @@ function ModelChip({
         <QuickChip
           icon={<Cpu aria-hidden />}
           text={
-            running && !auto ? (
+            running ? (
               <>
-                <span className="hidden @md:inline">{picked} · </span>
+                {auto ? null : <span className="hidden @md:inline">{picked} · </span>}
                 {running}
               </>
             ) : (
