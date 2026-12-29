@@ -507,16 +507,10 @@ private struct ComposerDraft: ViewModifier {
     let transcript: TranscriptStore?
     /// A restored draft was a reply: the reply bar comes back.
     let onReply: ((ReplyTarget) -> Void)?
-    /// A prompt to put in the composer, unsent, then cleared. It waits for the
-    /// restore, so it never takes the place of a draft still loading.
-    let prefill: Binding<String?>
-    /// The prompt went in: the composer takes focus.
-    let onPrefill: () -> Void
     /// What another app shared, to put after the draft, unsent, then cleared.
+    /// It waits for the restore, so it never takes the place of a draft still
+    /// loading.
     let share: Binding<IncomingShare?>
-    /// Comments to add as chips, then cleared, as `prefill` is: Ask Rome on
-    /// text selected in an app hands them to the app's app main chat.
-    let commentPrefill: Binding<[CommentDraft]?>
     /// Saving waits until the restore ran, so it never writes over the draft
     /// with an empty composer.
     @State private var restored = false
@@ -540,15 +534,11 @@ private struct ComposerDraft: ViewModifier {
                     }
                 }
                 restored = true
-                applyPrefill()
                 applyShare()
-                applyCommentPrefill()
             }
             .onChange(of: chat) { restored = false }
             .onChange(of: restored, initial: true) { attachments.draftSettled = restored }
-            .onChange(of: prefill.wrappedValue) { applyPrefill() }
             .onChange(of: share.wrappedValue) { applyShare() }
-            .onChange(of: commentPrefill.wrappedValue) { applyCommentPrefill() }
             .onChange(of: text) { save() }
             .onChange(of: attachments.images.map(\.id)) { save() }
             // Picking or dropping a reply changes what the draft is for.
@@ -560,26 +550,11 @@ private struct ComposerDraft: ViewModifier {
             }
     }
 
-    private func applyPrefill() {
-        guard restored, let prompt = prefill.wrappedValue else { return }
-        prefill.wrappedValue = nil
-        text = ComposerPrefill.merged(draft: text, prompt: prompt)
-        onPrefill()
-    }
-
     private func applyShare() {
         guard restored, let shared = share.wrappedValue else { return }
         share.wrappedValue = nil
         if !shared.text.isEmpty { text = ComposerPrefill.merged(draft: text, prompt: shared.text) }
         Task { await attachments.add(shared) }
-    }
-
-    /// Needs the chat's transcript, which holds the chips: without one, the
-    /// comments wait.
-    private func applyCommentPrefill() {
-        guard restored, let transcript, let comments = commentPrefill.wrappedValue, !comments.isEmpty else { return }
-        commentPrefill.wrappedValue = nil
-        for comment in comments { transcript.saveComment(comment) }
     }
 
     private func save() {
@@ -590,8 +565,8 @@ private struct ComposerDraft: ViewModifier {
 
 extension View {
     /// Keeps the composer's text and photos as the chat's draft, and puts a
-    /// `prefill` prompt or a `share` after it and `commentPrefill` comments beside it.
-    func composerDraft(_ store: DraftStore, chat: String, text: Binding<String>, attachments: ComposerAttachments, transcript: TranscriptStore?, onReply: ((ReplyTarget) -> Void)? = nil, prefill: Binding<String?> = .constant(nil), commentPrefill: Binding<[CommentDraft]?> = .constant(nil), share: Binding<IncomingShare?> = .constant(nil), onPrefill: @escaping () -> Void = {}) -> some View {
-        modifier(ComposerDraft(store: store, chat: chat, text: text, attachments: attachments, transcript: transcript, onReply: onReply, prefill: prefill, onPrefill: onPrefill, share: share, commentPrefill: commentPrefill))
+    /// `share` after it.
+    func composerDraft(_ store: DraftStore, chat: String, text: Binding<String>, attachments: ComposerAttachments, transcript: TranscriptStore?, onReply: ((ReplyTarget) -> Void)? = nil, share: Binding<IncomingShare?> = .constant(nil)) -> some View {
+        modifier(ComposerDraft(store: store, chat: chat, text: text, attachments: attachments, transcript: transcript, onReply: onReply, share: share))
     }
 }

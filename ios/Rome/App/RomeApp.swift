@@ -18,8 +18,8 @@ struct RomeApp: App {
                 .onAppear { model.appearance.apply() }
                 .task { await model.launch() }
                 .onOpenURL { url in
-                    guard let link = WidgetLink(url: url) else { return }
-                    Task { await model.openFromWidget(link) }
+                    guard ShareInbox.isLink(url) else { return }
+                    Task { await model.openShare() }
                 }
         }
     }

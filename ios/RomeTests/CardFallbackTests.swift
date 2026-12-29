@@ -253,7 +253,8 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
     }
 }
 
-/// Dashboard pages open in the app's web view, which tells the dashboard it is the app.
+/// The dashboard's pages a card opens in Safari, and how the app's own web
+/// view of a linked app names itself to the dashboard.
 @Suite struct InstancePageTests {
     let origin = URL(string: "https://me.romeos.cc")!
 
@@ -266,13 +267,5 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
     @Test func theUserAgentNamesTheApp() {
         #expect(InstancePages.applicationName(webKitDefault: "Mobile/15E148", version: "1.0.0") == "Mobile/15E148 RomeiOS/1.0.0")
         #expect(InstancePages.applicationName(webKitDefault: nil, version: "1.0.0") == "RomeiOS/1.0.0")
-    }
-
-    @MainActor
-    @Test func theOpenerHandsThePageToTheStack() {
-        var opened: [URL] = []
-        let action = OpenInstancePageAction { opened.append($0) }
-        action(InstancePages.routines(origin: origin))
-        #expect(opened == [URL(string: "https://me.romeos.cc/routines")!])
     }
 }

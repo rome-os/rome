@@ -128,19 +128,13 @@ xcrun simctl push booted cc.romeos.mobile.dev push.json
 
 While the app is open the push shows no banner; the chat updates from live events. A tap opens the instance named in `rome.instanceId`, then its Concierge.
 
-## Apps widget
-
-`RomeWidget` is a small home-screen widget: a 2×2 grid of the open instance's apps. The app writes the apps list and small icons to the App Group (`group.<bundle id>`, `ROME_APP_GROUP` in `Config/Base.xcconfig`) whenever it loads the list, and records each app it opens. The widget only reads that copy. It never calls the network or holds the session. A tap opens `rome://app/<instanceId>/<appId>` (`rome-dev://` for Debug), and the app switches instance first when it has to, as a tapped push does.
-
-Device and TestFlight builds sign the widget as `<bundle id>.widget` with the App Group on both IDs, so both must exist on Rome's team. The Simulator needs neither. To try it there, run with `ROME_DEMO=1`, go home, long-press, then choose Edit → Add Widget → Rome Dev.
-
 ## Sharing to Rome
 
 `RomeShare` puts Rome in other apps' share sheets, for files, photos, links and text. It has no page of its own: it copies what is shared into the App Group (`ShareInbox`), opens the app at `rome://share` (`rome-dev://` for Debug) and closes. The app takes the share out of the App Group and shows **Send to** (`SendToScreen`): a new chat, Chat, or a topic chat. The picked chat opens with the share in its message field, unsent. Cancel drops it. The link carries nothing, and does nothing when no share is waiting. A share that arrives before sign-in waits for it.
 
 iOS gives share extensions no supported way to open their app. `ShareViewController` finds the `UIApplication` in the extension's process and calls `open(_:options:completionHandler:)`, which works on iOS 27; the older `openURL:` does nothing there. After an iOS update, check it again on a device.
 
-Device and TestFlight builds sign the extension as `<bundle id>.share` with the App Group on its App ID, as for the widget. To try it in the Simulator, share a file from the Files app.
+Device and TestFlight builds sign the extension as `<bundle id>.share` with the App Group on its App ID, so the group must exist on Rome's team. To try it in the Simulator, share a file from the Files app.
 
 ## Voice conversation Live Activity
 
@@ -150,7 +144,7 @@ A conversation belongs to the open instance, not to a message field (`Workspace.
 
 The buttons are `LiveActivityIntent`s (`Shared/VoiceConversationRemote.swift`), which iOS runs in the app's own process, where the conversation runs, even with the screen locked. The running `VoiceConversationController` registers with `VoiceConversationRemote` and lets go when it ends, so a tap with no conversation running does nothing. The mute button carries the state it offers rather than a toggle, so a second tap before the card redraws, or a tap on a card that has not caught up, still does what the button showed. The intents are hidden from Shortcuts.
 
-It lives in the existing widget extension, so a TestFlight build needs nothing new on the Apple Developer site: no capability, entitlement, App ID or App Group. Both Info plists set `NSSupportsLiveActivities`. It is started from the app, never by a push, so it needs no push token and no APNs change. The guardian can turn it off under Settings → Rome → Live Activities, and the conversation runs the same without it. Mac Catalyst has no Live Activities, and builds none. To see it in the Simulator, pick an iPhone with a Dynamic Island, start a voice conversation, then lock the screen (⌘L) or go home.
+It lives in the widget extension `RomeWidget`, signed as `<bundle id>.widget`, which holds nothing else: the app has no home-screen widget. Both Info plists set `NSSupportsLiveActivities`. It is started from the app, never by a push, so it needs no push token and no APNs change. The guardian can turn it off under Settings → Rome → Live Activities, and the conversation runs the same without it. Mac Catalyst has no Live Activities, and builds none. To see it in the Simulator, pick an iPhone with a Dynamic Island, start a voice conversation, then lock the screen (⌘L) or go home.
 
 ## Debug modes
 
@@ -164,8 +158,7 @@ Debug builds read these environment variables (set them in the scheme's Run opti
 | `ROME_DEMO=visitor` | Opens the demo data as a dashboard admin of a shared Rome. |
 | `ROME_DEMO=older-topics` | A short topic list with recent, pinned, unread and older chats for drawer checks. |
 | `ROME_DEMO_STORE=1` | With the full demo data (`ROME_DEMO=1` or a snapshot run): the cut the App Store screenshots use, with no error-state chats in the drawer, an idle header, and the trip and main chats starting below the header. |
-| `ROME_DEMO=many-apps` | Opens the demo data with a screenful of apps, for the Apps grid and the widget. |
-| `ROME_PERF=<scenario>` | With `ROME_DEMO=long-chat` (`ROME_DEMO=1` for `threadfocus`): runs one scenario for about 20 s and logs frame hitches and how often rows, screens and parses ran (`PerfProbe`). Scenarios: `idle`, `idle-apps`, `stream`, `stream-apps`, `taskstream`, `sections`, `settings`, `scroll`, `chats`, `paging`, twelve flings up through older pages, and `threadfocus`, eight reply-chain open/close cycles, and `pagingdown`, ten flings back down after paging past 520 messages (add `ROME_DEMO_PAIRS=300`, a deeper chat with pictures and cards). Both report `holdDriftPt`, how far a row mid-screen moved while each fling rested, and the time each older page took to go in. The result is in the log (category `Perf`) and in `tmp/perf-<scenario>.txt` in the app's container. |
+| `ROME_PERF=<scenario>` | With `ROME_DEMO=long-chat` (`ROME_DEMO=1` for `threadfocus`): runs one scenario for about 20 s and logs frame hitches and how often rows, screens and parses ran (`PerfProbe`). Scenarios: `idle`, `idle-search`, `stream`, `stream-search`, `taskstream`, `sections`, `settings`, `scroll`, `chats`, `paging`, twelve flings up through older pages, and `threadfocus`, eight reply-chain open/close cycles, and `pagingdown`, ten flings back down after paging past 520 messages (add `ROME_DEMO_PAIRS=300`, a deeper chat with pictures and cards). Both report `holdDriftPt`, how far a row mid-screen moved while each fling rested, and the time each older page took to go in. The result is in the log (category `Perf`) and in `tmp/perf-<scenario>.txt` in the app's container. |
 | `ROME_LOCAL_ORIGIN`, `ROME_LOCAL_USER`, `ROME_LOCAL_PASSWORD` | Signs in to a Rome on this Mac with a local test guardian instead of Rome Cloud. |
 
 **A chat with every card state.** To look at the app's cards and lines against a dev stack, fill a chat with copies of the main Chat's cards (tasks, questions and approvals in every state the stack holds, forwarded results, a connect card, model switches and stored model errors). Test data only, on a dev stack, never a real instance. Make a chat (`POST /api/concierge/chats` with a name such as `zz-all-card-states`), then run the script inside the dev container, never from the host:

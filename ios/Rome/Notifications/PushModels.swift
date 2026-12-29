@@ -38,8 +38,8 @@ enum PushRoute: Equatable {
         decide(instanceId: target.instanceId, currentInstanceID: currentInstanceID, instances: instances)
     }
 
-    /// Also the widget's links: another running instance is switched to
-    /// first, and a stopped one shows its stopped page.
+    /// Another running instance is switched to first, and a stopped one shows
+    /// its stopped page.
     static func decide(instanceId: String, currentInstanceID: String?, instances: [CloudInstance]) -> PushRoute {
         guard instanceId != currentInstanceID,
               let instance = instances.first(where: { $0.id == instanceId })
@@ -60,11 +60,10 @@ extension PushRoute {
     }
 }
 
-/// Asks the shell of one instance to follow a widget link.
-struct WidgetRequest: Equatable {
+/// Asks the shell of one instance to show Send to for what another app shared.
+struct ShareRequest: Equatable {
     let serial: Int
     let instanceId: String?
-    let link: WidgetLink
 }
 
 /// Asks the shell to show a Concierge chat: a topic chat, or the main one (nil).

@@ -1,25 +1,15 @@
 import SwiftUI
 import WebKit
 
-/// One app or a dashboard page, in a sheet over Chat or Apps: the
-/// instance's own page, in a web view that holds only the instance's session
-/// and follows the app's look and language.
+/// An app a chat linked to, in a sheet over the chat: the app's own full page
+/// on the instance, in a web view that holds only the instance's session and
+/// follows the app's look and language. It shows that app alone: no list of
+/// apps, and nothing to make, install or manage one.
 struct AppWebScreen: View {
     let workspace: Workspace
     let app: InstalledApp
-    /// A page of the instance a chat linked to, shown in place of the app's own.
-    var pageURL: URL? = nil
     /// A page of the app itself a chat linked to, opened in place of its first.
     var startURL: URL? = nil
-    /// Opens the app's app main chat (docs/domains/chats.md#app-main-chat);
-    /// nil for a page of the instance, which has none.
-    var onChat: ((InstalledApp) -> Void)? = nil
-    /// The chat button waits for the app main chat to exist: it turns.
-    var chatOpening = false
-    /// Puts a comment on text selected in the app into its app main chat
-    /// (docs/domains/chats.md#comment), answering whether the chat opened;
-    /// nil where Ask Rome is not offered.
-    var onAskRome: (@MainActor (InstalledApp, CommentDraft) async -> Bool)? = nil
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -32,28 +22,12 @@ struct AppWebScreen: View {
     @State private var reloads = 0
     /// The page the web view shows now, followed as the app moves within it.
     @State private var shownURL: URL?
-    /// Ask Rome on a selection: the note card is up.
-    @State private var askingRome: AskRomeRequest?
-    /// The comment the card's Add made, handed over once the card is gone.
-    @State private var added: CommentDraft?
-    /// The uninstall the menu asks about.
-    @State private var confirming: AppUninstallConfirm?
-    /// The app's details page, over the app, from its menu.
-    @State private var detailsPage: InstancePageLink?
-
-    /// The app's own menu, as the web's: for an app, not a page of the
-    /// instance, and never for a visitor.
-    private var manages: Bool { pageURL == nil && !workspace.isVisitor }
-    /// The app as the list last read it, for its menu; the one opened when
-    /// the list does not hold it.
-    private var current: InstalledApp { workspace.apps.first { $0.id == app.id } ?? app }
 
     /// The instance's origin; nil for demo data, which shows a sample page.
     private var origin: URL? { workspace.backend.origin }
 
-    /// An app's page, which shows once the app itself does; a page of the
-    /// instance, or demo data, shows once it has loaded.
-    private var waitsForApp: Bool { pageURL == nil && origin != nil }
+    /// The page shows once the app itself does; demo data, once it has loaded.
+    private var waitsForApp: Bool { origin != nil }
 
     /// Whether the page is still on its way, by the bar.
     private var loading: Bool { progress < 1 || (waitsForApp && !appShown) }
@@ -63,8 +37,8 @@ struct AppWebScreen: View {
             header
             ZStack(alignment: .top) {
                 AppWebView(
-                    url: origin.flatMap { pageURL ?? startURL ?? AppLinks.fullURL(origin: $0, app: app) },
-                    demoHTML: pageURL == nil ? DemoApp.html : DemoApp.dashboardHTML,
+                    url: origin.flatMap { startURL ?? AppLinks.fullURL(origin: $0, app: app) },
+                    app: app,
                     origin: origin,
                     dataStore: { AppWebStore.store(origin: origin, account: workspace.backend.account) },
                     waitsForApp: waitsForApp,
@@ -76,9 +50,12 @@ struct AppWebScreen: View {
                     progress: $progress,
                     appShown: $appShown,
                     failed: $failed,
-                    shownURL: $shownURL,
-                    onAskRome: askRome
-                )
+                    shownURL: $shownURL
+                ) { url in
+                    // The page turned into another one of the dashboard's.
+                    openURL(url)
+                    dismiss()
+                }
                 .opacity(failed ? 0 : 1)
                 if !failed && loading {
                     // A thin bar while it loads, held short of the end until
@@ -99,83 +76,15 @@ struct AppWebScreen: View {
                     .frame(maxHeight: .infinity)
                 }
             }
-            .appActionsHost(store: workspace.appActions, confirming: $confirming) { action in
-                // The app is gone: nothing is left to show.
-                if action.confirms { dismiss() }
-            }
         }
         .secondaryPageBackground()
         .toolbar(.hidden, for: .navigationBar)
-        // The chat opens only once the card is gone, so the two never move at once.
-        .sheet(item: $askingRome, onDismiss: handOver) { request in
-            AskRomeCard(request: request, save: { added = $0 })
-        }
-        // Apps keeps the apps last opened from this phone at its top, and
-        // the widget fills its spare spots with them.
-        .task(id: app.id) {
-            guard pageURL == nil else { return }
-            RecentApps(host: workspace.host, account: workspace.backend.account).record(app.id)
-            WidgetShelf.shared.recordOpen(appId: app.id, instanceId: workspace.instanceID)
-            // The menu goes by the app as the server now says it is.
-            if manages { await workspace.appActions.refresh(apps: true) }
-        }
-        .sheet(item: $detailsPage, onDismiss: {
-            // Access, publish and remix change the app there.
-            Task { await workspace.appActions.refresh(apps: true) }
-        }) { page in
-            InstancePageScreen(workspace: workspace, url: page.url)
-                .modifier(WebSheetPresentation())
-        }
-    }
-
-    /// An entry of the app's menu: a write here, or the details page, where
-    /// the web's dialog for it is.
-    private func run(_ action: AppAction) {
-        let app = current
-        if action.opensDetails {
-            guard let origin, let url = AppLinks.detailsURL(origin: origin, appId: app.id) else { return }
-            detailsPage = InstancePageLink(url: url)
-        } else if action.confirms {
-            confirming = AppUninstallConfirm(app: app, erase: action == .uninstallAndErase)
-        } else {
-            Task {
-                let done = await workspace.appActions.perform(action, on: app)
-                // A new release, or the app turned on or off: the page shows it.
-                if done, action.changesApp {
-                    failed = false
-                    reloads += 1
-                }
-            }
-        }
-    }
-
-    /// The card's Add, once the card is gone: the comment goes to the app's
-    /// app main chat. If that chat cannot be opened, the card comes back with
-    /// the note.
-    private func handOver() {
-        guard let comment = added, let onAskRome else { return }
-        added = nil
-        Task {
-            if await !onAskRome(app, comment) {
-                askingRome = AskRomeRequest(comment: comment, editing: false)
-            }
-        }
-    }
-
-    /// Ask Rome on text selected in the app: the note card opens. Only an
-    /// app's own sheet offers it, where its chat button is.
-    private var askRome: ((String, URL?) -> Void)? {
-        guard onAskRome != nil, pageURL == nil else { return nil }
-        let app = app
-        return { text, page in
-            askingRome = AppQuote.comment(text: text, appId: app.id, name: app.name, page: page).map { AskRomeRequest(comment: $0, editing: false) }
-        }
     }
 
     /// What Open in Safari opens: the page shown now, else the page the sheet
-    /// opened at (a linked page, or an app's detail page), else the app.
-    static func safariURL(shown: URL?, page: URL?, start: URL?, web: URL, app: InstalledApp) -> URL? {
-        shown ?? page ?? start ?? AppLinks.fullURL(origin: web, app: app)
+    /// opened at, else the app.
+    static func safariURL(shown: URL?, start: URL?, web: URL, app: InstalledApp) -> URL? {
+        shown ?? start ?? AppLinks.fullURL(origin: web, app: app)
     }
 
     private var header: some View {
@@ -184,45 +93,21 @@ struct AppWebScreen: View {
                 Image(systemName: "xmark").romeFont(15, .semibold)
             }
             PlainHeaderTitle(title: Text(verbatim: app.name), size: PlainHeaderTitle.secondarySize)
-            if let onChat, pageURL == nil {
-                GlassCircleButton(accessibilityLabel: "Chat with \(app.name)", action: { onChat(app) }) {
-                    if chatOpening {
-                        Spinner(size: 16, lineWidth: 2, color: Palette.sub, trackOpacity: 0.3)
-                    } else {
-                        Image(systemName: "bubble.left").romeFont(16, .semibold)
-                    }
-                }
-                .accessibilityIdentifier("app-chat")
-            }
             Menu {
-                // The app's own entries, as the web's app menu has them; the
-                // page's below, after a divider.
-                if manages {
-                    AppActionsMenu(app: current, store: workspace.appActions, onAction: run)
+                Button { failed = false; reloads += 1 } label: {
+                    Label("Reload", systemImage: "arrow.clockwise")
                 }
-                Section {
-                    Button { failed = false; reloads += 1 } label: {
-                        Label("Reload", systemImage: "arrow.clockwise")
-                    }
-                    if let web = model.webURL, let url = Self.safariURL(shown: shownURL, page: pageURL, start: startURL, web: web, app: app) {
-                        Button { openURL(url) } label: {
-                            Label("Open in Safari", systemImage: "safari")
-                        }
+                if let web = model.webURL, let url = Self.safariURL(shown: shownURL, start: startURL, web: web, app: app) {
+                    Button { openURL(url) } label: {
+                        Label("Open in Safari", systemImage: "safari")
                     }
                 }
             } label: {
-                Group {
-                    // A write from the menu runs on this app.
-                    if workspace.appActions.acting?.appId == app.id {
-                        Spinner(size: 16, lineWidth: 2, color: Palette.sub, trackOpacity: 0.3)
-                    } else {
-                        Image(systemName: "ellipsis")
-                            .romeFont(17, .semibold)
-                            .foregroundStyle(Palette.fg)
-                    }
-                }
-                .frame(width: 44, height: 44)
-                .glassSurface(Circle(), interactive: true)
+                Image(systemName: "ellipsis")
+                    .romeFont(17, .semibold)
+                    .foregroundStyle(Palette.fg)
+                    .frame(width: 44, height: 44)
+                    .glassSurface(Circle(), interactive: true)
             }
             .accessibilityLabel("More")
         }
@@ -233,44 +118,11 @@ struct AppWebScreen: View {
     }
 }
 
-/// A page of the instance, as its sheet shows it.
-struct InstancePageScreen: View {
-    let workspace: Workspace
-    let url: URL
-
-    var body: some View {
-        AppWebScreen(workspace: workspace, app: InstalledApp(id: url.absoluteString, displayName: workspace.instanceName), pageURL: url)
-            .id(url)
-    }
-}
-
-/// Opens the instance's pages from inside `content` in a sheet: the large
-/// detent only, since a web page is too cramped at half height, with the
-/// grabber. A drag down closes it once the page is scrolled to its top;
-/// before that it scrolls the page. On iPad it is the system's page sheet.
-private struct InstancePageSheet: ViewModifier {
-    let workspace: Workspace
-    @Binding var url: URL?
-
-    private struct Page: Identifiable {
-        let url: URL
-        var id: URL { url }
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .environment(\.openInstancePage, OpenInstancePageAction { url = $0 })
-            .sheet(item: Binding(get: { url.map(Page.init) }, set: { url = $0?.url })) { page in
-                InstancePageScreen(workspace: workspace, url: page.url)
-                    .modifier(WebSheetPresentation())
-            }
-    }
-}
-
 /// Opens an app of the instance in a sheet from the bottom, as every
 /// second-level page opens (DESIGN.md 12). Only its close button closes it:
 /// an app may use a vertical drag itself, so a drag down never does, and the
-/// sheet shows no grabber.
+/// sheet shows no grabber. The large detent only, since a web page is too
+/// cramped at half height; on iPad it is the system's page sheet.
 private struct AppSheet: ViewModifier {
     let workspace: Workspace
     @Binding var app: InstalledApp?
@@ -280,27 +132,16 @@ private struct AppSheet: ViewModifier {
         content.sheet(item: $app) { app in
             AppWebScreen(workspace: workspace, app: app, startURL: start)
                 .id(app.id)
-                .modifier(WebSheetPresentation(dragToClose: false))
+                .presentationDetents([.large])
+                .presentationDragIndicator(.hidden)
+                .interactiveDismissDisabled()
+                .presentationBackground(Palette.secondaryPage)
+                .modifier(PageSizing())
         }
     }
 }
 
-/// An app's or a dashboard page's sheet: the large detent only, with the
-/// grabber where a drag down closes it.
-struct WebSheetPresentation: ViewModifier {
-    var dragToClose = true
-
-    func body(content: Content) -> some View {
-        content
-            .presentationDetents([.large])
-            .presentationDragIndicator(dragToClose ? .visible : .hidden)
-            .interactiveDismissDisabled(!dragToClose)
-            .presentationBackground(Palette.secondaryPage)
-            .modifier(PageSizing())
-    }
-}
-
-/// A page sheet on iPad, with room for the dashboard's layout.
+/// A page sheet on iPad, with room for the app's layout.
 private struct PageSizing: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 18, *) {
@@ -312,14 +153,8 @@ private struct PageSizing: ViewModifier {
 }
 
 extension View {
-    /// The instance's pages opened from inside this view rise in a sheet.
-    func instancePageSheet(workspace: Workspace, url: Binding<URL?>) -> some View {
-        modifier(InstancePageSheet(workspace: workspace, url: url))
-    }
-
-    /// The app set in `app` rises in a sheet over this view, with no chat
-    /// button: the main stack's app sheet, which has one, is the shell's own.
-    /// `start` is a page of the app to open in place of its first.
+    /// The app set in `app` rises in a sheet over this view. `start` is a page
+    /// of the app to open in place of its first.
     func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil) -> some View {
         modifier(AppSheet(workspace: workspace, app: app, start: start))
     }
@@ -345,11 +180,14 @@ struct SheetStandIn<Content: View>: View {
 
 /// The web view itself. Its store is the instance's (`AppWebStore`), with the
 /// instance's session cookie, held in memory only, and nothing of another
-/// site's; a link to any other site opens in Safari.
+/// site's. It stays on `app`'s own pages: a link to any other site, or to
+/// another page of the instance (the dashboard, its list of apps, the store),
+/// opens in Safari.
 struct AppWebView: UIViewRepresentable {
     /// Nil for demo data, which shows `demoHTML` instead.
     let url: URL?
     var demoHTML = DemoApp.html
+    let app: InstalledApp
     let origin: URL?
     /// The store the view keeps its data in, read once, as the view is made.
     var dataStore: @MainActor () -> WKWebsiteDataStore = { .nonPersistent() }
@@ -368,9 +206,15 @@ struct AppWebView: UIViewRepresentable {
     @Binding var failed: Bool
     /// The page shown now; demo data shows none.
     var shownURL: Binding<URL?> = .constant(nil)
-    /// Ask Rome on text selected in the page, with the page it is on; nil
-    /// where the edit menu is WebKit's alone.
-    var onAskRome: ((String, URL?) -> Void)? = nil
+    /// The page moved off the app without a load, as the dashboard's own
+    /// router does, to this page of the instance.
+    var onLeave: @MainActor (URL) -> Void = { _ in }
+
+    /// Whether the view may show `url`: a page of the app on the instance.
+    func holds(_ url: URL) -> Bool {
+        guard let origin else { return true }
+        return AppLinks.staysInApp(url, origin: origin) && AppLinks.isPage(url, of: app)
+    }
 
     static func themeValue(_ appearance: Appearance) -> String {
         switch appearance {
@@ -392,7 +236,7 @@ struct AppWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> AskRomeWebView {
+    func makeUIView(context: Context) -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = dataStore()
         configuration.applicationNameForUserAgent = InstancePages.applicationName(
@@ -404,16 +248,11 @@ struct AppWebView: UIViewRepresentable {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
-        // Only a sheet that offers Ask Rome reads the selection at all.
-        let selection = onAskRome == nil ? nil : AppSelectionScript.install(in: configuration.userContentController)
         if waitsForApp {
             let coordinator = context.coordinator
             AppShownScript.install(in: configuration.userContentController) { [weak coordinator] in coordinator?.appShown() }
         }
-        let view = AskRomeWebView(frame: .zero, configuration: configuration)
-        selection?.view = view
-        view.readsSelection = selection != nil
-        view.onAskRome = onAskRome
+        let view = WKWebView(frame: .zero, configuration: configuration)
         view.navigationDelegate = context.coordinator
         view.uiDelegate = context.coordinator
         view.overrideUserInterfaceStyle = style
@@ -426,20 +265,16 @@ struct AppWebView: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: AskRomeWebView, context: Context) {
+    func updateUIView(_ view: WKWebView, context: Context) {
         context.coordinator.parent = self
         view.overrideUserInterfaceStyle = style
-        // Without the script nothing is ever selected, so it stays off.
-        view.onAskRome = view.readsSelection ? onAskRome : nil
         if context.coordinator.reloads != reloads {
             context.coordinator.reloads = reloads
             if view.url == nil { load(view) } else { view.reload() }
         }
     }
 
-    static func dismantleUIView(_ view: AskRomeWebView, coordinator: Coordinator) {
-        view.onAskRome = nil
-        if view.readsSelection { AppSelectionScript.remove(from: view.configuration.userContentController) }
+    static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         if coordinator.parent.waitsForApp { AppShownScript.remove(from: view.configuration.userContentController) }
         coordinator.stopWaiting()
     }
@@ -462,6 +297,8 @@ struct AppWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         var parent: AppWebView
         var reloads = 0
+        /// The page moved off the app: the sheet is closing.
+        private var left = false
         private var progressWatch: NSKeyValueObservation?
         private var urlWatch: NSKeyValueObservation?
         /// Ends the wait for an app that never says it shows.
@@ -490,14 +327,26 @@ struct AppWebView: UIViewRepresentable {
             urlWatch = view.observe(\.url, options: [.new]) { [weak self] view, _ in
                 // Demo data loads an inline page: no URL to open.
                 guard let url = view.url, url.scheme == "http" || url.scheme == "https" else { return }
-                DispatchQueue.main.async { self?.parent.shownURL.wrappedValue = url }
+                DispatchQueue.main.async { self?.shows(url) }
             }
         }
 
+        /// The page's address changed, by a load or by its own history move.
+        /// A move off the app hides the page at once and ends the sheet.
+        @MainActor func shows(_ url: URL) {
+            guard !left else { return }
+            guard parent.holds(url) else {
+                left = true
+                parent.onLeave(url)
+                return
+            }
+            parent.shownURL.wrappedValue = url
+        }
+
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
-            guard let url = action.request.url, let origin = parent.origin else { return .allow }
-            if AppLinks.staysInApp(url, origin: origin) { return .allow }
-            // Another site, in a frame of the page: the cookie is the
+            guard let url = action.request.url else { return .allow }
+            if parent.holds(url) { return .allow }
+            // Another page, in a frame of this one: the cookie is the
             // instance's alone, so a frame elsewhere never sees it.
             if action.targetFrame?.isMainFrame == false { return .allow }
             await UIApplication.shared.open(url)
@@ -505,9 +354,9 @@ struct AppWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-            // A link that asks for a new window: the instance's own stay here.
+            // A link that asks for a new window: the app's own stay here.
             if let url = action.request.url {
-                if let origin = parent.origin, AppLinks.staysInApp(url, origin: origin) {
+                if parent.holds(url) {
                     webView.load(action.request)
                 } else {
                     UIApplication.shared.open(url)
@@ -517,12 +366,7 @@ struct AppWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-            // A new page has nothing selected yet, and its script has not told.
-            if let view = webView as? AskRomeWebView {
-                view.selectedText = ""
-                view.scriptTold = false
-            }
-            // Nor has it shown its app yet.
+            // A new page has not shown its app yet.
             if parent.waitsForApp {
                 stopWaiting()
                 parent.appShown.wrappedValue = false
@@ -573,21 +417,6 @@ enum DemoApp {
     <div class="row done"><div class="dot"></div>Read 20 pages<span class="days">5 days</span></div>
     <div class="row done"><div class="dot"></div>Walk 6,000 steps<span class="days">3 days</span></div>
     <div class="row"><div class="dot"></div>No phone after 23:00<span class="days">1 day</span></div>
-    </body></html>
-    """
-
-    /// Demo data's stand-in for a dashboard page.
-    static let dashboardHTML = """
-    <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-    <style>
-    :root { color-scheme: light dark; --bg:#F4F3EF; --card:#fff; --fg:#1A130F; --sub:#7A6857; }
-    @media (prefers-color-scheme: dark) { :root { --bg:#0B0907; --card:#191513; --fg:#F4F3EF; --sub:#B0A294; } }
-    body { margin:0; padding:20px; background:var(--bg); color:var(--fg); font:16px -apple-system, system-ui; }
-    h1 { font-size:24px; margin:8px 0 4px; } p { color:var(--sub); margin:0 0 18px; }
-    .card { background:var(--card); border-radius:14px; padding:14px 16px; margin-bottom:10px; }
-    </style></head><body>
-    <h1>Rome</h1><p>The dashboard opens here, signed in.</p>
-    <div class="card">Chat</div><div class="card">Routines</div><div class="card">Connections</div>
     </body></html>
     """
 }

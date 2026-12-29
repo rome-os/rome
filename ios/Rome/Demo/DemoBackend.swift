@@ -143,7 +143,6 @@ final class DemoBackend: RomeBackend {
 
     /// `updateRequired`: the full data on a Rome below the app's minimum, so the
     /// update page shows; "Update now" brings it up to date after a few seconds.
-    /// `manyApps`: the full data with a screenful of apps.
     /// `visitor`: the full demo, seen by a dashboard admin of the shared Rome.
     /// `updateOffered`: a Rome behind its latest release but new enough for
     /// the app, which offers the update instead of requiring it.
@@ -152,7 +151,7 @@ final class DemoBackend: RomeBackend {
     /// It has more topic chats than the drawer's first page, too.
     /// `voice`: the full data on a Rome that offers a voice conversation,
     /// with a voice picked that is not the first.
-    enum Variant { case full, empty, conciergeOff, updateRequired, updateOffered, manyApps, visitor, longChat, olderTopics, voice }
+    enum Variant { case full, empty, conciergeOff, updateRequired, updateOffered, visitor, longChat, olderTopics, voice }
     private let variant: Variant
 
     init(variant: Variant = .full) {
@@ -339,22 +338,13 @@ final class DemoBackend: RomeBackend {
         return chat
     }
 
-    func startTopicChat(workingFolders: [WorkingFolder], appId: String?) async throws -> ConciergeChat {
-        try await pause(0.3)
-        let chat = ConciergeChat(id: "topic-\(nextID())", name: "", main: false, unread: 0, appId: appId)
-        topicChats.append(chat)
-        messages[chat.id] = []
-        return chat
-    }
-
-    /// An app's main chat: the one the demo has, else a new empty one named after the app.
-    func openAppMainChat(appId: String) async throws -> ConciergeChat {
-        try await pause(0.2)
-        if let chat = topicChats.first(where: { $0.appMain == true && $0.appId == appId }) { return chat }
-        let name = try await apps().first { $0.id == appId }?.name ?? appId
+    /// Snapshot runs: an app main chat, as one made on the dashboard shows.
+    func addAppMainChat(appId: String, name: String) -> ConciergeChat {
         let chat = ConciergeChat(id: "app-main-\(appId)", name: name, main: false, unread: 0, appId: appId, appMain: true)
-        topicChats.append(chat)
-        messages[chat.id] = []
+        if messages[chat.id] == nil {
+            topicChats.append(chat)
+            messages[chat.id] = []
+        }
         return chat
     }
 
@@ -1212,19 +1202,12 @@ final class DemoBackend: RomeBackend {
         let few = [
             InstalledApp(id: "habits", displayName: demoText("习惯打卡", "Habit tracker"), description: demoText("每天的小目标，连着打卡", "Small daily goals, one streak at a time"), iconUrl: "/api/apps/habits/icon", fullHref: "/full/apps/habits", origin: "local"),
             InstalledApp(id: "packing", displayName: "Trip packing list", description: "What to bring to Kyoto, checked off as it goes in the bag", iconUrl: "/api/apps/packing/icon", fullHref: "/full/apps/packing", origin: "appstore"),
-            // Not running: it stays in the grid, dimmed.
             InstalledApp(id: "reading", displayName: "Reading log", fullHref: nil, origin: "local", status: "stopped"),
             InstalledApp(id: "browser-automation", displayName: "Browser", description: "Ships with Rome", fullHref: "/full/apps/browser-automation", origin: "builtin"),
         ]
         switch variant {
         case .full, .visitor, .updateOffered, .longChat, .olderTopics, .voice:
             return few
-        case .manyApps:
-            let names = [demoText("记账本", "Expenses"), "Recipes", "Workout plan", demoText("家庭相册", "Family album"), "Plant care", "Budget", demoText("单词卡片", "Flashcards"), "Meal planner",
-                         "Kyoto trip", "Movie night", demoText("读书笔记", "Reading notes"), "Garden", "Chores", "Gift ideas", "Running log", "A very long app name that cuts"]
-            return few + names.enumerated().map { index, name in
-                InstalledApp(id: "app-\(index)", displayName: name, fullHref: "/full/apps/app-\(index)", origin: "local")
-            }
         case .empty, .conciergeOff, .updateRequired:
             return []
         }
@@ -2331,7 +2314,7 @@ final class DemoBackend: RomeBackend {
         // several and the Connections page.
         messages["topic-reply-links"] = [
             user("rl1", demoText("行程和预算放哪了？", "Where did you put the itinerary and the budget?"), at: at(9, 40), session: "topic-reply-links"),
-            agent(demoText("都放好了：\n\n- 行程：[京都行程](/projects/demo/trip/kyoto plan.md)\n- 预算：[budget.csv](/home/rome/.rome/default/projects/demo/trip/budget.csv)\n- 运行日志：[run.log](/tmp/run.log)\n\n要改行程就回 [京都旅行计划](/chat/topic-trip)，翻译进度在 [官网首页双语文案](/chat/chat-site)。\n\n另外 [Gmail 要重新连接](/settings/connections/google)，家庭机器人在 [Telegram](/settings/connections/t-@family_helper_bot)，其余在 [连接](/settings/connections) 里。", "Here they are:\n\n- Itinerary: [Kyoto itinerary](/projects/demo/trip/kyoto plan.md)\n- Budget: [budget.csv](/home/rome/.rome/default/projects/demo/trip/budget.csv)\n- Run log: [run.log](/tmp/run.log)\n\nTo change the itinerary, go back to [Kyoto trip](/chat/topic-trip). The translation is moving along in [Spanish homepage copy](/chat/chat-site).\n\nAlso, [Gmail needs reconnecting](/settings/connections/google). The family bot is on [Telegram](/settings/connections/t-@family_helper_bot), and the rest is in [Connections](/settings/connections)."), at: at(9, 41), session: "topic-reply-links"),
+            agent(demoText("都放好了：\n\n- 行程：[京都行程](/projects/demo/trip/kyoto plan.md)\n- 预算：[budget.csv](/home/rome/.rome/default/projects/demo/trip/budget.csv)\n- 运行日志：[run.log](/tmp/run.log)\n\n要改行程就回 [京都旅行计划](/chat/topic-trip)，翻译进度在 [官网首页双语文案](/chat/chat-site)。\n\n另外 [Gmail 要重新连接](/settings/connections/google)，家庭机器人在 [Telegram](/settings/connections/t-@family_helper_bot)，其余在 [连接](/settings/connections) 里。\n\n打卡记在 [习惯打卡](/apps/habits)。", "Here they are:\n\n- Itinerary: [Kyoto itinerary](/projects/demo/trip/kyoto plan.md)\n- Budget: [budget.csv](/home/rome/.rome/default/projects/demo/trip/budget.csv)\n- Run log: [run.log](/tmp/run.log)\n\nTo change the itinerary, go back to [Kyoto trip](/chat/topic-trip). The translation is moving along in [Spanish homepage copy](/chat/chat-site).\n\nAlso, [Gmail needs reconnecting](/settings/connections/google). The family bot is on [Telegram](/settings/connections/t-@family_helper_bot), and the rest is in [Connections](/settings/connections).\n\nYour streaks are in [Habit tracker](/apps/habits)."), at: at(9, 41), session: "topic-reply-links"),
         ]
         // Messages sent with Point and Chat on the Mac: an element, then an
         // area, each with its picture.

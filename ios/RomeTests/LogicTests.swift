@@ -521,11 +521,11 @@ final class StubBackend: RomeBackend {
         let detail = URL(string: "https://me.romeos.cc/full/apps/habits/week/12")!
         let moved = URL(string: "https://me.romeos.cc/full/apps/habits/settings")!
         // Opened at a detail page, before the view reports where it is.
-        #expect(AppWebScreen.safariURL(shown: nil, page: nil, start: detail, web: origin, app: app) == detail)
+        #expect(AppWebScreen.safariURL(shown: nil, start: detail, web: origin, app: app) == detail)
         // The app moved on within itself: that page.
-        #expect(AppWebScreen.safariURL(shown: moved, page: nil, start: detail, web: origin, app: app) == moved)
+        #expect(AppWebScreen.safariURL(shown: moved, start: detail, web: origin, app: app) == moved)
         // Opened at its first page: the app.
-        #expect(AppWebScreen.safariURL(shown: nil, page: nil, start: nil, web: origin, app: app)?.absoluteString == "https://me.romeos.cc/full/apps/habits")
+        #expect(AppWebScreen.safariURL(shown: nil, start: nil, web: origin, app: app)?.absoluteString == "https://me.romeos.cc/full/apps/habits")
     }
 
     /// The session goes to the instance alone; every other site opens in Safari.
@@ -539,6 +539,27 @@ final class StubBackend: RomeBackend {
         #expect(AppLinks.staysInApp(URL(string: "about:blank")!, origin: origin))
     }
 
+    /// The sheet holds the app a chat linked to and nothing else of the
+    /// dashboard, whose sidebar leads to the list of apps and the store.
+    @Test func theSheetHoldsOnlyItsApp() {
+        let habits = InstalledApp(id: "habits", fullHref: "/full/apps/habits")
+        func holds(_ path: String, _ app: InstalledApp = habits) -> Bool {
+            AppLinks.isPage(URL(string: "https://me.romeos.cc" + path)!, of: app)
+        }
+        for path in ["/full/apps/habits", "/full/apps/habits/", "/full/apps/habits/week/12?day=2#top", "/api/apps/habits/export", "/login", "/login?returnTo=%2Ffull%2Fapps%2Fhabits"] {
+            #expect(holds(path), "\(path)")
+        }
+        for path in ["/", "/apps", "/apps/habits", "/apps/store", "/full/apps", "/full/apps/packing", "/full/apps/habits-2", "/chat/app-main-habits", "/settings", "/logins"] {
+            #expect(!holds(path), "\(path)")
+        }
+        // An app's own fullHref, whatever its shape, and an id with a space.
+        #expect(holds("/custom/notes-page/1", InstalledApp(id: "notes", fullHref: "/custom/notes-page")))
+        #expect(!holds("/custom/other", InstalledApp(id: "notes", fullHref: "/custom/notes-page")))
+        #expect(holds("/full/apps/my%20app/x", InstalledApp(id: "my app")))
+        // A blob or an empty page the app makes itself.
+        #expect(AppLinks.isPage(URL(string: "about:blank")!, of: habits))
+    }
+
     @Test func theSessionCookieIsScopedToTheInstance() throws {
         let client = APIClient(origin: origin, token: { "t" })
         let cookie = try #require(client.sessionCookie())
@@ -547,12 +568,6 @@ final class StubBackend: RomeBackend {
         #expect(cookie.path == "/")
         #expect(cookie.isSecure)
         #expect(APIClient(origin: origin, token: { nil }).sessionCookie() == nil)
-    }
-
-    @Test func eachIdeaIsAReadyPrompt() {
-        #expect(AppIdea.habitTracker.prompt == "Make me an app: a habit tracker")
-        #expect(AppIdea.packingList.prompt == "Make me an app: a trip packing list")
-        #expect(AppIdea.readingLog.prompt == "Make me an app: a reading log")
     }
 
     @Test func thePageFollowsTheAppsLookAndLanguage() {
@@ -616,12 +631,11 @@ final class StubBackend: RomeBackend {
 @Suite struct VisibleChatTests {
     @Test func aCoveringSheetHidesTheChat() {
         #expect(MainShell.visibleChat(section: .chat, path: [], covered: false) == conciergeChatID)
-        // An instance page's sheet over Chat: nothing reads as seen.
+        // A sheet over Chat: nothing reads as seen.
         // Fails before the change, which marked Chat read under the sheet.
         #expect(MainShell.visibleChat(section: .chat, path: [], covered: true) == nil)
         #expect(MainShell.visibleChat(section: .topic("t1"), path: [], covered: false) == "t1")
         #expect(MainShell.visibleChat(section: .chat, path: [.taskChat(chatId: "c-1", title: "T")], covered: false) == "c-1")
-        #expect(MainShell.visibleChat(section: .apps, path: [], covered: false) == nil)
     }
 
     /// Over everything, the Agent page shows no chat of its own; a task chat
@@ -630,16 +644,6 @@ final class StubBackend: RomeBackend {
         #expect(MainShell.visibleChat(pushed: [], covered: false) == nil)
         #expect(MainShell.visibleChat(pushed: [.taskChat(chatId: "c-1", title: "T")], covered: false) == "c-1")
         #expect(MainShell.visibleChat(pushed: [.taskChat(chatId: "c-1", title: "T")], covered: true) == nil)
-    }
-
-    /// An app's sheet shows no chat until its chat button pushes the app
-    /// main chat over the app; a task chat opened from it is then in front.
-    @Test func anAppChatInsideTheAppsSheetIsOnScreen() {
-        #expect(MainShell.visibleChat(pushed: [], covered: false) == nil)
-        #expect(MainShell.visibleChat(pushed: [.appChat(chatId: "app-main-weather")], covered: false) == "app-main-weather")
-        #expect(MainShell.visibleChat(pushed: [.appChat(chatId: "app-main-weather"), .taskChat(chatId: "c-1", title: "T")], covered: false) == "c-1")
-        // A page of the instance or Settings over it: nothing reads as seen.
-        #expect(MainShell.visibleChat(pushed: [.appChat(chatId: "app-main-weather")], covered: true) == nil)
     }
 }
 
@@ -728,287 +732,6 @@ final class StubBackend: RomeBackend {
         #expect(ComposerPrefill.merged(draft: once, prompt: "Make an app: ") == once)
     }
 
-    /// The blank start comes first, before the three ideas, and each prompt is unsent text.
-    @Test func theBlankStartComesFirst() {
-        #expect(AppIdea.allCases.first == .own)
-        #expect(AppIdea.allCases.count == 4)
-        #expect(AppIdea.own.prompt.hasSuffix(" ") || AppIdea.own.prompt.hasSuffix("："))
-    }
-}
-
-/// The widget's copy, written by the app: SVGs drawn, a changed icon
-/// replaced and an unchanged one left alone, and nothing written by a
-/// workspace that has been left or an account that has ended.
-@MainActor
-@Suite struct WidgetShelfTests {
-    private final class Owner {}
-    private let svg = Data(##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#d97757"/></svg>"##.utf8)
-    private func png(_ color: UIColor) -> Data {
-        UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { context in
-            color.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
-        }.pngData()!
-    }
-    private func shelf() -> WidgetShelf {
-        WidgetShelf(store: AppShelfStore(root: FileManager.default.temporaryDirectory.appending(path: "rome-shelf-\(UUID().uuidString)", directoryHint: .isDirectory), suite: "rome-shelf-\(UUID().uuidString)"))
-    }
-    private func app(_ id: String, version: String = "1") -> InstalledApp {
-        InstalledApp(id: id, iconUrl: "/api/apps/\(id)/icon", version: version)
-    }
-
-    /// Fails before the fix: an SVG icon was dropped and the widget drew a letter.
-    @Test func anSVGIconIsDrawnForTheWidget() async {
-        let backend = FakeBackend()
-        backend.apiFiles = ["/apps/a/icon": svg]
-        let shelf = shelf(), owner = Owner()
-        defer { shelf.clear() }
-        shelf.hand(to: owner, instanceId: "i")
-        shelf.shelve([app("a")], instanceId: "i", backend: backend, account: .unchecked, by: owner)
-        await shelf.iconsWritten()
-        let written = try? Data(contentsOf: shelf.store!.iconURL("a"))
-        #expect(written.flatMap(UIImage.init(data:)) != nil)
-    }
-
-    @Test func onlyANewOrMissingIconIsFetched() async {
-        let backend = FakeBackend()
-        backend.apiFiles = ["/apps/a/icon": png(.red)]
-        let shelf = shelf(), owner = Owner()
-        let store = shelf.store!
-        defer { shelf.clear() }
-        shelf.hand(to: owner, instanceId: "i")
-        shelf.shelve([app("a")], instanceId: "i", backend: backend, account: .unchecked, by: owner)
-        await shelf.iconsWritten()
-        let first = try? Data(contentsOf: store.iconURL("a"))
-        #expect(first != nil && backend.apiFileRequests.count == 1)
-        // The same app again: its icon is kept, not fetched.
-        shelf.shelve([app("a")], instanceId: "i", backend: backend, account: .unchecked, by: owner)
-        await shelf.iconsWritten()
-        #expect(backend.apiFileRequests.count == 1)
-        // A new version brings a new icon, written over the old one.
-        backend.apiFiles["/apps/a/icon"] = png(.blue)
-        shelf.shelve([app("a", version: "2")], instanceId: "i", backend: backend, account: .unchecked, by: owner)
-        await shelf.iconsWritten()
-        let second = try? Data(contentsOf: store.iconURL("a"))
-        #expect(backend.apiFileRequests.count == 2 && second != nil && second != first)
-        // Gone from the group, the same list fills it in again.
-        try? FileManager.default.removeItem(at: store.iconURL("a"))
-        shelf.shelve([app("a", version: "2")], instanceId: "i", backend: backend, account: .unchecked, by: owner)
-        await shelf.iconsWritten()
-        #expect(store.hasIconFile("a"))
-    }
-
-    /// An icon fetch cut short by the next pass, or one that failed, is
-    /// tried again: its new key is kept only once its file is written.
-    /// Fails before the fix: the key was saved with the list.
-    @Test(arguments: ["cancelled", "failed"])
-    func anIconNotWrittenIsFetchedAgain(_ how: String) async {
-        let backend = FakeBackend()
-        backend.apiFiles = ["/apps/a/icon": png(.red)]
-        let shelf = shelf(), owner = Owner()
-        let store = shelf.store!
-        defer { shelf.clear() }
-        shelf.hand(to: owner, instanceId: "i")
-        shelf.shelve([app("a")], instanceId: "i", backend: backend, account: .unchecked, by: owner)
-        await shelf.iconsWritten()
-        let first = try? Data(contentsOf: store.iconURL("a"))
-        // Version 2 does not land: its fetch is cut short, or fails.
-        if how == "cancelled" {
-            backend.apiFiles["/apps/a/icon"] = png(.blue)
-            backend.duringApiFile = { shelf.hand(to: owner, instanceId: "i") }
-        } else {
-            backend.apiFiles["/apps/a/icon"] = nil
-        }
-        shelf.shelve([app("a", version: "2")], instanceId: "i", backend: backend, account: .unchecked, by: owner)
-        await shelf.iconsWritten()
-        #expect((try? Data(contentsOf: store.iconURL("a"))) == first)
-        // The next pass fetches it again and writes it.
-        backend.duringApiFile = nil
-        backend.apiFiles["/apps/a/icon"] = png(.blue)
-        shelf.shelve([app("a", version: "2")], instanceId: "i", backend: backend, account: .unchecked, by: owner)
-        await shelf.iconsWritten()
-        let second = try? Data(contentsOf: store.iconURL("a"))
-        #expect(second != nil && second != first)
-    }
-
-    /// A list from the workspace left behind, after a switch or a sign-out,
-    /// writes nothing.
-    @Test func aLateListIsDropped() {
-        let backend = FakeBackend()
-        let shelf = shelf(), old = Owner(), new = Owner()
-        defer { shelf.clear() }
-        shelf.hand(to: old, instanceId: "i1")
-        shelf.hand(to: new, instanceId: "i2")
-        shelf.shelve([app("a")], instanceId: "i2", backend: backend, account: .unchecked, by: new)
-        shelf.shelve([app("old")], instanceId: "i1", backend: backend, account: .unchecked, by: old)
-        #expect(shelf.store!.read()?.instanceId == "i2")
-        #expect(shelf.store!.read()?.apps.map(\.id) == ["a"])
-
-        shelf.clear()
-        shelf.shelve([app("a")], instanceId: "i2", backend: backend, account: .unchecked, by: new)
-        #expect(shelf.store!.read() == nil)
-
-        // An account that has ended writes nothing either.
-        let accounts = AccountGeneration()
-        let stamp = accounts.stamp()
-        accounts.end()
-        shelf.hand(to: new, instanceId: "i2")
-        shelf.shelve([app("a")], instanceId: "i2", backend: backend, account: stamp, by: new)
-        #expect(shelf.store!.read() == nil)
-    }
-
-    /// An icon that arrives after a switch or a sign-out is not written.
-    @Test(arguments: ["switch", "signOut"])
-    func aLateIconIsDropped(_ leave: String) async {
-        let backend = FakeBackend()
-        backend.apiFiles = ["/apps/a/icon": png(.red)]
-        let shelf = shelf(), owner = Owner()
-        defer { shelf.clear() }
-        shelf.hand(to: owner, instanceId: "i")
-        backend.duringApiFile = {
-            if leave == "switch" { shelf.hand(to: Owner(), instanceId: "other") } else { shelf.clear() }
-        }
-        shelf.shelve([app("a")], instanceId: "i", backend: backend, account: .unchecked, by: owner)
-        await shelf.iconsWritten()
-        #expect(!shelf.store!.hasIconFile("a"))
-    }
-
-    /// Sign-out forgets the apps opened last with the rest.
-    @Test func clearingForgetsTheAppsOpenedLast() {
-        let shelf = shelf(), owner = Owner()
-        shelf.hand(to: owner, instanceId: "i")
-        shelf.recordOpen(appId: "a", instanceId: "i")
-        #expect(shelf.store!.recent(instanceId: "i") == ["a"])
-        shelf.clear()
-        #expect(shelf.store!.recent(instanceId: "i").isEmpty)
-    }
-}
-
-@Suite struct WidgetSlotsTests {
-    private static func app(_ id: String, opens: Bool = true) -> ShelfApp {
-        ShelfApp(id: id, name: id.capitalized, opens: opens, hasIcon: false)
-    }
-
-    private static let list = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].map { app($0) }
-
-    /// Picked apps first in their order, then the ones opened last, then the rest.
-    @Test func pickedThenRecentThenTheRest() {
-        #expect(WidgetSlots.choose(picked: ["c"], recent: ["e"], apps: Self.list).map(\.id) == ["c", "e", "a", "b"])
-        #expect(WidgetSlots.choose(picked: ["c", "a"], recent: ["e", "b"], apps: Self.list).map(\.id) == ["c", "a", "e", "b"])
-        // More picks than spots: the first four win.
-        #expect(WidgetSlots.choose(picked: ["j", "i", "h", "g", "f"], recent: ["a"], apps: Self.list).map(\.id) == ["j", "i", "h", "g"])
-    }
-
-    /// Each app once, four at most, and only apps the list still has.
-    @Test func dedupedCappedAndCurrent() {
-        let chosen = WidgetSlots.choose(picked: ["b", "gone", "b"], recent: ["b", "a", "gone"], apps: Self.list)
-        #expect(chosen.map(\.id) == ["b", "a", "c", "d"])
-        #expect(WidgetSlots.small == 4)
-        #expect(Set(chosen.map(\.id)).count == chosen.count)
-        #expect(WidgetSlots.choose(picked: [], recent: [], apps: Array(Self.list.prefix(3))).map(\.id) == ["a", "b", "c"])
-        #expect(WidgetSlots.choose(picked: ["a"], recent: [], apps: []).isEmpty)
-    }
-
-    @Test func shortcutsKeepPickedOrderAlongsideApps() {
-        let chosen = WidgetSlots.choose(
-            picked: [WidgetShortcut.chat.rawValue, "c", WidgetShortcut.apps.rawValue],
-            recent: ["e", "a"], apps: Self.list
-        )
-        #expect(chosen == [.shortcut(.chat), .app(Self.app("c")), .shortcut(.apps), .app(Self.app("e"))])
-    }
-
-    @Test func shortcutsAndAppsAreDedupedAndCapped() {
-        let picked = [WidgetShortcut.apps.rawValue, "b", WidgetShortcut.apps.rawValue, "gone", WidgetShortcut.chat.rawValue, "b", "c"]
-        let chosen = WidgetSlots.choose(picked: picked, recent: ["b", "a"], apps: Self.list)
-        #expect(chosen == [.shortcut(.apps), .app(Self.app("b")), .shortcut(.chat), .app(Self.app("c"))])
-        #expect(WidgetSlots.choose(picked: picked, recent: ["a"], apps: Self.list, limit: 2) == [.shortcut(.apps), .app(Self.app("b"))])
-        #expect(WidgetSlots.choose(picked: picked, recent: [], apps: Self.list, limit: 0).isEmpty)
-    }
-
-    @Test func shortcutsNeedNoShelfAppsAndNeverFillAutomatically() {
-        #expect(WidgetSlots.choose(picked: ["gone", WidgetShortcut.apps.rawValue, WidgetShortcut.chat.rawValue], recent: [], apps: []) == [.shortcut(.apps), .shortcut(.chat)])
-        #expect(WidgetSlots.choose(picked: [], recent: WidgetShortcut.allCases.map(\.rawValue), apps: []).isEmpty)
-        #expect(WidgetSlots.choose(picked: [], recent: WidgetShortcut.allCases.map(\.rawValue), apps: Self.list).map(\.id) == ["a", "b", "c", "d"])
-        #expect(WidgetSlots.choose(picked: [], recent: [], apps: []).isEmpty)
-    }
-
-    @Test func scopedAndShortcutIdsStayDistinct() {
-        let apps = [Self.app("chat"), Self.app("apps"), Self.app("@rome/chat")]
-        let chosen = WidgetSlots.choose(picked: [WidgetShortcut.chat.rawValue, "chat", "@rome/chat"], recent: ["apps"], apps: apps)
-        #expect(chosen == [.shortcut(.chat), .app(apps[0]), .app(apps[2]), .app(apps[1])])
-    }
-
-    /// Opening an app puts it first among the recent ones, once.
-    @Test func recentOpensComeFirst() throws {
-        let suite = "rome-tests-\(UUID().uuidString)"
-        let root = FileManager.default.temporaryDirectory.appending(path: suite, directoryHint: .isDirectory)
-        let store = AppShelfStore(root: root, suite: suite)
-        defer {
-            UserDefaults().removePersistentDomain(forName: suite)
-            try? FileManager.default.removeItem(at: root)
-        }
-        store.recordOpen(instanceId: "i1", appId: "a")
-        store.recordOpen(instanceId: "i1", appId: "b")
-        store.recordOpen(instanceId: "i1", appId: "a")
-        store.recordOpen(instanceId: "i2", appId: "z")
-        #expect(store.recent(instanceId: "i1") == ["a", "b"])
-        #expect(store.recent(instanceId: "i2") == ["z"])
-
-        let shelf = Shelf(instanceId: "i1", apps: [Self.app("a")])
-        #expect(store.write(shelf))
-        #expect(!store.write(shelf))
-        #expect(store.read() == shelf)
-        store.clear()
-        #expect(store.read() == nil)
-    }
-}
-
-@Suite struct WidgetLinkTests {
-    /// An app's link names its instance and app, and reads back the same.
-    @Test func anAppLinkRoundTrips() throws {
-        let link = WidgetLink.app(instanceId: "inst-1", appId: "habits")
-        let url = link.url(scheme: "rome")
-        #expect(url.absoluteString == "rome://app/inst-1/habits")
-        #expect(WidgetLink(url: url) == link)
-        #expect(WidgetLink(url: link.url(scheme: "rome-dev")) == link)
-        // An id with a slash or a space survives the trip.
-        let odd = WidgetLink.app(instanceId: "i 2", appId: "a/b")
-        #expect(WidgetLink(url: odd.url(scheme: "rome")) == odd)
-    }
-
-    @Test func theChatPageRoundTrips() throws {
-        #expect(WidgetLink.chat.instanceId == nil)
-        for scheme in ["rome", "rome-dev"] {
-            let url = WidgetLink.chat.url(scheme: scheme)
-            #expect(url.absoluteString == "\(scheme)://chat")
-            #expect(url.host == "chat")
-            #expect(url.path.isEmpty)
-            #expect(WidgetLink(url: url) == .chat)
-        }
-        #expect(WidgetLink(url: try #require(URL(string: "rome://chat/x"))) == nil)
-    }
-
-    @Test func theAppsPageAndNewApp() throws {
-        #expect(WidgetLink(url: try #require(URL(string: "rome://apps"))) == .apps)
-        #expect(WidgetLink(url: try #require(URL(string: "rome-dev://new-app"))) == .newApp)
-        #expect(WidgetLink.newApp.url(scheme: "rome").absoluteString == "rome://new-app")
-    }
-
-    /// Anything else is not a widget link.
-    @Test func otherURLsAreRefused() throws {
-        for text in ["https://romeos.cc/app/a/b", "rome://app/only-one", "rome://app//b", "rome://app/a/b/c", "rome://apps/x", "rome://chat/", "rome://chat/x", "other://app/a/b"] {
-            #expect(WidgetLink(url: try #require(URL(string: text))) == nil, "\(text)")
-        }
-    }
-
-    /// A link to another running instance switches to it first, as a push
-    /// does; a stopped one is named as such, and the widget then opens Apps.
-    @Test func anotherInstanceIsSwitchedTo() {
-        let other = CloudInstance(id: "i2", name: "Team", slug: "team", origin: "https://team.romeos.cc", status: "running")
-        let stopped = CloudInstance(id: "i3", name: "Old", slug: "old", origin: "https://old.romeos.cc", status: "stopped")
-        #expect(PushRoute.decide(instanceId: "i2", currentInstanceID: "i1", instances: [other]) == .switchTo(other))
-        #expect(PushRoute.decide(instanceId: "i1", currentInstanceID: "i1", instances: [other]) == .openConcierge)
-        #expect(PushRoute.decide(instanceId: "i3", currentInstanceID: "i1", instances: [stopped]) == .showStopped(stopped))
-    }
 }
 
 @Suite struct ChatLinkTests {
@@ -1058,27 +781,26 @@ final class StubBackend: RomeBackend {
 
     /// `/apps/<id>` as the Concierge writes it, the full page, and the same on the origin open the app.
     @Test func appLinksOpenTheApp() throws {
-        let page = URL(string: "https://me.romeos.cc/apps/habit-tracker")
-        #expect(try link("/apps/habit-tracker") == .app(id: "habit-tracker", page: page))
-        #expect(try link("/apps/habit-tracker/") == .app(id: "habit-tracker", page: URL(string: "https://me.romeos.cc/apps/habit-tracker/")))
-        #expect(try link("https://me.romeos.cc/apps/habit-tracker") == .app(id: "habit-tracker", page: page))
-        #expect(try link("/full/apps/habit-tracker") == .app(id: "habit-tracker", page: URL(string: "https://me.romeos.cc/full/apps/habit-tracker")))
+        #expect(try link("/apps/habit-tracker") == .app(id: "habit-tracker"))
+        #expect(try link("/apps/habit-tracker/") == .app(id: "habit-tracker"))
+        #expect(try link("https://me.romeos.cc/apps/habit-tracker") == .app(id: "habit-tracker"))
+        #expect(try link("/full/apps/habit-tracker") == .app(id: "habit-tracker"))
         // An app's own fullHref, whatever its shape.
-        #expect(try link("/custom/notes-page") == .app(id: "notes", page: URL(string: "https://me.romeos.cc/custom/notes-page")))
+        #expect(try link("/custom/notes-page") == .app(id: "notes"))
         // An app not in the list yet (just built) still names its id.
-        #expect(try link("/apps/new-one") == .app(id: "new-one", page: URL(string: "https://me.romeos.cc/apps/new-one")))
-        #expect(try link("/apps/my%20app") == .app(id: "my app", page: URL(string: "https://me.romeos.cc/apps/my%20app")))
+        #expect(try link("/apps/new-one") == .app(id: "new-one"))
+        #expect(try link("/apps/my%20app") == .app(id: "my app"))
     }
 
-    /// Other paths on the instance open in the in-app web view.
-    @Test func instancePagesStayInTheApp() throws {
+    /// Other paths on the instance are the dashboard's, for Safari.
+    @Test func dashboardPagesAreTheirOwnKind() throws {
         #expect(try link("/settings/models") == .page(URL(string: "https://me.romeos.cc/settings/models")!))
         #expect(try link("/apps") == .page(URL(string: "https://me.romeos.cc/apps")!))
         #expect(try link("/chat") == .page(URL(string: "https://me.romeos.cc/chat")!))
         #expect(try link("/projects") == .page(URL(string: "https://me.romeos.cc/projects")!))
         // No origin (demo data): a page has nowhere to resolve.
         #expect(try link("/settings", origin: nil) == .system)
-        #expect(try link("/apps/habit-tracker", origin: nil) == .app(id: "habit-tracker", page: nil))
+        #expect(try link("/apps/habit-tracker", origin: nil) == .app(id: "habit-tracker"))
     }
 
     /// Settings → Connections and what is under it open the app's own pages,
@@ -1100,16 +822,14 @@ final class StubBackend: RomeBackend {
     /// A page of an app past its first opens the app's sheet at that page,
     /// standalone, with the link's query and fragment.
     @Test func appDeepLinksOpenTheAppAtThatPage() throws {
-        #expect(try link("/apps/a/b") == .app(id: "a", page: URL(string: "https://me.romeos.cc/apps/a/b"), start: URL(string: "https://me.romeos.cc/full/apps/a/b")))
+        #expect(try link("/apps/a/b") == .app(id: "a", start: URL(string: "https://me.romeos.cc/full/apps/a/b")))
         #expect(try link("/apps/habit-tracker/log/2026?week=1#today") == .app(
             id: "habit-tracker",
-            page: URL(string: "https://me.romeos.cc/apps/habit-tracker/log/2026?week=1#today"),
             start: URL(string: "https://me.romeos.cc/full/apps/habit-tracker/log/2026?week=1#today")))
         #expect(try link("https://me.romeos.cc/full/apps/habit-tracker/settings") == .app(
             id: "habit-tracker",
-            page: URL(string: "https://me.romeos.cc/full/apps/habit-tracker/settings"),
             start: URL(string: "https://me.romeos.cc/full/apps/habit-tracker/settings")))
-        #expect(try link("/apps/habit-tracker/x", origin: nil) == .app(id: "habit-tracker", page: nil))
+        #expect(try link("/apps/habit-tracker/x", origin: nil) == .app(id: "habit-tracker"))
     }
 
     /// `/chat/<id>`, relative or on the origin, names a chat; the shell
@@ -1174,31 +894,6 @@ final class StubBackend: RomeBackend {
         #expect(try link("https://me.romeos.cc:8443/x") == .external)
         #expect(try link("mailto:lin@example.com") == .system)
         #expect(try link("tel:+123") == .system)
-    }
-}
-
-@Suite struct RecentAppsTests {
-    private static let apps = ["a", "b", "c", "d", "e", "f"].map { InstalledApp(id: $0, displayName: $0.uppercased(), origin: "local") }
-
-    /// Newest first, each once, kept per instance.
-    @Test func newestFirstPerInstance() throws {
-        let suite = "rome-tests-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let mine = RecentApps(host: "me.romeos.cc", defaults: defaults)
-        mine.record("a")
-        mine.record("b")
-        mine.record("a")
-        RecentApps(host: "team.romeos.cc", defaults: defaults).record("z")
-        #expect(mine.ids() == ["a", "b"])
-        #expect(RecentApps(host: "team.romeos.cc", defaults: defaults).ids() == ["z"])
-    }
-
-    /// At most four, only apps the list still has; none gives no group.
-    @Test func picksFourTheListHas() {
-        #expect(RecentApps.pick(["f", "gone", "a", "b", "c", "d"], from: Self.apps).map(\.id) == ["f", "a", "b", "c"])
-        #expect(RecentApps.pick([], from: Self.apps).isEmpty)
-        #expect(RecentApps.pick(["gone"], from: Self.apps).isEmpty)
     }
 }
 
