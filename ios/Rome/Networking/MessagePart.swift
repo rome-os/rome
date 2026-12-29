@@ -35,6 +35,8 @@ enum MessagePart: Hashable, Sendable {
     case error(TurnError)
     /// A quiet line, such as the chat moving to another model (`quota_switch`).
     case notice(String)
+    /// A voice conversation took place in the chat, this long (`voice_call`).
+    case voiceCall(seconds: Int)
     /// The provider a turn needed could not run (`provider_failure`).
     case providerFailure(ProviderFailurePart)
     /// Unattended chats one provider failure stopped (`provider_outage`).
@@ -328,6 +330,10 @@ enum MessagePart: Hashable, Sendable {
         case "quota_switch":
             guard let text = Self.modelSwitchText(value) else { return .webOnly(.unknown) }
             return .notice(text)
+        case "voice_call":
+            // One without its length draws nothing, as on the web.
+            guard let seconds = value["seconds"]?.number.flatMap({ Int(exactly: $0.rounded(.down)) }) else { return .other(type: type) }
+            return .voiceCall(seconds: max(0, seconds))
         case "error":
             return .error(TurnError(
                 text: value["error"]?.string ?? "",
@@ -510,6 +516,13 @@ extension MessagePart {
             }
         }
         return String(localized: "Switched to \(toModel)")
+    }
+
+    /// The words for a voice conversation that took place: "Voice conversation
+    /// 2:05", or 1:02:05 from an hour on, as the dashboard says them.
+    static func voiceCallText(seconds: Int) -> String {
+        let time = Duration.seconds(seconds).formatted(.time(pattern: seconds < 3600 ? .minuteSecond : .hourMinuteSecond))
+        return String(localized: "Voice conversation \(time)")
     }
 
     /// Whether the part shows something in a transcript.

@@ -8759,6 +8759,16 @@
         }
       }
     },
+    "Voice conversation %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "语音对话 %@"
+          }
+        }
+      }
+    },
     "Voice conversation in progress" : {
       "localizations" : {
         "zh-Hans" : {

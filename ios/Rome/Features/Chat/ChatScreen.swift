@@ -21,6 +21,8 @@ struct ChatScreen: View {
     @State private var attachments = ComposerAttachments()
     /// Settings from the header's "…", while its sheet is up.
     @State private var settings: ChatSettingsRequest?
+    /// Taps on the header's phone, which the composer answers.
+    @State private var callRequests = 0
 
     private var store: TranscriptStore { workspace.concierge }
 
@@ -50,7 +52,7 @@ struct ChatScreen: View {
                 }, onAgent: { [shell] tab in shell.openAgent.run(tab) }, onSettings: {
                     composerFocused = false
                     settings = ChatSettingsRequest(chatId: store.sessionId, main: true)
-                })
+                }, onCall: { callRequests += 1 })
                 ChatBanners(workspace: workspace, store: store)
             }
             // Rows fade out under the status bar and the header. The list is
@@ -106,7 +108,7 @@ struct ChatScreen: View {
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                     CommentChips(store: store)
-                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, model: ChatModel(options: workspace.modelOptions, store: store), devices: workspace.chatDevices, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, conversationHere: store.composerReply == nil && store.threadFocus == nil, hasComments: !store.comments.isEmpty, voiceWords: store, call: workspace.voiceConversation) {
+                    Composer(text: $draft, placeholder: store.threadFocus == nil ? String(localized: "Message") : String(localized: "Message in thread"), stopVisible: store.running && store.visibleTurn, stopping: store.stopping, focused: $composerFocused, attachments: attachments, model: ChatModel(options: workspace.modelOptions, store: store), devices: workspace.chatDevices, voiceInput: workspace.voiceInput, voiceKey: workspace.concierge.sessionId, voiceField: .chat, onScreen: visible && !store.share.isSelecting, hasComments: !store.comments.isEmpty, voiceWords: store, call: workspace.voiceConversation, callRequests: callRequests) {
                         // A photo still being made small would land in the next message.
                         guard !attachments.isPreparing else { return }
                         if store.send(draft, images: attachments.images, fromComposer: true, reply: store.composerReply, comments: store.comments) {
@@ -229,12 +231,19 @@ private struct ChatHeaderBar: View {
     let onAgent: (AgentTab?) -> Void
     /// The main Chat's Settings: its working folders and instructions.
     let onSettings: () -> Void
+    /// Starts a voice conversation in the chat.
+    let onCall: () -> Void
     @Environment(AppModel.self) private var model
+
+    /// The composer starts it, so there is one only once Chat is open.
+    private var offersCall: Bool {
+        workspace.conciergeState == .ready && VoiceConversationOffer.shows(in: workspace, store: store)
+    }
 
     var body: some View {
         // The main Chat has Settings and Share: no Pin, Archive or Delete.
         // Settings wait for the chat, as everything in it does.
-        ChatHeader(name: workspace.agentDisplayName, activity: workspace.mainChatActivity, announces: model.visibleChat == conciergeChatID, onMenu: onMenu, onAgent: onAgent, zoomSource: AgentZoom.source(conciergeChatID), tasks: workspace.taskList(forChat: conciergeChatID), onCloseThread: store.threadFocus == nil ? nil : { store.closeThread() }, onSettings: workspace.conciergeState == .ready ? onSettings : nil)
+        ChatHeader(name: workspace.agentDisplayName, activity: workspace.mainChatActivity, announces: model.visibleChat == conciergeChatID, onMenu: onMenu, onAgent: onAgent, zoomSource: AgentZoom.source(conciergeChatID), tasks: workspace.taskList(forChat: conciergeChatID), onCloseThread: store.threadFocus == nil ? nil : { store.closeThread() }, onSettings: workspace.conciergeState == .ready ? onSettings : nil, onCall: offersCall ? onCall : nil)
             .shareModeHeader(store.share)
     }
 }
@@ -457,6 +466,8 @@ struct ConciergeRow: View, Equatable {
             ErrorLine(error: error)
         case .notice(_, let text):
             NoticeLine(text: text)
+        case .voiceCall(_, let seconds):
+            NoticeLine(text: MessagePart.voiceCallText(seconds: seconds))
         case .unreadDivider:
             UnreadDivider()
         }
@@ -464,7 +475,7 @@ struct ConciergeRow: View, Equatable {
 }
 
 /// The floating header: the drawer button, the Agent's identity, and one
-/// glass capsule holding Tasks and "…" (`ChatHeaderButtons`).
+/// glass capsule holding the phone, Tasks and "…" (`ChatHeaderButtons`).
 struct ChatHeader: View {
     /// The Concierge's name, in the main chat and in topic chats alike.
     let name: String
@@ -496,8 +507,11 @@ struct ChatHeader: View {
     /// An archived topic chat's Unarchive, in place of Archive.
     var onUnarchive: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
-    /// A topic chat before its first message: the right holds nothing, since
-    /// it has no outputs, settings or anything to share until the chat exists.
+    /// Starts a voice conversation in the chat; nil where none is offered.
+    var onCall: (() -> Void)? = nil
+    /// A topic chat before its first message: the right holds the phone alone,
+    /// since it has no outputs, settings or anything to share until the chat
+    /// exists.
     var blank = false
     /// An app chat's app icon, cut round inside the avatar in place of the
     /// mascot; `name` is then the app's.
@@ -510,36 +524,48 @@ struct ChatHeader: View {
     /// for an app with no page to open: the tap opens the Agent page.
     var onOpenApp: (() -> Void)? = nil
 
+    /// How wide the right is. The left takes as much, so the identity stays in
+    /// the middle.
+    private var sideWidth: CGFloat {
+        ChatHeaderButtons.width(phone: onCall != nil && onCloseThread == nil && !blank)
+    }
+
     var body: some View {
         // The row is as tall as the identity with its name alone, so the
         // buttons never move. A status line grows the pill down, past the
         // row, over the transcript, never pushing it.
-        HStack(alignment: .center) {
+        // No spacing: on a narrow phone the name needs the room.
+        HStack(alignment: .center, spacing: 0) {
             if backs {
                 GlassCircleButton(accessibilityLabel: "Back", action: onMenu) {
                     Image(systemName: "chevron.left").romeFont(17, .semibold)
                 }
-                // As wide as the capsule on the right, so the identity stays in the middle.
-                .frame(width: ChatHeaderButtons.width, alignment: .leading)
+                .frame(width: sideWidth, alignment: .leading)
             } else {
                 DrawerButton(action: onMenu)
-                // As wide as the capsule on the right, so the identity stays in the middle.
-                .frame(width: ChatHeaderButtons.width, alignment: .leading)
+                    .frame(width: sideWidth, alignment: .leading)
             }
             ChatIdentity.Slot {
-                ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: onOpenApp ?? { onAgent(nil) }, tile: tile)
+                ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: onOpenApp ?? { onAgent(nil) }, tile: tile, statusOverhang: sideWidth - ChatHeaderButtons.width(phone: false))
             }
             if let onCloseThread {
                 GlassCircleButton(accessibilityLabel: "Close reply chain", action: onCloseThread) {
                     Image(systemName: "xmark").romeFont(15, .semibold)
                 }
                 .accessibilityIdentifier("close-reply-chain")
-                .frame(width: ChatHeaderButtons.width, alignment: .trailing)
+                .frame(width: sideWidth, alignment: .trailing)
             } else if blank {
-                // As wide as the capsule, so the identity stays in the middle.
-                Color.clear.frame(width: ChatHeaderButtons.width, height: 44)
+                if let onCall {
+                    GlassCircleButton(accessibilityLabel: "Voice conversation", action: onCall) {
+                        VoiceConversationPhone()
+                    }
+                    .accessibilityIdentifier("voice-conversation")
+                    .frame(width: sideWidth, alignment: .trailing)
+                } else {
+                    Color.clear.frame(width: sideWidth, height: 44)
+                }
             } else {
-            ChatHeaderButtons(title: menuTitle ?? "", tasks: tasks, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
+            ChatHeaderButtons(title: menuTitle ?? "", onCall: onCall, tasks: tasks, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
             }
         }
         .padding(.horizontal, 12)
@@ -566,6 +592,9 @@ struct ChatIdentity: View {
     /// An app's icon, cut round inside the avatar in place of the mascot, as
     /// an app chat shows its app; the name tag stays under it.
     var tile: AnyView? = nil
+    /// How far the status reaches past the name's room on each side: it hangs
+    /// below the header's buttons, so a wider capsule there takes nothing from it.
+    var statusOverhang: CGFloat = 0
 
     @State private var pokes = 0
     @State private var haptic = UIImpactFeedbackGenerator(style: .soft)
@@ -687,6 +716,7 @@ struct ChatIdentity: View {
                     .padding(.vertical, 4)
                     .modifier(HeaderCapsule())
                     .frame(maxWidth: Self.statusWidth)
+                    .padding(.horizontal, -statusOverhang)
             }
         }
         // A new status or name switches at once: no resize or fade. Only
@@ -801,19 +831,24 @@ enum MenuTitle {
     }
 }
 
-/// The right of a chat's header: one glass capsule holding Tasks and "…".
+/// The right of a chat's header: one glass capsule holding the phone, Tasks and
+/// "…". The phone starts a voice conversation in the chat, and shows where one
+/// can start (`VoiceConversationOffer`).
 /// Tasks opens the Agent page on its Tasks tab, with a dot while a task needs
-/// the guardian; a blank topic chat shows neither (`ChatHeader.blank`). "…" holds what else the Agent page shows (Outputs),
+/// the guardian; a blank topic chat has the phone alone (`ChatHeader.blank`). "…" holds what else the Agent page shows (Outputs),
 /// then what is done to the chat: a topic chat's Settings and Pin
 /// or Unpin, then Share, then Archive and Delete. An archived topic chat has
 /// Share, Unarchive and Delete. The main Chat is only shared. Every link is
 /// listed in Settings, never here. Each button keeps a 44 pt target; the targets overlap so the
 /// icons sit as close as iOS's own paired toolbar buttons.
 struct ChatHeaderButtons: View {
-    /// Two 44 pt targets overlapping by 10.
-    static let width: CGFloat = 78
+    /// 44 pt targets overlapping by 10: Tasks and "…", after the phone where
+    /// it shows.
+    static func width(phone: Bool) -> CGFloat { phone ? 112 : 78 }
     /// A topic chat's title, atop the menu.
     let title: String
+    /// Starts a voice conversation; nil shows no phone.
+    var onCall: (() -> Void)? = nil
     let tasks: TaskListStore?
     let onAgent: (AgentTab?) -> Void
     /// The chat's Settings: its working folders, and a topic chat's name.
@@ -828,6 +863,16 @@ struct ChatHeaderButtons: View {
     var body: some View {
         let needsYou = tasks?.needsYou ?? false
         HStack(spacing: -10) {
+            if let onCall {
+                Button(action: onCall) {
+                    VoiceConversationPhone()
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(PressScaleStyle(scale: 0.9))
+                .accessibilityLabel("Voice conversation")
+                .accessibilityIdentifier("voice-conversation")
+            }
             if tasks != nil {
                 Button { onAgent(.tasks) } label: {
                     ChecklistGlyph()
@@ -886,7 +931,7 @@ struct ChatHeaderButtons: View {
         // header shows.
         .holdsTaskList(tasks)
         // As wide with "…" alone, so the identity stays in the middle.
-        .frame(width: Self.width, alignment: .trailing)
+        .frame(width: Self.width(phone: onCall != nil), alignment: .trailing)
     }
 }
 
