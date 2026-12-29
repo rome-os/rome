@@ -9,6 +9,7 @@ import {
   CODEX_LUNA_MODEL,
   CODEX_MEDIUM_SELECTIONS,
   CODEX_STRONG_SELECTIONS,
+  CODEX_TERRA_MODEL,
   MODEL_SELECTIONS,
 } from "./model-selection.js";
 import type { ModelSelectionId } from "./model-selection.js";
@@ -92,8 +93,11 @@ export function sameProviderTarget(
   let selectionId: ModelSelectionId;
   if (/luna/.test(model)) selectionId = "openai/gpt-5.6-terra";
   else if (/terra/.test(model)) {
-    if (!codexAllows(CODEX_LUNA_MODEL)) return null;
-    selectionId = "openai/gpt-6-luna";
+    // A plan can serve only the older Terra, so a refused newer one moves there.
+    if (codexAllows(CODEX_LUNA_MODEL)) selectionId = "openai/gpt-6-luna";
+    else if (!codexAllows(model) && codexAllows(CODEX_TERRA_MODEL))
+      selectionId = "openai/gpt-5.6-terra";
+    else return null;
   } else if (/sol|astra/.test(model)) {
     const target = codexFrontierSwitch(model, codexAllows);
     if (!target) return null;

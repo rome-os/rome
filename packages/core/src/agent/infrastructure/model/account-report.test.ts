@@ -54,6 +54,37 @@ describe("accountReport", () => {
     });
   });
 
+  it("ends a refusal that stated no end at the reset of the only window when it nearly ran out", () => {
+    const inThirtyDays = new Date(readAt + 30 * 24 * 3_600_000).toISOString();
+    const lagging = {
+      checkedAt: new Date(readAt).toISOString(),
+      source: "test",
+      otherWindows: [{ usedPercent: 99, resetsAt: inThirtyDays, durationMinutes: 43_200 }],
+    };
+    expect(accountReport(signedIn, lagging, usageRefusalAt({}, readAt), readAt)).toMatchObject({
+      state: "usage_limit_reached",
+      usageLimitUntil: inThirtyDays,
+    });
+    // With two windows, which one ran out is unknown, so the assumed end holds.
+    const both = {
+      ...lagging,
+      otherWindows: undefined,
+      fiveHour: { usedPercent: 99, resetsAt: hourLater },
+      sevenDay: { usedPercent: 91, resetsAt: inThirtyDays },
+    };
+    expect(accountReport(signedIn, both, usageRefusalAt({}, readAt), readAt)).toMatchObject({
+      usageLimitUntil: fallback,
+    });
+    // An end the provider stated stands.
+    expect(
+      accountReport(signedIn, lagging, usageRefusalAt({ until: hourLater }, readAt), readAt),
+    ).toMatchObject({ usageLimitUntil: hourLater });
+    // Without a refusal the account still has capacity.
+    expect(accountReport(signedIn, lagging, undefined, readAt)).toMatchObject({
+      state: "available",
+    });
+  });
+
   it("assumes the fallback end for an exhausted window with no reset, counted from when the usage was checked", () => {
     expect(accountReport(signedIn, usage(), undefined, readAt)).toMatchObject({
       state: "usage_limit_reached",
@@ -67,6 +98,23 @@ describe("accountReport", () => {
     expect(
       accountReport(signedIn, usage(), undefined, readAt + USAGE_LIMIT_FALLBACK_MS + 1),
     ).toMatchObject({ state: "available" });
+  });
+
+  it("keeps a known reset when another exhausted window has none", () => {
+    const inThreeDays = new Date(readAt + 3 * 24 * 3_600_000).toISOString();
+    const read = (resetsAt: string) => ({
+      checkedAt: new Date(readAt).toISOString(),
+      source: "test",
+      sevenDay: { usedPercent: 100, resetsAt },
+      otherWindows: [{ usedPercent: 100, durationMinutes: 43_200 }],
+    });
+    expect(accountReport(signedIn, read(inThreeDays), undefined, readAt)).toMatchObject({
+      usageLimitUntil: inThreeDays,
+    });
+    // The window with no reset still counts for the fallback.
+    expect(accountReport(signedIn, read(hourLater), undefined, readAt)).toMatchObject({
+      usageLimitUntil: fallback,
+    });
   });
 
   it("reads a refusal whose end has passed as over", () => {

@@ -583,6 +583,20 @@ describe("the three cards", () => {
     });
   });
 
+  it("names the stand-in a chat ran, not its stored model the ChatGPT plan does not serve", async () => {
+    const h = harness(
+      { chat: { largeModelSelection: "openai/gpt-6.2-sol", largeModelSelectionBy: "auto" } },
+      {
+        openai: reportOf("usage_limit_reached", {
+          modelsDenied: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"],
+        }),
+      },
+      { defaultProvider: "openai" },
+    );
+    await h.fail("chat", { ...quota, provider: "openai" });
+    expect(h.cardIn("chat")).toMatchObject({ reason: "quota", modelName: "GPT-5.6 Terra" });
+  });
+
   it("offers the provider's other model for a model the resolver refused", async () => {
     const h = harness(
       { chat: { largeModelSelection: "openai/gpt-6.1-sol", largeModelSelectionBy: "owner" } },

@@ -7,7 +7,12 @@
 // each maintaining its own narrower parser that could miss a genuinely-exhausted
 // window.
 
-import type { ModelAccountUsage, ModelUsageWindow } from "../../domain/model-account.js";
+import {
+  type ModelAccountUsage,
+  type ModelOtherUsageWindow,
+  type ModelUsageWindow,
+  usageWindows,
+} from "../../domain/model-account.js";
 import { promises as fs } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -155,6 +160,25 @@ function findUsageWindowByDuration(
   return undefined;
 }
 
+function findOtherUsageWindows(
+  record: Record<string, unknown>,
+  options: UsageNormalizationOptions,
+): ModelOtherUsageWindow[] {
+  const found: ModelOtherUsageWindow[] = [];
+  for (const value of Object.values(record)) {
+    const durationMinutes = usageWindowDurationMinutes(value);
+    if (
+      durationMinutes === undefined ||
+      durationMinutes === FIVE_HOUR_WINDOW_MINUTES ||
+      durationMinutes === SEVEN_DAY_WINDOW_MINUTES
+    )
+      continue;
+    const window = normalizeUsageWindow(value, options);
+    if (window) found.push({ ...window, durationMinutes });
+  }
+  return found;
+}
+
 export function normalizeUsageStatus(
   value: unknown,
   source: string,
@@ -187,12 +211,14 @@ export function normalizeUsageStatus(
       ],
       options,
     );
-  if (!fiveHour && !sevenDay) return null;
+  const otherWindows = findOtherUsageWindows(usage, options);
+  if (!fiveHour && !sevenDay && otherWindows.length === 0) return null;
   return {
     checkedAt: new Date().toISOString(),
     source,
     fiveHour,
     sevenDay,
+    ...(otherWindows.length > 0 ? { otherWindows } : {}),
   };
 }
 
@@ -245,7 +271,7 @@ export async function readUsageCache(
 }
 
 export function hasUsageWindows(usage: AIToolUsageStatus): boolean {
-  return usage.fiveHour !== undefined || usage.sevenDay !== undefined;
+  return usageWindows(usage).length > 0;
 }
 
 const CLAUDE_USAGE_WINDOW_KEYS = ["five_hour", "seven_day"];

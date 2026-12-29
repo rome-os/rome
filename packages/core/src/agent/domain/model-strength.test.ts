@@ -47,6 +47,21 @@ describe("strengthOfSelection", () => {
     );
   });
 
+  it("moves a chat that follows the default off a model the account may not use", () => {
+    const free = {
+      loggedIn: true,
+      modelsDenied: ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"],
+    };
+    expect(followingSelection("openai/gpt-6.1-sol", "openai", free)).toBe("openai/gpt-5.6-terra");
+    expect(followingSelection("openai/gpt-6.1-sol", "openai", { loggedIn: true })).toBe(
+      "openai/gpt-6.1-sol",
+    );
+    // The gateway decides what Rome credits run, not the plan.
+    expect(followingSelection("openai/gpt-6.1-sol", "rome_credits", free)).toBe(
+      "openai/gpt-6.1-sol",
+    );
+  });
+
   it("counts Terra as strong where the plan withholds Astra and Sol, so a strong chat stays strong", () => {
     const neither = {
       loggedIn: true,

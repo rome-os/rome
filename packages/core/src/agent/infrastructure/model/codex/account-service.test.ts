@@ -1,4 +1,5 @@
 import { describe, expect, it, rs } from "@rstest/core";
+import { MODEL_CATALOG } from "@rome/api-types/models";
 import type { RomeCreditsView } from "@rome/api-types/rome-credits";
 import type { CodexLoginChoice } from "../../../domain/model-login.js";
 import { USAGE_REFUSAL_HOLD_MS } from "../refused-turn.js";
@@ -299,6 +300,13 @@ describe("SharedCodexAccountService", () => {
       usageLimited: true,
       modelsDenied: RESTRICTED_PLAN_DENIED_MODELS,
     });
+    // Of the models Rome lists, only the one known to run there is left.
+    expect(
+      MODEL_CATALOG.filter(
+        ({ providerId, modelId }) =>
+          providerId === "openai" && !RESTRICTED_PLAN_DENIED_MODELS.includes(modelId),
+      ).map(({ modelId }) => modelId),
+    ).toEqual(["gpt-5.6-terra"]);
     const plus = await service.status();
     expect(plus).toMatchObject({ usageLimited: true });
     expect(plus).not.toHaveProperty("modelsDenied");
@@ -423,6 +431,31 @@ describe("SharedCodexAccountService", () => {
       },
     });
     expect(usage?.fiveHour).toBeUndefined();
+    service.close();
+  });
+
+  it("holds ChatGPT Free's 30-day limit until its reset", async () => {
+    const now = Date.parse("2026-12-27T01:37:16.000Z");
+    const rpc = new FakeAccountRpc();
+    rpc.queue("account/read", { account: { type: "chatgpt", planType: "free" } });
+    rpc.queue("account/rateLimits/read", {
+      rateLimitsByLimitId: {
+        codex: {
+          limitId: "codex",
+          primary: { usedPercent: 100, windowDurationMins: 43_200, resetsAt: 1_800_926_043 },
+          secondary: null,
+          credits: { hasCredits: false, unlimited: false, balance: null },
+          planType: "free",
+        },
+      },
+    });
+    const service = createService(rpc, { now: () => now });
+    service.refusedTurn({ kind: "usage" });
+    await expect(service.report()).resolves.toMatchObject({
+      state: "usage_limit_reached",
+      usageLimitUntil: "2027-01-26T01:14:03.000Z",
+      usage: { otherWindows: [{ usedPercent: 100, durationMinutes: 43_200 }] },
+    });
     service.close();
   });
 

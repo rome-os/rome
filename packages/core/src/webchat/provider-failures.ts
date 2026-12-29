@@ -30,6 +30,7 @@ import {
   providerOfDefault,
   runsOnRomeCredits,
   sameProviderTarget,
+  followingSelection,
   selectionOfStrength,
   strengthOfSelection,
   type AccountedProviderId,
@@ -615,6 +616,30 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
     return { ways, models };
   };
 
+  /**
+   * The model a chat's turn ran on `provider`, for a failure that names none:
+   * its stored one, or the stand-in it runs while the ChatGPT plan does not
+   * serve that one.
+   */
+  const chatModelOn = (
+    chat: { largeModelSelection: string | null; largeModelSelectionBy?: string | null },
+    provider: AccountedProviderId,
+  ): string | undefined => {
+    const stored = chat.largeModelSelection;
+    if (!isModelSelectionId(stored)) return undefined;
+    const following =
+      chat.largeModelSelectionBy === "auto"
+        ? MODEL_SELECTIONS[
+            followingSelection(
+              stored,
+              deps.defaults.current(),
+              deps.accounts.read().openai?.account,
+            )
+          ]
+        : undefined;
+    return following?.providerId === provider ? following.model : MODEL_SELECTIONS[stored].model;
+  };
+
   const cardPart = async (
     chatId: string,
     agentName: string,
@@ -631,11 +656,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
       card === "model" && failed.model
         ? sameProviderTarget(deps.accounts.read(), failed.provider, failed.model)
         : null;
-    const model =
-      failed.model ??
-      (isModelSelectionId(chat.largeModelSelection)
-        ? MODEL_SELECTIONS[chat.largeModelSelection].model
-        : undefined);
+    const model = failed.model ?? chatModelOn(chat, failed.provider);
     const provider = named(failed.provider, chatId);
     // Rome credits are no way out of their own failure.
     const credits =
@@ -1235,10 +1256,7 @@ export function createProviderFailures(deps: ProviderFailuresDeps): ProviderFail
         return null;
       }
     }
-    if (!classified.model) {
-      const selection = chat.largeModelSelection;
-      if (isModelSelectionId(selection)) classified.model = MODEL_SELECTIONS[selection].model;
-    }
+    classified.model ??= chatModelOn(chat, classified.provider);
     const part = await cardPart(turn.chatId, turn.agentName, classified);
     if (!part) return null;
     return {

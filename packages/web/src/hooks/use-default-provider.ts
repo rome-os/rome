@@ -24,6 +24,8 @@ export interface DefaultProviderState {
   autoModel?: string | null;
   /** Additional choices only for a new web chat. */
   newChatModels?: string[];
+  /** The model selections the ChatGPT plan does not serve. */
+  modelsNotInPlan?: string[];
 }
 
 /** One provider that stopped working while unattended chats waited on it. */
@@ -161,6 +163,12 @@ export function useAutoModelName(
   const known = chat ? chat.autoModel : draftOnAgent ? null : undefined;
   const model = known === undefined ? data?.autoModel : known;
   return model ? modelDisplayName(model) : null;
+}
+
+/** The model selections the ChatGPT plan does not serve, for a model menu to leave out. */
+export function useModelsNotInPlan(): readonly string[] | undefined {
+  const { data } = useDefaultProvider();
+  return data?.modelsNotInPlan;
 }
 
 /** Signed-in providers, or null while the answer is unknown. */

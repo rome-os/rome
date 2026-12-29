@@ -23,6 +23,10 @@ async function setup(
     romeModel?: Record<string, "anthropic/claude-opus-5-5[1m]" | "openai/gpt-6.1-sol">;
     /** Claude is an Anthropic-compatible provider. */
     compatible?: boolean;
+    /** The models the ChatGPT plan does not serve. */
+    modelsDenied?: string[];
+    /** ChatGPT is logged out, so its plan is unknown. */
+    codexLoggedOut?: boolean;
   } = {},
 ) {
   const testDb = createTestDb();
@@ -63,7 +67,9 @@ async function setup(
     webchatRepo,
     accounts: {
       read: () => ({
-        openai: reportOf("available"),
+        openai: options.codexLoggedOut
+          ? reportOf("unauthorized")
+          : reportOf("available", { modelsDenied: options.modelsDenied ?? [] }),
         anthropic: reportOf(
           "available",
           options.compatible ? { authMethod: "stored-compatible" } : {},
@@ -146,6 +152,36 @@ describe("which provider a chat that follows the default runs on", () => {
     ]);
     // Kept now: a later change that moves existing chats would move them again.
     expect(await providers.followingCount()).toBe(2);
+  });
+
+  it("keeps a chat on the stand-in it runs when the ChatGPT plan does not serve its model", async () => {
+    const { providers, row, selected, webchatRepo } = await setup({
+      modelsDenied: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"],
+    });
+    await webchatRepo.updateSessionLargeModelSelection("fast", "openai/gpt-6.2-sol", "auto");
+    await providers.beforeDefaultChange({
+      from: "openai",
+      to: "anthropic",
+      by: "guardian",
+      moveExisting: false,
+    });
+    expect(await row("fast")).toEqual({ selection: "openai/gpt-5.6-terra", by: "kept" });
+    expect(selected).toContainEqual(["fast", "openai/gpt-5.6-terra"]);
+  });
+
+  it("keeps a chat on the stand-in it last ran when a logout moves the default", async () => {
+    const { providers, row, webchatRepo } = await setup({
+      codexLoggedOut: true,
+      lastModel: { fast: { providerId: "openai", model: "gpt-5.6-terra" } },
+    });
+    await webchatRepo.updateSessionLargeModelSelection("fast", "openai/gpt-6.2-sol", "auto");
+    await providers.beforeDefaultChange({
+      from: "openai",
+      to: "anthropic",
+      by: "removed",
+      moveExisting: false,
+    });
+    expect(await row("fast")).toEqual({ selection: "openai/gpt-5.6-terra", by: "kept" });
   });
 
   it("lets every kept chat follow again when the default moves the chats", async () => {
@@ -642,6 +678,28 @@ describe("a pinned chat always reports it is pinned", () => {
     expect(await row("fast")).toEqual({ selection: "openai/gpt-6.2-sol", by: "auto" });
     expect(providers.heldProvider("webchat:fast")).toBeUndefined();
     expect(selected.at(-1)).toEqual(["fast", "openai/gpt-6.2-sol"]);
+  });
+
+  it("Back to default keeps a chat's own model stored while the ChatGPT plan does not serve it", async () => {
+    const { providers, row, selected, webchatRepo } = await setup({
+      currentDefault: "openai",
+      modelsDenied: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"],
+    });
+    await webchatRepo.updateSessionLargeModelSelection("fast", "openai/gpt-6.2-sol", "kept");
+    expect(await providers.follow("fast")).toBe("openai/gpt-5.6-terra");
+    expect(selected.at(-1)).toEqual(["fast", "openai/gpt-5.6-terra"]);
+    expect(await row("fast")).toEqual({ selection: "openai/gpt-6.2-sol", by: "auto" });
+  });
+
+  it("Back to default stores ChatGPT's own model of a Claude chat's strength, and runs what the plan serves", async () => {
+    const { providers, row, selected } = await setup({
+      currentDefault: "openai",
+      modelsDenied: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"],
+    });
+    await providers.keep("fast", "anthropic");
+    expect(await providers.follow("fast")).toBe("openai/gpt-5.6-terra");
+    expect(selected.at(-1)).toEqual(["fast", "openai/gpt-5.6-terra"]);
+    expect(await row("fast")).toEqual({ selection: "openai/gpt-6.2-sol", by: "auto" });
   });
 
   it("Back to default turns an owner's pick to Auto and forgets its session's pin, even on the default provider", async () => {

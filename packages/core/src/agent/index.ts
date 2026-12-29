@@ -180,6 +180,7 @@ export { createDefaultProviderSetting } from "./infrastructure/settings/default-
 export {
   codexStrongSelection,
   followingSelection,
+  followingSelectionToStore,
   strengthOfSelection,
   selectionOfStrength,
   type ModelStrength,

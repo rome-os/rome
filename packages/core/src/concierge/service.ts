@@ -47,6 +47,7 @@ import type { AgentTurnFailedBeforeStart } from "../agent/index.js";
 import type { Sessions } from "../agent/index.js";
 import {
   followingSelection,
+  followingSelectionToStore,
   isModelSelectionId,
   MODEL_SELECTIONS,
   providerOfDefault,
@@ -1999,12 +2000,20 @@ export class ConciergeService {
    * runs on the guardian's account, one that follows a Rome credits default
    * on the gateway's models. The model is null where `taskModel`'s is; the
    * effort holds there too.
+   *
+   * `toStore` is the model the chat stores. It is `model`, but for a task that
+   * follows ChatGPT it is the depth's own, whatever the plan serves: `model` is
+   * then its stand-in, which `followingModel` picks before each turn.
    */
   async taskDepth(
     depth: TaskDepth,
     provider: AccountedProviderId | null = null,
     stored?: ModelSelectionId | null,
-  ): Promise<{ model: ModelSelectionId | null; effort: ReasoningEffort }> {
+  ): Promise<{
+    model: ModelSelectionId | null;
+    toStore: ModelSelectionId | null;
+    effort: ReasoningEffort;
+  }> {
     const on = provider ?? this.defaultModelProvider();
     const overrides = readTaskDepthOverrides(
       await this.deps.settingsRepo.get<unknown>(TASK_DEPTH_MAPPINGS_SETTING_KEY),
@@ -2031,11 +2040,14 @@ export class ConciergeService {
       overrides,
       stored,
     );
-    if (!on) return { model: null, effort: picked.effort };
-    if (on === "anthropic" && claude?.account.authMethod === "stored-compatible") {
-      return { model: null, effort: picked.effort };
+    if (!on || (on === "anthropic" && claude?.account.authMethod === "stored-compatible")) {
+      return { model: null, toStore: null, effort: picked.effort };
     }
-    return picked;
+    const followsChatGpt = provider === null && this.deps.defaults?.current() === "openai";
+    const toStore = followsChatGpt
+      ? selectionOfDepth("openai", depth, undefined, overrides, stored).model
+      : picked.model;
+    return { ...picked, toStore };
   }
 
   /**
@@ -2066,7 +2078,8 @@ export class ConciergeService {
       !chat.largeModelSelectionBy &&
       isCoreMainAgentId(chat.agentName ?? "main");
     const by = romeBy ?? (unchosen ? (on ? "kept" : "auto") : null);
-    const moved = (stored ? romeBy : unchosen) && picked.model !== stored ? picked.model : null;
+    const romePicks = stored ? romeBy : unchosen;
+    const moved = romePicks && picked.toStore !== stored ? picked.toStore : null;
     if (moved && by) {
       await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, moved, by);
     }
@@ -2085,7 +2098,7 @@ export class ConciergeService {
       }
     };
     return {
-      model: moved ?? stored,
+      model: (romePicks ? picked.model : null) ?? stored,
       effort: picked.effort,
       undo,
     };
@@ -2162,9 +2175,10 @@ export class ConciergeService {
   }
 
   /**
-   * The model `followDefault` stores for `chat` before its next turn, read
-   * only: a model Rome chose, on the default provider now. Null when the
-   * chat's stored model is not Rome's choice, which its turn runs as stored.
+   * The model `chat` runs from its next turn, read only: a model Rome chose,
+   * on the default provider now, or its stand-in when the ChatGPT plan does
+   * not serve it. Null when the chat's stored model is not Rome's choice, which
+   * its turn runs as stored.
    */
   followingModel(chat: {
     id: string;
@@ -2188,7 +2202,9 @@ export class ConciergeService {
    * Before a turn in chat `chatId`: a model Rome chose for it follows the
    * default provider, a Concierge chat's on its strong model and any other at
    * the same strength. A saved choice with no recorded provenance stays on its
-   * original target. Returns the provider the chat moved from and to, or null
+   * original target. A stand-in for a model the ChatGPT plan does not serve
+   * runs without being stored, so the chat gets its own model back once the
+   * plan serves it. Returns the provider the chat moved from and to, or null
    * when it stayed.
    */
   async followDefault(
@@ -2197,15 +2213,26 @@ export class ConciergeService {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     const stored = chat?.largeModelSelection;
     if (!chat || chat.largeModelSelectionBy !== "auto" || !isModelSelectionId(stored)) return null;
+    const current = this.deps.defaults?.current() ?? null;
     const next = this.followingModel(chat) ?? stored;
-    if (next === stored) return null;
-    await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
-    const agentName = chat.agentName ?? CONCIERGE_AGENT_ID;
-    this.deps.agentSessionManager
-      .find({ agentName, channelThreadKey: webchatSessionKey(chatId) })
-      ?.selectModel(next);
+    // A Concierge chat's model is picked anew each time, so it is stored as it runs.
+    const rome = this.romeModel(chat);
+    const own =
+      rome ?? followingSelectionToStore(stored, current, this.deps.accounts.read().openai?.account);
     const from = MODEL_SELECTIONS[stored].providerId;
     const to = MODEL_SELECTIONS[next].providerId;
+    const agentName = chat.agentName ?? (isConciergeChat(chat) ? CONCIERGE_AGENT_ID : "main");
+    const live = this.deps.agentSessionManager.find({
+      agentName,
+      channelThreadKey: webchatSessionKey(chatId),
+    });
+    if (own === stored) {
+      // The live session can still hold a stand-in from before the plan changed.
+      if (current && !rome) live?.selectModel(next);
+      return null;
+    }
+    await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, own, "auto");
+    live?.selectModel(next);
     log.info("chat follows the default provider", { chatId, from: stored, to: next });
     return from === to ||
       (from !== "anthropic" && from !== "openai") ||

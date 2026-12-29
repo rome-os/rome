@@ -1086,6 +1086,7 @@ describe("Webchat API", () => {
       deps: { tasks },
       conciergeChat: async () => null,
       followDefault: async () => {},
+      followingModel: () => null,
     } as never;
     rs.spyOn(deps.agentLoader, "find").mockImplementation((name) =>
       name === "core:concierge" ? buildAgent(name) : undefined,
@@ -3922,6 +3923,27 @@ describe("Webchat API", () => {
     ]);
   });
 
+  it("opens a chat's first runtime on the stand-in for a model the ChatGPT plan does not serve", async () => {
+    const open = rs.fn(async (_key: unknown, _init?: SessionOpening) => ({
+      sessionId: "runtime-task",
+      key: {},
+      release: () => {},
+    }));
+    deps.agentSessionManager = {
+      open,
+      find: () => undefined,
+      shutdown: async () => undefined,
+    } as unknown as typeof deps.agentSessionManager;
+    deps.concierge = { followingModel: () => "openai/gpt-5.6-terra" } as never;
+    await deps.webchatRepo.createSession("task", "Task");
+    await deps.webchatRepo.updateSessionLargeModelSelection("task", "openai/gpt-6.2-sol", "auto");
+    await createWebchatRuntime(deps).runtime.openSession("task");
+    expect(open).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({ selectionId: "openai/gpt-5.6-terra" }),
+    );
+  });
+
   it("names an untitled topic chat from its first message, and never a named one or the main chat", async () => {
     deps.agentSessionManager = {
       open: rs.fn(async () => {
@@ -3939,6 +3961,7 @@ describe("Webchat API", () => {
     );
     deps.concierge = {
       followDefault: async () => null,
+      followingModel: () => null,
       conciergeChat: async () => null,
       turnFailedBeforeStart: () => undefined,
     } as never;
@@ -5393,6 +5416,7 @@ describe("Webchat API", () => {
       deps.concierge = {
         deps: { tasks: { repo: new ConciergeTasksRepository(testDb.db) } },
         followDefault: async () => null,
+        followingModel: () => null,
         conciergeChat: async (id: string) => ({ id, name: "Calendar", main: false }),
         turnHeader: async () =>
           '<concierge_chat id="topic-1" name="Calendar" main="false"/>\n<concierge_owner role="guardian"/>',
@@ -5439,6 +5463,7 @@ describe("Webchat API", () => {
       deps.concierge = {
         deps: { tasks: {} },
         followDefault: async () => null,
+        followingModel: () => null,
         conciergeChat: async (id: string) =>
           id === "topic-1" ? { id, name: "Calendar", main: false } : null,
         turnHeader: async (chat: { id: string; name: string; main: boolean }) =>
@@ -5527,6 +5552,7 @@ describe("Webchat API", () => {
       deps.concierge = {
         deps: { tasks: {} },
         followDefault: async () => null,
+        followingModel: () => null,
         conciergeChat: async (id: string) => ({ id, name: "Calendar", main: false }),
         turnHeader: async () => "<concierge_owner/>",
         stoppedRequestLines: async () => "",
@@ -5589,6 +5615,7 @@ describe("Webchat API", () => {
           );
           return null;
         },
+        followingModel: () => null,
         conciergeChat: async () => null,
       } as never;
       await deps.webchatRepo.createSession(
@@ -5612,6 +5639,43 @@ describe("Webchat API", () => {
       expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
         expect.anything(),
         expect.objectContaining({ selectionId: "openai/gpt-6-luna" }),
+      );
+    });
+
+    it("sends a turn on the stand-in for a model the ChatGPT plan does not serve, and keeps the chat's own model stored", async () => {
+      mockScriptedManager();
+      rs.spyOn(deps.agentLoader, "find").mockImplementation((name) => buildAgent(name));
+      deps.concierge = {
+        followDefault: async () => null,
+        followingModel: () => "openai/gpt-5.6-terra",
+        conciergeChat: async () => null,
+      } as never;
+      await deps.webchatRepo.createSession(
+        "task",
+        "Plan",
+        undefined,
+        undefined,
+        "openai/gpt-6.2-sol",
+        undefined,
+        "main",
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        "auto",
+      );
+      const sent = await createWebchatRuntime(deps).routes.request("/chat/sessions/task/turns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "hello" }),
+      });
+      expect(sent.status).toBe(200);
+      expect(deps.agentSessionManager.open).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ selectionId: "openai/gpt-5.6-terra" }),
+      );
+      expect((await deps.webchatRepo.getSession("task"))?.largeModelSelection).toBe(
+        "openai/gpt-6.2-sol",
       );
     });
 
@@ -5871,6 +5935,42 @@ describe("Webchat API", () => {
         expect.objectContaining({ selectionId: null }),
       );
       expect((await deps.webchatRepo.getSession(sessionId))?.largeModelSelection).toBeNull();
+    });
+
+    it("reads the ChatGPT account before a saved model is stored, when nothing has read it yet", async () => {
+      await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6.2-sol");
+      let read = false;
+      rs.spyOn(deps.modelAccounts, "read").mockImplementation(() =>
+        read ? { openai: reportOf("available", { modelsDenied: ["gpt-6.2-sol"] }) } : {},
+      );
+      const refresh = rs.spyOn(deps.modelAccounts, "refresh").mockImplementation(async () => {
+        read = true;
+        return true;
+      });
+      const id = await newSession(createWebchatRuntime(deps).routes);
+      expect(refresh).toHaveBeenCalledWith("openai");
+      expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBeNull();
+    });
+
+    it("starts a chat that names no model on Auto when the ChatGPT plan does not serve the saved default", async () => {
+      await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6.2-sol");
+      rs.spyOn(deps.modelAccounts, "read").mockReturnValue({
+        openai: reportOf("available", { modelsDenied: ["gpt-6.2-sol"] }),
+      });
+      const app = createWebchatRuntime(deps).routes;
+      const inherited = await newSession(app);
+      expect((await deps.webchatRepo.getSession(inherited))?.largeModelSelection).toBeNull();
+      expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("openai/gpt-6.2-sol");
+      // A model the request names is kept as asked.
+      const named = await app.request("/chat/sessions", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ largeModelSelection: "openai/gpt-6.2-sol" }),
+      });
+      const { id } = (await named.json()) as { id: string };
+      expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBe(
+        "openai/gpt-6.2-sol",
+      );
     });
 
     it("keeps the same qualified key through JSON creation and multipart validation", async () => {
@@ -7185,6 +7285,7 @@ describe("Webchat API", () => {
       deps.concierge = {
         deps: { tasks: { repo: new ConciergeTasksRepository(testDb.db) } },
         followDefault: async () => null,
+        followingModel: () => null,
         conciergeChat: async () => null,
         cardSettled: async () => {},
         addCard: service.addCard.bind(service),
@@ -7869,6 +7970,57 @@ describe("Webchat API", () => {
           sessionId: "feedback-fork-session",
           turnId: "feedback-fork-turn",
         }),
+      );
+    });
+
+    it.each([
+      [
+        "on the stand-in for a model the ChatGPT plan does not serve",
+        "openai/gpt-5.6-terra",
+        "openai/gpt-5.6-terra",
+      ],
+      [
+        "on its own provider when the default moved",
+        "anthropic/claude-sonnet-5-5",
+        "openai/gpt-6.2-sol",
+      ],
+    ])("opens a fork's source %s", async (_where, following, selectionId) => {
+      deps.agentRunner = { run: deps.agentRunner.run.bind(deps.agentRunner), runForked: rs.fn() };
+      deps.concierge = { followingModel: () => following } as never;
+      const open = rs
+        .spyOn(deps.agentSessionManager, "open")
+        .mockRejectedValue(new Error("opened far enough"));
+      await deps.webchatRepo.updateSessionLargeModelSelection(
+        SESSION_ID,
+        "openai/gpt-6.2-sol",
+        "auto",
+      );
+      await testDb.db
+        .update(romeAgentMessages)
+        .set({ traceArchiveId: "archive" })
+        .where(eq(romeAgentMessages.sessionId, SESSION_ID));
+      for (const [id, role] of [
+        ["stand-in-user", "user"],
+        ["stand-in-assistant", "assistant"],
+      ] as const) {
+        await deps.webchatRepo.addMessage(
+          id,
+          SESSION_ID,
+          role,
+          JSON.stringify([{ type: "text", content: "Rated exchange" }]),
+          TURN_ID,
+        );
+      }
+      const app = createWebchatRuntime(deps).routes;
+      const response = await app.request(`/chat/sessions/${SESSION_ID}/turns/${TURN_ID}/feedback`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ rating: "negative", comment: "Shorter, please" }),
+      });
+      expect(response.status).toBe(200);
+      expect(open).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ selectionId }),
       );
     });
 
@@ -10682,6 +10834,7 @@ describe("Webchat API", () => {
       deps.concierge = {
         deps: { tasks: {} },
         followDefault: async () => null,
+        followingModel: () => null,
         conciergeChat: async () => null,
       } as never;
       await deps.webchatRepo.createSession(
@@ -11517,6 +11670,7 @@ describe("Webchat API", () => {
       deps.concierge = {
         conciergeChat: async () => null,
         followDefault: async () => null,
+        followingModel: () => null,
         taskCardSources: () => ({
           taskCardsOf: async () =>
             new Map([

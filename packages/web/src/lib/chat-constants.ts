@@ -47,20 +47,22 @@ export function canRunModel(
 }
 
 /**
- * The model options to offer: models of signed-in providers, plus `selected`
- * so a chat's own pick stays visible after its provider signs out.
+ * The model options to offer: models of signed-in providers without those in
+ * `notInPlan`, plus `selected` so a chat's own pick stays visible after its
+ * provider signs out.
  */
 export function runnableLargeModelOptions(
   signedIn: Record<DefaultModelProvider, boolean> | null | undefined,
   selected: string,
   newChatModels?: readonly string[],
+  notInPlan: readonly string[] = [],
 ): ReadonlyArray<(typeof LARGE_MODEL_OPTIONS)[number]> {
   return LARGE_MODEL_OPTIONS.filter(
     (option) =>
       option.id === selected ||
       (option.providerId === "opencode"
         ? newChatModels?.includes(option.id)
-        : canRunModel(option.id, signedIn)),
+        : canRunModel(option.id, signedIn) && !notInPlan.includes(option.id)),
   );
 }
 

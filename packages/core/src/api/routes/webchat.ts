@@ -243,6 +243,7 @@ import {
   storedLocationAnswer,
 } from "../../webchat/location-card.js";
 import { LOCATION_CARD_ID } from "@rome/api-types/location-card";
+import { modelsNotInPlan } from "./models.js";
 import { cameThroughWidgetEvent } from "./widget-events.js";
 
 /** The agent of a chat that saved no agent, under the name its sessions are saved by. */
@@ -2350,7 +2351,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       heldSource = undefined;
     };
     try {
-      const modelSelection = resolveStoredModelSelection(input.session.largeModelSelection);
+      const stored = resolveStoredModelSelection(input.session.largeModelSelection);
+      const following = resolveStoredModelSelection(
+        deps.concierge?.followingModel(input.session) ?? null,
+      );
+      // A stand-in for a model the ChatGPT plan does not serve is not stored. The
+      // turn stays on its provider, which holds the thread the fork continues.
+      const modelSelection = following?.providerId === stored?.providerId ? following : stored;
       const [traceRow] = await deps.webchatRepo.getTraceAccountingByTurns([
         { sessionId: input.session.id, turnId: input.turnId },
       ]);
@@ -2634,11 +2641,20 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
   const resolveRequestedInitialModelSelection = async (
     requested: unknown,
   ): Promise<ModelSelection | null> => {
-    const stored =
-      requested ?? (await deps.settingsRepo.get<string>(WEBCHAT_LARGE_MODEL_SETTING_KEY));
-    if (requested == null && openCodeCandidate(stored))
-      throw new Error("OpenCode requires an explicit chat selection");
-    return resolveWebchatLargeModelSelection(stored);
+    if (requested !== undefined && requested !== null) {
+      return resolveWebchatLargeModelSelection(requested);
+    }
+    const stored = await deps.settingsRepo.get<string>(WEBCHAT_LARGE_MODEL_SETTING_KEY);
+    if (openCodeCandidate(stored)) throw new Error("OpenCode requires an explicit chat selection");
+    const saved = resolveWebchatLargeModelSelection(stored);
+    // A saved default the ChatGPT plan does not serve starts the chat on Auto. The
+    // setting stays, for when the plan serves it.
+    await deps.defaultProviders?.ready();
+    // Right after a start the account is not read yet, and its plan is unknown.
+    if (saved?.providerId === "openai" && !deps.modelAccounts.read().openai) {
+      await deps.modelAccounts.refresh("openai");
+    }
+    return saved && modelsNotInPlan(deps).includes(saved.id) ? null : saved;
   };
 
   const resolveRequestedReasoningEffort = async (
@@ -2730,6 +2746,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     await ensureWebchatProjectWorkspace(project.path, rootPath);
     return project;
   };
+
+  /** The selection a chat's next run opens on: Rome's choice as it runs now, else the stored one. */
+  const nextSelectionOf = (chat: StoredWebchatSession | null): string | null =>
+    chat && (deps.concierge?.followingModel(chat) ?? chat.largeModelSelection ?? null);
 
   const resolveSessionModelSelectionForTurn = async (
     session: { id: string; largeModelSelection?: string | null },
@@ -5220,8 +5240,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       // A model Rome chose follows the default provider.
       await deps.concierge?.followDefault(sessionId);
       // A background turn may also have moved the chat since this send read it.
-      largeModelSelection =
-        (await deps.webchatRepo.getSession(sessionId))?.largeModelSelection ?? null;
+      largeModelSelection = nextSelectionOf(await deps.webchatRepo.getSession(sessionId));
     }
     // A branch continues the model thread `persistForkThread` saved, on the
     // model that thread pinned, unless it stores one of its own: kept by a
@@ -6476,7 +6495,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       const workingDir = resolveWebchatProjectPath(project.path, getWebchatProjectsRoot());
       const guardian = await deps.guardianPerson();
       const modelSelection = await resolveSessionModelSelectionForTurn(
-        { id: chatId, largeModelSelection: session.largeModelSelection },
+        { id: chatId, largeModelSelection: nextSelectionOf(session) },
         await deps.webchatRepo.getMessageCount(chatId),
         undefined,
       );

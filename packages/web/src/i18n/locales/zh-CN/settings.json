@@ -858,6 +858,10 @@
       "unavailable": "用量暂时不可用。",
       "fiveHour": "5 小时窗口",
       "sevenDay": "7 天窗口",
+      "days_one": "{{count}} 天窗口",
+      "days_other": "{{count}} 天窗口",
+      "hours_one": "{{count}} 小时窗口",
+      "hours_other": "{{count}} 小时窗口",
       "resetsIn": "<1>{{time}}</1> 后重置"
     },
     "logIn": "登录",
