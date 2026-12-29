@@ -26,10 +26,12 @@ export interface AppDescription {
 
 /** The most agents, skills or actions of each kind the block names. */
 export const APP_CONTEXT_ITEM_LIMIT = 10;
-const DESCRIPTION_LIMIT = 200;
 const ITEM_DESCRIPTION_LIMIT = 120;
 const PAGE_LIMIT = 500;
-const BLOCK_LIMIT = 2000;
+// An app's author can write a `description` of any length. This only stops an
+// extreme one from pushing the agents, skills and actions out of the block.
+const DESCRIPTION_LIMIT = 4000;
+const BLOCK_LIMIT = 10_000;
 
 function clip(text: string, limit: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -65,24 +67,25 @@ export function appContextBlock(appId: string, app: AppDescription | null, page:
       "</app_context>",
     ].join("\n");
   }
-  const lines = [
+  // A task finds the app's source by its folder, and the page is what the
+  // person sees, so these stay when the rest is cut.
+  const end = [
+    ...(app.sourceFolder ? [`Source folder: ${xmlEscape(app.sourceFolder)}`] : []),
+    `Page: ${xmlEscape(page)}`,
+  ].join("\n");
+  let about = [
     `This chat is about the app ${xmlEscape(app.name)} (id ${xmlEscape(appId)}), open beside the chat.`,
     `Description: ${xmlEscape(clip(app.description, DESCRIPTION_LIMIT))}`,
     ...itemLines("Agents", app.agents),
     ...itemLines("Skills", app.skills),
     ...itemLines("Actions", app.actions),
-    ...(app.sourceFolder ? [`Source folder: ${xmlEscape(app.sourceFolder)}`] : []),
-    `Page: ${xmlEscape(page)}`,
-  ];
-  let body = lines.join("\n");
-  if (body.length > BLOCK_LIMIT) {
-    // The page line is the one that changes, so it stays when the rest is cut.
-    const pageLine = `\nPage: ${xmlEscape(page)}`;
+  ].join("\n");
+  const room = BLOCK_LIMIT - end.length - 1;
+  if (about.length > room) {
     const marker = "\n… (truncated)";
-    body =
-      body.slice(0, BLOCK_LIMIT - marker.length - pageLine.length).trimEnd() + marker + pageLine;
+    about = about.slice(0, room - marker.length).trimEnd() + marker;
   }
-  return `<app_context>\n${body}\n</app_context>`;
+  return `<app_context>\n${about}\n${end}\n</app_context>`;
 }
 
 /** The link to app `appId`'s home page, as an app chat names it while no page is known. */
