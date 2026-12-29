@@ -50,7 +50,7 @@ describe("AI Tools refresh", () => {
       return ok({});
     });
     const { container } = render(<AiToolsPanel showUsage />);
-    const button = await screen.findByRole("button", { name: "Connect Gemini" });
+    await screen.findByText("Gemini");
     const cards = Array.from(container.querySelectorAll("[data-ai-tool-card]"));
     expect(cards.map((c) => c.getAttribute("data-ai-tool-card"))).toEqual([
       "codex",
@@ -58,13 +58,49 @@ describe("AI Tools refresh", () => {
       "gemini",
     ]);
     expect(cards.every((c) => c.parentElement === cards[0].parentElement)).toBe(true);
-    await userEvent.click(button);
-    expect(screen.getByLabelText("Gemini API key").getAttribute("type")).toBe("password");
+    const row = within(cards[2] as HTMLElement);
+    expect(row.getByText("Not connected")).toBeTruthy();
+    expect(row.queryByRole("button", { name: "Log in" })).toBeNull();
+    await userEvent.click(row.getByRole("button", { name: "API key" }));
+    const modal = within(await screen.findByRole("dialog", { name: "Connect Gemini" }));
+    expect(modal.getByLabelText("API key").getAttribute("type")).toBe("password");
+    expect(modal.getByRole("link", { name: /Google AI Studio/ }).getAttribute("href")).toBe(
+      "https://aistudio.google.com/apikey",
+    );
+    expect(modal.getByRole("button", { name: "Save key" })).toBeTruthy();
+    await userEvent.click(modal.getByText("Cancel"));
     expect(
       fetcher.mock.calls.some(
         ([url]) => String(url).includes("googleapis.com") || String(url).endsWith("/gemini"),
       ),
     ).toBe(false);
+  });
+
+  it("confirms removal of a Gemini key without logging out another provider", async () => {
+    let removed = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input) === "/api/ai-tools/default")
+        return ok({
+          defaultProvider: {
+            provider: "openai",
+            signedIn: { openai: true },
+            geminiPilot: { connected: !removed, preview: false },
+          },
+        });
+      if (String(input) === "/api/ai-tools/gemini") {
+        expect(JSON.parse(String(init?.body))).toEqual({ action: "disconnect", preview: false });
+        removed = true;
+      }
+      return ok({});
+    });
+    render(<AiToolsPanel showUsage />);
+    await screen.findByText("API key active");
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Remove Gemini API key?" }));
+    expect(removed).toBe(false);
+    await userEvent.click(dialog.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByText("API key active")).toBeNull());
+    expect(removed).toBe(true);
   });
 
   it.each([
