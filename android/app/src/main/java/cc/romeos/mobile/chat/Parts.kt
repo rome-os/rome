@@ -1,13 +1,16 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.R
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
 import cc.romeos.mobile.net.VaultGrant
+import java.util.Locale
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 
 /** A string field of a JSON object, or null. */
 internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
@@ -68,6 +71,11 @@ sealed interface Part {
     data class Error(val error: TurnError) : Part
     /** A quiet line: the chat moving to another model (`quota_switch`). */
     data class Notice(val switch: ModelSwitch) : Part
+    /**
+     * Something that happened in the chat and is only words (`status_line`), or a voice
+     * conversation that took place (`voice_call`).
+     */
+    data class StatusLine(val text: Words) : Part
     /** A task the Chat started, and the question or approval of it a card shows (`card`, filled by the server on each read). */
     data class TaskChat(val chatId: String, val title: String, val show: String?, val card: JsonObject?) : Part
     data class Approval(val part: ApprovalPart) : Part
@@ -103,6 +111,10 @@ sealed interface Part {
             "text" -> Text(value.str("content") ?: value.str("text") ?: "")
             "error" -> Error(TurnError(value.str("error").orEmpty(), value.str("code"), value.str("provider"), value.str("reason")))
             "quota_switch" -> ModelSwitch.of(value)?.let(::Notice) ?: WebOnly
+            // One without its words or its length draws nothing, as on the web.
+            "status_line" -> statusLine(value.obj("text")) ?: Hidden
+            "voice_call" -> (value["seconds"] as? JsonPrimitive)?.doubleOrNull
+                ?.let { StatusLine(Words(R.string.voice_conversation_took, Words.Arg.Text(callTime(it.toLong())))) } ?: Hidden
             "task_chat" -> value.str("chatId")?.let { TaskChat(it, value.str("title").orEmpty(), value.str("show"), value.obj("card")) }
             "approval_card" -> value.str("approvalId")?.let { Approval(approval(value, it)) }
             "pending_interaction" -> widget(value, value.obj("render")?.obj("ui"), value.obj("render")?.obj("bind"), waits = true)
@@ -116,6 +128,19 @@ sealed interface Part {
             "provider_outage" -> ProviderOutagePart.of(value)?.let(::ProviderOutage) ?: WebOnly
             "comment", "turn_recap" -> Hidden
             else -> WebOnly
+        }
+
+        /** The words as the instance wrote them, by language; the UI picks the app's. English is always there. */
+        private fun statusLine(text: JsonObject?): StatusLine? {
+            val words = text?.keys?.mapNotNull { language -> text.str(language)?.takeIf(String::isNotBlank)?.let { language to it } }?.toMap().orEmpty()
+            return if ("en" in words) StatusLine(Words(R.string.status_line, Words.Arg.Written(words))) else null
+        }
+
+        /** How long a voice conversation ran: 2:05, or 1:02:05 from an hour on. */
+        fun callTime(seconds: Long): String {
+            val whole = seconds.coerceAtLeast(0)
+            val (hours, minutes, rest) = Triple(whole / 3600, whole / 60 % 60, whole % 60)
+            return if (hours > 0) "%d:%02d:%02d".format(Locale.ROOT, hours, minutes, rest) else "%d:%02d".format(Locale.ROOT, minutes, rest)
         }
 
         /** Chat's built-in card to connect Claude or ChatGPT, which only names its component. */

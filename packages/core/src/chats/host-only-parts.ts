@@ -11,7 +11,8 @@
  * too, and an event on it can answer the agent, so only the drain writes one.
  * A provider failure card and an outage notice change the default provider
  * and resend turns, so only the host writes them. A voice call's line says how
- * long Rome was on the call.
+ * long Rome was on the call, and a status line is Rome's own word on what
+ * happened in the chat.
  */
 const HOST_ONLY_PART_TYPES: ReadonlySet<string> = new Set([
   "routine_draft_card",
@@ -19,6 +20,7 @@ const HOST_ONLY_PART_TYPES: ReadonlySet<string> = new Set([
   "provider_failure",
   "provider_outage",
   "voice_call",
+  "status_line",
   "connect_card",
   "widget",
   "pending_interaction",

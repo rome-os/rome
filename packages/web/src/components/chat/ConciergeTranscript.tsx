@@ -10,6 +10,7 @@ import { parseMessageEntries } from "@/components/chat/entries/parse-entries";
 import type { ChatEntry } from "@/lib/chat-types";
 import { ModelSwitchNotice } from "@/components/chat/ModelSwitchNotice";
 import { ProviderOutageNotice } from "@/components/chat/ProviderOutageNotice";
+import { StatusLineNotice } from "@/components/chat/StatusLineNotice";
 import { VoiceCallNotice } from "@/components/chat/VoiceCallNotice";
 import type { ChatRow } from "@/components/chat/chat-view";
 import { buildConciergeItems, showsTyping } from "@/components/chat/concierge-groups";
@@ -124,6 +125,8 @@ export function ConciergeTranscript({
               return (
                 <VoiceCallNotice key={item.key} seconds={item.call.seconds} className="mb-0" />
               );
+            if (item.kind === "notice" && item.line)
+              return <StatusLineNotice key={item.key} text={item.line.text} className="mb-0" />;
             if (item.kind === "notice" && item.outage)
               return <ProviderOutageNotice key={item.key} part={item.outage} className="mb-0" />;
             if (item.kind === "notice")

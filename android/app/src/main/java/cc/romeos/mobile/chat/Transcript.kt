@@ -73,6 +73,11 @@ sealed interface Row {
     data class Error(override val key: String, val error: TurnError) : Row
     /** A faint centered line: the chat moving to another model, or a failure card that settled. */
     data class Notice(override val key: String, val text: Words) : Row
+    /**
+     * A faint centered line that says what happened in the chat. Not a [Notice]: one of those
+     * says how the error before it was settled, and replaces it.
+     */
+    data class StatusLine(override val key: String, val text: Words) : Row
     /** A turn whose provider could not run: what stopped and the ways forward. `messageId` holds the card. */
     data class ProviderFailure(override val key: String, val part: ProviderFailurePart, val messageId: String) : Row
     /** The main Chat's notice of the tasks one provider failure stopped, with their links. */
@@ -208,6 +213,7 @@ object Transcript {
                     }
                     is Part.Error -> if (!carded) rows += Row.Error(key, part.error)
                     is Part.Notice -> rows += Row.Notice(key, part.switch.words)
+                    is Part.StatusLine -> rows += Row.StatusLine(key, part.text)
                     is Part.ProviderFailure -> {
                         val failure = part.part
                         val resolved = failure.resolved
@@ -259,13 +265,13 @@ object Transcript {
         return withoutResolvedErrors(withPositions(rows, parsed.withIndex().associate { (i, p) -> messages[i].id to p }))
     }
 
-    /** An agent message with something to read: text or a card. An error and a model switch do not count. */
+    /** An agent message with something to read: text or a card. An error, a model switch and a status line do not count. */
     private fun isReply(message: ChatMessage, parts: List<Part>): Boolean =
         !message.isUser && !message.isTrace && parts.any {
             when (it) {
                 is Part.Text -> it.text.isNotBlank()
                 is Part.TaskChat, is Part.Approval, is Part.Widget, is Part.RoutineDraft, Part.WebOnly, is Part.Connect, is Part.AiTools -> true
-                is Part.Error, is Part.Notice, is Part.Answer, is Part.ReplyTo, Part.Hidden, is Part.ProviderFailure, is Part.ProviderOutage -> false
+                is Part.Error, is Part.Notice, is Part.StatusLine, is Part.Answer, is Part.ReplyTo, Part.Hidden, is Part.ProviderFailure, is Part.ProviderOutage -> false
             }
         }
 

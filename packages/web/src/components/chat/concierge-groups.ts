@@ -1,5 +1,10 @@
 import type { SystemInputSource } from "@rome/api-types/trace-segments";
-import type { ProviderOutagePart, QuotaSwitchPart, VoiceCallPart } from "@rome/api-types/chat";
+import type {
+  ProviderOutagePart,
+  QuotaSwitchPart,
+  StatusLinePart,
+  VoiceCallPart,
+} from "@rome/api-types/chat";
 import { parseMessageEntries } from "@/components/chat/entries/parse-entries";
 import { hasComments, userMessageText } from "@/components/chat/chat-view";
 import { replyTarget } from "@/components/chat/reply/reply-drawing";
@@ -43,7 +48,7 @@ export type ConciergeItem =
   /**
    * A centered line: the chat moved to another model, or, with `outage`,
    * unattended chats wait on a provider that stopped working, or, with
-   * `call`, a voice conversation took place.
+   * `call`, a voice conversation took place, or, with `line`, a status line.
    */
   | {
       kind: "notice";
@@ -54,6 +59,7 @@ export type ConciergeItem =
       quota?: QuotaSwitchPart;
       outage?: ProviderOutagePart;
       call?: VoiceCallPart;
+      line?: StatusLinePart;
     }
   /** Line above the first message that was unread when the chat opened. */
   | { kind: "unread"; key: string }
@@ -183,7 +189,8 @@ function sameItem(a: ConciergeItem, b: ConciergeItem): boolean {
       a.quota?.from === b.quota?.from &&
       a.quota?.to === b.quota?.to &&
       a.outage === b.outage &&
-      a.call === b.call
+      a.call === b.call &&
+      a.line === b.line
     );
   return (
     b.kind === "group" &&
@@ -230,6 +237,7 @@ export function buildConciergeItems(
         quota?: QuotaSwitchPart;
         outage?: ProviderOutagePart;
         call?: VoiceCallPart;
+        line?: StatusLinePart;
       }
     | { kind: "unread" }
     | { kind: "group"; sender: ConciergeSender; who?: string; messages: ChatMessage[] };
@@ -332,6 +340,12 @@ export function buildConciergeItems(
         const call = parts.find((part): part is VoiceCallPart => part.type === "voice_call");
         if (call) {
           slots.push({ kind: "notice", key: message.id, model: "", call });
+          group = null;
+          continue;
+        }
+        const line = parts.find((part): part is StatusLinePart => part.type === "status_line");
+        if (line) {
+          slots.push({ kind: "notice", key: message.id, model: "", line });
           group = null;
         } else if (isRenderable(message)) add(message, "agent");
       }

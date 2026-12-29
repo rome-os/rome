@@ -181,6 +181,7 @@ test("shared fixtures and unrecognized paths still run the full workspace", () =
   for (const file of [
     "tests/fixtures/chat-links.md",
     "tests/fixtures/chat-messages.json",
+    "tests/fixtures/transcript-parts.json",
     "tests/fixtures/vault-grants.json",
     "android-extra/Example.kt",
     "pnpm-lock.yaml",

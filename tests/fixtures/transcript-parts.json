@@ -1,0 +1,217 @@
+[
+  {
+    "draws": "bubble",
+    "part": {
+      "type": "text",
+      "content": "Booked."
+    }
+  },
+  {
+    "draws": "line",
+    "says": {
+      "en": "Voice conversation 2:05",
+      "zh-CN": "语音对话 2:05",
+      "zh-TW": "語音對話 2:05"
+    },
+    "part": {
+      "type": "status_line",
+      "text": {
+        "en": "Voice conversation 2:05",
+        "zh-CN": "语音对话 2:05",
+        "zh-TW": "語音對話 2:05"
+      }
+    }
+  },
+  {
+    "draws": "line",
+    "part": {
+      "type": "quota_switch",
+      "from": "anthropic",
+      "to": "openai",
+      "model": "gpt-6-luna"
+    }
+  },
+  {
+    "draws": "line",
+    "part": {
+      "type": "voice_call",
+      "seconds": 125
+    }
+  },
+  {
+    "draws": "card",
+    "why": "Approve and Reject",
+    "part": {
+      "type": "approval_card",
+      "approvalId": "ap",
+      "actionName": "core:send_message",
+      "preview": {
+        "kind": "generic",
+        "title": "Send it",
+        "summary": "To Ann"
+      },
+      "status": "pending"
+    }
+  },
+  {
+    "draws": "card",
+    "why": "Turns the routine on",
+    "part": {
+      "type": "routine_draft_card",
+      "toolUseId": "tu",
+      "draft": {
+        "name": "Digest",
+        "sentence": "",
+        "watchLabel": "Fridays",
+        "thenSummary": "Sums up the week",
+        "trigger": {
+          "type": "schedule"
+        },
+        "actionName": "digest",
+        "args": {}
+      }
+    }
+  },
+  {
+    "draws": "card",
+    "why": "Takes the answer the agent waits on",
+    "part": {
+      "type": "pending_interaction",
+      "toolUseId": "tu",
+      "appId": "core",
+      "text": "Pick one",
+      "render": {
+        "kind": "inline",
+        "componentId": "prompt-card",
+        "ui": {
+          "components": [
+            {
+              "id": "root",
+              "component": "Text",
+              "text": "7 h"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "draws": "card",
+    "why": "An app's own layout",
+    "part": {
+      "type": "widget",
+      "toolUseId": "tu",
+      "appId": "core",
+      "text": "Sleep",
+      "ui": {
+        "components": [
+          {
+            "id": "root",
+            "component": "Text",
+            "text": "7 h"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "draws": "card",
+    "why": "Connects the service",
+    "part": {
+      "type": "connect_card",
+      "service": "github",
+      "label": "GitHub",
+      "connect": {
+        "kind": "dashboard"
+      }
+    }
+  },
+  {
+    "draws": "card",
+    "why": "Opens the task, with its live state",
+    "part": {
+      "type": "task_chat",
+      "chatId": "t1",
+      "title": "Book flights",
+      "show": "task"
+    }
+  },
+  {
+    "draws": "card",
+    "why": "Offers the next step",
+    "part": {
+      "type": "error",
+      "error": "The model failed"
+    }
+  },
+  {
+    "draws": "card",
+    "why": "Retry and the other ways forward",
+    "part": {
+      "type": "provider_failure",
+      "provider": "openai",
+      "reason": "login",
+      "card": "account",
+      "followsDefault": true,
+      "alternatives": ["anthropic"],
+      "chatId": "c1"
+    }
+  },
+  {
+    "draws": "card",
+    "why": "Links the stopped tasks",
+    "part": {
+      "type": "provider_outage",
+      "outageId": "o1",
+      "provider": "openai",
+      "reason": "login",
+      "chatIds": ["t1"]
+    }
+  },
+  {
+    "draws": "card",
+    "why": "Folds, and plays its audio",
+    "clients": {
+      "ios": "fallback",
+      "android": "none"
+    },
+    "part": {
+      "type": "turn_recap",
+      "turnId": "t1",
+      "content": "Asked for dates."
+    }
+  },
+  {
+    "draws": "none",
+    "part": {
+      "type": "interaction_result",
+      "toolUseId": "tu",
+      "output": {
+        "ok": true
+      }
+    }
+  },
+  {
+    "draws": "none",
+    "part": {
+      "type": "reply_to",
+      "messageId": "m1",
+      "author": "guardian",
+      "text": "When?"
+    }
+  },
+  {
+    "draws": "none",
+    "part": {
+      "type": "comment",
+      "quotes": [
+        {
+          "messageId": "m1",
+          "author": "agent",
+          "text": "Friday"
+        }
+      ],
+      "note": "Later"
+    }
+  }
+]

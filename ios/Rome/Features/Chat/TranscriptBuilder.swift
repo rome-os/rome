@@ -82,9 +82,9 @@ enum TranscriptRow: Identifiable, Hashable {
     case error(id: String, error: TurnError)
     /// A quiet line between messages, such as the chat moving to another model.
     case notice(id: String, text: String)
-    /// A quiet line that a voice conversation took place. Not a `notice`: one
+    /// A quiet line that says what happened in the chat. Not a `notice`: one
     /// of those says how the error before it was settled, and replaces it.
-    case voiceCall(id: String, seconds: Int)
+    case statusLine(id: String, text: String)
     /// An open provider failure card; `messageId` is the stored message its
     /// buttons name. A settled one is a `notice`.
     case providerFailure(id: String, part: ProviderFailurePart, messageId: String)
@@ -114,7 +114,7 @@ enum TranscriptRow: Identifiable, Hashable {
         switch self {
         case .separator(let id, _), .userText(let id, _, _, _), .agentText(let id, _, _, _, _),
              .taskCard(let id, _, _, _, _), .taskAsk(let id, _, _, _, _), .approval(let id, _, _), .question(let id, _, _, _),
-             .webOnly(let id, _, _), .aiTools(let id, _, _, _), .routineDraft(let id, _), .connect(let id, _, _), .widgetUI(let id, _, _, _), .error(let id, _), .notice(let id, _), .voiceCall(let id, _), .providerFailure(let id, _, _), .providerOutage(let id, _), .tools(let id, _, _),
+             .webOnly(let id, _, _), .aiTools(let id, _, _, _), .routineDraft(let id, _), .connect(let id, _, _), .widgetUI(let id, _, _, _), .error(let id, _), .notice(let id, _), .statusLine(let id, _), .providerFailure(let id, _, _), .providerOutage(let id, _), .tools(let id, _, _),
              .sourceLabel(let id, _):
             return id
         case .unreadDivider:
@@ -324,8 +324,8 @@ enum TranscriptBuilder {
                     rows.append(.error(id: id, error: error))
                 case .notice(let text):
                     rows.append(.notice(id: id, text: text))
-                case .voiceCall(let seconds):
-                    rows.append(.voiceCall(id: id, seconds: seconds))
+                case .statusLine(let text):
+                    rows.append(.statusLine(id: id, text: text))
                 case .providerFailure(let failure) where failure.drawsNothing:
                     continue
                 case .providerFailure(let failure):
@@ -431,13 +431,13 @@ enum TranscriptBuilder {
     }
 
     /// An agent message with something to read: text or a card. An error, a
-    /// model switch, a voice conversation's line and what no transcript shows
+    /// model switch, a status line and what no transcript shows
     /// do not count.
     static func isReply(_ message: ChatMessage, parts: [MessagePart]) -> Bool {
         guard !message.isUser, !message.isTrace else { return false }
         return parts.contains { part in
             switch part {
-            case .error, .notice, .voiceCall, .replyTo, .other, .interactionResult, .providerFailure, .providerOutage: return false
+            case .error, .notice, .statusLine, .replyTo, .other, .interactionResult, .providerFailure, .providerOutage: return false
             default: return part.isVisible
             }
         }
