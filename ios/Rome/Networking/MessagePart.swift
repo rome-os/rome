@@ -338,7 +338,7 @@ enum MessagePart: Hashable, Sendable {
         case "status_line":
             // The instance wrote the words; one without them draws nothing.
             let words = [APIClient.acceptLanguage, "en"].lazy.compactMap { value["text"]?[$0]?.string }
-            guard let text = words.first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }) else { return .other(type: type) }
+            guard let text = words.first(where: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) else { return .other(type: type) }
             return .statusLine(text)
         case "error":
             return .error(TurnError(

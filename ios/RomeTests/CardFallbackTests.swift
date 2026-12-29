@@ -75,7 +75,7 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
     /// The words come from the instance, so a status this build never heard of still reads.
     @Test func aStatusLineSaysTheInstancesWords() {
         #expect(parts([["type": "status_line", "text": ["en": "Paused", "zh-CN": "已暂停"]]]) == [.statusLine("Paused")])
-        #expect(rows([["type": "status_line", "text": ["en": " "]]]).isEmpty)
+        #expect(rows([["type": "status_line", "text": ["en": " \n"]]]).isEmpty)
         #expect(rows([["type": "status_line"]]).isEmpty)
     }
 
