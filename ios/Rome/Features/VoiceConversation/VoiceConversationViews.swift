@@ -61,7 +61,10 @@ struct VoiceConversationCard: View {
         func line(_ points: CGFloat, _ weight: UIFont.Weight = .regular) -> CGFloat {
             UIFont.systemFont(ofSize: ScaledFont.scaled(points, for: min(size, largest)), weight: weight).lineHeight
         }
-        return (24 + figure + 16 + line(17, .semibold) + 4 + 2 * line(15) + 20 + buttonSize + 4 + line(13) + 18).rounded(.up)
+        let agent: CGFloat = 24 + figure + 16 + line(17, .semibold)
+        let words: CGFloat = 4 + 2 * line(15)
+        let buttons: CGFloat = 20 + buttonSize + 4 + line(13) + 18
+        return (agent + words + buttons).rounded(.up)
     }
 
     /// What the open card adds below the header row.
