@@ -233,7 +233,7 @@ export function describeAction(action: AgentAction) {
   };
 }
 
-function otherSearchText(action: AgentAction): string {
+function buildActionSearchText(action: AgentAction): string {
   const argText = summarizeActionArguments(action)
     .map((arg) =>
       [
@@ -249,6 +249,8 @@ function otherSearchText(action: AgentAction): string {
     .join(" ");
 
   return [
+    action.name,
+    action.description,
     action.sideEffects,
     action.requiresApproval ? "requires approval" : "",
     action.cancellable ? "cancellable" : "",
@@ -266,7 +268,7 @@ export function searchActions(
   return searchCatalog(actionCatalog, queryText, limit, (action) => ({
     name: action.name,
     description: action.description,
-    rest: otherSearchText(action),
+    texts: [buildActionSearchText(action)],
   })).map(toActionSummary);
 }
 

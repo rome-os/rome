@@ -75,22 +75,19 @@ export function createSearchMatcher(queryText: string): ((text: string) => boole
   return (text) => matchesRegex(regex, text);
 }
 
-/** The entries whose text matches the query, up to the limit. A match in the name ranks
- *  above one in the description, which ranks above one in the rest. Equals come by name,
- *  and so does everything for an empty query. */
+/** The entries with one of `texts` matching the query, up to the limit. A match in the name
+ *  ranks above one in the description, which ranks above any other. Equals come by name, and
+ *  so does everything for an empty query. */
 export function searchCatalog<Entry>(
   catalog: readonly Entry[],
   queryText: string,
   limit: number | undefined,
-  textOf: (entry: Entry) => { name: string; description: string; rest?: string },
+  textOf: (entry: Entry) => { name: string; description: string; texts: readonly string[] },
 ): Entry[] {
   const matches = createSearchMatcher(queryText);
   return catalog
     .map((entry) => ({ entry, ...textOf(entry) }))
-    .filter(
-      ({ name, description, rest }) =>
-        !matches || matches([name, description, rest].filter(Boolean).join(" ")),
-    )
+    .filter(({ texts }) => !matches || texts.some(matches))
     .map(({ entry, name, description }) => ({
       entry,
       name,

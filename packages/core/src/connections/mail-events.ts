@@ -29,12 +29,14 @@ const GATEWAY_TIMEOUT_MS = 30_000;
 const MAX_PAGES = 50;
 
 const NEW_MESSAGE = "new_message";
+/** One object, since a schema is compiled once for each. */
+const NO_ARGS = { type: "object", properties: {}, additionalProperties: false };
 
 /** New mail in an inbox of `service`, by the name a person reads. */
 export const newMessageOf = (service: string): ServiceEventType => ({
   name: NEW_MESSAGE,
   description: `A new mail (email) arrived in the ${service} inbox. Its data names the mail in \`messageId\` and holds none of its text, sender or subject.`,
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  inputSchema: NO_ARGS,
 });
 
 /** The gateway or the service will not announce the mailbox. The words are the person's. */

@@ -30,8 +30,13 @@ export function searchEventCatalog(
       .sort((left, right) => left.service.localeCompare(right.service)),
     queryText,
     limit,
-    // A service in the ranked name would score all of its events alike.
-    ({ service, name, description }) => ({ name, description, rest: `${service}.${name}` }),
+    // A service in the ranked name would score all of its events alike. The names are texts
+    // of their own too, for a query with ^ or $.
+    ({ service, name, description }) => ({
+      name,
+      description,
+      texts: [name, `${service}.${name}`, `${service}.${name} ${description}`],
+    }),
   ).map(({ service, name, description, inputSchema }) => ({
     service,
     name,

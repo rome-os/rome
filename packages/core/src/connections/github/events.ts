@@ -107,7 +107,7 @@ const EVENTS = {
   sub_issues: "A sub-issue or a parent issue was added to an issue or removed.",
   team: "An organization's team was created, edited or deleted, or its access to a repository changed.",
   team_add: "A team was given access to a repository.",
-  watch: "Someone started watching a repository.",
+  watch: "Someone starred a repository, despite the name. The star event tells the same.",
   workflow_dispatch: "Someone started a GitHub Actions workflow by hand.",
 };
 

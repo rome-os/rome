@@ -92,6 +92,12 @@ describe("searching what the services declare", () => {
     }
   });
 
+  it("takes a query with ^ or $ on an event's name, with its service or without", () => {
+    expect(found("^github\\.pull_request$").map(idOf)).toEqual(["github.pull_request"]);
+    expect(found("^pull_request$").map(idOf)).toEqual(["github.pull_request"]);
+    expect(found("^gmail\\.").map(idOf)).toEqual(["gmail.new_message"]);
+  });
+
   it("leaves out the subscription to every event, which is no event", () => {
     expect(declared().some(({ name }) => name === "*")).toBe(true);
     expect(found("every event")).toEqual([]);
