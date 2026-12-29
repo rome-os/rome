@@ -204,14 +204,14 @@ function usePassed(time: string | undefined): boolean {
   const [passed, setPassed] = useState(() => !Number.isNaN(at) && at <= Date.now());
   useEffect(() => {
     if (Number.isNaN(at)) return;
-    const wait = at - Date.now();
-    if (wait <= 0) {
-      setPassed(true);
-      return;
-    }
-    setPassed(false);
-    // A browser timer holds at most about 24.8 days.
-    const timer = setTimeout(() => setPassed(true), Math.min(wait, 2 ** 31 - 1));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = () => {
+      const wait = at - Date.now();
+      setPassed(wait <= 0);
+      // A browser timer holds at most about 24.8 days: a later time is read again then.
+      if (wait > 0) timer = setTimeout(read, Math.min(wait, 2 ** 31 - 1));
+    };
+    read();
     return () => clearTimeout(timer);
   }, [at]);
   return passed;

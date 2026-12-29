@@ -27,6 +27,7 @@ rs.mock("@/lib/chat-api", () => ({
 }));
 rs.mock("@/hooks/use-default-provider", () => ({
   useSignedInProviders: () => null,
+  useModelsNotInPlan: () => undefined,
   useAutoModelName: () => "Opus 5.6",
 }));
 rs.mock("@/hooks/use-chat-locations", () => ({

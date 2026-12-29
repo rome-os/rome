@@ -1,6 +1,6 @@
 // @rstest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import type { ProviderFailurePart } from "@rome/api-types/chat";
@@ -269,6 +269,21 @@ describe("ProviderFailureCard", () => {
     );
     expect(await screen.findByText("Recovered, continued")).toBeTruthy();
     expect(settled).toHaveBeenCalled();
+  });
+
+  it("waits for a reset further off than a browser timer can hold", () => {
+    rs.useFakeTimers();
+    try {
+      mockApi();
+      const day = 24 * 3_600_000;
+      renderCard({ until: new Date(Date.now() + 30 * day).toISOString() });
+      act(() => void rs.advanceTimersByTime(29 * day));
+      expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
+      act(() => void rs.advanceTimersByTime(day));
+      expect(screen.getByRole("button", { name: "Continue" })).toBeTruthy();
+    } finally {
+      rs.useRealTimers();
+    }
   });
 
   it("moves to the replacement model, with no make-default choice", async () => {

@@ -187,6 +187,23 @@ describe("ModelSelectorMenu sign-ins", () => {
     );
     expect(optionNames()).toContain("GPT-6 Luna");
   });
+
+  it("shows the one other model a plan serves instead of a row to show it", () => {
+    render(
+      <ModelSelectorMenu
+        {...baseProps()}
+        signedIn={{ anthropic: false, openai: true, rome_credits: false }}
+        notInPlan={[
+          "openai/gpt-6.3-astra",
+          "openai/gpt-6.2-sol",
+          "openai/gpt-6.1-sol",
+          "openai/gpt-6.1-terra",
+          "openai/gpt-6-luna",
+        ]}
+      />,
+    );
+    expect(optionNames()).toEqual(["Auto (default provider)", "GPT-5.6 Terra"]);
+  });
 });
 
 it.each([

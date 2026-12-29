@@ -85,8 +85,8 @@ export function strengthOfSelection(
 
 /**
  * The model a chat that follows the default runs: its stored model while that
- * is on the default provider, else the default provider's model of the same
- * strength. With no default, the stored model stays.
+ * is on the default provider and the account may use it, else the default
+ * provider's model of the same strength. With no default, the stored model stays.
  */
 export function followingSelection(
   stored: ModelSelectionId,
@@ -95,6 +95,13 @@ export function followingSelection(
 ): ModelSelectionId {
   if (!defaultProvider || MODEL_SELECTIONS[stored].providerId === "opencode") return stored;
   const provider = providerOfDefault(defaultProvider);
-  if (MODEL_SELECTIONS[stored].providerId === provider) return stored;
+  if (MODEL_SELECTIONS[stored].providerId === provider) {
+    // Rome credits run what their gateway serves, whatever the guardian's plan.
+    const refused =
+      defaultProvider === "openai" &&
+      codexAccount !== undefined &&
+      !accountAllowsModel(codexAccount, MODEL_SELECTIONS[stored].model);
+    if (!refused) return stored;
+  }
   return selectionOfStrength(provider, strengthOfSelection(stored, codexAccount), codexAccount);
 }

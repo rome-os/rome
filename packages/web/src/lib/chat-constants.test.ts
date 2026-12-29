@@ -50,6 +50,17 @@ describe("runnable models", () => {
     expect(ids).toContain("openai/gpt-6-luna");
     expect(ids).not.toContain("openai/gpt-6.3-astra");
   });
+
+  it("leaves out models the ChatGPT plan does not serve, except the chat's own pick", () => {
+    const ids = (selected: string) =>
+      runnableLargeModelOptions(signedIn(false, true, false), selected, undefined, [
+        "openai/gpt-6.3-astra",
+        "openai/gpt-6.2-sol",
+      ]).map((option) => option.id);
+    expect(ids("auto")).not.toContain("openai/gpt-6.3-astra");
+    expect(ids("auto")).toContain("openai/gpt-5.6-terra");
+    expect(ids("openai/gpt-6.3-astra")).toContain("openai/gpt-6.3-astra");
+  });
 });
 
 it("keeps historical notification families without rewriting their execution IDs", () => {

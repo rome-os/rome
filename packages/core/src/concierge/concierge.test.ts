@@ -7267,6 +7267,7 @@ describe("Concierge chat", () => {
   const withChats = (
     chats: Record<string, Record<string, unknown>>,
     defaultProvider?: "anthropic" | "openai" | "rome_credits" | null,
+    modelsDenied: () => string[] = () => [],
   ) => {
     const update = rs.fn(async () => {});
     const selectModel = rs.fn();
@@ -7277,10 +7278,13 @@ describe("Concierge chat", () => {
         getSession: async (id: string) => (chats[id] ? { id, ...chats[id] } : null),
         updateSessionLargeModelSelection: update,
       },
-      accounts: fakeAccounts(() => ({
-        anthropic: reportOf("available"),
-        openai: reportOf("available"),
-      })),
+      accounts: fakeAccounts(() => {
+        const openai = reportOf("available");
+        return {
+          anthropic: reportOf("available"),
+          openai: { ...openai, account: { ...openai.account, modelsDenied: modelsDenied() } },
+        };
+      }),
       agentSessionManager: { find },
       ...(defaultProvider === undefined ? {} : { defaults: { current: () => defaultProvider } }),
     } as unknown as ConciergeDeps);
@@ -7400,6 +7404,32 @@ describe("Concierge chat", () => {
       expect(await service.followDefault("task")).toBeNull();
       expect(update.mock.calls).toEqual([["concierge", "anthropic/claude-opus-5-6[1m]", "auto"]]);
       expect(selectModel).toHaveBeenCalledWith("anthropic/claude-opus-5-6[1m]");
+    });
+
+    it("runs a task chat on a stand-in while the ChatGPT plan does not serve its model, and on its own again after", async () => {
+      let denied = ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"];
+      const { service, update, selectModel, find } = withChats(
+        {
+          // A chat on the main agent stores no agent name.
+          task: {
+            agentName: null,
+            largeModelSelection: "openai/gpt-6.2-sol",
+            largeModelSelectionBy: "auto",
+          },
+        },
+        "openai",
+        () => denied,
+      );
+      expect(await service.followDefault("task")).toBeNull();
+      expect(selectModel).toHaveBeenLastCalledWith("openai/gpt-5.6-terra");
+      expect(find).toHaveBeenLastCalledWith({
+        agentName: "main",
+        channelThreadKey: "webchat:task",
+      });
+      denied = [];
+      expect(await service.followDefault("task")).toBeNull();
+      expect(selectModel).toHaveBeenLastCalledWith("openai/gpt-6.2-sol");
+      expect(update).not.toHaveBeenCalled();
     });
 
     it("moves nothing while no default is set", async () => {

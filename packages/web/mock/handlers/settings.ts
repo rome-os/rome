@@ -25,6 +25,7 @@ import {
 } from "../../../../rome_apps/system/src/settings";
 import type { RomeCreditsResponse, RomeCreditsView } from "@rome/api-types/rome-credits";
 import type { DefaultModelProvider } from "@rome/api-types/chat";
+import { MODEL_CATALOG } from "@rome/api-types/models";
 import { hasUsableRomeCredits } from "@/components/rome-credits-row";
 import type { DefaultProviderState, ProviderOutage } from "@/hooks/use-default-provider";
 import type {
@@ -135,6 +136,23 @@ const AI_TOOLS_MOCK_STATES: Record<string, AiToolsMockState> = {
   claude: { claude: claudeMax(), codex: { loggedIn: false }, defaultProvider: "anthropic" },
   // Both signed in, ChatGPT the default: Claude offers "Set as default".
   both: { claude: claudeMax(), codex: chatgptPlus, defaultProvider: "openai" },
+  // ChatGPT Free, at the end of its one 30-day window.
+  free: {
+    claude: { loggedIn: false },
+    codex: {
+      loggedIn: true,
+      email: "guardian@example.com",
+      authMode: "chatgpt",
+      accountType: "free",
+      quotaExhausted: true,
+      usage: {
+        checkedAt: fromNow(-2 * MINUTE),
+        source: "codex app-server",
+        otherWindows: [{ ...usageWindow(100, 29 * DAY), durationMinutes: 30 * 24 * 60 }],
+      },
+    },
+    defaultProvider: "openai",
+  },
   // Use ahead of the window's time: amber on the 5-hour window, red on the week.
   pace: {
     claude: claudeMax(
@@ -282,6 +300,7 @@ const defaultProviderState = (): DefaultProviderState => {
     status?.loggedIn === true || status?.needsReauth === true;
   const anthropic = signedIn(aiToolStatus.claude);
   const openai = signedIn(aiToolStatus.codex);
+  const freePlan = openai && aiToolStatus.codex?.accountType === "free";
   // Rome credits run chats only while no AI account is logged in.
   const romeCreditsUsable = romeCredits !== null && hasUsableRomeCredits(romeCredits);
   return {
@@ -295,7 +314,14 @@ const defaultProviderState = (): DefaultProviderState => {
         ? "claude-opus-5-6[1m]"
         : defaultProvider === null
           ? null
-          : "gpt-6.3-astra",
+          : freePlan
+            ? "gpt-5.6-terra"
+            : "gpt-6.3-astra",
+    modelsNotInPlan: freePlan
+      ? MODEL_CATALOG.filter(
+          ({ id, providerId }) => providerId === "openai" && id !== "openai/gpt-5.6-terra",
+        ).map(({ id }) => id)
+      : [],
   };
 };
 

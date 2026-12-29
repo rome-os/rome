@@ -4,7 +4,11 @@ import { useTranslation } from "react-i18next";
 import type { WorkingFolder } from "@rome/api-types/concierge";
 import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
+import {
+  useAutoModelName,
+  useModelsNotInPlan,
+  useSignedInProviders,
+} from "@/hooks/use-default-provider";
 import { DEFAULT_LARGE_MODEL_SELECTION, LARGE_MODEL_OPTIONS } from "@/lib/chat-constants";
 import { getProjectDisplayName } from "@/lib/chat-helpers";
 import { deviceFolderName } from "@/lib/device-folder";
@@ -323,6 +327,7 @@ function ModelChip({
 }) {
   const { t } = useTranslation("chat");
   const signedIn = useSignedInProviders();
+  const modelsNotInPlan = useModelsNotInPlan();
   const autoModelName = useAutoModelName(model);
   const option = LARGE_MODEL_OPTIONS.find((candidate) => candidate.id === model.value);
   const auto = model.value === DEFAULT_LARGE_MODEL_SELECTION;
@@ -346,6 +351,7 @@ function ModelChip({
       onChange={model.onChange}
       disabled={false}
       signedIn={signedIn}
+      notInPlan={modelsNotInPlan}
       autoModelName={autoModelName}
       searchable={false}
       rowsShown={MODELS_SHOWN}

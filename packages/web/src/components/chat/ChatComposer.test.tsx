@@ -60,6 +60,7 @@ interface RenderComposerOptions {
   settings?: Record<string, unknown>;
   newChatModels?: string[];
   settingsPromise?: Promise<Record<string, unknown>>;
+  modelsNotInPlan?: string[] | Promise<string[]>;
 }
 
 /** Answers the requests a mounted composer makes. */
@@ -71,6 +72,15 @@ function mockComposerFetch(options: RenderComposerOptions = {}) {
     if (url === "/api/settings") {
       const settings = options.settingsPromise ? await options.settingsPromise : options.settings;
       return Response.json({ guardianName: "Ada", ...settings });
+    }
+    if (url === "/api/ai-tools/default" && options.modelsNotInPlan) {
+      return Response.json({
+        defaultProvider: {
+          provider: "openai",
+          signedIn: { anthropic: false, openai: true, rome_credits: false },
+          modelsNotInPlan: await options.modelsNotInPlan,
+        },
+      });
     }
     if (url === "/api/chat/locations?needsUpdate=1") {
       return Response.json({
@@ -1311,8 +1321,9 @@ describe("composer model picker in an open chat", () => {
     if (prefill) {
       expect(onSend.mock.calls[0][0]).toMatchObject({
         agentMention: { agentName: "app/agent" },
-        largeModelSelection: "openai/gpt-6-luna",
       });
+      // Back on the saved model, which core applies.
+      expect(onSend.mock.calls[0][0].largeModelSelection).toBeUndefined();
       return;
     }
     expect(onSend.mock.calls[0][0].agentMention).toBeFalsy();
@@ -1320,20 +1331,80 @@ describe("composer model picker in an open chat", () => {
     expect(onSend.mock.calls[0][0].reasoningEffort).toBeUndefined();
   });
 
-  it("sends a draft's pick with its first message", async () => {
+  it.each([
+    ["unknown", undefined],
+    ["known", []],
+  ])("leaves the saved model to core while the ChatGPT plan is %s, and sends one picked here", async (_plan, modelsNotInPlan) => {
     stubCoarsePointer(false);
+    const user = userEvent.setup();
     const onSend = rs.fn().mockResolvedValue(undefined);
     renderComposer(
       { onSend, showModelSelector: true },
-      { settings: { webchatLargeModel: "claude-opus-5-5" } },
+      { settings: { webchatLargeModel: "openai/gpt-6.2-sol" }, modelsNotInPlan },
     );
     const trigger = await screen.findByRole("button", { name: "Model" });
-    await waitFor(() => expect(trigger.textContent).toContain("Opus 5.5"));
-
+    await waitFor(() => expect(trigger.textContent).toContain("GPT-6.2 Sol"));
     const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
     fireEvent.input(textarea, { target: { value: "hello" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
-    expect(onSend.mock.calls[0][0].largeModelSelection).toBe("anthropic/claude-opus-5-5[1m]");
+    expect(onSend.mock.calls[0][0].largeModelSelection).toBeUndefined();
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: /GPT-6\.3 Astra/ }));
+    fireEvent.input(textarea, { target: { value: "again" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
+    expect(onSend.mock.calls[1][0].largeModelSelection).toBe("openai/gpt-6.3-astra");
+  });
+
+  it("sends a model picked before the ChatGPT plan was known, whatever the plan serves", async () => {
+    stubCoarsePointer(false);
+    const user = userEvent.setup();
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    let planRead!: (models: string[]) => void;
+    renderComposer(
+      { onSend, showModelSelector: true },
+      { modelsNotInPlan: new Promise((resolve) => (planRead = resolve)) },
+    );
+    const trigger = await screen.findByRole("button", { name: "Model" });
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: /GPT-6\.3 Astra/ }));
+    await act(async () => {
+      planRead(["openai/gpt-6.3-astra", "openai/gpt-6.2-sol"]);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(trigger.textContent).toContain("GPT-6.3 Astra");
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "hello" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend.mock.calls[0][0].largeModelSelection).toBe("openai/gpt-6.3-astra");
+  });
+
+  it("shows a draft on Auto when the ChatGPT plan does not serve the saved model", async () => {
+    stubCoarsePointer(false);
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    const { fetchSpy } = renderComposer(
+      { onSend, showModelSelector: true },
+      {
+        settings: { webchatLargeModel: "openai/gpt-6.2-sol" },
+        modelsNotInPlan: ["openai/gpt-6.2-sol"],
+      },
+    );
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    const trigger = await screen.findByRole("button", { name: "Model" });
+    await waitFor(() =>
+      expect(fetchSpy.mock.calls.some(([input]) => String(input) === "/api/ai-tools/default")).toBe(
+        true,
+      ),
+    );
+    await waitFor(() => expect(trigger.textContent).toContain("Auto"));
+    fireEvent.input(textarea, { target: { value: "hello" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend.mock.calls[0][0].largeModelSelection).toBeUndefined();
+    // The saved preference is left as it was.
+    expect(fetchSpy.mock.calls.some(([, init]) => init?.method && init.method !== "GET")).toBe(
+      false,
+    );
   });
 });
 

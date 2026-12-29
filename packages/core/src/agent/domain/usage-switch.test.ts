@@ -68,6 +68,13 @@ it("requires same-provider availability and model access", () => {
     sameProviderTarget({ ...raw, openai: available(restricted) }, "openai", "gpt-6.2-sol")
       ?.selectionId,
   ).toBe("openai/gpt-5.6-terra");
+  // The newer Terra is outside that plan too, and moves to the one it serves.
+  const free = { loggedIn: true, modelsDenied: [...restricted.modelsDenied, "gpt-6.1-terra"] };
+  const onFree = { ...raw, openai: available(free) };
+  expect(sameProviderTarget(onFree, "openai", "gpt-6.1-terra")?.selectionId).toBe(
+    "openai/gpt-5.6-terra",
+  );
+  expect(sameProviderTarget(onFree, "openai", "gpt-5.6-terra")).toBeNull();
   // On Rome credits the gateway's list decides.
   const served = (list: string[]) => (model: string) => list.includes(model);
   const all = { ...raw, openai: available() };

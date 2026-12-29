@@ -185,7 +185,10 @@ export interface ModelOption {
   provider: string;
   /** Shown before "show all". */
   common: boolean;
-  /** False when no signed-in provider runs it. Offer it only where a chat already has it. */
+  /**
+   * False when no signed-in provider runs it, or the ChatGPT plan does not serve it. Offer it
+   * only where a chat already has it.
+   */
   available: boolean;
 }
 

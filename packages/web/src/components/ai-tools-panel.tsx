@@ -139,6 +139,7 @@ interface AIToolUsageStatus {
   source: string;
   fiveHour?: UsageWindowStatus;
   sevenDay?: UsageWindowStatus;
+  otherWindows?: (UsageWindowStatus & { durationMinutes: number })[];
   error?: string;
 }
 
@@ -541,19 +542,62 @@ function formatResetIn(value: string | undefined): string | null {
 
 type UsageTone = "success" | "warning" | "destructive" | "muted";
 
-const WINDOW_DURATION_MS: Record<"fiveHour" | "sevenDay", number> = {
-  fiveHour: 5 * 60 * 60_000,
-  sevenDay: 7 * 24 * 60 * 60_000,
-};
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
+
+interface UsageTile {
+  key: string;
+  label: string;
+  window: UsageWindowStatus | undefined;
+  durationMs: number;
+}
+
+/**
+ * The tiles of an account's usage: its five-hour and seven-day windows, with a
+ * dash where one was not read. An account the provider limits over another
+ * length, such as ChatGPT Free's 30 days, shows only the windows it has.
+ */
+function usageTiles(usage: AIToolUsageStatus | undefined, t: TFunction<"settings">): UsageTile[] {
+  const read = usage?.error ? undefined : usage;
+  const usual: UsageTile[] = [
+    {
+      key: "fiveHour",
+      label: t("aiTools.usage.fiveHour"),
+      window: read?.fiveHour,
+      durationMs: 5 * HOUR_MS,
+    },
+    {
+      key: "sevenDay",
+      label: t("aiTools.usage.sevenDay"),
+      window: read?.sevenDay,
+      durationMs: 7 * DAY_MS,
+    },
+  ];
+  if (!read?.otherWindows?.length) return usual;
+  return [
+    ...usual.filter((tile) => tile.window),
+    ...read.otherWindows.map(({ durationMinutes, ...window }) => {
+      const durationMs = durationMinutes * 60_000;
+      return {
+        key: String(durationMinutes),
+        label:
+          durationMs >= DAY_MS
+            ? t("aiTools.usage.days", { count: Math.round(durationMs / DAY_MS) })
+            : t("aiTools.usage.hours", { count: Math.max(1, Math.round(durationMs / HOUR_MS)) }),
+        window,
+        durationMs,
+      };
+    }),
+  ];
+}
 
 function getTimeElapsedPercent(
   resetsAt: string | undefined,
-  windowKey: "fiveHour" | "sevenDay",
+  durationMs: number,
 ): number | undefined {
   if (!resetsAt) return undefined;
   const resetMs = new Date(resetsAt).getTime();
   if (Number.isNaN(resetMs)) return undefined;
-  const durationMs = WINDOW_DURATION_MS[windowKey];
   const remainingMs = resetMs - Date.now();
   if (remainingMs <= 0) return 100;
   if (remainingMs >= durationMs) return 0;
@@ -588,15 +632,15 @@ const USAGE_TONE_CLASSES: Record<UsageTone, { bar: string; text: string }> = {
 function UsageWindowTile({
   label,
   window,
-  windowKey,
+  durationMs,
 }: {
   label: string;
   window: UsageWindowStatus | undefined;
-  windowKey: "fiveHour" | "sevenDay";
+  durationMs: number;
 }) {
   useMinuteTick();
   const usagePercent = window?.usedPercent;
-  const timePercent = getTimeElapsedPercent(window?.resetsAt, windowKey);
+  const timePercent = getTimeElapsedPercent(window?.resetsAt, durationMs);
   const tone = getUsageTone(usagePercent, timePercent);
   const classes = USAGE_TONE_CLASSES[tone];
   const hasUsage = usagePercent !== undefined && Number.isFinite(usagePercent);
@@ -718,16 +762,9 @@ function AiToolCardSkeleton({
             </p>
           ) : null}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <UsageWindowTile
-              label={t("aiTools.usage.fiveHour")}
-              window={undefined}
-              windowKey="fiveHour"
-            />
-            <UsageWindowTile
-              label={t("aiTools.usage.sevenDay")}
-              window={undefined}
-              windowKey="sevenDay"
-            />
+            {usageTiles(undefined, t).map(({ key, ...tile }) => (
+              <UsageWindowTile key={key} {...tile} />
+            ))}
           </div>
         </div>
       ) : null}
@@ -1642,7 +1679,7 @@ export function AiToolsPanel({
                       ) : null}
                     </div>
                   </div>
-                  <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+                  <div className="ml-auto flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
                     {(connected || needsReauth) && statusPill}
                     {headerActions}
                   </div>
@@ -1664,16 +1701,9 @@ export function AiToolsPanel({
                       <ChatgptCreditsUsage usage={status.usage} />
                     )}
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <UsageWindowTile
-                        label={t("aiTools.usage.fiveHour")}
-                        window={status.usage?.error ? undefined : status.usage?.fiveHour}
-                        windowKey="fiveHour"
-                      />
-                      <UsageWindowTile
-                        label={t("aiTools.usage.sevenDay")}
-                        window={status.usage?.error ? undefined : status.usage?.sevenDay}
-                        windowKey="sevenDay"
-                      />
+                      {usageTiles(status.usage, t).map(({ key, ...tile }) => (
+                        <UsageWindowTile key={key} {...tile} />
+                      ))}
                     </div>
                   </div>
                 )}
