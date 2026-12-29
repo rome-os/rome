@@ -14,8 +14,10 @@ on:
       - packages/rome-node-ui/**
       - packages/rome-node-web/**
       - packages/ui/**
+      - design/colors.json
       - packages/web/src/lib/theme.ts
       - packages/web/src/lib/themes.ts
+      - packages/web/src/lib/theme-data/**
       - packages/web/src/lib/stored-preference.ts
       - package.json
       - pnpm-workspace.yaml
@@ -31,8 +33,10 @@ on:
       - packages/rome-node-ui/**
       - packages/rome-node-web/**
       - packages/ui/**
+      - design/colors.json
       - packages/web/src/lib/theme.ts
       - packages/web/src/lib/themes.ts
+      - packages/web/src/lib/theme-data/**
       - packages/web/src/lib/stored-preference.ts
       - package.json
       - pnpm-workspace.yaml

@@ -142,7 +142,12 @@ test("native source changes leave the pnpm jobs idle", () => {
   const ios = "ios/Rome/App.swift";
   assert.deepEqual(checksForFiles([ios]), { ...idle, iosMinimum: true });
   assert.deepEqual(checksForFiles([...android, ios]), { ...idle, iosMinimum: true });
-  assert.deepEqual(checksForFiles(["design/colors.json"]), { ...idle, lint: true });
+  assert.deepEqual(checksForFiles(["design/colors.json"]), {
+    ...idle,
+    web: true,
+    rest: true,
+    lint: true,
+  });
   assert.deepEqual(checksForFiles(["ios/Tools/bump-minimum.mjs"]), {
     ...idle,
     lint: true,

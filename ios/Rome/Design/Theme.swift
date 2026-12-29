@@ -2,10 +2,7 @@ import SwiftUI
 import UIKit
 
 /// The design's color tokens (Ember theme). Their light and dark values are
-/// in `design/colors.json`, which Android reads too. The web keeps its own
-/// Ember palette in `packages/web/src/lib/themes.ts`, and nothing checks that
-/// the two agree: a color changed in one changes in the other in the same PR,
-/// unless the PR says why they differ.
+/// in `design/colors.json`, which Android and the Web Ember theme read too.
 enum Palette {
     static let bg = color("bg")
     static let sheet = color("sheet")

@@ -328,13 +328,23 @@ const KNOWN_FAILURES: KnownFailure[] = [
   },
 
   {
-    pair: "ring/primary",
-    why: "Every theme points `ring` and `primary` at neighbouring steps of one ramp, and Slate points both at the same step, so the focus outline does not separate from a default Button's fill along its inner boundary. The outline sits outside the box, so its outer boundary against the canvas is what marks the control and a focused Button is not unmarked. Fixing it means giving the ring its own step rather than reusing the accent.",
+    pair: "primary-foreground/primary",
+    why: "Ember and Ash share the vibrant single-hue orange (`--orange-400`, #df5f1a) from `design/colors.json` across Web, iOS, and Android. WCAG luminance weights green at 71.5%, so no true vibrant orange clears 4.5:1 against white without shifting red or brown (tracked in https://github.com/rome-os/rome/issues/4304).",
     measured: {
-      "ember/light": 1.41,
-      "ember/dark": 1.41,
-      "ash/light": 1.13,
-      "ash/dark": 1.41,
+      "ember/light": 3.63,
+      "ember/dark": 3.63,
+      "ash/light": 3.63,
+      "ash/dark": 3.63,
+    },
+  },
+  {
+    pair: "ring/primary",
+    why: "Ember points `ring` and `primary` at the same vibrant orange step (`--orange-400`), Ash points them at neighbouring steps, and Slate points both at the same step, so the focus outline does not separate from a default Button's fill along its inner boundary. The outline sits outside the box, so its outer boundary against the canvas is what marks the control and a focused Button is not unmarked. Fixing it means giving the ring its own step rather than reusing the accent.",
+    measured: {
+      "ember/light": 1,
+      "ember/dark": 1,
+      "ash/light": 1.24,
+      "ash/dark": 1,
       "slate/light": 1,
       "slate/dark": 1,
     },
@@ -342,22 +352,22 @@ const KNOWN_FAILURES: KnownFailure[] = [
   {
     pair: "ring/secondary",
     why: "Same ring step against Ember's light secondary fill, which sits close enough to the accent to blunt the inner edge. The other five theme/modes clear the bar.",
-    measured: { "ember/light": 2.9 },
+    measured: { "ember/light": 2.92 },
   },
   {
     pair: "brand/background",
-    why: "Ember and Ash point `brand` at the identity-locked `--orange-300`, which cannot carry text on a pale canvas without moving the brand value. It predates the pastel themes. Resolving it means splitting brand text from the brand fill there, as the pastel themes do.",
-    measured: { "ember/light": 3, "ash/light": 3.19 },
+    why: "Ember and Ash point `brand` at the shared single-hue orange (`--orange-400`), which clears AA on dark surfaces but sits below 4.5:1 as text on a pale canvas. Resolving it means splitting brand text from the brand fill there, as the pastel themes do.",
+    measured: { "ember/light": 3.27, "ash/light": 3.48 },
   },
   {
     pair: "brand/surface",
-    why: "Same brand-pinned step as the pairing above, measured on a card.",
-    measured: { "ember/light": 3.25, "ash/light": 3.28 },
+    why: "Same shared orange step as the pairing above, measured on a card.",
+    measured: { "ember/light": 3.54, "ash/light": 3.57 },
   },
   {
     pair: "ring/input",
     why: "Same ring step against the unchecked Switch track in the two warm light themes. Slate clears it comfortably because its ring is ink rather than accent.",
-    measured: { "ember/light": 2.91, "ash/light": 2.78 },
+    measured: { "ember/light": 2.93, "ash/light": 2.79 },
   },
 ];
 

@@ -10,8 +10,11 @@
 packages/ui/src/**/*.test.ts
 packages/ui/src/**/*.test.tsx
 packages/ui/src/test/
+!design/colors.json
 !packages/web/src/lib/theme.ts
 !packages/web/src/lib/themes.ts
+!packages/web/src/lib/theme-data/
+!packages/web/src/lib/theme-data/**
 !packages/web/src/lib/stored-preference.ts
 !packages/rome-node-core/package.json
 !packages/rome-node-core/tsconfig*.json
