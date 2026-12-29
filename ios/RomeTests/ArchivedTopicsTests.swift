@@ -244,7 +244,7 @@ import Testing
     }
 
     /// As on the web: an archived topic chat's "…" offers only Unarchive and
-    /// Delete for the chat, no Rename or Pin; the Tasks button and the
+    /// Delete for the chat, no Rename or Pin; Tasks, Outputs and the
     /// Agent's status stay as in any topic chat.
     @Test func anArchivedChatsMenuOffersUnarchiveAndDelete() {
         #expect(TopicHeaderMenu(blank: false, archived: true).items == [.unarchive, .delete])
