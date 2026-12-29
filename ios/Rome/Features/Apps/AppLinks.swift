@@ -56,6 +56,12 @@ enum AppLinks {
         return start ?? fullURL(origin: origin, app: app)
     }
 
+    /// Whether `url` is the dashboard's blank chat, which an app opens to hand
+    /// a message over (`NewChatScript`).
+    static func isNewChat(_ url: URL, origin: URL) -> Bool {
+        staysInApp(url, origin: origin) && ["/chat", "/chat/"].contains(url.path(percentEncoded: true))
+    }
+
     /// Whether a frame inside a page of `app` may show `url`: another site, a
     /// page of the app, or a file an app serves. Not the dashboard.
     static func mayFrame(_ url: URL, in app: InstalledApp, origin: URL) -> Bool {
@@ -117,9 +123,10 @@ enum AppLinks {
         }
         if let named = app(path: path, apps: apps) {
             let (id, rest) = named
-            let start = rest.isEmpty ? nil : origin.flatMap { origin in
+            let place = (rest.isEmpty ? "" : "/" + rest) + tail
+            let start = place.isEmpty ? nil : origin.flatMap { origin in
                 id.addingPercentEncoding(withAllowedCharacters: segmentAllowed).flatMap {
-                    URL(string: APIClient.originString(origin) + "/full/apps/\($0)/" + rest + tail)
+                    URL(string: APIClient.originString(origin) + "/full/apps/\($0)" + place)
                 }
             }
             return .app(id: id, start: start)

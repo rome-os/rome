@@ -12,7 +12,7 @@ struct AppWebScreen: View {
     var startURL: URL? = nil
     /// The page moved off the app, to this page of the instance: the shell
     /// closes the sheet and opens it.
-    var onLeave: @MainActor (URL) -> Void = { _ in }
+    var onLeave: @MainActor (URL, String) -> Void = { _, _ in }
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -127,7 +127,7 @@ private struct AppSheet: ViewModifier {
     let workspace: Workspace
     @Binding var app: InstalledApp?
     let start: URL?
-    let onLeave: @MainActor (URL) -> Void
+    let onLeave: @MainActor (URL, String) -> Void
 
     func body(content: Content) -> some View {
         content.sheet(item: $app) { app in
@@ -156,8 +156,9 @@ private struct PageSizing: ViewModifier {
 extension View {
     /// The app set in `app` rises in a sheet over this view. `start` is a page
     /// of the app to open in place of its first. `onLeave` takes the page of
-    /// the instance the app moved on to, which the sheet does not show.
-    func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil, onLeave: @escaping @MainActor (URL) -> Void) -> some View {
+    /// the instance the app moved on to, which the sheet does not show, and
+    /// the text it hands to a new chat, empty when none.
+    func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil, onLeave: @escaping @MainActor (URL, String) -> Void) -> some View {
         modifier(AppSheet(workspace: workspace, app: app, start: start, onLeave: onLeave))
     }
 }
@@ -209,8 +210,8 @@ struct AppWebView: UIViewRepresentable {
     /// The page shown now; demo data shows none.
     var shownURL: Binding<URL?> = .constant(nil)
     /// The page moved off the app, by a load or by the dashboard's own router,
-    /// to this page of the instance.
-    var onLeave: @MainActor (URL) -> Void = { _ in }
+    /// to this page of the instance, with the text it hands to a new chat.
+    var onLeave: @MainActor (URL, String) -> Void = { _, _ in }
 
     /// Whether the view may show `url`: a page of the app on the instance.
     func holds(_ url: URL) -> Bool {
@@ -250,8 +251,9 @@ struct AppWebView: UIViewRepresentable {
             injectionTime: .atDocumentStart,
             forMainFrameOnly: false
         ))
+        let coordinator = context.coordinator
+        NewChatScript.install(in: configuration.userContentController) { [weak coordinator] in coordinator?.newChatText = $0 }
         if waitsForApp {
-            let coordinator = context.coordinator
             AppShownScript.install(in: configuration.userContentController) { [weak coordinator] in coordinator?.appShown() }
         }
         let view = WKWebView(frame: .zero, configuration: configuration)
@@ -278,6 +280,7 @@ struct AppWebView: UIViewRepresentable {
 
     static func dismantleUIView(_ view: WKWebView, coordinator: Coordinator) {
         if coordinator.parent.waitsForApp { AppShownScript.remove(from: view.configuration.userContentController) }
+        NewChatScript.remove(from: view.configuration.userContentController)
         coordinator.stopWaiting()
     }
 
@@ -306,6 +309,8 @@ struct AppWebView: UIViewRepresentable {
         var reloads = 0
         /// The page moved off the app: the sheet is closing.
         private var left = false
+        /// What the page's latest move hands to a new chat (`NewChatScript`).
+        var newChatText = ""
         private var progressWatch: NSKeyValueObservation?
         private var urlWatch: NSKeyValueObservation?
         /// Ends the wait for an app that never says it shows.
@@ -358,7 +363,7 @@ struct AppWebView: UIViewRepresentable {
                 return
             }
             left = true
-            parent.onLeave(url)
+            parent.onLeave(url, newChatText)
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {

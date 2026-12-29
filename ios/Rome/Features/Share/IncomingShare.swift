@@ -1,6 +1,7 @@
 import Foundation
 
-/// What another app shared, on its way into a chat's composer. Its files are
+/// What another app shared, or the text a Rome app wrote for a new chat, on
+/// its way into a chat's composer. Its files are
 /// this app's own, and gone with the last use of it: closing the list of
 /// chats drops them.
 final class IncomingShare: Identifiable, Sendable {
@@ -8,7 +9,15 @@ final class IncomingShare: Identifiable, Sendable {
     let text: String
     /// Something in the share could not be read.
     let missed: Bool
-    private let folder: URL
+    /// Nil for a text alone.
+    private let folder: URL?
+
+    init(text: String) {
+        files = []
+        self.text = text
+        missed = false
+        folder = nil
+    }
 
     /// Takes the share out of the inbox; nil when there is none, as when
     /// another app opened the link.
@@ -32,7 +41,7 @@ final class IncomingShare: Identifiable, Sendable {
         self.folder = folder
     }
 
-    deinit { try? FileManager.default.removeItem(at: folder) }
+    deinit { if let folder { try? FileManager.default.removeItem(at: folder) } }
 }
 
 extension IncomingShare: Equatable {

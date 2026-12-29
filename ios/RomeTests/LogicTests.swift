@@ -568,7 +568,17 @@ final class StubBackend: RomeBackend {
         }
         #expect(own("/apps/habits") == "https://me.romeos.cc/full/apps/habits")
         #expect(own("/apps/habits/week/12?day=2") == "https://me.romeos.cc/full/apps/habits/week/12?day=2")
+        // A place in the app with no path of its own.
+        #expect(own("/apps/habits?day=2") == "https://me.romeos.cc/full/apps/habits?day=2")
+        #expect(own("/apps/habits#/cases") == "https://me.romeos.cc/full/apps/habits#/cases")
         for other in ["/apps", "/apps/packing", "/chat/t1", "/settings/connections"] { #expect(own(other) == nil, "\(other)") }
+    }
+
+    /// The page an app opens to start a chat, and no other chat or page.
+    @Test func theBlankChatIsANewChat() {
+        func new(_ url: String) -> Bool { AppLinks.isNewChat(URL(string: url)!, origin: origin) }
+        #expect(new("https://me.romeos.cc/chat"))
+        for other in ["https://me.romeos.cc/chat/t1", "https://me.romeos.cc/apps", "https://example.com/chat"] { #expect(!new(other), "\(other)") }
     }
 
     /// A frame in the app's page shows other sites, the app and files apps serve, never the dashboard.
