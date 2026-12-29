@@ -365,21 +365,29 @@ it("clears a streamed draft when the upstream cuts off before DONE", async () =>
 
 it.each([
   [
+    { choices: [{ usage: { prompt_tokens: 17, completion_tokens: 3 } }] },
+    { inputTokens: 17, outputTokens: 3 },
+  ],
+  [
     {
-      prompt_tokens: 17,
-      completion_tokens: 3,
-      prompt_tokens_details: { cached_tokens: null },
-      completion_tokens_details: { reasoning_tokens: null },
+      usage: {
+        prompt_tokens: 17,
+        completion_tokens: 3,
+        prompt_tokens_details: { cached_tokens: null },
+        completion_tokens_details: { reasoning_tokens: null },
+      },
     },
     { inputTokens: 17, outputTokens: 3 },
   ],
   [
     {
-      prompt_tokens: 17,
-      completion_tokens: 3,
-      total_tokens: 22,
-      prompt_tokens_details: { cached_tokens: 5, cache_write_tokens: 2 },
-      completion_tokens_details: { reasoning_tokens: 2 },
+      usage: {
+        prompt_tokens: 17,
+        completion_tokens: 3,
+        total_tokens: 22,
+        prompt_tokens_details: { cached_tokens: 5, cache_write_tokens: 2 },
+        completion_tokens_details: { reasoning_tokens: 2 },
+      },
     },
     {
       inputTokens: 10,
@@ -389,9 +397,9 @@ it.each([
       reasoningTokens: 2,
     },
   ],
-])("retains the receipt if Stop precedes the SDK token report %#", async (usage, expected) => {
+])("retains the receipt if Stop precedes the SDK token report %#", async (frame, expected) => {
   const f = fixture([accepted, consumed, request], async function* () {
-    yield "data: " + JSON.stringify({ usage }) + "\n\n";
+    yield "data: " + JSON.stringify(frame) + "\n\n";
   });
   const send = f.worker.send;
   f.worker.send = async (message, ...args) => {

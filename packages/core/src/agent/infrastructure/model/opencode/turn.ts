@@ -197,7 +197,7 @@ export async function runOpenCodeTurn(
     } catch {
       return;
     }
-    const parsed = receipt.safeParse(value?.usage);
+    const parsed = receipt.safeParse(value?.usage ?? value?.choices?.[0]?.usage);
     if (!parsed.success) return;
     const r = parsed.data;
     // Same counters as OpenCode 2.6.7 openai-chat: some upstreams bill reasoning separately.
