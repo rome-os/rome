@@ -153,7 +153,6 @@ final class Workspace {
     /// Only the instance can confirm that a visitor is a member.
     enum Role: Equatable { case unknown, guardian, member, visitor }
     private(set) var role: Role = .unknown
-    /// Apps shows for the guardian only, once that is known.
     var isGuardian: Bool { role == .guardian }
     var isVisitor: Bool { role == .member || role == .visitor }
     var canManageAITools: Bool { isGuardian || role == .member }
@@ -844,10 +843,10 @@ final class Workspace {
     private(set) var appsCache: [InstalledApp]?
     var apps: [InstalledApp] { appsCache ?? [] }
 
-    /// Reads the apps list, which only the guardian may. A read that fails
-    /// keeps the last one.
+    /// Reads the apps list. A read that fails, or that the instance refuses
+    /// this person, keeps the last one.
     private func readApps() async {
-        guard isGuardian, let apps = try? await backend.apps() else { return }
+        guard let apps = try? await backend.apps() else { return }
         await shelve(apps)
     }
 

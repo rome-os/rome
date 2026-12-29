@@ -53,15 +53,17 @@ import Testing
 
     /// The list holds every app the instance has, so a stopped one that ships
     /// with Rome is known as stopped, and it is read again after a reconnect.
-    @Test func theAppsListHoldsEveryAppAndFollowsAReconnect() async {
+    /// A member of the team reads it too.
+    @Test(arguments: [true, false]) func theAppsListHoldsEveryAppAndFollowsAReconnect(guardian: Bool) async {
         let backend = FakeBackend()
-        backend.identity = .success(AccountIdentity(name: "Lin"))
+        backend.identity = .success(AccountIdentity(name: "Lin", isGuardian: guardian))
+        backend.topicChats = [ConciergeChat(id: "topic-1", name: "Browser", main: false, unread: 0, appId: "browser-automation")]
         backend.appList = [InstalledApp(id: "browser-automation", fullHref: nil, origin: "builtin", status: "stopped")]
         let workspace = workspace(backend)
         await workspace.start()
         defer { workspace.stop() }
-        workspace.topics.add(ConciergeChat(id: "topic-1", name: "Browser", main: false, unread: 0, appId: "browser-automation"))
-        for _ in 0..<1000 where workspace.apps.isEmpty { await Task.yield() }
+        for _ in 0..<1000 where workspace.apps.isEmpty || workspace.chatApp("topic-1") == nil { await Task.yield() }
+        #expect(workspace.chatApp("topic-1")?.id == "browser-automation")
         #expect(workspace.apps.map(\.id) == ["browser-automation"])
         #expect(workspace.headerApp("topic-1") == nil)
 
