@@ -112,7 +112,7 @@ final class HoldPress {
         case hold(ReleaseTarget)
     }
 
-    static let delay: Duration = .milliseconds(400)
+    static let delay: Duration = .milliseconds(250)
 
     /// Where letting go now would take the words; nil unless a hold is on.
     private(set) var target: ReleaseTarget?

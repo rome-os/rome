@@ -250,7 +250,7 @@ internal class HoldPress(private val scope: CoroutineScope) {
     }
 
     companion object {
-        const val DELAY_MS = 400L
+        const val DELAY_MS = 250L
         private const val LONG_AGO = Long.MIN_VALUE / 2
         /** In dp. */
         private const val SLID_OFF = 52f
