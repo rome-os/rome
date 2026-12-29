@@ -14,7 +14,7 @@ import { ThemeProvider } from "@/hooks/use-theme";
 import i18n from "@/i18n";
 import type { ChatMessage } from "@/lib/chat-types";
 import samples from "../../../../../tests/fixtures/transcript-parts.json";
-import type { ChatRow } from "./chat-view";
+import { buildRows } from "./chat-view";
 import { ConciergeTranscript } from "./ConciergeTranscript";
 import { buildConciergeItems } from "./concierge-groups";
 import { renderSingleEntry } from "./entries/render";
@@ -35,8 +35,10 @@ interface Sample {
 }
 const all = samples as unknown as Sample[];
 
-/** A Concierge chat's row for a message of `parts`. */
-function rowOf(...parts: TranscriptPart[]): ChatRow {
+const IDENTITY = { name: "Rome", iconUrl: null };
+
+/** A chat's rows for a message of `parts`. */
+function rowsOf(...parts: TranscriptPart[]) {
   const message = {
     id: "m1",
     sessionId: "c1",
@@ -45,18 +47,12 @@ function rowOf(...parts: TranscriptPart[]): ChatRow {
     content: JSON.stringify(parts),
     createdAt: "2026-12-28T12:00:00.000Z",
   } as ChatMessage;
-  return {
-    kind: "agent",
-    key: "m1",
-    identity: { name: "Rome", iconUrl: null },
-    trace: null,
-    messages: [message],
-  } as ChatRow;
+  return buildRows([message], new Map(), IDENTITY, { runningTurnId: null, isStreaming: false });
 }
 
 /** What a Concierge chat draws for a message that holds `part` alone. */
 function drawn(part: TranscriptPart): Draws {
-  const item = buildConciergeItems([rowOf(part)], { typing: false }).find(
+  const item = buildConciergeItems(rowsOf(part), { typing: false }).find(
     (i) => i.kind !== "separator",
   );
   if (item?.kind === "notice") return item.outage ? "card" : "line";
@@ -65,17 +61,16 @@ function drawn(part: TranscriptPart): Draws {
 }
 
 function renderChat(...parts: TranscriptPart[]) {
-  const identity = { name: "Rome", iconUrl: null };
   return render(
     <ThemeProvider>
       <ConciergeTranscript
-        rows={[rowOf(...parts)]}
+        rows={rowsOf(...parts)}
         live={{
           isStreaming: false,
           runningTurnId: null,
           snapshot: null,
           textStore: EMPTY_LIVE_TEXT,
-          identity,
+          identity: IDENTITY,
         }}
         actions={{
           onApprovalResolved: () => {},

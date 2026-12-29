@@ -343,13 +343,11 @@ export function buildConciergeItems(
           group = null;
           continue;
         }
-        // Beside other parts it is drawn among them, so none of them is lost.
-        const line = parts.length === 1 && parts[0].type === "status_line" ? parts[0] : undefined;
-        if (line) {
-          slots.push({ kind: "notice", key: message.id, model: "", line });
-          group = null;
-        } else if (isRenderable(message)) add(message, "agent");
+        if (isRenderable(message)) add(message, "agent");
       }
+    } else if (row.kind === "status_line") {
+      slots.push({ kind: "notice", key: row.key, model: "", line: row.line });
+      group = null;
     } else if (row.kind === "automated_input") {
       labelSource(row.turnId, row.source);
     } else if (row.kind === "model_switch") {

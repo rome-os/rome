@@ -248,6 +248,21 @@ describe("buildRows model switch notice", () => {
     });
   });
 
+  it("stands a status line in a row of its own, even within a turn", () => {
+    const line = {
+      type: "status_line" as const,
+      text: { en: "Paused", "zh-CN": "已暂停", "zh-TW": "已暫停" },
+    };
+    const text = { type: "text" as const, content: "Done" };
+    const rows = rowsOf([
+      mk(MAIN, "assistant", "t1", [text]),
+      mk(MAIN, "assistant", "t1", [line]),
+      mk(MAIN, "assistant", "t1", [text, line]),
+    ]);
+    expect(rows.map((r) => r.kind)).toEqual(["agent", "status_line", "agent"]);
+    expect(rows[1]).toMatchObject({ line });
+  });
+
   it("says why Rome moved the chat to another model, with no row of its own", () => {
     const quota = {
       type: "quota_switch" as const,

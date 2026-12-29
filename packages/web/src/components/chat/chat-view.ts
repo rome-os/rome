@@ -1,4 +1,4 @@
-import type { QuotaSwitchPart } from "@rome/api-types/chat";
+import type { QuotaSwitchPart, StatusLinePart } from "@rome/api-types/chat";
 import { LOCATION_CARD_ID } from "@rome/api-types/location-card";
 import type { SystemInputSource } from "@rome/api-types/trace-segments";
 import type { ChatMessage, TranscriptPart } from "@/lib/chat-types";
@@ -236,7 +236,10 @@ export type ChatRow =
     })
   // The turn after it ran on what a routine, an app or another agent sent
   // into the chat, which shows as a faint line naming the source.
-  | (RowBase & { kind: "automated_input"; source: SystemInputSource; turnId: string });
+  | (RowBase & { kind: "automated_input"; source: SystemInputSource; turnId: string })
+  // Rome's own word on what happened in the chat: no one said it, so it stands
+  // in no speaker's row (docs/domains/chats.md#status-line).
+  | (RowBase & { kind: "status_line"; line: StatusLinePart; message: ChatMessage });
 
 // The rows the last build made, by the message each starts from. A build hands
 // back the row object it made before when nothing the row shows has changed, so
@@ -272,6 +275,7 @@ function sameRow(a: ChatRow, b: ChatRow): boolean {
       a.source.name === b.source.name
     );
   }
+  if (a.kind === "status_line") return b.kind === "status_line" && a.message === b.message;
   if (a.kind === "trace") {
     return b.kind === "trace" && a.message === b.message && sameIdentity(a.identity, b.identity);
   }
@@ -309,7 +313,7 @@ export function buildRows(
       cardedTurns.add(m.turnId);
     if (m.role === "trace" && m.turnId && (m.traceSummary || m.traceArchived))
       tracesByTurn.set(m.turnId, m);
-    if (m.role === "assistant" && m.turnId) turnsWithAssistant.add(m.turnId);
+    if (m.role === "assistant" && m.turnId && !statusLineOf(m)) turnsWithAssistant.add(m.turnId);
   }
   const isRunningTurn = (turnId: string | null | undefined) =>
     opts.isStreaming && opts.runningTurnId != null && turnId === opts.runningTurnId;
@@ -334,6 +338,11 @@ export function buildRows(
             quota,
           }),
         );
+        continue;
+      }
+      const line = statusLineOf(msg);
+      if (line) {
+        rows.push(reuseRow(msg, { kind: "status_line", key: msg.id, line, message: msg }));
         continue;
       }
     }
@@ -365,8 +374,8 @@ export function buildRows(
     // Group a turn's run of assistant messages under one header: gather the
     // ones that follow this one, stepping over a same-turn trace (it's
     // rendered once as the turn's subtitle via tracesByTurn, so its position
-    // in the list is irrelevant). A message of a different turn or session, or
-    // a user message, ends the run.
+    // in the list is irrelevant). A message of a different turn or session, a
+    // user message, or a status line ends the run.
     const group = [msg];
     let j = i + 1;
     while (
@@ -374,7 +383,8 @@ export function buildRows(
       msg.turnId != null &&
       messages[j].turnId === msg.turnId &&
       messages[j].sessionId === msg.sessionId &&
-      (messages[j].role === "assistant" || messages[j].role === "trace")
+      (messages[j].role === "assistant" || messages[j].role === "trace") &&
+      !statusLineOf(messages[j])
     ) {
       if (messages[j].role === "assistant") group.push(messages[j]);
       j++;
@@ -419,9 +429,17 @@ function quotaSwitchOf(message: ChatMessage): QuotaSwitchPart | null {
   }
 }
 
+/** The status line a message is, when that is all it holds. */
+function statusLineOf(message: ChatMessage): StatusLinePart | null {
+  if (!message.content.includes('"status_line"')) return null;
+  const parts = parseMessageEntries(message);
+  return parts.length === 1 && parts[0].type === "status_line" ? parts[0] : null;
+}
+
 /** The turn and session a row belongs to, or null for a row with no turn. */
 function rowTurn(row: ChatRow): { turnId: string; sessionId: string } | null {
-  if (row.kind === "model_switch" || row.kind === "automated_input") return null;
+  if (row.kind === "model_switch" || row.kind === "automated_input" || row.kind === "status_line")
+    return null;
   const message = row.kind === "agent" ? row.messages[0] : row.message;
   return message?.turnId ? { turnId: message.turnId, sessionId: message.sessionId } : null;
 }
