@@ -7,6 +7,7 @@ import {
   FAREWELL,
   FAREWELL_LIMIT_MS,
   FAREWELL_TAIL_MS,
+  GOES_ON_WITHIN_MS,
   OVER_SPEECH_WAIT_MS,
   READ_AFTER_QUIET_MS,
   THINKING_TONE_AFTER_MS,
@@ -1831,6 +1832,105 @@ describe("words said over the reply, with a judge", () => {
     await settled();
     expect(j.asked).toEqual([]);
     expect(t.sent).toEqual(["讲个故事", "好的"]);
+  });
+});
+
+describe("the guardian going on before the reply begins", () => {
+  /** The first half of a sentence went out as a turn, and its reply is ready while the rest is said. */
+  async function wentOn(options: Parameters<typeof setup>[0] = {}) {
+    const t = setup(options);
+    t.conversation.heard("我在想要不要", "");
+    t.conversation.endpoint();
+    await settled();
+    t.conversation.heard("", "给 Rome");
+    t.turns[0]?.push({ type: "text_delta", content: "你想要什么？" });
+    t.turns[0]?.end();
+    await settled();
+    t.speak(0);
+    return t;
+  }
+
+  it("says nothing while they speak, then answers the rest of the sentence only", async () => {
+    const t = await wentOn();
+    expect(t.played).toEqual([]);
+    expect(t.messages.filter((m) => m.type === "caption")).toEqual([]);
+
+    t.clock.advance(2000);
+    t.conversation.heard("给 Rome 加个日历。", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(t.sent).toEqual(["我在想要不要", "给 Rome 加个日历。"]);
+    t.turns[1]?.push({ type: "text_delta", content: "可以加日历。" });
+    await settled();
+    t.speak(1, 500);
+    expect(t.messages.filter((m) => m.type === "caption")).toEqual([
+      { type: "caption", text: "可以加日历。" },
+    ]);
+    expect(t.played).toEqual([audio(500).byteLength]);
+  });
+
+  it("holds a sentence whose audio had not come when they went on", async () => {
+    const t = setup();
+    t.conversation.heard("我在想要不要", "");
+    t.conversation.endpoint();
+    await settled();
+    t.turns[0]?.push({ type: "text_delta", content: "你想要什么？" });
+    await settled();
+    t.conversation.heard("", "给 Rome");
+    t.speak(0);
+    expect(t.played).toEqual([]);
+  });
+
+  it("sends the rest at once, without judging it as words said over the reply", async () => {
+    const judge = standInJudge();
+    const t = await wentOn({ judge: judge.judge });
+    t.conversation.heard("给 Rome 加个日历。", "");
+    t.conversation.endpoint();
+    await settled();
+    expect(judge.asked).toEqual([]);
+    expect(t.sent).toEqual(["我在想要不要", "给 Rome 加个日历。"]);
+  });
+
+  it("says the reply that waited once recognition takes back what it heard", async () => {
+    const t = await wentOn();
+    t.conversation.heard("", "");
+    expect(t.sent).toEqual(["我在想要不要"]);
+    expect(t.played).toEqual([audio(1000).byteLength]);
+    expect(t.states().at(-1)).toBe("speaking");
+  });
+
+  it("says the reply that waited when their words stop and recognition never ends the turn", async () => {
+    const t = await wentOn();
+    for (let ms = 1000; ms < GOES_ON_WITHIN_MS; ms += 1000) {
+      t.clock.advance(1000);
+      t.conversation.listened();
+    }
+    expect(t.played).toEqual([]);
+    t.clock.advance(1000);
+    expect(t.played).toEqual([audio(1000).byteLength]);
+  });
+
+  it("says the reply that waited when they mute, though their last words come after the last audio", async () => {
+    const t = await wentOn();
+    t.clock.advance(400);
+    t.conversation.heard("", "给 Rome 加个");
+    t.clock.advance(GOES_ON_WITHIN_MS - 1);
+    expect(t.played).toEqual([]);
+    t.clock.advance(1);
+    expect(t.played).toEqual([audio(1000).byteLength]);
+  });
+
+  it("plays no thinking tone while they speak", async () => {
+    const t = setup();
+    t.conversation.heard("我在想要不要", "");
+    t.conversation.endpoint();
+    await settled();
+    for (let ms = 0; ms < THINKING_TONE_AFTER_MS * 2; ms += 1000) {
+      t.conversation.listened();
+      t.conversation.heard("嗯", "");
+      t.clock.advance(1000);
+    }
+    expect(t.played).toEqual([]);
   });
 });
 

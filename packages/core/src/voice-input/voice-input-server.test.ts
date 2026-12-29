@@ -174,9 +174,9 @@ describe("Soniox conversation mode", () => {
       expect(startOf(fake)).toMatchObject({
         model: "stt-rt-v6",
         enable_endpoint_detection: true,
-        endpoint_latency_adjustment_level: 2,
-        endpoint_sensitivity: 0.3,
-        max_endpoint_delay_ms: 1500,
+        endpoint_latency_adjustment_level: 0,
+        endpoint_sensitivity: -0.3,
+        max_endpoint_delay_ms: 2500,
       });
     } finally {
       stream.abort();
