@@ -23,6 +23,9 @@ class ShareTurns private constructor(
         }
     }
 
+    /** The `picked` turns in the chat's order. */
+    fun inOrder(picked: Set<String>): List<String> = turnOfRow.values.distinct().filter { it in picked }
+
     companion object {
         fun of(messages: List<ChatMessage>, rows: List<Row>): ShareTurns {
             val turnOfMessage = messages.mapNotNull { message -> message.turnId?.takeIf { it.isNotEmpty() }?.let { message.id to it } }.toMap()

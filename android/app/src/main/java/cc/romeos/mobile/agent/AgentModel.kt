@@ -72,9 +72,10 @@ enum class OutputType { Document, Spreadsheet, Page, Picture, Audio, Video, Code
         )
 
         /** By the server's file kind, else the name's extension; checked in the same order iOS checks it. */
-        fun of(output: ChatOutput): OutputType {
-            val ext = output.name.substringAfterLast('.', "").lowercase()
-            val kind = output.fileKind ?: output.mimeType?.substringBefore('/')
+        fun of(output: ChatOutput): OutputType = of(output.name, output.fileKind ?: output.mimeType?.substringBefore('/'))
+
+        fun of(name: String, kind: String?): OutputType {
+            val ext = name.substringAfterLast('.', "").lowercase()
             return when {
                 kind == "pdf" || kind == "docx" -> Document
                 ext in setOf("md", "markdown", "txt", "pdf", "docx", "doc", "pptx", "ppt") -> Document

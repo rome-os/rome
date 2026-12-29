@@ -721,6 +721,30 @@ class InstanceApi(
         return RomeJson.decodeFromString(text)
     }
 
+    /** The files the messages of these turns link to, those that cannot go with a link included. */
+    suspend fun shareFiles(chatId: String, turnIds: List<String>): List<ChatShareFile> {
+        val body = JsonObject(mapOf("turnIds" to JsonArray(turnIds.map(::JsonPrimitive))))
+        return RomeJson.decodeFromString<ChatShareFiles>(call("/chat/sessions/${seg(chatId)}/share/files", "POST", body)).files
+    }
+
+    /**
+     * `POST /chat/sessions/:id/share`: makes a public link of these turns, with copies of `files`.
+     * The link names the Agent `agentName`. `layout` is always empty, so a project panel the chat
+     * keeps, which opens every file of its project, never goes along. docs/domains/chats.md#share-link
+     */
+    suspend fun shareChat(chatId: String, turnIds: List<String>, files: List<String>, agentName: String?): ChatShareLink {
+        val body = buildMap<String, JsonElement> {
+            put("turnIds", JsonArray(turnIds.map(::JsonPrimitive)))
+            put("layout", JsonArray(emptyList()))
+            if (files.isNotEmpty()) put("files", JsonArray(files.map(::JsonPrimitive)))
+            if (agentName != null) put("agentName", JsonPrimitive(agentName))
+        }
+        return RomeJson.decodeFromString(call("/chat/sessions/${seg(chatId)}/share", "POST", JsonObject(body)))
+    }
+
+    /** A link's `url`, made absolute against the Rome when it is a path. */
+    fun linkUrl(url: String): String = if ("://" in url) url else originOf(originUrl) + url
+
     /** Stops a share link from opening. */
     suspend fun revokeShare(id: String) {
         call("/chat/shares/${seg(id)}", "DELETE")

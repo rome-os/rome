@@ -43,6 +43,13 @@ class IncomingShare(val text: String?, val uris: List<Uri>) {
     }
 }
 
+/** Offers a link in the system share sheet, with its title as a mail's subject. */
+fun sendLink(context: Context, url: String, title: String?) {
+    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url)
+    title?.takeIf { it.isNotBlank() }?.let { send.putExtra(Intent.EXTRA_SUBJECT, it) }
+    runCatching { context.startActivity(shareSheet(context, send)) }
+}
+
 /** The system share sheet for `send`, without Rome in it: a file of Rome's does not come back to it. */
 fun shareSheet(context: Context, send: Intent): Intent =
     Intent.createChooser(send, null).putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, MainActivity::class.java)))
