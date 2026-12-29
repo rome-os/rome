@@ -2,12 +2,12 @@
 name: Rome
 description: A compounding agent OS for recursive agents.
 colors:
-  # Ember light, the default theme. Ash and Slate remap every role below to
-  # their own palettes; the mappings live in packages/web/src/lib/themes.ts.
-  coral-ember: "#d86f4c"
-  rust-ember: "#ad5622"
-  burnt-ember: "#8d481a"
-  ember-flare: "#e55a22"
+  # Ember light, the default theme. Shared Ember colors come from
+  # design/colors.json; Web themes assemble in packages/web/src/lib/themes.ts.
+  coral-ember: "#df5f1a"
+  rust-ember: "#bb4a01"
+  burnt-ember: "#bb4a01"
+  ember-flare: "#df5f1a"
   linen-canvas: "#f4f3ef"
   chat-canvas: "#f4f3ef"
   app-canvas: "#fdfcf9"
@@ -33,9 +33,9 @@ colors:
   amber-tint: "oklch(0.97 0.05 80)"
   amber-ink: "oklch(0.45 0.11 80)"
   amber-edge: "oklch(0.86 0.09 80)"
-  ember-tint: "#ffead9"
-  ember-ink: "#b0421a"
-  ember-edge: "#fbcda6"
+  ember-tint: "#fff0e8"
+  ember-ink: "#a54511"
+  ember-edge: "#ffd2bc"
 typography:
   display:
     fontFamily: "Funnel Sans, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, PingFang SC, Hiragino Sans GB, Microsoft YaHei, Noto Sans CJK SC, Source Han Sans SC, sans-serif, Apple Color Emoji, Segoe UI Emoji, Segoe UI Symbol, Noto Color Emoji"
@@ -112,7 +112,7 @@ spacing:
   "24": "6rem"
 components:
   button-primary:
-    backgroundColor: "{colors.rust-ember}"
+    backgroundColor: "{colors.coral-ember}"
     textColor: "{colors.paper-white}"
     typography: "{typography.ui}"
     rounded: "{rounded.control-md}"
@@ -297,9 +297,9 @@ The palette is a warm neutral ramp with a coral accent and four status hues held
 Rome has three themes, each with a light and a dark half. The frontmatter records Ember light, the default. Ash keeps Ember's ink and accent but lightens its surfaces. Slate is achromatic: `oklch(0.985 0 0)` canvas, `oklch(1 0 0)` cards, and an ink-colored `oklch(0.18 0 0)` primary that inverts to near-white in dark mode. Components never see these values. They read semantic tokens such as `--primary`, `--surface`, and `--border`, and the theme supplies the value.
 
 ### Primary
-- **Coral Ember** (`#d86f4c`): The brand. The `brand` token under Ember and Ash, and the `primary-text` token in dark mode, where links and highlighted labels read at 6.0:1 on the canvas. A white label on it reads at 3.3:1, so it never fills a control.
-- **Rust Ember** (`#ad5622`): The one interactive fill in both modes, under Ember and Ash, and the link color in light mode. A browner step than the coral, so a pressable thing reads as warm rather than as an alarm. Fills the primary button, the checked switch, and the selected filter chip, with a white label at 5.1:1, and reads as link text at 4.6:1 on the light canvas. On the dark canvas it reads at only 3.9:1, so dark mode's `primary-text` stays coral. Alpha-modulated for identity: `primary/5` on a selected card, `primary/15` behind a brand badge, `primary/30` for a selection ring. Its solid hover step, the `primary-hover` token, is **Burnt Ember** (`#8d481a`). The kit's `Button` and toast action hover onto it.
-- **Ember Flare** (`#e55a22`): The focus ring under Ember and the Ember `info` mark. A slightly hotter step than the accent so a focused control stands apart from a resting primary button.
+- **Coral Ember** (`#df5f1a`): The single-hue orange accent (`--orange-400`, OKLCH hue 43.7°) shared across Web, iOS, and Android through `design/colors.json`. Fills the primary button, sent chat bubble, checked switch, and selected filter chip (`primary`), carries `brand`, marks the focus ring (`ring`) and `info` under Ember, and reads as `primary-text` in dark mode (5.49:1 on the dark canvas). White labels on it sit at 3.63:1, an explicit contrast exception tracked in #4304.
+- **Rust Ember** (`#bb4a01`): The same hue darkened (`--orange-600`) for light-mode links and highlighted labels (`primary-text`, 4.62:1 on the light canvas) and for the solid hover step (`primary-hover`, 5.13:1 with white labels).
+- **Ember Flare** (`#df5f1a`): Shares the primary orange step for Ember's focus ring (`ring`) and `info` mark. Ash shifts its light `ring` and `info` one step deeper to `--orange-500` (`#c95108`).
 
 ### Neutral
 - **Linen Canvas** (`#f4f3ef`): The generic dashboard ground, used where no dedicated context canvas applies.
@@ -320,7 +320,7 @@ Rome has three themes, each with a light and a dark half. The frontmatter record
 - **Signal Red** (`oklch(0.58 0.245 27)`) with Red Tint, Red Ink, and Red Edge: The `destructive` family. Also the `unread` fill, in every theme and mode. The destructive button is a red tint at 10% with red text, not a solid red fill.
 - **Moss** (`#5b7a4a`) with Moss Tint, Moss Ink, and Moss Edge: The `success` family. Ember and Ash use a warm moss whose pale end sits comfortably on linen. Slate uses a cool green at hue 150.
 - **Amber** (`oklch(0.78 0.15 80)`) with Amber Tint, Amber Ink, and Amber Edge: The `warning` family and the "waiting for approval" state.
-- **Ember Tint** (`#ffead9`), **Ember Ink** (`#b0421a`), **Ember Edge** (`#fbcda6`): The `info` family under Ember and Ash, which have no blue in play. Slate maps `info` to blue at hue 250.
+- **Ember Tint** (`#fff0e8`), **Ember Ink** (`#a54511`), **Ember Edge** (`#ffd2bc`): The `info` family under Ember and Ash, which have no blue in play. Slate maps `info` to blue at hue 250.
 
 ### Named Rules
 **The One Ember Rule.** A screen at rest carries one chromatic accent, `primary`, and it marks what waits on the guardian or what the guardian can press. Status hues live inside tinted chips and alerts. The canvas, the cards, and the type stay neutral.
