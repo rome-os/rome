@@ -343,7 +343,8 @@ export function buildConciergeItems(
           group = null;
           continue;
         }
-        const line = parts.find((part): part is StatusLinePart => part.type === "status_line");
+        // Beside other parts it is drawn among them, so none of them is lost.
+        const line = parts.length === 1 && parts[0].type === "status_line" ? parts[0] : undefined;
         if (line) {
           slots.push({ kind: "notice", key: message.id, model: "", line });
           group = null;

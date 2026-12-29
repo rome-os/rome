@@ -11,10 +11,13 @@ export function StatusLineNotice({
   text: StatusLinePart["text"];
   className?: string;
 }) {
-  const language = aboutLanguageOf(useActiveLocale()) ?? "en";
+  // Only the English is checked on arrival, so a translation may be anything.
+  const words: unknown = text[aboutLanguageOf(useActiveLocale()) ?? "en"];
   return (
     <ChatNotice className={className}>
-      <span className="tabular-nums">{text[language] || text.en}</span>
+      <span className="tabular-nums">
+        {typeof words === "string" && words.trim() ? words : text.en}
+      </span>
     </ChatNotice>
   );
 }
