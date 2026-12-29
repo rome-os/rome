@@ -60,6 +60,11 @@ describe("the Concierge agent", () => {
     ]);
   });
 
+  it("explains the list of installed apps, and names no app", () => {
+    expect(line("- `<installed_apps>`")).toContain("lists the installed apps");
+    expect(prompt).not.toMatch(/design:/);
+  });
+
   it("reads a device itself through the device actions, with no task chat", () => {
     expect(prompt).toContain(
       "Call the actions listed for you with `execute_action`: they are not tasks.",
