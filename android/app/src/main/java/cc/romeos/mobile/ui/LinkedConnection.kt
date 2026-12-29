@@ -27,10 +27,10 @@ import cc.romeos.mobile.chat.Workspace
 /**
  * The page a link to a connection opens, as iOS's `LinkedServiceScreen`. Only the Rome's list
  * tells whether `name` is a kind or an account, so all but a kind already listed wait for a fresh
- * read of it. A name the list does not hold shows the list.
+ * read of it. A name the list does not hold shows the `list`.
  */
 @Composable
-internal fun LinkedConnectionPage(workspace: Workspace, name: String) {
+internal fun LinkedConnectionPage(workspace: Workspace, name: String, list: @Composable () -> Unit) {
     val store = workspace.connections
     // Kept once found: the page stays on it as the list changes.
     var key by rememberSaveable { mutableStateOf(store.state.value.run { if (kind(name) != null) pageKey(name) else null }) }
@@ -51,7 +51,7 @@ internal fun LinkedConnectionPage(workspace: Workspace, name: String) {
     val shown = key
     when {
         shown != null -> ServicePage(workspace, shown)
-        found -> ConnectionsPage(workspace)
+        found -> list()
         else -> SettingsPageScaffold(title = "", onBack = workspace::settingsBack) {
             if (failed) {
                 val sub = MaterialTheme.colorScheme.onSurfaceVariant

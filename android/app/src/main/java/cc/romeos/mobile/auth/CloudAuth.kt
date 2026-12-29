@@ -80,6 +80,9 @@ class CloudAuth(
     private var credential: CloudCredential? = null
     val hasCredential: Boolean get() = credential != null
 
+    /** The sign-in, for this phone's own connection to Rome Cloud's Gateway (`node/NodeHost.kt`). */
+    val deviceCredential: CloudCredential? get() = credential
+
     /** An unreadable credential must not look like an empty phone. Retry reads the same entry. */
     fun restoreCredential() {
         if (KEY_CREDENTIAL !in store.keys()) return
@@ -172,6 +175,14 @@ class CloudAuth(
                 ?.takeIf { opens(it.origin) }
         }
     }
+
+    /**
+     * Where the device Gateway is, which relays the Rome's requests to this phone; null while Rome
+     * Cloud has none. It is asked again and again in the background, so only Rome Cloud's own word
+     * that the device session is over ends the sign-in, not any 401 on the way.
+     */
+    suspend fun gatewayUrl(): String? =
+        parse(cloudRequest("v1/gateway/config", endsSignIn = { parse(it)?.string("error") == "invalid_device_session" }))?.string("gatewayUrl")
 
     /** Recheck after the account page closes. Only a refusal ends the sign-in. */
     suspend fun checkAccount() {
@@ -298,8 +309,11 @@ class CloudAuth(
 
     // Plumbing
 
-    /** A call to Rome Cloud with this phone's credential. A 401 drops the credential: the sign-in has ended. */
-    private suspend fun cloudRequest(path: String, method: String = "GET", body: JsonObject? = null): String {
+    /**
+     * A call to Rome Cloud with this phone's credential. A 401 drops the credential: the sign-in has
+     * ended. `endsSignIn` can ask its body first.
+     */
+    private suspend fun cloudRequest(path: String, method: String = "GET", body: JsonObject? = null, endsSignIn: (String) -> Boolean = { true }): String {
         val current = credential ?: throw AuthException(AuthError.CloudUnauthorized)
         val request = Request.Builder().url(origin.newBuilder().addPathSegments(path).build())
             .header("Authorization", "Bearer ${current.accessToken}")
@@ -310,6 +324,7 @@ class CloudAuth(
         when (status) {
             in 200..299 -> return text
             401 -> {
+                if (!endsSignIn(text)) throw AuthException(AuthError.SessionRejected)
                 credential = null
                 store.set(KEY_CREDENTIAL, null)
                 onExpired()

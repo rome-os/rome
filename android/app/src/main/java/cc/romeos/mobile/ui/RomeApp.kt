@@ -65,6 +65,7 @@ import cc.romeos.mobile.Phase
 import cc.romeos.mobile.R
 import cc.romeos.mobile.auth.AuthError
 import cc.romeos.mobile.auth.LoginProvider
+import cc.romeos.mobile.widget.LocalDeviceConnect
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
@@ -85,7 +86,7 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
         info.windowPosture.hingeList, LocalWindowInfo.current.containerSize,
         LocalDensity.current, LocalLayoutDirection.current,
     )
-    CompositionLocalProvider(LocalWide provides windowIsWide(info.windowSizeClass), LocalFold provides fold) {
+    CompositionLocalProvider(LocalWide provides windowIsWide(info.windowSizeClass), LocalFold provides fold, LocalDeviceConnect provides model::connectDevice) {
         Box(Modifier.fillMaxSize()) {
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
                 // The Rome open, or, while it opens, what this phone kept of it: one place, so the
@@ -133,6 +134,7 @@ fun RomeApp(model: AppModel, onSignIn: (LoginProvider) -> Unit) {
                 shown[0]?.let { StackGameScreen(it, model.romeUpdate, agentName, onClose = model::closeGame) }
             }
         }
+        ConnectDeviceSheet(model.node, model.connections)
         model.update?.let { UpdateSheet(it) }
     }
 }
