@@ -1,6 +1,10 @@
 // @rstest-environment jsdom
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { dashboardRenders, inPhoneAppWebView, watchDashboardActivity } from "./use-dashboard-activity";
+import {
+  dashboardRenders,
+  inPhoneAppWebView,
+  watchDashboardActivity,
+} from "./use-dashboard-activity";
 
 describe("watchDashboardActivity", () => {
   const stops: Array<() => void> = [];
