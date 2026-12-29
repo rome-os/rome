@@ -6,7 +6,6 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
-import android.util.Log
 import android.widget.Toast
 import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
@@ -34,6 +33,7 @@ import cc.romeos.mobile.node.DeviceKind
 import cc.romeos.mobile.node.NodeAuditLog
 import cc.romeos.mobile.node.NodeHost
 import cc.romeos.mobile.node.PhoneSession
+import cc.romeos.mobile.node.lands
 import cc.romeos.mobile.romeupdate.InstanceUpdater
 import cc.romeos.mobile.romeupdate.UpdateKeep
 import cc.romeos.mobile.settings.AiConsent
@@ -218,7 +218,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private val phoneSession = PhoneSession<PhoneOwner>(viewModelScope) { (credential, api) ->
         coroutineScope {
             launch { node.serve(credential) }
-            launch { connections.serve(credential.deviceSessionId.lowercase()) { report(api, it) } }
+            launch { connections.serve(credential.deviceSessionId.lowercase()) { api.lands(it) } }
         }
     }
 
@@ -230,21 +230,12 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         connections.forgetAccount()
         return phoneSession.end {
             node.clearLog()
-            if (api != null && device != null) report(api, connections.none(device))
+            if (api != null && device != null) api.lands(connections.none(device))
         }
     }
 
     /** The rome-node device id: the Rome Cloud sign-in's session. */
     private fun deviceId(): String? = auth.deviceCredential?.deviceSessionId?.lowercase()
-
-    /** False when the report may land later; one the Rome refuses would be refused again. */
-    private suspend fun report(api: InstanceApi, report: JsonObject): Boolean = try {
-        api.reportDeviceConnections(report)
-        true
-    } catch (e: IOException) {
-        Log.w("DeviceConnections", "report failed: ${e.message}")
-        e is ApiException && !Http.isServiceUnavailable(e.status)
-    }
 
     /** A card's Connect link: the sheet for a connection this phone has, and whether it was connected; null for any other link. */
     suspend fun connectDevice(link: String): Boolean? {

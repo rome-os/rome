@@ -95,10 +95,14 @@ class NodeHost(
         if (on && _status.value is Status.Stopped) restarts.value++
     }
 
-    /** The account ended: every switch goes off. [clearLog] empties the log once nothing runs. */
+    /**
+     * The account ended: every switch goes off, and the log is emptied at once, so the next account
+     * sees none of it. [clearLog] empties it again once nothing runs, for a request that was just starting.
+     */
     fun forgetAccount() {
         for (capability in capabilities) store.set(key(capability.id), null)
         _live.value = capabilities.associate { it.id to false }
+        audit.removeAll()
         _recent.value = emptyList()
     }
 

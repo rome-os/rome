@@ -1,7 +1,12 @@
 package cc.romeos.mobile.node
 
 import android.content.Context
+import android.util.Log
 import androidx.annotation.MainThread
+import cc.romeos.mobile.net.ApiException
+import cc.romeos.mobile.net.Http
+import cc.romeos.mobile.net.InstanceApi
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -114,4 +119,16 @@ class DeviceConnections(
             return path.takeIf { it.size == 3 && it[0] == "connections" && it[1] == "device" }?.get(2)
         }
     }
+}
+
+/**
+ * Sends a report, and says whether that is done: false when it may land later. One the Rome refuses
+ * would be refused again, but a 401 is a session that could not be renewed, often for want of a network.
+ */
+suspend fun InstanceApi.lands(report: JsonObject): Boolean = try {
+    reportDeviceConnections(report)
+    true
+} catch (e: IOException) {
+    Log.w("DeviceConnections", "report failed: ${e.message}")
+    e is ApiException && e.status != 401 && !Http.isServiceUnavailable(e.status)
 }

@@ -46,7 +46,7 @@ The app connects the phone as a rome-node device (`node/`), as the iOS app does 
 - `DeviceConnections` tells the open Rome what this phone offers and what is on (`PUT /api/device-connections`), at the start of a session and at each change.
 - `NodeAuditLog` writes each request down before it runs, never an answer, and keeps 30 days on the phone.
 
-Signing out turns every Live access off, ends the session, and then clears the log and takes the phone's connections off the Rome.
+Signing out turns every Live access off, clears the log and ends the session, and then takes the phone's connections off the Rome.
 
 To add a capability, implement `NodeCapability` and list it where `AppModel` makes its `NodeHost`. The protocol, the actions and their errors are in [`docs/rome-node.md`](../docs/rome-node.md#android-phone).
 

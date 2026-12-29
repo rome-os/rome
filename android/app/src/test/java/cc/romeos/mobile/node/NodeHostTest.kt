@@ -6,6 +6,8 @@ import cc.romeos.mobile.auth.AuthError
 import cc.romeos.mobile.auth.AuthException
 import cc.romeos.mobile.auth.CloudCredential
 import cc.romeos.mobile.auth.MemoryStore
+import cc.romeos.mobile.net.InstanceApi
+import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.net.RomeJson
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -307,6 +309,22 @@ class NodeHostTest {
         assertEquals(emptyList<NodeAuditEntry>(), host.recent.value)
     }
 
+    @Test fun theLogIsEmptyAtOnceWhileTheOldAccountsWorkIsStillEnding() {
+        val host = host(slow)
+        accept()
+        on { host.setLive("slow", true) }
+        serve(host)
+        ask(socket(), "slow.read")
+        runBlocking { withTimeout(5_000) { while (File(folder.root, "audit.jsonl").length() == 0L) delay(5) } }
+        on { host.forgetAccount() }
+        on { host.reloadRecent() }
+        assertEquals(emptyList<NodeAuditEntry>(), host.recent.value)
+        hold.complete(Unit)
+        Thread.sleep(50)
+        on { host.reloadRecent() }
+        assertEquals(emptyList<NodeAuditEntry>(), host.recent.value)
+    }
+
     // Reports
 
     private val reports = CopyOnWriteArrayList<JsonObject>()
@@ -368,6 +386,27 @@ class NodeHostTest {
         on { reporting.cancelAndJoin() }
         report(connections(host))
         awaitReports(sent + 1)
+    }
+
+    @Test fun aReportGoesAgainWhenTheSessionCouldNotBeRenewed() {
+        val cookies = CopyOnWriteArrayList<String>()
+        gateway.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                cookies.add(request.headers["Cookie"].orEmpty())
+                return MockResponse.Builder().code(if (cookies.last() == "rome_session=new") 200 else 401).body("{}").build()
+            }
+        }
+        // The network is away for the first renewal.
+        val renewals = AtomicInteger()
+        val api = InstanceApi(InstanceSession("http://127.0.0.1:${gateway.port}", "old") { if (renewals.getAndIncrement() == 0) null else "new" })
+        val host = host()
+        on { host.setLive("device", true) }
+        val connections = connections(host)
+        scope.launch { connections.serve("dev-1") { api.lands(it) } }
+        // Returns once the Rome was told.
+        on { connections.connect("device") }
+        assertEquals(listOf("rome_session=old", "rome_session=old", "rome_session=new"), cookies)
+        assertEquals(listOf(30_000L), waits)
     }
 
     @Test fun connectingTurnsLiveAccessOnAndWaitsForTheReport() {
