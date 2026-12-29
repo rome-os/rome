@@ -15,6 +15,7 @@ interface Route {
 }
 
 interface Options {
+  consumePermit?(permit: object | undefined): boolean;
   root: string;
   entry: string;
   signal: AbortSignal;
@@ -26,6 +27,7 @@ interface Options {
  * This does not register the provider or read a login. */
 export function createManagedOpenCodeProvider(options: Options): ModelProvider {
   return openCodeProvider({
+    consumePermit: options.consumePermit,
     bindTools(tools) {
       return async (request, use) => {
         const { model, system } = request;

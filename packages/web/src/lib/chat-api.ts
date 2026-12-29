@@ -500,6 +500,7 @@ export async function listRomeSessionMessages(sessionId: string): Promise<ChatMe
 }
 
 export interface CreateSessionInput {
+  geminiRevision?: string;
   name: string;
   projectPath: string;
   largeModelSelection?: string;

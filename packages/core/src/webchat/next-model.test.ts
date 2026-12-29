@@ -66,7 +66,7 @@ const chat = (largeModelSelection: string | null = null): NextModelChat => ({
 
 describe("the model a chat's next turn runs", () => {
   it("requires the same upstream model and never offers it on Rome credits", async () => {
-    const model = "google/gemini-3.8-flash";
+    const model = "google-ai-plan/gemini-4-neon";
     const preview = rs.fn(async () => ({ providerId: "opencode" as const, model }));
     const options = nextModel({}, { preview });
     expect(await options.canSelectOpenCode?.(model)).toBe(true);

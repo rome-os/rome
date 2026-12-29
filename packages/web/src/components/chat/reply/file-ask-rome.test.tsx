@@ -96,7 +96,7 @@ describe("a quote from a file", () => {
       ...appComment({
         quote: "12",
         note: "",
-        app: { appId: "m", name: "Mirror", page: "/apps/m" },
+        app: { appId: "m", name: "Mirror", page: "/apps/m?filter=private" },
       }),
       id: "a",
     };
@@ -105,13 +105,17 @@ describe("a quote from a file", () => {
       quotes: [{ messageId: "m1", author: "agent", quote: "Done." }],
       note: "",
     };
+    expect(foldSourcedComments("and the rest", [fromFile, fromApp, onMessage], true)).toEqual({
+      comments: [onMessage],
+      text: "> Ship it on Friday.\n> Then rest.\n\ntoo soon?\n\n> 12\n\nand the rest",
+    });
     const sent = foldSourcedComments("and the rest", [fromFile, fromApp, onMessage]);
     expect(sent.comments).toEqual([onMessage]);
     expect(sent.text).toBe(
       [
         "> Ship it on Friday.\n> Then rest.\n> — [plan.md · L3–4](</projects/default/release/plan.md>)",
         "too soon?",
-        "> 12\n> — [Mirror](</apps/m>)",
+        "> 12\n> — [Mirror](</apps/m?filter=private>)",
         "and the rest",
       ].join("\n\n"),
     );

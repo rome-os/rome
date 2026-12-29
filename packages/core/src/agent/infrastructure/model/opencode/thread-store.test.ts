@@ -10,7 +10,7 @@ const request = () => ({
   root,
   workingDir: root,
   billingScope: "account-a:1",
-  model: "google/gemini-3.8-flash",
+  model: "google-ai-plan/gemini-4-neon",
 });
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "rome-oc-"));

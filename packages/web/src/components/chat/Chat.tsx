@@ -2563,6 +2563,7 @@ export function Chat({
                     name: t("sidebar.newChat"),
                     projectPath: snapshot.projectPath,
                     largeModelSelection: snapshot.largeModelSelection,
+                    geminiRevision: snapshot.geminiRevision,
                     reasoningEffort: snapshot.reasoningEffort,
                     agentName: snapshot.agentMention?.agentName,
                     deviceFolder: snapshot.deviceFolder
@@ -2594,9 +2595,15 @@ export function Chat({
         adoptSession(sendingSessionId, snapshot.agentMention ?? null);
       }
       // A comment from an app's page or a file goes as part of the text.
+      // Never fold a private path or app URL into plain text for OpenCode.
+      // Until an existing chat loads, its provider may still be unknown.
+      const omitSources =
+        !!openCodeCandidate(snapshot.largeModelSelection ?? storedModelSelection) ||
+        (!concierge && !!mainSessionId && (sessionLoading || !sessionKind));
       const { text: sentText, comments } = foldSourcedComments(
         snapshot.text,
         snapshot.comments ?? [],
+        omitSources,
       );
       const baseOptimisticText = buildOptimisticUserText(sentText, snapshot.uploads);
       // Mirror the server's persisted form for a structured skill turn
@@ -2681,6 +2688,10 @@ export function Chat({
       ensureSession,
       adoptSession,
       concierge,
+      storedModelSelection,
+      mainSessionId,
+      sessionLoading,
+      sessionKind,
       chain.focus,
     ],
   );

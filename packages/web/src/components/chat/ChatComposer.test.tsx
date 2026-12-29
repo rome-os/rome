@@ -67,7 +67,12 @@ function mockComposerFetch(options: RenderComposerOptions = {}) {
   return rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
     const url = String(input);
     if (url === "/api/ai-tools/default" && options.newChatModels)
-      return Response.json({ defaultProvider: { newChatModels: options.newChatModels } });
+      return Response.json({
+        defaultProvider: {
+          newChatModels: options.newChatModels,
+          geminiPilot: { revision: "chosen" },
+        },
+      });
     if (url === "/api/settings") {
       const settings = options.settingsPromise ? await options.settingsPromise : options.settings;
       return Response.json({ guardianName: "Ada", ...settings });
@@ -916,6 +921,34 @@ describe("New chat draft", () => {
     expect(loadNewChatDraft()).toEqual({ ...draft, text: "edited before settings" });
   });
 
+  it("hides device folders when Gemini is selected", async () => {
+    stubCoarsePointer(false);
+    const user = userEvent.setup();
+    renderComposer(
+      { showProjectSelector: true, newWebChat: true, showModelSelector: true },
+      { newChatModels: ["opencode/google-ai-plan/gemini-4-neon"] },
+    );
+    await user.click(await screen.findByRole("button", { name: "Model" }));
+    await user.type(screen.getByPlaceholderText("Search models…"), "gemini");
+    await user.click(await screen.findByRole("option", { name: /Gemini/ }));
+    await user.click(screen.getByRole("button", { name: "Project" }));
+    expect(screen.queryByRole("option", { name: /macbook/ })).toBeNull();
+  });
+
+  it("does not offer Gemini while a skill is selected", async () => {
+    stubCoarsePointer(false);
+    const user = userEvent.setup();
+    saveNewChatDraft({ ...empty, skill: { name: "skill" } });
+    renderComposer(
+      { persistNewChatDraft: true, newWebChat: true, showModelSelector: true },
+      { newChatModels: ["opencode/google-ai-plan/gemini-4-neon"] },
+    );
+    expect(screen.getByRole("button", { name: "Remove skill" })).toBeTruthy();
+    await user.click(await screen.findByRole("button", { name: "Model" }));
+    await user.type(screen.getByPlaceholderText("Search models…"), "gemini");
+    expect(screen.queryByRole("option", { name: /Gemini/ })).toBeNull();
+  });
+
   it("restores a draft device folder and sends it with the first turn", async () => {
     const deviceFolder = {
       deviceId: "mac",
@@ -1283,7 +1316,7 @@ describe("composer model picker in an open chat", () => {
     stubCoarsePointer(false);
     const user = userEvent.setup();
     const onSend = rs.fn().mockResolvedValue(undefined);
-    const id = "opencode/google/gemini-3.8-flash";
+    const id = "opencode/google-ai-plan/gemini-4-neon";
     const { fetchSpy, rerenderWith } = renderComposer(
       { onSend, newWebChat: true, showModelSelector: true },
       { newChatModels: [id], settings: { webchatLargeModel: "openai/gpt-6-luna" } },
@@ -1291,6 +1324,7 @@ describe("composer model picker in an open chat", () => {
     await user.click(await screen.findByRole("button", { name: "Model" }));
     await user.type(screen.getByPlaceholderText("Search models…"), "gemini");
     await user.click(await screen.findByRole("option", { name: /Gemini/ }));
+    expect(screen.queryByRole("button", { name: "Upload files" })).toBeNull();
     if (prefill) {
       rerenderWith({
         onSend,
@@ -1317,6 +1351,7 @@ describe("composer model picker in an open chat", () => {
     }
     expect(onSend.mock.calls[0][0].agentMention).toBeFalsy();
     expect(onSend.mock.calls[0][0].largeModelSelection).toBe(id);
+    expect(onSend.mock.calls[0][0].geminiRevision).toBe("chosen");
     expect(onSend.mock.calls[0][0].reasoningEffort).toBeUndefined();
   });
 

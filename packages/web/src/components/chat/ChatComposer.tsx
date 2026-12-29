@@ -94,6 +94,7 @@ import type { DraftDeviceFolder } from "@/lib/device-folder";
 import type { DictationStop } from "@/lib/voice-input/dictation";
 
 export interface ChatComposerSnapshot {
+  geminiRevision?: string;
   text: string;
   uploads: PendingUpload[];
   largeModelSelection?: string;
@@ -297,7 +298,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     streamError,
     lockedReason = null,
     boxClassName,
-    textOnly = false,
+    textOnly: plainText = false,
     placeholder,
     onSend,
   },
@@ -322,13 +323,23 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     inFlight: uploadInFlight,
     inFlightRef: uploadInFlightRef,
     progress: uploadProgress,
-    add: addPendingFiles,
+    add: attachFiles,
     remove: removePendingUpload,
     cancel: cancelUpload,
     track: trackUpload,
   } = usePendingAttachments(draft.saved?.uploads ?? storedDraft?.uploads);
 
+  // Bind the draft to the login at selection, not a later status refresh.
+  const pickedRevision = useRef<string | undefined>(undefined);
   const [largeModelSelection, setLargeModelSelection] = useState(DEFAULT_LARGE_MODEL_SELECTION);
+  const textOnly =
+    plainText || openCodeChat || (newWebChat && !!openCodeCandidate(largeModelSelection));
+  const addPendingFiles = useCallback(
+    (files: File[]) => {
+      if (!textOnly) attachFiles(files);
+    },
+    [textOnly, attachFiles],
+  );
   // When `pinnedAgentMention` is set, the session is already bound to an
   // agent — the `@` menu and the local draftAgentMention are inert.
   const [draftAgentMention, setDraftAgentMention] = useState<AgentMention | null>(
@@ -590,9 +601,15 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   const draftModelSelection =
     showModelSelector && !chatModelSelection ? largeModelSelection : undefined;
 
+  const allowOpenCode =
+    newWebChat && !effectiveMention && !draftSkill && !draftDeviceFolder && !pendingUploads.length;
   const updateLargeModelSelection = useCallback(
     async (next: string) => {
       if (uploadInFlightRef.current) return;
+      if (openCodeCandidate(next) && !allowOpenCode) return;
+      pickedRevision.current = openCodeCandidate(next)
+        ? defaults?.geminiPilot?.revision
+        : undefined;
       setLargeModelSelection(next);
       setComposerError(null);
       if (openCodeCandidate(next)) return;
@@ -602,7 +619,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       }
       invalidateSettings();
     },
-    [t, invalidateSettings],
+    [t, invalidateSettings, allowOpenCode, defaults?.geminiPilot?.revision],
   );
 
   const updateReasoningEffort = useCallback(
@@ -675,6 +692,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
           text: trimmed,
           uploads: pendingUploads,
           largeModelSelection: draftModelSelection,
+          ...(openCodeCandidate(draftModelSelection) && { geminiRevision: pickedRevision.current }),
           reasoningEffort,
           projectPath: draftProjectName,
           deviceFolder: draftDeviceFolder ?? undefined,
@@ -735,7 +753,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     const comments = replyDraft?.comments ?? [];
     if (!inputText.trim() && pendingUploads.length === 0 && !draftSkill && comments.length === 0)
       return;
-    if (uploadsTooLarge(pendingUploads)) return;
+    if (uploadsTooLarge(pendingUploads) || (textOnly && pendingUploads.length)) return;
 
     const text = inputText.trim();
     // An edited comment is a new message, so it takes a new input id.
@@ -758,6 +776,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       text,
       uploads,
       largeModelSelection: draftModelSelection,
+      ...(openCodeCandidate(draftModelSelection) && { geminiRevision: pickedRevision.current }),
       reasoningEffort,
       projectPath: draftProjectName,
       deviceFolder: draftDeviceFolder ?? undefined,
@@ -863,6 +882,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     }
   }, [
     sendEnded,
+    textOnly,
     persistNewChatDraft,
     authEpoch,
     inputText,
@@ -1142,13 +1162,17 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                   setProjectSearchQuery("");
                 }}
                 deviceFolder={draftDeviceFolder}
-                onPickDeviceFolder={(folder) => {
-                  if (uploadInFlightRef.current) return;
-                  setDraftDeviceFolder(folder);
-                  setDraftProjectName(DEFAULT_PROJECT_NAME);
-                  setDraftProjectMenuOpen(false);
-                  setProjectSearchQuery("");
-                }}
+                onPickDeviceFolder={
+                  openCodeCandidate(largeModelSelection)
+                    ? undefined
+                    : (folder) => {
+                        if (uploadInFlightRef.current) return;
+                        setDraftDeviceFolder(folder);
+                        setDraftProjectName(DEFAULT_PROJECT_NAME);
+                        setDraftProjectMenuOpen(false);
+                        setProjectSearchQuery("");
+                      }
+                }
               />
             )}
             {projectCreator.connectDialog}
@@ -1185,9 +1209,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 }
                 disabled={uploadInFlight}
                 signedIn={defaults?.signedIn ?? null}
-                newChatModels={
-                  newWebChat && !effectiveMention ? defaults?.newChatModels : undefined
-                }
+                newChatModels={allowOpenCode ? defaults?.newChatModels : undefined}
                 autoModelName={autoModelName}
               />
             )}

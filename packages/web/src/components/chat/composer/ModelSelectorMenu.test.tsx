@@ -29,6 +29,18 @@ function optionNames(): string[] {
 }
 
 describe("ModelSelectorMenu", () => {
+  it("offers the ready Gemini pick without expanding or changing Auto", async () => {
+    const props = baseProps();
+    const { rerender } = render(<ModelSelectorMenu {...props} />);
+    expect(optionNames()).not.toContain("Gemini 4 Neon");
+    const id = "opencode/google-ai-plan/gemini-4-neon";
+    rerender(<ModelSelectorMenu {...props} newChatModels={[id]} />);
+    expect(optionNames()).toContain("Gemini 4 Neon");
+    expect(props.onChange).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByText("Gemini 4 Neon"));
+    expect(props.onChange).toHaveBeenCalledWith(id);
+  });
+
   it("shows only the curated common models and a show-all row when collapsed", () => {
     render(<ModelSelectorMenu {...baseProps()} />);
 
@@ -65,7 +77,7 @@ describe("ModelSelectorMenu", () => {
       expect(screen.getAllByRole("option").length).toBe(MODEL_CATALOG.length + 1),
     );
     expect(optionNames()).toContain("Opus 5.5");
-    expect(optionNames()).not.toContain("Gemini 3.8 Flash");
+    expect(optionNames()).not.toContain("Gemini 4 Neon");
     expect(optionNames()).not.toContain("Qwen3 32B");
     expect(optionNames()).toContain("Sonnet 5.5");
     // The show-all row is gone once everything is shown.
