@@ -20,19 +20,25 @@ object DeviceLinks {
     /** The device a link names, or null for any other href. */
     fun deviceId(href: String?): String? = LinkId.read(href, PREFIX)
 
-    fun markdown(label: String, id: String) = "[@$label]($PREFIX${LinkId.encode(id)})"
+    /** The link to a device. A bracket or a line break in its name would end the link's text early. */
+    fun markdown(name: String, id: String): String {
+        val label = name.filter { it != '[' && it != ']' }.trim().replace(Regex("""\s+"""), " ").ifEmpty { "Device" }
+        return "[@$label]($PREFIX${LinkId.encode(id)})"
+    }
 
     sealed interface Piece {
         data class Text(val text: String) : Piece
 
-        data class Device(val id: String, val label: String) : Piece
+        data class Device(val id: String, val name: String) : Piece
     }
 
-    private val link = Regex("""\[@([^\[\]\n]+)]\((#rome-device=[^()\s]+)\)""")
+    /** A device's link in a text, its name the first group. */
+    val link = Regex("""\[@([^\[\]\n]+)]\((#rome-device=[^()\s]+)\)""")
 
     /**
      * A message's words, with each device link in them apart. The guardian's own words are not
-     * Markdown on this phone, so only these links are read.
+     * Markdown on this phone, so only these links are read. `tests/fixtures/device-mentions.json`
+     * holds cases the dashboard and iOS read too.
      */
     fun pieces(text: String): List<Piece> {
         if (PREFIX !in text) return listOf(Piece.Text(text))
@@ -48,98 +54,24 @@ object DeviceLinks {
         }
     }
 
-    /** The text with each device link as its name, `@name`. */
+    /** The text with each device link as `@name`: what a copy holds, and what a text from outside the field becomes. */
     fun plain(text: String): String = pieces(text).joinToString("") {
         when (it) {
             is Piece.Text -> it.text
-            is Piece.Device -> "@${it.label}"
+            is Piece.Device -> "@${it.name}"
         }
     }
 }
 
-/** A device picked in the message field, where it reads `@label`. */
-data class PickedDevice(val id: String, val label: String)
-
 /**
- * The message field's side of device links. The field shows `@label`, and the draft behind it holds
- * the link, so what is kept, sent or put back after a failed send is one text.
- * `tests/fixtures/device-mentions.json` holds cases the dashboard and iOS read too.
+ * Whether an `@` typed at `at` starts a device's name: not inside a word, as in a mail address.
+ * Text around it needs no space, as in Chinese.
  */
-object DeviceMentions {
-    /**
-     * The label a device gets in a field that already names `picked`: its name, or with a number
-     * when another device there has that name.
-     */
-    fun label(name: String, id: String, picked: List<PickedDevice>): String {
-        // A bracket or a line break would end the link's text early.
-        val base = name.filter { it != '[' && it != ']' }.trim().replace(Regex("""\s+"""), " ").ifEmpty { "Device" }
-        var label = base
-        var number = 2
-        while (picked.any { it.id != id && it.label == label }) label = "$base (${number++})"
-        return label
-    }
-
-    /**
-     * `text` with each `@label` of a picked device turned into its link. A label that runs on into
-     * another word, such as one edited since, stays as text, and so does an `@` inside a word, as
-     * in a mail address.
-     */
-    fun linked(text: String, picked: List<PickedDevice>): String {
-        if (picked.isEmpty() || '@' !in text) return text
-        // The longest label first, so `iPhone 17` is not read as `iPhone`.
-        val labels = picked.map { it.label }.sortedByDescending { it.length }.joinToString("|", transform = Regex::escape)
-        return Regex("(?<![A-Za-z0-9_])@($labels)(?![A-Za-z0-9_])").replace(text) { match ->
-            val label = match.groupValues[1]
-            DeviceLinks.markdown(label, picked.last { it.label == label }.id)
-        }
-    }
-
-    data class Shown(val text: String, val picked: List<PickedDevice>)
-
-    /** What the field shows for a draft: its links as `@label`, and their devices. */
-    fun shown(draft: String): Shown {
-        if (DeviceLinks.PREFIX !in draft) return Shown(draft, emptyList())
-        val picked = mutableListOf<PickedDevice>()
-        val text = DeviceLinks.pieces(draft).joinToString("") { piece ->
-            when (piece) {
-                is DeviceLinks.Piece.Text -> piece.text
-                is DeviceLinks.Piece.Device -> {
-                    // Two drafts put together can name two devices alike.
-                    val label = label(piece.label, piece.id, picked)
-                    if (picked.none { it.label == label }) picked += PickedDevice(piece.id, label)
-                    "@$label"
-                }
-            }
-        }
-        return Shown(text, picked)
-    }
-
-    /** An `@` being typed and what follows it. */
-    data class Token(val start: Int, val query: String) {
-        val end get() = start + 1 + query.length
-    }
-
-    /**
-     * The `@` the cursor is typing a device's name after: on the cursor's line, not inside a word,
-     * as in a mail address. A name can hold spaces, and text around it needs none, as in Chinese.
-     * Null in and after a name already picked, so text typed on after `@Mac` never reads as the
-     * start of `Mac mini`.
-     */
-    fun token(text: String, cursor: Int, picked: List<PickedDevice>): Token? {
-        if (cursor !in 1..text.length) return null
-        val at = text.lastIndexOf('@', cursor - 1)
-        if (at < 0) return null
-        val query = text.substring(at + 1, cursor)
-        if ('\n' in query || query.firstOrNull()?.isWhitespace() == true || text.getOrNull(at - 1).isWord()) return null
-        if (picked.any { query.startsWith(it.label) && !query.getOrNull(it.label.length).isWord() }) return null
-        return Token(at, query)
-    }
-
-    private fun Char?.isWord() = this != null && (this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9' || this == '_')
-}
+fun startsDevice(text: CharSequence, at: Int): Boolean =
+    text.getOrNull(at) == '@' && text.getOrNull(at - 1).let { it == null || !(it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_') }
 
 /**
- * The guardian's devices for the `@` menu, read as the dashboard's Devices page reads them.
+ * The guardian's devices for the page an `@` opens, read as the dashboard's Devices page reads them.
  * One per workspace.
  */
 class ChatDevices(private val api: InstanceApi) {

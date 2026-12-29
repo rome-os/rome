@@ -1,7 +1,10 @@
 package cc.romeos.mobile.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.CircularProgressIndicator
@@ -98,7 +101,7 @@ fun rememberChatLinkMarkdown(content: String): ChatLinkMarkdown? {
                 val written = child.children.firstOrNull { it.type == MarkdownElementTypes.LINK_TEXT }
                     ?.getTextInNode(source)?.toString()?.removePrefix("[")?.removeSuffix("]")?.trim().orEmpty()
                 if (id == null) {
-                    appendDeviceChip(written.ifEmpty { return@markdownAnnotator false })
+                    appendDeviceChip(written.removePrefix("@").ifEmpty { return@markdownAnnotator false })
                     return@markdownAnnotator true
                 }
                 val task = known[id]
@@ -151,18 +154,19 @@ internal fun taskMarks(tasks: Collection<TaskLinkInfo>) = tasks.associate { task
     }
 }
 
-/** `name`, `@` included, with the device mark before it. */
+/** The device's name with its mark before it. The mark stands for an `@`, which a copy of the message takes along. */
 private fun AnnotatedString.Builder.appendDeviceChip(name: String) {
-    withAnnotation(CHIP, "") {
+    withAnnotation(CHIP, DEVICE_MARK) {
         append(NBSP)
-        appendInlineContent(DEVICE_MARK, alternateText = NBSP)
-        append(NBSP + name + NBSP)
+        appendInlineContent(DEVICE_MARK, alternateText = "@")
+        append(name + NBSP)
     }
 }
 
 private fun deviceMark(tint: Color) = mapOf(
-    DEVICE_MARK to InlineTextContent(Placeholder(1.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
-        Icon(RomeIcons.Devices, contentDescription = null, tint = tint, modifier = Modifier.fillMaxSize())
+    // With the space after it.
+    DEVICE_MARK to InlineTextContent(Placeholder(1.25.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
+        Icon(RomeIcons.Devices, contentDescription = null, tint = tint, modifier = Modifier.fillMaxSize().wrapContentSize(Alignment.CenterStart).fillMaxHeight().aspectRatio(1f))
     },
 )
 
@@ -174,7 +178,7 @@ fun DeviceLinkText(words: String, style: TextStyle, color: Color) {
             for (piece in DeviceLinks.pieces(words)) {
                 when (piece) {
                     is DeviceLinks.Piece.Text -> append(piece.text)
-                    is DeviceLinks.Piece.Device -> appendDeviceChip("@${piece.label}")
+                    is DeviceLinks.Piece.Device -> appendDeviceChip(piece.name)
                 }
             }
         }
@@ -302,7 +306,7 @@ private class ChipPainter(private val fill: Color) : ExtendedSpanPainter() {
                         color = fill,
                         topLeft = Offset(box.left, box.top + inset),
                         size = Size(box.width, height),
-                        cornerRadius = CornerRadius(minOf(6.dp.toPx(), height / 2)),
+                        cornerRadius = CornerRadius(minOf((if (chip.item == DEVICE_MARK) DEVICE_CORNER else 6.dp).toPx(), height / 2)),
                     )
                 }
             }

@@ -263,6 +263,7 @@
     <string name="failed_delete">Failed to delete the routine</string>
     <string name="action_done">Mark as done</string>
     <string name="action_cancel">Cancel</string>
+    <string name="choose_device">Choose a device</string>
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume</string>
     <string name="action_delete">Delete</string>

@@ -22,6 +22,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.content.MediaType
@@ -54,6 +55,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -69,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -76,8 +79,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -86,6 +93,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
@@ -102,6 +110,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.ChatStore
+import cc.romeos.mobile.chat.DeviceLinks
 import cc.romeos.mobile.chat.DraftStore
 import cc.romeos.mobile.chat.PickedFile
 import cc.romeos.mobile.chat.Quote
@@ -231,7 +240,7 @@ fun Composer(
             item.text?.takeIf { it.isNotEmpty() }?.let { texts += it }
             true
         }
-        if (texts.isNotEmpty()) field.edit { pasteAtSelection(texts.joinToString("\n")) }
+        if (texts.isNotEmpty()) field.edit { pasteAtSelection(DeviceLinks.plain(texts.joinToString("\n"))) }
         add(uris, true)
         rest
     }
@@ -295,6 +304,14 @@ fun Composer(
         composer.focusTaken()
     }
     val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface)
+    // A picked device is its link in the text and one block in the field.
+    val shownText = remember(text) { shownDevices(text) }
+    val deviceEdits = remember(composer, store.concierge) { DeviceEdits { typedAt -> composer.edited(typedAt.takeIf { store.concierge }) } }
+    val deviceFill = surfaceColors().taskChip
+    val deviceIcon = rememberVectorPainter(RomeIcons.Devices)
+    val scroll = remember(composer) { ScrollState(0) }
+    var layout by remember { mutableStateOf<(() -> TextLayoutResult?)?>(null) }
+    if (store.concierge) DevicePicker(composer, workspace) { focus.requestFocus() }
     // Whether the text wraps at the width it has on one line beside + and Send. Measured there
     // whatever the shape, as on iOS: a line count taken at the current width would flip the
     // shape that sets that width, back and forth.
@@ -353,16 +370,16 @@ fun Composer(
     val controls = (if (placeRoom) 1 else 0) + (if (voiceInput || callHere) 1 else 0) + (if (callHere && hasDraft) 1 else 0)
     val compactTrailing = if (controls == 0) 18.dp else 7.dp + 44.dp * controls
     val compactInsets = 51.dp + compactTrailing
-    val multiline = remember(text, fieldWidth, compactInsets, textStyle) {
+    val multiline = remember(shownText, fieldWidth, compactInsets, textStyle) {
         val width = fieldWidth - with(density) { compactInsets.roundToPx() }
-        text.isNotEmpty() && width > 0 && measurer.measure(text, textStyle, constraints = Constraints(maxWidth = width)).lineCount > 1
+        text.isNotEmpty() && width > 0 && measurer.measure(shownText, textStyle, constraints = Constraints(maxWidth = width)).lineCount > 1
     }
     // Past six lines at the full width the field offers Expand, up to twelve, as on iOS. It folds
     // again once the text is back under six lines, and when it is sent or cleared.
     var expanded by remember(store.sessionId) { mutableStateOf(false) }
-    val overflows = remember(text, fieldWidth, textStyle) {
+    val overflows = remember(shownText, fieldWidth, textStyle) {
         val width = fieldWidth - with(density) { 36.dp.roundToPx() }
-        text.isNotEmpty() && width > 0 && measurer.measure(text, textStyle, constraints = Constraints(maxWidth = width)).lineCount > FOLDED_LINES
+        text.isNotEmpty() && width > 0 && measurer.measure(shownText, textStyle, constraints = Constraints(maxWidth = width)).lineCount > FOLDED_LINES
     }
     LaunchedEffect(overflows) { if (!overflows) expanded = false }
     val showsExpansion = (overflows || expanded) && !listening && !compactEditing && !callHere
@@ -399,7 +416,6 @@ fun Composer(
         GlassSurface(shape = RoundedCornerShape(25.dp), modifier = Modifier.fillMaxWidth()) {
             Column(Modifier.animateContentSize()) {
                 ComposerModelMenu(model, store, workspace, shown = showsModel, Modifier.align(Alignment.End))
-                if (store.concierge) DeviceMentionMenu(composer, workspace, shown = focused && canEdit && !listening, Modifier.align(Alignment.Start))
                 if (composer.failed) {
                     DraftRecovery(onRetry = { composer.retry() }, onContinue = { composer.retry(setAside = true) })
                 }
@@ -416,51 +432,64 @@ fun Composer(
                 // One field and one set of controls in every shape, so the field keeps its focus.
                 Box(Modifier.onSizeChanged { fieldWidth = it.width }) {
                     val trailing by animateDpAsState(if (rows) 18.dp else compactTrailing, MaterialTheme.motionScheme.defaultSpatialSpec(), label = "trailing")
-                    BasicTextField(
-                        state = field,
-                        enabled = canEdit,
-                        readOnly = listening,
-                        textStyle = textStyle,
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = when {
-                            compactEditing -> 2
-                            expanded -> EXPANDED_LINES
-                            else -> FOLDED_LINES
-                        }),
-                        decorator = TextFieldDecorator { inner ->
-                            Box {
-                                if (text.isEmpty()) {
-                                    val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.outline)
-                                    if (chatName != null && !listening && !inThread) {
-                                        NamedPlaceholder(chatName, style)
-                                    } else {
-                                        Text(
-                                            stringResource(
-                                                when {
-                                                    finishing -> R.string.transcribing
-                                                    listening -> R.string.listening
-                                                    inThread -> R.string.message_in_thread
-                                                    !store.concierge -> R.string.reply_to_task
-                                                    else -> R.string.message
-                                                },
-                                            ),
-                                            style = style,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                    CompositionLocalProvider(LocalClipboard provides rememberDeviceClipboard()) {
+                        WithDeviceKeyboard(deviceEdits) {
+                            BasicTextField(
+                                state = field,
+                                inputTransformation = deviceEdits,
+                                outputTransformation = ShowDevices,
+                                onTextLayout = { layout = it },
+                                scrollState = scroll,
+                                enabled = canEdit,
+                                readOnly = listening,
+                                textStyle = textStyle,
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = when {
+                                    compactEditing -> 2
+                                    expanded -> EXPANDED_LINES
+                                    else -> FOLDED_LINES
+                                }),
+                                decorator = TextFieldDecorator { inner ->
+                                    Box {
+                                        if (text.isEmpty()) {
+                                            val style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = MaterialTheme.colorScheme.outline)
+                                            if (chatName != null && !listening && !inThread) {
+                                                NamedPlaceholder(chatName, style)
+                                            } else {
+                                                Text(
+                                                    stringResource(
+                                                        when {
+                                                            finishing -> R.string.transcribing
+                                                            listening -> R.string.listening
+                                                            inThread -> R.string.message_in_thread
+                                                            !store.concierge -> R.string.reply_to_task
+                                                            else -> R.string.message
+                                                        },
+                                                    ),
+                                                    style = style,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                        }
+                                        Box(
+                                            Modifier.drawBehind {
+                                                val lines = layout?.invoke() ?: return@drawBehind
+                                                clipRect { translate(top = -scroll.value.toFloat()) { drawDevices(lines, deviceFill, deviceIcon, textStyle.color) } }
+                                            },
+                                        ) { inner() }
                                     }
-                                }
-                                inner()
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                            .padding(start = if (rows) 18.dp else 51.dp, end = trailing, top = 14.dp, bottom = 14.dp + if (rows) 44.dp else 0.dp)
-                            .focusRequester(focus)
-                            .onFocusChanged { focused = it.isFocused }
-                            .contentReceiver(receiver),
-                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .padding(start = if (rows) 18.dp else 51.dp, end = trailing, top = 14.dp, bottom = 14.dp + if (rows) 44.dp else 0.dp)
+                                    .focusRequester(focus)
+                                    .onFocusChanged { focused = it.isFocused }
+                                    .contentReceiver(receiver),
+                            )
+                        }
+                    }
                     Box(Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 7.dp)) {
                         ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment), enabled = canEdit && !callHere) {
                             Icon(RomeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))

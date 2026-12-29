@@ -13,6 +13,7 @@ on:
       - "design/colors.json"
       - "tests/fixtures/chat-links.md"
       - "tests/fixtures/chat-messages.json"
+      - "tests/fixtures/device-mentions.json"
       - "tests/fixtures/vault-grants.json"
       - ".github/workflows/android-ci.yml"
   push:
@@ -22,6 +23,7 @@ on:
       - "design/colors.json"
       - "tests/fixtures/chat-links.md"
       - "tests/fixtures/chat-messages.json"
+      - "tests/fixtures/device-mentions.json"
       - "tests/fixtures/vault-grants.json"
       - ".github/workflows/android-ci.yml"
   workflow_dispatch:

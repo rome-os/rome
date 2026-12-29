@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.text.TextRange
 import cc.romeos.mobile.net.ChatDevice
 import cc.romeos.mobile.ui.ComposerFiles
 import cc.romeos.mobile.ui.Picked
@@ -25,17 +26,15 @@ internal class ComposerState(
     parent: CoroutineScope,
 ) {
     private val scope = CoroutineScope(parent.coroutineContext + SupervisorJob(parent.coroutineContext[Job]))
-    /** What the guardian sees and edits: the draft with a device picked with `@` as its name. */
+    /** The draft's text. A device picked with `@` is its link, which the field shows as one block (`DeviceBlocks`). */
     val textField = TextFieldState()
-    /** The devices picked in the field, whose names in it are their links in [text]. */
-    var devices by mutableStateOf<List<PickedDevice>>(emptyList())
-        private set
-    /** The draft's text, a picked device as its link. */
     var text: String
-        get() = DeviceMentions.linked(textField.text.toString(), devices)
+        get() = textField.text.toString()
         set(value) {
-            if (canEdit && value != text) show(value)
+            if (canEdit && value != text) textField.setTextAndPlaceCursorAtEnd(value)
         }
+    /** Where the guardian just typed an `@` that can start a device's name; null once the field is edited on. */
+    private var typedAt by mutableStateOf<Int?>(null)
     var replyTo by mutableStateOf<Quote?>(null)
     /** A text was put in from outside ([prefill]): the field takes the keyboard once, then [focusTaken]. */
     var wantsFocus by mutableStateOf(false)
@@ -133,10 +132,12 @@ internal class ComposerState(
     /** A recovered send or a take-back can change the draft even while the field is read-only. */
     fun dictationWriter(): (String) -> Boolean {
         val base = textField.text.toString()
+        // A device before the words reads as its name, which a space may follow.
+        val read = DeviceLinks.plain(base)
         var last = base
         return write@{ words ->
             if (textField.text.toString() != last) return@write false
-            last = VoiceWire.join(base, words)
+            last = base + VoiceWire.join(read, words).removePrefix(read)
             if (canEdit) textField.setTextAndPlaceCursorAtEnd(last)
             true
         }
@@ -151,7 +152,8 @@ internal class ComposerState(
             waiting += { it.prefill(value) }
             return
         }
-        text = cc.romeos.mobile.apps.ComposerPrefill.merged(text, value)
+        // Only picking puts a device in.
+        text = cc.romeos.mobile.apps.ComposerPrefill.merged(text, DeviceLinks.plain(value))
         wantsFocus = true
     }
 
@@ -176,33 +178,30 @@ internal class ComposerState(
         replace(if (current.isEmpty) previous else DraftStore.combined(listOf(previous, current)))
     }
 
-    private fun show(value: String) {
-        val shown = DeviceMentions.shown(value)
-        devices = shown.picked
-        textField.setTextAndPlaceCursorAtEnd(shown.text)
+    /** The guardian edited the field, and typed an `@` at `at`, or none. */
+    fun edited(at: Int?) {
+        typedAt = at
     }
 
-    /** The `@` being typed at the cursor, whose devices the field offers. */
-    val mention: DeviceMentions.Token?
-        get() = textField.selection.takeIf { it.collapsed }?.let { DeviceMentions.token(textField.text.toString(), it.start, devices) }
+    /** Whether the devices are offered, for the `@` just typed at the cursor. */
+    val choosesDevice: Boolean
+        get() = typedAt?.let { canEdit && startsDevice(textField.text, it) && textField.selection == TextRange(it + 1) } == true
 
-    /** Puts the device's name in place of the `@` being typed. */
-    fun name(device: ChatDevice) {
-        val token = mention?.takeIf { canEdit } ?: return
-        val shown = textField.text.toString()
-        // Devices whose names are gone from the text free theirs.
-        val others = devices.filter { "@${it.label}" in shown }
-        val label = DeviceMentions.label(device.name, device.id, others)
-        devices = others.filter { it.label != label } + PickedDevice(device.id, label)
+    /** Puts the device in place of the `@`. With none, the `@` stays as text. */
+    fun choose(device: ChatDevice?) {
+        val at = typedAt?.takeIf { choosesDevice }
+        typedAt = null
+        if (at == null || device == null) return
+        val link = DeviceLinks.markdown(device.name, device.id)
+        val space = if (textField.text.getOrNull(at + 1)?.isWhitespace() == true) "" else " "
         textField.edit {
-            val space = if (shown.getOrNull(token.end)?.isWhitespace() == true) "" else " "
-            replace(token.start, token.end, "@$label$space")
-            placeCursorBeforeCharAt(token.start + 1 + label.length + space.length)
+            replace(at, at + 1, link + space)
+            placeCursorBeforeCharAt(at + link.length + space.length)
         }
     }
 
     private fun replace(value: Draft) {
-        if (text != value.text) show(value.text)
+        if (text != value.text) textField.setTextAndPlaceCursorAtEnd(value.text)
         files.picked = value.files
         replyTo = value.replyTo
     }
