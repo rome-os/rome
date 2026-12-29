@@ -447,7 +447,9 @@ describe("the Concierge agent", () => {
     const discussion = section("## Discussion or work");
     for (const text of [
       "When they ask what you think, give your view yourself",
-      "Start or pass on work only when they ask for work",
+      "The exception is a judgment they would build on that takes reading code or several documents",
+      "Decide this before you look anything up",
+      "Otherwise start or pass on work only when they ask for work",
       "or work that would change something (code, a message sent, money, anything that cannot be undone)",
       "with an `ask_question` card when there are a few discrete options, otherwise in one line",
       "That is an open question",
