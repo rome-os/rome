@@ -46,6 +46,8 @@ internal class Dictation(
     private var capture by mutableStateOf(Capture.Recording)
     val finishing get() = capture != Capture.Recording
     private var done = false
+    /** How loud the microphone is, for a waveform. */
+    val sound = SoundSteps()
 
     fun start() {
         socket = connect(object : WebSocketListener() {
@@ -75,6 +77,7 @@ internal class Dictation(
             if (opened) sendStop()
             return
         }
+        sound.take(chunk)
         if (opened) {
             if (!socket.send(chunk)) finish(VoiceStop.ConnectionLost)
             return

@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -460,6 +461,10 @@ fun Composer(
                             .onFocusChanged { focused = it.isFocused }
                             .contentReceiver(receiver),
                     )
+                    // Between + and the controls on the row below the words, as on iOS.
+                    dictation?.takeIf { rows && !finishing }?.let {
+                        VoiceWaveform(it.sound, Modifier.align(Alignment.BottomCenter).padding(start = 96.dp, end = 96.dp, bottom = 11.dp).fillMaxWidth().height(28.dp))
+                    }
                     Box(Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 7.dp)) {
                         ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment), enabled = canEdit && !callHere) {
                             Icon(RomeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
