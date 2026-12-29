@@ -152,6 +152,8 @@ with no words beside it. A device that is not connected also shows when it was
 last active: the later of its last report to Rome and the `last_used_at` of Cloud's
 device list, which moves each time the device signs in to Cloud. It tells apart
 devices with the same name.
+A line above the cards says that the devices belong to the account and every Rome on it
+shares them. The remove dialog says that a removal takes the device from all of them.
 **Link device** sits under the cards and opens a menu of platforms. macOS, iOS
 and Windows open the Rome download page, Linux opens the
 [Rome Node guide](https://romeos.cc/docs/rome/rome-node) on romeos.cc, and Android

@@ -419,6 +419,7 @@ describe("NodeDevices", () => {
       />,
     );
     expect(screen.getByRole("region", { name: "Custom setup" })).toBeTruthy();
+    expect(screen.queryByText(/shared by all your Romes/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Custom link" })).toBeNull();
 
     rerender(
@@ -430,6 +431,7 @@ describe("NodeDevices", () => {
       />,
     );
     expect(screen.getByRole("button", { name: "Custom link" })).toBeTruthy();
+    expect(screen.getByText(/shared by all your Romes/)).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Custom setup" })).toBeNull();
   });
 });
@@ -705,7 +707,9 @@ describe("device menu", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
     const dialog = await screen.findByRole("dialog", { name: "Remove Workstation?" });
     expect(within(dialog).getByText("This can't be undone.")).toBeTruthy();
-    expect(within(dialog).getByText("Your agent can't use Workstation anymore.")).toBeTruthy();
+    expect(
+      within(dialog).getByText("None of your Romes can use Workstation anymore."),
+    ).toBeTruthy();
     expect(within(dialog).getByText(/It returns as a new device/)).toBeTruthy();
     await userEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     expect(actions.remove).toHaveBeenCalledWith("dev-1");
