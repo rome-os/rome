@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import SwiftUI
 import Testing
 import UIKit
 @testable import Rome
@@ -583,14 +584,20 @@ final class StubBackend: RomeBackend {
 
     /// A frame in the app's page shows other sites, the API and files apps
     /// serve, never the dashboard, whose router the view cannot see move.
-    @Test func aFrameNeverShowsTheDashboard() {
-        func frames(_ url: String) -> Bool { AppLinks.mayFrame(URL(string: url)!, origin: origin) }
+    @Test @MainActor func aFrameNeverShowsTheDashboard() {
+        let page = AppWebView(
+            url: nil, app: InstalledApp(id: "habits"), origin: origin, cookie: nil, theme: "system", style: .light,
+            language: "en", reloads: 0, progress: .constant(0), failed: .constant(false)
+        )
+        func frames(_ url: String) -> Bool { page.allows(URL(string: url)!, inFrame: true) }
         for url in ["https://www.youtube.com/embed/x", "https://me.romeos.cc/app-assets/habits/1/demo.html", "https://me.romeos.cc/api/apps/habits/chart", "about:srcdoc", "blob:https://me.romeos.cc/1"] {
             #expect(frames(url), "\(url)")
         }
         for url in ["https://me.romeos.cc/", "https://me.romeos.cc/apps", "https://me.romeos.cc/apps/habits", "https://me.romeos.cc/chat/t1", "https://me.romeos.cc/full/apps/packing", "https://me.romeos.cc/full/apps/habits", "https://me.romeos.cc/login"] {
             #expect(!frames(url), "\(url)")
         }
+        // The page itself shows what a frame may not.
+        #expect(page.allows(URL(string: "https://me.romeos.cc/full/apps/habits")!, inFrame: false))
     }
 
     @Test func theSessionCookieIsScopedToTheInstance() throws {

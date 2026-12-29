@@ -219,6 +219,13 @@ struct AppWebView: UIViewRepresentable {
         return AppLinks.staysInApp(url, origin: origin) && AppLinks.isPage(url, of: app)
     }
 
+    /// Whether the view lets `url` load, in the page or in a frame of it,
+    /// which holds less (`AppLinks.mayFrame`).
+    func allows(_ url: URL, inFrame: Bool) -> Bool {
+        guard inFrame, let origin else { return holds(url) }
+        return AppLinks.mayFrame(url, origin: origin)
+    }
+
     static func themeValue(_ appearance: Appearance) -> String {
         switch appearance {
         case .automatic: return "system"
@@ -368,12 +375,10 @@ struct AppWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             guard let url = action.request.url else { return .allow }
-            if parent.holds(url) { return .allow }
             // A frame of another site never sees the cookie, the instance's alone.
-            if action.targetFrame?.isMainFrame == false, let origin = parent.origin {
-                return AppLinks.mayFrame(url, origin: origin) ? .allow : .cancel
-            }
-            leave(to: url, in: webView)
+            let inFrame = action.targetFrame?.isMainFrame == false
+            if parent.allows(url, inFrame: inFrame) { return .allow }
+            if !inFrame { leave(to: url, in: webView) }
             return .cancel
         }
 
