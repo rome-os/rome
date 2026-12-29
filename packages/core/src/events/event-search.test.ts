@@ -2,8 +2,11 @@
 // declare. A service that gets events adds its rows to WANTED.
 
 import { describe, expect, it } from "@rstest/core";
-import type { ConnectionRegistry } from "../connections/registry.js";
-import type { ConnectionDescriptor } from "../connections/types.js";
+import { RomeConnections } from "../connections/connection-layer/connections.js";
+import { heldConnections } from "../connections/held-connections.js";
+import { ConnectionRegistry } from "../connections/registry.js";
+import type { ConnectionsRepository } from "../connections/repository.js";
+import { NO_EVENTS } from "../test/no-events.js";
 import {
   type BuiltinConnectionDeps,
   registerBuiltinConnections,
@@ -36,21 +39,18 @@ const WANTED = [
   ["new mail", "email|mail|message", "gmail.new_message"],
 ] as const;
 
-/** Every event of every service that Rome registers at its start, with nothing connected. */
-const declared = (): CatalogEvent[] => {
-  const events: CatalogEvent[] = [];
-  registerBuiltinConnections(
-    {
-      register: ({ serviceId = "", adapter }: ConnectionDescriptor) =>
-        events.push(...(adapter?.events() ?? []).map((each) => ({ ...each, service: serviceId }))),
-    } as unknown as ConnectionRegistry,
-    {
-      listAgents: () => [],
-      gatewayUrls: {},
-      slackApp: { api: {}, cloud: {}, openMailbox: () => ({ stop() {}, attempts: 4 }) },
-    } as unknown as BuiltinConnectionDeps,
-  );
-  return events;
+/** What the connection layer lists in a Rome that has just started, with nothing connected. */
+const declared = () => {
+  const registry = new ConnectionRegistry({ repository: {} as ConnectionsRepository });
+  registerBuiltinConnections(registry, {
+    listAgents: () => [],
+    gatewayUrls: {},
+    slackApp: { api: {}, cloud: {}, openMailbox: () => ({ stop() {}, attempts: 4 }) },
+  } as unknown as BuiltinConnectionDeps);
+  return new RomeConnections({
+    held: heldConnections(registry),
+    events: NO_EVENTS,
+  } as ConstructorParameters<typeof RomeConnections>[0]).events();
 };
 const idOf = ({ service, name }: CatalogEvent) => `${service}.${name}`;
 const found = (query: string, limit?: number) => searchEventCatalog(declared(), query, limit);
