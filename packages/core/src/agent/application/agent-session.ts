@@ -4718,7 +4718,7 @@ class AgentSessionImpl implements AgentSession {
       const headers = planTurn ? null : await this.romeHeaders(sink, false);
       if (headers) settingsOpening = settingsOpening ? `${headers}\n${settingsOpening}` : headers;
       // Headers the thread already read on an input of its own are left out.
-      const stickyHeaders = this.isSubagent ? undefined : this.deps.stickyHeaders;
+      const stickyHeaders = planTurn || this.isSubagent ? undefined : this.deps.stickyHeaders;
       if (stickyHeaders?.length) {
         const openingKept = settingsOpening
           ? withoutRepeatedHeaders(settingsOpening, stickyHeaders, this.sentHeaders)
@@ -4828,7 +4828,7 @@ class AgentSessionImpl implements AgentSession {
       // Owed until a turn that carries them returns a result.
       if (this.deviceRulesDropped) sink.carriesDeviceRules = true;
       if (settingsOpening) userPrompt = `${settingsOpening}\n\n${userPrompt}`;
-      const tierBlock = turnTierBlock(sink.tier);
+      const tierBlock = planTurn ? null : turnTierBlock(sink.tier);
       if (tierBlock) userPrompt = `${tierBlock}\n\n${userPrompt}`;
       const deviceFolderBlock = planTurn ? null : buildDeviceFolderBlock(tc, { withRules });
       if (deviceFolderBlock) {

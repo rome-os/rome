@@ -6,6 +6,18 @@ import { NO_ROME_TOOLS } from "../agent/index.js";
 import { createGeminiPilot, readReply } from "./gemini-pilot.js";
 import { googlePlanCli, neon } from "./google-plan-cli.js";
 
+function openChat(pilot: ReturnType<typeof createGeminiPilot>, resume?: string) {
+  return pilot.provider.openSession({
+    config: { model: neon, workingDir: "/tmp", systemPrompt: "Rome", builtinTools: [] },
+    tools: NO_ROME_TOOLS,
+    thread: resume ? { kind: "resume", modelThreadId: resume } : { kind: "new" },
+  });
+}
+
+async function unexpected(): Promise<never> {
+  throw Error("unexpected CLI call");
+}
+
 it("uses only the CLI for login, restored Neon turns and logout", async () => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "rome-plan-test-")));
   const binary = join(root, "fixture");
@@ -28,7 +40,7 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
    console.log("paste the URL it was redirected to");
    process.stdin.once("data",line=>{
      check.equal(line.toString().trim(),"http://127.0.0.1:12345/oauth2callback?state=test&code=fixture");
-     fs.writeFileSync(saved,"");process.exit(0)
+     fs.writeFileSync(saved,"");fs.writeFileSync("slow","");process.exit(0)
    });
  }else if(action==="auth list --format json" && fs.existsSync("slow")){fs.unlinkSync("slow"); console.log("[]");}
  else if(action==="auth list --format json")console.log(JSON.stringify(fs.existsSync(saved)?[{id:"google-ai-plan",connections:(fs.existsSync("multiple")?["other","fixture"]:[fs.existsSync("changed")?"different":"fixture"]).map(id=>({id,type:"credential",method:"oauth"}))}]:[]));
@@ -97,11 +109,7 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
       expect([...restored.models]).toEqual([neon]);
       const conn = restored.connection;
       expect(conn.admit("chat", conn.revision())).toBe(true);
-      const session = await restored.provider.openSession({
-        config: { model: neon, workingDir: root, systemPrompt: "Rome", builtinTools: [] },
-        tools: NO_ROME_TOOLS,
-        thread: { kind: "new" },
-      });
+      const session = await openChat(restored);
       const openCodePermit = conn.permit("chat");
       try {
         await expect(session.sendUserInput({ text: "system" })).rejects.toThrow();
@@ -121,11 +129,7 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
         await session.close();
       }
       await writeFile(join(root, "home", "quota"), "");
-      const limited = await restored.provider.openSession({
-        config: { model: neon, workingDir: root, systemPrompt: "Rome", builtinTools: [] },
-        tools: NO_ROME_TOOLS,
-        thread: { kind: "new" },
-      });
+      const limited = await openChat(restored);
       try {
         await limited.sendUserInput({
           text: "hello",
@@ -225,7 +229,7 @@ it("recognizes automatic loopback success, resumes clean sessions and quarantine
     login: async () => ({
       url: "https://accounts.google.com/example",
       exit,
-      complete: async () => false,
+      submit: () => false,
     }),
     logout: async () => {
       saved = false;
@@ -257,13 +261,8 @@ it("recognizes automatic loopback success, resumes clean sessions and quarantine
     finish(true);
     await rs.waitFor(() => expect(conn.status().connected).toBe(true));
     conn.admit("chat", conn.revision());
-    const open = (resume?: string) =>
-      pilot.provider.openSession({
-        config: { model: neon, workingDir: "/tmp", systemPrompt: "Rome", builtinTools: [] },
-        tools: NO_ROME_TOOLS,
-        thread: resume ? { kind: "resume", modelThreadId: resume } : { kind: "new" },
-      });
-    const first = await open();
+
+    const first = await openChat(pilot);
     await first.sendUserInput({
       text: "one",
       inputId: "first",
@@ -274,7 +273,7 @@ it("recognizes automatic loopback success, resumes clean sessions and quarantine
     await it.next();
     expect((await it.next()).value).toMatchObject({ type: "result" });
     await first.close();
-    const next = await open(first.modelThreadId);
+    const next = await openChat(pilot, first.modelThreadId);
     malformed = true;
     await next.sendUserInput({
       text: "two",
@@ -284,7 +283,7 @@ it("recognizes automatic loopback success, resumes clean sessions and quarantine
     const failure = await next.events[Symbol.asyncIterator]().next();
     expect(failure.value).toMatchObject({ type: "error" });
     await next.close();
-    await expect(open(first.modelThreadId)).rejects.toThrow();
+    await expect(openChat(pilot, first.modelThreadId)).rejects.toThrow();
   } finally {
     pilot.close();
   }
@@ -298,12 +297,10 @@ it("clears failed login attempts and recovers a missing model on refresh", async
     login: async () => ({
       url: "https://accounts.google.com/example",
       exit: Promise.resolve(false),
-      complete: async () => false,
+      submit: () => false,
     }),
     logout: async () => {},
-    run: async () => {
-      throw Error("not expected");
-    },
+    run: unexpected,
   });
   try {
     await pilot.connection.start();
@@ -332,12 +329,8 @@ it("never revokes an unseen account and keeps uncertain logout recoverable", asy
       if (offline) throw Error("offline");
       return id ? { id, available: true } : undefined;
     },
-    login: async () => {
-      throw Error("not expected");
-    },
-    run: async () => {
-      throw Error("not expected");
-    },
+    login: unexpected,
+    run: unexpected,
   });
   try {
     const c = pilot.connection;
@@ -377,13 +370,9 @@ it.each([
   const resume = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const run = rs.fn(async () => {
-    throw Error("unexpected dispatch");
-  });
+  const run = rs.fn(unexpected);
   const pilot = createGeminiPilot({
-    login: async () => {
-      throw Error("unexpected login");
-    },
+    login: unexpected,
     logout: async () => {},
     async account(expected, signal) {
       if (!expected) return first;
@@ -401,11 +390,7 @@ it.each([
   const conn = pilot.connection;
   const open = (id: string) => {
     conn.admit(id, conn.revision());
-    return pilot.provider.openSession({
-      config: { model: neon, workingDir: "/tmp", systemPrompt: "Rome", builtinTools: [] },
-      tools: NO_ROME_TOOLS,
-      thread: { kind: "new" },
-    });
+    return openChat(pilot);
   };
   const a = await open("a");
   const b = await open("b");

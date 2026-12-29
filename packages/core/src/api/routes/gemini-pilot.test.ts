@@ -10,13 +10,17 @@ it("limits Gemini connection and visibility to the signed-in owner without chang
     throw new Error("not a model request");
   });
   let connected = false;
+  let finish!: (ok: boolean) => void;
   const pilot = createGeminiPilot({
     run: upstream,
     account: async () => (connected ? { id: "test", available: true } : undefined),
     login: async () => ({
       url: "https://accounts.google.com/example",
-      exit: new Promise<boolean>(() => {}),
-      complete: async () => {
+      exit: new Promise<boolean>((resolve) => {
+        finish = resolve;
+      }),
+      submit: () => {
+        finish(true);
         connected = true;
         return true;
       },

@@ -34,6 +34,10 @@ function planError(out: string, session: string | undefined) {
     if (!session || event.sessionID !== session || event.type !== "error") return;
     const message = event.error?.message;
     if (typeof message !== "string") return;
+    if (message.startsWith("Your Google AI Ultra plan sign-in expired."))
+      return new PlanError(
+        "Your Google sign-in expired. Log out of Gemini in Settings, then sign in again.",
+      );
     for (const prefix of [
       "You've reached your monthly Google AI Ultra allowance in third-party apps.",
       "Your Google account doesn't have an eligible Google AI Ultra plan.",
@@ -146,9 +150,8 @@ export async function googlePlanCli(root: string, binary: string) {
   return {
     async account(expected?: string, signal?: AbortSignal) {
       let entries = await list(signal);
-      // 2.6.7 can list before its plugins finish starting. Do not tear down a
-      // known connection or release a logout hold on one empty result.
-      if (!entries.length && (expected || existsSync(cleanup))) {
+      // 2.6.7 can list before its plugins finish starting, even just after login.
+      if (!entries.length) {
         await delay(500, undefined, { signal });
         entries = await list(signal);
       }
@@ -231,7 +234,7 @@ export async function googlePlanCli(root: string, binary: string) {
       return {
         url,
         exit,
-        async complete(value: unknown) {
+        submit(value: unknown) {
           if (
             typeof value !== "string" ||
             !redirect ||
@@ -250,7 +253,7 @@ export async function googlePlanCli(root: string, binary: string) {
           )
             return false;
           child.write(value + "\r");
-          return exit;
+          return true;
         },
       };
     },

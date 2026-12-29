@@ -216,7 +216,12 @@ import type {
 import { z } from "zod";
 import { getExternalRequestOrigin } from "../../lib/request-origin.js";
 import { toolOutputObject } from "../../lib/tool-output.js";
-import { commentsSection, currentMessageSection, replyContextSection } from "../../agent/index.js";
+import {
+  commentsSection,
+  currentMessageSection,
+  messageElement,
+  replyContextSection,
+} from "../../agent/index.js";
 import {
   answersFromQuestionCard,
   parseAskQuestionInput,
@@ -5164,11 +5169,11 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // fall back to an email address, including on the quoted messages.
     const repliedPrompt = openCodePermit
       ? [
-          ...(reply ? replyContextSection(reply.part.text) : []),
+          ...(reply ? replyContextSection(messageElement({}, reply.part.text)) : []),
           ...(comments
             ? commentsSection(
                 comments.parts.map(({ quotes, note }) => ({
-                  quotes: quotes.map((q) => q.text),
+                  quotes: quotes.map((q) => messageElement({}, q.text)),
                   note,
                 })),
               )

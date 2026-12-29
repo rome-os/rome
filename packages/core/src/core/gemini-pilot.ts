@@ -65,16 +65,7 @@ export function readReply(stdout: string, id: string) {
     finished = true;
     active = undefined;
     draft = "";
-    if (!["length", "stop"].includes(part.reason))
-      return {
-        content: "",
-        accounting: {
-          provider: "opencode",
-          model: neon,
-          stop: { reason: "error" as const },
-          usage: totals,
-        },
-      };
+    if (!["length", "stop"].includes(part.reason)) break;
   }
   if (!finished) throw Error("Missing OpenCode result");
   return {
@@ -102,7 +93,7 @@ export function createGeminiPilot(cli: Cli) {
       }
     | undefined;
   let attempt:
-    | { id: string; end: AbortController; login?: Awaited<ReturnType<Cli["login"]>> }
+    | { id: string; end: AbortController; submit?: (value: unknown) => Promise<boolean> }
     | undefined;
   let busy = false;
   function clear() {
@@ -115,9 +106,11 @@ export function createGeminiPilot(cli: Cli) {
     attempt?.end.abort();
     attempt = undefined;
   }
-  async function restore() {
-    const account = await cli.account();
+  async function restore(signal?: AbortSignal) {
+    const account = await cli.account(undefined, signal);
+    signal?.throwIfAborted();
     if (account) activate(account);
+    return !!account;
   }
   function activate(account: Account) {
     current = {
@@ -146,17 +139,16 @@ export function createGeminiPilot(cli: Cli) {
     bindTools:
       () =>
       async ({ model, resume }, use) => {
-        const revision = current?.revision;
-        if (!revision || model !== neon || !models.has(model)) throw Error("Gemini unavailable");
+        const owner = current;
+        if (!owner || model !== neon || !models.has(model)) throw Error("Gemini unavailable");
         const id = resume ?? "ses_" + randomUUID();
         if (!/^ses_[0-9a-f-]{36}$/.test(id)) throw Error("Unknown session");
-        if (resume && !current?.clean.has(id)) throw Error("Unconfirmed OpenCode session");
+        if (resume && !owner.clean.has(id)) throw Error("Unconfirmed OpenCode session");
         let started = !!resume;
         await use({
           sessionID: id,
           async run(turn) {
-            const owner = current;
-            if (owner?.revision !== revision || (started && !owner.clean.has(id)))
+            if (owner !== current || (started && !owner.clean.has(id)))
               throw Error("Connection changed");
             const signal = AbortSignal.any([owner.end.signal, turn.stop]);
             await probe(owner, signal);
@@ -247,34 +239,19 @@ export function createGeminiPilot(cli: Cli) {
       );
       try {
         // The CLI may have saved an account just before a browser reload.
-        const existing = await cli.account(undefined, end.signal);
-        end.signal.throwIfAborted();
-        if (existing) {
-          activate(existing);
+        if (await restore(end.signal)) {
           end.abort();
           return;
         }
         const login = await cli.login(end.signal);
         if (attempt?.end !== end) throw Error("Cancelled");
-        attempt.login = login;
-        // The browser can reach loopback directly on some installations.
-        // A pasted URL is not required for a successful CLI exit.
-        void login.exit.then(async (success) => {
-          if (busy || end.signal.aborted) return;
-          if (!success) {
-            end.abort();
-            return;
-          }
-          busy = true;
-          try {
-            await restore();
-          } catch {
-            // A later start probes the CLI again.
-          } finally {
-            end.abort();
-            busy = false;
-          }
-        });
+        // The browser may reach loopback directly. Only the CLI exit, never
+        // submitting a URL, confirms sign-in in either case.
+        const done = login.exit
+          .then((success) => success && !end.signal.aborted && restore(end.signal))
+          .catch(() => false)
+          .finally(() => end.abort());
+        attempt.submit = async (value) => login.submit(value) && done;
         return { url: login.url, attemptId: id };
       } catch {
         end.abort();
@@ -283,12 +260,10 @@ export function createGeminiPilot(cli: Cli) {
     },
     async connect(value: unknown, id: string) {
       const pending = attempt;
-      if (busy || current || !pending?.login || pending.id !== id) return false;
+      if (busy || current || !pending?.submit || pending.id !== id) return false;
       busy = true;
       try {
-        if (!(await pending.login.complete(value)) || pending.end.signal.aborted) return false;
-        await restore();
-        return !!current;
+        return await pending.submit(value);
       } finally {
         pending.end.abort();
         busy = false;

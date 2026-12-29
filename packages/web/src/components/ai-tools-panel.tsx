@@ -745,14 +745,8 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [login, setLogin] = useState<{ url: string; attemptId: string }>();
-  const [logoutRevision, setLogoutRevision] = useState<string>();
   const pilot = state.geminiPilot;
   const connected = pilot?.connected;
-  useEffect(() => {
-    setDialog(null);
-    setLogin(undefined);
-    setError(null);
-  }, [connected, pilot?.revision]);
   useEffect(() => {
     if (!login || connected || busy) return;
     if (pilot?.pending === false) {
@@ -779,7 +773,7 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
         method: "POST",
         json:
           action === "disconnect"
-            ? { action, revision: logoutRevision }
+            ? { action, revision: pilot?.revision }
             : { action, value, attemptId: login?.attemptId },
         fallback: "Unavailable",
       },
@@ -796,30 +790,25 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
     setError(null);
     try {
       const response = await request(action, value);
-      if (action === "start") {
-        if (response.connected) {
-          setDialog(null);
-          await invalidate();
-          return;
-        }
+      await invalidate();
+      if (action === "start" && !response.connected) {
         if (
           !response.attemptId ||
           !response.url ||
           new URL(response.url).origin !== "https://accounts.google.com"
         )
           throw Error("Unexpected login");
-        await invalidate();
         setLogin({ url: response.url, attemptId: response.attemptId });
       } else {
         setDialog(null);
         setLogin(undefined);
       }
     } catch {
+      await invalidate();
       setLogin(undefined);
       setError(action === "disconnect" ? t("gemini.disconnectFailed") : t("gemini.failed"));
     } finally {
       setBusy(false);
-      if (action !== "start") await invalidate();
     }
   }
   const name = t("aiTools.providers.geminiCli.name");
@@ -848,10 +837,7 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
                 variant="ghost"
                 disabled={busy}
                 className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                onClick={() => {
-                  setLogoutRevision(pilot.revision);
-                  setDialog("disconnect");
-                }}
+                onClick={() => setDialog("disconnect")}
               >
                 {t("aiTools.logOut")}
               </Button>
@@ -951,7 +937,7 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
         </DialogFooter>
       </Dialog>
       <RomeConfirmDialog
-        open={dialog === "disconnect" && !!connected && logoutRevision === pilot.revision}
+        open={dialog === "disconnect" && !!connected}
         title={t("gemini.disconnect")}
         description={error ?? t("gemini.removeNote")}
         confirmLabel={t("aiTools.logOut")}
@@ -1910,7 +1896,7 @@ export function AiToolsPanel({
             );
           })}
           {showHeader && defaultProvider?.geminiPilot && (
-            <GeminiConnection state={defaultProvider} />
+            <GeminiConnection key={defaultProvider.geminiPilot.revision} state={defaultProvider} />
           )}
         </div>
 
