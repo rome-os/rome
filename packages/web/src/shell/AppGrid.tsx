@@ -59,6 +59,7 @@ import {
   isEntryActive,
   railLinkClass,
 } from "./sidebar-shared";
+import { SIDEBAR_APPS_KEY } from "@/lib/sidebar-apps-storage";
 import { readStoredJson, writeStoredJson } from "@/lib/stored-preference";
 
 export interface PinnedEntry {
@@ -77,7 +78,6 @@ const REQUIRED_BUILTIN_PINS: readonly PinnedEntry[] = [
 export const DEFAULT_SIDEBAR_PINS: PinnedEntry[] = [...REQUIRED_BUILTIN_PINS];
 
 export const STORAGE_KEY = "rome-sidebar-pins";
-const APPS_CACHE_KEY = "rome-sidebar-apps";
 
 export function isRequiredBuiltinPin(id: string): boolean {
   return REQUIRED_BUILTIN_PINS.some((pin) => pin.id === id);
@@ -172,7 +172,7 @@ function writeLocalPins(pins: PinnedEntry[]): void {
 }
 
 function readLocalApps(): CachedApp[] {
-  const parsed = readStoredJson(APPS_CACHE_KEY);
+  const parsed = readStoredJson(SIDEBAR_APPS_KEY);
   // The cache holds only apps on the launcher.
   return Array.isArray(parsed) ? parsed.filter(Boolean) : [];
 }
@@ -188,7 +188,7 @@ function writeLocalApps(apps: InstalledAppCard[]): void {
     origin: a.origin,
     installedAt: a.installedAt ?? null,
   }));
-  writeStoredJson(APPS_CACHE_KEY, cached);
+  writeStoredJson(SIDEBAR_APPS_KEY, cached);
 }
 
 function renderBuiltinIcon(entry: BuiltinNavEntry): React.ReactNode {

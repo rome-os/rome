@@ -2,6 +2,7 @@ import type { DashboardIdentity } from "@rome/api-types";
 import { clearAllChatDrafts } from "@/lib/chat-draft-storage";
 import { invalidateNewChatDrafts } from "@/lib/new-chat-draft-storage";
 import { clearAllPinnedMessages } from "@/lib/pinned-message-storage";
+import { clearSidebarApps } from "@/lib/sidebar-apps-storage";
 
 const SWITCHING_FROM_KEY = "rome.account-switch.from";
 const IDENTITY_TIMEOUT_MS = 3000;
@@ -50,6 +51,7 @@ function clearAccountData(): void {
   invalidateNewChatDrafts();
   clearAllChatDrafts();
   clearAllPinnedMessages();
+  clearSidebarApps();
 }
 
 /**

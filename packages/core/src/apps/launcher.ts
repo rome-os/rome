@@ -9,9 +9,9 @@ export const SKILL_CARRIER_APP_ID = "user-skills";
  * search and the app picker. An app off the launcher still opens by URL.
  */
 export function isInLauncher(
-  app: { appId: string; hideInLauncher?: boolean; guardianOnly?: boolean },
+  app: { appId: string; hideInLauncher?: boolean; hideFromMembers?: boolean },
   viewer: { isGuardian: boolean },
 ): boolean {
-  if (app.guardianOnly === true && !viewer.isGuardian) return false;
+  if (app.hideFromMembers === true && !viewer.isGuardian) return false;
   return app.appId !== SKILL_CARRIER_APP_ID && app.hideInLauncher !== true;
 }

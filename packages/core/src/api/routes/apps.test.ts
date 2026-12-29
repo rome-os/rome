@@ -42,7 +42,7 @@ function buildResolvedApp(
       | "rootPath"
       | "includeSource"
       | "hideInLauncher"
-      | "guardianOnly"
+      | "hideFromMembers"
       | "installedAt"
       | "web"
     >
@@ -55,7 +55,7 @@ function buildResolvedApp(
     firstParty: overrides?.firstParty ?? false,
     includeSource: overrides?.includeSource,
     hideInLauncher: overrides?.hideInLauncher,
-    guardianOnly: overrides?.guardianOnly,
+    hideFromMembers: overrides?.hideFromMembers,
     source: overrides?.source ?? { mode: "bundle", path: "/tmp/unused" },
     installedHash: "0".repeat(64),
     installedVersion: "0.0.1",
@@ -564,7 +564,7 @@ describe("GET /apps", () => {
         ...(await buildTestDeps(testDb.db)),
         appCatalog: catalogWith(
           buildResolvedApp("books", undefined, {
-            guardianOnly: true,
+            hideFromMembers: true,
             web: { ...web, appId: "books" },
           }),
           buildResolvedApp("cards", undefined, { web: { ...web, appId: "cards" } }),

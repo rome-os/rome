@@ -89,7 +89,7 @@ version: 0.0.1
 description: catalog hydration fixture
 includeSource: true
 hideInLauncher: true
-guardianOnly: true
+hideFromMembers: true
 agents: []
 actions:
   - actions/echo
@@ -145,7 +145,7 @@ sideEffects: read-only
       displayName: "Test App",
       includeSource: true,
       hideInLauncher: true,
-      guardianOnly: true,
+      hideFromMembers: true,
     });
     expect(view && "manifest" in view).toBe(false);
     expect(catalog.listResolved()).toEqual([]);

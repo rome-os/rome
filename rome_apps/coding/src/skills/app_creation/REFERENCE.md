@@ -68,7 +68,7 @@ description: What it does and when to use it # For agents, ≤ 300 chars: they s
 appRoot: dist                    # Optional; defaults to source root if omitted
 includeSource: true              # Optional; publish src/ with the Store bundle
 hideInLauncher: true             # Optional; keep the app off the Apps page, sidebar, search, and app picker. It still opens by URL
-guardianOnly: true               # Optional; keep the app off those surfaces for members. Set it when the API refuses everyone but the guardian on every route; it does not check access itself
+hideFromMembers: true            # Optional; keep the app off those surfaces for members. Set it when the API refuses everyone but the guardian on every route; it does not check access itself
 remix:                            # Rome-managed lineage for a derived app
   listing: "@alice/calendar"
   version: 1.2.3
@@ -592,8 +592,10 @@ export function createApiHandler(ctx: RomeAppContext): RomeAppApiHandler {
   or per-visitor data keyed on `caller.email`. Never gate the whole handler
   this way — that rejects every member, visitor and public caller, so sharing
   the app stops working. The exception is an app for data that only the guardian
-  may see: gate its whole handler, and set `guardianOnly: true` in `app.yaml` so
-  members do not see an app they cannot use.
+  may see: gate its whole handler, and set `hideFromMembers: true` in `app.yaml` so
+  members do not see an app they cannot use. Its actions do not pass this
+  handler, so an action that returns the data must also refuse a member's turn
+  (`getCurrentActionContext()` answers `actorKind: "visitor"`).
   Never derive identity from headers yourself — the host strips identity
   headers (`X-Rome-User-Id`, `x-rome-visitor-*`) before dispatch, and on a
   public app any surviving header is attacker-controlled. In the web UI,

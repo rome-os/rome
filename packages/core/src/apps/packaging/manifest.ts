@@ -198,9 +198,9 @@ export const AppManifestSchema = z
     // Keeps the app out of the launcher surfaces (Apps page, sidebar, search,
     // app picker). The app still installs, loads, and opens by URL.
     hideInLauncher: z.boolean().optional(),
-    // The app's own API serves the guardian alone, so members do not see it on
-    // the launcher surfaces. It grants and refuses nothing by itself.
-    guardianOnly: z.boolean().optional(),
+    // Keeps the app out of a member's launcher surfaces, for an app whose own
+    // API serves the guardian alone. It grants and refuses nothing by itself.
+    hideFromMembers: z.boolean().optional(),
     remix: RemixDeclarationSchema.optional(),
     // Basic store-listing metadata still lives in app.yaml because it is small
     // and useful for local display too. Rich store-page metadata and media live

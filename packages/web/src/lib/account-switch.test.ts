@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { DashboardIdentity } from "@rome/api-types";
 import { loadNewChatDraft, saveNewChatDraft } from "@/lib/new-chat-draft-storage";
+import { SIDEBAR_APPS_KEY } from "@/lib/sidebar-apps-storage";
 import {
   cancelAccountSwitch,
   markAccountSwitch,
@@ -71,6 +72,19 @@ describe("settleAccountSwitch", () => {
 
     expect(loadNewChatDraft()).toBeNull();
     expect(takeFailedSwitch()).toBeNull();
+  });
+
+  it("drops the earlier account's sidebar apps only when another account came back", async () => {
+    localStorage.setItem(SIDEBAR_APPS_KEY, JSON.stringify([{ id: "books" }]));
+    signedInAs(EVAN);
+    markAccountSwitch(EVAN);
+    await settleAccountSwitch();
+    expect(localStorage.getItem(SIDEBAR_APPS_KEY)).not.toBeNull();
+
+    signedInAs(MEI);
+    markAccountSwitch(EVAN);
+    await settleAccountSwitch();
+    expect(localStorage.getItem(SIDEBAR_APPS_KEY)).toBeNull();
   });
 
   it("keeps the draft when the same account came back", async () => {
