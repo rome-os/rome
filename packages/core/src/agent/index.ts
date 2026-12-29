@@ -35,6 +35,7 @@ export type {
   ModelLoginKind,
 } from "./domain/model-login.js";
 export { codexLoginKind } from "./domain/model-login.js";
+export { searchCatalog } from "./domain/catalog-search.js";
 export { providerAvailability } from "./domain/provider-availability.js";
 export {
   codexModelAllowed,

@@ -7,7 +7,7 @@ import {
   checkWidgetUi,
   type ShownUi,
 } from "@rome-os/app-runtime";
-import { createSearchMatcher, normalizeSearchLimit } from "./catalog-search.js";
+import { searchCatalog } from "./catalog-search.js";
 import type { TurnFacts } from "./turn-facts.js";
 
 /** One action this agent may call, as the model reads it. */
@@ -265,35 +265,11 @@ export function searchActions(
   queryText: string,
   limit: number | undefined,
 ): ActionSummary[] {
-  const normalizedLimit = normalizeSearchLimit(limit);
-  const matches = createSearchMatcher(queryText);
-  const sortedActions = [...actionCatalog].sort((left, right) =>
-    left.name.localeCompare(right.name),
-  );
-
-  if (!matches) {
-    return sortedActions.slice(0, normalizedLimit).map(toActionSummary);
-  }
-
-  return sortedActions
-    .map((action) => {
-      const haystack = buildActionSearchText(action);
-      if (!matches(haystack)) {
-        return null;
-      }
-
-      // A match in the name ranks above one in the description.
-      const score = (matches(action.name) ? 5 : 0) + (matches(action.description) ? 3 : 0);
-
-      return { action, score };
-    })
-    .filter((entry): entry is { action: AgentAction; score: number } => entry !== null)
-    .sort(
-      (left, right) =>
-        right.score - left.score || left.action.name.localeCompare(right.action.name),
-    )
-    .slice(0, normalizedLimit)
-    .map(({ action }) => toActionSummary(action));
+  return searchCatalog(actionCatalog, queryText, limit, (action) => ({
+    name: action.name,
+    description: action.description,
+    texts: [buildActionSearchText(action)],
+  })).map(toActionSummary);
 }
 
 /**

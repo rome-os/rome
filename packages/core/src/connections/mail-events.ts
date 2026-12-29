@@ -28,12 +28,16 @@ const GATEWAY_TIMEOUT_MS = 30_000;
 /** Pages read in one round while they tell of no new mail. */
 const MAX_PAGES = 50;
 
-export const NEW_MESSAGE: ServiceEventType = {
-  name: "new_message",
-  description:
-    "A new mail arrived in the inbox. It names the mail in `messageId` and holds none of its text.",
-  inputSchema: { type: "object", properties: {}, additionalProperties: false },
-};
+const NEW_MESSAGE = "new_message";
+/** One object, since a schema is compiled once for each. */
+const NO_ARGS = { type: "object", properties: {}, additionalProperties: false };
+
+/** New mail in an inbox of `service`, by the name a person reads. */
+export const newMessageOf = (service: string): ServiceEventType => ({
+  name: NEW_MESSAGE,
+  description: `A new mail (email) arrived in the ${service} inbox. Its data names the mail in \`messageId\` and holds none of its text, sender or subject.`,
+  inputSchema: NO_ARGS,
+});
 
 /** The gateway or the service will not announce the mailbox. The words are the person's. */
 export class MailRefused extends Data.TaggedError("MailRefused")<{
@@ -299,7 +303,7 @@ export function newMail<Place>(own: MailService<Place>): PostingService<MailKept
       if (mails.length > 0) log.info("new mail", { label, mails: mails.length });
       return {
         events: mails.map((mail) => ({
-          name: NEW_MESSAGE.name,
+          name: NEW_MESSAGE,
           id: mail.messageId,
           data: { [mailboxField]: mailbox, emailAddress, ...mail },
         })),
