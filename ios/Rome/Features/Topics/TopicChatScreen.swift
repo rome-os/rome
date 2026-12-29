@@ -420,6 +420,7 @@ private struct TopicChatHeader: View {
         let chat = chatId.flatMap(workspace.topicChat)
         let title = TopicChatsStore.title(chat)
         let activity = workspace.topics.activity(for: chatId)
+        let cardOpen = VoiceConversationCard.shows(in: workspace, chat: chatId ?? draftKey, share: share)
         // An app chat goes by its app, its icon inside the avatar.
         let app = workspace.chatApp(chatId)
         let menu = TopicHeaderMenu(
@@ -459,7 +460,7 @@ private struct TopicChatHeader: View {
         // Rows blur under the header as in the main Chat, past the status
         // capsule while one hangs below the row.
         .background(alignment: .top) {
-            ChatHeaderBlur(reach: ChatHeaderBlur.reach(statusShows: activity?.statusLine != nil, dynamicTypeSize))
+            ChatHeaderBlur(reach: ChatHeaderBlur.reach(statusShows: activity?.statusLine != nil && !cardOpen, dynamicTypeSize))
         }
     }
 }

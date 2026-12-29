@@ -156,6 +156,10 @@ struct Composer: View {
     /// The call's card is open in the header.
     private var callCardOpen: Bool { callHere && !(call?.folded ?? true) }
 
+    private func foldCall() {
+        if callHere, onScreen { call?.setFolded(true) }
+    }
+
     /// Whether a voice conversation runs in `chat`, not in another one.
     static func conversationTalksHere(running: Bool, in talking: String?, chat: String?) -> Bool {
         guard running, let chat else { return false }
@@ -185,9 +189,15 @@ struct Composer: View {
         field
         .animation(shapeAnimation, value: callHere)
         // The keyboard and the call's card never share the screen: together
-        // they would leave no room for the chat.
-        .onChange(of: focused) { _, now in if now, callHere { call?.setFolded(true) } }
-        .onChange(of: callCardOpen) { _, open in if open { focused = false } }
+        // they would leave no room for the chat. The keyboard may be up for a
+        // question's text field in the chat too.
+        .onChange(of: focused) { _, now in if now { foldCall() } }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in foldCall() }
+        .onChange(of: callCardOpen) { _, open in
+            guard open, onScreen else { return }
+            focused = false
+            Keyboard.dismiss()
+        }
         .modifier(HoldLift(room: holding ? press.motion.arc.room : 0))
         .animation(holdAnimation, value: holding)
         .background(alignment: .bottom) {

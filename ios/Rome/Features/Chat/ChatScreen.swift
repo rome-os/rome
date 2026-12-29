@@ -526,6 +526,7 @@ struct ChatHeader: View {
     /// When End was last tapped here: see `VoiceConversationOffer.takesTap`.
     @State private var hungUpAt: Date?
     @Environment(\.chatShare) private var share
+    @Environment(\.offScreen) private var offScreen
     @Environment(\.pageBackground) private var page
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -619,6 +620,8 @@ struct ChatHeader: View {
                     .opacity(openCall == nil ? 1 : 0)
                     .allowsHitTesting(openCall == nil)
                     .accessibilityHidden(openCall != nil)
+                    // Nothing moves behind the card.
+                    .environment(\.offScreen, offScreen || openCall != nil)
             }
             if let onCloseThread {
                 GlassCircleButton(accessibilityLabel: "Close reply chain", action: onCloseThread) {
@@ -730,6 +733,12 @@ struct ChatIdentity: View {
         }
     }
 
+    /// What VoiceOver reads of a folded call, where no time shows.
+    private var callWords: Text {
+        guard let call, let words = VoiceConversationLine.words(call.connection, muted: call.muted, inCard: false) else { return Text(verbatim: "") }
+        return Text(words)
+    }
+
     private var status: String? { activity?.statusLine }
     private var busy: Bool { activity?.isBusy ?? false }
 
@@ -797,6 +806,8 @@ struct ChatIdentity: View {
                 .padding(.horizontal, Self.tagPadding.horizontal)
                     .padding(.vertical, Self.tagPadding.vertical)
                     .modifier(HeaderCapsule())
+                    // The call's time opens its card, as the avatar does.
+                    .onTapGesture { if call != nil { onTap?() } }
                     .zIndex(1)
             }
             if let status {
@@ -816,7 +827,7 @@ struct ChatIdentity: View {
         .animation(nil, value: name)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(call == nil ? Text(verbatim: status.map { "\(name), \($0)" } ?? name) : Text("Show the call"))
-        .accessibilityValue(call.flatMap { VoiceConversationLine.words($0.connection, muted: $0.muted, inCard: false) }.map { Text($0) } ?? Text(verbatim: ""))
+        .accessibilityValue(callWords)
         .accessibilityAddTraits(onTap == nil ? .isHeader : [.isHeader, .isButton])
         .accessibilityAction { onTap?() }
         .accessibilityIdentifier("chat-identity")
