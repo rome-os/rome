@@ -123,7 +123,7 @@ it.each([
   const session = await provider.openSession({
     thread: { kind: "new" },
     config: {
-      model: "google/gemini-3.8-flash",
+      model: "google-ai-plan/gemini-4-neon",
       systemPrompt: "test",
       workingDir: root,
       builtinTools: [],

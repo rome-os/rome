@@ -1,0 +1,210 @@
+import { execFile } from "node:child_process";
+import { mkdir, realpath } from "node:fs/promises";
+import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
+import * as pty from "node-pty";
+import { z } from "zod";
+
+export const plan = "google-ai-plan";
+export const neon = plan + "/gemini-4-neon";
+const flags = ["--standalone", "--log-level", "none"];
+const account = z.object({
+  id: z.literal(plan),
+  connections: z
+    .array(
+      z.object({
+        type: z.literal("credential"),
+        method: z.literal("oauth"),
+        id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+        status: z.unknown().optional(),
+      }),
+    )
+    .length(1),
+});
+
+// Only the official CLI owns the profile, performs OAuth, and talks to Google.
+// No project discovery, application plugins, server attach or inherited environment.
+export async function googlePlanCli(root: string, binary: string) {
+  const cwd = join(root, "empty");
+  for (const dir of [root, cwd]) {
+    await mkdir(dir, { mode: 0o700, recursive: true });
+    if ((await realpath(dir)) !== dir) throw Error("Invalid OpenCode directory");
+  }
+  const env = {
+    HOME: root,
+    PATH: "/nonexistent",
+    BROWSER: "/bin/false",
+    LANG: "C.UTF-8",
+    NO_COLOR: "1",
+    XDG_DATA_HOME: join(root, "data"),
+    XDG_CONFIG_HOME: join(root, "config"),
+    XDG_CACHE_HOME: join(root, "cache"),
+    XDG_STATE_HOME: join(root, "state"),
+    OPENCODE_DISABLE_AUTOUPDATE: "1",
+    OPENCODE_DISABLE_MODELS_FETCH: "1",
+    OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+    OPENCODE_DISABLE_CLAUDE_CODE: "1",
+    OPENCODE_FILEWATCHER_DISABLE: "1",
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({
+      automations: false,
+      snapshots: false,
+      model: neon,
+      permissions: [{ action: "*", resource: "*", effect: "deny" }],
+      policies: [
+        ...[
+          "provider.use",
+          "tool.use",
+          "mcp.use",
+          "skill.use",
+          "websearch.use",
+          "experimental.server.pair",
+        ].map((action) => ({ action, resource: "*", effect: "deny" })),
+        { action: "provider.use", resource: plan, effect: "allow" },
+      ],
+      agents: {
+        rome: {
+          mode: "primary",
+          steps: 1,
+          system: "Answer the user in text. No tools are available.",
+        },
+      },
+    }),
+  };
+  function command(args: string[], signal?: AbortSignal, prompt?: string) {
+    return new Promise<string>((resolve, reject) => {
+      const child = execFile(
+        binary,
+        [...flags, ...args],
+        {
+          cwd,
+          env,
+          signal,
+          timeout: prompt ? 300000 : 30000,
+          killSignal: "SIGKILL",
+          maxBuffer: 4_000_000,
+        },
+        (err, out) => {
+          if (err) reject(Error("OpenCode command failed"));
+          else resolve(out);
+        },
+      );
+      child.stdin?.on("error", () => reject(Error("OpenCode input failed")));
+      child.stdin?.end(prompt);
+    });
+  }
+  if ((await command(["--version"])).trim() !== "opencode v2.6.7")
+    throw Error("Unsupported OpenCode version");
+  return {
+    async account() {
+      const entries = z
+        .array(account)
+        .max(1)
+        .parse(JSON.parse(await command(["auth", "list", "--format", "json"])));
+      const saved = entries[0]?.connections[0];
+      if (!saved) return;
+      const available = !saved.status && (await command(["models"])).split(/\r?\n/).includes(neon);
+      return { id: saved.id, available };
+    },
+    async logout(id: string) {
+      await command(["auth", "logout", plan, id]);
+    },
+    async login(signal: AbortSignal) {
+      const child = pty.spawn(binary, [...flags, "auth", "login", plan, "--method", "google"], {
+        cwd,
+        env,
+        cols: 4096,
+        rows: 40,
+        name: "xterm-256color",
+      });
+      const exit = new Promise<boolean>((resolve) =>
+        child.onExit((e) => resolve(e.exitCode === 0 && !e.signal)),
+      );
+      const cancel = () => child.kill("SIGKILL");
+      signal.addEventListener("abort", cancel, { once: true });
+      void exit.then(() => signal.removeEventListener("abort", cancel));
+      // The browser may return to a different machine. The CLI takes the full
+      // localhost URL at its paste prompt. Never replay terminal output.
+      let captured = "";
+      const start = new Promise<string>((resolve, reject) => {
+        const listener = child.onData((chunk) => {
+          captured += chunk;
+          if (captured.length > 65536) {
+            listener.dispose();
+            cancel();
+            reject(Error("Login unavailable"));
+            return;
+          }
+          const plain = stripVTControlCharacters(captured);
+          if (!plain.includes("paste the URL it was redirected to")) return;
+          listener.dispose();
+          const url = plain.match(
+            /https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth\?[^\s]+/,
+          )?.[0];
+          captured = "";
+          if (!url) {
+            cancel();
+            reject(Error("No login link"));
+            return;
+          }
+          resolve(url);
+        });
+      });
+      const url = await Promise.race([
+        start,
+        exit.then(() => {
+          throw Error("Login ended");
+        }),
+      ]);
+      const redirect = new URL(url).searchParams.get("redirect_uri");
+      return {
+        url,
+        async complete(value: unknown) {
+          if (
+            typeof value !== "string" ||
+            !redirect ||
+            !/^http:\/\/127\.0\.0\.1:\d+\/oauth2callback$/.test(redirect) ||
+            !value.startsWith(redirect + "?") ||
+            !/^[!-~]{1,4000}$/.test(value) ||
+            signal.aborted
+          )
+            return false;
+          child.write(value + "\r");
+          return exit;
+        },
+      };
+    },
+    async run(
+      id: string,
+      text: string,
+      resume: boolean,
+      signal: AbortSignal,
+      dispatch: () => void,
+    ) {
+      if (resume) {
+        const sessions = JSON.parse(
+          await command(["session", "list", "--format", "json", "-n", "1000"], signal),
+        );
+        if (!sessions.some((s: { id: string }) => s.id === id)) throw Error("Session missing");
+      }
+      signal.throwIfAborted();
+      dispatch();
+      return command(
+        [
+          "run",
+          "--model",
+          neon,
+          "--agent",
+          "rome",
+          "--title",
+          "Rome",
+          "--session",
+          id,
+          "--format",
+          "json",
+        ],
+        signal,
+        text,
+      );
+    },
+  };
+}

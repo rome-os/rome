@@ -43,7 +43,12 @@ interface Pending {
 /** A text driver cannot silently drop a tool surface. Bind the live callbacks
  * in the parent, once per session, never in shared provider state. */
 export function openCodeProvider(
-  source: OpenCodeDriver | { bindTools(tools: RomeTools): OpenCodeDriver },
+  source:
+    | OpenCodeDriver
+    | {
+        consumePermit?(permit: object | undefined): boolean;
+        bindTools(tools: RomeTools): OpenCodeDriver;
+      },
 ): ModelProvider {
   return {
     id: "opencode",
@@ -93,6 +98,12 @@ export function openCodeProvider(
             input.reasoningEffort
           )
             throw new Error("Unsupported OpenCode input");
+          if (
+            typeof source !== "function" &&
+            source.consumePermit &&
+            !source.consumePermit(input.openCodePermit)
+          )
+            throw new Error("OpenCode requires a new authorized web message");
           await new Promise<void>((resolve, reject) => {
             pending = {
               onWorkerDispatch: input.onWorkerDispatch,

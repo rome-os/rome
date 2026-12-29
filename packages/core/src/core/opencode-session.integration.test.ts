@@ -29,9 +29,9 @@ import type { AgentEvent } from "../types.js";
 import { romeToolPorts } from "./rome-tool-ports.js";
 
 const entry = fileURLToPath(new URL("../../opencode-worker/worker.ts", import.meta.url));
-const model = "google/gemini-3.8-flash";
+const model = "google-ai-plan/gemini-4-neon";
 const key = { agentName: "oc_fixture", channelThreadKey: "webchat:opencode-test" };
-const selectionId = "opencode/google/gemini-3.8-flash";
+const selectionId = "opencode/google-ai-plan/gemini-4-neon";
 const tool = "rome_skills_list_skills";
 
 function reply(answer: string | null) {
@@ -94,7 +94,9 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
     started = resolve;
   });
   let stopped = false;
+  const permit = {};
   const provider = createManagedOpenCodeProvider({
+    consumePermit: (value) => value === permit,
     root: join(root, "private"),
     entry,
     signal: controller.signal,
@@ -227,7 +229,11 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
     await collect((await earlyStop.turn).events());
     await rs.waitFor(() => expect(states).toEqual(["queued", "submitted", "failed"]));
     expect(count).toBe(0);
-    const run = await startAfter(session, { prompt: "list skills", inputId: "one" });
+    const run = await startAfter(session, {
+      openCodePermit: permit,
+      prompt: "list skills",
+      inputId: "one",
+    });
     const events = await collect(run.events());
     expect(events.filter((e) => e.type === "error")).toEqual([]);
     expect(events.filter((e) => e.type === "result")).toMatchObject([{ content: "first answer" }]);
@@ -240,7 +246,19 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
       model,
       modelThreadId: expect.stringMatching(/^ses_/),
     });
-    const stopping = await startAfter(session, { prompt: "stop", inputId: "cancel" });
+    const sessionSystem = session.submit(
+      { prompt: "system resume", inputId: "session-system" },
+      { initiatedBy: "system" },
+    );
+    expect(
+      (await collect((await sessionSystem.turn).events())).filter((e) => e.type === "error"),
+    ).toHaveLength(1);
+    expect(count).toBe(2);
+    const stopping = await startAfter(session, {
+      openCodePermit: permit,
+      prompt: "stop",
+      inputId: "cancel",
+    });
     const drain = collect(stopping.events());
     await Promise.race([
       waiting,
@@ -258,7 +276,7 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
       else skills = false;
       states.length = 0;
       const denied = warm.submit(
-        { prompt: "must not reach the worker", inputId: change },
+        { openCodePermit: permit, prompt: "must not reach the worker", inputId: change },
         {
           onInputStatus: ({ state }) => {
             states.push(state);
@@ -311,8 +329,18 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
     expect((await repository.session(session.sessionId))?.modelThreadId).toBe(saved?.modelThreadId);
     const resumed = await cold.open(key, { workingDir: root });
     expect(resumed.sessionId).toBe(session.sessionId);
+    const resumedSystem = resumed.submit(
+      { prompt: "system resume", inputId: "resumed-system" },
+      { initiatedBy: "system" },
+    );
+    expect(
+      (await collect((await resumedSystem.turn).events())).filter((e) => e.type === "error"),
+    ).toHaveLength(1);
+    expect(count).toBe(3);
     const second = await collect(
-      (await startAfter(resumed, { prompt: "again", inputId: "two" })).events(),
+      (
+        await startAfter(resumed, { openCodePermit: permit, prompt: "again", inputId: "two" })
+      ).events(),
     );
     expect(second.filter((e) => e.type === "result")).toMatchObject([
       { content: "resumed answer" },
@@ -320,7 +348,9 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
     expect((await repository.session(session.sessionId))?.modelThreadId).toBe(saved?.modelThreadId);
     ready.delete(model); // Another approved route remains available.
     const blocked = await collect(
-      (await startAfter(resumed, { prompt: "blocked", inputId: "three" })).events(),
+      (
+        await startAfter(resumed, { openCodePermit: permit, prompt: "blocked", inputId: "three" })
+      ).events(),
     );
     expect(blocked.filter((e) => e.type === "error")).toMatchObject([
       { code: "model_unavailable" },

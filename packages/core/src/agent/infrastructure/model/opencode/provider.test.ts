@@ -5,7 +5,7 @@ import { type OpenCodeDriver, openCodeProvider } from "./provider.js";
 
 const params: ModelSessionParams = {
   config: {
-    model: "google/gemini-3.8-flash",
+    model: "google-ai-plan/gemini-4-neon",
     systemPrompt: "Rome",
     workingDir: "/tmp",
     builtinTools: [],
