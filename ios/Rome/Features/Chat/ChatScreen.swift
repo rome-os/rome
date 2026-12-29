@@ -240,7 +240,7 @@ private struct ChatHeaderBar: View {
     var body: some View {
         // The main Chat has Settings and Share: no Pin, Archive or Delete.
         // Settings wait for the chat, as everything in it does.
-        ChatHeader(name: workspace.agentDisplayName, activity: workspace.mainChatActivity, announces: model.visibleChat == conciergeChatID, onMenu: onMenu, onAgent: onAgent, zoomSource: AgentZoom.source(conciergeChatID), tasks: workspace.taskList(forChat: conciergeChatID), onCloseThread: store.threadFocus == nil ? nil : { store.closeThread() }, onSettings: workspace.conciergeState == .ready ? onSettings : nil, onCall: offersCall ? onCall : nil)
+        ChatHeader(name: workspace.agentDisplayName, activity: workspace.mainChatActivity, announces: model.visibleChat == conciergeChatID, onMenu: onMenu, onAgent: onAgent, zoomSource: AgentZoom.source(conciergeChatID), onCloseThread: store.threadFocus == nil ? nil : { store.closeThread() }, onSettings: workspace.conciergeState == .ready ? onSettings : nil, onCall: offersCall ? onCall : nil)
             .shareModeHeader(store.share)
     }
 }
@@ -472,7 +472,7 @@ struct ConciergeRow: View, Equatable {
 }
 
 /// The floating header: the drawer button, the Agent's identity, and one
-/// glass capsule holding the phone, Tasks and "…" (`ChatHeaderButtons`).
+/// glass capsule holding the phone and "…" (`ChatHeaderButtons`).
 struct ChatHeader: View {
     /// The Concierge's name, in the main chat and in topic chats alike.
     let name: String
@@ -483,14 +483,11 @@ struct ChatHeader: View {
     /// The chat is the one on screen: its status changes are read out.
     var announces = false
     let onMenu: () -> Void
-    /// The Agent page: on a tab from Tasks or the "…" menu, or as it was
-    /// last from the mascot (nil).
+    /// The Agent page: on a tab from the "…" menu, or as it was last from the
+    /// mascot (nil).
     let onAgent: (AgentTab?) -> Void
     /// The avatar the Agent page zooms out of.
     var zoomSource: String? = nil
-    /// The chat's task list, for the dot on Tasks while a task needs the
-    /// guardian; nil for a blank topic chat, which has none yet.
-    var tasks: TaskListStore? = nil
     var onCloseThread: (() -> Void)? = nil
     /// The chat's options in the "…" menu: Settings in the main Chat and a
     /// topic chat, the rest in a topic chat only.
@@ -507,14 +504,14 @@ struct ChatHeader: View {
     /// Starts a voice conversation in the chat; nil where none is offered.
     var onCall: (() -> Void)? = nil
     /// A topic chat before its first message: the right holds the phone alone,
-    /// since it has no outputs, settings or anything to share until the chat
+    /// since it has no tasks, outputs, settings or anything to share until the chat
     /// exists.
     var blank = false
     /// An app chat's app icon, cut round inside the avatar in place of the
     /// mascot; `name` is then the app's.
     var tile: AnyView? = nil
     /// An app chat's app, opened by a tap on the avatar, in place of the
-    /// Agent page, which Tasks and "…" still open. Nil in any other chat, and
+    /// Agent page, which "…" still opens. Nil in any other chat, and
     /// for an app with no page to open: the tap opens the Agent page.
     var onOpenApp: (() -> Void)? = nil
 
@@ -533,7 +530,7 @@ struct ChatHeader: View {
             DrawerButton(action: onMenu)
                 .frame(width: sideWidth, alignment: .leading)
             ChatIdentity.Slot {
-                ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: onOpenApp ?? { onAgent(nil) }, tile: tile, statusOverhang: sideWidth - ChatHeaderButtons.width(phone: false))
+                ChatIdentity(name: name, activity: activity, announces: announces, zoomSource: zoomSource, onTap: onOpenApp ?? { onAgent(nil) }, tile: tile)
             }
             if let onCloseThread {
                 GlassCircleButton(accessibilityLabel: "Close reply chain", action: onCloseThread) {
@@ -552,7 +549,7 @@ struct ChatHeader: View {
                     Color.clear.frame(width: sideWidth, height: 44)
                 }
             } else {
-            ChatHeaderButtons(title: menuTitle ?? "", onCall: onCall, tasks: tasks, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
+            ChatHeaderButtons(title: menuTitle ?? "", onCall: onCall, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
             }
         }
         .padding(.horizontal, 12)
@@ -579,9 +576,6 @@ struct ChatIdentity: View {
     /// An app's icon, cut round inside the avatar in place of the mascot, as
     /// an app chat shows its app; the name tag stays under it.
     var tile: AnyView? = nil
-    /// How far the status reaches past the name's room on each side: it hangs
-    /// below the header's buttons, so a wider capsule there takes nothing from it.
-    var statusOverhang: CGFloat = 0
 
     @State private var pokes = 0
     @State private var haptic = UIImpactFeedbackGenerator(style: .soft)
@@ -703,7 +697,6 @@ struct ChatIdentity: View {
                     .padding(.vertical, 4)
                     .modifier(HeaderCapsule())
                     .frame(maxWidth: Self.statusWidth)
-                    .padding(.horizontal, -statusOverhang)
             }
         }
         // A new status or name switches at once: no resize or fade. Only
@@ -818,25 +811,22 @@ enum MenuTitle {
     }
 }
 
-/// The right of a chat's header: one glass capsule holding the phone, Tasks and
+/// The right of a chat's header: one glass capsule holding the phone and
 /// "…". The phone starts a voice conversation in the chat, and shows where one
-/// can start (`VoiceConversationOffer`).
-/// Tasks opens the Agent page on its Tasks tab, with a dot while a task needs
-/// the guardian; a blank topic chat has the phone alone (`ChatHeader.blank`). "…" holds what else the Agent page shows (Outputs),
+/// can start (`VoiceConversationOffer`); a blank topic chat has it alone
+/// (`ChatHeader.blank`). "…" holds the Agent page's tabs (Tasks and Outputs),
 /// then what is done to the chat: a topic chat's Settings and Pin
 /// or Unpin, then Share, then Archive and Delete. An archived topic chat has
 /// Share, Unarchive and Delete. The main Chat is only shared. Every link is
 /// listed in Settings, never here. Each button keeps a 44 pt target; the targets overlap so the
 /// icons sit as close as iOS's own paired toolbar buttons.
 struct ChatHeaderButtons: View {
-    /// 44 pt targets overlapping by 10: Tasks and "…", after the phone where
-    /// it shows.
-    static func width(phone: Bool) -> CGFloat { phone ? 112 : 78 }
+    /// 44 pt targets overlapping by 10: "…", after the phone where it shows.
+    static func width(phone: Bool) -> CGFloat { phone ? 78 : 44 }
     /// A topic chat's title, atop the menu.
     let title: String
     /// Starts a voice conversation; nil shows no phone.
     var onCall: (() -> Void)? = nil
-    let tasks: TaskListStore?
     let onAgent: (AgentTab?) -> Void
     /// The chat's Settings: its working folders, and a topic chat's name.
     var onSettings: (() -> Void)? = nil
@@ -848,7 +838,6 @@ struct ChatHeaderButtons: View {
     @Environment(\.chatShare) private var share
 
     var body: some View {
-        let needsYou = tasks?.needsYou ?? false
         HStack(spacing: -10) {
             if let onCall {
                 Button(action: onCall) {
@@ -860,23 +849,9 @@ struct ChatHeaderButtons: View {
                 .accessibilityLabel("Voice conversation")
                 .accessibilityIdentifier("voice-conversation")
             }
-            if tasks != nil {
-                Button { onAgent(.tasks) } label: {
-                    ChecklistGlyph()
-                        .overlay(alignment: .topTrailing) {
-                            if needsYou {
-                                Circle().fill(Palette.primary).frame(width: 7, height: 7).offset(x: 2, y: -1)
-                            }
-                        }
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(PressScaleStyle(scale: 0.9))
-                .accessibilityLabel("Tasks")
-                .accessibilityValue(needsYou ? Text("Needs you") : Text(verbatim: ""))
-            }
             Menu {
                 Section {
+                    Button { onAgent(.tasks) } label: { Label("Tasks", systemImage: "checklist") }
                     Button { onAgent(.outputs) } label: { Label("Outputs", systemImage: "doc.on.doc") }
                 } header: {
                     // A system menu wraps its title whatever the line limit: it is cut here.
@@ -914,10 +889,6 @@ struct ChatHeaderButtons: View {
             .accessibilityLabel("More")
         }
         .glassSurface(Capsule(), interactive: true)
-        // The dot reads the chat's task list, which is listened to while the
-        // header shows.
-        .holdsTaskList(tasks)
-        // As wide with "…" alone, so the identity stays in the middle.
         .frame(width: Self.width(phone: onCall != nil), alignment: .trailing)
     }
 }
@@ -968,7 +939,7 @@ struct PlainHeaderTitle: View {
 /// The drawer button at the left of a first-level page's header. While the
 /// drawer's list is off screen, a dot in Rome's orange says a reply waits in
 /// one of its chats other than the one on screen; the drawer holds the
-/// counts. The dot looks like the Tasks dot and sits where it does.
+/// counts.
 struct DrawerButton: View {
     let action: () -> Void
     @Environment(AppModel.self) private var model

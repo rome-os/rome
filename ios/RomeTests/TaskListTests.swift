@@ -413,30 +413,18 @@ private let listJSON = #"""
 }
 
 
-/// The header's Tasks button: its dot, and the list it keeps live.
+/// The list kept live while a view shows it.
 @MainActor
-@Suite struct ChatHeaderTasksTests {
-    @Test func theDotShowsWhileATaskNeedsTheGuardian() async throws {
-        let backend = FakeBackend()
-        backend.taskLists["concierge"] = try JSONDecoder().decode(TaskListResponse.self, from: Data(listJSON.utf8))
-        let store = TaskListStore(chatId: "concierge", backend: backend)
-        #expect(!store.needsYou)
-        await store.load()
-        #expect(store.needsYou)
-        backend.taskLists["concierge"] = TaskListResponse(chatId: "concierge", groups: [TaskListGroup(key: .needsYou, items: [])])
-        await store.load()
-        #expect(!store.needsYou)
-    }
-
+@Suite struct TaskListHoldTests {
     @Test func theListIsListenedToUntilItsLastHolderLetsGo() {
         let backend = FakeBackend()
         let store = TaskListStore(chatId: "topic-1", backend: backend)
         let topic = LiveTopic.chatTasks("topic-1")
-        // The header and the Agent page over it.
+        // The Agent page in two windows.
         store.hold()
         store.hold()
         #expect(backend.bus.isListening(to: topic))
-        // The Agent page closes: the header still shows the dot live.
+        // One closes: the other still shows the list live.
         store.release()
         #expect(backend.bus.isListening(to: topic))
         store.release()

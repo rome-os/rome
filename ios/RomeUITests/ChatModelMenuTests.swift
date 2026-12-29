@@ -108,7 +108,13 @@ final class ChatModelMenuTests: XCTestCase {
     @MainActor
     func testATaskChatSaysItsModelInItsMenuOnly() {
         let app = launch()
-        onScreen("Tasks", in: app).tap()
+        let tasks = app.buttons["Tasks"].firstMatch
+        for _ in 0..<3 {
+            onScreen("More", in: app).tap()
+            if tasks.waitForExistence(timeout: 5) { break }
+        }
+        XCTAssertTrue(app.waitToTap(tasks), "no Tasks in the menu:\n\(app.debugDescription)")
+        tasks.tap()
         let task = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Price tracker'")).firstMatch
         XCTAssertTrue(app.waitToTap(task), "no task to open:\n\(app.debugDescription)")
         task.tap()

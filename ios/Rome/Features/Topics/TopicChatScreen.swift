@@ -438,7 +438,6 @@ private struct TopicChatHeader: View {
             onMenu: onMenu,
             onAgent: onAgent,
             zoomSource: AgentZoom.source(chatId ?? draftKey),
-            tasks: chatId.flatMap { workspace.taskList(forChat: $0) },
             onCloseThread: chatId.flatMap { id -> (() -> Void)? in
                 let store = workspace.topicStore(id)
                 return store.threadFocus == nil ? nil : { store.closeThread() }
