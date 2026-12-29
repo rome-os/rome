@@ -753,14 +753,6 @@ import Testing
         #expect(SpeakerphoneAudio.buffer(Data(), format: format) == nil)
     }
 
-    @Test func anOldReadingIsSilence() async {
-        let reading = LevelReading()
-        reading.set(0.7)
-        #expect(reading.current == 0.7)
-        try? await Task.sleep(for: .milliseconds(Int(LevelReading.stale * 1000) + 100))
-        #expect(reading.current == 0)
-    }
-
     // MARK: Helpers
 
     /// Nowhere: no test reaches a socket.
@@ -778,8 +770,6 @@ private final class FakeAudio: VoiceConversationAudio {
     private(set) var started = false
     private(set) var closed = false
     private(set) var resumed = 0
-    var microphoneLevel: Float = 0
-    var replyLevel: Float = 0
 
     init(allowed: Bool) { self.allowed = allowed }
 
