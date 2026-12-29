@@ -8,9 +8,8 @@ struct SharedColorsTests {
     private static let ios = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
 
     /// A name the file lacks stops the app when the color is first drawn.
-    @Test(arguments: ["Rome/Design/Theme.swift", "RomeWidget/AppsWidget.swift"])
-    func everyNameTheCodeUsesIsInTheFile(path: String) throws {
-        let source = try String(contentsOf: Self.ios.appending(path: path), encoding: .utf8)
+    @Test func everyNameTheCodeUsesIsInTheFile() throws {
+        let source = try String(contentsOf: Self.ios.appending(path: "Rome/Design/Theme.swift"), encoding: .utf8)
         let names = source.matches(of: /color\("(\w+)"\)/).map { String($0.1) }
         #expect(!names.isEmpty)
         #expect(names.filter { SharedColors.all[$0] == nil } == [])

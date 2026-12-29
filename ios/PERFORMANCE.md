@@ -21,7 +21,7 @@ Examples of these principles:
 
 1. **A `TimelineView(.animation)` or a repeating task pauses when its page is hidden.** Pass `paused: offScreen`.
    - Why: Chat stays mounted under other sections. Its shimmer, typing dots and mascot drew about 40 frames a second there for nothing.
-   - Check: `ROME_PERF=idle-apps` shows about 0 `shimmerTick` and `mascotTick`.
+   - Check: `ROME_PERF=idle-search` shows about 0 `shimmerTick` and `mascotTick`.
 2. **Transcript and list rows take values, are `Equatable`, and never read the store or take closures made in a `body`.** Actions go through a stable object such as `ChatActions`.
    - Why: a task chat's rows took closures, so each message redrew every row: 321 row bodies per streaming run, against 25 now.
    - Check: `ROME_PERF=stream` and `taskstream` row-body counts.

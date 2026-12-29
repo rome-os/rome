@@ -5,6 +5,12 @@
       "reason": "Dragging a pinned chat to a new place",
       "pr": 4048,
       "server": "#4025"
+    },
+    {
+      "tier": "background",
+      "reason": "A linked app's page without chat controls",
+      "pr": 4315,
+      "server": "#4315"
     }
   ]
 }

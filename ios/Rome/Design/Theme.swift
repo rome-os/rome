@@ -97,7 +97,7 @@ enum Palette {
     static let healthPink = color("healthPink")
 
     /// Letter tiles of apps with no icon, one per app by its name
-    /// (`AppTile.colorIndex`), shared with the widget.
+    /// (`AppTile.colorIndex`).
     static let appTiles: [Color] = AppTile.colors
 
     /// The stacking game: its three block tiers from light to deep, the

@@ -123,8 +123,6 @@ final class Workspace {
     let sharedLinks: SharedLinksStore
     /// The Rome's accounts and services, as Settings → Connections lists them.
     let services: ServiceConnectionsStore
-    /// An app's menu: its upgrades, pins and writes (`AppActionsStore`).
-    let appActions: AppActionsStore
     /// The opened topic chats' transcripts, the newest `keptStores` of them
     /// kept while the instance is open, so coming back to a chat does not
     /// load it from the top again.
@@ -186,19 +184,11 @@ final class Workspace {
     var kept: KeptIdentity? {
         role == .unknown ? nil : KeptIdentity(guardian: role == .guardian, name: accountLabel, avatarURL: avatarURL)
     }
-    /// The instance's id in Rome Cloud, for the widget's copy of its apps.
+    /// The instance's id in Rome Cloud.
     var instanceID: String?
-    /// Prompts for chats' composers, unsent, by the chat's draft key (the
-    /// main Chat's is `conciergeChatID`); a chat takes its own once its draft
-    /// is restored, and clears it.
-    var composerPrefills: [String: String] = [:]
     /// What another app shared, for the composer of the chat picked for it, by
-    /// the same keys; the chat takes it once its draft is restored.
+    /// the chat's draft key (the main Chat's is `conciergeChatID`); the chat takes it once its draft is restored.
     var composerShares: [String: IncomingShare] = [:]
-    /// Comments for chats' composers, by chat id, as Ask Rome in an app hands
-    /// them to the app's app main chat; a chat takes its own once its draft
-    /// is restored, and clears them.
-    var commentPrefills: [String: [CommentDraft]] = [:]
     /// Goes up when Chat must show its newest rows: a tapped push.
     private(set) var latestRequest = 0
 
@@ -264,14 +254,7 @@ final class Workspace {
         archivedTopics = ArchivedTopicsStore(backend: backend, cache: transcripts)
         sharedLinks = SharedLinksStore(backend: backend)
         services = ServiceConnectionsStore(backend: backend)
-        appActions = AppActionsStore(backend: backend)
         taskChats.list.isMain = { [weak self] id in self?.isMainChat(id) ?? (id == conciergeChatID) }
-        // After a write from an app's menu, every screen shows the list as it now is.
-        appActions.reloadApps = { [weak self] in
-            guard let self, let apps = try? await self.backend.apps() else { return nil }
-            await self.shelve(AppLinks.mine(apps))
-            return apps
-        }
         keptRead = Task { [weak self] in await self?.showKept() }
     }
 
@@ -392,11 +375,6 @@ final class Workspace {
         set { withMutation(keyPath: \.newTopicFolders) { NewTopicFolders(host: host, defaults: defaults).save(newValue) } }
     }
 
-    /// The app a new topic chat's blank page picked (Choose app), which its
-    /// first message starts it as an app chat with; nil for a plain topic
-    /// chat. Kept while the app runs, as the web keeps it on its draft page.
-    var newTopicApp: InstalledApp?
-
     /// Starts a topic chat, then sends it its first message, in that order.
     /// Until the chat exists, the message is kept under the blank chat's
     /// draft key: a failed start or a kill does not lose it.
@@ -424,17 +402,15 @@ final class Workspace {
     func startEmptyTopicChat() async -> TranscriptStore? {
         startFailure = nil
         let folders = newTopicFolders
-        let appId = newTopicApp?.id
         let chat: ConciergeChat
         do {
-            chat = try await backend.startTopicChat(workingFolders: folders, appId: appId)
+            chat = try await backend.startTopicChat(workingFolders: folders)
         } catch {
             startFailure = SendFailure(error)
             return nil
         }
         // The chat holds them now; the next blank page starts with none.
         if !folders.isEmpty { newTopicFolders = [] }
-        newTopicApp = nil
         topics.add(chat)
         let store = topicStore(chat.id)
         store.beginEmpty()
@@ -442,23 +418,8 @@ final class Workspace {
         return store
     }
 
-    /// The person's app main chat with `appId`, when the list of topic chats
-    /// already holds it: it opens with no request.
-    func listedAppMainChat(_ appId: String) -> String? {
-        topics.chats.first { $0.appMain == true && $0.appId == appId }?.id
-    }
-
-    /// Opens the person's app main chat with `appId`, made on the server at
-    /// its first open, and lists it; answers its id, or nil when the server
-    /// could not.
-    func openAppMainChat(_ appId: String) async -> String? {
-        guard let chat = try? await backend.openAppMainChat(appId: appId) else { return nil }
-        topics.add(chat)
-        return chat.id
-    }
-
     /// App `appId` as the apps list last had it. One it does not hold, such
-    /// as an app that ships with Rome, which Apps leaves out, goes by `name`
+    /// as an app that ships with Rome, which the list leaves out, goes by `name`
     /// and the icon path the instance gives every app with one.
     func installedApp(_ appId: String, name: String? = nil) -> InstalledApp {
         if let app = apps.first(where: { $0.id == appId }) { return app }
@@ -467,24 +428,11 @@ final class Workspace {
     }
 
     /// The app a Concierge chat goes by, its icon and name in place of the
-    /// Agent's: an app chat's app, its main chat or a topic with it, and a
-    /// blank topic chat's (`chatId` nil) the app its page picked. Nil for
-    /// any other chat, the main Chat included.
+    /// Agent's: an app chat's app, its main chat or a topic with it. Nil for
+    /// any other chat, the main Chat and a blank one (`chatId` nil) included.
     func chatApp(_ chatId: String?) -> InstalledApp? {
-        guard let chatId else { return newTopicApp }
-        guard let chat = topicChat(chatId), let appId = chat.appId else { return nil }
+        guard let chatId, let chat = topicChat(chatId), let appId = chat.appId else { return nil }
         return installedApp(appId, name: chat.appMain == true ? chat.name : nil)
-    }
-
-    /// The app a tap on a chat's avatar opens: an app chat's, once the chat
-    /// exists and while the app has a page, as Apps opens it. One the apps
-    /// list does not hold, such as an app that ships with Rome, is opened at
-    /// `/full/apps/<id>`. Nil for a blank topic chat, a chat with no app and
-    /// a stopped app: the tap opens the Agent page then.
-    func headerApp(_ chatId: String?) -> InstalledApp? {
-        guard let chatId, let app = chatApp(chatId) else { return nil }
-        if apps.contains(where: { $0.id == app.id }) && app.fullHref == nil { return nil }
-        return app
     }
 
     /// A Concierge chat's settings, as the server has them.
@@ -697,7 +645,7 @@ final class Workspace {
         archivedTopics.refresh()
         Task {
             if role == .unknown { await readRole() }
-            // The widget shows this instance's apps, even before Apps opens.
+            // What app links and app chats are named and drawn by.
             if isGuardian, let apps = try? await backend.apps() { await shelve(AppLinks.mine(apps)) }
         }
         await openConcierge()
@@ -878,21 +826,17 @@ final class Workspace {
     }
 
     /// The guardian's apps as last read, on this launch or an earlier one:
-    /// Apps shows it at once when opened, and links in chat text look apps up
-    /// in it. Nil until the first read.
+    /// links in chat text and app chats look apps up in it. Nil until the
+    /// first read.
     private(set) var appsCache: [InstalledApp]?
     var apps: [InstalledApp] { appsCache ?? [] }
 
     /// Keeps the apps list; an unchanged list leaves it as it is, and a read
     /// that ends after its account did keeps nothing.
     func shelve(_ apps: [InstalledApp]) async {
-        guard backend.account.isCurrent else { return }
-        if appsCache != apps {
-            appsCache = apps
-            transcripts.keep(apps, as: .apps)
-        }
-        guard let instanceID else { return }
-        WidgetShelf.shared.shelve(apps, instanceId: instanceID, backend: backend, account: backend.account, by: self)
+        guard backend.account.isCurrent, appsCache != apps else { return }
+        appsCache = apps
+        transcripts.keep(apps, as: .apps)
     }
 
     func stop() {
@@ -985,14 +929,11 @@ final class AppModel {
                 connections.reportIfUnsent()
             }
             if !phase.isSignedIn { stackGame = nil }
-            // Signed out, however it came about: the widget offers to make an app.
-            if phase == .signedOut, oldValue != .signedOut { WidgetShelf.shared.clear() }
         }
     }
     private(set) var workspace: Workspace? {
         // Pictures belong to the workspace that loaded them. Every way in (a
-        // sign-in, a cached launch, a switch) names its instance here, which
-        // the widget's copy of the apps is filed under.
+        // sign-in, a cached launch, a switch) names its instance here.
         didSet {
             guard workspace !== oldValue else { return }
             // Pictures and opened files on disk stay only for the instance now open.
@@ -1003,10 +944,8 @@ final class AppModel {
             }
             workspace?.instanceID = currentInstanceID
             workspace?.topics.noteOnScreen(visibleChat)
-            // Only this workspace writes the widget's copy from now on.
-            WidgetShelf.shared.hand(to: workspace, instanceId: currentInstanceID)
-            // A widget link for the instance left behind is never followed.
-            if widgetRequest?.instanceId != currentInstanceID { widgetRequest = nil }
+            // A share for the instance left behind is never offered here.
+            if shareRequest?.instanceId != currentInstanceID { shareRequest = nil }
         }
     }
     private(set) var instances: [CloudInstance] = []
@@ -1039,23 +978,22 @@ final class AppModel {
     private var pendingPush: PushTarget?
     /// The instance whose stopped page shows, when a push led there.
     private var stoppedInstanceID: String?
-    /// A widget link for the shell to follow on the open instance: an app,
-    /// Apps or Chat. It waits here until the shell takes it, so a shell that
-    /// mounts after the link was routed (a sign-in, a switch) still follows
-    /// it; it belongs to one instance and is dropped anywhere else.
-    private(set) var widgetRequest: WidgetRequest?
-    /// A widget link waiting for an instance to open.
-    private var pendingLink: WidgetLink?
+    /// Asks the shell to show Send to for `share`. It waits here until the
+    /// shell takes it, so a shell that mounts after the share was routed (a
+    /// sign-in, a switch) still shows it; it belongs to one instance and is
+    /// dropped anywhere else.
+    private(set) var shareRequest: ShareRequest?
+    /// A share waiting for an instance to open.
+    private var pendingShare = false
     /// What another app shared, until the shell follows its link.
     private var share: IncomingShare?
-    /// The instance a waiting push or widget link is for, if any.
-    private var pendingInstanceID: String? { pendingPush?.instanceId ?? pendingLink?.instanceId }
+    /// The instance a waiting push is for, if any.
+    private var pendingInstanceID: String? { pendingPush?.instanceId }
 
-    /// Opening `instanceId` failed: a push or link waiting for it is dropped,
+    /// Opening `instanceId` failed: a push waiting for it is dropped,
     /// so it never pulls the guardian there after they open another.
     private func dropPending(for instanceId: String) {
         if pendingPush?.instanceId == instanceId { pendingPush = nil }
-        if pendingLink?.instanceId == instanceId { pendingLink = nil }
     }
 
     let cloud: CloudAuth
@@ -1204,10 +1142,6 @@ final class AppModel {
             openDemo(.visitor)
             return
         }
-        if environment["ROME_DEMO"] == "many-apps" {
-            openDemo(.manyApps)
-            return
-        }
         if environment["ROME_DEMO"] == "older-topics" {
             openDemo(.olderTopics)
             return
@@ -1299,11 +1233,7 @@ final class AppModel {
             // The push was for another instance, now open in its place.
             guard self.workspace === workspace else { return }
         }
-        if pendingLink != nil {
-            await routePendingLink()
-            // The link was for another instance, now open in its place.
-            guard self.workspace === workspace else { return }
-        }
+        routePendingShare()
         // On a good session, as the workspace's own start is: this Rome learns the phone's connections.
         reportsTo = workspace
         // Another Rome may be opening: it is told even what the last one was.
@@ -1536,11 +1466,10 @@ final class AppModel {
             // Left the page meanwhile: a quiet look changes nothing.
             if quietly, !phase.waitsOnAnInstance { return }
             take(list)
-            // A tapped push or widget link for a stopped instance: its stopped page at once.
+            // A tapped push for a stopped instance: its stopped page at once.
             if let wanted = pendingInstanceID, wanted == id,
                let target = list.first(where: { $0.id == wanted }), !target.isRunning {
                 pendingPush = nil
-                pendingLink = nil
                 showStopped(target)
                 return
             }
@@ -1763,10 +1692,9 @@ final class AppModel {
             await connections.reportNone(for: device)
             leaveAccount()
             pendingPush = nil
-            pendingLink = nil
+            pendingShare = false
             share = nil
-            widgetRequest = nil
-            WidgetShelf.shared.clear()
+            shareRequest = nil
             AppBadge.shared.clear()
             forgetAccountData()
             browserSignIn = nil
@@ -1808,7 +1736,7 @@ final class AppModel {
     }
 
     /// What this phone keeps for the signed-in account: drafts, kept chats,
-    /// pictures, opened files, recent apps, what apps' pages keep,
+    /// pictures, opened files, what apps' pages keep,
     /// update prompts already answered, the folded topic chats,
     /// the language last seen,
     /// voice input's notices, the last instance, and this phone's device
@@ -1822,7 +1750,6 @@ final class AppModel {
         ImageDiskCache.thumbnails.removeAll()
         OpenedFiles.shared.removeAll()
         LanguageSync.removeAll()
-        RecentApps.removeAll()
         UpdateBannerStore.removeAll()
         TopicChatsFold.removeAll()
         NewTopicFolders.removeAll()
@@ -2061,11 +1988,7 @@ final class AppModel {
             // The push was for another instance, now open in its place.
             guard self.workspace === workspace else { return }
         }
-        if pendingLink != nil {
-            await routePendingLink()
-            // The link was for another instance, now open in its place.
-            guard self.workspace === workspace else { return }
-        }
+        routePendingShare()
         // On a good session, as the workspace's own start is: this Rome learns the phone's connections.
         reportsTo = workspace
         // Another Rome may be opening: it is told even what the last one was.
@@ -2255,69 +2178,39 @@ final class AppModel {
         }
     }
 
-    // MARK: Widget links
+    // MARK: Shares
 
-    /// A tap on the widget waits while no instance is open, as a push does.
-    /// So does a share: `inbox` holds what it brought.
-    func openFromWidget(_ link: WidgetLink, inbox: ShareInbox? = .shared) async {
-        if link == .share {
-            // Any app can open the link: with nothing shared it does nothing.
-            guard let share = inbox.flatMap(IncomingShare.init(from:)) else { return }
-            self.share = share
-        }
-        // The tapped app shows, not the game over it.
+    /// What another app shared waits while no instance is open, as a push
+    /// does; `inbox` holds what it brought.
+    func openShare(inbox: ShareInbox? = .shared) async {
+        // Any app can open the link: with nothing shared it does nothing.
+        guard let share = inbox.flatMap(IncomingShare.init(from:)) else { return }
+        self.share = share
+        // Send to shows, not the game over it.
         stackGame = nil
-        pendingLink = link
-        // As a push does: the stopped page waits on this instance's upgrade,
-        // and a page with no instance open opens the link's (or any).
-        if workspace == nil, let id = link.instanceId, update.waitingInstanceID == id { return }
+        pendingShare = true
+        // As a push does: a page with no instance open opens one.
         if workspace == nil, phase.waitsOnAnInstance {
             signInError = nil
-            await openInstance(preferring: link.instanceId)
+            await openInstance(preferring: nil)
             return
         }
-        await routePendingLink()
+        routePendingShare()
     }
 
-    private func routePendingLink() async {
-        guard let link = pendingLink, phase == .ready, workspace != nil else { return }
-        pendingLink = nil
-        if case .app(let instanceId, _) = link {
-            if instanceId != currentInstanceID, !instances.contains(where: { $0.id == instanceId }) {
-                await refreshInstances()
-            }
-            switch PushRoute.decide(instanceId: instanceId, currentInstanceID: currentInstanceID, instances: instances) {
-            case .switchTo(let instance):
-                // As a push does: the link waits again for that instance.
-                pendingLink = link
-                await switchInstance(to: instance)
-                return
-            case .showStopped(let instance):
-                showStopped(instance)
-                return
-            case .openConcierge:
-                // An instance this account no longer lists: its apps are not
-                // here, so the open instance's Apps page shows.
-                if instanceId != currentInstanceID {
-                    request(.apps)
-                    return
-                }
-            }
-        }
-        request(link)
+    private func routePendingShare() {
+        guard pendingShare, phase == .ready, workspace != nil else { return }
+        pendingShare = false
+        shareRequest = ShareRequest(serial: (shareRequest?.serial ?? 0) + 1, instanceId: currentInstanceID)
     }
 
-    private func request(_ link: WidgetLink) {
-        widgetRequest = WidgetRequest(serial: (widgetRequest?.serial ?? 0) + 1, instanceId: currentInstanceID, link: link)
-    }
-
-    /// The shell of `instanceId` takes the waiting widget link, once. One
+    /// The shell of `instanceId` takes the waiting share request, once. One
     /// made for another instance stays for that instance's shell; a new
     /// workspace drops it (`workspace`).
-    func takeWidgetLink(for instanceId: String?) -> WidgetLink? {
-        guard let request = widgetRequest, request.instanceId == instanceId else { return nil }
-        widgetRequest = nil
-        return request.link
+    func takeShareRequest(for instanceId: String?) -> Bool {
+        guard let request = shareRequest, request.instanceId == instanceId else { return false }
+        shareRequest = nil
+        return true
     }
 
     /// The shell takes what was shared, once.

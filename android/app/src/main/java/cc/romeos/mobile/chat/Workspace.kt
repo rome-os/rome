@@ -112,7 +112,7 @@ class Workspace(
     val voiceProblem: StateFlow<String?> = _voiceProblem.asStateFlow()
 
     private val _voiceConversation = MutableStateFlow(false)
-    /** Whether this Rome offers a voice conversation: an empty message field shows its button. */
+    /** Whether this Rome offers a voice conversation: a chat's header shows its phone. */
     val voiceConversation: StateFlow<Boolean> = _voiceConversation.asStateFlow()
 
     /** The Rome's one voice conversation, which goes on whatever is on screen. */
@@ -235,7 +235,7 @@ class Workspace(
     /** The Agent page's tab, kept after the page closes, so the page draws it while it slides away. */
     val agentTab: StateFlow<AgentTab> = _agentTab.asStateFlow()
 
-    /** The Concierge chat's task list on screen: it lights the header's Tasks dot. */
+    /** The Concierge chat's task list, for its Agent page. */
     private val _tasks = MutableStateFlow<TaskListStore?>(null)
     val tasks: StateFlow<TaskListStore?> = _tasks.asStateFlow()
 
