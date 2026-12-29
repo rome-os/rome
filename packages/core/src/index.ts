@@ -1,3 +1,5 @@
+import { googlePlanCli } from "./core/google-plan-cli.js";
+import { createGeminiPilot } from "./core/gemini-pilot.js";
 import { Effect } from "effect";
 import { prepareConciergeBriefs } from "./concierge/brief-install.js";
 import { collectBriefCalendar } from "./concierge/brief-calendar.js";
@@ -1433,9 +1435,21 @@ async function main() {
     },
     loginKind: () => codexLoginKind(codexAccountService.login(), modelAccounts.read().openai),
   });
+  const cliPath = "/usr/local/bin/opencode";
+  const gemini =
+    config.personalGemini && existsSync(cliPath)
+      ? await googlePlanCli(join(getProfileDir(), "google-plan"), cliPath)
+          .then(async (cli) => {
+            const pilot = createGeminiPilot(cli);
+            await pilot.restore();
+            return pilot;
+          })
+          .catch(() => undefined)
+      : undefined;
   const modelResolver = createModelResolver({
     accounts: modelAccounts,
-    providers: [anthropicProvider, codexProvider],
+    providers: [anthropicProvider, codexProvider, ...(gemini ? [gemini.provider] : [])],
+    openCodeModels: gemini?.models,
     tierModels: createTierModelsSetting(settingsRepo),
     codexLogins: codexAccountService,
     defaults: defaultProviders,
@@ -3699,6 +3713,7 @@ async function main() {
       codexAccountService,
       claudeAccount,
       defaultProviders,
+      geminiPilot: gemini?.connection,
       nextModel: createNextModel({
         preview: (request) => modelResolver.preview(request),
         // The account's own report, read in memory: a chat read touches no credential.
@@ -4144,6 +4159,7 @@ async function main() {
   async function gracefulShutdown(signal: string) {
     if (shuttingDown) return;
     shuttingDown = true;
+    gemini?.close();
     const shutdownLog = createLogger("shutdown");
     shutdownLog.info("shutting down", { signal });
     // A connect still running ends now, so none grants while the rest drains.

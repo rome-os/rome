@@ -3420,7 +3420,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return answer({ error: String(error) }, 400);
     }
     const candidate = openCodeCandidate(body.largeModelSelection);
+    const pilot = candidate ? deps.geminiPilot : undefined;
+    const revision = pilot?.revision();
     if (candidate) {
+      if (deps.geminiPilot && !guardianSignedIn(await currentSessionActor()))
+        return answer({ error: "Unavailable" }, 403);
+      if (body.deviceFolder)
+        return answer({ error: "OpenCode chats do not support device folders." }, 400);
       if (body.reasoningEffort != null) return answer(unsupportedEffort, 400);
       if (body.agentName?.trim() && !isCoreMainAgentId(body.agentName.trim()))
         return answer({ error: "Choose this model in a new chat without an agent mention." }, 400);
@@ -3485,6 +3491,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     const storedAgentName = requestedAgent?.name ?? null;
 
+    if (pilot && !pilot.admit(id, revision)) return answer(newChatRequired, 409);
     await deps.webchatRepo.createSession(
       id,
       name,
@@ -4834,6 +4841,23 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (!session) return answer({ error: "Session not found" }, 404);
 
     const saved = openCodeCandidate(session.largeModelSelection);
+    if (
+      saved &&
+      deps.geminiPilot &&
+      (!guardianSignedIn(actor) || !guardianSignedIn(await currentSessionActor()))
+    )
+      return answer({ error: "Unavailable" }, 403);
+    if (saved && uploadedFiles.length)
+      return answer({ error: "OpenCode chats accept text only." }, 400);
+    const openCodePermit =
+      saved && deps.geminiPilot && guardianAsks(actor, saidBy) && !said.taskInput
+        ? deps.geminiPilot.permit(sessionId)
+        : undefined;
+    if (saved && deps.geminiPilot && !openCodePermit)
+      return answer(
+        { error: "Check your Gemini connection in Settings, then start a new chat." },
+        409,
+      );
     if (saved && body.reasoningEffort != null) return answer(unsupportedEffort, 400);
     const requested = body.largeModelSelection;
     if (
@@ -5093,6 +5117,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       : skillName
         ? { skillName, task: modelBasePrompt.trim() }
         : parseSlashSkillInvocation(modelBasePrompt, deps.skillCatalog);
+    if (saved && skillInvocation)
+      return answer({ error: "OpenCode chats do not support skills." }, 400);
     const slashSkillPrompt = skillInvocation
       ? isConciergeChat(session)
         ? buildConciergeSkillPrompt(skillInvocation)
@@ -5153,7 +5179,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // user message so the cached fixed part of the system prompt stays stable.
     // The session leaves out a block that did not change, so the input after
     // one with an open workspace says it closed with an empty block.
-    const openWorkspace = appChatId ? null : buildWorkspaceContextSection(body.workspace);
+    const openWorkspace = appChatId || saved ? null : buildWorkspaceContextSection(body.workspace);
     const workspaceSection =
       openWorkspace ?? (workspaceOpenIn.has(sessionId) ? EMPTY_WORKSPACE_CONTEXT : null);
     if (openWorkspace) workspaceOpenIn.add(sessionId);
@@ -5991,7 +6017,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         if (stream) emitToStream(stream, "input_status", status, `input:${status.inputId}`);
       },
     };
-    const input = { inputId, prompt: promptText, reasoningEffort };
+    const input = {
+      inputId,
+      prompt: promptText,
+      reasoningEffort,
+      ...(openCodePermit && { openCodePermit }),
+    };
     // Opening a model session can outlive Stop or the handoff's deadline.
     // Refuse the recorded input rather than replaying it as autonomous work.
     if (said.taskInput) {
