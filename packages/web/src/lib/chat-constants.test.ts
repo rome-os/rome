@@ -26,7 +26,7 @@ describe("runnable models", () => {
   });
 
   it("can name a saved OpenCode model without offering it on another login", () => {
-    const id = "opencode/google/gemini-3.8-flash";
+    const id = "opencode/google-ai-plan/gemini-4-neon";
     expect(canRunModel(id, null)).toBe(false);
     expect(canRunModel(id, signedIn(true, true, true))).toBe(false);
     expect(runnableLargeModelOptions(null, id).map((option) => option.id)).toContain(id);

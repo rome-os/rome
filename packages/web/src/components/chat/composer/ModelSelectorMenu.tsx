@@ -128,7 +128,9 @@ export function ModelSelectorMenu({
       return { rows: options, showAllRow: false };
     }
     const isCommon = (option: (typeof options)[number]) =>
-      COMMON_LARGE_MODEL_IDS.includes(option.id) || option.id === value;
+      option.providerId === "opencode" ||
+      COMMON_LARGE_MODEL_IDS.includes(option.id) ||
+      option.id === value;
     if (rowsShown === undefined) {
       const common = options.filter(isCommon);
       return { rows: common, showAllRow: common.length < options.length };

@@ -643,6 +643,9 @@ class ChatStore(
     /** The turns of the rows shown now, which share mode picks. */
     fun shareTurns(): ShareTurns = ShareTurns.of(messages, _state.value.rows)
 
+    /** Links of this chat's turns. They are made in the store's scope, so one made after its screen has gone is still revoked. */
+    fun shareLink(): ShareLink = ShareLink(sessionId, api, scope)
+
     /** The chain closes: the chat under it shows again as it was. */
     fun closeThread() {
         if (thread == null) return

@@ -10,6 +10,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -22,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -53,14 +56,16 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.Row as TranscriptRow
+import cc.romeos.mobile.chat.ShareLink
 import cc.romeos.mobile.chat.ShareTurns
 
 /**
  * Share mode of one chat: the guardian picks whole turns, as on iOS (`ChatShareFlow`), and makes
- * an image of them on this phone (docs/domains/chats.md#share-image).
+ * a public link of them ([ShareLink]) or an image on this phone (docs/domains/chats.md#share-image).
+ * `turns` are the chat's as it shows them now.
  */
 @Stable
-class ShareMode {
+class ShareMode(val link: ShareLink, private val turns: () -> ShareTurns) {
     /** The turns picked; null outside share mode. */
     var picked by mutableStateOf<Set<String>?>(null)
         private set
@@ -69,32 +74,46 @@ class ShareMode {
     var drawing by mutableStateOf(false)
         private set
 
-    /** Why the last image was not made, over the button. */
-    var error by mutableStateOf<Int?>(null)
-        private set
+    private var imageError by mutableStateOf<Int?>(null)
+
+    /** Why the last link or image was not made, over the buttons. */
+    val error: Int? get() = imageError ?: link.error
 
     /** The image made, up in its preview over share mode. */
     var image by mutableStateOf<ChatImage?>(null)
 
     val selecting: Boolean get() = picked != null
 
-    fun begin(turn: String) = pick(setOf(turn))
+    /** Share mode with `turn` picked, or none yet. */
+    fun begin(turn: String?) {
+        link.begin()
+        pick(setOfNotNull(turn))
+    }
 
     fun toggle(turn: String) {
         val now = picked ?: return
         pick(if (turn in now) now - turn else now + turn)
     }
 
-    fun cancel() = pick(null)
+    fun cancel() {
+        if (selecting) pick(null)
+    }
 
     private fun pick(turns: Set<String>?) {
         picked = turns
         drawing = false
-        error = null
+        imageError = null
+        link.pick(if (turns.isNullOrEmpty()) emptyList() else this.turns().inOrder(turns))
     }
 
-    fun create() {
-        error = null
+    fun createLink(agentName: String?) {
+        imageError = null
+        link.create(agentName)
+    }
+
+    fun createImage() {
+        imageError = null
+        link.clearError()
         drawing = true
     }
 
@@ -105,7 +124,7 @@ class ShareMode {
 
     fun failed(@StringRes why: Int) {
         drawing = false
-        error = why
+        imageError = why
     }
 }
 
@@ -170,11 +189,17 @@ fun ShareRow(share: ShareMode, turns: ShareTurns, row: TranscriptRow, gap: Dp, s
 
 @Composable
 private fun BoxScope.CheckCircle(on: Boolean, place: CirclePlace) {
-    val colors = MaterialTheme.colorScheme
     val at = if (place == CirclePlace.Corner) Modifier.align(Alignment.TopStart).offset((-8).dp, (-8).dp) else Modifier.align(Alignment.CenterStart).offset(x = 4.dp)
+    ShareCheck(on, at, solid = place == CirclePlace.Corner)
+}
+
+/** Share mode's check: an empty ring, or filled with a check. `solid` hides what lies under the ring. */
+@Composable
+internal fun ShareCheck(on: Boolean, modifier: Modifier = Modifier, solid: Boolean = false) {
+    val colors = MaterialTheme.colorScheme
     Box(
-        at.size(22.dp)
-            .background(if (on) colors.primary else if (place == CirclePlace.Corner) colors.background else Color.Transparent, CircleShape)
+        modifier.size(22.dp)
+            .background(if (on) colors.primary else if (solid) colors.background else Color.Transparent, CircleShape)
             .then(if (on) Modifier else Modifier.border(1.5.dp, colors.outline, CircleShape)),
         contentAlignment = Alignment.Center,
     ) {
@@ -208,9 +233,10 @@ private fun Capsule(modifier: Modifier = Modifier, onClick: (() -> Unit)? = null
     }
 }
 
-/** Over the composer in share mode: Create image, off while nothing picked can be drawn. */
+/** Over the composer in share mode: the files that go with a link, then Create link and Create image, which is off while nothing picked can be drawn (`drawable`). */
 @Composable
-fun ShareFooter(share: ShareMode, enabled: Boolean, modifier: Modifier = Modifier) {
+fun ShareFooter(share: ShareMode, drawable: Boolean, agentName: String?, modifier: Modifier = Modifier) {
+    val link = share.link
     val page = MaterialTheme.colorScheme
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -222,16 +248,39 @@ fun ShareFooter(share: ShareMode, enabled: Boolean, modifier: Modifier = Modifie
                 Text(stringResource(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
             }
         }
-        Button(
-            onClick = share::create,
-            enabled = enabled && !share.drawing,
-            shapes = ButtonDefaults.shapes(),
-            // Off, Material's button lets the rows under it show through.
-            colors = ButtonDefaults.buttonColors(disabledContainerColor = page.onSurface.copy(alpha = 0.12f).compositeOver(page.background)),
-            modifier = Modifier.widthIn(max = 400.dp).fillMaxWidth().heightIn(min = 52.dp).testTag("share-image"),
-        ) {
-            if (share.drawing) CircularProgressIndicator(Modifier.padding(end = 10.dp).size(18.dp), strokeWidth = 2.dp)
-            Text(stringResource(if (share.drawing) R.string.creating_image else R.string.create_image), style = MaterialTheme.typography.titleMedium)
+        ShareFilesRow(link, enabled = !link.creating && !share.drawing, Modifier.widthIn(max = ACTIONS_WIDTH))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.widthIn(max = ACTIONS_WIDTH)) {
+            val size = Modifier.weight(1f).heightIn(min = 52.dp)
+            // Off, Material's buttons let the rows under them show through.
+            val off = page.onSurface.copy(alpha = 0.12f).compositeOver(page.background)
+            FilledTonalButton(
+                onClick = { share.createLink(agentName) },
+                enabled = !share.picked.isNullOrEmpty() && !link.listing && !link.creating && !share.drawing,
+                shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.filledTonalButtonColors(disabledContainerColor = off),
+                contentPadding = ACTION_PADDING,
+                modifier = size.testTag("share-link"),
+            ) {
+                if (link.creating) ActionSpinner()
+                Text(stringResource(R.string.create_link), style = MaterialTheme.typography.titleMedium)
+            }
+            Button(
+                onClick = share::createImage,
+                enabled = drawable && !link.creating && !share.drawing,
+                shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.buttonColors(disabledContainerColor = off),
+                contentPadding = ACTION_PADDING,
+                modifier = size.testTag("share-image"),
+            ) {
+                if (share.drawing) ActionSpinner()
+                Text(stringResource(if (share.drawing) R.string.creating_image else R.string.create_image), style = MaterialTheme.typography.titleMedium)
+            }
         }
     }
 }
+
+private val ACTIONS_WIDTH = 480.dp
+private val ACTION_PADDING = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+
+@Composable
+private fun ActionSpinner() = CircularProgressIndicator(Modifier.padding(end = 10.dp).size(18.dp), strokeWidth = 2.dp)

@@ -197,7 +197,7 @@ class DevicePickerTest {
         val task = ChatStore("c1", api, live, scope, concierge = false)
         var concierge by mutableStateOf(true)
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
-            host.get().setContent { RomeTheme { wrap { Composer(if (concierge) store else task, space, running = false) {} } } }
+            host.get().setContent { RomeTheme { wrap { Composer(if (concierge) store else task, space, running = false, hold = rememberHoldPress(), holdFits = true) {} } } }
             host.windowFocusChanged(true)
             test(store, space) { concierge = it }
         }

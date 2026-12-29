@@ -64,8 +64,11 @@ export function fileCommentText(comment: DraftComment & { file: FileQuoteSource 
 export function foldSourcedComments(
   text: string,
   comments: DraftComment[],
+  omitSources = false,
 ): { text: string; comments: DraftComment[] } {
   const sourced = comments.flatMap((comment) => {
+    if (omitSources && (comment.app || comment.file))
+      return [blockQuote(comment.quotes.map((q) => q.quote).join("\n")), comment.note.trim()];
     if (comment.app) return [appCommentText(comment as DraftComment & { app: AppQuoteSource })];
     if (comment.file) return [fileCommentText(comment as DraftComment & { file: FileQuoteSource })];
     return [];

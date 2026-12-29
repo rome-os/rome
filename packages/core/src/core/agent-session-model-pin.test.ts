@@ -126,7 +126,7 @@ describe("agent model pins through Sessions", () => {
             anthropic.provider,
             ...(openCode ? [openCode.provider] : []),
           ],
-          openCodeModels: new Set(["google/gemini-3.8-flash"]),
+          openCodeModels: new Set(["google-ai-plan/gemini-4-neon"]),
           accounts: fakeAccounts(() => state),
           codexLogins: {
             login: () =>
@@ -195,7 +195,7 @@ describe("agent model pins through Sessions", () => {
     const manager = createManager();
     const init = {
       workingDir: directory,
-      selectionId: "opencode/google/gemini-3.8-flash" as const,
+      selectionId: "opencode/google-ai-plan/gemini-4-neon" as const,
       threadContext: { channel: "webchat", threadId: "test" },
     };
     const session = await manager.open(key, init);
@@ -268,7 +268,7 @@ describe("agent model pins through Sessions", () => {
     openCode = worker;
     const session = await createManager().open(key, {
       workingDir: directory,
-      selectionId: "opencode/google/gemini-3.8-flash",
+      selectionId: "opencode/google-ai-plan/gemini-4-neon",
     });
     const states: string[] = [];
     let next: ReturnType<typeof session.submit> | undefined;
@@ -300,7 +300,7 @@ describe("agent model pins through Sessions", () => {
     openCode = createProvider("opencode");
     const session = await createManager().open(key, {
       workingDir: directory,
-      selectionId: "opencode/google/gemini-3.8-flash",
+      selectionId: "opencode/google-ai-plan/gemini-4-neon",
     });
     const native = await openCode.openSession.mock.results[0]!.value;
     const send = rs.spyOn(native, "sendUserInput").mockResolvedValueOnce(undefined);

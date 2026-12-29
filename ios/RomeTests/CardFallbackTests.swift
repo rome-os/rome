@@ -56,6 +56,23 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
         #expect(row(["other": .object([:])]) == .webOnly(id: "m:0", kind: .connectService, done: false))
     }
 
+    /// A voice conversation leaves a line of text, not a card to open on the web.
+    @Test func aVoiceConversationIsAQuietLine() {
+        #expect(parts([["type": "voice_call", "seconds": 7]]) == [.voiceCall(seconds: 7)])
+        #expect(rows([["type": "voice_call", "seconds": 7]]) == [.voiceCall(id: "m:0", seconds: 7)])
+        #expect(MessagePart.voiceCallText(seconds: 7) == "Voice conversation 0:07")
+        #expect(MessagePart.voiceCallText(seconds: 125) == "Voice conversation 2:05")
+        #expect(MessagePart.voiceCallText(seconds: 3725) == "Voice conversation 1:02:05")
+        // One without its length draws nothing, as on the web.
+        #expect(rows([["type": "voice_call"]]).isEmpty)
+    }
+
+    /// It settles nothing: a failed turn before it still says so.
+    @Test func aVoiceConversationKeepsTheErrorBeforeIt() {
+        let error: [String: Any] = ["type": "error", "error": "limit"]
+        #expect(rows([error, ["type": "voice_call", "seconds": 7]]).map(\.id) == ["m:0", "m:1"])
+    }
+
     /// A newer server's part this build does not know is a row, not a gap.
     @Test func anUnknownPartIsJustACard() {
         #expect(parts([["type": "poll_card", "question": "?"]]) == [.webOnly(.unknown)])

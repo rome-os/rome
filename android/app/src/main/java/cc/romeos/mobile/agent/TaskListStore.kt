@@ -337,7 +337,7 @@ class OutputsStore(
     }
 
     /** A link's `url` on the instance, made absolute against its origin. */
-    fun url(path: String): String = if ("://" in path) path else InstanceApi.originOf(api.originUrl) + path
+    fun url(path: String): String = api.linkUrl(path)
 
     private fun patch(id: String, change: (ChatOutput) -> ChatOutput) {
         _state.update { state -> state.copy(outputs = state.outputs.map { if (it.id == id) change(it) else it }) }

@@ -4,9 +4,8 @@ import SwiftUI
 
 /// The capsule composer: a growing text field and one round control in
 /// Send's place, as in ChatGPT and Claude. It is Send once there is something
-/// to send; otherwise Stop while a turn runs, or the voice conversation where
-/// one is offered; during a conversation, its end, which moves before Mute
-/// while typed words wait to be sent.
+/// to send; otherwise Stop while a turn runs; during a voice conversation, its
+/// end, which moves before Mute while typed words wait to be sent.
 struct Composer: View {
     @Binding var text: String
     let placeholder: String
@@ -25,24 +24,22 @@ struct Composer: View {
     /// The chat this field writes in, so voice input stopped by leaving it
     /// says why on return; nil keeps no such notice.
     var voiceKey: String? = nil
-    /// Which field this is, for the voice input start's signpost. Chat and
-    /// topic chats also offer a voice conversation; a task chat does not.
+    /// Which field this is, for the voice input start's signpost.
     var voiceField: VoiceInputField = .chat
     /// False while the field's chat is covered or hidden but still mounted
     /// (Chat under another section, a sheet, the drawer): listening stops.
     var onScreen = true
-    /// False while the field writes in a thread or replies to one message. A
-    /// voice conversation's turns go to the chat itself, where the thread
-    /// would not show them, so none is offered then.
-    var conversationHere = true
     /// Comments wait for the send: a message of comments alone is one too.
     var hasComments = false
     /// The chat that shows a voice conversation's words as they are heard.
     var voiceWords: VoiceConversationWords? = nil
     /// The instance's one voice conversation (`Workspace.voiceConversation`),
-    /// wherever it talks; nil (demo data, previews) offers none. It outlives
-    /// this field: leaving the chat does not end it.
+    /// wherever it talks; nil in previews. It outlives this field: leaving the
+    /// chat does not end it.
     var call: VoiceConversationController? = nil
+    /// Counts taps on the header's phone (`ChatHeader.onCall`): each starts a
+    /// voice conversation in this field's chat.
+    var callRequests = 0
     /// A new topic chat's blank page, which has no chat yet: a voice
     /// conversation started here makes it. nil elsewhere.
     var newChat: NewChatConversation? = nil
@@ -169,19 +166,6 @@ struct Composer: View {
         return call.notice
     }
 
-    /// Whether this field offers a voice conversation: Chat and topic chats,
-    /// a new one's blank page included, on an instance that offers one,
-    /// outside a thread or a reply.
-    /// One at a time: none is offered while one runs in another chat.
-    private var offersConversation: Bool {
-        guard let call else { return false }
-        return Self.offersConversation(field: voiceField, chat: conversationKey, available: voiceInput?.conversationAvailable ?? false, here: conversationHere, running: call.active)
-    }
-
-    static func offersConversation(field: VoiceInputField, chat: String?, available: Bool, here: Bool, running: Bool = false) -> Bool {
-        field != .taskChat && chat != nil && available && here && !running
-    }
-
     /// Voice input shows where the instance offers it, except while a voice
     /// conversation runs: it would take the conversation's microphone.
     private var showsVoiceInput: Bool { (voiceInput?.available ?? false) && !(call?.active ?? false) }
@@ -236,6 +220,7 @@ struct Composer: View {
         .onChange(of: showsModel) { _, shows in if !shows { choosingModel = false } }
         .onChange(of: text) { choosingModel = false }
         .onChange(of: onScreen) { choosingModel = false }
+        .onChange(of: callRequests) { requestConversation() }
         .sensoryFeedback(.selection, trigger: model?.store.pickingModel) { _, picking in picking != nil }
     }
 
@@ -519,9 +504,36 @@ struct Composer: View {
         }
     }
 
-    /// Voice input, and Send's place: Send, or the turn's stop, or the voice
-    /// conversation. During a voice conversation: Mute, and its end in Send's
-    /// place; typed words to send put Send there and End before Mute.
+    /// The header's phone was tapped. Voice input and the conversation would
+    /// share the microphone, so listening ends first, and the conversation
+    /// starts once its last words are in the field, which keeps them.
+    private func requestConversation() {
+        // During a hold, the finger decides what happens to the words.
+        guard onScreen, !voice.holding else { return }
+        if voice.active {
+            tapDictated = false
+            voice.stopAndSend { startConversation() }
+        } else {
+            startConversation()
+        }
+    }
+
+    private func startConversation() {
+        guard let voiceInput, let call else { return }
+        focused = false
+        hint = nil
+        // Listening's old notice would hide what the conversation says.
+        voice.edited(service: voiceInput, chat: voiceKey)
+        if let voiceKey {
+            call.start(service: voiceInput, chat: voiceKey, words: voiceWords)
+        } else if let newChat {
+            call.start(service: voiceInput, draft: newChat.draft, makeChat: newChat.make)
+        }
+    }
+
+    /// Voice input, and Send's place: Send, or the turn's stop. During a voice
+    /// conversation: Mute, and its end in Send's place; typed words to send
+    /// put Send there and End before Mute.
     @ViewBuilder private var controls: some View {
         if callHere, let call {
             Group {
@@ -657,7 +669,7 @@ struct Composer: View {
 
     /// What Send's place holds now: see `slotControl`.
     private var slotHolds: SlotControl? {
-        Self.slotControl(hasDraft: hasDraft, turnRuns: stopVisible, listening: voice.active, offersConversation: offersConversation, inConversation: callHere)
+        Self.slotControl(hasDraft: hasDraft, turnRuns: stopVisible, listening: voice.active, inConversation: callHere)
     }
     /// Whether Send's place takes room now: see `slotTakesRoom`.
     private var slotRoom: Bool {
@@ -686,22 +698,6 @@ struct Composer: View {
             .accessibilityLabel("Stop")
             .buttonStyle(PressScaleStyle(scale: 0.9))
             .transition(.scale.combined(with: .opacity))
-        case .voice:
-            if let voiceInput, voiceKey != nil || newChat != nil {
-                VoiceConversationButton {
-                    tapSlot(.voice) {
-                        focused = false
-                        // Listening's old notice would hide what the conversation says.
-                        voice.edited(service: voiceInput, chat: voiceKey)
-                        if let voiceKey {
-                            call?.start(service: voiceInput, chat: voiceKey, words: voiceWords)
-                        } else if let newChat {
-                            call?.start(service: voiceInput, draft: newChat.draft, makeChat: newChat.make)
-                        }
-                    }
-                }
-                .transition(.scale.combined(with: .opacity))
-            }
         case .end:
             if let call {
                 VoiceConversationEndButton { tapSlot(.end) { call.end() } }
@@ -719,16 +715,15 @@ struct Composer: View {
 
     /// What Send's place holds: Send once there is something to send, during
     /// a voice conversation too; otherwise the conversation's end while one
-    /// talks in this chat, Stop while a turn runs, or the voice conversation
-    /// where one is offered. While listening, the field's stop is the voice
-    /// control's, and an empty field holds nothing here.
-    static func slotControl(hasDraft: Bool, turnRuns: Bool, listening: Bool, offersConversation: Bool, inConversation: Bool = false) -> SlotControl? {
+    /// talks in this chat, or Stop while a turn runs. While listening, the
+    /// field's stop is the voice control's, and an empty field holds nothing
+    /// here.
+    static func slotControl(hasDraft: Bool, turnRuns: Bool, listening: Bool, inConversation: Bool = false) -> SlotControl? {
         if hasDraft { return .send }
         // A voice conversation stops Rome itself, by talking over it.
         if inConversation { return .end }
         if listening { return nil }
-        if turnRuns { return .stop }
-        return offersConversation ? .voice : nil
+        return turnRuns ? .stop : nil
     }
 
     /// Whether Send's place takes room. Only what it holds does: an empty
@@ -736,7 +731,7 @@ struct Composer: View {
     /// Send shows, as on the web. Listening keeps the room the place had when
     /// it began (`roomAtStart`), so voice input stays under the finger that
     /// stops it: words heard bring no Send into an empty place, and where Stop
-    /// or the conversation stood, an empty place of the same size stays.
+    /// stood, an empty place of the same size stays.
     /// A send keeps the room until its turn's Stop shows (`awaitingStop`): a
     /// task chat marks its turn running only once the server has the message,
     /// and voice input would slide to the edge and back, with Stop arriving
@@ -777,7 +772,7 @@ struct Composer: View {
 
     /// Runs a tap on Send's place, unless it is the second tap of a double
     /// tap: what the first tap did changed the control there, so the second
-    /// would stop the turn a send started, or end the conversation a tap began.
+    /// would stop the turn a send started, or listen as a conversation ends.
     private func tapSlot(_ control: SlotControl, _ act: () -> Void) {
         let now = Date()
         guard !Self.dropsSlotTap(control, at: now, after: lastSlotTap) else { return }
@@ -787,7 +782,7 @@ struct Composer: View {
 
     /// What Send's place holds, and `listen` for voice input once the place
     /// has folded away beside it: see `slotTakesRoom`.
-    enum SlotControl { case send, stop, voice, end, listen }
+    enum SlotControl { case send, stop, end, listen }
 
     struct SlotTap {
         let control: SlotControl

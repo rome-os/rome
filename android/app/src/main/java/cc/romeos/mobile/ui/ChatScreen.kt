@@ -91,6 +91,7 @@ import cc.romeos.mobile.chat.ShareTurns
 import cc.romeos.mobile.chat.TopicList
 import cc.romeos.mobile.chat.LoadBar
 import cc.romeos.mobile.chat.Workspace
+import cc.romeos.mobile.chat.sendLink
 import cc.romeos.mobile.agent.ActivityLine
 import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.apps.ChatApps
@@ -288,7 +289,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                             workspace = workspace,
                                             mainChatApp = shownApp?.takeIf { chat?.appMain == true },
                                             drawerVisible = drawerVisible,
-                                            header = { modifier, onCloseThread ->
+                                            header = { modifier, onCloseThread, onShare ->
                                                 FloatingChatHeader(
                                                     name = shownApp?.name ?: agentDisplayName(agentName),
                                                     line = ActivityLine.of(activity[current.sessionId]),
@@ -306,6 +307,8 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                     modifier = modifier,
                                                     menuDot = !listOpen && TopicList.hasUnread(chats, besides = current.sessionId),
                                                     onSettings = if (current.blank || isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
+                                                    // A chat on a connection is shared on its platform, not from here.
+                                                    onShare = onShare.takeIf { connection == null },
                                                     opening = opening,
                                                     tile = shownApp?.let { { size -> AppIcon(workspace, it.id, it.name, size) } },
                                                     // A blank page's app has no chat with it yet: the Agent page.
@@ -373,7 +376,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                             workspace = workspace,
                                             mainChatApp = shownApp,
                                             // The same header as from the drawer, with Back; its avatar goes back to the app under it.
-                                            header = { modifier, onCloseThread ->
+                                            header = { modifier, onCloseThread, onShare ->
                                                 FloatingChatHeader(
                                                     name = shownApp.name,
                                                     line = ActivityLine.of(activity[chat.sessionId]),
@@ -385,6 +388,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                     modifier = modifier,
                                                     zoomSource = chat,
                                                     onSettings = { workspace.openChatSettings(ChatSettingsRequest(chat.sessionId, appMain = true)) },
+                                                    onShare = onShare,
                                                     tile = { size -> AppIcon(workspace, shownApp.id, shownApp.name, size) },
                                                     onOpenApp = if (ChatApps.opens(shownApp, apps)) { { openApp(shownApp) } } else null,
                                                     backs = true,
@@ -457,9 +461,10 @@ fun ChatScreen(
     actions: @Composable RowScope.() -> Unit = {},
     /**
      * A header floating over the transcript (a Concierge chat's), in place of the top app bar.
-     * While a reply chain is in focus it gets the chain's close action.
+     * While a reply chain is in focus it gets the chain's close action, and once the chat has a
+     * turn to share, the action that opens share mode.
      */
-    header: (@Composable (Modifier, (() -> Unit)?) -> Unit)? = null,
+    header: (@Composable (Modifier, (() -> Unit)?, (() -> Unit)?) -> Unit)? = null,
     /** Drawn in place of the composer, as an archived chat's Unarchive bar. */
     footer: (@Composable () -> Unit)? = null,
     /** A line just above the composer, part of its bar: the "updated" notice. */
@@ -496,7 +501,9 @@ fun ChatScreen(
     var layer by remember(store) { mutableStateOf<ThreadView?>(null) }
     if (thread != null) layer = thread
     ThreadBackHandler(drawerVisible, thread != null, store::closeThread)
-    val share = remember(store) { ShareMode() }
+    val share = remember(store) { ShareMode(store.shareLink(), store::shareTurns) }
+    // Leaving the chat ends share mode, so a link still being made is revoked.
+    DisposableEffect(share) { onDispose(share::cancel) }
     val turns = remember(state.rows) { store.shareTurns() }
     val sharing = share.selecting
     BackHandler(enabled = sharing && !drawerVisible, onBack = share::cancel)
@@ -510,8 +517,8 @@ fun ChatScreen(
     // On a landscape cover screen the keyboard can push the editor under the header.
     val compact = LocalWindowInfo.current.containerDpSize.height < WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND.dp
     val compactEditing = compact && WindowInsets.isImeVisible
-    // A message's Share: share mode with its turn picked.
-    val onShare: (String) -> Unit = { turn ->
+    // Share mode: from a message's Share with its turn picked, from the header's with none yet.
+    val onShare: (String?) -> Unit = { turn ->
         focusManager.clearFocus()
         TextSelection.current.end()
         store.closeThread()
@@ -521,11 +528,35 @@ fun ChatScreen(
     // An older page on its way can hold the start of a picked turn, so the image waits for it.
     if (share.drawing && !state.loadingOlder) ChatImageStage(imageRows, onMade = share::made, onFailed = share::failed)
     share.image?.let { ChatImagePreview(it, onClose = { share.image = null }) }
+    if (share.link.showingFiles) ShareFilesSheet(share.link)
+    // The link made goes to the system's share sheet, and share mode ends.
+    val context = LocalContext.current
+    share.link.made?.let { link ->
+        LaunchedEffect(link) {
+            share.link.made = null
+            share.cancel()
+            sendLink(context, workspace.api.linkUrl(link.url), link.title)
+        }
+    }
+    val shareAs by workspace.agentName.collectAsStateWithLifecycle()
     val body: @Composable (Modifier, Dp) -> Unit = { modifier, top ->
         // The composer floats over the transcript's foot, as on iOS: the transcript runs on under
         // it, seen blurred through its glass, and its last row rests above it.
         val backdrop = rememberBackdrop()
         var composerHeight by remember { mutableStateOf(0.dp) }
+        // Share mode's footer can stand taller than the composer, so the rows get room to scroll
+        // clear of it. The rows on screen hold still as that room comes and goes.
+        var shareHeight by remember { mutableStateOf(0.dp) }
+        val foot = maxOf(composerHeight, shareHeight)
+        val makeRoom: (Dp) -> Unit = { height ->
+            val more = with(density) { (maxOf(composerHeight, height) - maxOf(composerHeight, shareHeight)).roundToPx() }
+            if (more != 0) {
+                val offset = list.firstVisibleItemScrollOffset + more
+                list.requestScrollToItem(list.firstVisibleItemIndex, offset)
+                if (height == 0.dp && list.firstVisibleItemIndex == 0 && offset <= 0) scroll.follow(true)
+            }
+            shareHeight = height
+        }
         // The load bar's height with its gap, while it shows: what is under the header starts below it.
         var barMeasured by remember { mutableStateOf(0.dp) }
         val barHeight = if (LoadBar.of(state) != null) barMeasured else 0.dp
@@ -534,6 +565,7 @@ fun ChatScreen(
         val underHeader = top + if (call.runsElsewhere(store.sessionId) && !compactEditing) returnMeasured else 0.dp
         val chatTop = underHeader + barHeight
         val chatTopPx = with(density) { chatTop.roundToPx() }
+        val hold = rememberHoldPress()
         BoxWithConstraints(modifier.imePadding()) {
             // The conversation keeps one centered column of the readable width at most; the lists
             // still run the page's full width, so a drag anywhere on it scrolls them.
@@ -577,7 +609,7 @@ fun ChatScreen(
                             onQuote = onQuote,
                             scroll = scroll,
                             top = chatTop,
-                            bottom = composerHeight,
+                            bottom = foot,
                             side = side,
                             handoff = handoff,
                             covered = layer != null,
@@ -606,7 +638,7 @@ fun ChatScreen(
                     else -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 3.dp)
                 }
                 if (state.loaded && layer == null) {
-                    BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight + 8.dp))
+                    BackToBottomButton(scroll, list, Modifier.align(Alignment.BottomCenter).padding(bottom = foot + 8.dp))
                     TrackUnreadLine(list, store.unreadPill, UnreadLine.index(state), chatTopPx)
                     UnreadPillButton(
                         store = store,
@@ -653,11 +685,14 @@ fun ChatScreen(
                 // A failed action's notice slides down under the header for a few seconds, below the load bar (iOS `TranscriptBanners`).
                 ChatNoticeBanner(state.notice, Modifier.align(Alignment.TopCenter).padding(top = chatTop + 8.dp, start = side, end = side))
                 // Notices sit over the composer, over the back-to-bottom button while one shows.
-                SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter).padding(bottom = composerHeight).widthIn(max = Layout.ReadableWidth))
+                SnackbarHost(LocalNotices.current, Modifier.align(Alignment.BottomCenter).padding(bottom = foot).widthIn(max = Layout.ReadableWidth))
             }
             // Measure the room below the header in this pane after the keyboard opens.
             // Keep the field and Send at the bottom and let long previews scroll above them.
-            val room = Layout.composerLimit((maxHeight - chatTop).coerceAtLeast(0.dp), newTopic = store.blank)
+            // A hold needs all of that room for its arc.
+            val available = (maxHeight - chatTop).coerceAtLeast(0.dp)
+            val room = if (hold.aloft) available else Layout.composerLimit(available, newTopic = store.blank)
+            HoldArcView(hold, Modifier.matchParentSize())
             Box(
                 Modifier.align(Alignment.BottomCenter).widthIn(max = Layout.ReadableWidth).heightIn(max = room)
                     .onSizeChanged { composerHeight = with(density) { it.height.toDp() } },
@@ -675,6 +710,8 @@ fun ChatScreen(
                             inThread = layer != null,
                             chatName = listed?.takeUnless { it.main }?.name?.trim()?.ifEmpty { null },
                             compactEditing = compactEditing,
+                            hold = hold,
+                            holdFits = available >= HoldArc.FITS.dp,
                             onSent = {
                                 // The guardian's own message brings the list to it. Under a reply chain the
                                 // chat stays where it is; the chain shows the send at its end.
@@ -686,9 +723,15 @@ fun ChatScreen(
                         )
                     }
                     if (sharing) {
+                        DisposableEffect(share) { onDispose { makeRoom(0.dp) } }
                         // As tall as the composer, which nothing reaches meanwhile. The footer may stand taller, over the rows.
                         Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { } }) {
-                            ShareFooter(share, enabled = imageRows.isNotEmpty(), Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true))
+                            ShareFooter(
+                                share,
+                                drawable = imageRows.isNotEmpty(),
+                                agentName = shareAs,
+                                Modifier.wrapContentHeight(Alignment.Bottom, unbounded = true).onSizeChanged { makeRoom(with(density) { it.height.toDp() }) },
+                            )
                         }
                     }
                 }
@@ -727,7 +770,7 @@ fun ChatScreen(
             if (sharing) {
                 ShareBar(share)
             } else if (!compactEditing) {
-                header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null)
+                header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null, if (turns.turnOfRow.isEmpty()) null else ({ onShare(null) }))
             }
         }
     }

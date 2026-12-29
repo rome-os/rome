@@ -30,6 +30,7 @@ class ShareTurnsTest {
     fun `a turn is the question and its replies, or a message the Agent started`() {
         assertEquals(mapOf("u1:0" to "t1", "a1:0" to "t1", "a2:0" to "t1", "a3:0" to "t2"), turns.turnOfRow)
         assertEquals(setOf("u1:0", "a3:0"), turns.leadRows)
+        assertEquals(listOf("t1", "t2"), turns.inOrder(setOf("t2", "t1", "gone")))
     }
 
     @Test
