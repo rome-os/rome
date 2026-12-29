@@ -581,14 +581,14 @@ final class StubBackend: RomeBackend {
         for other in ["https://me.romeos.cc/chat/t1", "https://me.romeos.cc/apps", "https://example.com/chat"] { #expect(!new(other), "\(other)") }
     }
 
-    /// A frame in the app's page shows other sites, the app and files apps serve, never the dashboard.
+    /// A frame in the app's page shows other sites, the API and files apps
+    /// serve, never the dashboard, whose router the view cannot see move.
     @Test func aFrameNeverShowsTheDashboard() {
-        let habits = InstalledApp(id: "habits", fullHref: "/full/apps/habits")
-        func frames(_ url: String) -> Bool { AppLinks.mayFrame(URL(string: url)!, in: habits, origin: origin) }
-        for url in ["https://www.youtube.com/embed/x", "https://me.romeos.cc/app-assets/habits/1/demo.html", "https://me.romeos.cc/full/apps/habits/week", "https://me.romeos.cc/api/apps/habits/chart", "about:srcdoc", "blob:https://me.romeos.cc/1"] {
+        func frames(_ url: String) -> Bool { AppLinks.mayFrame(URL(string: url)!, origin: origin) }
+        for url in ["https://www.youtube.com/embed/x", "https://me.romeos.cc/app-assets/habits/1/demo.html", "https://me.romeos.cc/api/apps/habits/chart", "about:srcdoc", "blob:https://me.romeos.cc/1"] {
             #expect(frames(url), "\(url)")
         }
-        for url in ["https://me.romeos.cc/", "https://me.romeos.cc/apps", "https://me.romeos.cc/apps/habits", "https://me.romeos.cc/chat/t1", "https://me.romeos.cc/full/apps/packing"] {
+        for url in ["https://me.romeos.cc/", "https://me.romeos.cc/apps", "https://me.romeos.cc/apps/habits", "https://me.romeos.cc/chat/t1", "https://me.romeos.cc/full/apps/packing", "https://me.romeos.cc/full/apps/habits", "https://me.romeos.cc/login"] {
             #expect(!frames(url), "\(url)")
         }
     }
@@ -903,6 +903,7 @@ final class StubBackend: RomeBackend {
         #expect(try link("/chat/topic-1") == .chat(id: "topic-1", page: URL(string: "https://me.romeos.cc/chat/topic-1")))
         #expect(try link("https://me.romeos.cc/chat/123") == .chat(id: "123", page: URL(string: "https://me.romeos.cc/chat/123")))
         #expect(try link("/chat/concierge", origin: nil) == .chat(id: "concierge", page: nil))
+        #expect(try link("/message", origin: nil) == .chat(id: "concierge", page: nil))
         #expect(try link("https://example.com/chat/123") == .external)
     }
 

@@ -12,7 +12,7 @@ struct AppWebScreen: View {
     var startURL: URL? = nil
     /// The page moved off the app, to this page of the instance: the shell
     /// closes the sheet and opens it.
-    var onLeave: @MainActor (URL, String) -> Void = { _, _ in }
+    var onLeave: @MainActor (URL, NewChatStart) -> Void = { _, _ in }
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -127,7 +127,7 @@ private struct AppSheet: ViewModifier {
     let workspace: Workspace
     @Binding var app: InstalledApp?
     let start: URL?
-    let onLeave: @MainActor (URL, String) -> Void
+    let onLeave: @MainActor (URL, NewChatStart) -> Void
 
     func body(content: Content) -> some View {
         content.sheet(item: $app) { app in
@@ -157,8 +157,8 @@ extension View {
     /// The app set in `app` rises in a sheet over this view. `start` is a page
     /// of the app to open in place of its first. `onLeave` takes the page of
     /// the instance the app moved on to, which the sheet does not show, and
-    /// the text it hands to a new chat, empty when none.
-    func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil, onLeave: @escaping @MainActor (URL, String) -> Void) -> some View {
+    /// what it hands to a new chat.
+    func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil, onLeave: @escaping @MainActor (URL, NewChatStart) -> Void) -> some View {
         modifier(AppSheet(workspace: workspace, app: app, start: start, onLeave: onLeave))
     }
 }
@@ -210,8 +210,8 @@ struct AppWebView: UIViewRepresentable {
     /// The page shown now; demo data shows none.
     var shownURL: Binding<URL?> = .constant(nil)
     /// The page moved off the app, by a load or by the dashboard's own router,
-    /// to this page of the instance, with the text it hands to a new chat.
-    var onLeave: @MainActor (URL, String) -> Void = { _, _ in }
+    /// to this page of the instance, with what it hands to a new chat.
+    var onLeave: @MainActor (URL, NewChatStart) -> Void = { _, _ in }
 
     /// Whether the view may show `url`: a page of the app on the instance.
     func holds(_ url: URL) -> Bool {
@@ -252,7 +252,7 @@ struct AppWebView: UIViewRepresentable {
             forMainFrameOnly: false
         ))
         let coordinator = context.coordinator
-        NewChatScript.install(in: configuration.userContentController) { [weak coordinator] in coordinator?.newChatText = $0 }
+        NewChatScript.install(in: configuration.userContentController) { [weak coordinator] in coordinator?.newChat = $0 }
         if waitsForApp {
             AppShownScript.install(in: configuration.userContentController) { [weak coordinator] in coordinator?.appShown() }
         }
@@ -310,7 +310,7 @@ struct AppWebView: UIViewRepresentable {
         /// The page moved off the app: the sheet is closing.
         private var left = false
         /// What the page's latest move hands to a new chat (`NewChatScript`).
-        var newChatText = ""
+        var newChat = NewChatStart()
         private var progressWatch: NSKeyValueObservation?
         private var urlWatch: NSKeyValueObservation?
         /// Ends the wait for an app that never says it shows.
@@ -363,7 +363,7 @@ struct AppWebView: UIViewRepresentable {
                 return
             }
             left = true
-            parent.onLeave(url, newChatText)
+            parent.onLeave(url, newChat)
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
@@ -371,7 +371,7 @@ struct AppWebView: UIViewRepresentable {
             if parent.holds(url) { return .allow }
             // A frame of another site never sees the cookie, the instance's alone.
             if action.targetFrame?.isMainFrame == false, let origin = parent.origin {
-                return AppLinks.mayFrame(url, in: parent.app, origin: origin) ? .allow : .cancel
+                return AppLinks.mayFrame(url, origin: origin) ? .allow : .cancel
             }
             leave(to: url, in: webView)
             return .cancel

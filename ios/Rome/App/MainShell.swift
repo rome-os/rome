@@ -593,10 +593,10 @@ struct MainShell: View {
     }
 
     /// An app's page moved on to another page of the instance: its sheet
-    /// closes. A chat, a new one with the text the app wrote for it, or a
+    /// closes. A chat, a new one with what the app hands to it, or a
     /// connection opens here, in place of the Agent page too; anything else,
     /// another app included, opens in Safari.
-    private func leaveApp(to url: URL, newChatText: String) {
+    private func leaveApp(to url: URL, start: NewChatStart) {
         openApp = nil
         agentApp = nil
         let origin = workspace.backend.origin
@@ -616,7 +616,10 @@ struct MainShell: View {
         Task {
             // Settings' sheet cannot rise while the app's is still closing.
             await Presentations.dismissAll()
-            if newChat { send(IncomingShare(text: newChatText), to: .newChat) }
+            if newChat {
+                if let project = start.projectPath { workspace.newTopicFolders = [.project(project)] }
+                send(IncomingShare(text: start.text), to: .newChat)
+            }
             if case .chat(let id, let page) = link { await openLinkedChat(id, page: page) }
             if case .connections(let service, let page) = link { openLinkedConnections(service, page: page) }
         }

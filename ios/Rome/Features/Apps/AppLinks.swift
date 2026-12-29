@@ -62,10 +62,14 @@ enum AppLinks {
         staysInApp(url, origin: origin) && ["/chat", "/chat/"].contains(url.path(percentEncoded: true))
     }
 
-    /// Whether a frame inside a page of `app` may show `url`: another site, a
-    /// page of the app, or a file an app serves. Not the dashboard.
-    static func mayFrame(_ url: URL, in app: InstalledApp, origin: URL) -> Bool {
-        !staysInApp(url, origin: origin) || isPage(url, of: app) || url.path(percentEncoded: true).hasPrefix("/app-assets/")
+    /// Whether a frame inside an app's page may show `url`: another site, or
+    /// what the instance's API or an app's files serve. No page of the
+    /// dashboard, not the app's own either: its router could move on to any
+    /// other page with no load and no new address for the view to see.
+    static func mayFrame(_ url: URL, origin: URL) -> Bool {
+        guard ["http", "https"].contains(url.scheme?.lowercased()), staysInApp(url, origin: origin) else { return true }
+        let path = url.path(percentEncoded: true)
+        return path.hasPrefix("/app-assets/") || path.hasPrefix("/api/")
     }
 
     /// Where a link in chat text goes.
@@ -96,7 +100,8 @@ enum AppLinks {
     /// Classifies a link the Concierge wrote. A relative link, as Markdown
     /// gives `/apps/<id>`, is on the instance. `/apps/<id>`, `/full/apps/<id>`
     /// and an app's own `fullHref` name that app, and anything after the id
-    /// names a page of it. `/chat/<id>` names a chat, and
+    /// names a page of it. `/chat/<id>` names a chat, `/message` the main
+    /// Chat, and
     /// `/settings/connections/<id>` a connection. `/projects/…` and
     /// `/memory/…` files and `/api/assets/…` are files to download. A path on
     /// the instance's disk, absolute or `file://`, is the project or memory
@@ -136,6 +141,7 @@ enum AppLinks {
         if parts.count == 2, parts[0] == "chat", !parts[1].isEmpty {
             return .chat(id: parts[1], page: page)
         }
+        if parts == ["message"] { return .chat(id: conciergeChatID, page: page) }
         if let settings = connections(path: path, page: page) { return settings }
         if let file = routeFile(decoded, origin: origin) ?? diskFile(decoded, origin: origin) { return .file(file) }
         if let first = parts.first, diskRoots.contains(first) { return .unopenableFile }

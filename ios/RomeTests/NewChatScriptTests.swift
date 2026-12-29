@@ -10,7 +10,7 @@ import WebKit
 @Suite(.serialized, .timeLimit(.minutes(5))) struct NewChatScriptTests {
     /// The page moves on as the dashboard does: the event, then the address,
     /// whose history state the dashboard clears at once.
-    private func handedOver(_ state: String) async throws -> (URL, String) {
+    private func handedOver(_ state: String) async throws -> (URL, NewChatStart) {
         let html = """
         <html><body><main></main><script>
           addEventListener("rome:host-navigate", (e) => {
@@ -23,7 +23,7 @@ import WebKit
         let origin = URL(string: "https://rome.example")!
         // The first web view of a test process can never finish its load.
         while true {
-            var left: (URL, String)?
+            var left: (URL, NewChatStart)?
             let page = AppWebView(
                 url: nil, app: InstalledApp(id: "notes"), origin: origin, cookie: nil, theme: "system", style: .light,
                 language: "en", reloads: 0, progress: .constant(0), failed: .constant(false), onLeave: { left = ($0, $1) }
@@ -31,7 +31,7 @@ import WebKit
             let coordinator = page.makeCoordinator()
             let configuration = WKWebViewConfiguration()
             configuration.websiteDataStore = .nonPersistent()
-            NewChatScript.install(in: configuration.userContentController) { [weak coordinator] in coordinator?.newChatText = $0 }
+            NewChatScript.install(in: configuration.userContentController) { [weak coordinator] in coordinator?.newChat = $0 }
             let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 600), configuration: configuration)
             coordinator.observe(view)
             view.loadHTMLString(html, baseURL: origin.appending(path: "full/apps/notes"))
@@ -42,11 +42,11 @@ import WebKit
         }
     }
 
-    @Test func theMessageAndItsSkillGoWithTheNewChat() async throws {
-        let (url, text) = try await handedOver(#"{ draft: "Import this one", skill: "skills:import-skill" }"#)
+    @Test func whatTheAppHandsOverGoesWithTheNewChat() async throws {
+        let (url, start) = try await handedOver(#"{ draft: "Import this one", skill: "skills:import-skill", projectPath: "site" }"#)
         #expect(url.path() == "/chat")
-        #expect(text == "/skills:import-skill Import this one")
-        #expect(try await handedOver(#"{ draft: "Plan my week" }"#).1 == "Plan my week")
-        #expect(try await handedOver("undefined").1 == "")
+        #expect(start.text == "/skills:import-skill Import this one")
+        #expect(start.projectPath == "site")
+        #expect(try await handedOver("undefined").1 == NewChatStart())
     }
 }
