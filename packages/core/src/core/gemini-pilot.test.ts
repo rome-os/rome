@@ -41,6 +41,11 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
    check.equal(fs.readFileSync(0,"utf8"),"hello");
    check.equal(JSON.parse(process.env.OPENCODE_CONFIG_CONTENT).policies.find(p=>p.action==="tool.use").effect,"deny");
    const sessionID=args[args.indexOf("--session")+1];
+   if(fs.existsSync("quota")){
+     console.log(JSON.stringify({type:"error",sessionID,error:{message:"You've reached your monthly Google AI Ultra allowance in third-party apps. private details"}}));
+     process.exitCode=1;
+     return;
+   }
    for(const type of ["step_start","text","step_finish"])
      console.log(JSON.stringify({type,sessionID,part:{sessionID,messageID:"one",reason:"stop",text:"hi",tokens:{input:4,output:2,reasoning:1,cache:{read:0,write:0}}}}));
  }else process.exit(1);
@@ -115,6 +120,25 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
       } finally {
         await session.close();
       }
+      await writeFile(join(root, "home", "quota"), "");
+      const limited = await restored.provider.openSession({
+        config: { model: neon, workingDir: root, systemPrompt: "Rome", builtinTools: [] },
+        tools: NO_ROME_TOOLS,
+        thread: { kind: "new" },
+      });
+      try {
+        await limited.sendUserInput({
+          text: "hello",
+          inputId: "quota",
+          openCodePermit: conn.permit("chat"),
+        });
+        expect((await limited.events[Symbol.asyncIterator]().next()).value).toEqual({
+          type: "error",
+          error: "You've reached your monthly Google AI Ultra allowance in third-party apps.",
+        });
+      } finally {
+        await limited.close();
+      }
       await writeFile(join(root, "home", "slow"), "");
       await conn.refresh();
       expect(restored.models.has(neon)).toBe(true);
@@ -137,7 +161,7 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
     first.close();
     await rm(root, { recursive: true, force: true });
   }
-});
+}, 30_000);
 
 it("does not promote incomplete CLI output", () => {
   const part = { sessionID: "s", messageID: "m", text: "draft" };
@@ -340,5 +364,75 @@ it("never revokes an unseen account and keeps uncertain logout recoverable", asy
     expect(pilot.models.size).toBe(0);
   } finally {
     pilot.close();
+  }
+});
+
+it.each([
+  "stop",
+  "replacement",
+])("prevents dispatch during overlapping account checks: %s", async (mode) => {
+  const first = { id: "first", available: true };
+  let enteredProbe = false;
+  let release!: () => void;
+  const resume = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const run = rs.fn(async () => {
+    throw Error("unexpected dispatch");
+  });
+  const pilot = createGeminiPilot({
+    login: async () => {
+      throw Error("unexpected login");
+    },
+    logout: async () => {},
+    async account(expected, signal) {
+      if (!expected) return first;
+      if (enteredProbe) return { id: "second", available: false, cleanupOnly: true };
+      enteredProbe = true;
+      if (mode === "stop") {
+        signal?.addEventListener("abort", release, { once: true });
+      }
+      await resume;
+      return first;
+    },
+    run,
+  });
+  await pilot.restore();
+  const conn = pilot.connection;
+  const open = (id: string) => {
+    conn.admit(id, conn.revision());
+    return pilot.provider.openSession({
+      config: { model: neon, workingDir: "/tmp", systemPrompt: "Rome", builtinTools: [] },
+      tools: NO_ROME_TOOLS,
+      thread: { kind: "new" },
+    });
+  };
+  const a = await open("a");
+  const b = await open("b");
+  try {
+    const sent = expect(
+      a.sendUserInput({ text: "one", openCodePermit: conn.permit("a") }),
+    ).rejects.toThrow();
+    await rs.waitFor(() => expect(enteredProbe).toBe(true));
+    if (mode === "stop") {
+      await a.interrupt();
+      await sent;
+      await a.close();
+      expect(pilot.models.has(neon)).toBe(true);
+    } else {
+      await expect(
+        b.sendUserInput({ text: "two", openCodePermit: conn.permit("b") }),
+      ).rejects.toThrow();
+      release();
+      await sent;
+      expect(conn.status().cleanupOnly).toBe(true);
+      expect(pilot.models.size).toBe(0);
+      expect(conn.permit("a")).toBeUndefined();
+    }
+    expect(run).not.toHaveBeenCalled();
+  } finally {
+    release();
+    pilot.close();
+    await Promise.all([a.close(), b.close()]);
   }
 });

@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { openCodeProvider } from "../agent/index.js";
-import { neon, type googlePlanCli } from "./google-plan-cli.js";
+import { neon, PlanError, type googlePlanCli } from "./google-plan-cli.js";
 
 type Account = { id: string; available: boolean; cleanupOnly?: boolean };
 type Cli = Omit<Awaited<ReturnType<typeof googlePlanCli>>, "account"> & {
-  account(expected?: string): Promise<Account | undefined>;
+  account(expected?: string, signal?: AbortSignal): Promise<Account | undefined>;
 };
 const count = z.int().nonnegative();
 const usage = z.object({
@@ -131,6 +131,16 @@ export function createGeminiPilot(cli: Cli) {
     };
     if (account.available && !account.cleanupOnly) models.add(neon);
   }
+  async function probe(owner: NonNullable<typeof current>, signal?: AbortSignal) {
+    const account = await cli.account(owner.id, signal);
+    if (owner !== current || busy) return;
+    if (!account) return clear();
+    if (account.id !== owner.id || account.cleanupOnly) {
+      clear();
+      activate({ ...account, cleanupOnly: true });
+    } else if (account.available && !owner.cleanupOnly) models.add(neon);
+    else models.delete(neon);
+  }
   const provider = openCodeProvider({
     consumePermit: (permit) => !!permit && current?.permits.delete(permit) === true,
     bindTools:
@@ -149,15 +159,26 @@ export function createGeminiPilot(cli: Cli) {
             if (owner?.revision !== revision || (started && !owner.clean.has(id)))
               throw Error("Connection changed");
             const signal = AbortSignal.any([owner.end.signal, turn.stop]);
-            const account = await cli.account(owner.id);
-            if (!account?.available || account.id !== owner.id || signal.aborted)
-              throw Error("Connection unavailable");
-            const output = await cli.run(id, turn.text, started, signal, () => {
+            await probe(owner, signal);
+            const check = () => {
               signal.throwIfAborted();
-              if (started && !owner.clean.delete(id)) throw Error("Unconfirmed OpenCode session");
-              turn.onWorkerDispatch?.();
-              turn.accepted();
-            });
+              if (owner !== current || owner.cleanupOnly || !models.has(neon))
+                throw Error("Connection unavailable");
+            };
+            check();
+            let output: string;
+            try {
+              output = await cli.run(id, turn.text, started, signal, () => {
+                check();
+                if (started && !owner.clean.delete(id)) throw Error("Unconfirmed OpenCode session");
+                turn.onWorkerDispatch?.();
+                turn.accepted();
+              });
+            } catch (error) {
+              if (!(error instanceof PlanError) || signal.aborted) throw error;
+              started = true;
+              return { type: "error", error: error.message };
+            }
             signal.throwIfAborted();
             const { content, accounting } = readReply(output, id);
             // A spawned process may have exited without reading its input.
@@ -189,14 +210,7 @@ export function createGeminiPilot(cli: Cli) {
     async refresh() {
       const owner = current;
       if (!owner || busy) return;
-      const account = await cli.account(owner.id);
-      if (owner !== current) return;
-      if (!account) return clear();
-      if (account.id !== owner.id || account.cleanupOnly) {
-        clear();
-        activate({ ...account, cleanupOnly: true });
-      } else if (account.available && !owner.cleanupOnly) models.add(neon);
-      else models.delete(neon);
+      await probe(owner);
     },
     revision: () => current?.revision,
     admit(id: string, revision: string | undefined) {
@@ -233,7 +247,7 @@ export function createGeminiPilot(cli: Cli) {
       );
       try {
         // The CLI may have saved an account just before a browser reload.
-        const existing = await cli.account();
+        const existing = await cli.account(undefined, end.signal);
         end.signal.throwIfAborted();
         if (existing) {
           activate(existing);

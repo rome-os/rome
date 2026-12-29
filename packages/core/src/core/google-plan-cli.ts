@@ -24,6 +24,30 @@ const account = z.object({
     .min(1),
 });
 
+export class PlanError extends Error {}
+
+// CLI diagnostics can contain request data. Only return fixed messages for
+// known Google AI Plan failures from this session's terminal event.
+function planError(out: string, session: string | undefined) {
+  try {
+    const event = JSON.parse(out.trimEnd().split("\n").pop() ?? "");
+    if (!session || event.sessionID !== session || event.type !== "error") return;
+    const message = event.error?.message;
+    if (typeof message !== "string") return;
+    for (const prefix of [
+      "You've reached your monthly Google AI Ultra allowance in third-party apps.",
+      "Your Google account doesn't have an eligible Google AI Ultra plan.",
+      "Gemini API access isn't available in your region.",
+      "This model or feature isn't available on the Google AI Ultra plan.",
+      "Google is limiting requests right now.",
+    ]) {
+      if (message.startsWith(prefix)) return new PlanError(prefix);
+    }
+  } catch {
+    return;
+  }
+}
+
 // Only the official CLI owns the profile, performs OAuth, and talks to Google.
 // No project discovery, application plugins, server attach or inherited environment.
 export async function googlePlanCli(root: string, binary: string) {
@@ -89,14 +113,19 @@ export async function googlePlanCli(root: string, binary: string) {
           maxBuffer: 4_000_000,
         },
         (err, out) => {
-          if (err) reject(Error("OpenCode command failed"));
-          else resolve(out);
+          if (!err) return resolve(out);
+          if (dispatch && err.code === 1 && !err.killed && !err.signal && !signal?.aborted) {
+            const failure = planError(out, args[args.indexOf("--session") + 1]);
+            if (failure) return reject(failure);
+          }
+          reject(Error("OpenCode command failed"));
         },
       );
       child.stdin?.on("error", () => reject(Error("OpenCode input failed")));
       child.once("spawn", () => {
         try {
           signal?.throwIfAborted();
+          if (dispatch && existsSync(cleanup)) throw Error("Disconnect pending");
           dispatch?.();
           child.stdin?.end(prompt);
         } catch {
@@ -108,20 +137,20 @@ export async function googlePlanCli(root: string, binary: string) {
   }
   if ((await command(["--version"])).trim() !== "opencode v2.6.7")
     throw Error("Unsupported OpenCode version");
-  async function list() {
+  async function list(signal?: AbortSignal) {
     return z
       .array(account)
       .max(1)
-      .parse(JSON.parse(await command(["auth", "list", "--format", "json"])));
+      .parse(JSON.parse(await command(["auth", "list", "--format", "json"], signal)));
   }
   return {
-    async account(expected?: string) {
-      let entries = await list();
+    async account(expected?: string, signal?: AbortSignal) {
+      let entries = await list(signal);
       // 2.6.7 can list before its plugins finish starting. Do not tear down a
       // known connection or release a logout hold on one empty result.
       if (!entries.length && (expected || existsSync(cleanup))) {
-        await delay(500);
-        entries = await list();
+        await delay(500, undefined, { signal });
+        entries = await list(signal);
       }
       const saved = entries[0]?.connections[0];
       if (!saved) {
@@ -135,7 +164,14 @@ export async function googlePlanCli(root: string, binary: string) {
       const available =
         !cleanupOnly &&
         !saved.status &&
-        (await command(["models"]).catch(() => "")).split(/\r?\n/).includes(neon);
+        (
+          await command(["models"], signal).catch(() => {
+            signal?.throwIfAborted();
+            return "";
+          })
+        )
+          .split(/\r?\n/)
+          .includes(neon);
       return { id: saved.id, available, cleanupOnly };
     },
     async logout(id: string) {
