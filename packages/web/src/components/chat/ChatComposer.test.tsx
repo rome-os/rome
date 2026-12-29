@@ -916,6 +916,20 @@ describe("New chat draft", () => {
     expect(loadNewChatDraft()).toEqual({ ...draft, text: "edited before settings" });
   });
 
+  it("hides device folders when Gemini is selected", async () => {
+    stubCoarsePointer(false);
+    const user = userEvent.setup();
+    renderComposer(
+      { showProjectSelector: true, newWebChat: true, showModelSelector: true },
+      { newChatModels: ["opencode/google/gemini-3.8-flash"] },
+    );
+    await user.click(await screen.findByRole("button", { name: "Model" }));
+    await user.type(screen.getByPlaceholderText("Search models…"), "gemini");
+    await user.click(await screen.findByRole("option", { name: /Gemini/ }));
+    await user.click(screen.getByRole("button", { name: "Project" }));
+    expect(screen.queryByRole("option", { name: /macbook/ })).toBeNull();
+  });
+
   it("does not offer Gemini while a skill is selected", async () => {
     stubCoarsePointer(false);
     const user = userEvent.setup();

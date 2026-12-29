@@ -1154,13 +1154,17 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                   setProjectSearchQuery("");
                 }}
                 deviceFolder={draftDeviceFolder}
-                onPickDeviceFolder={(folder) => {
-                  if (uploadInFlightRef.current) return;
-                  setDraftDeviceFolder(folder);
-                  setDraftProjectName(DEFAULT_PROJECT_NAME);
-                  setDraftProjectMenuOpen(false);
-                  setProjectSearchQuery("");
-                }}
+                onPickDeviceFolder={
+                  openCodeCandidate(largeModelSelection)
+                    ? undefined
+                    : (folder) => {
+                        if (uploadInFlightRef.current) return;
+                        setDraftDeviceFolder(folder);
+                        setDraftProjectName(DEFAULT_PROJECT_NAME);
+                        setDraftProjectMenuOpen(false);
+                        setProjectSearchQuery("");
+                      }
+                }
               />
             )}
             {projectCreator.connectDialog}

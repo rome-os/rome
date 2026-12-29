@@ -5767,10 +5767,15 @@ describe("Webchat API", () => {
       const pick = (id: string, largeModelSelection: string) =>
         send(`/${id}/model`, { largeModelSelection }, "PATCH");
       const choice = { largeModelSelection: candidate };
-      expect(
-        (await send("", { ...choice, deviceFolder: { deviceId: "mac", path: "/work" } })).status,
-      ).toBe(400);
       ready = true;
+      const withFolder = await send("", {
+        ...choice,
+        deviceFolder: { deviceId: "mac", path: "/work" },
+      });
+      expect(withFolder.status).toBe(400);
+      expect(await withFolder.json()).toMatchObject({
+        error: "OpenCode chats do not support device folders.",
+      });
       expect((await send("", { largeModelSelection: "opencode/qwen/qwen3-32b" })).status).toBe(400);
       expect((await send("", { ...choice, agentName: "assistant:explore" })).status).toBe(400);
       const normal = await newSession(app);
