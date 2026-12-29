@@ -188,8 +188,6 @@ export interface ApiDeps {
   backendTurnRunner: MainBackendTurnRunner;
   routineEngine: RoutineEngine;
   eventAccountFor?: CreateRoutineDeps["eventAccountFor"];
-  /** Registry of event types producer apps can currently emit.
-   * Read by routine creation to populate the event-bus trigger picker. */
   routinesRepo: RoutinesRepository;
   routineRunsRepo: RoutineRunsRepository;
   /** The personal-data store the guardian's devices push to. */

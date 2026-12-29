@@ -366,7 +366,7 @@ export function proposeRoutineTools(input: {
           eventName: {
             type: "string",
             description:
-              'Event routines (kind: event) only — required there. The exact bus event type to watch, from system:search_event_catalog, e.g. "provider:event:gmail.new_message".',
+              'Event routines (kind: event) only — required there. The exact bus event type to watch: provider:event:<service>.<name> of a result of system:search_event_catalog, e.g. "provider:event:gmail.new_message".',
           },
           eventAccount: {
             type: "string",
