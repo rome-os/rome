@@ -14,6 +14,8 @@ import { type CatalogEvent, searchEventCatalog } from "./event-search.js";
 const WANTED = [
   ["a PR was merged", "pull.?request|merge", "github.pull_request"],
   ["a PR was merged", "pull_request", "github.pull_request"],
+  ["a PR on GitHub", "github|pull_request", "github.pull_request"],
+  ["a release on GitHub", "github|release", "github.release"],
   ["CI finished", "workflow|ci|check", "github.workflow_run"],
   ["CI failed", "workflow_run|check_suite", "github.workflow_run"],
   ["a build is done", "actions|build|workflow", "github.workflow_run"],
@@ -109,7 +111,7 @@ describe("the event catalog's answer", () => {
     expect(searchEventCatalog([...before, sprint], "sprint")).toEqual([sprint]);
   });
 
-  it("ranks a name above a description, and equals by name", () => {
+  it("ranks a name above a description, a description above a service, and equals by name", () => {
     const events = [
       event("b", "other", "A deploy ended."),
       event("a", "other", "A deploy ended."),
@@ -119,9 +121,9 @@ describe("the event catalog's answer", () => {
     ];
     expect(searchEventCatalog(events, "DEPLOY").map(idOf)).toEqual([
       "c.deploy",
-      "deploy.x",
       "a.other",
       "b.other",
+      "deploy.x",
     ]);
   });
 

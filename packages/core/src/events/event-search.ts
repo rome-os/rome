@@ -24,10 +24,14 @@ export function searchEventCatalog(
   limit?: number,
 ): CatalogEvent[] {
   return searchCatalog(
-    declared.filter(({ name }) => name !== EVERY_EVENT),
+    // By service, so that equals of one name do not come in the order of registration.
+    declared
+      .filter(({ name }) => name !== EVERY_EVENT)
+      .sort((left, right) => left.service.localeCompare(right.service)),
     queryText,
     limit,
-    ({ service, name, description }) => ({ name: `${service}.${name}`, description }),
+    // A service in the ranked name would score all of its events alike.
+    ({ service, name, description }) => ({ name, description, rest: `${service}.${name}` }),
   ).map(({ service, name, description, inputSchema }) => ({
     service,
     name,
