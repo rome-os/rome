@@ -328,8 +328,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     track: trackUpload,
   } = usePendingAttachments(draft.saved?.uploads ?? storedDraft?.uploads);
 
-  const [largeModelSelection, setLargeModelSelection] = useState(DEFAULT_LARGE_MODEL_SELECTION);
-  const [pickedDraftModel, setPickedDraftModel] = useState(false);
+  /** The model picked in this draft; none, the draft runs on the saved one. */
+  const [pickedModel, setPickedModel] = useState<string | undefined>();
   // When `pinnedAgentMention` is set, the session is already bound to an
   // agent — the `@` menu and the local draftAgentMention are inert.
   const [draftAgentMention, setDraftAgentMention] = useState<AgentMention | null>(
@@ -340,7 +340,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   // the default-to-main case where no chip is shown but the agent is still
   // fixed for the session.
   const agentMentionLocked = pinnedAgentMention !== null || lockAgentMention;
-  const allowMentionPicker = !agentMentionLocked && !openCodeCandidate(largeModelSelection);
+  const allowMentionPicker = !agentMentionLocked && !openCodeCandidate(pickedModel);
   const mentionPicker = useTokenPicker({
     findToken: findMentionToken,
     enabled: allowMentionPicker,
@@ -382,34 +382,32 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
 
   const { data: settings } = useSettings();
   const { data: defaults } = useDefaultProvider();
-  // A saved preference the ChatGPT plan does not serve shows a new chat on Auto. The
-  // preference stays saved, for when the plan serves it. A model picked here stands.
+  const savedSetting = settings?.webchatLargeModel;
+  const savedModel =
+    typeof savedSetting === "string"
+      ? (canonicalModelSelection(savedSetting) ?? savedSetting)
+      : DEFAULT_LARGE_MODEL_SELECTION;
+  // As core starts the chat: a saved model the ChatGPT plan does not serve runs on
+  // Auto and stays saved, for when the plan serves it.
   const draftModel =
-    !pickedDraftModel && defaults?.modelsNotInPlan?.includes(largeModelSelection)
-      ? DEFAULT_LARGE_MODEL_SELECTION
-      : largeModelSelection;
+    pickedModel ??
+    (defaults?.modelsNotInPlan?.includes(savedModel) ? DEFAULT_LARGE_MODEL_SELECTION : savedModel);
   const autoModelName = useAutoModelName(chatModelSelection, draftAgentMention !== null);
   const invalidateSettings = useInvalidateSettings();
   const toolbarRail = useHorizontalScrollRail(`${showProjectSelector}:${showModelSelector}`);
-  // Persisted preferences are seeded from settings on first load, then owned
+  // The saved effort is seeded from settings on first load, then owned
   // locally so the picker reflects the user's in-session choice immediately
   // (the save round-trip + invalidation lands afterwards).
   const [dashboardEffort, setDashboardEffort] = useState<ReasoningEffort>(DEFAULT_REASONING_EFFORT);
   // What the menu shows and a send carries: the chat's own effort, else the dashboard's.
   const menuEffort =
-    openCodeChat || (newWebChat && openCodeCandidate(largeModelSelection))
+    openCodeChat || (newWebChat && openCodeCandidate(pickedModel))
       ? undefined
       : (taskRunsAt?.effort ?? dashboardEffort);
   const reasoningEffort = effortLocked ? undefined : menuEffort;
   const seededFromSettingsRef = useRef(false);
   useEffect(() => {
     if (!settings || seededFromSettingsRef.current) return;
-    const stored = settings.webchatLargeModel;
-    if (typeof stored === "string") {
-      setLargeModelSelection((current) =>
-        openCodeCandidate(current) ? current : (canonicalModelSelection(stored) ?? stored),
-      );
-    }
     if (isReasoningEffort(settings.webchatReasoningEffort)) {
       setDashboardEffort(settings.webchatReasoningEffort);
     }
@@ -417,14 +415,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   }, [settings]);
   // An app can start a new agent draft without remounting the composer.
   useEffect(() => {
-    if (effectiveMention && openCodeCandidate(largeModelSelection)) {
-      const stored = canonicalModelSelection(settings?.webchatLargeModel);
-      setLargeModelSelection(
-        stored && !openCodeCandidate(stored) ? stored : DEFAULT_LARGE_MODEL_SELECTION,
-      );
-      setPickedDraftModel(false);
-    }
-  }, [effectiveMention, largeModelSelection, settings?.webchatLargeModel]);
+    if (effectiveMention && openCodeCandidate(pickedModel)) setPickedModel(undefined);
+  }, [effectiveMention, pickedModel]);
   const [modelMenuOpen, setModelMenuOpen] = useState(false);
   const [reasoningMenuOpen, setReasoningMenuOpen] = useState(false);
 
@@ -597,14 +589,12 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   // Only a draft's first send carries the pick; an open chat has stored it.
   // A preference nobody picked here is left out, so core applies the saved one
   // against the account as it is then.
-  const draftModelSelection =
-    showModelSelector && !chatModelSelection && pickedDraftModel ? largeModelSelection : undefined;
+  const draftModelSelection = showModelSelector && !chatModelSelection ? pickedModel : undefined;
 
   const updateLargeModelSelection = useCallback(
     async (next: string) => {
       if (uploadInFlightRef.current) return;
-      setLargeModelSelection(next);
-      setPickedDraftModel(true);
+      setPickedModel(next);
       setComposerError(null);
       if (openCodeCandidate(next)) return;
       const ok = await saveSetting("webchatLargeModel", next).catch(() => false);

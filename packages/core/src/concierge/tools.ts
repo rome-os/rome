@@ -1812,7 +1812,7 @@ export async function buildConciergeTools(
                     : keptOn,
                 )
               : null;
-            const model = exactModel ?? (picksModel ? picked?.model : null) ?? undefined;
+            const model = exactModel ?? (picksModel ? picked?.toStore : null) ?? undefined;
             // Every task the Concierge starts on main names its effort, so
             // none falls back to the dashboard's.
             const effort = requestedEffort ?? picked?.effort;
@@ -2013,7 +2013,7 @@ export async function buildConciergeTools(
               depth: depth ?? null,
               asked: requestedDepth ?? requestedModel ?? null,
               askedEffort: requestedEffort ?? null,
-              model: model ?? null,
+              model: exactModel ?? picked?.model ?? null,
               effort: effort ?? null,
             });
             if (prompt) service.noteStarted(conciergeChatId, turnId, prompt, startKey, chatId);

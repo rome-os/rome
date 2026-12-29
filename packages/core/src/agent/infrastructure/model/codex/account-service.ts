@@ -1,5 +1,6 @@
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { MODEL_CATALOG } from "@rome/api-types/models";
 import type { RomeCreditsView } from "@rome/api-types/rome-credits";
 import { createLogger } from "../../../../logger.js";
 import {
@@ -30,7 +31,7 @@ import {
   type CodexLoginChoice,
   type CodexLogins,
 } from "../../../domain/model-login.js";
-import { CODEX_LUNA_MODEL, CODEX_SOL_MODEL } from "../../../domain/model-selection.js";
+import { CODEX_TERRA_MODEL } from "../../../domain/model-selection.js";
 import type { ModelAccountReport } from "../../../domain/model-account-report.js";
 import { accountReport, refusalAfterReport, usageShowsCapacity } from "../account-report.js";
 import {
@@ -140,17 +141,23 @@ const FULL_MODEL_ACCESS_PLANS = new Set<CodexPlanType>([
   "edu",
 ]);
 
-/** What a restricted plan does not serve: the Sol, Luna and Astra family, and the newer Terra. */
+/** What a restricted plan is known to serve. */
+const RESTRICTED_PLAN_MODELS: readonly string[] = [CODEX_TERRA_MODEL];
+
+/**
+ * What a restricted plan does not serve: every other Codex model in the
+ * directory, a new one included until it is known to run there, and retired
+ * ones a session may still name.
+ */
 export const RESTRICTED_PLAN_DENIED_MODELS: readonly string[] = [
-  "gpt-6.3-astra",
+  ...MODEL_CATALOG.filter(
+    ({ providerId, modelId }) =>
+      providerId === "openai" && !RESTRICTED_PLAN_MODELS.includes(modelId),
+  ).map(({ modelId }) => modelId),
   "gpt-6-astra",
-  CODEX_SOL_MODEL,
-  "gpt-6.1-sol",
   "gpt-6-sol",
   "gpt-5.6-sol",
-  CODEX_LUNA_MODEL,
   "gpt-5.6-luna",
-  "gpt-6.1-terra",
 ];
 
 /** What the account's plan withholds and whether the provider limits its usage. */

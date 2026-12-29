@@ -1999,12 +1999,20 @@ export class ConciergeService {
    * runs on the guardian's account, one that follows a Rome credits default
    * on the gateway's models. The model is null where `taskModel`'s is; the
    * effort holds there too.
+   *
+   * `toStore` is the model the chat stores. It is `model`, but for a task that
+   * follows ChatGPT it is the depth's own, whatever the plan serves: `model` is
+   * then its stand-in, which `followingModel` picks before each turn.
    */
   async taskDepth(
     depth: TaskDepth,
     provider: AccountedProviderId | null = null,
     stored?: ModelSelectionId | null,
-  ): Promise<{ model: ModelSelectionId | null; effort: ReasoningEffort }> {
+  ): Promise<{
+    model: ModelSelectionId | null;
+    toStore: ModelSelectionId | null;
+    effort: ReasoningEffort;
+  }> {
     const on = provider ?? this.defaultModelProvider();
     const overrides = readTaskDepthOverrides(
       await this.deps.settingsRepo.get<unknown>(TASK_DEPTH_MAPPINGS_SETTING_KEY),
@@ -2031,11 +2039,14 @@ export class ConciergeService {
       overrides,
       stored,
     );
-    if (!on) return { model: null, effort: picked.effort };
-    if (on === "anthropic" && claude?.account.authMethod === "stored-compatible") {
-      return { model: null, effort: picked.effort };
+    if (!on || (on === "anthropic" && claude?.account.authMethod === "stored-compatible")) {
+      return { model: null, toStore: null, effort: picked.effort };
     }
-    return picked;
+    const followsChatGpt = provider === null && this.deps.defaults?.current() === "openai";
+    const toStore = followsChatGpt
+      ? selectionOfDepth("openai", depth, undefined, overrides, stored).model
+      : picked.model;
+    return { ...picked, toStore };
   }
 
   /**
@@ -2066,7 +2077,8 @@ export class ConciergeService {
       !chat.largeModelSelectionBy &&
       isCoreMainAgentId(chat.agentName ?? "main");
     const by = romeBy ?? (unchosen ? (on ? "kept" : "auto") : null);
-    const moved = (stored ? romeBy : unchosen) && picked.model !== stored ? picked.model : null;
+    const romePicks = stored ? romeBy : unchosen;
+    const moved = romePicks && picked.toStore !== stored ? picked.toStore : null;
     if (moved && by) {
       await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, moved, by);
     }
@@ -2085,7 +2097,7 @@ export class ConciergeService {
       }
     };
     return {
-      model: moved ?? stored,
+      model: (romePicks ? picked.model : null) ?? stored,
       effort: picked.effort,
       undo,
     };

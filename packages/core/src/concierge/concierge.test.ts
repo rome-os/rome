@@ -3049,7 +3049,7 @@ describe("Concierge tools", () => {
     expect(await ran("quick")).toEqual(["openai/gpt-6.2-sol", "medium"]);
     expect(await ran("standard")).toEqual(["openai/gpt-6.3-astra", "medium"]);
     expect(await ran("deep")).toEqual(["openai/gpt-6.3-astra", "high"]);
-    // A plan that withholds Astra and Sol 6.2 falls down each list.
+    // A plan that withholds a depth's model changes what runs, not what the chat stores.
     const t = setup();
     t.service.deps.defaults = { current: () => "openai" };
     t.service.deps.accounts = fakeAccounts({
@@ -3063,8 +3063,8 @@ describe("Concierge tools", () => {
         .mocked(t.chats.startChat)
         .mock.calls.map(([input]) => [input.model, input.reasoningEffort]),
     ).toEqual([
-      ["openai/gpt-6.1-sol", "medium"],
-      ["openai/gpt-6.1-sol", "high"],
+      ["openai/gpt-6.2-sol", "medium"],
+      ["openai/gpt-6.3-astra", "high"],
     ]);
   });
 
@@ -7430,6 +7430,29 @@ describe("Concierge chat", () => {
       expect(await service.followDefault("task")).toBeNull();
       expect(selectModel).toHaveBeenLastCalledWith("openai/gpt-6.2-sol");
       expect(update).not.toHaveBeenCalled();
+    });
+
+    it("stores a depth's own model for a task that follows ChatGPT, and the stand-in for one kept there", async () => {
+      let denied = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"];
+      const { service } = withChats({}, "openai", () => denied);
+      expect(await service.taskDepth("deep")).toEqual({
+        model: "openai/gpt-5.6-terra",
+        toStore: "openai/gpt-6.3-astra",
+        effort: "high",
+      });
+      expect(await service.taskDepth("deep", "openai")).toMatchObject({
+        model: "openai/gpt-5.6-terra",
+        toStore: "openai/gpt-5.6-terra",
+      });
+      const task = {
+        id: "task",
+        agentName: null,
+        largeModelSelection: "openai/gpt-6.3-astra",
+        largeModelSelectionBy: "auto",
+      };
+      expect(service.followingModel(task)).toBe("openai/gpt-5.6-terra");
+      denied = [];
+      expect(service.followingModel(task)).toBe("openai/gpt-6.3-astra");
     });
 
     it("moves nothing while no default is set", async () => {

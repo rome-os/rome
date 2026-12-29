@@ -1,4 +1,5 @@
 import { describe, expect, it, rs } from "@rstest/core";
+import { MODEL_CATALOG } from "@rome/api-types/models";
 import type { RomeCreditsView } from "@rome/api-types/rome-credits";
 import type { CodexLoginChoice } from "../../../domain/model-login.js";
 import { USAGE_REFUSAL_HOLD_MS } from "../refused-turn.js";
@@ -299,6 +300,13 @@ describe("SharedCodexAccountService", () => {
       usageLimited: true,
       modelsDenied: RESTRICTED_PLAN_DENIED_MODELS,
     });
+    // Of the models Rome lists, only the one known to run there is left.
+    expect(
+      MODEL_CATALOG.filter(
+        ({ providerId, modelId }) =>
+          providerId === "openai" && !RESTRICTED_PLAN_DENIED_MODELS.includes(modelId),
+      ).map(({ modelId }) => modelId),
+    ).toEqual(["gpt-5.6-terra"]);
     const plus = await service.status();
     expect(plus).toMatchObject({ usageLimited: true });
     expect(plus).not.toHaveProperty("modelsDenied");

@@ -2650,6 +2650,10 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // A saved default the ChatGPT plan does not serve starts the chat on Auto. The
     // setting stays, for when the plan serves it.
     await deps.defaultProviders?.ready();
+    // Right after a start the account is not read yet, and its plan is unknown.
+    if (saved?.providerId === "openai" && !deps.modelAccounts.read().openai) {
+      await deps.modelAccounts.refresh("openai");
+    }
     return saved && modelsNotInPlan(deps).includes(saved.id) ? null : saved;
   };
 

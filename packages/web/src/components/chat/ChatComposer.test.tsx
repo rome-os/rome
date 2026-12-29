@@ -128,6 +128,7 @@ function renderComposer(props: Partial<ChatComposerProps>, options: RenderCompos
   const view = render(tree(props));
   return {
     fetchSpy,
+    queryClient,
     ...view,
     rerenderWith: (next: Partial<ChatComposerProps>) => view.rerender(tree(next)),
   };
@@ -1378,6 +1379,36 @@ describe("composer model picker in an open chat", () => {
     fireEvent.input(textarea, { target: { value: "hello" } });
     fireEvent.keyDown(textarea, { key: "Enter" });
     expect(onSend.mock.calls[0][0].largeModelSelection).toBe("openai/gpt-6.3-astra");
+  });
+
+  it("shows the saved model as it is now, and keeps one picked here over a later settings read", async () => {
+    stubCoarsePointer(false);
+    const user = userEvent.setup();
+    const onSend = rs.fn().mockResolvedValue(undefined);
+    let settingsRead!: (settings: Record<string, unknown>) => void;
+    const { queryClient } = renderComposer(
+      { onSend, showModelSelector: true },
+      { settingsPromise: new Promise((resolve) => (settingsRead = resolve)) },
+    );
+    const trigger = await screen.findByRole("button", { name: "Model" });
+    await act(async () => settingsRead({ webchatLargeModel: "openai/gpt-6.2-sol" }));
+    await waitFor(() => expect(trigger.textContent).toContain("GPT-6.2 Sol"));
+    // Another tab saved a different one.
+    act(() => {
+      queryClient.setQueryData(["settings"], { webchatLargeModel: "openai/gpt-6-luna" });
+    });
+    await waitFor(() => expect(trigger.textContent).toContain("GPT-6 Luna"));
+
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: /Opus 5\.6/ }));
+    act(() => {
+      queryClient.setQueryData(["settings"], { webchatLargeModel: "openai/gpt-6.2-sol" });
+    });
+    expect(trigger.textContent).toContain("Opus 5.6");
+    const textarea = screen.getByRole("textbox") as HTMLTextAreaElement;
+    fireEvent.input(textarea, { target: { value: "hello" } });
+    fireEvent.keyDown(textarea, { key: "Enter" });
+    expect(onSend.mock.calls[0][0].largeModelSelection).toBe("anthropic/claude-opus-5-6[1m]");
   });
 
   it("shows a draft on Auto when the ChatGPT plan does not serve the saved model", async () => {

@@ -5937,6 +5937,21 @@ describe("Webchat API", () => {
       expect((await deps.webchatRepo.getSession(sessionId))?.largeModelSelection).toBeNull();
     });
 
+    it("reads the ChatGPT account before a saved model is stored, when nothing has read it yet", async () => {
+      await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6.2-sol");
+      let read = false;
+      rs.spyOn(deps.modelAccounts, "read").mockImplementation(() =>
+        read ? { openai: reportOf("available", { modelsDenied: ["gpt-6.2-sol"] }) } : {},
+      );
+      const refresh = rs.spyOn(deps.modelAccounts, "refresh").mockImplementation(async () => {
+        read = true;
+        return true;
+      });
+      const id = await newSession(createWebchatRuntime(deps).routes);
+      expect(refresh).toHaveBeenCalledWith("openai");
+      expect((await deps.webchatRepo.getSession(id))?.largeModelSelection).toBeNull();
+    });
+
     it("starts a chat that names no model on Auto when the ChatGPT plan does not serve the saved default", async () => {
       await deps.settingsRepo.set("webchatLargeModel", "openai/gpt-6.2-sol");
       rs.spyOn(deps.modelAccounts, "read").mockReturnValue({
