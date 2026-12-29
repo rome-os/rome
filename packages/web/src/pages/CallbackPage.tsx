@@ -45,34 +45,6 @@ type ReturnOutcome =
    *  generic error. */
   | { connectionFailed: string };
 
-/**
- * Whether this browser holds a dashboard session.
- *
- * Deliberately a bare fetch and NOT the `useAuthState` query. That key is owned
- * by the auth gate — it is the sole fetcher — and is cached with `staleTime:
- * Infinity`, invalidated only by the login and onboard mutations. Seeding it
- * from here would let the SIGN-IN leg, which by definition runs before its own
- * cookie exists, park `needs-signin` in the cache; the gate would then reuse
- * that stale answer after the redeem and bounce the user back to /login on a
- * successful sign-in.
- *
- * The question is only ever "is this browser anonymous". A `visitor` is as much
- * a dashboard session as a `guardian`, so this reads as a negative rather than
- * an enumeration of the kinds that count.
- */
-async function hasDashboardSession(): Promise<boolean> {
-  try {
-    const response = await fetch("/api/auth/me", { credentials: "same-origin" });
-    if (!response.ok) return true;
-    const identity = (await response.json()) as { kind?: string };
-    return identity.kind !== "anonymous";
-  } catch {
-    // Can't tell: keep the navigation this flow has always done rather than
-    // stranding a dashboard user on a page that tells them to go back to Rome.
-    return true;
-  }
-}
-
 // Dedup by the whole leg so React's double-invoked effects deliver each
 // single-use return leg ONCE. An entry is pruned only on
 // rejection; a resolved entry is retained for the page's lifetime
@@ -118,8 +90,8 @@ function handleOAuthReturnOnce(leg: ReturnLeg, fallbackError: string): Promise<R
       }
       // Rome's GitHub App reaches only the repositories it is installed on. A
       // connect that reaches none goes on to install it from this tab.
-      if (returned.connectionKind === "github_app" && (await hasDashboardSession())) {
-        const next = await installPageAfterConnect(returned.cid, returned.state);
+      if (returned.connectionKind === "github_app") {
+        const next = await installPageAfterConnect(leg, returned);
         const redirect = connectionPath(returned.connectionKind);
         if (next && "install" in next) return { install: next.install, redirect };
         // The card lists only setups still running, so a redeem that failed

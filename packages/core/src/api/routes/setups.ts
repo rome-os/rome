@@ -40,6 +40,23 @@ function wireState(state: SetupState) {
   return state.status === "done" ? { ...state, conferral: state.grant } : state;
 }
 
+/** GitHub's page to install Rome's GitHub App on, once `state` connected an
+ *  account that reaches no installation; null when it needs none. Undefined
+ *  while GitHub has not said, and for every other kind: a repeated return leg
+ *  asks again. */
+async function installPageAfter(
+  deps: ApiDeps,
+  connectionKind: string,
+  state: SetupState,
+): Promise<string | null | undefined> {
+  if (connectionKind !== "github_app" || state.status !== "done") return undefined;
+  const connectionId = state.grant?.connectionId;
+  if (!connectionId || !deps.githubAppInstall) return undefined;
+  const { installations, url } = await deps.githubAppInstall(connectionId);
+  if (installations === null) return undefined;
+  return installations === 0 ? url : null;
+}
+
 function crossOriginBlocked(c: Context): Response | null {
   if (!isSameOriginMutationRequest(c.req.raw)) {
     return c.json({ error: "Cross-site requests are not allowed." }, 403);
@@ -246,6 +263,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     c.header("Cache-Control", "no-store");
     if (!resumed) return c.json({ matched: false }, 404);
     const outcome = await resumed.outcome;
+    const installPage = await installPageAfter(deps, resumed.connectionKind, outcome.state);
     // A non-accepted resume (a race that lost the pending-redirect guard) is a
     // 409 so the caller re-polls rather than retrying.
     return c.json(
@@ -256,6 +274,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         service: resumed.connectionKind,
         ...outcome,
         state: wireState(outcome.state),
+        ...(installPage === undefined ? {} : { installPage }),
       },
       outcome.accepted ? 200 : 409,
     );

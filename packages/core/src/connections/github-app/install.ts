@@ -72,6 +72,9 @@ const REPOSITORIES_TIMEOUT_MS = 2_000;
 /** How long a count stands: the dashboard reads the connections every 30
  *  seconds, every half second while the count is unknown. */
 const INSTALLATIONS_FRESH_MS = 15_000;
+/** How long a count of none stands: the guardian is likely on GitHub's install
+ *  page, and the iOS app closes that page once the count says they are done. */
+const NOT_INSTALLED_FRESH_MS = 2_000;
 /** How long to wait before asking the gateway again after it did not answer. */
 const APP_RETRY_MS = 60_000;
 /** How many picked repositories an installation names; the card shows these
@@ -155,7 +158,7 @@ interface Picked {
  * alone when none is named. The install page is asked of the
  * gateway once and kept; the installations are asked of GitHub with the
  * connection's own tool, and GitHub's answer is kept 15 seconds for one
- * sign-in. Each installation on picked repositories also names the first few,
+ * sign-in, and a count of none for 2. Each installation on picked repositories also names the first few,
  * kept 5 minutes so the dashboard's reads do not ask GitHub again each time.
  * The app's own permissions are kept 10 minutes, and each installation's are
  * compared with them: an installation approves new ones on GitHub. An
@@ -373,8 +376,10 @@ export function githubAppInstall(
       .catch(() => null);
     counted.set(connectionId, { signIn, at: now(), answer });
     void answer.then((settled) => {
-      if (settled === null && counted.get(connectionId)?.answer === answer)
-        counted.delete(connectionId);
+      const kept = counted.get(connectionId);
+      if (kept?.answer !== answer) return;
+      if (settled === null) counted.delete(connectionId);
+      else if (settled.count === 0) kept.at -= INSTALLATIONS_FRESH_MS - NOT_INSTALLED_FRESH_MS;
     });
     return answer;
   }

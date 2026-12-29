@@ -1000,6 +1000,65 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
   });
 });
 
+describe("return leg of Rome's GitHub App", () => {
+  const PAGE = "https://github.com/apps/rome-os/installations/new";
+  const STATE = "st-app";
+
+  it("names the install page once connected, on a repeated leg too", async () => {
+    const { db, close } = createTestDb();
+    openDbs.push(close);
+    const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
+    registry.register(
+      makeOAuthProviderDescriptor(
+        "github_app",
+        {
+          beginRedirect: async () => `https://broker.example/authorize?state=${STATE}`,
+          redeem: async () => ({
+            credential: { material: { accessToken: "tok" }, expiresAt: "never" },
+            profile: { subject: "1", login: "octocat" },
+          }),
+        },
+        NO_POSTED_EVENTS,
+      ),
+    );
+    const counts: (number | null)[] = [];
+    const asked: (string | null)[] = [];
+    const deps = {
+      connectionRegistry: registry,
+      setupManager: new SetupManager({ registry, participant: ownAccountConnected() }),
+      githubAppInstall: async (id: string | null) => {
+        asked.push(id);
+        return { url: PAGE, installations: counts.shift() ?? null, accounts: null };
+      },
+    } as unknown as ApiDeps;
+    const app = new Hono().route("/", setupsRoutes(deps));
+    const post = async (path: string, body: object) =>
+      (await (
+        await app.request(path, {
+          method: "POST",
+          headers: SAME_ORIGIN,
+          body: JSON.stringify(body),
+        })
+      ).json()) as { state: { status: string }; installPage?: string | null };
+    const leg = { state: STATE, handoff: "h1" };
+
+    await post("/connections/github_app/grants/user/setup", {});
+    await post("/setups/return", leg);
+    await rs.waitFor(async () =>
+      expect((await post("/setups/return", leg)).state.status).toBe("done"),
+    );
+    // GitHub has not said yet: nothing is named, and the page asks again.
+    expect(await post("/setups/return", leg)).not.toHaveProperty("installPage");
+    counts.push(0);
+    expect((await post("/setups/return", leg)).installPage).toBe(PAGE);
+    counts.push(1);
+    expect((await post("/setups/return", leg)).installPage).toBeNull();
+    expect(new Set(asked)).toEqual(new Set([registry.find("github_app")[0]!.id]));
+    // A state no setup holds learns nothing.
+    expect(await post("/setups/return", { state: "other" })).toEqual({ matched: false });
+  });
+});
+
 describe("return leg of a server Rome signs in to directly", () => {
   it("hands the waiting setup the code and issuer the browser came back with", async () => {
     const { app, registry } = harness();
