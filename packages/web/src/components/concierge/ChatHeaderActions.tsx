@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ListChecks, MoreHorizontal, Phone } from "lucide-react";
+import { MoreHorizontal, Phone } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useSlotTap } from "@/components/chat/composer/use-slot-tap";
 import { dropdownMenuItemVariants } from "@/components/ui/dropdown-menu";
@@ -39,25 +39,21 @@ export interface HeaderMenu {
 }
 
 /**
- * The right of a chat's header: one capsule holding the voice conversation,
- * Tasks and ⋯. The phone starts a voice conversation in the chat, where one can
- * be held, a new topic's draft included, which has no menu yet; while one
- * runs folded into the badge, it hangs up. Tasks opens
- * the chat's task list in the side pane, with a dot while a task needs the
- * guardian; a chat with no task list has ⋯ alone, a round button. The capsule
- * takes the header's translucent surface, floating or in the Mac app's title
- * bar alike; in the side pane's tab row, where the tabs sit bare, `plain`
- * leaves the buttons bare too.
+ * The right of a chat's header: one capsule holding the voice conversation
+ * and ⋯. The phone starts a voice conversation in the chat, where one can be
+ * held, a new topic's draft included, which has no menu yet; while one runs
+ * folded into the badge, it hangs up. With no phone, ⋯ is alone, a round
+ * button. The capsule takes the header's translucent surface, floating or in
+ * the Mac app's title bar alike; in the side pane's tab row, where the tabs
+ * sit bare, `plain` leaves the buttons bare too.
  */
 export function ChatHeaderActions({
   call,
-  tasks,
   menu,
   plain = false,
 }: {
   /** Absent also while the call's card is open, which has its own End. */
   call?: { start: () => void } | { end: () => void };
-  tasks?: { needsYou: boolean; open: () => void };
   menu?: HeaderMenu;
   plain?: boolean;
 }) {
@@ -93,35 +89,6 @@ export function ChatHeaderActions({
               icon={<Phone />}
             />
           )}
-          {tasks || menu ? <Divider /> : null}
-        </>
-      ) : null}
-      {tasks ? (
-        <>
-          <IconButton
-            size={size}
-            // The dot is drawn only; the name says it too.
-            label={
-              tasks.needsYou
-                ? `${t("concierge.menu.tasks")}, ${t("concierge.menu.needsYouDot")}`
-                : t("concierge.menu.tasks")
-            }
-            data-chat-header-tasks
-            className={button}
-            onClick={tasks.open}
-            icon={
-              <span className="relative">
-                <ListChecks />
-                {tasks.needsYou ? (
-                  <span
-                    aria-hidden
-                    data-chat-header-tasks-dot
-                    className="absolute -right-1 -top-1 size-1.5 rounded-full bg-primary"
-                  />
-                ) : null}
-              </span>
-            }
-          />
           {menu ? <Divider /> : null}
         </>
       ) : null}

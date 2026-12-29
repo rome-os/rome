@@ -12,15 +12,7 @@ afterEach(() => {
   rs.restoreAllMocks();
 });
 
-function renderActions({
-  tasks = true,
-  needsYou = false,
-  caption,
-}: {
-  tasks?: boolean;
-  needsYou?: boolean;
-  caption?: string;
-} = {}) {
+function renderActions({ caption }: { caption?: string } = {}) {
   const ran: string[] = [];
   const item = (key: string, label: string, destructive = false) => ({
     key,
@@ -36,12 +28,7 @@ function renderActions({
     ],
     caption,
   };
-  const { container } = render(
-    <ChatHeaderActions
-      tasks={tasks ? { needsYou, open: () => ran.push("tasks") } : undefined}
-      menu={menu}
-    />,
-  );
+  const { container } = render(<ChatHeaderActions menu={menu} />);
   const more = screen.getByRole("button", { name: "More actions" });
   return { ran, more, container };
 }
@@ -80,17 +67,17 @@ describe("ChatHeaderActions", () => {
     expect(calls).toBe(1);
   });
 
-  it("holds Tasks and ⋯ in one capsule, and Tasks opens the task list", () => {
-    const { ran, container } = renderActions();
-    const capsule = container.querySelector<HTMLElement>("[data-chat-header-actions]")!;
-    expect(capsule.className).toContain("rounded-full");
-    const buttons = [...capsule.querySelectorAll("button")].map((b) =>
-      b.getAttribute("aria-label"),
+  it("holds the phone and ⋯ in one capsule, and ⋯ alone with no phone", () => {
+    const names = (container: HTMLElement) =>
+      [...container.querySelectorAll("[data-chat-header-actions] button")].map((b) =>
+        b.getAttribute("aria-label"),
+      );
+    const { container } = render(
+      <ChatHeaderActions call={{ start: () => {} }} menu={{ sections: [] }} />,
     );
-    expect(buttons).toEqual(["Tasks", "More actions"]);
-    fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
-    expect(ran).toEqual(["tasks"]);
-    expect(items()).toEqual([]);
+    expect(names(container)).toEqual(["Voice conversation", "More actions"]);
+    cleanup();
+    expect(names(renderActions().container)).toEqual(["More actions"]);
   });
 
   it("leaves the buttons bare in the side pane's tab row", () => {
@@ -100,23 +87,6 @@ describe("ChatHeaderActions", () => {
     expect(screen.getByRole("button", { name: "More actions" }).className).not.toContain(
       "rounded-full",
     );
-  });
-
-  it("keeps the needs-you dot on the Tasks button, and says it in the button's name", () => {
-    const { container } = renderActions({ needsYou: true });
-    const button = screen.getByRole("button", { name: "Tasks, A task needs you" });
-    expect(button.querySelector("[data-chat-header-tasks-dot]")).not.toBeNull();
-    expect(container.querySelectorAll("[data-chat-header-tasks-dot]")).toHaveLength(1);
-    cleanup();
-    renderActions({ needsYou: false });
-    expect(screen.getByRole("button", { name: "Tasks" })).toBeTruthy();
-    expect(document.querySelector("[data-chat-header-tasks-dot]")).toBeNull();
-  });
-
-  it("has ⋯ alone in a chat with no task list", () => {
-    const { container } = renderActions({ tasks: false });
-    expect(screen.queryByRole("button", { name: "Tasks" })).toBeNull();
-    expect(container.querySelectorAll("[data-chat-header-actions] button")).toHaveLength(1);
   });
 
   it("shows the menu on hover, in sections, and runs the item chosen", () => {

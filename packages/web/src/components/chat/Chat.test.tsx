@@ -1330,7 +1330,7 @@ describe("Chat agent identity", () => {
     await user.click(screen.getByRole("button", { name: "navbar.more" }));
     const caption = document.querySelector("[data-chat-header-menu-caption]");
     expect(caption?.textContent).toBe("Opus 5.5");
-    // An ordinary chat: Outputs, then what is done to the chat; no Tasks button.
+    // An ordinary chat: Outputs, then what is done to the chat; no Tasks.
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "concierge.menu.outputs",
       "recentChats.rename",
@@ -1338,7 +1338,6 @@ describe("Chat agent identity", () => {
       "navbar.archive",
       "navbar.delete",
     ]);
-    expect(screen.queryByRole("button", { name: "concierge.menu.tasks" })).toBeNull();
   });
 
   it("shows no model in the menu when Rome cannot name the next one", async () => {
@@ -3528,8 +3527,10 @@ describe("Chat Concierge empty state", () => {
     // Idle, the capsule is read but not drawn: the greeting is the welcome.
     const capsule = header.querySelector<HTMLElement>("[data-concierge-header-activity]")!;
     expect(capsule.className).toContain("sr-only");
-    // No task list yet: no Tasks button.
-    expect(within(header).queryByRole("button", { name: "concierge.menu.tasks" })).toBeNull();
+    // No task list yet: no Tasks in the menu.
+    const user = userEvent.setup();
+    await user.click(within(header).getByRole("button", { name: "navbar.more" }));
+    expect(screen.queryByRole("menuitem", { name: "concierge.menu.tasks" })).toBeNull();
     view.unmount();
 
     rs.mocked(listSessionMessages).mockResolvedValueOnce([
@@ -3543,11 +3544,8 @@ describe("Chat Concierge empty state", () => {
     ]);
     renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
     await screen.findByTestId("user-row");
-    await waitFor(() =>
-      expect(
-        document.querySelector("[data-concierge-header] [data-chat-header-tasks]"),
-      ).toBeTruthy(),
-    );
+    await user.click(screen.getByRole("button", { name: "navbar.more" }));
+    expect(await screen.findByRole("menuitem", { name: "concierge.menu.tasks" })).toBeTruthy();
     // Idle with a message, the capsule is read but not drawn, as in any chat.
     const idle = document.querySelector<HTMLElement>("[data-concierge-header-activity]")!;
     expect(idle.className).toContain("sr-only");
@@ -3733,7 +3731,7 @@ describe("Chat Concierge empty state", () => {
     ).toContain("sr-only");
   });
 
-  it("opens Tasks from the header's Tasks button, and Outputs and Routines from its ⋯ menu, not from the agent's logo", async () => {
+  it("opens Tasks from the header's ⋯ menu, above Outputs, not from the agent's logo", async () => {
     const user = userEvent.setup();
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "Calendar",
@@ -3750,25 +3748,24 @@ describe("Chat Concierge empty state", () => {
       },
     ]);
     renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
-    // The header settles once the chat loads; Tasks has its own button.
-    fireEvent.click(
-      await waitFor(() => {
-        const button = document.querySelector("[data-chat-header-tasks]");
-        if (!button) throw new Error("no Tasks button");
-        return button;
-      }),
-    );
-    expect(mockOpenTaskList).toHaveBeenCalled();
+    // The header settles once the chat loads.
+    await screen.findByTestId("user-row");
+    const header = document.querySelector<HTMLElement>("[data-concierge-header]")!;
+    expect(within(header).queryByRole("button", { name: /concierge\.menu\.tasks/ })).toBeNull();
     // The logo opens nothing.
     expect(document.querySelector("[data-concierge-header-badge]")?.tagName).toBe("DIV");
     await user.click(screen.getByRole("button", { name: "navbar.more" }));
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "concierge.menu.tasks",
       "concierge.menu.outputs",
       "recentChats.pin",
       "share.title",
       "navbar.archive",
       "navbar.delete",
     ]);
+    await user.click(screen.getByRole("menuitem", { name: "concierge.menu.tasks" }));
+    expect(mockOpenTaskList).toHaveBeenCalled();
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("opens a chat on a connection as a topic chat, read only, with only Pin", async () => {
@@ -5264,6 +5261,7 @@ describe("Chat header archive of a Concierge topic chat", () => {
     await user.click(await screen.findByRole("button", { name: "navbar.more" }));
     // An archived topic chat's settings and pin change once it is unarchived.
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+      "concierge.menu.tasks",
       "concierge.menu.outputs",
       "share.title",
       "navbar.unarchive",
