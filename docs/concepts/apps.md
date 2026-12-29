@@ -379,11 +379,11 @@ An event source is an app's declaration, under `eventSources` in its manifest, t
 **Contracts:**
 
 - A `defer` on a declared event calls the `ensureAction` before it creates the wait, and fails with the action's reason when the subscription cannot be made. The filter must cover every field of one `keys` entry.
-- A `defer` on an event that neither Connections nor an app declares always creates the wait. When nothing has emitted the event since Rome started, the result carries a warning, because the event catalog starts empty on every start and cannot tell a misspelled name from an event that has not happened yet.
+- A `defer` on an event that neither Connections nor an app declares always creates the wait. When the name starts with `provider:event:`, as the events of services do, the result carries a warning that the name may be wrong. Any other name is an app's own event.
 - Rome runs one subscribing call per event source at a time, because a provider subscription can be shared state that two concurrent calls would overwrite.
 - Rome never removes a subscription that a wait created, because other routines may depend on it.
-- `search_event_catalog` lists every declared type, even one not yet emitted, with `subscribable` and `keys`. Its `match` input calls the `ensureAction` in check-only mode (`dryRun`) and reports `active` per type. Without `match` it makes no provider calls.
-- The `ensureAction` takes `{ eventName, filter, dryRun }` and returns `subscription`: `existing` or `created`, or with `dryRun`, `active` or `inactive`.
+- `system:search_event_catalog` does not list the events of an event source, nor those an app publishes. It lists what the services Rome itself connects to declare, whether or not one is connected.
+- The `ensureAction` takes `{ eventName, filter, dryRun }` and returns `subscription`: `existing` or `created`. Rome always passes `dryRun` as `false`.
 
 **Not to be confused with:**
 

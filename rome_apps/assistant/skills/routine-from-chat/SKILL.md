@@ -52,10 +52,10 @@ subagent. Return any event-source permission still needed with the draft too.
      *confirm with the guardian* → `connector:connector_event_subscribe`. It finds the
      trigger, gets a yes before arming it upstream, and hands you the exact
      `eventName` to bind. See "Event routines from a connector".
-   - *Event already flowing on the bus* (a Rome app's own event, or a connector
-     event you set up before): call `system:search_event_catalog` with keywords from the
-     request, then use the matching `eventType` as `eventName`. Never invent an
-     event name.
+   - *Event of a service Rome itself connects to* (GitHub, Gmail, Outlook): find it
+     with `system:search_event_catalog`. See "Events of Rome's own connections".
+   - *A Rome app's own event:* use the name that app publishes it under, from its
+     docs or its actions. Never invent an event name.
    - *Schedule:* work out the cadence, the time of day, and the timezone from
      what they said; translate to an RRULE / one-off date behind the scenes.
 3. **Fill the gaps with `ask_question`.** Underspecified requests are the
@@ -153,9 +153,8 @@ guardian's timezone, the `system:create_routine` arguments are:
 
 ## Event routines from a connector (Stripe, Linear, Google Calendar, …)
 
-Third-party events reach Rome through the **Connector** app (Composio). A
-connector event only appears in `system:search_event_catalog` *after it has fired at
-least once* — so for anything new you don't search the catalog, you **subscribe**.
+These events reach Rome through the **Connector** app (Composio).
+`system:search_event_catalog` does not have them, so you **subscribe**.
 Subscribing both tells you the canonical event name and arms the upstream trigger
 so it starts firing. Three steps — and the third is an action you get the
 guardian's explicit go-ahead for first, because it reaches out and starts
@@ -177,8 +176,8 @@ watching their third-party account:
 3. **Confirm, then subscribe.** Subscribing arms a real upstream subscription — it
    starts watching the third-party account immediately — so always get a yes first.
    Tell the guardian, in their terms, exactly what you're about to register ("I'll
-   subscribe to GitHub's *new issue* event on `zhangfand/vps` so Rome starts
-   watching it") and ask with `ask_question` (a `single` yes/no). **Only on a yes**
+   subscribe to Linear's *new issue* event so Rome starts watching it") and ask with
+   `ask_question` (a `single` yes/no). **Only on a yes**
    call `connector:connector_event_subscribe({ toolkit, slug, config })`, which arms the
    trigger and returns the `eventName` to bind. Pass `config` matching the schema
    from step 2 — `{}` when it needs none; for any required field you can't infer,
@@ -208,14 +207,23 @@ unsure — and put the chosen value in the filter. If you can't find a fitting f
 in the payload, prefer a broader routine (no filter) over one that silently never
 matches.
 
-## Event routines already on the bus
+## Events of Rome's own connections (GitHub, Gmail, Outlook)
 
-For a Rome app's own event, or a connector event you've already subscribed to,
-`system:search_event_catalog({ query, limit? })` returns the best-matching watchable
-types as `{ eventType, appId }` plus a `total` count. Search with words from the
-request; if `total` exceeds what came back, search again with sharper keywords.
-Use the **exact** `eventType` as `eventName`. (For a brand-new third-party event
-this returns nothing — that's expected; go through the connector chain above.)
+`system:search_event_catalog({ query })` finds them, connected or not. The query is
+a regular expression, such as `pull.?request|merge`. Each result is
+`{ service, name, description, inputSchema }`. Check its `service`: `linear|issue`
+finds GitHub's issue events, not Linear's.
+
+- `eventName` is `provider:event:<service>.<name>`, such as
+  `provider:event:github.pull_request`.
+- `inputSchema` says what to name when you wait. For GitHub it is a repository or an
+  organization: put it in `filter` as `repository.full_name` (`owner/name`) or
+  `organization.login`. Mail needs nothing.
+- The other `filter` paths read the event's data. GitHub's is its webhook payload.
+- A GitHub routine only fires while Rome is subscribed to the event. After the
+  guardian agrees, call `core:github_subscribe` for that repository or
+  organization and event.
+- When the service is not connected, say that it has to be connected first.
 
 ## Schedule routines — translating natural language
 

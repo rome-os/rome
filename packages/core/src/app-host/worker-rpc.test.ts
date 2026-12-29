@@ -1,6 +1,14 @@
 import { EventEmitter } from "node:events";
 import type { ChildProcess } from "node:child_process";
-import { describe, it, expect, rs } from "@rstest/core";
+import { readFileSync } from "node:fs";
+import { describe, expect, it, onTestFinished, rs } from "@rstest/core";
+import { parse as parseYaml } from "yaml";
+import { createAction as createSearchEventCatalog } from "../../../../rome_apps/system/src/actions/search-event-catalog/index.js";
+import { SEARCH_QUERY_FORM } from "../agent/index.js";
+import { setWorkerRpcInProcessDispatcher } from "../apps/actions/worker-rpc-client.js";
+import { createTestDb } from "../test/db.js";
+import { serviceEvents } from "../test/service-events.js";
+import { EventCatalogProxy } from "./service-proxies.js";
 import { context, propagation, ROOT_CONTEXT, trace } from "@opentelemetry/api";
 import { runWithCurrentActionContext } from "@rome-os/app-runtime";
 import { WorkerRpcServer, type WorkerRpcServices } from "../apps/actions/worker-rpc.js";
@@ -14,7 +22,7 @@ import { replayContext, type ReplayStore } from "../apps/actions/replay.js";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import type { Event, EventData, Events } from "../events/events.js";
 import { eventsHandedOn, testEvents } from "../test/events.js";
-import { EventCatalog } from "../event-catalog.js";
+import { type EventCatalog, searchEventCatalog } from "../events/event-search.js";
 import { EventService } from "../events/event-service.js";
 import { AppLifecycleService } from "../apps/lifecycle-service.js";
 import { buildAction } from "../test/kit/index.js";
@@ -79,14 +87,11 @@ async function rpc(
 
 // The RPC server now only validates wire params and delegates to the
 // coordinators, so we wire it with the *real* EventService / AppLifecycleService
-// over real bus+catalog and a faked AppManager. Tests then assert on the
-// observable effect (the bus received the event, the catalog surfaces it, the
-// AppManager was driven) rather than on the handler internals.
+// over a real bus and a faked AppManager. Tests then assert on the
+// observable effect (the bus received the event, the AppManager was driven) rather than on the handler internals.
 function makeServer(
   overrides: {
     eventBus?: Events;
-    eventCatalog?: EventCatalog;
-    eventService?: EventService;
     appManager?: { setEnabled: ReturnType<typeof rs.fn>; install?: ReturnType<typeof rs.fn> };
     appStore?: {
       listListings: ReturnType<typeof rs.fn>;
@@ -106,7 +111,9 @@ function makeServer(
   } = {},
 ) {
   const eventBus = overrides.eventBus ?? testEvents().events;
-  const eventCatalog = overrides.eventCatalog ?? new EventCatalog();
+  const eventCatalog: EventCatalog = {
+    search: async (query, limit) => searchEventCatalog(serviceEvents(), query, limit),
+  };
   const appManager = overrides.appManager ?? { setEnabled: rs.fn(async () => {}) };
   const appStore = overrides.appStore ?? {
     listListings: rs.fn(async () => ({
@@ -119,7 +126,8 @@ function makeServer(
     })),
   };
   const services = {
-    eventService: overrides.eventService ?? new EventService(eventBus, eventCatalog),
+    eventService: new EventService(eventBus),
+    eventCatalog,
     // catalog/db are only touched by uninstall --purge, which these tests don't
     // exercise, so stub them.
     appLifecycle: new AppLifecycleService(appManager as never, {} as never, {} as never),
@@ -1126,100 +1134,89 @@ describe("WorkerRpcServer trace context", () => {
   });
 });
 
-describe("WorkerRpcServer event discovery", () => {
-  it("registers an event type on publish and surfaces it via events.searchCatalog", async () => {
-    const bus = testEvents().events;
-    const catalog = new EventCatalog();
-    const { server } = makeServer({ eventBus: bus, eventCatalog: catalog });
-    const fake = connect(server);
+describe("system:search_event_catalog in an app's worker", () => {
+  const yaml = parseYaml(
+    readFileSync(
+      new URL(
+        "../../../../rome_apps/system/src/actions/search-event-catalog/action.yaml",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
 
-    const empty = await rpc(fake, "events.searchCatalog", { query: "gmail" });
-    expect(empty.result).toEqual({ entries: [], total: 0 });
+  /** The action as main holds it, and as a worker does. Nothing is connected. */
+  function setup() {
+    const { server, services } = makeServer();
+    const worker = connect(server);
+    const engineWith = (eventCatalog: EventCatalog) => {
+      const registry = new ActionRegistryImpl();
+      const { config } = buildAction("system:search_event_catalog");
+      registry.register(createSearchEventCatalog(config, { eventCatalog }));
+      return new ActionEngine(registry, createActionEngineRepos(createTestDb().db), {
+        processRole: "worker",
+        workerWarmPoolSize: 0,
+        isFirstPartyAction: () => true,
+      });
+    };
+    // The proxy's calls go to that channel, and not to the test runner's own.
+    const send = process.send;
+    process.send = undefined;
+    setWorkerRpcInProcessDispatcher((method, params) => worker.call(method, params));
+    onTestFinished(() => {
+      process.send = send;
+      setWorkerRpcInProcessDispatcher(null);
+    });
+    const [main, app] = [services.eventCatalog, new EventCatalogProxy()].map(engineWith);
+    const run = (engine: ActionEngine | undefined, args: Record<string, unknown>) =>
+      engine!.run("system:search_event_catalog", args);
+    return { worker, ask: (args = {}) => run(app, args), askMain: (args = {}) => run(main, args) };
+  }
 
-    const publish = await rpc(fake, "events.publish", {
-      name: "provider:event:gmail.gmail_new_gmail_message",
+  it("answers as in main, the same after an event arrived", async () => {
+    const { worker, ask, askMain } = setup();
+    const query = { query: "pull.?request|merge" };
+    const first = await ask(query);
+    expect(first).toMatchObject({
+      status: "ok",
+      data: {
+        events: expect.arrayContaining([
+          expect.objectContaining({ service: "github", name: "pull_request" }),
+        ]),
+      },
+    });
+    const { data } = first as { data: { events: object[] } };
+    for (const event of data.events)
+      expect(Object.keys(event)).toEqual(["service", "name", "description", "inputSchema"]);
+    const said = JSON.stringify(data);
+    expect(JSON.stringify(((await askMain(query)) as { data: unknown }).data)).toBe(said);
+
+    await worker.call("events.publish", {
+      name: "provider:event:github.pull_request",
       source: "connector",
-      payload: { from: { email: "dana@example.com" } },
+      payload: { action: "closed" },
     });
-    expect(publish.result).toEqual({ accepted: true });
-
-    // The published payload's inferred JSON Schema rides back through the
-    // catalog so a consumer can see which fields a routine trigger.filter
-    // could match — including nested ones (filter fields are dot-paths).
-    const found = await rpc(fake, "events.searchCatalog", { query: "gmail", limit: 5 });
-    expect(found.result).toEqual({
-      entries: [
-        {
-          eventType: "provider:event:gmail.gmail_new_gmail_message",
-          appId: "connector",
-          payloadSchema: {
-            type: "object",
-            properties: {
-              from: { type: "object", properties: { email: { type: "string" } } },
-            },
-          },
-          schemaOrigin: "observed",
-        },
-      ],
-      total: 1,
-    });
+    expect(JSON.stringify(((await ask(query)) as { data: unknown }).data)).toBe(said);
   });
 
-  it("passes events.searchCatalog's match and account through to the event service", async () => {
-    const eventService = new EventService(testEvents().events, new EventCatalog());
-    const search = rs
-      .spyOn(eventService, "search")
-      .mockResolvedValue({ entries: [], total: 0, matchError: "not connected" });
-    const { server } = makeServer({ eventService });
-    const fake = connect(server);
-
-    const response = await rpc(fake, "events.searchCatalog", {
-      query: "github",
-      match: { "repository.full_name": "acme/widgets" },
-      account: "octocat",
+  it("ignores the older arguments, and takes the limit of any other search", async () => {
+    const { ask } = setup();
+    const plain = await ask({ query: "issue" });
+    const older = { match: { "repository.full_name": "acme/web" }, account: "yu" };
+    expect(await ask({ query: "issue", ...older })).toMatchObject({
+      data: (plain as { data: object }).data,
     });
-
-    expect(search).toHaveBeenCalledWith("github", 10, {
-      match: { "repository.full_name": "acme/widgets" },
-      account: "octocat",
-    });
-    expect(response.result).toEqual({ entries: [], total: 0, matchError: "not connected" });
+    const count = async (limit?: number) =>
+      ((await ask({ limit })) as { data: { events: unknown[] } }).data.events.length;
+    expect([await count(), await count(3), await count(50)]).toEqual([10, 3, 25]);
   });
 
-  it("rejects events.searchCatalog with a non-positive limit", async () => {
-    const catalog = new EventCatalog();
-    const { server } = makeServer({ eventBus: testEvents().events, eventCatalog: catalog });
-    const fake = connect(server);
-
-    const response = await rpc(fake, "events.searchCatalog", { query: "x", limit: 0 });
-
-    expect(response.result).toBeUndefined();
-    expect(response.error).toContain("events.searchCatalog: invalid params");
+  it("says what is wrong with a query that is no regular expression", async () => {
+    await expect(setup().ask({ query: "(" })).rejects.toThrow("Invalid regex query");
   });
 
-  it("does not fail a publish when a colliding event type is already owned by another app", async () => {
-    const bus = testEvents().events;
-    const catalog = new EventCatalog();
-    catalog.register({ eventType: "order.created", appId: "shop" });
-    let published = 0;
-    bus.listen("order.created", () => {
-      published++;
-    });
-    const { server } = makeServer({ eventBus: bus, eventCatalog: catalog });
-    const fake = connect(server);
-
-    // A different source claims the same type — registration is skipped, but the
-    // event still publishes (publishing must never break on catalog drift).
-    const response = await rpc(fake, "events.publish", {
-      name: "order.created",
-      source: "other-app",
-      payload: {},
-    });
-
-    expect(response.result).toEqual({ accepted: true });
-    await eventsHandedOn();
-    expect(published).toBe(1);
-    expect(catalog.get("order.created")?.appId).toBe("shop");
+  it("tells how to write a query in the words of search_actions", () => {
+    expect(yaml.description).toContain(SEARCH_QUERY_FORM);
   });
 });
 

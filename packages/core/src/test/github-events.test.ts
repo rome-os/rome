@@ -218,9 +218,8 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
     wait: ({
       eventName = RUN,
       filter = onRepo("Acme/Web"),
-      dryRun = false,
       account = undefined as string | undefined,
-    } = {}) => ask(now.github.source().ensure({ eventName, filter, dryRun, account })),
+    } = {}) => ask(now.github.source().ensure({ eventName, filter, account })),
     /** Someone else in Rome. */
     other: (id: string, event: string, repo: string) =>
       ask(
@@ -1071,7 +1070,6 @@ describe("two accounts on one repository", () => {
     expect(await subscribe(WEB, "push")).toEqual({ status: "error", error: which });
     expect(await unsubscribe(WEB)).toEqual({ status: "error", error: which });
     expect(await wait()).toEqual({ ok: false, error: which });
-    expect(await wait({ dryRun: true })).toEqual({ ok: false, error: which });
     expect(store.subscriptionsTo("github")).toHaveLength(1);
   });
 
@@ -1097,23 +1095,16 @@ describe("two accounts on one repository", () => {
     const { connect, wait } = await rome();
     await connect("mona");
     expect(await wait({ account: "octocat" })).toEqual({ ok: true, subscription: "created" });
-    expect(await wait({ account: "mona", dryRun: true })).toEqual({
-      ok: true,
-      subscription: "inactive",
-    });
     expect(await wait({ account: "mona" })).toEqual({ ok: true, subscription: "created" });
     expect(await wait({ account: "octocat" })).toEqual({ ok: true, subscription: "existing" });
   });
 });
 
 describe("a wait", () => {
-  it("subscribes once, and a check asks GitHub nothing", async () => {
+  it("subscribes once", async () => {
     const { wait, github, unsubscribe } = await rome();
-    expect(await wait({ dryRun: true })).toEqual({ ok: true, subscription: "inactive" });
-    expect(github.calls).toEqual([]);
     expect(await wait()).toEqual({ ok: true, subscription: "created" });
     expect(await wait()).toEqual({ ok: true, subscription: "existing" });
-    expect(await wait({ dryRun: true })).toEqual({ ok: true, subscription: "active" });
     await unsubscribe(WEB);
     await settle();
     expect(github.hooksOf(HOOKS).map(({ events }) => events)).toEqual([["workflow_run"]]);
@@ -1156,11 +1147,10 @@ describe("a wait", () => {
   it("says what is missing: a connection, or a mailbox", async () => {
     const { wait, disconnect, subscribe } = await rome();
     await disconnect();
-    for (const dryRun of [true, false])
-      expect(await wait({ dryRun })).toEqual({
-        ok: false,
-        error: expect.stringContaining("github_not_connected"),
-      });
+    expect(await wait()).toEqual({
+      ok: false,
+      error: expect.stringContaining("github_not_connected"),
+    });
     expect(await subscribe(WEB, "push")).toMatchObject({
       error: expect.stringContaining("github_not_connected"),
     });

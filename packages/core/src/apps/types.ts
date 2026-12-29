@@ -127,8 +127,7 @@ export interface RomeAppSuggestedChannelBinding {
 
 /**
  * An event type family the app delivers on the bus. Core uses it so a wait on
- * one of these events (`defer` with `event`) also subscribes at the provider,
- * and so `system:search_event_catalog` lists the types before they are first emitted.
+ * one of these events (`defer` with `event`) also subscribes at the provider.
  */
 export interface RomeAppEventSource {
   /** Event-name glob with one `*`, e.g. `provider:event:github.*`. */
@@ -137,10 +136,11 @@ export interface RomeAppEventSource {
    * filter on every field of at least one inner list. Empty when the
    * subscription follows the connected account. */
   keys: string[][];
-  /** Values for the `*` in `events` that the source can deliver. */
+  /** Values for the `*` in `events` that the source can deliver. Core does not
+   * read them. */
   types: string[];
-  /** Action core calls with `{ eventName, filter, dryRun }` to check or create
-   * the subscription. */
+  /** Action core calls with `{ eventName, filter, dryRun: false }` to find or
+   * create the subscription. */
   ensureAction: string;
 }
 

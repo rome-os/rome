@@ -1,17 +1,10 @@
 // What an agent finds when it looks for an event to wait for, over what Rome's services
 // declare. A service that gets events adds its rows to WANTED.
 
+import type { CatalogEvent } from "@rome-os/app-runtime";
 import { describe, expect, it } from "@rstest/core";
-import { RomeConnections } from "../connections/connection-layer/connections.js";
-import { heldConnections } from "../connections/held-connections.js";
-import { ConnectionRegistry } from "../connections/registry.js";
-import type { ConnectionsRepository } from "../connections/repository.js";
-import { NO_EVENTS } from "../test/no-events.js";
-import {
-  type BuiltinConnectionDeps,
-  registerBuiltinConnections,
-} from "../wiring/connection-kinds.js";
-import { type CatalogEvent, searchEventCatalog } from "./event-search.js";
+import { serviceEvents as declared } from "../test/service-events.js";
+import { searchEventCatalog } from "./event-search.js";
 
 /** What someone waits for, a query an agent may write for it, and the right event. */
 const WANTED = [
@@ -42,19 +35,6 @@ const WANTED = [
   ["new mail", "email|mail|message", "gmail.new_message"],
 ] as const;
 
-/** What the connection layer lists in a Rome that has just started, with nothing connected. */
-const declared = () => {
-  const registry = new ConnectionRegistry({ repository: {} as ConnectionsRepository });
-  registerBuiltinConnections(registry, {
-    listAgents: () => [],
-    gatewayUrls: {},
-    slackApp: { api: {}, cloud: {}, openMailbox: () => ({ stop() {}, attempts: 4 }) },
-  } as unknown as BuiltinConnectionDeps);
-  return new RomeConnections({
-    held: heldConnections(registry),
-    events: NO_EVENTS,
-  } as ConstructorParameters<typeof RomeConnections>[0]).events();
-};
 const idOf = ({ service, name }: CatalogEvent) => `${service}.${name}`;
 const found = (query: string, limit?: number) => searchEventCatalog(declared(), query, limit);
 

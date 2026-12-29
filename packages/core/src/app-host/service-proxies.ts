@@ -1,7 +1,7 @@
 // Worker-side typed proxies for main-process services.
 //
 // An action worker is a forked subprocess that holds no live reference to the
-// main-process singletons (RoutineEngine, Events, EventCatalog, AppManager) —
+// main-process singletons (RoutineEngine, Events, AppManager) —
 // those own in-memory state (trigger timers, subscriber sets, child-process
 // handles) that cannot be duplicated across processes. Each proxy below
 // presents the action-facing surface of one service but forwards every call to
@@ -21,6 +21,7 @@ import type {
   ImageProviderAvailability,
   ImageProviderGenerateResult,
 } from "@rome-os/app-runtime";
+import type { EventCatalog } from "../events/event-search.js";
 import { callMain, isTransportUncertain } from "../apps/actions/worker-rpc-client.js";
 import { ROME_CREDITS_IMAGE_PROVIDER } from "../capabilities/image-generation/index.js";
 import { getCurrentHookInvocationContext } from "../core/hook-recursion.js";
@@ -62,9 +63,7 @@ import type {
   ChatSettingsControl,
   ChatSettingsPage,
   ChatSettingsSnapshot,
-  EventCatalogReader,
-  EventCatalogSearchOptions,
-  EventCatalogSearchResult,
+  CatalogEvent,
   EventPublisher,
   Routine,
   RoutineEngine,
@@ -236,11 +235,7 @@ export class ActionRegistryProxy {
   }
 }
 
-/**
- * Worker-side stand-in for the main-process `EventService`. Publishing a domain
- * event also declares its type to the event catalog — both happen in
- * the main process's `events.publish` handler.
- */
+/** Worker-side stand-in for the main-process `EventService`. */
 export class EventBusProxy implements EventPublisher {
   async publish(event: {
     name: string;
@@ -260,21 +255,10 @@ export class EventBusProxy implements EventPublisher {
   }
 }
 
-/** Worker-side stand-in for the main-process `EventCatalog` (read side). */
-export class EventCatalogProxy implements EventCatalogReader {
-  /** Find emittable event types matching `query`, best matches first, capped at
-   * `limit`. `total` is the full match count before truncation. */
-  async search(
-    query: string,
-    limit: number,
-    options: EventCatalogSearchOptions = {},
-  ): Promise<EventCatalogSearchResult> {
-    return await callMain<EventCatalogSearchResult>("events.searchCatalog", {
-      query,
-      limit,
-      ...(options.match ? { match: options.match } : {}),
-      ...(options.account ? { account: options.account } : {}),
-    });
+/** Worker-side stand-in for the event catalog, whose declarations the main process holds. */
+export class EventCatalogProxy implements EventCatalog {
+  search(query: string, limit?: number): Promise<CatalogEvent[]> {
+    return callMain("events.searchCatalog", { query, limit });
   }
 }
 
