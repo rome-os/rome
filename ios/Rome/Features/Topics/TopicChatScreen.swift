@@ -18,6 +18,8 @@ struct TopicChatScreen: View {
     /// Nothing covers the chat, the drawer included; read for a blank chat,
     /// which `visibleChat` cannot name.
     var inFront = true
+    /// An app chat's app, from a tap on the header's avatar.
+    let onOpenApp: (InstalledApp) -> Void
 
     @Environment(\.visibleChat) private var visibleChat
     @State private var draft = ""
@@ -90,6 +92,11 @@ struct TopicChatScreen: View {
                 onArchive: { title in retire(.archive, title) },
                 onUnarchive: unarchive,
                 onDelete: { title in retire(.delete, title) },
+                onOpenApp: { app in
+                    // The keyboard goes down under the app.
+                    composerFocused = false
+                    onOpenApp(app)
+                },
                 // While the chat is being made, a call would make another.
                 onCall: readOnly || starting != nil || startingVoice ? nil : { callRequests += 1 }
             )
@@ -402,6 +409,8 @@ private struct TopicChatHeader: View {
     let onUnarchive: () -> Void
     /// Delete, with the chat's current title.
     let onDelete: (String) -> Void
+    /// Opens an app chat's app.
+    let onOpenApp: (InstalledApp) -> Void
     /// Starts a voice conversation in the chat; nil in one with no composer.
     let onCall: (() -> Void)?
     @Environment(AppModel.self) private var model
@@ -443,7 +452,8 @@ private struct TopicChatHeader: View {
             onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
             onCall: VoiceConversationOffer.shows(in: workspace, store: chatId.map(workspace.topicStore)) ? onCall : nil,
             blank: chatId == nil,
-            tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) }
+            tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) },
+            onOpenApp: workspace.headerApp(chatId).map { app in { onOpenApp(app) } }
         )
         .shareModeHeader(share)
         // Rows blur under the header as in the main Chat, past the status

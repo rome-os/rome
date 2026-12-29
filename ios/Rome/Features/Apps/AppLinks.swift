@@ -4,22 +4,6 @@ import SwiftUI
 /// What the phone needs to know about the instance's apps, kept apart from
 /// the screens so it can be tested.
 enum AppLinks {
-    /// The apps the guardian made or installed: not the ones that ship with
-    /// Rome, not those off the dashboard's launcher. The web splits them the same way.
-    static func mine(_ apps: [InstalledApp]) -> [InstalledApp] {
-        apps.filter { app in
-            guard let origin = app.origin, origin != "builtin" else { return false }
-            return isInLauncher(app)
-        }
-    }
-
-    /// The server's `isInLauncher`. An older server leaves it out, and the
-    /// app keeps that server's rule: off for `user-skills` and for an app that
-    /// sets `hideInLauncher`.
-    static func isInLauncher(_ app: InstalledApp) -> Bool {
-        app.isInLauncher ?? (app.hideInLauncher != true && app.id != "user-skills")
-    }
-
     /// The app's full-screen page on the instance: its `fullHref`, or
     /// `/full/apps/<id>` built the way the server builds it.
     static func fullURL(origin: URL, app: InstalledApp) -> URL? {

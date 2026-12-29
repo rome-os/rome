@@ -153,7 +153,6 @@ final class Workspace {
     /// Only the instance can confirm that a visitor is a member.
     enum Role: Equatable { case unknown, guardian, member, visitor }
     private(set) var role: Role = .unknown
-    /// Apps shows for the guardian only, once that is known.
     var isGuardian: Bool { role == .guardian }
     var isVisitor: Bool { role == .member || role == .visitor }
     var canManageAITools: Bool { isGuardian || role == .member }
@@ -419,8 +418,8 @@ final class Workspace {
     }
 
     /// App `appId` as the apps list last had it. One it does not hold, such
-    /// as an app that ships with Rome, which the list leaves out, goes by `name`
-    /// and the icon path the instance gives every app with one.
+    /// as an app built since, goes by `name` and the icon path the instance
+    /// gives every app with one.
     func installedApp(_ appId: String, name: String? = nil) -> InstalledApp {
         if let app = apps.first(where: { $0.id == appId }) { return app }
         let segment = appId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? appId
@@ -433,6 +432,16 @@ final class Workspace {
     func chatApp(_ chatId: String?) -> InstalledApp? {
         guard let chatId, let chat = topicChat(chatId), let appId = chat.appId else { return nil }
         return installedApp(appId, name: chat.appMain == true ? chat.name : nil)
+    }
+
+    /// The app a tap on a chat's avatar opens: an app chat's, while the app
+    /// has a page. One the apps list does not hold, such as an app built since,
+    /// is opened at `/full/apps/<id>`. Nil for a chat with no app
+    /// and a stopped app: the tap opens the Agent page then.
+    func headerApp(_ chatId: String?) -> InstalledApp? {
+        guard let app = chatApp(chatId) else { return nil }
+        if apps.contains(where: { $0.id == app.id }) && app.fullHref == nil { return nil }
+        return app
     }
 
     /// A Concierge chat's settings, as the server has them.
@@ -645,8 +654,7 @@ final class Workspace {
         archivedTopics.refresh()
         Task {
             if role == .unknown { await readRole() }
-            // What app links and app chats are named and drawn by.
-            if isGuardian, let apps = try? await backend.apps() { await shelve(AppLinks.mine(apps)) }
+            await readApps()
         }
         await openConcierge()
         await pruneTranscripts()
@@ -664,8 +672,8 @@ final class Workspace {
     }
 
     /// Reads the instance's settings (the Concierge's name, the AI usage
-    /// setting) and its release now and after each reconnect: an instance
-    /// that restarted, an updated one too, is back. A newer instance also
+    /// setting) and its release now and after each reconnect, and its apps
+    /// after a reconnect: an instance that restarted, an updated one too, is back. A newer instance also
     /// announces a rename.
     private func watchInstance() {
         guard nameWatch == nil else { return }
@@ -674,7 +682,10 @@ final class Workspace {
             switch event {
             case .agentName(let name): self.agentName = name
             case .reconnected:
-                if !self.canManageAITools { Task { await self.readRole() } }
+                Task {
+                    if !self.canManageAITools { await self.readRole() }
+                    await self.readApps()
+                }
                 Task { await self.readSettings() }
                 // The instance may have restarted on another release.
                 self.release.expire()
@@ -825,11 +836,19 @@ final class Workspace {
         }
     }
 
-    /// The guardian's apps as last read, on this launch or an earlier one:
-    /// links in chat text and app chats look apps up in it. Nil until the
-    /// first read.
+    /// The instance's apps as last read, on this launch or an earlier one, the
+    /// ones that ship with Rome and the ones off its launcher included: a chat
+    /// can belong to any of them. Links in chat text and app chats look apps up
+    /// in it. Nil until the first read.
     private(set) var appsCache: [InstalledApp]?
     var apps: [InstalledApp] { appsCache ?? [] }
+
+    /// Reads the apps list. A read that fails, or that the instance refuses
+    /// this person, keeps the last one.
+    private func readApps() async {
+        guard let apps = try? await backend.apps() else { return }
+        await shelve(apps)
+    }
 
     /// Keeps the apps list; an unchanged list leaves it as it is, and a read
     /// that ends after its account did keeps nothing.
@@ -1144,6 +1163,10 @@ final class AppModel {
         }
         if environment["ROME_DEMO"] == "older-topics" {
             openDemo(.olderTopics)
+            return
+        }
+        if environment["ROME_DEMO"] == "app-chat" {
+            openDemo(.appChat)
             return
         }
         if environment["ROME_DEMO"] == "long-chat" {

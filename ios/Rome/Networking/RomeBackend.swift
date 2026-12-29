@@ -204,7 +204,7 @@ protocol RomeBackend: AnyObject, Sendable {
     func instanceSettings() async -> InstanceSettings?
     /// Whether this session is the instance's guardian, not a visitor.
     func isGuardian() async -> Bool
-    /// The instance's apps, every origin; `AppLinks.mine` picks the guardian's.
+    /// The instance's apps, every origin.
     func apps() async throws -> [InstalledApp]
     /// The session cookie for a web view on the instance; nil without one.
     func webSessionCookie() -> HTTPCookie?
