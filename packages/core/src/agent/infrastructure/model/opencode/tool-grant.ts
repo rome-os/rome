@@ -106,7 +106,7 @@ export function openCodeToolGrant(grant: Grant) {
   let failed = false;
   const { catalog, definitions } = openCodeToolCatalog({ tools, signal, allowed });
   const active = () => !paused && !failed && !signal.aborted;
-  async function execute(raw: unknown) {
+  async function execute(raw: unknown, stop?: AbortSignal) {
     const parsed = invocation.safeParse(raw);
     if (!parsed.success) denied();
     const call = parsed.data;
@@ -120,6 +120,10 @@ export function openCodeToolGrant(grant: Grant) {
         return structuredClone(prior.result);
       }
       if (usedIDs.has(call.callID)) denied();
+      // The mutex yields even when uncontended. Stop may have won that gap.
+      // Do not revoke the lifetime signal of an already dispatched effect.
+      if (stop?.aborted)
+        return { isError: true, content: [{ type: "text" as const, text: "Turn stopped" }] };
       // Reserve before the first await. A lost reply is not permission to repeat a write.
       usedIDs.add(call.callID);
       try {
