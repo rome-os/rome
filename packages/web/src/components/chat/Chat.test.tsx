@@ -1350,11 +1350,14 @@ describe("Chat agent identity", () => {
       pinnedAgentMention: null,
       archivedAt,
     });
-    renderChat(<Chat sessionId="concierge-app-1" concierge appChatId="weather" appMainChat />);
+    renderChat(
+      <Chat sessionId="concierge-app-1" variant="concierge" appChatId="weather" appMainChat />,
+    );
     await user.click(screen.getByRole("button", { name: "navbar.more" }));
     const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
     expect(items.at(-1)).toBe(action);
     expect(items).not.toContain("navbar.delete");
+    expect(items).not.toContain("recentChats.rename");
   });
 
   it("shows no model in the menu when Rome cannot name the next one", async () => {

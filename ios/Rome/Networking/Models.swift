@@ -43,6 +43,10 @@ struct ChatSession: Codable, Identifiable, Hashable, Sendable {
     /// The effort the chat stores and runs every turn at, as a task chat does
     /// its depth's; nil when it stores none, or from an older server.
     var savedReasoningEffort: String?
+    /// The app an app chat is with; nil for every other chat.
+    var appId: String?
+    /// The chat is its owner's main chat with an app, which is never deleted.
+    var appMain: Bool?
 
     /// What a task chat's turns run on, "Opus 5.6 · medium", for reading only:
     /// they come from the task's depth, or from what the guardian named for it.

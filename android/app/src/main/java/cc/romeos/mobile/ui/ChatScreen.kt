@@ -371,8 +371,13 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         val chat = page.store
                                         val shownApp = chatApp(workspace, chat) ?: page.app
                                         val tasks by page.lists.tasks.state.collectAsStateWithLifecycle()
+                                        // Archived from the list pinned beside it, or elsewhere.
+                                        val isArchived = archived.any { it.id == chat.sessionId }
                                         ChatScreen(
                                             store = chat,
+                                            footer = if (isArchived) {
+                                                { ArchivedBar(chat.sessionId, actions) }
+                                            } else null,
                                             workspace = workspace,
                                             mainChatApp = shownApp,
                                             // The same header as from the drawer, with Back; its avatar goes back to the app under it.
@@ -387,7 +392,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                     onCloseThread = onCloseThread,
                                                     modifier = modifier,
                                                     zoomSource = chat,
-                                                    onSettings = { workspace.openChatSettings(ChatSettingsRequest(chat.sessionId, appMain = true)) },
+                                                    onSettings = if (isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(chat.sessionId, appMain = true)) } },
                                                     onShare = onShare,
                                                     tile = { size -> AppIcon(workspace, shownApp.id, shownApp.name, size) },
                                                     onOpenApp = if (ChatApps.opens(shownApp, apps)) { { openApp(shownApp) } } else null,

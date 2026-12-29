@@ -45,6 +45,7 @@ class AppsNavigationTest {
     @Volatile private var holdTopic: CountDownLatch? = null
     @Volatile private var holdAppChat: CountDownLatch? = null
     @Volatile private var me = 500
+    @Volatile private var appChatCode = 200
 
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
@@ -55,7 +56,7 @@ class AppsNavigationTest {
                     path == "/api/concierge/chats" && request.method == "POST" -> {
                         if (request.body?.utf8()?.contains("\"main\":true") == true) {
                             holdAppChat?.await(10, TimeUnit.SECONDS)
-                            json("""{"id":"am","appId":"habits","appMain":true,"name":"Habits"}""")
+                            json("""{"id":"am","appId":"habits","appMain":true,"name":"Habits"}""", appChatCode)
                         } else {
                             holdTopic?.await(10, TimeUnit.SECONDS)
                             json("""{"id":"new","name":"New"}""")
@@ -100,6 +101,12 @@ class AppsNavigationTest {
 
     private fun Workspace.stack() = Screen.stack(current.value, agentPage.value != null, search.value, pages.value).map { it::class.simpleName }
 
+    /** The app's chat button, once the server has answered. */
+    private fun Workspace.openAppChatNow(app: InstalledApp, from: AppPage, then: (ChatStore) -> Unit = {}) {
+        openAppChat(app, from, then)
+        waitFor { appChatOpening.value == null }
+    }
+
     /** The topmost app or dashboard page. */
     private fun Workspace.topPage(): AppPage = pages.value.filterIsInstance<Screen.Web>().last().page
 
@@ -125,26 +132,53 @@ class AppsNavigationTest {
     }
 
     @Test fun theChatButtonUnarchivesTheAppsChat() = runBlocking {
-        val archived = """{"chats":[{"id":"concierge","main":true},{"id":"am","appId":"habits","appMain":true,"name":"Habits","archived":true}]}"""
-        val active = """{"chats":[{"id":"concierge","main":true},{"id":"am","appId":"habits","appMain":true,"name":"Habits"}]}"""
-        val posts = { requests.count { it.method == "POST" && it.url.encodedPath == "/api/concierge/chats" } }
-        chats = archived
+        chats = """{"chats":[{"id":"concierge","main":true},{"id":"am","appId":"habits","appMain":true,"name":"Habits","archived":true}]}"""
         val space = workspace()
         space.load()
         waitFor { space.archived.value.any { it.id == "am" } }
         space.openApp(habits)
         // The server lists it with the others from the open on.
-        chats = active
-        space.openAppChat(habits, space.topPage())
-        waitFor { space.pages.value.lastOrNull() is Screen.AppChat }
+        chats = """{"chats":[{"id":"concierge","main":true},{"id":"am","appId":"habits","appMain":true,"name":"Habits"}]}"""
+        space.openAppChatNow(habits, space.topPage())
         assertEquals("am", space.pages.value.last().chat?.sessionId)
         assertTrue(space.archived.value.isEmpty())
         assertTrue(space.chats.value.any { it.id == "am" })
-        // Listed here, it may have been archived elsewhere: the server is told of the open too.
-        space.back()
-        space.openAppChat(habits, space.topPage())
-        assertTrue(space.pages.value.last() is Screen.AppChat)
-        waitFor { posts() == 2 }
+        space.close()
+    }
+
+    @Test fun aListedAppChatOpensOnlyOnceTheServerAnswered() = runBlocking {
+        chats = """{"chats":[{"id":"concierge","main":true},{"id":"trip"},{"id":"am","appId":"habits","appMain":true,"name":"Habits"}]}"""
+        val hold = CountDownLatch(1)
+        holdAppChat = hold
+        val space = workspace()
+        space.load()
+        space.openApp(habits)
+        var given: ChatStore? = null
+        space.openAppChat(habits, space.topPage()) { given = it }
+        waitFor { requests.any { it.method == "POST" } }
+        // It may have been archived elsewhere: no composer to send from yet.
+        assertEquals(listOf("Chat", "Web"), space.stack())
+        assertNull(given)
+        hold.countDown()
+        waitFor { space.appChatOpening.value == null }
+        assertEquals(listOf("Chat", "Web", "AppChat"), space.stack())
+        assertEquals("am", given?.sessionId)
+        // Its place in the list stays.
+        assertEquals(listOf("concierge", "trip", "am"), space.chats.value.map { it.id })
+        space.close()
+    }
+
+    @Test fun aListedAppChatOpensWhenTheServerCannotAnswer() = runBlocking {
+        chats = """{"chats":[{"id":"concierge","main":true},{"id":"am","appId":"habits","appMain":true,"name":"Habits"}]}"""
+        appChatCode = 500
+        val space = workspace()
+        space.load()
+        space.openApp(habits)
+        // Archived elsewhere meanwhile: the list says so, and the chat reads only.
+        chats = """{"chats":[{"id":"concierge","main":true},{"id":"am","appId":"habits","appMain":true,"name":"Habits","archived":true}]}"""
+        space.openAppChatNow(habits, space.topPage())
+        assertEquals(listOf("Chat", "Web", "AppChat"), space.stack())
+        waitFor { space.archived.value.any { it.id == "am" } }
         space.close()
     }
 
@@ -155,7 +189,7 @@ class AppsNavigationTest {
         space.openTask("a")
         val a = space.task.value!!
         space.openApp(habits)
-        space.openAppChat(habits, space.topPage())
+        space.openAppChatNow(habits, space.topPage())
         space.openTask("b")
         assertEquals(listOf("Chat", "Task", "Web", "AppChat", "Task"), space.stack())
         assertEquals("b", space.task.value?.sessionId)
@@ -173,7 +207,7 @@ class AppsNavigationTest {
         space.openTask("a")
         val a = space.task.value!!
         space.openApp(habits)
-        space.openAppChat(habits, space.topPage())
+        space.openAppChatNow(habits, space.topPage())
         val appChat = space.pages.value.last()
         space.openTask("a")
         assertEquals(listOf("Chat", "Task", "Web", "AppChat", "Task"), space.stack())
@@ -199,7 +233,7 @@ class AppsNavigationTest {
         space.load()
         space.openApp(habits)
         val app = space.topPage()
-        space.openAppChat(habits, app)
+        space.openAppChatNow(habits, app)
         // The app's link in its own chat: the app under it, as it was.
         space.openApp(habits)
         assertEquals(listOf("Chat", "Web"), space.stack())
@@ -285,7 +319,7 @@ class AppsNavigationTest {
         space.back()
         assertSame(app, space.topPage())
         // From the app's chat too: Back returns to the chat, then to the app.
-        space.openAppChat(habits, app)
+        space.openAppChatNow(habits, app)
         space.openPage("$origin/routines/r1")
         assertEquals(listOf("Chat", "Web", "AppChat", "Web"), space.stack())
         space.back()
@@ -303,7 +337,7 @@ class AppsNavigationTest {
         space.openApps()
         space.openApp(habits)
         var given: ChatStore? = null
-        space.openAppChat(habits, space.topPage()) { given = it }
+        space.openAppChatNow(habits, space.topPage()) { given = it }
         // Not a second editor on the chat's draft: the chat on screen, shown over the app.
         assertSame(root, given)
         assertSame(root, (space.pages.value.last() as Screen.AppChat).store)
@@ -324,7 +358,7 @@ class AppsNavigationTest {
         space.open("am")
         space.openApp(habits)
         var given: ChatStore? = null
-        space.openAppChat(habits, space.topPage()) { given = it }
+        space.openAppChatNow(habits, space.topPage()) { given = it }
         assertEquals(listOf("Chat"), space.stack())
         assertSame(space.current.value, given)
         space.close()
@@ -336,7 +370,7 @@ class AppsNavigationTest {
         space.load()
         space.openApp(habits)
         val app = space.topPage()
-        space.openAppChat(habits, app)
+        space.openAppChatNow(habits, app)
         val chat = space.pages.value.last() as Screen.AppChat
         // The chat's own tasks, not those of the chat on screen under the app.
         waitFor { requests.any { it.url.encodedPath.endsWith("/chats/am/tasks") } }
@@ -372,7 +406,7 @@ class AppsNavigationTest {
         space.openApp(ChatApps.of(space.chats.value.first { it.id == "am" }, space.apps.value)!!)
         assertEquals(listOf("Chat", "Web"), space.stack())
         assertEquals("$origin/full/apps/habits", space.topPage().url)
-        space.openAppChat(habits, space.topPage())
+        space.openAppChatNow(habits, space.topPage())
         assertEquals(listOf("Chat"), space.stack())
         assertSame(chat, space.current.value)
         space.close()

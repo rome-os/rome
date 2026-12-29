@@ -159,6 +159,18 @@ import Testing
         #expect(workspace.archivedTopics.chats.map(\.id) == ["topic-2"])
     }
 
+    /// A hit the archived list does not hold yet keeps what it says of the
+    /// app, so its menu offers no Delete for an app's main chat.
+    @Test func anArchivedHitOfAnAppsMainChatOffersNoDelete() throws {
+        let json = #"{"id":"concierge-app-1","name":"Weather","kind":"topic","archivedAt":"2026-12-29T00:00:00.000Z","appId":"weather","appMain":true}"#
+        let hit = try JSONDecoder().decode(ChatSession.self, from: Data(json.utf8))
+        let workspace = workspace(FakeBackend())
+        #expect(workspace.openSearchHit(hit) == .topic("concierge-app-1"))
+        let chat = try #require(workspace.topicChat("concierge-app-1"))
+        #expect(chat.appId == "weather")
+        #expect(TopicHeaderMenu(blank: false, archived: true, appMain: chat.appMain == true).items == [.unarchive])
+    }
+
     /// A hit that says the chat is archived wins over the drawer's older
     /// list: it opens read only and leaves the drawer.
     @Test func anArchivedHitOfAChatTheDrawerStillListsOpensReadOnly() async {

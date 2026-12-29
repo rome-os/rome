@@ -91,7 +91,7 @@ final class ArchivedTopicsStore {
     func note(_ session: ChatSession) -> Bool {
         guard session.isArchivedTopicChat, gone[session.id] == nil else { return false }
         // Last: its place comes with the next read of the list.
-        if !contains(session.id) { chats.append(ConciergeChat(id: session.id, name: session.name, main: false)) }
+        if !contains(session.id) { chats.append(ConciergeChat(id: session.id, name: session.name, main: false, appId: session.appId, appMain: session.appMain)) }
         return true
     }
 
