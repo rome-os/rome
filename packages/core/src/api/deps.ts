@@ -270,7 +270,10 @@ export interface ApiDeps {
   /** The model a chat's next turn runs, and a new chat's. Absent, the model menu names none. */
   nextModel?: NextModel;
   geminiPilot?: {
-    status(): { preview: boolean; connected: boolean };
+    status(): { connected: boolean };
+    revision(): string | undefined;
+    admit(chatId: string, revision: string | undefined): boolean;
+    permit(chatId: string): object | undefined;
     connect(input: unknown): Promise<boolean>;
     disconnect(): void;
   };

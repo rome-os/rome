@@ -1,16 +1,12 @@
 {
   "gemini": {
-    "preview": "OpenCode · 模拟 Google 回复",
     "connect": "连接 Gemini",
-    "local": "预览使用真实 Rome Worker，回复由本机模拟。不会向 Google 发送消息。",
     "notice": "Gemini 3.8 Flash 使用 Google API 项目，不使用 Google AI 订阅额度。Rome 仅在内存中保留密钥 30 分钟。Google 会收到对话及上下文，项目可能产生费用。",
-    "try": "试用模拟连接",
     "new": "新建对话并选择 Gemini 3.8 Flash",
     "blocked": "已连接，但当前计费方式不支持 Gemini。",
     "failed": "无法连接，请检查模型权限后重试。",
     "getKey": "登录 Google AI Studio 获取密钥",
     "insecure": "请使用私人浏览器和安全连接。",
-    "removePreview": "移除模拟连接？",
     "removeNote": "这会断开 Rome 与 Gemini 的连接，并停止进行中的请求。"
   },
   "page": {

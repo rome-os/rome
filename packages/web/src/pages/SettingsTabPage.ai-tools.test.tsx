@@ -42,7 +42,7 @@ describe("AI Tools refresh", () => {
           defaultProvider: {
             provider: null,
             signedIn: { anthropic: false, openai: false, rome_credits: false },
-            geminiPilot: { connected: false, preview: false },
+            geminiPilot: { connected: false },
           },
         });
       if (String(input) === "/api/ai-tools/status")
@@ -70,9 +70,12 @@ describe("AI Tools refresh", () => {
     expect(modal.getByRole("button", { name: "Save key" })).toBeTruthy();
     await userEvent.click(modal.getByText("Cancel"));
     expect(
-      fetcher.mock.calls.some(
-        ([url]) => String(url).includes("googleapis.com") || String(url).endsWith("/gemini"),
-      ),
+      fetcher.mock.calls.some(([url]) => {
+        const target = new URL(String(url), window.location.href);
+        return (
+          target.origin !== window.location.origin || target.pathname === "/api/ai-tools/gemini"
+        );
+      }),
     ).toBe(false);
   });
 
@@ -84,11 +87,11 @@ describe("AI Tools refresh", () => {
           defaultProvider: {
             provider: "openai",
             signedIn: { openai: true },
-            geminiPilot: { connected: !removed, preview: false },
+            geminiPilot: { connected: !removed },
           },
         });
       if (String(input) === "/api/ai-tools/gemini") {
-        expect(JSON.parse(String(init?.body))).toEqual({ action: "disconnect", preview: false });
+        expect(JSON.parse(String(init?.body))).toEqual({ action: "disconnect" });
         removed = true;
       }
       return ok({});

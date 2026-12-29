@@ -3420,6 +3420,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return answer({ error: String(error) }, 400);
     }
     const candidate = openCodeCandidate(body.largeModelSelection);
+    const pilot = candidate ? deps.geminiPilot : undefined;
+    const revision = pilot?.revision();
     if (candidate) {
       if (deps.geminiPilot && !guardianSignedIn(await currentSessionActor()))
         return answer({ error: "Unavailable" }, 403);
@@ -3487,6 +3489,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     const storedAgentName = requestedAgent?.name ?? null;
 
+    if (pilot && !pilot.admit(id, revision)) return answer(newChatRequired, 409);
     await deps.webchatRepo.createSession(
       id,
       name,
@@ -4842,6 +4845,13 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       (!guardianSignedIn(actor) || !guardianSignedIn(await currentSessionActor()))
     )
       return answer({ error: "Unavailable" }, 403);
+    if (saved && uploadedFiles.length)
+      return answer({ error: "OpenCode chats accept text only." }, 400);
+    const openCodePermit =
+      saved && deps.geminiPilot && guardianAsks(actor, saidBy) && !said.taskInput
+        ? deps.geminiPilot.permit(sessionId)
+        : undefined;
+    if (saved && deps.geminiPilot && !openCodePermit) return answer(newChatRequired, 409);
     if (saved && body.reasoningEffort != null) return answer(unsupportedEffort, 400);
     const requested = body.largeModelSelection;
     if (
@@ -5999,7 +6009,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
         if (stream) emitToStream(stream, "input_status", status, `input:${status.inputId}`);
       },
     };
-    const input = { inputId, prompt: promptText, reasoningEffort };
+    const input = {
+      inputId,
+      prompt: promptText,
+      reasoningEffort,
+      ...(openCodePermit && { openCodePermit }),
+    };
     // Opening a model session can outlive Stop or the handoff's deadline.
     // Refuse the recorded input rather than replaying it as autonomous work.
     if (said.taskInput) {

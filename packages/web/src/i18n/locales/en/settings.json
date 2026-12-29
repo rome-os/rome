@@ -1,16 +1,12 @@
 {
   "gemini": {
-    "preview": "OpenCode · Simulated Google response",
     "connect": "Connect Gemini",
-    "local": "This preview uses the real Rome worker with a simulated reply. Nothing goes to Google.",
     "notice": "Gemini 3.8 Flash uses your Google API project, not your Google AI subscription. Rome keeps the key in memory for 30 minutes. Google receives the chat and its context. Charges may apply.",
-    "try": "Try offline",
     "new": "Open a new chat and choose Gemini 3.8 Flash",
     "blocked": "Connected, but this billing route cannot run Gemini.",
     "failed": "Could not connect. Check model access and try again.",
     "getKey": "Sign in to Google AI Studio to get a key",
     "insecure": "Use a private, secure browser connection.",
-    "removePreview": "Remove the test connection?",
     "removeNote": "This disconnects Gemini in Rome and stops any active request."
   },
   "page": {

@@ -23,8 +23,8 @@ export interface DefaultProviderState {
   /** The model a new chat on Auto runs now, or null when Rome cannot name it. */
   autoModel?: string | null;
   /** Additional choices only for a new web chat. */
-  geminiPilot?: { preview: boolean; connected: boolean };
   newChatModels?: string[];
+  geminiPilot?: { connected: boolean };
 }
 
 /** One provider that stopped working while unattended chats waited on it. */

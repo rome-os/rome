@@ -1,5 +1,6 @@
 import { type Action, withAccounts } from "../../apps/actions/types.js";
 import { getProjectsRoot } from "../../paths.js";
+import { createGeminiPilot } from "../../core/gemini-pilot.js";
 import { canVacuumTraces } from "../../webchat/trace-archive-maintenance.js";
 import { ConciergeService, type ConciergeDeps } from "../../concierge/service.js";
 import { askQuestionToolOutput, type Question, questionCardUi } from "../../agent/index.js";
@@ -5675,6 +5676,56 @@ describe("Webchat API", () => {
             reasoningEffort: id === "concierge" ? undefined : "high",
           }),
         );
+      }
+    });
+
+    it("refuses files before storage and never transfers a Gemini chat to another connection", async () => {
+      mockScriptedManager();
+      const pilot = createGeminiPilot(async () => async () => {
+        throw Error("unexpected request");
+      });
+      deps.geminiPilot = pilot.connection;
+      deps.nextModel = {
+        forChat: async () => null,
+        forNewChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async (model) => pilot.models.has(model),
+      };
+      const app = createWebchatRuntime(deps).routes;
+      const post = (path: string, body: object) =>
+        app.request("/chat/sessions" + path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const create = async () => {
+        const res = await post("", { largeModelSelection: "opencode/google/gemini-3.8-flash" });
+        expect(res.status).toBe(200);
+        return ((await res.json()) as { id: string }).id;
+      };
+      try {
+        await pilot.connection.connect(undefined);
+        const empty = await create(),
+          used = await create();
+        const upload = new FormData();
+        upload.append("files", new File(["test"], "a.txt"));
+        const response = await app.request("/chat/sessions/" + empty + "/turns", {
+          method: "POST",
+          body: upload,
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({ error: "OpenCode chats accept text only." });
+        expect(await deps.webchatRepo.getMessageCount(empty)).toBe(0);
+        await drainTurn(app, await post("/" + used + "/turns", { text: "first" }));
+        pilot.connection.disconnect();
+        await pilot.connection.connect(undefined);
+        for (const id of [empty, used]) {
+          const before = await deps.webchatRepo.getMessageCount(id);
+          expect((await post("/" + id + "/turns", { text: "refuse" })).status).toBe(409);
+          expect(await deps.webchatRepo.getMessageCount(id)).toBe(before);
+        }
+      } finally {
+        pilot.close();
       }
     });
 

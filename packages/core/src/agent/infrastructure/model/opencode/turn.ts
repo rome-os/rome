@@ -504,7 +504,7 @@ export async function runOpenCodeTurn(
           const content = item.type === "result" && !upstreamFailed ? item.text : partial;
           const tokens = item.tokens;
           if (content) turn.emit({ type: "text", content, turnPhase: "final" });
-          const accounting = {
+          const reported = {
             provider: "opencode",
             model,
             stop: {
@@ -532,13 +532,16 @@ export async function runOpenCodeTurn(
               cacheWriteTokens: tokens?.cache.write ?? 0,
             },
           } as const;
+          // A receipt can arrive before the child reports tokens, including during Stop.
+          const accounting =
+            checkpoint && (receipts.size === step || !tokens)
+              ? { ...reported, usage: checkpoint.usage }
+              : reported;
           if (upstreamFailed) {
-            const known =
-              receipts.size === step && checkpoint ? checkpoint : tokens ? accounting : checkpoint;
             return {
               type: "error",
               error: "OpenCode model request failed",
-              ...(known ? { accounting: known } : {}),
+              ...(tokens || checkpoint ? { accounting } : {}),
             };
           }
           if (item.type === "blocked")

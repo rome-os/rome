@@ -297,7 +297,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     streamError,
     lockedReason = null,
     boxClassName,
-    textOnly = false,
+    textOnly: plainText = false,
     placeholder,
     onSend,
   },
@@ -322,13 +322,21 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     inFlight: uploadInFlight,
     inFlightRef: uploadInFlightRef,
     progress: uploadProgress,
-    add: addPendingFiles,
+    add: attachFiles,
     remove: removePendingUpload,
     cancel: cancelUpload,
     track: trackUpload,
   } = usePendingAttachments(draft.saved?.uploads ?? storedDraft?.uploads);
 
   const [largeModelSelection, setLargeModelSelection] = useState(DEFAULT_LARGE_MODEL_SELECTION);
+  const textOnly =
+    plainText || openCodeChat || (newWebChat && !!openCodeCandidate(largeModelSelection));
+  const addPendingFiles = useCallback(
+    (files: File[]) => {
+      if (!textOnly) attachFiles(files);
+    },
+    [textOnly, attachFiles],
+  );
   // When `pinnedAgentMention` is set, the session is already bound to an
   // agent — the `@` menu and the local draftAgentMention are inert.
   const [draftAgentMention, setDraftAgentMention] = useState<AgentMention | null>(
@@ -593,6 +601,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
   const updateLargeModelSelection = useCallback(
     async (next: string) => {
       if (uploadInFlightRef.current) return;
+      if (openCodeCandidate(next) && pendingUploads.length) return;
       setLargeModelSelection(next);
       setComposerError(null);
       if (openCodeCandidate(next)) return;
@@ -602,7 +611,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
       }
       invalidateSettings();
     },
-    [t, invalidateSettings],
+    [t, invalidateSettings, pendingUploads.length],
   );
 
   const updateReasoningEffort = useCallback(
@@ -735,7 +744,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     const comments = replyDraft?.comments ?? [];
     if (!inputText.trim() && pendingUploads.length === 0 && !draftSkill && comments.length === 0)
       return;
-    if (uploadsTooLarge(pendingUploads)) return;
+    if (uploadsTooLarge(pendingUploads) || (textOnly && pendingUploads.length)) return;
 
     const text = inputText.trim();
     // An edited comment is a new message, so it takes a new input id.
@@ -863,6 +872,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     }
   }, [
     sendEnded,
+    textOnly,
     persistNewChatDraft,
     authEpoch,
     inputText,
@@ -1186,7 +1196,9 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 disabled={uploadInFlight}
                 signedIn={defaults?.signedIn ?? null}
                 newChatModels={
-                  newWebChat && !effectiveMention ? defaults?.newChatModels : undefined
+                  newWebChat && !effectiveMention && pendingUploads.length === 0
+                    ? defaults?.newChatModels
+                    : undefined
                 }
                 autoModelName={autoModelName}
               />

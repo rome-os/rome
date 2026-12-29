@@ -1,17 +1,13 @@
 {
   "gemini": {
-    "preview": "OpenCode · 模擬 Google 回覆",
-    "connect": "連接 Gemini",
-    "local": "使用實際 Rome Worker 和本機模擬回覆。不會傳送訊息至 Google。",
+    "connect": "連線 Gemini",
     "notice": "Gemini 3.8 Flash 使用 Google API 專案，不使用 Google AI 訂閱額度。Rome 僅在記憶體中保留金鑰 30 分鐘。Google 會收到對話及上下文，專案可能產生費用。",
-    "try": "試用模擬連線",
-    "new": "建立對話並選擇 Gemini 3.8 Flash",
-    "blocked": "已連接，但目前的計費方式不支援 Gemini。",
-    "failed": "無法連接，請檢查模型權限後重試。",
+    "new": "新增對話並選擇 Gemini 3.8 Flash",
+    "blocked": "已連線，但目前計費方式不支援 Gemini。",
+    "failed": "無法連線，請檢查模型權限後重試。",
     "getKey": "登入 Google AI Studio 取得金鑰",
     "insecure": "請使用私人瀏覽器和安全連線。",
-    "removePreview": "移除模擬連線？",
-    "removeNote": "這會中斷 Rome 與 Gemini 的連線，並停止進行中的要求。"
+    "removeNote": "這會斷開 Rome 與 Gemini 的連線，並停止進行中的請求。"
   },
   "page": {
     "title": "設定",

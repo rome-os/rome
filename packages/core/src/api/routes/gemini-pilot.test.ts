@@ -9,7 +9,7 @@ it("limits Gemini connection and visibility to the signed-in owner without chang
   const upstream = rs.fn(async () => {
     throw new Error("not a model request");
   });
-  const pilot = createGeminiPilot(upstream);
+  const pilot = createGeminiPilot(async () => upstream);
   const app = aiToolsRoutes({
     geminiPilot: pilot.connection,
     defaultProviders: {
@@ -25,12 +25,12 @@ it("limits Gemini connection and visibility to the signed-in owner without chang
   } as unknown as ApiDeps);
   const read = (actor: SessionActor) =>
     runWithSessionActor(actor, async () => (await app.request("/ai-tools/default")).json());
-  const post = (actor: SessionActor, action = "connect", site = "same-origin", preview = true) =>
+  const post = (actor: SessionActor, action = "connect", site = "same-origin") =>
     runWithSessionActor(actor, () =>
       app.request("/ai-tools/gemini", {
         method: "POST",
         headers: { "content-type": "application/json", "sec-fetch-site": site },
-        body: JSON.stringify({ action, preview }),
+        body: JSON.stringify({ action }),
       }),
     );
   const member = {
@@ -42,14 +42,14 @@ it("limits Gemini connection and visibility to the signed-in owner without chang
     expect((await post(member)).status).toBe(404);
     expect((await post({ kind: "guardian", userId: "test", via: "loopback" })).status).toBe(404);
     expect((await post(GUARDIAN, "connect", "cross-site")).status).toBe(403);
-    expect((await post(GUARDIAN, "connect", "same-origin", false)).status).toBe(400);
+    expect((await post(GUARDIAN, "invalid")).status).toBe(400);
     expect(pilot.models.size).toBe(0);
     expect((await post(GUARDIAN)).status).toBe(200);
     expect(await read(GUARDIAN)).toMatchObject({
       defaultProvider: {
         provider: "openai",
         autoModel: "gpt-6.2-sol",
-        geminiPilot: { preview: true, connected: true },
+        geminiPilot: { connected: true },
         newChatModels: ["opencode/google/gemini-3.8-flash"],
       },
     });

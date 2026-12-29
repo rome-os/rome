@@ -242,6 +242,8 @@ type OpenRequest = SessionOpening & { resumeSessionId?: string };
 type ThreadsRead = ReadonlyMap<string, number | undefined>;
 
 export interface AgentTurnInput {
+  /** One direct web send, valid only on the connection that admitted the chat. */
+  openCodePermit?: object;
   inputId?: string;
   prompt: string;
   /** Absolute local paths of images attached to the turn (providers without image-input support ignore them). */
@@ -5022,6 +5024,7 @@ class AgentSessionImpl implements AgentSession {
                 images: input.images,
                 reasoningEffort: mwInput.reasoningEffort,
                 ...(openCode && {
+                  openCodePermit: input.openCodePermit,
                   onWorkerDispatch: () => {
                     sink.workerDispatch = "started";
                     this.sessionPin = { providerId: "opencode", model };

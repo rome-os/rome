@@ -85,6 +85,7 @@ export function aiToolsRoutes(
   >,
 ): Hono {
   const app = new Hono();
+  const pilot = deps.geminiPilot;
 
   // The default provider, the providers it can be, the note a logout left,
   // how many chats a change moves, whether Rome credits could run chats
@@ -95,7 +96,6 @@ export function aiToolsRoutes(
     await defaults.ready();
     const note = defaults.note();
     const followingChats = await deps.chatProviders?.followingCount().catch(() => 0);
-    const pilot = deps.geminiPilot;
     const owner = !pilot || guardianSignedIn(await currentSessionActor());
     const newChatModels: string[] = [];
     for (const { id, modelId } of OPEN_CODE_CANDIDATES) {
@@ -149,24 +149,24 @@ export function aiToolsRoutes(
 
   app.get("/ai-tools/default", async (c) => c.json({ defaultProvider: await defaultJson() }));
 
-  app.post("/ai-tools/gemini", async (c) => {
-    const pilot = deps.geminiPilot;
-    if (!pilot || !guardianSignedIn(await currentSessionActor())) return c.notFound();
-    if (
-      c.req.header("sec-fetch-site") !== "same-origin" ||
-      c.req.header("content-type")?.split(";")[0] !== "application/json"
-    )
-      return c.json({ error: "Same origin required" }, 403);
-    const body = await c.req.json().catch(() => null);
-    if (body?.action === "disconnect") {
-      pilot.disconnect();
+  if (pilot) {
+    app.post("/ai-tools/gemini", async (c) => {
+      if (!guardianSignedIn(await currentSessionActor())) return c.notFound();
+      if (
+        c.req.header("sec-fetch-site") !== "same-origin" ||
+        c.req.header("content-type")?.split(";")[0] !== "application/json"
+      )
+        return c.json({ error: "Same origin required" }, 403);
+      const body = await c.req.json().catch(() => null);
+      if (body?.action === "disconnect") {
+        pilot.disconnect();
+        return c.json(pilot.status());
+      }
+      if (body?.action !== "connect") return c.json({ error: "Invalid connection" }, 400);
+      if (!(await pilot.connect(body.value))) return c.json({ error: "Gemini unavailable" }, 400);
       return c.json(pilot.status());
-    }
-    if (body?.action !== "connect" || body.preview !== pilot.status().preview)
-      return c.json({ error: "Invalid connection" }, 400);
-    if (!(await pilot.connect(body.value))) return c.json({ error: "Gemini unavailable" }, 400);
-    return c.json(pilot.status());
-  });
+    });
+  }
 
   // The guardian's choice of default, after the confirm dialog. With
   // `moveExisting` false, the chats that follow the default stay on the

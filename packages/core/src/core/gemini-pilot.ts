@@ -10,15 +10,22 @@ const endpoint = "https://generativelanguage.googleapis.com/v1beta/models/" + na
 const count = z.int().nonnegative();
 const response = z.object({
   modelVersion: z.literal(name),
-  candidates: z.tuple([
-    z.object({
-      finishReason: z.string(),
-      content: z.object({
-        role: z.literal("model"),
-        parts: z.array(z.object({ text: z.string(), thought: z.boolean().optional() })),
+  candidates: z
+    .array(
+      z.object({
+        finishReason: z.string(),
+        content: z
+          .object({
+            role: z.literal("model"),
+            parts: z
+              .array(z.object({ text: z.string(), thought: z.boolean().optional() }))
+              .optional(),
+          })
+          .optional(),
       }),
-    }),
-  ]),
+    )
+    .max(1)
+    .default([]),
   usageMetadata: z.object({
     promptTokenCount: count,
     totalTokenCount: count,
@@ -30,6 +37,7 @@ type Generate = (
   system: string,
   messages: { role: string; parts: { text: string }[] }[],
   signal: AbortSignal,
+  limit: number,
 ) => Promise<unknown>;
 
 // A private test profile only. The Google connection never enters worker IPC,
@@ -50,7 +58,7 @@ async function google(input: unknown, signal: AbortSignal): Promise<Generate> {
     !info.supportedGenerationMethods?.includes("generateContent")
   )
     throw Error("Unavailable");
-  return async (system, contents, signal) => {
+  return async (system, contents, signal, limit) => {
     const reply = await fetch(endpoint + ":generateContent", {
       method: "POST",
       headers,
@@ -59,7 +67,11 @@ async function google(input: unknown, signal: AbortSignal): Promise<Generate> {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents,
-        generationConfig: { maxOutputTokens: 2048 },
+        // The non-streaming request must fit the worker watchdog, including thinking.
+        generationConfig: {
+          maxOutputTokens: Math.min(limit, 8192),
+          thinkingConfig: { thinkingLevel: "low" },
+        },
       }),
     });
     if (!reply.ok) throw Error("Unavailable");
@@ -67,9 +79,17 @@ async function google(input: unknown, signal: AbortSignal): Promise<Generate> {
   };
 }
 
-export function createGeminiPilot(simulate?: Generate) {
+export function createGeminiPilot(authorize = google) {
   const models = new Set<string>();
-  let active: { revision: string; generate: Generate; end: AbortController } | undefined;
+  let active:
+    | {
+        chats: Set<string>;
+        permits: WeakSet<object>;
+        revision: string;
+        generate: Generate;
+        end: AbortController;
+      }
+    | undefined;
   let pending: AbortController | undefined;
   let timeout: NodeJS.Timeout | undefined;
   function disconnect() {
@@ -86,9 +106,9 @@ export function createGeminiPilot(simulate?: Generate) {
     const end = new AbortController();
     pending = end;
     try {
-      const generate = simulate ?? (await google(input, end.signal));
+      const generate = await authorize(input, end.signal);
       if (end.signal.aborted) return false;
-      active = { revision: randomUUID(), generate, end };
+      active = { chats: new Set(), permits: new WeakSet(), revision: randomUUID(), generate, end };
       models.add(model);
       timeout = setTimeout(disconnect, 30 * 60_000);
       timeout.unref();
@@ -105,6 +125,8 @@ export function createGeminiPilot(simulate?: Generate) {
     root: join(getProfileDir(), "gemini-pilot"),
     entry: join(getCoreRoot(), "opencode-worker", "worker.ts"),
     allowed: () => false,
+    // A resumed thread or a serializable input id is not permission to spend.
+    consumePermit: (permit) => !!permit && active?.permits.delete(permit) === true,
     route(selected) {
       const binding = active;
       if (!binding || selected !== model) return;
@@ -125,51 +147,14 @@ export function createGeminiPilot(simulate?: Generate) {
             return { role: m.role === "user" ? "user" : "model", parts: [{ text: m.content }] };
           });
           const signal = AbortSignal.any([stop, binding.end.signal]);
-          const data = response.parse(await binding.generate(first.content, contents, signal));
+          const reply = await binding.generate(
+            first.content,
+            contents,
+            signal,
+            body.max_completion_tokens,
+          );
           signal.throwIfAborted();
-          const [candidate] = data.candidates;
-          const text = candidate.content.parts
-            .filter((p) => !p.thought)
-            .map((p) => p.text)
-            .join("");
-          const u = data.usageMetadata;
-          const completion = u.totalTokenCount - u.promptTokenCount;
-          if (
-            completion < 0 ||
-            (u.thoughtsTokenCount ?? 0) > completion ||
-            (u.cachedContentTokenCount ?? 0) > u.promptTokenCount
-          )
-            throw Error("Invalid usage");
-          const reason =
-            candidate.finishReason === "STOP"
-              ? "stop"
-              : candidate.finishReason === "MAX_TOKENS"
-                ? "length"
-                : "content_filter";
-          const base = {
-            id: randomUUID(),
-            model,
-            created: Math.floor(Date.now() / 1000),
-            object: "chat.completion.chunk",
-          };
-          const usage = {
-            prompt_tokens: u.promptTokenCount,
-            completion_tokens: completion,
-            total_tokens: u.totalTokenCount,
-            prompt_tokens_details: { cached_tokens: u.cachedContentTokenCount ?? 0 },
-            completion_tokens_details: { reasoning_tokens: u.thoughtsTokenCount ?? 0 },
-          };
-          const chunk = (delta: object, finish_reason: string | null) =>
-            "data: " +
-            JSON.stringify({
-              ...base,
-              choices: [{ index: 0, delta, finish_reason }],
-              usage: finish_reason ? usage : undefined,
-            }) +
-            "\n\n";
-          yield chunk({ role: "assistant", content: reason === "stop" ? text : "" }, null) +
-            chunk({}, reason) +
-            "data: [DONE]\n\n";
+          yield geminiReply(reply);
         },
       };
     },
@@ -180,11 +165,72 @@ export function createGeminiPilot(simulate?: Generate) {
     connection: {
       connect,
       disconnect,
-      status: () => ({ preview: !!simulate, connected: !!active }),
+      status: () => ({ connected: !!active }),
+      revision: () => active?.revision,
+      admit(chatId: string, revision: string | undefined) {
+        if (!active || revision !== active.revision) return false;
+        active.chats.add(chatId);
+        return true;
+      },
+      permit(chatId: string) {
+        if (!active?.chats.has(chatId)) return;
+        const permit = {};
+        active.permits.add(permit);
+        return permit;
+      },
     },
     close() {
       disconnect();
       owner.abort();
     },
   };
+}
+
+export function geminiReply(reply: unknown) {
+  const data = response.parse(reply);
+  const [candidate] = data.candidates;
+  const text = (candidate?.content?.parts ?? [])
+    .filter((p) => !p.thought)
+    .map((p) => p.text)
+    .join("");
+  const u = data.usageMetadata;
+  const completion = u.totalTokenCount - u.promptTokenCount;
+  if (
+    completion < 0 ||
+    (u.thoughtsTokenCount ?? 0) > completion ||
+    (u.cachedContentTokenCount ?? 0) > u.promptTokenCount
+  )
+    throw Error("Invalid usage");
+  const reason =
+    candidate?.finishReason === "STOP"
+      ? "stop"
+      : candidate?.finishReason === "MAX_TOKENS"
+        ? "length"
+        : "content_filter";
+  const base = {
+    id: randomUUID(),
+    model,
+    created: Math.floor(Date.now() / 1000),
+    object: "chat.completion.chunk",
+  };
+  const usage = {
+    prompt_tokens: u.promptTokenCount,
+    completion_tokens: completion,
+    total_tokens: u.totalTokenCount,
+    prompt_tokens_details: { cached_tokens: u.cachedContentTokenCount ?? 0 },
+    completion_tokens_details: { reasoning_tokens: u.thoughtsTokenCount ?? 0 },
+  };
+  const chunk = (delta: object, finish_reason: string | null) =>
+    "data: " +
+    JSON.stringify({
+      ...base,
+      choices: [{ index: 0, delta, finish_reason }],
+      usage: finish_reason ? usage : undefined,
+    }) +
+    "\n\n";
+  return (
+    chunk({ role: "assistant", content: reason === "content_filter" ? "" : text }, null) +
+    chunk({}, reason) +
+    "data: [DONE]\n\n"
+  );
 }

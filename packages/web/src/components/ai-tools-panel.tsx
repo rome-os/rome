@@ -746,11 +746,10 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
   const [error, setError] = useState<string | null>(null);
   const pilot = state.geminiPilot;
   const connected = pilot?.connected;
-  const preview = pilot?.preview;
   useEffect(() => {
     setDialog(null);
     setError(null);
-  }, [connected, preview]);
+  }, [connected]);
   if (!pilot) return null;
 
   function close() {
@@ -769,7 +768,7 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
     try {
       await fetchJson("/api/ai-tools/gemini", {
         method: "POST",
-        json: { action, preview, value },
+        json: { action, value },
         fallback: "Unavailable",
       });
       setDialog(null);
@@ -800,15 +799,12 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
                 <StatusPill tone="muted">{t("aiTools.status.notConnected")}</StatusPill>
               )}
             </div>
-            {preview && <p className="mt-1 text-ui text-muted-foreground">{t("gemini.preview")}</p>}
           </div>
         </div>
         <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
           {connected ? (
             <>
-              <StatusPill tone="success">
-                {preview ? t("aiTools.status.connected") : t("aiTools.status.apiKeyActive")}
-              </StatusPill>
+              <StatusPill tone="success">{t("aiTools.status.apiKeyActive")}</StatusPill>
               <Button
                 variant="ghost"
                 disabled={busy}
@@ -826,7 +822,7 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
               className={AI_TOOL_ACTION_BUTTON_CLASS}
               onClick={() => setDialog("connect")}
             >
-              {preview ? t("gemini.try") : t("aiTools.otherProviders.apiKey")}
+              {t("aiTools.otherProviders.apiKey")}
             </Button>
           )}
         </div>
@@ -834,7 +830,7 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
       {connected && (
         <div className="px-4 pb-4 text-ui">
           {state.newChatModels?.includes("opencode/google/gemini-3.8-flash") ? (
-            <Link className="text-primary underline" to="/chat" state={{ agentChat: true }}>
+            <Link className="text-primary-text underline" to="/chat" state={{ agentChat: true }}>
               {t("gemini.new")}
             </Link>
           ) : (
@@ -852,44 +848,40 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
           <DialogTitle>{t("gemini.connect")}</DialogTitle>
         </DialogHeader>
         <DialogBody className="space-y-4">
-          <DialogDescription>{preview ? t("gemini.local") : t("gemini.notice")}</DialogDescription>
+          <DialogDescription>{t("gemini.notice")}</DialogDescription>
           <form
             id={uid}
             onSubmit={(e) => {
               e.preventDefault();
               const form = e.currentTarget;
-              const value = preview
-                ? undefined
-                : String(new FormData(form).get("access") ?? "").trim();
+              const value = String(new FormData(form).get("access") ?? "").trim();
               form.reset();
               void change("connect", value);
             }}
           >
-            {!preview && (
-              <Field>
-                <FieldLabel htmlFor={uid + "-key"}>
-                  {t("aiTools.otherProviders.apiKeyLabel")}
-                </FieldLabel>
-                <Input
-                  id={uid + "-key"}
-                  type="password"
-                  name="access"
-                  required
-                  disabled={busy}
-                  maxLength={512}
-                  placeholder={t("aiTools.otherProviders.apiKeyPlaceholderNew")}
-                  autoComplete="off"
-                />
-                <a
-                  className="text-ui text-primary underline"
-                  href="https://aistudio.google.com/apikey"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  {t("gemini.getKey")} ↗
-                </a>
-              </Field>
-            )}
+            <Field>
+              <FieldLabel htmlFor={uid + "-key"}>
+                {t("aiTools.otherProviders.apiKeyLabel")}
+              </FieldLabel>
+              <Input
+                id={uid + "-key"}
+                type="password"
+                name="access"
+                required
+                disabled={busy}
+                maxLength={512}
+                placeholder={t("aiTools.otherProviders.apiKeyPlaceholderNew")}
+                autoComplete="off"
+              />
+              <a
+                className="text-ui text-primary-text underline"
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t("gemini.getKey")} ↗
+              </a>
+            </Field>
           </form>
           {error && (
             <p role="alert" className="text-ui text-destructive">
@@ -903,17 +895,13 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
           </Button>
           <Button type="submit" form={uid} disabled={busy}>
             {busy && <Spinner size="sm" label={t("gemini.connect")} />}
-            {preview ? t("gemini.try") : t("aiTools.otherProviders.saveKey")}
+            {t("aiTools.otherProviders.saveKey")}
           </Button>
         </DialogFooter>
       </Dialog>
       <RomeConfirmDialog
         open={dialog === "disconnect" && !!connected}
-        title={
-          preview
-            ? t("gemini.removePreview")
-            : t("aiTools.otherProviders.removeConfirm.title", { providerName: name })
-        }
+        title={t("aiTools.otherProviders.removeConfirm.title", { providerName: name })}
         description={error ?? t("gemini.removeNote")}
         confirmLabel={t("common.remove")}
         destructive

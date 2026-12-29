@@ -1291,6 +1291,7 @@ describe("composer model picker in an open chat", () => {
     await user.click(await screen.findByRole("button", { name: "Model" }));
     await user.type(screen.getByPlaceholderText("Search models…"), "gemini");
     await user.click(await screen.findByRole("option", { name: /Gemini/ }));
+    expect(screen.queryByRole("button", { name: "Upload files" })).toBeNull();
     if (prefill) {
       rerenderWith({
         onSend,
