@@ -3,6 +3,7 @@ package cc.romeos.mobile.chat
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.settings.SettingsPage
+import cc.romeos.mobile.ui.Picked
 import cc.romeos.mobile.voice.AudioInterruptions
 import cc.romeos.mobile.voice.ConversationControl
 import cc.romeos.mobile.voice.ConversationPhone
@@ -13,6 +14,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -222,7 +224,7 @@ class VoiceConversationTest {
         waitFor { page.composer.ready }
         tap { page.composer.text = "typed before the call" }
         tap { space.startConversation(page) }
-        waitFor { page.composer.held }
+        waitFor { !page.composer.canEdit }
         making.countDown()
         waitFor { space.current.value!!.sessionId == "topic-1" }
         val chat = space.current.value!!
@@ -237,6 +239,22 @@ class VoiceConversationTest {
         tap { space.close() }
     }
 
+    /** The header offers no phone until all of the page's draft can go along. */
+    @Test fun aBlankPagesDraftMovesOnlyOnceItIsAllThere() {
+        val space = workspace()
+        tap { space.newChat() }
+        val page = space.current.value!!
+        assertFalse(page.composer.movable)
+        tap { page.composer.open() }
+        waitFor { page.composer.movable }
+        val read = CompletableDeferred<Unit>()
+        tap { page.composer.pick(listOf("photo"), photos = true) { read.await(); Picked.Refused(0) } }
+        assertFalse(page.composer.movable)
+        read.complete(Unit)
+        waitFor { page.composer.movable }
+        tap { space.close() }
+    }
+
     @Test fun aBlankPageLeftDuringItsCallStillGivesItsDraftToTheChat() {
         making = CountDownLatch(1)
         val space = workspace()
@@ -246,10 +264,10 @@ class VoiceConversationTest {
         waitFor { page.composer.ready }
         tap { page.composer.text = "typed before the call" }
         tap { space.startConversation(page) }
-        waitFor { page.composer.held }
+        waitFor { !page.composer.canEdit }
         tap { space.open("t2") }
         making.countDown()
-        waitFor { space.chats.value.any { it.id == "topic-1" } && !page.composer.held }
+        waitFor { space.chats.value.any { it.id == "topic-1" } && page.composer.canEdit }
         assertEquals("t2", space.current.value!!.sessionId)
         tap { space.open("topic-1") }
         val chat = space.current.value!!
@@ -263,13 +281,15 @@ class VoiceConversationTest {
         val space = workspace()
         tap { space.newChat() }
         val page = space.current.value!!
+        tap { page.composer.open() }
+        waitFor { page.composer.movable }
         val made = { requests.count { it.method == "POST" && it.url.encodedPath == "/api/concierge/chats" } }
         tap { space.startConversation(page) }
         waitFor { made() == 1 }
         tap { space.calls!!.end() }
         assertFalse(space.calls!!.call.value.active)
         // The header offers no phone until the chat is made; a tap already on its way joins it.
-        assertTrue(page.composer.held)
+        assertFalse(page.composer.movable)
         tap { space.startConversation(page) }
         making.countDown()
         waitFor { space.current.value!!.sessionId == "topic-1" && told.isNotEmpty() }

@@ -78,12 +78,13 @@ internal fun Workspace.voiceCall(): Call = calls?.call?.collectAsStateWithLifecy
 /**
  * Whether `store`'s header offers a voice conversation (ios `VoiceConversationOffer`): Chat and
  * topic chats do, a new one's blank page too, but not while the field replies, for the turns go
- * to the chat itself. One at a time: none while one runs anywhere, or is still making its chat.
+ * to the chat itself. One at a time: none while one runs anywhere. A blank page waits until its
+ * draft can move to the chat the conversation makes, so also while that chat is being made.
  */
 @Composable
 internal fun Workspace.offersConversation(store: ChatStore): Boolean {
     val available by voiceConversation.collectAsStateWithLifecycle()
-    return calls != null && available && store.concierge && store.composer.replyTo == null && !store.composer.held && !voiceCall().active
+    return calls != null && available && store.concierge && store.composer.replyTo == null && (!store.blank || store.composer.movable) && !voiceCall().active
 }
 
 /** The bars of a voice conversation's capsule (ios `VoiceConversationCapsule`). */

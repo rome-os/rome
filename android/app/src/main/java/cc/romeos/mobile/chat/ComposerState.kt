@@ -49,9 +49,10 @@ internal class ComposerState(
      * A voice conversation is making the blank page's chat, whose page then takes this one's place:
      * the field takes no edits until then, as on iOS, for they would go with the page.
      */
-    var held by mutableStateOf(false)
-        private set
+    private var held by mutableStateOf(false)
     val canEdit get() = restored && !held
+    /** All of a blank page's draft is here, so the chat a voice conversation makes can take it ([moveTo]). */
+    val movable get() = canEdit && !files.preparing
     private var failure by mutableStateOf<DraftStore.ReadFailure?>(null)
     val failed get() = failure != null
     var ready by mutableStateOf(drafts == null)
@@ -117,11 +118,8 @@ internal class ComposerState(
     }
 
     /** What waits here unsent goes to the chat a voice conversation just made, whose composer takes it as it opens. */
-    suspend fun moveTo(chatId: String) {
-        if (!held || drafts == null) return
-        // A picture still being read goes along.
-        snapshotFlow { files.preparing }.first { !it }
-        if (draft.isEmpty) return
+    fun moveTo(chatId: String) {
+        if (!held || drafts == null || draft.isEmpty) return
         drafts.save(chatId, draft)
         if (scope.isActive) drafts.save(chat.sessionId, Draft("", emptyList()))
         replace(Draft("", emptyList()))
@@ -219,12 +217,8 @@ internal class ComposerState(
     fun close(abandon: Boolean) {
         if (!scope.isActive) return
         scope.cancel()
-        if (held) {
-            // The chat still being made takes what is here ([moveTo]); the next blank page starts empty.
-            drafts?.save(chat.sessionId, Draft("", emptyList()))
-            drafts?.writeNow()
-            return
-        }
+        // The chat still being made takes what is here ([moveTo]).
+        if (held) return
         save(if (abandon) Draft("", emptyList()) else draft)
         drafts?.writeNow()
         drafts?.discard(files.picked)
