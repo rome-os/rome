@@ -467,4 +467,20 @@ EXPOSE 8080 4141 9368 22 5900 6080 9222
 ENV S6_CMD_WAIT_FOR_SERVICES_MAXTIME=0
 ENV S6_BEHAVIOUR_IF_STAGE2_FAILS=2
 
+# Test image only. Match the official CLI used for the remote prompt check.
+RUN set -eu; \
+    case "$TARGETARCH" in \
+      amd64) cpu=x64; digest='e297e99b4aa662eac53d625edf47affe1c3a053b9bd2681d2e4060aae913b10c703a1fc3205d1eac9b01d2649b4fa5523094bc8bf6721e530e41502f49f6ef44' ;; \
+      arm64) cpu=arm64; digest='028ac74bf02360c39edbc248fc458156934b7fb79048ca54f2c19ff2b2bc484362c6d88a1ad6313d119dc0fbcd515b727fee6db95822c2698e8997624b82b552' ;; \
+      *) exit 1 ;; \
+    esac; \
+    pkg="cli-linux-${cpu}"; \
+    archive="$(mktemp)"; \
+    curl -fsSL --retry 3 "https://registry.npmjs.org/@opencode/${pkg}/-/${pkg}-2.6.7.tgz" -o "$archive"; \
+    echo "$digest  $archive" | sha512sum -c -; \
+    tar -xOzf "$archive" package/bin/opencode > /usr/local/bin/opencode; \
+    chmod 755 /usr/local/bin/opencode; \
+    rm -f "$archive"; \
+    test "$(opencode --version)" = "opencode v2.6.7"
+
 ENTRYPOINT ["/init"]

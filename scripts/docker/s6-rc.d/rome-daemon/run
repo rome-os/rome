@@ -12,4 +12,8 @@ esac
 
 cd /app || exit 1
 echo "Starting health-check + capability daemon ..."
+# This test image alone is not an opt-in.
+if [[ -f /home/rome/.rome/default/.enable-neon-4308 ]]; then
+  export ROME_PERSONAL_GEMINI=true
+fi
 exec rome-run-as rome "$@"
