@@ -106,6 +106,11 @@ class CalendarCapabilityTest {
         assertEquals("""[{"uri":"content://com.android.calendar/events/7"},{"uri":"content://com.android.calendar/reminders/7"},{"count":1},{"count":2}]""", answer.getValue("results").toString())
     }
 
+    @Test fun argsWithoutASelectionReachTheStoreWhichRefusesThem() {
+        run("calendar.apply_batch", """{"operations":[{"type":"delete","uri":"content://com.android.calendar/calendars","selectionArgs":["3"]}]}""")
+        assertEquals(listOf("delete content://com.android.calendar/calendars null [3]"), store.calls)
+    }
+
     @Test fun onlyTheCalendarStoreIsAsked() {
         for (uri in listOf("content://com.android.contacts/contacts", "file:///data/data/x", "content://user@com.android.calendar/events", "events")) {
             assertTrue(refusal("calendar.query", """{"uri":"$uri"}""").startsWith("uri must start with"))

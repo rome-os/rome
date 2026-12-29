@@ -78,6 +78,8 @@ class CalendarProviderTest {
         """{"uri":"$BASE/instances/when/${nine(1)}/${nine(30)}","projection":["title","begin"],"selection":"calendar_id IN ($home,$other)","sortOrder":"begin ASC, title ASC"}""",
     ).map { "${Instant.ofEpochMilli(it.number("begin")!!).atZone(zone).dayOfMonth} ${it.text("title")}" }
 
+    private fun alerts(event: Long) = query("""{"uri":"$BASE/reminders","selection":"event_id=$event"}""").map { it.number("minutes") }
+
     private fun days(range: IntRange, title: String) = range.map { "$it $title" }
     private fun change(series: Long, day: Int, values: String) = """{"type":"insert","uri":"$BASE/exception/$series","values":{"originalInstanceTime":${nine(day)},$values}}"""
 
@@ -134,6 +136,16 @@ class CalendarProviderTest {
         assertEquals("calendar_failed", (run("calendar.query", """{"uri":"$BASE/events","projection":["nope"]}""") as NodeResult.Failed).code)
     }
 
+    @Test fun aWriteWithoutARowOrASelectionIsRefused() {
+        fun refusal(operation: String) = (run("calendar.apply_batch", """{"operations":[{$operation}]}""") as NodeResult.Failed).message
+        // The count undoes it, should Android ever take it: then every calendar on the phone would go.
+        val args = refusal(""""type":"delete","uri":"$BASE/calendars","selectionArgs":["$home"],"expectedCount":0""")
+        assertTrue(args, "bind" in args)
+        assertEquals(1, query("""{"uri":"$BASE/calendars/$home"}""").size)
+        val events = refusal(""""type":"delete","uri":"$BASE/events","expectedCount":0""")
+        assertTrue(events, "Selection must be specified" in events)
+    }
+
     @Test fun anEventForACalendarThatIsNotThereShowsNowhere() {
         val id = apply(
             """{"type":"insert","uri":"$BASE/events","values":{"calendar_id":999999,"title":"Lost","dtstart":${nine(20)},"dtend":${nine(20, 10)},"eventTimezone":"UTC"}}""",
@@ -159,10 +171,12 @@ class CalendarProviderTest {
 
     @Test fun oneOccurrenceOfASeriesWithoutASyncIdIsLeftOutAndAddedAlone() {
         val series = daily(synced = false)
-        apply(
+        val own = apply(
             """{"type":"update","uri":"$BASE/events/$series","values":{"exdate":"20261104T010000Z","dtstart":${nine(2)},"rrule":"FREQ=DAILY;COUNT=6"}}""",
             """{"type":"insert","uri":"$BASE/events","values":{"calendar_id":$home,"title":"Moved","dtstart":${nine(4, 15)},"dtend":${nine(4, 16)},"eventTimezone":"Asia/Shanghai"}}""",
-        )
+            """{"type":"insert","uri":"$BASE/reminders","values":{"minutes":10,"method":1},"valueBackReferences":{"event_id":1}}""",
+        )[1].newId
+        assertEquals(listOf(10L), alerts(own))
         assertEquals(listOf("2 Daily", "3 Daily", "4 Moved", "5 Daily", "6 Daily", "7 Daily"), november())
         // An exception, as an event its account knows takes, does not come out right.
         apply("""{"type":"delete","uri":"$BASE/events","selection":"calendar_id=?","selectionArgs":["$home"]}""")
@@ -202,8 +216,10 @@ class CalendarProviderTest {
         val series = daily(synced = true)
         val copy = apply(
             """{"type":"insert","uri":"$BASE/events","values":{"calendar_id":$other,"title":"Daily","dtstart":${nine(2)},"duration":"P3600S","rrule":"FREQ=DAILY;COUNT=6","eventTimezone":"Asia/Shanghai"}}""",
+            """{"type":"insert","uri":"$BASE/reminders","values":{"minutes":10,"method":1},"valueBackReferences":{"event_id":0}}""",
             """{"type":"delete","uri":"$BASE/events/$series"}""",
         ).first().newId
+        assertEquals(listOf(10L), alerts(copy))
         assertEquals(days(2..7, "Daily"), november())
         assertEquals(other, query("""{"uri":"$BASE/events/$copy","projection":["calendar_id"]}""").single().number("calendar_id"))
     }

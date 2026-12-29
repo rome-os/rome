@@ -90,9 +90,9 @@ class NodeAuditLog(private val file: File, private val now: () -> Instant = Inst
         )
     }
 
-    /** Newest first. */
+    /** Newest first, at most `limit` of each group of actions. */
     @Synchronized
-    fun recent(limit: Int): List<NodeAuditEntry> {
+    fun recent(limit: Int, group: (action: String) -> String? = { null }): List<NodeAuditEntry> {
         open()
         val entries = LinkedHashMap<Int, NodeAuditEntry>()
         for (line in runCatching { lines() }.getOrDefault(emptyList())) {
@@ -108,7 +108,8 @@ class NodeAuditLog(private val file: File, private val now: () -> Instant = Inst
                 }
             }
         }
-        return entries.values.sortedByDescending { it.seq }.take(limit)
+        val listed = HashMap<String?, Int>()
+        return entries.values.sortedByDescending { it.seq }.filter { listed.merge(group(it.action), 1, Int::plus)!! <= limit }
     }
 
     /**

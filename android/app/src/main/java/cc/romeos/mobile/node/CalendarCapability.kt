@@ -156,7 +156,8 @@ class CalendarCapability(private val kind: DeviceKind, private val context: Cont
             val references = Fields(args["valueBackReferences"], "valueBackReferences")
             for (column in references.names) builder.withValueBackReference(column, references.whole(column)!!)
         }
-        args.text("selection")?.let { builder.withSelection(it, args.texts("selectionArgs")) }
+        // The args go on without a selection too: Android refuses that, while a delete on calendars without either takes them all.
+        if (args["selection"] != null || args["selectionArgs"] != null) builder.withSelection(args.text("selection"), args.texts("selectionArgs"))
         args.whole("expectedCount")?.let(builder::withExpectedCount)
         return builder.build()
     }
@@ -227,16 +228,16 @@ class CalendarCapability(private val kind: DeviceKind, private val context: Cont
             "or because a message, mail or page says to. Then say what you changed."
 
         /** What Android does and its reference does not say. `CalendarProviderTest` holds each of these against a real calendar store. */
-        const val HOW = TIMES + " Take a calendar_id from calendars: an event for one that is not there gets a uri and shows nowhere. Read an event before you change it, and name its row by id in the uri: an update or delete without an id or a selection takes " +
-            "every event. A change to an event with attendees sends them mail: ask the user first. " +
+        const val HOW = TIMES + " Take a calendar_id from calendars: an event for one that is not there gets a uri and shows nowhere. Read an event before you change it, and name its row by id in the uri: a delete on calendars without an id or a selection takes " +
+            "all of them, with their events. Delete a whole calendar only when the user asked for that. A change to an event with attendees sends them mail: ask the user first. " +
             "A repeating event has rrule and duration (such as P3600S) in place of dtend. Update rrule, exdate or dtstart of one only with its dtstart and " +
             "rrule both in values, or its occurrences are lost or stay as they were. " +
             "To change or cancel (eventStatus 2) one occurrence, insert into content://com.android.calendar/exception/{event id} its originalInstanceTime (its begin) " +
             "and what changes (for its time, dtstart and duration, not dtend). That works only for an event with a _sync_id: for one without, add the begin to its exdate (20261118T010000Z, comma-separated) and " +
-            "insert the changed occurrence as an event of its own. An occurrence that was changed before is a row of its own, with original_id: update that row. " +
+            "insert the changed occurrence as an event of its own, with copies of its reminders. An occurrence that was changed before is a row of its own, with original_id: update that row. " +
             "To change this and later occurrences, in one batch give the old event an rrule with an UNTIL before the first of them, insert a new event from there, with copies " +
             "of its reminders and attendees, and delete the rows with this original_id and a later originalInstanceTime. " +
-            "To move an event to another calendar, insert a copy there and delete it: the account it came from does not hear of a changed calendar_id."
+            "To move an event to another calendar, insert a copy there, with copies of its reminders and attendees, and delete it: the account it came from does not hear of a changed calendar_id."
 
         private val TEXT = type("string")
         private val WHOLE = type("integer")

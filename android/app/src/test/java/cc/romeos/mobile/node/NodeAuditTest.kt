@@ -36,6 +36,13 @@ class NodeAuditTest {
         assertEquals(listOf(3, 2), log().recent(2).map { it.seq })
     }
 
+    @Test fun manyRequestsOfOneGroupLeaveAnothersListed() {
+        val log = log()
+        log.begin(request("calendar.apply_batch"))
+        repeat(3) { log.begin(request()) }
+        assertEquals(listOf(4, 3, 1), log.recent(2) { it.substringBefore('.') }.map { it.seq })
+    }
+
     @Test fun emptiedItCountsOnSoALateEndLandsOnNothing() {
         val log = log()
         val first = log.begin(request())!!

@@ -83,7 +83,7 @@ class NodeHost(
 
     private val _recent = MutableStateFlow<List<NodeAuditEntry>>(emptyList())
 
-    /** The last requests, newest first, as Settings lists them; read again by [reloadRecent]. */
+    /** The last requests of each capability, newest first, as Settings lists them; read again by [reloadRecent]. */
     val recent: StateFlow<List<NodeAuditEntry>> = _recent.asStateFlow()
 
     private val _answered = MutableStateFlow(0)
@@ -125,7 +125,9 @@ class NodeHost(
     }
 
     suspend fun reloadRecent() {
-        _recent.value = withContext(Dispatchers.IO) { audit.recent(RECENT) }
+        _recent.value = withContext(Dispatchers.IO) {
+            audit.recent(RECENT) { action -> capabilities.firstOrNull { it.handles(action) }?.id }
+        }
     }
 
     /** Holds the connection while a Live access is on, until cancelled, which also cuts off the requests under way. */

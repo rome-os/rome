@@ -73,8 +73,12 @@ class DeviceConnections(
 
     private fun asked(capability: NodeCapability) = store.get(key(capability.id)) != null
 
-    /** Reads the switches and Android's permissions again, each time the app is in front: Android says nothing when one changes in its Settings. */
+    /**
+     * Reads the switches and Android's permissions again, each time the app is in front: Android says
+     * nothing when one changes in its Settings. Live access goes off with the permission it needs.
+     */
     fun refresh() {
+        for (capability in node.capabilities) if (!capability.granted && node.live.value[capability.id] == true) node.setLive(capability.id, false)
         val live = node.live.value
         _connected.value = node.capabilities.filter {
             if (it.permissions.isEmpty()) live[it.id] == true else asked(it) && it.granted

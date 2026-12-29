@@ -558,6 +558,7 @@ class NodeHostTest {
         assertEquals(emptySet<String>(), connections.connected.value)
         assertEquals("denied", reported().getValue("permission").jsonPrimitive.content)
         assertEquals(JsonPrimitive(false), reported()["live"])
+        assertEquals(false, host.live.value["apple_calendar"])
 
         on { connections.forgetAccount() }
         app.grantPermissions(*permissions)
