@@ -691,6 +691,17 @@ describe("a pinned chat always reports it is pinned", () => {
     expect(await row("fast")).toEqual({ selection: "openai/gpt-6.2-sol", by: "auto" });
   });
 
+  it("Back to default stores ChatGPT's own model of a Claude chat's strength, and runs what the plan serves", async () => {
+    const { providers, row, selected } = await setup({
+      currentDefault: "openai",
+      modelsDenied: ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"],
+    });
+    await providers.keep("fast", "anthropic");
+    expect(await providers.follow("fast")).toBe("openai/gpt-5.6-terra");
+    expect(selected.at(-1)).toEqual(["fast", "openai/gpt-5.6-terra"]);
+    expect(await row("fast")).toEqual({ selection: "openai/gpt-6.2-sol", by: "auto" });
+  });
+
   it("Back to default turns an owner's pick to Auto and forgets its session's pin, even on the default provider", async () => {
     const { providers, row, selected, forgot, webchatRepo } = await setup({
       currentDefault: "anthropic",

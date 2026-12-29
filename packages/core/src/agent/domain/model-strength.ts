@@ -105,3 +105,21 @@ export function followingSelection(
   }
   return selectionOfStrength(provider, strengthOfSelection(stored, codexAccount), codexAccount);
 }
+
+/**
+ * The model a chat that follows the default stores: the one it runs, but on
+ * ChatGPT its own one, whatever the plan serves. `followingSelection` then
+ * picks its stand-in before each turn, so the chat gets its own model back
+ * once the plan serves it.
+ */
+export function followingSelectionToStore(
+  stored: ModelSelectionId,
+  defaultProvider: DefaultProvider | null,
+  codexAccount?: ModelAccountReport["account"],
+): ModelSelectionId {
+  return followingSelection(
+    stored,
+    defaultProvider,
+    defaultProvider === "openai" ? undefined : codexAccount,
+  );
+}

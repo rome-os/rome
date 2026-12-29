@@ -10,6 +10,7 @@
 import {
   canonicalModelSelection,
   followingSelection,
+  followingSelectionToStore,
   isModelSelectionId,
   MODEL_SELECTIONS,
   type ModelTier,
@@ -442,6 +443,8 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
         const agentName = chat.agentName ?? null;
         const rome = autoSelection(chat);
         let next: ModelSelectionId | null;
+        /** What the chat stores, when that is not the model it runs. */
+        let own: ModelSelectionId | undefined;
         if (rome) next = rome;
         // The owner chose the strength too: Auto, with the session's pin on
         // the owner's model forgotten, so the next turn runs its agent's tier
@@ -458,19 +461,12 @@ export function createChatProviders(deps: ChatProvidersDeps): ChatProviders {
           next = current ? await on(chatId, agentName, null, providerOfDefault(current)) : null;
         }
         // Kept: its strength stays, on the default's model of that strength.
-        else next = followingSelection(stored, current, deps.accounts.read().openai?.account);
-        // A stand-in on the same provider, for a model the ChatGPT plan does not
-        // serve, runs without being stored, as `followDefault` keeps it.
-        const standIn =
-          !rome &&
-          next !== null &&
-          isModelSelectionId(stored) &&
-          MODEL_SELECTIONS[next].providerId === MODEL_SELECTIONS[stored].providerId;
-        await deps.webchatRepo.updateSessionLargeModelSelection(
-          chatId,
-          standIn ? stored : next,
-          "auto",
-        );
+        else {
+          const account = deps.accounts.read().openai?.account;
+          next = followingSelection(stored, current, account);
+          own = followingSelectionToStore(stored, current, account);
+        }
+        await deps.webchatRepo.updateSessionLargeModelSelection(chatId, own ?? next, "auto");
         deps.selectModel(chatId, agentName, next);
         return next;
       }),

@@ -7432,6 +7432,24 @@ describe("Concierge chat", () => {
       expect(update).not.toHaveBeenCalled();
     });
 
+    it("moves a task from Claude to ChatGPT Free on the stand-in, and stores the model of its strength", async () => {
+      const denied = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"];
+      const { service, update, selectModel } = withChats(
+        {
+          task: {
+            agentName: null,
+            largeModelSelection: "anthropic/claude-opus-5-6[1m]",
+            largeModelSelectionBy: "auto",
+          },
+        },
+        "openai",
+        () => denied,
+      );
+      expect(await service.followDefault("task")).toEqual({ from: "anthropic", to: "openai" });
+      expect(update.mock.calls).toEqual([["task", "openai/gpt-6.3-astra", "auto"]]);
+      expect(selectModel).toHaveBeenLastCalledWith("openai/gpt-5.6-terra");
+    });
+
     it("stores a depth's own model for a task that follows ChatGPT, and the stand-in for one kept there", async () => {
       let denied = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.1-terra"];
       const { service } = withChats({}, "openai", () => denied);

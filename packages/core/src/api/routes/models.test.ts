@@ -83,6 +83,15 @@ describe("GET /models", () => {
     );
   });
 
+  it("applies the ChatGPT plan as soon as a login ends Rome credits, before the default moves", async () => {
+    const signedIn = { anthropic: false, openai: true, rome_credits: false };
+    const body = await read(signedIn, null, {
+      current: "rome_credits",
+      denied: ["gpt-6.1-sol"],
+    });
+    expect(body.models.find(({ id }) => id === "openai/gpt-6.1-sol")?.available).toBe(false);
+  });
+
   it("names the model Auto runs, or null when Rome cannot name it", async () => {
     expect((await read(undefined, "claude-opus-5-6[1m]")).auto).toEqual({
       id: "auto",

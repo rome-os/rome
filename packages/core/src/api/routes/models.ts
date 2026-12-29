@@ -6,7 +6,7 @@ import {
   canRunProviderModels,
   modelDisplayName,
 } from "@rome/api-types/models";
-import { accountAllowsModel } from "../../agent/index.js";
+import { accountAllowsModel, runsOnRomeCredits } from "../../agent/index.js";
 import type { ApiDeps } from "../deps.js";
 
 /**
@@ -18,7 +18,11 @@ export function modelsNotInPlan(
   deps: Pick<ApiDeps, "defaultProviders" | "modelAccounts">,
 ): string[] {
   const account = deps.modelAccounts.read().openai?.account;
-  if (!account || deps.defaultProviders?.current() === "rome_credits") return [];
+  const defaults = deps.defaultProviders;
+  // Right after a login the default can still be Rome credits, which no longer run.
+  if (!account || (defaults && runsOnRomeCredits(defaults.current(), defaults.signedIn()))) {
+    return [];
+  }
   return MODEL_CATALOG.filter(
     ({ providerId, modelId }) => providerId === "openai" && !accountAllowsModel(account, modelId),
   ).map(({ id }) => id);

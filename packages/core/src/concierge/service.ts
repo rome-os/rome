@@ -47,6 +47,7 @@ import type { AgentTurnFailedBeforeStart } from "../agent/index.js";
 import type { Sessions } from "../agent/index.js";
 import {
   followingSelection,
+  followingSelectionToStore,
   isModelSelectionId,
   MODEL_SELECTIONS,
   providerOfDefault,
@@ -2212,7 +2213,12 @@ export class ConciergeService {
     const chat = await this.deps.webchatRepo.getSession(chatId);
     const stored = chat?.largeModelSelection;
     if (!chat || chat.largeModelSelectionBy !== "auto" || !isModelSelectionId(stored)) return null;
+    const current = this.deps.defaults?.current() ?? null;
     const next = this.followingModel(chat) ?? stored;
+    // A Concierge chat's model is picked anew each time, so it is stored as it runs.
+    const rome = this.romeModel(chat);
+    const own =
+      rome ?? followingSelectionToStore(stored, current, this.deps.accounts.read().openai?.account);
     const from = MODEL_SELECTIONS[stored].providerId;
     const to = MODEL_SELECTIONS[next].providerId;
     const agentName = chat.agentName ?? (isConciergeChat(chat) ? CONCIERGE_AGENT_ID : "main");
@@ -2220,14 +2226,12 @@ export class ConciergeService {
       agentName,
       channelThreadKey: webchatSessionKey(chatId),
     });
-    // A Concierge chat's model is picked anew each time, so it is always stored.
-    if (from === to && this.romeModel(chat) === null) {
+    if (own === stored) {
       // The live session can still hold a stand-in from before the plan changed.
-      if (this.deps.defaults?.current()) live?.selectModel(next);
+      if (current && !rome) live?.selectModel(next);
       return null;
     }
-    if (next === stored) return null;
-    await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, next, "auto");
+    await this.deps.webchatRepo.updateSessionLargeModelSelection(chatId, own, "auto");
     live?.selectModel(next);
     log.info("chat follows the default provider", { chatId, from: stored, to: next });
     return from === to ||
