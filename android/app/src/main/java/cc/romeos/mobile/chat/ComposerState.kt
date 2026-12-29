@@ -49,7 +49,8 @@ internal class ComposerState(
      * A voice conversation is making the blank page's chat, whose page then takes this one's place:
      * the field takes no edits until then, as on iOS, for they would go with the page.
      */
-    private var held by mutableStateOf(false)
+    var held by mutableStateOf(false)
+        private set
     val canEdit get() = restored && !held
     private var failure by mutableStateOf<DraftStore.ReadFailure?>(null)
     val failed get() = failure != null
@@ -115,9 +116,22 @@ internal class ComposerState(
         held = true
     }
 
+    /** What waits here unsent goes to the chat a voice conversation just made, whose composer takes it as it opens. */
+    suspend fun moveTo(chatId: String) {
+        if (!held || drafts == null) return
+        // A picture still being read goes along.
+        snapshotFlow { files.preparing }.first { !it }
+        if (draft.isEmpty) return
+        drafts.save(chatId, draft)
+        if (scope.isActive) drafts.save(chat.sessionId, Draft("", emptyList()))
+        replace(Draft("", emptyList()))
+    }
+
     /** What was put in meanwhile goes into the made chat's composer, or in here when no chat was made. */
     fun release(made: ComposerState?) {
         held = false
+        // The page was left and no chat was made: its draft goes, as any left blank page's does.
+        if (!scope.isActive) drafts?.discard(files.picked)
         if (made != null) putIn(made) else if (canEdit) putIn(this)
     }
 
@@ -205,6 +219,12 @@ internal class ComposerState(
     fun close(abandon: Boolean) {
         if (!scope.isActive) return
         scope.cancel()
+        if (held) {
+            // The chat still being made takes what is here ([moveTo]); the next blank page starts empty.
+            drafts?.save(chat.sessionId, Draft("", emptyList()))
+            drafts?.writeNow()
+            return
+        }
         save(if (abandon) Draft("", emptyList()) else draft)
         drafts?.writeNow()
         drafts?.discard(files.picked)

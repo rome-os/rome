@@ -497,6 +497,7 @@ class Workspace(
         setChats(TopicList.added(_chats.value, chat))
         // The next launch, offline too, lists it.
         keepLaunch()
+        blank.composer.moveTo(chat.id)
         val store = storeOf(chat.id)
         when {
             closed -> store.stop()

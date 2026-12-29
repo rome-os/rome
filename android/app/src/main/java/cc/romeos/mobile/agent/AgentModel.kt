@@ -55,9 +55,6 @@ object TaskGroups {
 
     fun ordered(groups: List<TaskGroup>): List<TaskGroup> =
         groups.filter { it.key in ORDER && it.items.isNotEmpty() }.sortedBy { ORDER.indexOf(it.key) }
-
-    /** The header's Tasks button shows a dot while anything waits on the guardian. */
-    fun needsYou(groups: List<TaskGroup>): Boolean = groups.any { it.key == "needs_you" && it.items.isNotEmpty() }
 }
 
 /** What kind of file an output is, for its icon and its line. */

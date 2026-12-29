@@ -213,6 +213,71 @@ class VoiceConversationTest {
         tap { space.close() }
     }
 
+    @Test fun aBlankPagesDraftGoesToTheChatItsConversationMakes() {
+        making = CountDownLatch(1)
+        val space = workspace()
+        tap { space.newChat() }
+        val page = space.current.value!!
+        tap { page.composer.open() }
+        waitFor { page.composer.ready }
+        tap { page.composer.text = "typed before the call" }
+        tap { space.startConversation(page) }
+        waitFor { page.composer.held }
+        making.countDown()
+        waitFor { space.current.value!!.sessionId == "topic-1" }
+        val chat = space.current.value!!
+        tap { chat.composer.open() }
+        waitFor { chat.composer.text == "typed before the call" }
+        // The next blank page starts empty.
+        tap { space.newChat() }
+        val next = space.current.value!!
+        tap { next.composer.open() }
+        waitFor { next.composer.ready }
+        assertEquals("", next.composer.text)
+        tap { space.close() }
+    }
+
+    @Test fun aBlankPageLeftDuringItsCallStillGivesItsDraftToTheChat() {
+        making = CountDownLatch(1)
+        val space = workspace()
+        tap { space.newChat() }
+        val page = space.current.value!!
+        tap { page.composer.open() }
+        waitFor { page.composer.ready }
+        tap { page.composer.text = "typed before the call" }
+        tap { space.startConversation(page) }
+        waitFor { page.composer.held }
+        tap { space.open("t2") }
+        making.countDown()
+        waitFor { space.chats.value.any { it.id == "topic-1" } && !page.composer.held }
+        assertEquals("t2", space.current.value!!.sessionId)
+        tap { space.open("topic-1") }
+        val chat = space.current.value!!
+        tap { chat.composer.open() }
+        waitFor { chat.composer.text == "typed before the call" }
+        tap { space.close() }
+    }
+
+    @Test fun hangingUpWhileTheChatIsMadeAndCallingAgainMakesOneChat() {
+        making = CountDownLatch(1)
+        val space = workspace()
+        tap { space.newChat() }
+        val page = space.current.value!!
+        val made = { requests.count { it.method == "POST" && it.url.encodedPath == "/api/concierge/chats" } }
+        tap { space.startConversation(page) }
+        waitFor { made() == 1 }
+        tap { space.calls!!.end() }
+        assertFalse(space.calls!!.call.value.active)
+        // The header offers no phone until the chat is made; a tap already on its way joins it.
+        assertTrue(page.composer.held)
+        tap { space.startConversation(page) }
+        making.countDown()
+        waitFor { space.current.value!!.sessionId == "topic-1" && told.isNotEmpty() }
+        assertTrue(space.calls.call.value.runsIn("topic-1"))
+        assertEquals(1, made())
+        tap { space.close() }
+    }
+
     @Test fun aBlankPageWhoseChatCannotBeMadeSaysWhyAndCanTryAgain() {
         startFails = true
         making = CountDownLatch(1)
