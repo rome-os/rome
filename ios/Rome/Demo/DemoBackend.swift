@@ -151,7 +151,8 @@ final class DemoBackend: RomeBackend {
     /// It has more topic chats than the drawer's first page, too.
     /// `voice`: the full data on a Rome that offers a voice conversation,
     /// with a voice picked that is not the first.
-    enum Variant { case full, empty, conciergeOff, updateRequired, updateOffered, visitor, longChat, olderTopics, voice }
+    /// `appChat`: the full data with the Habit tracker's app main chat.
+    enum Variant { case full, empty, conciergeOff, updateRequired, updateOffered, visitor, longChat, olderTopics, voice, appChat }
     private let variant: Variant
 
     init(variant: Variant = .full) {
@@ -173,6 +174,7 @@ final class DemoBackend: RomeBackend {
             for chat in topicChats { topicActivity[chat.id] = .now.addingTimeInterval(chat.id == "topic-home" ? -60 : -15 * 86400) }
             topicPins["topic-books"] = .now
         }
+        if variant == .appChat { _ = addAppMainChat(appId: "habits", name: demoText("习惯打卡", "Habit tracker")) }
         if variant == .full, Self.storeShots { trimForStoreShots() }
     }
 
@@ -1206,7 +1208,7 @@ final class DemoBackend: RomeBackend {
             InstalledApp(id: "browser-automation", displayName: "Browser", description: "Ships with Rome", fullHref: "/full/apps/browser-automation", origin: "builtin"),
         ]
         switch variant {
-        case .full, .visitor, .updateOffered, .longChat, .olderTopics, .voice:
+        case .full, .visitor, .updateOffered, .longChat, .olderTopics, .voice, .appChat:
             return few
         case .empty, .conciergeOff, .updateRequired:
             return []

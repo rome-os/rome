@@ -92,7 +92,7 @@ struct MainShell: View {
     /// The page Settings' sheet starts on, for a connection link; nil starts
     /// it on Settings itself.
     @State private var settingsRoot: SettingsRoute?
-    /// An app a chat linked to, in a sheet over the main stack.
+    /// An app a chat linked to or is with, in a sheet over the main stack.
     @State private var openApp: InstalledApp?
     /// The page of `openApp` a chat linked to, in place of its first.
     @State private var openAppStart: URL?
@@ -732,7 +732,8 @@ struct MainShell: View {
             },
             // A blank chat has no id for `visibleChat`: in front, as that
             // answer goes, means nothing over it, the drawer included.
-            inFront: !covered && !drawerOpen
+            inFront: !covered && !drawerOpen,
+            onOpenApp: { app in openApp = app }
         )
         .environment(\.offScreen, covered)
     }

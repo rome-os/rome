@@ -435,6 +435,16 @@ final class Workspace {
         return installedApp(appId, name: chat.appMain == true ? chat.name : nil)
     }
 
+    /// The app a tap on a chat's avatar opens: an app chat's, while the app
+    /// has a page. One the apps list does not hold, such as an app that ships
+    /// with Rome, is opened at `/full/apps/<id>`. Nil for a chat with no app
+    /// and a stopped app: the tap opens the Agent page then.
+    func headerApp(_ chatId: String?) -> InstalledApp? {
+        guard let app = chatApp(chatId) else { return nil }
+        if apps.contains(where: { $0.id == app.id }) && app.fullHref == nil { return nil }
+        return app
+    }
+
     /// A Concierge chat's settings, as the server has them.
     func chatSettings(_ chatId: String) async throws -> ChatSettings {
         try await backend.chatSettings(chatId: chatId)
@@ -1144,6 +1154,10 @@ final class AppModel {
         }
         if environment["ROME_DEMO"] == "older-topics" {
             openDemo(.olderTopics)
+            return
+        }
+        if environment["ROME_DEMO"] == "app-chat" {
+            openDemo(.appChat)
             return
         }
         if environment["ROME_DEMO"] == "long-chat" {

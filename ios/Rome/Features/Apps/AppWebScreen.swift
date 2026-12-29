@@ -1,7 +1,7 @@
 import SwiftUI
 import WebKit
 
-/// An app a chat linked to, in a sheet over the chat: the app's own full page
+/// An app a chat linked to or is with, in a sheet over the chat: the app's own full page
 /// on the instance, in a web view that holds only the instance's session and
 /// follows the app's look and language. It shows that app alone: no list of
 /// apps, and nothing to make, install or manage one.

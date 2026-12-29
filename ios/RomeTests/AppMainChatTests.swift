@@ -28,6 +28,29 @@ import Testing
         #expect(workspace.chatApp("unknown") == nil)
     }
 
+    /// Only an app chat's avatar opens its app, while the app has a page.
+    /// Elsewhere, and for a stopped app, the avatar opens the Agent page.
+    @Test func onlyAnAppChatsAvatarOpensItsApp() async {
+        let workspace = workspace(FakeBackend())
+        #expect(workspace.headerApp(conciergeChatID) == nil)
+        #expect(workspace.headerApp(nil) == nil)
+
+        workspace.topics.add(ConciergeChat(id: "app-main-weather", name: "Weather", main: false, unread: 0, appId: "weather", appMain: true))
+        workspace.topics.add(ConciergeChat(id: "topic-1", name: "Today's list", main: false, unread: 0, appId: "notes"))
+        workspace.topics.add(ConciergeChat(id: "topic-2", name: "Hi", main: false, unread: 0))
+        // Not in the apps list, as an app that ships with Rome: opened at its page.
+        #expect(workspace.headerApp("app-main-weather")?.id == "weather")
+        #expect(workspace.headerApp("topic-1")?.id == "notes")
+        #expect(workspace.headerApp("topic-2") == nil)
+
+        await workspace.shelve([
+            InstalledApp(id: "weather", displayName: "Weather", fullHref: nil),
+            InstalledApp(id: "notes", displayName: "Notes", fullHref: "/full/apps/notes"),
+        ])
+        #expect(workspace.headerApp("app-main-weather") == nil)
+        #expect(workspace.headerApp("topic-1")?.id == "notes")
+    }
+
     @Test func anAppMainChatsBlankPageNamesItsApp() {
         #expect(BlankChatCopy.appMainHeadline("Weather") == "What should we do with Weather?")
     }
