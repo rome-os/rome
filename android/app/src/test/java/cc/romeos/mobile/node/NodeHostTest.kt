@@ -1,5 +1,7 @@
 package cc.romeos.mobile.node
 
+import android.Manifest
+import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import cc.romeos.mobile.auth.AuthError
@@ -58,6 +60,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** The device against a Gateway of its own: real sockets, with the backoff's waits skipped. */
@@ -438,6 +441,7 @@ class NodeHostTest {
     private fun connections(host: NodeHost) = DeviceConnections(
         context = ApplicationProvider.getApplicationContext<Context>(),
         node = host,
+        store = store,
         deviceName = "Pixel",
         installId = "install-1",
         pause = {
@@ -521,6 +525,43 @@ class NodeHostTest {
         on { connections.connect("device") }
         assertEquals(true, host.live.value["device"])
         assertEquals(JsonPrimitive(true), reports.last().listed.single().jsonObject["live"])
+    }
+
+    @Test fun aPermissionIsReportedAsAndroidHasIt() {
+        val app = shadowOf(ApplicationProvider.getApplicationContext<Application>())
+        val permissions = arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+        val host = host(CalendarCapability(DeviceKind.Phone, ApplicationProvider.getApplicationContext()))
+        val connections = connections(host)
+        fun reported() = reports.last().listed.single().jsonObject
+        report(connections)
+        awaitReports(1)
+        assertEquals("unknown", reported().getValue("permission").jsonPrimitive.content)
+        assertEquals("calendar", reported().getValue("icon").jsonPrimitive.content)
+        assertEquals(listOf("read", "write"), reported().getValue("operations").jsonArray.map { it.jsonObject.getValue("access").jsonPrimitive.content })
+
+        app.grantPermissions(*permissions)
+        on { connections.connect("apple_calendar") }
+        assertEquals(setOf("apple_calendar"), connections.connected.value)
+        assertEquals("granted", reported().getValue("permission").jsonPrimitive.content)
+        assertEquals(JsonPrimitive(true), reported()["live"])
+
+        // Its switch off leaves it connected. Android taking the permission back does not.
+        val sent = reports.size
+        on { host.setLive("apple_calendar", false) }
+        awaitReports(sent + 1)
+        assertEquals(setOf("apple_calendar"), connections.connected.value)
+        on { host.setLive("apple_calendar", true) }
+        awaitReports(sent + 2)
+        app.denyPermissions(*permissions)
+        on { connections.refresh() }
+        awaitReports(sent + 3)
+        assertEquals(emptySet<String>(), connections.connected.value)
+        assertEquals("denied", reported().getValue("permission").jsonPrimitive.content)
+        assertEquals(JsonPrimitive(false), reported()["live"])
+
+        on { connections.forgetAccount() }
+        app.grantPermissions(*permissions)
+        assertEquals(emptySet<String>(), connections.connected.value)
     }
 
     @Test fun signingOutLeavesTheRomeNoConnection() {

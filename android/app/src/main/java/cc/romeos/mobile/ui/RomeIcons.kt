@@ -26,6 +26,8 @@ object RomeIcons {
     val CalendarClock @Composable get() = icon(R.drawable.ic_calendar_clock)
     val Battery @Composable get() = icon(R.drawable.ic_battery_5_bar)
     val BatteryAlert @Composable get() = icon(R.drawable.ic_battery_alert)
+    val CalendarAdd @Composable get() = icon(R.drawable.ic_calendar_add_on)
+    val CalendarMonth @Composable get() = icon(R.drawable.ic_calendar_month)
     val Camera @Composable get() = icon(R.drawable.ic_photo_camera)
     val Brain @Composable get() = icon(R.drawable.ic_neurology)
     val Cancel @Composable get() = icon(R.drawable.ic_cancel)

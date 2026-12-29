@@ -279,7 +279,10 @@ class NodeHost(
         val capability = capabilities.firstOrNull { it.handles(request.action) }
         val result = when {
             capability == null -> NodeResult.Failed("unsupported_action", "This ${kind.word} does not support this action.")
-            _live.value[capability.id] != true -> liveOff(capability)
+            _live.value[capability.id] != true ->
+                offered(capability, "live_off", "Live access to ${capability.name} is off on this ${kind.word}.")
+            !capability.granted ->
+                offered(capability, "not_connected", "${capability.name} is not connected on this ${kind.word}: Android has not given Rome access.")
             else -> try {
                 capability.run(request.action, request.args)
             } catch (e: Exception) {
@@ -292,10 +295,10 @@ class NodeHost(
         return result
     }
 
-    /** What the Agent reads when Live access is off. */
-    private fun liveOff(capability: NodeCapability) = NodeResult.Failed(
-        "live_off",
-        "Live access to ${capability.name} is off on this ${kind.word}. Where you talk with the user directly, offer the connect card: " +
+    /** What the Agent reads when only the guardian can turn the capability on. */
+    private fun offered(capability: NodeCapability, code: String, why: String) = NodeResult.Failed(
+        code,
+        "$why Where you talk with the user directly, offer the connect card: " +
             "connect_service with kind \"${capability.id}\". In a task chat, stop and report that ${capability.name} needs connecting, " +
             "so the chat that started the task offers it. Do not ask whether it is connected. The user turns it on in the Rome app on the " +
             "${kind.word}: Settings → Connections → ${capability.name}.",
@@ -321,7 +324,14 @@ class NodeHost(
                                 put("id", capability.id)
                                 put("prefix", capability.prefix)
                                 put("title", capability.name)
-                                put("state", if (_live.value[capability.id] == true) "on" else "off")
+                                put(
+                                    "state",
+                                    when {
+                                        _live.value[capability.id] != true -> "off"
+                                        capability.granted -> "on"
+                                        else -> "needs_permission"
+                                    },
+                                )
                                 put("personal", capability.personal)
                                 put("actions", JsonArray(capability.actions.map { JsonPrimitive(it.name) }))
                             }
