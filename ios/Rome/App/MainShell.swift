@@ -271,7 +271,7 @@ struct MainShell: View {
                 .environment(\.returnToVoiceConversation, actions.returnToVoiceConversation)
                 .environment(\.agentZoom, agentZoom)
                 .environment(\.visibleChat, visibleChat)
-                .appSheet(workspace: workspace, app: $openApp, start: openAppStart)
+                .appSheet(workspace: workspace, app: $openApp, start: openAppStart, onLeave: leaveApp)
                 .linkedFileViewer(backend: workspace.backend, request: $linkedFile, top: geometry.safeAreaInsets.top + 58) { workspace.linkedFileShown = $0 }
                 .environment(\.isVisitor, workspace.isVisitor)
                 .environment(\.shareAgentName, AgentName.display(workspace.agentName))
@@ -425,7 +425,7 @@ struct MainShell: View {
         .environment(\.visibleChat, visibleChat)
         .environment(\.isVisitor, workspace.isVisitor)
         .environment(\.shareAgentName, AgentName.display(workspace.agentName))
-        .appSheet(workspace: workspace, app: $agentApp, start: agentAppStart)
+        .appSheet(workspace: workspace, app: $agentApp, start: agentAppStart, onLeave: leaveApp)
         .sheet(isPresented: gated($showSettings, agentPage != nil)) {
             settingsSheet
         }
@@ -589,6 +589,29 @@ struct MainShell: View {
         } else {
             openAppStart = start
             openApp = opened
+        }
+    }
+
+    /// An app's page moved on to another page of the instance: its sheet
+    /// closes. A chat or a connection opens here, in place of the Agent page
+    /// too; anything else, another app included, opens in Safari.
+    private func leaveApp(to url: URL) {
+        openApp = nil
+        agentApp = nil
+        let link = AppLinks.chatLink(url, origin: workspace.backend.origin, apps: workspace.apps)
+        switch link {
+        case .chat, .connections:
+            agentPage = nil
+            agentPath = []
+        default:
+            UIApplication.shared.open(url)
+            return
+        }
+        Task {
+            // Settings' sheet cannot rise while the app's is still closing.
+            await Presentations.dismissAll()
+            if case .chat(let id, let page) = link { await openLinkedChat(id, page: page) }
+            if case .connections(let service, let page) = link { openLinkedConnections(service, page: page) }
         }
     }
 

@@ -435,7 +435,24 @@ final class DraftStore {
             else { return nil }
             return ComposerImage(id: id, data: data, fileExtension: (name as NSString).pathExtension)
         }
-        return Draft(text: manifest.text, photos: photos, reply: manifest.reply, comments: manifest.comments ?? [])
+        let (text, comments) = unfoldedAppComments(text: manifest.text, comments: manifest.comments ?? [])
+        return Draft(text: text, photos: photos, reply: manifest.reply, comments: comments)
+    }
+
+    /// Builds before 1.0 kept a comment on text selected in an app, whose
+    /// quote names no message, as a chip. It moves ahead of the text, the way
+    /// it was sent: a block quote with the app's name, and its note under it.
+    nonisolated static func unfoldedAppComments(text: String, comments: [CommentDraft]) -> (text: String, comments: [CommentDraft]) {
+        let fromApps = comments.filter { $0.quotes.contains { $0.messageId.isEmpty } }
+        guard !fromApps.isEmpty else { return (text, comments) }
+        let blocks = fromApps.map { comment in
+            let lines = comment.quotes.flatMap { quote in
+                quote.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) + (quote.name.map { ["— \($0)"] } ?? [])
+            }
+            return [lines.map { "> \($0)" }.joined(separator: "\n"), comment.note].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
+        let rest = comments.filter { comment in !fromApps.contains { $0.id == comment.id } }
+        return ((blocks + [text]).filter { !$0.isEmpty }.joined(separator: "\n\n"), rest)
     }
 
     nonisolated private static func modified(_ url: URL) -> Date {

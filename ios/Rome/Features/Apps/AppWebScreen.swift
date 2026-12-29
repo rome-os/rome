@@ -10,6 +10,9 @@ struct AppWebScreen: View {
     let app: InstalledApp
     /// A page of the app itself a chat linked to, opened in place of its first.
     var startURL: URL? = nil
+    /// The page moved off the app, to this page of the instance: the shell
+    /// closes the sheet and opens it.
+    var onLeave: @MainActor (URL) -> Void = { _ in }
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -50,12 +53,9 @@ struct AppWebScreen: View {
                     progress: $progress,
                     appShown: $appShown,
                     failed: $failed,
-                    shownURL: $shownURL
-                ) { url in
-                    // The page turned into another one of the dashboard's.
-                    openURL(url)
-                    dismiss()
-                }
+                    shownURL: $shownURL,
+                    onLeave: onLeave
+                )
                 .opacity(failed ? 0 : 1)
                 if !failed && loading {
                     // A thin bar while it loads, held short of the end until
@@ -127,10 +127,11 @@ private struct AppSheet: ViewModifier {
     let workspace: Workspace
     @Binding var app: InstalledApp?
     let start: URL?
+    let onLeave: @MainActor (URL) -> Void
 
     func body(content: Content) -> some View {
         content.sheet(item: $app) { app in
-            AppWebScreen(workspace: workspace, app: app, startURL: start)
+            AppWebScreen(workspace: workspace, app: app, startURL: start, onLeave: onLeave)
                 .id(app.id)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.hidden)
@@ -154,9 +155,10 @@ private struct PageSizing: ViewModifier {
 
 extension View {
     /// The app set in `app` rises in a sheet over this view. `start` is a page
-    /// of the app to open in place of its first.
-    func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil) -> some View {
-        modifier(AppSheet(workspace: workspace, app: app, start: start))
+    /// of the app to open in place of its first. `onLeave` takes the page of
+    /// the instance the app moved on to, which the sheet does not show.
+    func appSheet(workspace: Workspace, app: Binding<InstalledApp?>, start: URL? = nil, onLeave: @escaping @MainActor (URL) -> Void) -> some View {
+        modifier(AppSheet(workspace: workspace, app: app, start: start, onLeave: onLeave))
     }
 }
 
@@ -180,9 +182,9 @@ struct SheetStandIn<Content: View>: View {
 
 /// The web view itself. Its store is the instance's (`AppWebStore`), with the
 /// instance's session cookie, held in memory only, and nothing of another
-/// site's. It stays on `app`'s own pages: a link to any other site, or to
-/// another page of the instance (the dashboard, its list of apps, the store),
-/// opens in Safari.
+/// site's. It stays on `app`'s own pages: a link to any other site opens in
+/// Safari, and another page of the instance (a chat, the dashboard with its
+/// list of apps and the store) is for `onLeave`.
 struct AppWebView: UIViewRepresentable {
     /// Nil for demo data, which shows `demoHTML` instead.
     let url: URL?
@@ -206,8 +208,8 @@ struct AppWebView: UIViewRepresentable {
     @Binding var failed: Bool
     /// The page shown now; demo data shows none.
     var shownURL: Binding<URL?> = .constant(nil)
-    /// The page moved off the app without a load, as the dashboard's own
-    /// router does, to this page of the instance.
+    /// The page moved off the app, by a load or by the dashboard's own router,
+    /// to this page of the instance.
     var onLeave: @MainActor (URL) -> Void = { _ in }
 
     /// Whether the view may show `url`: a page of the app on the instance.
@@ -279,14 +281,19 @@ struct AppWebView: UIViewRepresentable {
         coordinator.stopWaiting()
     }
 
+    fileprivate func request(_ url: URL) -> URLRequest {
+        var request = URLRequest(url: url)
+        DevAccess.stamp(&request)
+        request.setValue(language == "zh-CN" ? "zh-CN,zh;q=0.9" : "en", forHTTPHeaderField: "Accept-Language")
+        return request
+    }
+
     private func load(_ view: WKWebView) {
         guard let url else {
             view.loadHTMLString(demoHTML, baseURL: nil)
             return
         }
-        var request = URLRequest(url: url)
-        DevAccess.stamp(&request)
-        request.setValue(language == "zh-CN" ? "zh-CN,zh;q=0.9" : "en", forHTTPHeaderField: "Accept-Language")
+        let request = request(url)
         if let cookie {
             view.configuration.websiteDataStore.httpCookieStore.setCookie(cookie) { view.load(request) }
         } else {
@@ -327,29 +334,41 @@ struct AppWebView: UIViewRepresentable {
             urlWatch = view.observe(\.url, options: [.new]) { [weak self] view, _ in
                 // Demo data loads an inline page: no URL to open.
                 guard let url = view.url, url.scheme == "http" || url.scheme == "https" else { return }
-                DispatchQueue.main.async { self?.shows(url) }
+                DispatchQueue.main.async { self?.shows(url, in: view) }
             }
         }
 
         /// The page's address changed, by a load or by its own history move.
-        /// A move off the app hides the page at once and ends the sheet.
-        @MainActor func shows(_ url: URL) {
+        @MainActor func shows(_ url: URL, in view: WKWebView) {
             guard !left else { return }
-            guard parent.holds(url) else {
-                left = true
-                parent.onLeave(url)
+            if parent.holds(url) { parent.shownURL.wrappedValue = url } else { leave(to: url, in: view) }
+        }
+
+        /// `url` is no page the view holds. The app's own page on the
+        /// dashboard shows here, as the app alone; another page of the
+        /// instance ends the sheet; another site opens in Safari, over it.
+        @MainActor private func leave(to url: URL, in view: WKWebView) {
+            guard !left else { return }
+            guard let origin = parent.origin, AppLinks.staysInApp(url, origin: origin) else {
+                UIApplication.shared.open(url)
                 return
             }
-            parent.shownURL.wrappedValue = url
+            if let own = AppLinks.ownPage(url, of: parent.app, origin: origin) {
+                view.load(parent.request(own))
+                return
+            }
+            left = true
+            parent.onLeave(url)
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
             guard let url = action.request.url else { return .allow }
             if parent.holds(url) { return .allow }
-            // Another page, in a frame of this one: the cookie is the
-            // instance's alone, so a frame elsewhere never sees it.
-            if action.targetFrame?.isMainFrame == false { return .allow }
-            await UIApplication.shared.open(url)
+            // A frame of another site never sees the cookie, the instance's alone.
+            if action.targetFrame?.isMainFrame == false, let origin = parent.origin {
+                return AppLinks.mayFrame(url, in: parent.app, origin: origin) ? .allow : .cancel
+            }
+            leave(to: url, in: webView)
             return .cancel
         }
 
@@ -359,7 +378,7 @@ struct AppWebView: UIViewRepresentable {
                 if parent.holds(url) {
                     webView.load(action.request)
                 } else {
-                    UIApplication.shared.open(url)
+                    leave(to: url, in: webView)
                 }
             }
             return nil

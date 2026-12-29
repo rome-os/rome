@@ -977,8 +977,7 @@ final class TranscriptStore {
     /// The comments went out with a send, or a restored draft brings them back.
     func setComments(_ next: [CommentDraft]) {
         guard takesComments || next.isEmpty else { return }
-        // Earlier builds kept comments on text selected in an app, which quote no message.
-        comments = CommentDraft.fitting(next.filter { !$0.quotes.contains { $0.messageId.isEmpty } }).taken
+        comments = CommentDraft.fitting(next).taken
     }
 
     /// How many older pages a tap on a quote loads before it gives up.

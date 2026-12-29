@@ -22,6 +22,11 @@ const INPUT_EVENTS = ["keydown", "pointerdown", "pointermove", "wheel", "touchst
  */
 const PHONE_APP_WEB_VIEW = /\bRome(?:iOS|Android)\//;
 
+/** Whether the page runs in the iOS app's web view, which shows a linked app and no chat. */
+export function inIosAppWebView(userAgent: string): boolean {
+  return /\bRomeiOS\//.test(userAgent);
+}
+
 /** Whether the page runs in a phone app's web view rather than a browser. */
 export function inPhoneAppWebView(userAgent: string): boolean {
   return PHONE_APP_WEB_VIEW.test(userAgent);

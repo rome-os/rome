@@ -560,6 +560,29 @@ final class StubBackend: RomeBackend {
         #expect(AppLinks.isPage(URL(string: "about:blank")!, of: habits))
     }
 
+    /// An app's link to itself, as the dashboard has it, stays in the sheet as the app alone.
+    @Test func theAppsOwnDashboardPageIsItsFullPage() {
+        let habits = InstalledApp(id: "habits", fullHref: "/full/apps/habits")
+        func own(_ path: String) -> String? {
+            AppLinks.ownPage(URL(string: "https://me.romeos.cc" + path)!, of: habits, origin: origin)?.absoluteString
+        }
+        #expect(own("/apps/habits") == "https://me.romeos.cc/full/apps/habits")
+        #expect(own("/apps/habits/week/12?day=2") == "https://me.romeos.cc/full/apps/habits/week/12?day=2")
+        for other in ["/apps", "/apps/packing", "/chat/t1", "/settings/connections"] { #expect(own(other) == nil, "\(other)") }
+    }
+
+    /// A frame in the app's page shows other sites, the app and files apps serve, never the dashboard.
+    @Test func aFrameNeverShowsTheDashboard() {
+        let habits = InstalledApp(id: "habits", fullHref: "/full/apps/habits")
+        func frames(_ url: String) -> Bool { AppLinks.mayFrame(URL(string: url)!, in: habits, origin: origin) }
+        for url in ["https://www.youtube.com/embed/x", "https://me.romeos.cc/app-assets/habits/1/demo.html", "https://me.romeos.cc/full/apps/habits/week", "https://me.romeos.cc/api/apps/habits/chart", "about:srcdoc", "blob:https://me.romeos.cc/1"] {
+            #expect(frames(url), "\(url)")
+        }
+        for url in ["https://me.romeos.cc/", "https://me.romeos.cc/apps", "https://me.romeos.cc/apps/habits", "https://me.romeos.cc/chat/t1", "https://me.romeos.cc/full/apps/packing"] {
+            #expect(!frames(url), "\(url)")
+        }
+    }
+
     @Test func theSessionCookieIsScopedToTheInstance() throws {
         let client = APIClient(origin: origin, token: { "t" })
         let cookie = try #require(client.sessionCookie())
@@ -710,6 +733,38 @@ final class StubBackend: RomeBackend {
         let indexes = names.map { AppTile.colorIndex(for: $0) }
         #expect(indexes.allSatisfy { (0..<Palette.appTiles.count).contains($0) })
         #expect(Set(indexes).count >= 4)
+    }
+}
+
+/// What builds before 1.0 kept for the Apps page and its widget.
+@Suite struct RetiredAppsTests {
+    /// An unsent note on text selected in an app is never lost: it moves into the draft's text.
+    @Test func anAppNoteMovesIntoTheDraft() {
+        let app = CommentDraft(quotes: [.init(messageId: "", text: "Walk\n6,000 steps", author: "app", name: "Habits")], note: "Make it 8,000")
+        let message = CommentDraft(quotes: [.init(messageId: "m1", text: "Kyoto")], note: "When?")
+        let draft = DraftStore.unfoldedAppComments(text: "Also this", comments: [app, message])
+        #expect(draft.text == "> Walk\n> 6,000 steps\n> — Habits\n\nMake it 8,000\n\nAlso this")
+        #expect(draft.comments == [message])
+        let plain = DraftStore.unfoldedAppComments(text: "Hi", comments: [message])
+        #expect(plain.text == "Hi" && plain.comments == [message])
+    }
+
+    @Test func theWidgetsDataGoesAndASharesStays() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "group-\(UUID().uuidString)", directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for folder in ["Shelf", "Share"] {
+            try FileManager.default.createDirectory(at: root.appending(path: folder), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: root.appending(path: "\(folder)/a"))
+        }
+        RetiredWidget.removeShelf(in: root)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false)) == ["Share"])
+
+        let defaults = UserDefaults(suiteName: "retired-\(UUID())")!
+        defaults.set(["habits"], forKey: "recentApps.me.romeos.cc")
+        defaults.set("dark", forKey: "appearance")
+        RetiredWidget.removeData(group: nil, defaults: defaults)
+        #expect(defaults.object(forKey: "recentApps.me.romeos.cc") == nil)
+        #expect(defaults.string(forKey: "appearance") == "dark")
     }
 }
 

@@ -48,6 +48,20 @@ enum AppLinks {
         return parts.count >= 3 && parts[0] == "full" && parts[1] == "apps" && parts[2] == app.id
     }
 
+    /// `url` as a page of `app`'s own full page, when it names the page the
+    /// dashboard shows that app on: `/apps/<id>/…`, the link apps make to
+    /// themselves. Nil for anything else.
+    static func ownPage(_ url: URL, of app: InstalledApp, origin: URL) -> URL? {
+        guard case .app(let id, let start) = chatLink(url, origin: origin, apps: [app]), id == app.id else { return nil }
+        return start ?? fullURL(origin: origin, app: app)
+    }
+
+    /// Whether a frame inside a page of `app` may show `url`: another site, a
+    /// page of the app, or a file an app serves. Not the dashboard.
+    static func mayFrame(_ url: URL, in app: InstalledApp, origin: URL) -> Bool {
+        !staysInApp(url, origin: origin) || isPage(url, of: app) || url.path(percentEncoded: true).hasPrefix("/app-assets/")
+    }
+
     /// Where a link in chat text goes.
     enum ChatLink: Equatable {
         /// One of the instance's apps, in its sheet. `start` is the app's own
