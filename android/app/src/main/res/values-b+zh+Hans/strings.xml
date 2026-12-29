@@ -219,6 +219,12 @@
     <string name="stop_voice_input">停止语音输入</string>
     <string name="transcribing">正在转写</string>
     <string name="listening">在听</string>
+    <string name="release_to_send">松手发送</string>
+    <string name="release_to_cancel">松手取消</string>
+    <string name="release_to_edit">松手改字</string>
+    <string name="hold_edit">改字</string>
+    <string name="hold_hint">下次可以按住话筒说，松手就发送。</string>
+    <string name="hold_again">已允许使用麦克风。请再次按住说话。</string>
     <string name="voice_error">出错，已停止收听</string>
     <string name="voice_time_limit">已达 10 分钟，已停止收听</string>
     <string name="voice_no_speech">30 秒未检测到语音，已停止收听</string>

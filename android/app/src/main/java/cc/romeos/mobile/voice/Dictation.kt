@@ -42,10 +42,12 @@ internal class Dictation(
     private var opened = false
     private var watchdog: Job? = null
     private var settled = ""
+    private var heard = ""
     private enum class Capture { Recording, Draining, Stopped }
     private var capture by mutableStateOf(Capture.Recording)
     val finishing get() = capture != Capture.Recording
     private var done = false
+    private var whenHeard: (() -> Unit)? = null
     /** How loud the microphone is, for a waveform. */
     val sound = SoundSteps()
 
@@ -105,6 +107,16 @@ internal class Dictation(
         microphone.stop()
     }
 
+    /**
+     * Stops listening, and runs [act] after `onEnd` once the last words are in. It never runs when
+     * nothing was heard, or when listening ends another way: an error, or [cancel].
+     */
+    fun stop(act: () -> Unit) {
+        if (done) return
+        whenHeard = act
+        stop()
+    }
+
     private fun sendStop() {
         if (!socket.send(VoiceWire.STOP)) return finish(VoiceStop.ConnectionLost)
         watch(VoiceWire.FINISH_MS)
@@ -127,7 +139,8 @@ internal class Dictation(
         when (frame) {
             is VoiceWire.Frame.Text -> {
                 settled += frame.settled
-                onWords(settled + frame.pending)
+                heard = settled + frame.pending
+                onWords(heard)
             }
             VoiceWire.Frame.Alive -> Unit
             VoiceWire.Frame.Ended -> finish(null, ended = true)
@@ -143,6 +156,7 @@ internal class Dictation(
         buffered.clear()
         if (ended) socket.close(1000, null) else socket.cancel()
         onEnd(stop)
+        if (ended && heard.isNotBlank()) whenHeard?.invoke()
     }
 }
 

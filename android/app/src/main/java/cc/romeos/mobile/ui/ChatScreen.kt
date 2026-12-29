@@ -565,6 +565,7 @@ fun ChatScreen(
         val underHeader = top + if (call.runsElsewhere(store.sessionId) && !compactEditing) returnMeasured else 0.dp
         val chatTop = underHeader + barHeight
         val chatTopPx = with(density) { chatTop.roundToPx() }
+        val hold = rememberHoldPress()
         BoxWithConstraints(modifier.imePadding()) {
             // The conversation keeps one centered column of the readable width at most; the lists
             // still run the page's full width, so a drag anywhere on it scrolls them.
@@ -688,7 +689,10 @@ fun ChatScreen(
             }
             // Measure the room below the header in this pane after the keyboard opens.
             // Keep the field and Send at the bottom and let long previews scroll above them.
-            val room = Layout.composerLimit((maxHeight - chatTop).coerceAtLeast(0.dp), newTopic = store.blank)
+            // A hold needs all of that room for its arc.
+            val available = (maxHeight - chatTop).coerceAtLeast(0.dp)
+            val room = if (hold.aloft) available else Layout.composerLimit(available, newTopic = store.blank)
+            HoldArcView(hold, Modifier.matchParentSize())
             Box(
                 Modifier.align(Alignment.BottomCenter).widthIn(max = Layout.ReadableWidth).heightIn(max = room)
                     .onSizeChanged { composerHeight = with(density) { it.height.toDp() } },
@@ -706,6 +710,8 @@ fun ChatScreen(
                             inThread = layer != null,
                             chatName = listed?.takeUnless { it.main }?.name?.trim()?.ifEmpty { null },
                             compactEditing = compactEditing,
+                            hold = hold,
+                            holdFits = available >= HoldArc.FITS.dp,
                             onSent = {
                                 // The guardian's own message brings the list to it. Under a reply chain the
                                 // chat stays where it is; the chain shows the send at its end.

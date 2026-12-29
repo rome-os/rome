@@ -92,7 +92,7 @@ class ComposerModelTest {
         task.readChat()
         var shown by mutableStateOf(store)
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
-            host.get().setContent { RomeTheme { Composer(shown, space, running = false) {} } }
+            host.get().setContent { RomeTheme { Composer(shown, space, running = false, hold = rememberHoldPress(), holdFits = true) {} } }
             compose.waitUntil(5_000) { store.state.value.chat != null && task.state.value.chat != null && space.modelOptions.value != null }
             // At rest the composer says nothing about the model.
             item("Model").assertDoesNotExist()
