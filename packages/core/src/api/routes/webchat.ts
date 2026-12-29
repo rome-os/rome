@@ -3421,6 +3421,8 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     const candidate = openCodeCandidate(body.largeModelSelection);
     if (candidate) {
+      if (deps.geminiPilot && !guardianSignedIn(await currentSessionActor()))
+        return answer({ error: "Unavailable" }, 403);
       if (body.reasoningEffort != null) return answer(unsupportedEffort, 400);
       if (body.agentName?.trim() && !isCoreMainAgentId(body.agentName.trim()))
         return answer({ error: "Choose this model in a new chat without an agent mention." }, 400);
@@ -4834,6 +4836,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (!session) return answer({ error: "Session not found" }, 404);
 
     const saved = openCodeCandidate(session.largeModelSelection);
+    if (
+      saved &&
+      deps.geminiPilot &&
+      (!guardianSignedIn(actor) || !guardianSignedIn(await currentSessionActor()))
+    )
+      return answer({ error: "Unavailable" }, 403);
     if (saved && body.reasoningEffort != null) return answer(unsupportedEffort, 400);
     const requested = body.largeModelSelection;
     if (

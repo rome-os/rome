@@ -269,6 +269,11 @@ export interface ApiDeps {
   defaultProviders?: DefaultProviders;
   /** The model a chat's next turn runs, and a new chat's. Absent, the model menu names none. */
   nextModel?: NextModel;
+  geminiPilot?: {
+    status(): { preview: boolean; connected: boolean };
+    connect(input: unknown): Promise<boolean>;
+    disconnect(): void;
+  };
   /** What a chat shows when its provider cannot run, and the actions on it. */
   providerFailures?: ProviderFailures;
   /**

@@ -1,3 +1,4 @@
+import { createGeminiPilot } from "./core/gemini-pilot.js";
 import { Effect } from "effect";
 import { prepareConciergeBriefs } from "./concierge/brief-install.js";
 import { collectBriefCalendar } from "./concierge/brief-calendar.js";
@@ -504,6 +505,7 @@ import {
   getProfileAppActionSchemaCachePath,
   getProfileAppsLockfilePath,
   getProfileDir,
+  getCoreRoot,
   getProfileInstalledAppsDir,
   getProjectRoot,
   getReleaseNotesCacheDir,
@@ -1433,9 +1435,19 @@ async function main() {
     },
     loginKind: () => codexLoginKind(codexAccountService.login(), modelAccounts.read().openai),
   });
+  const gemini =
+    config.personalGemini &&
+    process.env.NODE_ENV === "development" &&
+    existsSync(join(getCoreRoot(), "opencode-worker", "worker.ts")) &&
+    existsSync(
+      join(getCoreRoot(), "opencode-worker", "node_modules", "@opencode", "sdk", "package.json"),
+    )
+      ? createGeminiPilot()
+      : undefined;
   const modelResolver = createModelResolver({
     accounts: modelAccounts,
-    providers: [anthropicProvider, codexProvider],
+    providers: [anthropicProvider, codexProvider, ...(gemini ? [gemini.provider] : [])],
+    openCodeModels: gemini?.models,
     tierModels: createTierModelsSetting(settingsRepo),
     codexLogins: codexAccountService,
     defaults: defaultProviders,
@@ -3699,6 +3711,7 @@ async function main() {
       codexAccountService,
       claudeAccount,
       defaultProviders,
+      geminiPilot: gemini?.connection,
       nextModel: createNextModel({
         preview: (request) => modelResolver.preview(request),
         // The account's own report, read in memory: a chat read touches no credential.
@@ -4144,6 +4157,7 @@ async function main() {
   async function gracefulShutdown(signal: string) {
     if (shuttingDown) return;
     shuttingDown = true;
+    gemini?.close();
     const shutdownLog = createLogger("shutdown");
     shutdownLog.info("shutting down", { signal });
     // A connect still running ends now, so none grants while the rest drains.
