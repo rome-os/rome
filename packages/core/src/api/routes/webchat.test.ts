@@ -5746,7 +5746,7 @@ describe("Webchat API", () => {
         expect(sentTurns[0]?.prompt).toBe("first");
         expect(sentTurns[0]?.prompt).not.toContain("workspace_context");
         expect(sentTurns[0]?.prompt).not.toContain("private window");
-        await pilot.connection.disconnect();
+        await pilot.connection.disconnect(pilot.connection.revision());
         signedIn = true;
         await pilot.restore();
         for (const id of [empty, used]) {

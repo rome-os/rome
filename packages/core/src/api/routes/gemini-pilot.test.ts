@@ -40,12 +40,12 @@ it("limits Gemini connection and visibility to the signed-in owner without chang
   } as unknown as ApiDeps);
   const read = (actor: SessionActor) =>
     runWithSessionActor(actor, async () => (await app.request("/ai-tools/default")).json());
-  const post = (actor: SessionActor, action = "connect", site = "same-origin") =>
+  const post = (actor: SessionActor, action = "connect", site = "same-origin", revision?: string) =>
     runWithSessionActor(actor, () =>
       app.request("/ai-tools/gemini", {
         method: "POST",
         headers: { "content-type": "application/json", "sec-fetch-site": site },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, revision }),
       }),
     );
   const member = {
@@ -71,7 +71,12 @@ it("limits Gemini connection and visibility to the signed-in owner without chang
     });
     expect(JSON.stringify(await read(member))).not.toContain("gemini");
     expect((await post(member, "disconnect")).status).toBe(404);
-    expect((await post(GUARDIAN, "disconnect")).status).toBe(200);
+    expect((await post(GUARDIAN, "disconnect")).status).toBe(409);
+    expect((await post(GUARDIAN, "disconnect", undefined, "stale")).status).toBe(409);
+    expect(connected).toBe(true);
+    expect(
+      (await post(GUARDIAN, "disconnect", undefined, pilot.connection.status().revision)).status,
+    ).toBe(200);
     expect(pilot.models.size).toBe(0);
     expect(upstream).not.toHaveBeenCalled();
   } finally {

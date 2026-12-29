@@ -80,14 +80,14 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
     const ambiguous = await start();
     expect(ambiguous.connection.status().connected).toBe(true);
     expect(ambiguous.models.size).toBe(0);
-    await ambiguous.connection.disconnect();
+    await ambiguous.connection.disconnect(ambiguous.connection.revision());
     expect(ambiguous.connection.status().cleanupOnly).toBe(true);
     expect(ambiguous.models.size).toBe(0);
     ambiguous.close();
     const remaining = await start();
     await remaining.connection.refresh();
     expect(remaining.models.size).toBe(0);
-    await remaining.connection.disconnect();
+    await remaining.connection.disconnect(remaining.connection.revision());
     expect(remaining.connection.status().connected).toBe(false);
     remaining.close();
     await writeFile(join(root, "home", "empty", "signed-in"), "");
@@ -123,7 +123,7 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
       } finally {
         await session.close();
       }
-      await conn.disconnect();
+      await conn.disconnect(conn.revision());
       expect(conn.permit("chat")).toBeUndefined();
       expect(restored.models.size).toBe(0);
     } finally {
@@ -286,6 +286,54 @@ it("clears failed login attempts and recovers a missing model on refresh", async
     available = true;
     await pilot.connection.refresh();
     expect(pilot.models.has(neon)).toBe(true);
+  } finally {
+    pilot.close();
+  }
+});
+
+it("never revokes an unseen account and keeps uncertain logout recoverable", async () => {
+  let id: string | undefined = "first",
+    offline = false;
+  const logout = rs.fn(async () => {
+    if (offline) throw Error("logout failed");
+    id = undefined;
+  });
+  const pilot = createGeminiPilot({
+    logout,
+    account: async () => {
+      if (offline) throw Error("offline");
+      return id ? { id, available: true } : undefined;
+    },
+    login: async () => {
+      throw Error("not expected");
+    },
+    run: async () => {
+      throw Error("not expected");
+    },
+  });
+  try {
+    const c = pilot.connection;
+    await pilot.restore();
+    const first = c.revision();
+    id = "second";
+    await c.refresh();
+    expect(pilot.models.size).toBe(0);
+    await expect(c.disconnect(first)).rejects.toThrow();
+    expect(logout).not.toHaveBeenCalled();
+    offline = true;
+    await expect(c.disconnect(c.revision())).rejects.toThrow();
+    expect(c.status()).toMatchObject({ connected: true, cleanupOnly: true });
+    expect(pilot.models.size).toBe(0);
+    offline = false;
+    await c.disconnect(c.revision());
+    expect(c.status().connected).toBe(false);
+    id = "third";
+    await pilot.restore();
+    expect(pilot.models.has(neon)).toBe(true);
+    id = undefined;
+    await c.refresh();
+    expect(c.status().connected).toBe(false);
+    expect(pilot.models.size).toBe(0);
   } finally {
     pilot.close();
   }

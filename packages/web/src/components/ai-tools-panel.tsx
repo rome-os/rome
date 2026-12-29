@@ -745,13 +745,14 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [login, setLogin] = useState<string>();
+  const [logoutRevision, setLogoutRevision] = useState<string>();
   const pilot = state.geminiPilot;
   const connected = pilot?.connected;
   useEffect(() => {
     setDialog(null);
     setLogin(undefined);
     setError(null);
-  }, [connected]);
+  }, [connected, pilot?.revision]);
   useEffect(() => {
     if (!login || connected || busy) return;
     if (pilot?.pending === false) {
@@ -774,7 +775,7 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
   function request(action: string, value?: string) {
     return fetchJson<{ url?: string; connected?: boolean }>("/api/ai-tools/gemini", {
       method: "POST",
-      json: { action, value },
+      json: action === "disconnect" ? { action, revision: logoutRevision } : { action, value },
       fallback: "Unavailable",
     });
   }
@@ -837,7 +838,10 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
                 variant="ghost"
                 disabled={busy}
                 className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                onClick={() => setDialog("disconnect")}
+                onClick={() => {
+                  setLogoutRevision(pilot.revision);
+                  setDialog("disconnect");
+                }}
               >
                 {t("aiTools.logOut")}
               </Button>
@@ -937,7 +941,7 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
         </DialogFooter>
       </Dialog>
       <RomeConfirmDialog
-        open={dialog === "disconnect" && !!connected}
+        open={dialog === "disconnect" && !!connected && logoutRevision === pilot.revision}
         title={t("gemini.disconnect")}
         description={error ?? t("gemini.removeNote")}
         confirmLabel={t("aiTools.logOut")}

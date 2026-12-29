@@ -127,7 +127,7 @@ export function createGeminiPilot(cli: Cli) {
       permits: new WeakSet(),
       end: new AbortController(),
     };
-    if (account.available) models.add(neon);
+    if (account.available && !account.cleanupOnly) models.add(neon);
   }
   const provider = openCodeProvider({
     consumePermit: (permit) => !!permit && current?.permits.delete(permit) === true,
@@ -178,12 +178,23 @@ export function createGeminiPilot(cli: Cli) {
       },
   });
   const connection = {
-    status: () => ({ connected: !!current, pending: !!attempt, cleanupOnly: current?.cleanupOnly }),
+    status: () => ({
+      connected: !!current,
+      pending: !!attempt,
+      cleanupOnly: current?.cleanupOnly,
+      revision: current?.revision,
+    }),
     async refresh() {
       const owner = current;
-      if (!owner || owner.cleanupOnly || busy || models.has(neon)) return;
+      if (!owner || busy) return;
       const account = await cli.account();
-      if (owner === current && owner.id === account?.id && account.available) models.add(neon);
+      if (owner !== current) return;
+      if (!account) return clear();
+      if (account.id !== owner.id || account.cleanupOnly) {
+        clear();
+        activate({ ...account, cleanupOnly: true });
+      } else if (account.available && !owner.cleanupOnly) models.add(neon);
+      else models.delete(neon);
     },
     revision: () => current?.revision,
     admit(id: string, revision: string | undefined) {
@@ -262,21 +273,28 @@ export function createGeminiPilot(cli: Cli) {
         busy = false;
       }
     },
-    async disconnect() {
-      if (busy || !current) throw Error("Unavailable");
+    async disconnect(revision: string | undefined) {
+      if (busy || !current || revision !== current.revision) throw Error("Unavailable");
       busy = true;
       const id = current.id;
-      clear();
+      // Revoke dispatch immediately. Keep the logout action available until
+      // the CLI confirms that the dedicated profile contains no login.
+      models.clear();
+      current.cleanupOnly = true;
+      current.chats.clear();
+      current.permits = new WeakSet();
+      current.end.abort();
       try {
-        await cli.logout(id);
-      } finally {
         try {
-          await restore();
+          await cli.logout(id);
         } finally {
-          busy = false;
+          const remaining = await cli.account();
+          clear();
+          if (remaining) activate({ ...remaining, cleanupOnly: true });
         }
+      } finally {
+        busy = false;
       }
-      if (current && !this.status().cleanupOnly) throw Error("Still connected");
     },
   };
   return {

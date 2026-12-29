@@ -270,7 +270,7 @@ export interface ApiDeps {
   /** The model a chat's next turn runs, and a new chat's. Absent, the model menu names none. */
   nextModel?: NextModel;
   geminiPilot?: {
-    status(): { connected: boolean; pending: boolean; cleanupOnly?: boolean };
+    status(): { connected: boolean; pending: boolean; revision?: string; cleanupOnly?: boolean };
     refresh(): Promise<void>;
     revision(): string | undefined;
     admit(chatId: string, revision: string | undefined): boolean;
@@ -278,7 +278,7 @@ export interface ApiDeps {
     start(): Promise<string | undefined>;
     cancel(): void;
     connect(input: unknown): Promise<boolean>;
-    disconnect(): Promise<void>;
+    disconnect(revision: string | undefined): Promise<void>;
   };
   /** What a chat shows when its provider cannot run, and the actions on it. */
   providerFailures?: ProviderFailures;

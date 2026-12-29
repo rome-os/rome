@@ -87,11 +87,11 @@ describe("AI Tools refresh", () => {
           defaultProvider: {
             provider: "openai",
             signedIn: { openai: true },
-            geminiPilot: { connected: !removed },
+            geminiPilot: { connected: !removed, revision: "seen" },
           },
         });
       if (String(input) === "/api/ai-tools/gemini") {
-        expect(JSON.parse(String(init?.body))).toEqual({ action: "disconnect" });
+        expect(JSON.parse(String(init?.body))).toEqual({ action: "disconnect", revision: "seen" });
         removed = true;
       }
       return ok({});

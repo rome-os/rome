@@ -169,7 +169,7 @@ export function aiToolsRoutes(
             pilot.cancel();
             break;
           case "disconnect":
-            await pilot.disconnect();
+            await pilot.disconnect(body.revision);
             break;
           case "connect":
             if (!(await pilot.connect(body.value))) return c.json({ error: "Login failed" }, 400);
@@ -302,9 +302,12 @@ export function aiToolsRoutes(
       const providerParam = c.req.query("provider");
       const provider =
         providerParam === "anthropic" || providerParam === "openai" ? providerParam : undefined;
-      if (!provider && pilot && guardianSignedIn(await currentSessionActor()))
-        await pilot.refresh();
-      await deps.modelAccounts.refresh(provider);
+      await Promise.all([
+        deps.modelAccounts.refresh(provider),
+        !provider && pilot && guardianSignedIn(await currentSessionActor())
+          ? pilot.refresh().catch(() => undefined)
+          : undefined,
+      ]);
       return c.json(await statusJson());
     } catch (err) {
       return c.json({ error: err instanceof Error ? err.message : "Refresh failed" }, 500);
