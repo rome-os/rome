@@ -3,7 +3,7 @@ type: custom
 description: |
   Make sure a provider event reaches Rome's event bus. Core calls it when an
   agent waits on an event this app declares under `eventSources` (a `defer`
-  with `event`), and with `dryRun` when `system:search_event_catalog` gets `match`.
+  with `event`), always with `dryRun: false`.
   Pass the bus `eventName`. `dryRun: true` only checks and returns
   `subscription: active | inactive`; otherwise it subscribes when needed and
   returns `existing | created`. The events (Google Calendar, Linear, Stripe)
