@@ -584,6 +584,17 @@ describe("isLockedByCard", () => {
     ).toBe(true);
   });
 
+  it("stays true when a status line follows the card", () => {
+    const chat = [
+      mk(MAIN, "assistant", "t1", [card("c_0", true)]),
+      mk(MAIN, "assistant", "call", [{ type: "status_line", text: { en: "Paused" } }]),
+    ];
+    expect(locked(chat)).toBe(true);
+    expect(locked([...chat, mk(MAIN, "user", "t2", [{ type: "text", content: "hi" }])])).toBe(
+      false,
+    );
+  });
+
   it("is false for a card typed text may replace", () => {
     expect(
       locked([

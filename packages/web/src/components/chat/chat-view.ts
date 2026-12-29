@@ -125,7 +125,10 @@ export function currentReplyMessages(
   view: Pick<ChatView, "displayMessages">,
   runningTurnId: string | null = null,
 ): ChatMessage[] {
-  const messages = view.displayMessages;
+  // A status line is no reply and no turn: a card before it still waits.
+  const messages = view.displayMessages.filter(
+    (message) => message.role !== "assistant" || !statusLineOf(message),
+  );
   const latestTurnId = messages.at(-1)?.turnId;
   if (runningTurnId !== null && latestTurnId !== runningTurnId) return [];
   const reply: ChatMessage[] = [];

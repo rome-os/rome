@@ -4800,17 +4800,19 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     // A resolution from an app interaction surface is a valid turn trigger even
     // with no typed text: it re-drives the calling agent with the artifact.
     const resolution = interpretInteractionResult(body.parts);
-    // A card is Rome's to show: a turn that carries one is refused.
+    // A card or a status line is Rome's to show: a turn that carries one is refused.
     if (
       Array.isArray(body.parts) &&
       body.parts.some(
         (p) =>
           !!p &&
           typeof p === "object" &&
-          ["widget", "pending_interaction"].includes(String((p as { type?: unknown }).type)),
+          ["widget", "pending_interaction", "status_line", "voice_call"].includes(
+            String((p as { type?: unknown }).type),
+          ),
       )
     ) {
-      return answer({ error: "A turn cannot carry a card" }, 400);
+      return answer({ error: "A turn cannot carry a card or a status line" }, 400);
     }
     // A turn answers one card. More than one result would let a valid answer
     // carry another past the checks below, which look only at the first.

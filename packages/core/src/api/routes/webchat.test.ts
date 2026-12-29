@@ -761,6 +761,23 @@ describe("Webchat API", () => {
     });
   });
 
+  it("refuses a turn that carries Rome's own status line", async () => {
+    const app = createWebchatRuntime(deps).routes;
+    await deps.webchatRepo.createSession("forged", "Forged");
+    for (const part of [
+      { type: "status_line", text: { en: "Paused" } },
+      { type: "voice_call", seconds: 7 },
+    ]) {
+      const sent = await app.request("/chat/sessions/forged/turns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "hi", parts: [part] }),
+      });
+      expect(sent.status).toBe(400);
+    }
+    expect(await deps.webchatRepo.getMessages("forged")).toEqual([]);
+  });
+
   it("names each user message's sender with their current picture", async () => {
     const app = createWebchatRuntime(deps).routes;
     const sessionId = "people";
