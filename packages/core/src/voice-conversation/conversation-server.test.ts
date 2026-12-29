@@ -41,6 +41,16 @@ rs.mock("../access/ws-guardian-gate.js", () => ({
   },
 }));
 
+const logged = rs.hoisted(() => [] as { message: string; fields: unknown }[]);
+rs.mock("../logger.js", () => ({
+  createLogger: () => {
+    const write = (message: string, fields?: unknown) => {
+      logged.push({ message, fields });
+    };
+    return { debug: write, info: write, warn: write, error: write };
+  },
+}));
+
 const servers: Array<{ close(): void }> = [];
 afterEach(() => {
   for (const server of servers.splice(0)) server.close();
@@ -231,6 +241,38 @@ describe("voice conversation socket", () => {
     expect(usage).toEqual([
       expect.objectContaining({ sessionId: "session-1", status: "ended", seconds: 0 }),
     ]);
+  });
+
+  it("logs how long each turn's last pause was and when the reply began, and no words", async () => {
+    logged.length = 0;
+    const ear = standInTranscriber();
+    const { client, messages, audio } = await connect({
+      listening: {
+        open: async () => ({
+          ok: true,
+          source: { transcriber: ear.transcriber, romeCloudSessionId: "session-1" },
+        }),
+      },
+      speaker: standInSpeaker().source,
+      canTalkIn: async () => true,
+      send: async () => replyOf("已经合并了。"),
+      voiceTerms: async () => [],
+    });
+    client.send(JSON.stringify({ type: "start", chatId: "chat-1", sampleRate: 16_000 }));
+    await until(() => messages.some((m) => m.type === "ready"), "ready");
+    // Two seconds of audio, with speech until 1.2 s.
+    client.send(Buffer.alloc(64_000));
+    await until(() => ear.audio.length === 1, "audio relayed");
+    ear.listener().onText("合并了吗？", "", 1200);
+    ear.listener().onEndpoint?.();
+    await until(() => audio.length === 1, "reply audio");
+
+    expect(logged).toContainEqual({ message: "voice turn ended", fields: { pauseMs: 800 } });
+    expect(logged).toContainEqual({
+      message: "voice reply started",
+      fields: { ms: expect.any(Number), heldMs: 0 },
+    });
+    expect(JSON.stringify(logged)).not.toContain("合并");
   });
 
   it("says a farewell and ends as the guardian's own end once they say goodbye", async () => {

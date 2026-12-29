@@ -37,13 +37,14 @@ const CONTROL_TOKEN = /^<[a-z]+>$/;
 // Where endpoint detection says a turn ends.
 const END_TOKEN = "<end>";
 
-// Soniox's starting point for voice agents: an endpoint at most 1.5 s after
-// speech ends. https://docs.soniox.com/stt/rt/endpoint-detection
+// Waits for a speaker who pauses in the middle of a sentence. A faster setting
+// ends their turn there, and Rome answers half of it. An endpoint comes at most
+// 2.5 s after speech ends. https://docs.soniox.com/stt/rt/endpoint-detection
 const CONVERSATION_ENDPOINTS = {
   enable_endpoint_detection: true,
-  endpoint_latency_adjustment_level: 2,
-  endpoint_sensitivity: 0.3,
-  max_endpoint_delay_ms: 1500,
+  endpoint_latency_adjustment_level: 0,
+  endpoint_sensitivity: -0.3,
+  max_endpoint_delay_ms: 2500,
 };
 
 // Soniox ends a stream that hears nothing for 20 s. In conversation mode a
