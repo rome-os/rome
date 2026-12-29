@@ -40,7 +40,7 @@ describe("AI Tools refresh", () => {
     rs.stubGlobal("isSecureContext", true);
     const fetcher = rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       if (String(input) === "/api/ai-tools/gemini")
-        return ok({ url: "https://accounts.google.com/example" });
+        return ok({ url: "https://accounts.google.com/example", attemptId: "test" });
       if (String(input) === "/api/ai-tools/default")
         return ok({
           defaultProvider: {

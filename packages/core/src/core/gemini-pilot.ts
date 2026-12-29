@@ -5,7 +5,7 @@ import { neon, type googlePlanCli } from "./google-plan-cli.js";
 
 type Account = { id: string; available: boolean; cleanupOnly?: boolean };
 type Cli = Omit<Awaited<ReturnType<typeof googlePlanCli>>, "account"> & {
-  account(): Promise<Account | undefined>;
+  account(expected?: string): Promise<Account | undefined>;
 };
 const count = z.int().nonnegative();
 const usage = z.object({
@@ -101,7 +101,9 @@ export function createGeminiPilot(cli: Cli) {
         end: AbortController;
       }
     | undefined;
-  let attempt: { end: AbortController; login?: Awaited<ReturnType<Cli["login"]>> } | undefined;
+  let attempt:
+    | { id: string; end: AbortController; login?: Awaited<ReturnType<Cli["login"]>> }
+    | undefined;
   let busy = false;
   function clear() {
     const old = current;
@@ -147,7 +149,7 @@ export function createGeminiPilot(cli: Cli) {
             if (owner?.revision !== revision || (started && !owner.clean.has(id)))
               throw Error("Connection changed");
             const signal = AbortSignal.any([owner.end.signal, turn.stop]);
-            const account = await cli.account();
+            const account = await cli.account(owner.id);
             if (!account?.available || account.id !== owner.id || signal.aborted)
               throw Error("Connection unavailable");
             const output = await cli.run(id, turn.text, started, signal, () => {
@@ -187,7 +189,7 @@ export function createGeminiPilot(cli: Cli) {
     async refresh() {
       const owner = current;
       if (!owner || busy) return;
-      const account = await cli.account();
+      const account = await cli.account(owner.id);
       if (owner !== current) return;
       if (!account) return clear();
       if (account.id !== owner.id || account.cleanupOnly) {
@@ -208,12 +210,17 @@ export function createGeminiPilot(cli: Cli) {
       current.permits.add(one);
       return one;
     },
-    cancel,
+    cancel(id: string) {
+      if (!attempt || attempt.id !== id || busy) return false;
+      cancel();
+      return true;
+    },
     async start() {
       if (busy || current) throw Error("Busy");
       cancel();
       const end = new AbortController();
-      attempt = { end };
+      const id = randomUUID();
+      attempt = { end, id };
       const timeout = setTimeout(() => end.abort(), 300_000);
       timeout.unref();
       end.signal.addEventListener(
@@ -254,15 +261,15 @@ export function createGeminiPilot(cli: Cli) {
             busy = false;
           }
         });
-        return login.url;
+        return { url: login.url, attemptId: id };
       } catch {
         end.abort();
         throw Error("Login unavailable");
       }
     },
-    async connect(value: unknown) {
+    async connect(value: unknown, id: string) {
       const pending = attempt;
-      if (busy || current || !pending?.login) return false;
+      if (busy || current || !pending?.login || pending.id !== id) return false;
       busy = true;
       try {
         if (!(await pending.login.complete(value)) || pending.end.signal.aborted) return false;

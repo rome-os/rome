@@ -40,12 +40,18 @@ it("limits Gemini connection and visibility to the signed-in owner without chang
   } as unknown as ApiDeps);
   const read = (actor: SessionActor) =>
     runWithSessionActor(actor, async () => (await app.request("/ai-tools/default")).json());
-  const post = (actor: SessionActor, action = "connect", site = "same-origin", revision?: string) =>
+  const post = (
+    actor: SessionActor,
+    action = "connect",
+    site = "same-origin",
+    revision?: string,
+    attemptId?: string,
+  ) =>
     runWithSessionActor(actor, () =>
       app.request("/ai-tools/gemini", {
         method: "POST",
         headers: { "content-type": "application/json", "sec-fetch-site": site },
-        body: JSON.stringify({ action, revision }),
+        body: JSON.stringify({ action, revision, attemptId }),
       }),
     );
   const member = {
@@ -59,8 +65,14 @@ it("limits Gemini connection and visibility to the signed-in owner without chang
     expect((await post(GUARDIAN, "connect", "cross-site")).status).toBe(403);
     expect((await post(GUARDIAN, "invalid")).status).toBe(400);
     expect(pilot.models.size).toBe(0);
-    expect((await post(GUARDIAN, "start")).status).toBe(200);
-    expect((await post(GUARDIAN)).status).toBe(200);
+    const start = async () =>
+      ((await (await post(GUARDIAN, "start")).json()) as { attemptId: string }).attemptId;
+    const tabA = await start(),
+      tabB = await start();
+    expect(tabA).not.toBe(tabB);
+    expect((await post(GUARDIAN, "cancel", undefined, undefined, tabA)).status).toBe(409);
+    expect((await post(GUARDIAN, "connect", undefined, undefined, tabA)).status).toBe(400);
+    expect((await post(GUARDIAN, "connect", undefined, undefined, tabB)).status).toBe(200);
     expect(await read(GUARDIAN)).toMatchObject({
       defaultProvider: {
         provider: "openai",

@@ -744,7 +744,7 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
   const [dialog, setDialog] = useState<"connect" | "disconnect" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [login, setLogin] = useState<string>();
+  const [login, setLogin] = useState<{ url: string; attemptId: string }>();
   const [logoutRevision, setLogoutRevision] = useState<string>();
   const pilot = state.geminiPilot;
   const connected = pilot?.connected;
@@ -773,11 +773,17 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
     setDialog(null);
   }
   function request(action: string, value?: string) {
-    return fetchJson<{ url?: string; connected?: boolean }>("/api/ai-tools/gemini", {
-      method: "POST",
-      json: action === "disconnect" ? { action, revision: logoutRevision } : { action, value },
-      fallback: "Unavailable",
-    });
+    return fetchJson<{ url?: string; attemptId?: string; connected?: boolean }>(
+      "/api/ai-tools/gemini",
+      {
+        method: "POST",
+        json:
+          action === "disconnect"
+            ? { action, revision: logoutRevision }
+            : { action, value, attemptId: login?.attemptId },
+        fallback: "Unavailable",
+      },
+    );
   }
   async function change(action: "start" | "connect" | "disconnect", value?: string) {
     if (busy) return;
@@ -796,10 +802,14 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
           await invalidate();
           return;
         }
-        if (!response.url || new URL(response.url).origin !== "https://accounts.google.com")
+        if (
+          !response.attemptId ||
+          !response.url ||
+          new URL(response.url).origin !== "https://accounts.google.com"
+        )
           throw Error("Unexpected login");
         await invalidate();
-        setLogin(response.url);
+        setLogin({ url: response.url, attemptId: response.attemptId });
       } else {
         setDialog(null);
         setLogin(undefined);
@@ -887,7 +897,7 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
             <>
               <a
                 className="text-ui text-primary-text underline"
-                href={login}
+                href={login.url}
                 target="_blank"
                 rel="noopener noreferrer"
               >

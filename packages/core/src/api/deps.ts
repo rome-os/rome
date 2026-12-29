@@ -275,9 +275,9 @@ export interface ApiDeps {
     revision(): string | undefined;
     admit(chatId: string, revision: string | undefined): boolean;
     permit(chatId: string): object | undefined;
-    start(): Promise<string | undefined>;
-    cancel(): void;
-    connect(input: unknown): Promise<boolean>;
+    start(): Promise<{ url: string; attemptId: string } | undefined>;
+    cancel(id: string): boolean;
+    connect(input: unknown, id: string): Promise<boolean>;
     disconnect(revision: string | undefined): Promise<void>;
   };
   /** What a chat shows when its provider cannot run, and the actions on it. */

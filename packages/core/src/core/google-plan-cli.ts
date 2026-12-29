@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, realpath, rmdir } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rmdir } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
 import * as pty from "node-pty";
 import { z } from "zod";
@@ -26,15 +27,16 @@ const account = z.object({
 // Only the official CLI owns the profile, performs OAuth, and talks to Google.
 // No project discovery, application plugins, server attach or inherited environment.
 export async function googlePlanCli(root: string, binary: string) {
-  const cwd = join(root, "empty");
+  // OpenCode includes cwd and the temp directory in model instructions.
+  // Keep the private profile and its name outside both on the Linux host.
+  await mkdir(root, { mode: 0o700, recursive: true });
+  if ((await realpath(root)) !== root) throw Error("Invalid OpenCode directory");
+  const cwd = await mkdtemp("/tmp/oc-plan-");
   // A remaining account must not become the payer after logout, even on
   // restart. Clear this empty marker only when the CLI confirms no accounts.
   const cleanup = join(root, "logout-pending");
-  for (const dir of [root, cwd]) {
-    await mkdir(dir, { mode: 0o700, recursive: true });
-    if ((await realpath(dir)) !== dir) throw Error("Invalid OpenCode directory");
-  }
   const env = {
+    TMPDIR: cwd,
     HOME: root,
     PATH: "/nonexistent",
     BROWSER: "/bin/false",
@@ -106,18 +108,30 @@ export async function googlePlanCli(root: string, binary: string) {
   }
   if ((await command(["--version"])).trim() !== "opencode v2.6.7")
     throw Error("Unsupported OpenCode version");
+  async function list() {
+    return z
+      .array(account)
+      .max(1)
+      .parse(JSON.parse(await command(["auth", "list", "--format", "json"])));
+  }
   return {
-    async account() {
-      const entries = z
-        .array(account)
-        .max(1)
-        .parse(JSON.parse(await command(["auth", "list", "--format", "json"])));
+    async account(expected?: string) {
+      let entries = await list();
+      // 2.6.7 can list before its plugins finish starting. Do not tear down a
+      // known connection or release a logout hold on one empty result.
+      if (!entries.length && (expected || existsSync(cleanup))) {
+        await delay(500);
+        entries = await list();
+      }
       const saved = entries[0]?.connections[0];
       if (!saved) {
         if (existsSync(cleanup)) await rmdir(cleanup);
         return;
       }
-      const cleanupOnly = entries[0]?.connections.length !== 1 || existsSync(cleanup);
+      if ((expected && expected !== saved.id) || entries[0]?.connections.length !== 1) {
+        await mkdir(cleanup, { recursive: true, mode: 0o700 });
+      }
+      const cleanupOnly = existsSync(cleanup);
       const available =
         !cleanupOnly &&
         !saved.status &&

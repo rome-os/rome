@@ -162,17 +162,17 @@ export function aiToolsRoutes(
       try {
         switch (body?.action) {
           case "start": {
-            const url = await pilot.start();
-            return c.json(url ? { url } : pilot.status());
+            return c.json((await pilot.start()) ?? pilot.status());
           }
           case "cancel":
-            pilot.cancel();
+            if (!pilot.cancel(body.attemptId)) return c.json({ error: "Login expired" }, 409);
             break;
           case "disconnect":
             await pilot.disconnect(body.revision);
             break;
           case "connect":
-            if (!(await pilot.connect(body.value))) return c.json({ error: "Login failed" }, 400);
+            if (!(await pilot.connect(body.value, body.attemptId)))
+              return c.json({ error: "Login failed" }, 400);
             break;
           default:
             return c.json({ error: "Invalid connection" }, 400);
