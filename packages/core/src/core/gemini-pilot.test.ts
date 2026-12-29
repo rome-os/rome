@@ -27,8 +27,9 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
      check.equal(line.toString().trim(),"http://127.0.0.1:12345/oauth2callback?state=test&code=fixture");
      fs.writeFileSync(saved,"");process.exit(0)
    });
- }else if(action==="auth list --format json")console.log(JSON.stringify(fs.existsSync(saved)?[{id:"google-ai-plan",connections:(fs.existsSync("multiple")?["fixture","other"]:["fixture"]).map(id=>({id,type:"credential",method:"oauth"}))}]:[]));
+ }else if(action==="auth list --format json")console.log(JSON.stringify(fs.existsSync(saved)?[{id:"google-ai-plan",connections:(fs.existsSync("multiple")?["other","fixture"]:["fixture"]).map(id=>({id,type:"credential",method:"oauth"}))}]:[]));
  else if(action==="models")console.log("google-ai-plan/gemini-helium\\ngoogle-ai-plan/gemini-4-neon");
+ else if(action==="auth logout google-ai-plan other")fs.unlinkSync("multiple");
  else if(action==="auth logout google-ai-plan fixture") fs.unlinkSync(saved);
  else if(args[0]==="run"){
    check.equal(args[args.indexOf("--model")+1],"google-ai-plan/gemini-4-neon");
@@ -79,8 +80,17 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
     const ambiguous = await start();
     expect(ambiguous.connection.status().connected).toBe(true);
     expect(ambiguous.models.size).toBe(0);
+    await ambiguous.connection.disconnect();
+    expect(ambiguous.connection.status().cleanupOnly).toBe(true);
+    expect(ambiguous.models.size).toBe(0);
     ambiguous.close();
-    await rm(marker);
+    const remaining = await start();
+    await remaining.connection.refresh();
+    expect(remaining.models.size).toBe(0);
+    await remaining.connection.disconnect();
+    expect(remaining.connection.status().connected).toBe(false);
+    remaining.close();
+    await writeFile(join(root, "home", "empty", "signed-in"), "");
     const recovered = createGeminiPilot(await googlePlanCli(join(root, "home"), binary));
     expect(await recovered.connection.start()).toBeUndefined();
     expect(recovered.models.has(neon)).toBe(true);
@@ -133,26 +143,44 @@ it("does not promote incomplete CLI output", () => {
   expect(() => readReply(lines, "s")).toThrow();
 });
 
-it.each(["one", "two"])("only delivers the successful retry (%s)", (messageID) => {
-  const line = (type: string, id: string, text = "") =>
-    JSON.stringify({
+const replyLine = (type: string, id: string, text = "", reason = "stop") =>
+  JSON.stringify({
+    sessionID: "s",
+    type,
+    part: {
+      messageID: id,
       sessionID: "s",
-      type,
-      part: {
-        messageID: id,
-        sessionID: "s",
-        text,
-        reason: "stop",
-        tokens: { input: 8, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
-      },
-    });
+      text,
+      reason,
+      tokens: { input: 8, output: 1, reasoning: 0, cache: { read: 0, write: 0 } },
+    },
+  });
+it.each(["stop", "length"])("keeps completed usage and text before a continued %s", (reason) => {
+  const first = reason === "length" ? "first " : "";
   const output = [
-    line("step_start", "one"),
-    line("text", "one", "draft"),
+    replyLine("step_start", "one"),
+    replyLine("text", "one", first),
+    replyLine("step_finish", "one", "", reason),
+    replyLine("step_start", "two"),
+    replyLine("text", "two", "draft"),
+    JSON.stringify({ type: "retry", sessionID: "s", messageID: "two", attempt: 1 }),
+    replyLine("step_start", "three"),
+    replyLine("text", "three", "answer"),
+    replyLine("step_finish", "three"),
+  ].join("\n");
+  expect(readReply(output, "s")).toMatchObject({
+    content: first + "answer",
+    accounting: { usage: { inputTokens: 16, outputTokens: 2 } },
+  });
+});
+it.each(["one", "two"])("only delivers the successful retry (%s)", (messageID) => {
+  const output = [
+    replyLine("step_start", "one"),
+    replyLine("text", "one", "draft"),
     JSON.stringify({ type: "retry", sessionID: "s", messageID: "one", attempt: 1 }),
-    ...(messageID === "two" ? [line("step_start", messageID)] : []),
-    line("text", messageID, "answer"),
-    line("step_finish", messageID),
+    ...(messageID === "two" ? [replyLine("step_start", messageID)] : []),
+    replyLine("text", messageID, "answer"),
+    replyLine("step_finish", messageID),
   ].join("\n");
   expect(readReply(output, "s").content).toBe("answer");
 });
@@ -229,6 +257,35 @@ it("recognizes automatic loopback success, resumes clean sessions and quarantine
     expect(failure.value).toMatchObject({ type: "error" });
     await next.close();
     await expect(open(first.modelThreadId)).rejects.toThrow();
+  } finally {
+    pilot.close();
+  }
+});
+
+it("clears failed login attempts and recovers a missing model on refresh", async () => {
+  let saved = false,
+    available = false;
+  const pilot = createGeminiPilot({
+    account: async () => (saved ? { id: "fixture", available } : undefined),
+    login: async () => ({
+      url: "https://accounts.google.com/example",
+      exit: Promise.resolve(false),
+      complete: async () => false,
+    }),
+    logout: async () => {},
+    run: async () => {
+      throw Error("not expected");
+    },
+  });
+  try {
+    await pilot.connection.start();
+    await rs.waitFor(() => expect(pilot.connection.status().pending).toBe(false));
+    saved = true;
+    await pilot.restore();
+    expect(pilot.models.size).toBe(0);
+    available = true;
+    await pilot.connection.refresh();
+    expect(pilot.models.has(neon)).toBe(true);
   } finally {
     pilot.close();
   }

@@ -6,6 +6,7 @@
     "instructions": "登入後，如果瀏覽器提示無法存取 127.0.0.1，請複製那個分頁的完整網址並貼上到下方。不要發到聊天裡。",
     "redirect": "完整回撥網址",
     "new": "新增聊天，選擇 Gemini 4 Neon",
+    "cleanup": "可能還有其他登入帳號，Gemini 已停用。請逐一登出後重新登入。",
     "blocked": "已連線，但 Gemini 4 Neon 暫不可用。",
     "failed": "登入失敗，請使用符合條件的個人 Google AI Ultra 帳號重試。",
     "insecure": "請使用安全的私人瀏覽器連線。",

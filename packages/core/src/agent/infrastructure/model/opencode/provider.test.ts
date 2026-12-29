@@ -72,7 +72,7 @@ it("fails a send before acceptance without a duplicate terminal", async () => {
   }).openSession(params);
   const onWorkerDispatch = rs.fn();
   await expect(session.sendUserInput({ ...input, onWorkerDispatch })).rejects.toThrow(
-    /^OpenCode session stopped unexpectedly$/,
+    /^OpenCode session stopped unexpectedly/,
   );
   expect(onWorkerDispatch).toHaveBeenCalledOnce();
   expect((await session.events[Symbol.asyncIterator]().next()).done).toBe(true);
@@ -89,7 +89,7 @@ it("fails an accepted send with one terminal and ends the stream", async () => {
   await session.sendUserInput(input);
   expect((await events.next()).value).toEqual({
     type: "error",
-    error: "OpenCode session stopped unexpectedly",
+    error: "OpenCode session stopped unexpectedly. Start a new chat to continue.",
   });
   expect((await events.next()).done).toBe(true);
   await expect(session.sendUserInput(input)).rejects.toThrow("closed");
@@ -185,7 +185,7 @@ it("sanitizes synchronous binder and driver failures", async () => {
   }
   for (const source of [fail, { bindTools: fail }]) {
     await expect(openCodeProvider(source).openSession(params)).rejects.toThrow(
-      /^OpenCode session stopped unexpectedly$/,
+      /^OpenCode session stopped unexpectedly/,
     );
   }
 });

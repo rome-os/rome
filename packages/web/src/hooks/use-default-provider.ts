@@ -24,7 +24,7 @@ export interface DefaultProviderState {
   autoModel?: string | null;
   /** Additional choices only for a new web chat. */
   newChatModels?: string[];
-  geminiPilot?: { connected: boolean };
+  geminiPilot?: { connected: boolean; pending?: boolean; cleanupOnly?: boolean };
 }
 
 /** One provider that stopped working while unattended chats waited on it. */

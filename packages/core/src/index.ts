@@ -1441,7 +1441,11 @@ async function main() {
       ? await googlePlanCli(join(getProfileDir(), "google-plan"), cliPath)
           .then(async (cli) => {
             const pilot = createGeminiPilot(cli);
-            await pilot.restore();
+            await pilot
+              .restore()
+              .catch(() =>
+                createLogger("google-plan").warn("OpenCode account check failed; sign in to retry"),
+              );
             return pilot;
           })
           .catch(() => {

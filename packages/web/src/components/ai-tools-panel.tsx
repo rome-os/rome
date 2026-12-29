@@ -754,9 +754,14 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
   }, [connected]);
   useEffect(() => {
     if (!login || connected || busy) return;
+    if (pilot?.pending === false) {
+      setLogin(undefined);
+      setError(t("gemini.failed"));
+      return;
+    }
     const timer = setInterval(() => void invalidate(), 2500);
     return () => clearInterval(timer);
-  }, [login, connected, busy, invalidate]);
+  }, [login, connected, busy, invalidate, pilot?.pending, t]);
   if (!pilot) return null;
 
   function close() {
@@ -792,6 +797,7 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
         }
         if (!response.url || new URL(response.url).origin !== "https://accounts.google.com")
           throw Error("Unexpected login");
+        await invalidate();
         setLogin(response.url);
       } else {
         setDialog(null);
@@ -855,6 +861,8 @@ function GeminiConnection({ state }: { state: DefaultProviderState }) {
             <Link className="text-primary-text underline" to="/chat" state={{ agentChat: true }}>
               {t("gemini.new")}
             </Link>
+          ) : pilot.cleanupOnly ? (
+            t("gemini.cleanup")
           ) : (
             t("gemini.blocked")
           )}

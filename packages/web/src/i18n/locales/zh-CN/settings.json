@@ -6,6 +6,7 @@
     "instructions": "登录后，如果浏览器提示无法访问 127.0.0.1，请复制那个标签页的完整网址并粘贴到下方。不要发到聊天里。",
     "redirect": "完整回调网址",
     "new": "新建聊天，选择 Gemini 4 Neon",
+    "cleanup": "可能还有其他登录账号，Gemini 已停用。请逐一登出后重新登录。",
     "blocked": "已连接，但 Gemini 4 Neon 暂不可用。",
     "failed": "登录失败，请使用符合条件的个人 Google AI Ultra 账号重试。",
     "insecure": "请使用安全的私人浏览器连接。",

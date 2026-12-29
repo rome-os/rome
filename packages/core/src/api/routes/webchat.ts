@@ -5160,7 +5160,24 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       ...(comments ? commentsSection(comments.prompt) : []),
       ...currentMessageSection(turnPrompt, writer),
     ].join("\n");
-    const repliedPrompt = said.opening ? `${said.opening}\n\n${quotedPrompt}` : quotedPrompt;
+    // Only text the owner chose to send or quote. Rome's sender labels can
+    // fall back to an email address, including on the quoted messages.
+    const repliedPrompt = openCodePermit
+      ? [
+          ...(reply ? replyContextSection(reply.part.text) : []),
+          ...(comments
+            ? commentsSection(
+                comments.parts.map(({ quotes, note }) => ({
+                  quotes: quotes.map((q) => q.text),
+                  note,
+                })),
+              )
+            : []),
+          turnPrompt,
+        ].join("\n")
+      : said.opening
+        ? `${said.opening}\n\n${quotedPrompt}`
+        : quotedPrompt;
     // A Concierge turn opens with the chat it runs in and the person whose
     // chat it is, on each turn, so a rename reaches a running session (rome-os/rome#1739).
     const conciergeChat = isConciergeChat(session)

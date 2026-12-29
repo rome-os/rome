@@ -314,7 +314,7 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
             },
           },
         }),
-      ).rejects.toThrow("OpenCode session stopped unexpectedly");
+      ).rejects.toThrow("OpenCode session stopped unexpectedly. Start a new chat to continue.");
     }
     // The exact same native thread must not be reopened for another model
     // or payer. Neither refusal consumes the original thread's clean marker.
@@ -324,7 +324,7 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
     ).rejects.toThrow("new chat");
     billingScope = "replacement";
     await expect(cold.open(key, { workingDir: root })).rejects.toThrow(
-      "OpenCode session stopped unexpectedly",
+      "OpenCode session stopped unexpectedly. Start a new chat to continue.",
     );
     billingScope = "fixture";
     await expect(cold.open(key, { workingDir: root, reasoningEffort: "low" })).rejects.toThrow(

@@ -6,6 +6,7 @@
     "instructions": "After signing in, your browser may say it can’t reach 127.0.0.1. Copy the entire address from that tab and paste it here, not in chat.",
     "redirect": "Full callback URL",
     "new": "New chat · Choose Gemini 4 Neon",
+    "cleanup": "Another login may remain. Gemini is disabled. Log out until all accounts are removed, then sign in again.",
     "blocked": "Connected, but Gemini 4 Neon is unavailable.",
     "failed": "Login failed. Try again with an eligible personal Google AI Ultra account.",
     "insecure": "Use a private, secure browser connection.",

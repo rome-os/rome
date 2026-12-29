@@ -3,7 +3,10 @@ import { z } from "zod";
 import { openCodeProvider } from "../agent/index.js";
 import { neon, type googlePlanCli } from "./google-plan-cli.js";
 
-type Cli = Awaited<ReturnType<typeof googlePlanCli>>;
+type Account = { id: string; available: boolean; cleanupOnly?: boolean };
+type Cli = Omit<Awaited<ReturnType<typeof googlePlanCli>>, "account"> & {
+  account(): Promise<Account | undefined>;
+};
 const count = z.int().nonnegative();
 const usage = z.object({
   input: count,
@@ -12,58 +15,77 @@ const usage = z.object({
   cache: z.object({ read: count, write: count }),
 });
 
-// Nothing is a final reply until the official CLI exits successfully and
-// reports one completed step for this session. Never surface raw diagnostics.
+// A retry replaces unfinished text. A continuation after length or an empty
+// answer appends to completed steps, each with its own usage receipt.
 export function readReply(stdout: string, id: string) {
-  const lines = stdout
-    .trim()
-    .split("\n")
-    .map((line) => JSON.parse(line));
-  const end = lines.at(-1);
-  // Retries are diagnostics, not parts. A retry after a partial answer can
-  // allocate a new message; never include text from the abandoned attempt.
-  const finalID = end?.part?.messageID;
-  if (!finalID || end.type !== "step_finish") throw Error("Missing OpenCode result");
-  const events = [];
-  for (const line of lines) {
-    if (line.sessionID !== id) throw Error("Unexpected OpenCode session");
-    if (line.type === "retry") {
-      events.length = 0;
+  const totals = {
+    inputTokens: 0,
+    outputTokens: 0,
+    reasoningTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+  };
+  let active: string | undefined;
+  let retried = false;
+  let draft = "";
+  let text = "";
+  let complete = false;
+  let finished = false;
+  for (const raw of stdout.trim().split("\n")) {
+    const { type, sessionID, part } = JSON.parse(raw);
+    if (sessionID !== id || complete) throw Error("Unexpected OpenCode session");
+    finished = false;
+    if (type === "retry") {
+      retried = true;
+      draft = "";
       continue;
     }
-    if (line.part?.sessionID !== id || !["step_start", "text", "step_finish"].includes(line.type))
-      throw Error("Unexpected OpenCode response");
-    events.push(line);
+    if (part?.sessionID !== id || !part.messageID) throw Error("Invalid OpenCode part");
+    if (type === "step_start" && (!active || retried)) {
+      active = part.messageID;
+      retried = false;
+      continue;
+    }
+    // When a retry keeps the message ID the CLI does not repeat step_start.
+    if (active !== part.messageID) throw Error("Missing OpenCode step");
+    retried = false;
+    if (type === "text" && typeof part.text === "string") {
+      draft += part.text;
+      continue;
+    }
+    if (type !== "step_finish") throw Error("Unexpected OpenCode response");
+    const t = usage.parse(part.tokens);
+    totals.inputTokens += t.input;
+    totals.outputTokens += t.output + t.reasoning;
+    totals.reasoningTokens += t.reasoning;
+    totals.cacheReadTokens += t.cache.read;
+    totals.cacheWriteTokens += t.cache.write;
+    text += draft;
+    complete = part.reason === "stop" && !!draft.trim();
+    finished = true;
+    active = undefined;
+    draft = "";
+    if (!["length", "stop"].includes(part.reason))
+      return {
+        content: "",
+        accounting: {
+          provider: "opencode",
+          model: neon,
+          stop: { reason: "error" as const },
+          usage: totals,
+        },
+      };
   }
-  // OpenCode emits step_start only once when it retries with the same ID.
-  const start =
-    events[0]?.type === "step_start"
-      ? events.shift()
-      : lines.find((e) => e.type === "step_start" && e.part?.messageID === finalID);
-  if (!start || start.part.messageID !== finalID) throw Error("Missing OpenCode step");
-  const parts = events.slice(0, -1);
-  if (
-    parts.some(
-      (e) => e.type !== "text" || e.part.messageID !== finalID || typeof e.part.text !== "string",
-    )
-  )
-    throw Error("Unexpected OpenCode response");
-  const t = usage.parse(end.part.tokens);
-  const text = parts.map((e) => e.part.text).join("");
-  const complete = end.part.reason === "stop" && !!text.trim();
-  const accounting = {
-    provider: "opencode",
-    model: neon,
-    stop: { reason: complete ? ("completed" as const) : ("error" as const) },
-    usage: {
-      inputTokens: t.input,
-      outputTokens: t.output + t.reasoning,
-      reasoningTokens: t.reasoning,
-      cacheReadTokens: t.cache.read,
-      cacheWriteTokens: t.cache.write,
+  if (!finished) throw Error("Missing OpenCode result");
+  return {
+    content: complete ? text : "",
+    accounting: {
+      provider: "opencode",
+      model: neon,
+      stop: { reason: complete ? ("completed" as const) : ("error" as const) },
+      usage: totals,
     },
   };
-  return { content: complete ? text : "", accounting };
 }
 
 export function createGeminiPilot(cli: Cli) {
@@ -72,6 +94,7 @@ export function createGeminiPilot(cli: Cli) {
     | {
         id: string;
         revision: string;
+        cleanupOnly: boolean;
         chats: Set<string>;
         clean: Set<string>;
         permits: WeakSet<object>;
@@ -94,10 +117,11 @@ export function createGeminiPilot(cli: Cli) {
     const account = await cli.account();
     if (account) activate(account);
   }
-  function activate(account: { id: string; available: boolean }) {
+  function activate(account: Account) {
     current = {
       id: account.id,
       revision: randomUUID(),
+      cleanupOnly: !!account.cleanupOnly,
       chats: new Set(),
       clean: new Set(),
       permits: new WeakSet(),
@@ -140,7 +164,11 @@ export function createGeminiPilot(cli: Cli) {
               turn.emit({ type: "input_status", inputId: turn.inputId, state: "consumed" });
             started = true;
             if (!content) {
-              return { type: "error", error: "Gemini did not complete its reply.", accounting };
+              return {
+                type: "error",
+                error: "Gemini could not finish this reply. Start a new chat to continue.",
+                accounting,
+              };
             }
             turn.emit({ type: "text", content, turnPhase: "final" });
             owner.clean.add(id);
@@ -150,7 +178,13 @@ export function createGeminiPilot(cli: Cli) {
       },
   });
   const connection = {
-    status: () => ({ connected: !!current }),
+    status: () => ({ connected: !!current, pending: !!attempt, cleanupOnly: current?.cleanupOnly }),
+    async refresh() {
+      const owner = current;
+      if (!owner || owner.cleanupOnly || busy || models.has(neon)) return;
+      const account = await cli.account();
+      if (owner === current && owner.id === account?.id && account.available) models.add(neon);
+    },
     revision: () => current?.revision,
     admit(id: string, revision: string | undefined) {
       if (!current || revision !== current.revision) return false;
@@ -194,7 +228,11 @@ export function createGeminiPilot(cli: Cli) {
         // The browser can reach loopback directly on some installations.
         // A pasted URL is not required for a successful CLI exit.
         void login.exit.then(async (success) => {
-          if (!success || busy || end.signal.aborted) return;
+          if (busy || end.signal.aborted) return;
+          if (!success) {
+            end.abort();
+            return;
+          }
           busy = true;
           try {
             await restore();
@@ -238,7 +276,7 @@ export function createGeminiPilot(cli: Cli) {
           busy = false;
         }
       }
-      if (current) throw Error("Still connected");
+      if (current && !this.status().cleanupOnly) throw Error("Still connected");
     },
   };
   return {

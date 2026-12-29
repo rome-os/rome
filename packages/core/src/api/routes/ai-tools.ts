@@ -302,6 +302,8 @@ export function aiToolsRoutes(
       const providerParam = c.req.query("provider");
       const provider =
         providerParam === "anthropic" || providerParam === "openai" ? providerParam : undefined;
+      if (!provider && pilot && guardianSignedIn(await currentSessionActor()))
+        await pilot.refresh();
       await deps.modelAccounts.refresh(provider);
       return c.json(await statusJson());
     } catch (err) {

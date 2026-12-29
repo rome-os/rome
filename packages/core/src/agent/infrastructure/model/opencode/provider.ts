@@ -186,7 +186,9 @@ export function openCodeProvider(
                     : "opening_or_idle",
             });
             close();
-            const error = new Error("OpenCode session stopped unexpectedly");
+            const error = new Error(
+              "OpenCode session stopped unexpectedly. Start a new chat to continue.",
+            );
             reject(error);
             // Before acceptance the run already turns a rejected send into its terminal.
             if (pending?.accepted) {

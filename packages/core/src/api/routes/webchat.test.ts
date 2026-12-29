@@ -5739,10 +5739,11 @@ describe("Webchat API", () => {
           expect((await post("/" + empty + "/turns", body)).status).toBe(400);
         }
         expect(await deps.webchatRepo.getMessageCount(empty)).toBe(0);
+        await deps.settingsRepo.set("guardianName", "private@example.invalid");
         const workspace = { builtins: [{ kind: "desktop", line: "private window" }], apps: [] };
         await drainTurn(app, await post("/" + used + "/turns", { text: "first", workspace }));
         expect(sentTurns).toHaveLength(1);
-        expect(sentTurns[0]?.prompt).toContain("first");
+        expect(sentTurns[0]?.prompt).toBe("first");
         expect(sentTurns[0]?.prompt).not.toContain("workspace_context");
         expect(sentTurns[0]?.prompt).not.toContain("private window");
         await pilot.connection.disconnect();

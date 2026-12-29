@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { mkdir, realpath } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, realpath, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import * as pty from "node-pty";
@@ -26,6 +27,9 @@ const account = z.object({
 // No project discovery, application plugins, server attach or inherited environment.
 export async function googlePlanCli(root: string, binary: string) {
   const cwd = join(root, "empty");
+  // A remaining account must not become the payer after logout, even on
+  // restart. Clear this empty marker only when the CLI confirms no accounts.
+  const cleanup = join(root, "logout-pending");
   for (const dir of [root, cwd]) {
     await mkdir(dir, { mode: 0o700, recursive: true });
     if ((await realpath(dir)) !== dir) throw Error("Invalid OpenCode directory");
@@ -64,7 +68,6 @@ export async function googlePlanCli(root: string, binary: string) {
       agents: {
         rome: {
           mode: "primary",
-          steps: 2,
           system: "Answer the user in text. No tools are available.",
         },
       },
@@ -79,7 +82,7 @@ export async function googlePlanCli(root: string, binary: string) {
           cwd,
           env,
           signal,
-          timeout: prompt ? 300000 : 30000,
+          timeout: dispatch ? 3_600_000 : 30_000,
           killSignal: "SIGKILL",
           maxBuffer: 4_000_000,
         },
@@ -110,15 +113,19 @@ export async function googlePlanCli(root: string, binary: string) {
         .max(1)
         .parse(JSON.parse(await command(["auth", "list", "--format", "json"])));
       const saved = entries[0]?.connections[0];
-      if (!saved) return;
-      // Ambiguous profiles can still sign out, but must not spend.
+      if (!saved) {
+        if (existsSync(cleanup)) await rmdir(cleanup);
+        return;
+      }
+      const cleanupOnly = entries[0]?.connections.length !== 1 || existsSync(cleanup);
       const available =
-        entries[0]?.connections.length === 1 &&
+        !cleanupOnly &&
         !saved.status &&
         (await command(["models"]).catch(() => "")).split(/\r?\n/).includes(neon);
-      return { id: saved.id, available };
+      return { id: saved.id, available, cleanupOnly };
     },
     async logout(id: string) {
+      await mkdir(cleanup, { recursive: true, mode: 0o700 });
       await command(["auth", "logout", plan, id]);
     },
     async login(signal: AbortSignal) {
