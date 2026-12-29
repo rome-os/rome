@@ -1,3 +1,4 @@
+import { Link } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { emitSessionsChanged } from "@/lib/session-events";
 import { Measure, Section } from "@rome-os/ui/page";
@@ -66,6 +67,7 @@ import {
   type DefaultModelProvider,
   type DefaultProviderState,
   useDefaultProvider,
+  useInvalidateDefaultProvider,
   useDismissDefaultProviderNote,
 } from "@/hooks/use-default-provider";
 import { fetchJson } from "@/lib/fetch-json";
@@ -731,6 +733,201 @@ function AiToolCardSkeleton({
           </div>
         </div>
       ) : null}
+    </div>
+  );
+}
+
+function GeminiConnection({ state }: { state: DefaultProviderState }) {
+  const { t } = useTranslation("settings");
+  const invalidate = useInvalidateDefaultProvider();
+  const uid = useId();
+  const [dialog, setDialog] = useState<"connect" | "disconnect" | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [login, setLogin] = useState<string>();
+  const pilot = state.geminiPilot;
+  const connected = pilot?.connected;
+  useEffect(() => {
+    setDialog(null);
+    setLogin(undefined);
+    setError(null);
+  }, [connected]);
+  if (!pilot) return null;
+
+  function close() {
+    if (busy) return;
+    if (login) void request("cancel").catch(() => {});
+    setLogin(undefined);
+    setError(null);
+    setDialog(null);
+  }
+  function request(action: string, value?: string) {
+    return fetchJson<{ url?: string }>("/api/ai-tools/gemini", {
+      method: "POST",
+      json: { action, value },
+      fallback: "Unavailable",
+    });
+  }
+  async function change(action: "start" | "connect" | "disconnect", value?: string) {
+    if (busy) return;
+    if (action === "start") setDialog("connect");
+    if (action !== "disconnect" && !window.isSecureContext) {
+      setError(t("gemini.insecure"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await request(action, value);
+      if (action === "start") {
+        if (!response.url || new URL(response.url).origin !== "https://accounts.google.com")
+          throw Error("Unexpected login");
+        setLogin(response.url);
+      } else {
+        setDialog(null);
+        setLogin(undefined);
+      }
+    } catch {
+      setLogin(undefined);
+      setError(action === "disconnect" ? t("gemini.disconnectFailed") : t("gemini.failed"));
+    } finally {
+      setBusy(false);
+      if (action !== "start") await invalidate();
+    }
+  }
+  const name = t("aiTools.providers.geminiCli.name");
+  return (
+    <div
+      data-ai-tool-card="gemini"
+      className={`overflow-hidden rounded-12 border bg-surface ${connected ? "border-border" : "border-dashed border-border-strong"}`}
+    >
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 p-4">
+        <div className="flex min-w-0 grow basis-60 items-center gap-3">
+          <AiToolIcon icon="gemini" muted={!connected} />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <h3 className="text-section text-foreground">{name}</h3>
+              {!connected && (
+                <StatusPill tone="muted">{t("aiTools.status.notConnected")}</StatusPill>
+              )}
+            </div>
+          </div>
+        </div>
+        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+          {connected ? (
+            <>
+              <StatusPill tone="success">{t("aiTools.status.connected")}</StatusPill>
+              <Button
+                variant="ghost"
+                disabled={busy}
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => setDialog("disconnect")}
+              >
+                {t("aiTools.logOut")}
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              className={AI_TOOL_ACTION_BUTTON_CLASS}
+              onClick={() => void change("start")}
+            >
+              {t("aiTools.logIn")}
+            </Button>
+          )}
+        </div>
+      </div>
+      {connected && (
+        <div className="px-4 pb-4 text-ui">
+          {state.newChatModels?.includes("opencode/google-ai-plan/gemini-4-neon") ? (
+            <Link className="text-primary-text underline" to="/chat" state={{ agentChat: true }}>
+              {t("gemini.new")}
+            </Link>
+          ) : (
+            t("gemini.blocked")
+          )}
+        </div>
+      )}
+      <Dialog
+        open={dialog === "connect" && !connected}
+        onClose={close}
+        ariaLabel={t("gemini.connect")}
+        size="sm"
+      >
+        <DialogHeader onClose={close} closeLabel={t("common.cancel")}>
+          <DialogTitle>{t("gemini.connect")}</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="space-y-4">
+          <DialogDescription>{t("gemini.notice")}</DialogDescription>
+          {login && (
+            <>
+              <a
+                className="text-ui text-primary-text underline"
+                href={login}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {t("gemini.open")} ↗
+              </a>
+              <p className="text-ui">{t("gemini.instructions")}</p>
+              <form
+                id={uid}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const form = e.currentTarget;
+                  const value = String(new FormData(form).get("redirect") ?? "").trim();
+                  form.reset();
+                  void change("connect", value);
+                }}
+              >
+                <Field>
+                  <FieldLabel htmlFor={uid + "-redirect"}>{t("gemini.redirect")}</FieldLabel>
+                  <Input
+                    id={uid + "-redirect"}
+                    type="password"
+                    name="redirect"
+                    required
+                    disabled={busy}
+                    maxLength={4000}
+                    autoComplete="off"
+                  />
+                </Field>
+              </form>
+            </>
+          )}
+          {error && (
+            <p role="alert" className="text-ui text-destructive">
+              {error}
+            </p>
+          )}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={close}>
+            {t("common.cancel")}
+          </Button>
+          <Button
+            type={login ? "submit" : "button"}
+            form={uid}
+            disabled={busy}
+            onClick={login ? undefined : () => void change("start")}
+          >
+            {busy && <Spinner size="sm" label={t("gemini.connect")} />}
+            {t("aiTools.logIn")}
+          </Button>
+        </DialogFooter>
+      </Dialog>
+      <RomeConfirmDialog
+        open={dialog === "disconnect" && !!connected}
+        title={t("gemini.disconnect")}
+        description={error ?? t("gemini.removeNote")}
+        confirmLabel={t("aiTools.logOut")}
+        destructive
+        confirmDisabled={busy}
+        onConfirm={() => void change("disconnect")}
+        onCancel={close}
+      />
     </div>
   );
 }
@@ -1680,6 +1877,9 @@ export function AiToolsPanel({
               </div>
             );
           })}
+          {showHeader && defaultProvider?.geminiPilot && (
+            <GeminiConnection state={defaultProvider} />
+          )}
         </div>
 
         <Dialog

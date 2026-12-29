@@ -1,4 +1,18 @@
 {
+  "gemini": {
+    "connect": "登入 Gemini",
+    "notice": "OpenCode 使用你的個人 Google AI Ultra 方案。Google 可能儲存和人工稽核聊天上下文以改進模型，請勿傳送敏感資料。",
+    "open": "通過 Google 登入",
+    "instructions": "登入後，如果瀏覽器提示無法存取 127.0.0.1，請複製那個分頁的完整網址並貼上到下方。不要發到聊天裡。",
+    "redirect": "完整回撥網址",
+    "new": "新增聊天，選擇 Gemini 4 Neon",
+    "blocked": "已連線，但 Gemini 4 Neon 暫不可用。",
+    "failed": "登入失敗，請使用符合條件的個人 Google AI Ultra 帳號重試。",
+    "insecure": "請使用安全的私人瀏覽器連線。",
+    "disconnect": "退出 Gemini 登入？",
+    "removeNote": "OpenCode 會移除本機登入並向 Google 請求撤銷授權，其他裝置上的 OpenCode 也可能因此斷開。",
+    "disconnectFailed": "未能確認退出，請在 Google 帳號中檢查連線。"
+  },
   "page": {
     "title": "設定",
     "loading": "載入設定中…",
