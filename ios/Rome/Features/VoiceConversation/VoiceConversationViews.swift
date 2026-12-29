@@ -1,24 +1,27 @@
 import SwiftUI
 import UIKit
 
-/// Starts a voice conversation in this chat. It takes Send's place while the
-/// field is empty, filled as Send is, so it never reads as voice input's
-/// outlined microphone beside it.
-struct VoiceConversationButton: View {
-    let action: () -> Void
+/// Whether a chat's header offers a voice conversation, with a phone as on the
+/// dashboard: on an instance that offers one, outside a thread or a reply
+/// (`replying`), since spoken turns go to the chat itself, where neither would
+/// show them. One at a time: none while one runs, in any chat.
+enum VoiceConversationOffer {
+    static func shows(available: Bool, replying: Bool, running: Bool) -> Bool {
+        available && !replying && !running
+    }
 
+    @MainActor
+    static func shows(in workspace: Workspace, store: TranscriptStore?) -> Bool {
+        shows(available: workspace.voiceInput.conversationAvailable, replying: store?.composerReply != nil || store?.threadFocus != nil, running: workspace.voiceConversation.active)
+    }
+}
+
+/// The phone's icon, drawn as the header's other buttons are.
+struct VoiceConversationPhone: View {
     var body: some View {
-        Button(action: action) {
-            Image(systemName: "waveform")
-                .romeFont(16, .bold)
-                .foregroundStyle(.white)
-                .frame(width: 36, height: 36)
-                .background(Palette.primary, in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(PressScaleStyle(scale: 0.9))
-        .accessibilityLabel("Voice conversation")
-        .accessibilityIdentifier("voice-conversation")
+        Image(systemName: "phone")
+            .romeFont(17, .medium)
+            .foregroundStyle(Palette.fg)
     }
 }
 
