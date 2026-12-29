@@ -44,6 +44,7 @@ class CalendarCapability(private val kind: DeviceKind, private val context: Cont
     override val summary = R.string.calendar_capability_summary
     override val personal = true
     override val permissions = PERMISSIONS
+    override val syncSource = ID
     override val cardIcon = "calendar"
     override val granted: Boolean get() = PERMISSIONS.all { context.checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
 

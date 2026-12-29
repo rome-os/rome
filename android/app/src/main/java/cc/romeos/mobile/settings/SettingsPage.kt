@@ -28,6 +28,9 @@ sealed interface SettingsPage {
     /** The live reads one of this phone's connections answered. */
     data class LiveReads(val id: String) : SettingsPage
 
+    /** Its syncs with the open Rome, and Delete uploaded data. */
+    data class SyncHistory(val id: String) : SettingsPage
+
     /** One service's page, by its key: a kind's id, or `kind#account` for one account of several. */
     data class Service(val key: String) : SettingsPage
 

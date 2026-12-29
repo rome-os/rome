@@ -91,6 +91,9 @@ class NodeHost(
     /** Goes up with each request answered, so Settings reads [recent] again. */
     val answered: StateFlow<Int> = _answered.asStateFlow()
 
+    /** An action changed something on the phone. */
+    var onWritten: (NodeCapability) -> Unit = {}
+
     fun capability(id: String): NodeCapability? = capabilities.firstOrNull { it.id == id }
 
     fun setLive(id: String, on: Boolean) {
@@ -258,7 +261,9 @@ class NodeHost(
         }
         launch {
             try {
-                socket.send(NodeProtocol.reply(request, withContext(Dispatchers.IO) { execute(request) }))
+                val result = withContext(Dispatchers.IO) { execute(request) }
+                socket.send(NodeProtocol.reply(request, result))
+                if (result is NodeResult.Ok) capabilities.firstOrNull { it.actions.any { action -> action.name == request.action && action.writes } }?.let(onWritten)
             } finally {
                 if (counted) slots.release()
                 _answered.value++

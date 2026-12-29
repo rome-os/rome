@@ -46,6 +46,7 @@ The app connects the phone as a rome-node device (`node/`), as the iOS app does 
 - `PhoneService` keeps the app running in the background and behind the lock screen while that socket is up or on its way back, and shows "Rome is connected to this phone". There is no switch of its own: it stops with the last Live access, a sign-out or another Rome, and with the app.
 - `DeviceConnections` tells the open Rome what this phone offers and what is on (`PUT /api/device-connections`), at the start of a session and at each change.
 - `NodeAuditLog` writes each request down before it runs, never an answer, and keeps 30 days on the phone.
+- `CalendarSync` (`personaldata/`) sends the events around now to the open Rome's personal data, while the calendar's Sync with Rome is on: when the app opens or comes to the front (at most every 15 minutes), after an agent changes an event, and on Sync now. A failed one is tried again in the same session. What it asks of the Rome goes one after the other, so no upload lands after Delete uploaded data. There is no sync of its own in the background yet.
 
 What the service does on Android:
 
@@ -54,9 +55,9 @@ What the service does on Android:
 - In Doze a foreground service keeps its network. Rome never keeps the phone from sleeping (no wake lock). A sleeping phone may answer late, and one whose connection dropped in its sleep comes back when it next wakes or gets another network.
 - Connect asks nothing for it: running in the background is the default. The notification shows only once the app may show notifications, which a voice conversation asks for. Without it the connection is the same, and from Android 13 the app is still in the system's list of active apps. Some phones end an app in the background by battery rules of their own, and then the next connection is when the app is opened.
 
-Signing out turns every Live access off, clears the log and ends the session, and then takes the phone's connections off the Rome.
+Signing out turns every Live access off, clears the log and ends the session, and then clears the sync's history and takes the phone's connections off the Rome.
 
-`CalendarCapability` passes a call on to the `ContentResolver` as it is: what an edit means is the agent's to put together, and `HOW` in its usage says what Android's reference leaves out. Keep it that way: a rule about calendars belongs in `HOW`, with a test in `CalendarProviderTest`, not in code around the API. Robolectric has no calendar store, so that test runs on an emulator or a phone, and CI does not run it. It keeps to calendars of its own:
+`CalendarCapability` passes a call on to the `ContentResolver` as it is: what an edit means is the agent's to put together, and `HOW` in its usage says what Android's reference leaves out. Keep it that way: a rule about calendars belongs in `HOW`, with a test in `CalendarProviderTest`, not in code around the API. Robolectric has no calendar store, so that test, and `PhoneEventsTest` for what the sync reads, run on an emulator or a phone, and CI does not run them. They keep to calendars of their own:
 
 ```bash
 ./gradlew connectedDebugAndroidTest

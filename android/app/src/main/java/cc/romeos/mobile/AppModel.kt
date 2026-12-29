@@ -36,6 +36,9 @@ import cc.romeos.mobile.node.NodeHost
 import cc.romeos.mobile.node.PhoneService
 import cc.romeos.mobile.node.PhoneSession
 import cc.romeos.mobile.node.lands
+import cc.romeos.mobile.personaldata.CalendarSync
+import cc.romeos.mobile.personaldata.InstancePersonalData
+import cc.romeos.mobile.personaldata.PhoneEvents
 import cc.romeos.mobile.romeupdate.InstanceUpdater
 import cc.romeos.mobile.romeupdate.UpdateKeep
 import cc.romeos.mobile.settings.AiConsent
@@ -73,6 +76,8 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -205,6 +210,24 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         http = Http.client,
     )
 
+    /** Calendar's Sync with Rome. */
+    val calendarSync = CalendarSync(
+        read = { from, to, zone -> PhoneEvents.read(application.contentResolver, from, to, zone) },
+        prefs = application.getSharedPreferences("calendar_sync", Context.MODE_PRIVATE),
+        folder = File(application.noBackupFilesDir, "calendar-sync"),
+        origin = buildJsonObject {
+            put("id", installId(application))
+            put("name", deviceName.take(100))
+            put("platform", NodeHost.PLATFORM)
+            put("appVersion", BuildConfig.VERSION_NAME)
+        },
+    )
+
+    init {
+        // A change the Agent made on the phone reaches what the Rome keeps now, not at the next open.
+        node.onWritten = { if (it.syncSource != null) calendarSync.syncNow() }
+    }
+
     /** This phone's device connections, reported to the open Rome. */
     val connections = DeviceConnections(
         context = application,
@@ -212,17 +235,19 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         store = store,
         deviceName = deviceName,
         installId = installId(application),
+        onConnected = { if (it.syncSource != null) calendarSync.setEnabled(true) },
     )
 
     /** Who this phone's connections run for: the sign-in, and the Rome open with it. */
-    private data class PhoneOwner(val credential: CloudCredential, val api: InstanceApi)
+    private data class PhoneOwner(val credential: CloudCredential, val romeId: String, val api: InstanceApi)
 
     /** What runs while the guardian is signed in and a Rome is open, in the background too ([PhoneService]); all of it stops together. */
-    private val phoneSession = PhoneSession<PhoneOwner>(viewModelScope) { (credential, api) ->
+    private val phoneSession = PhoneSession<PhoneOwner>(viewModelScope) { (credential, romeId, api) ->
         coroutineScope {
             launch { node.serve(credential) }
             launch { Connectivity.arrivals(application).collect { node.retry() } }
             launch { connections.serve(credential.deviceSessionId.lowercase()) { api.lands(it) } }
+            launch { calendarSync.serve(romeId, InstancePersonalData(api)) }
         }
     }
 
@@ -234,6 +259,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         connections.forgetAccount()
         return phoneSession.end {
             node.clearLog()
+            calendarSync.forgetAccount()
             if (api != null && device != null) api.lands(connections.none(device))
         }
     }
@@ -376,7 +402,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             combine(phase, aiConsent.given, ::Pair).collect { (phase, given) ->
                 val api = (phase as? Phase.Ready)?.workspace?.api
                 val credential = auth.deviceCredential
-                phoneSession.follow(if (given && api != null && credential != null) PhoneOwner(credential, api) else null)
+                phoneSession.follow(if (given && api != null && credential != null) PhoneOwner(credential, currentInstanceId ?: "local", api) else null)
             }
         }
         viewModelScope.launch { node.status.map { it.lasts }.distinctUntilChanged().collect { keepRunning() } }
@@ -855,6 +881,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         if (!on) return
         node.retry()
         connections.refresh()
+        calendarSync.foreground()
         keepRunning()
         update?.foreground()
         syncLanguage()
