@@ -1,21 +1,11 @@
 package cc.romeos.mobile.ui
 
-import android.Manifest
-import android.annotation.SuppressLint
-import android.content.Context
-import android.content.Intent
-import android.os.Build
-import android.os.PowerManager
-import android.provider.Settings
 import android.text.format.DateFormat
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -67,8 +57,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.net.toUri
-import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.Workspace
@@ -218,28 +206,13 @@ private fun CapabilityHeader(capability: NodeCapability) {
 private fun ConnectButton(connections: DeviceConnections, id: String, onConnected: () -> Unit = {}) {
     var connecting by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val connect = {
-        connecting = true
-        scope.launch {
-            connections.connect(id)
-            connecting = false
-            onConnected()
-        }
-        Unit
-    }
-    val context = LocalContext.current
-    // What the connection needs in the background: its notification, and power. Refused, the phone still connects.
-    val battery = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { connect() }
-    val askBattery = {
-        if (context.runsUnrestricted() || runCatching { battery.launch(context.unrestrictedRequest()) }.isFailure) connect()
-    }
-    val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { askBattery() }
     Button(
         onClick = {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || context.allows(Manifest.permission.POST_NOTIFICATIONS)) {
-                askBattery()
-            } else {
-                notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
+            connecting = true
+            scope.launch {
+                connections.connect(id)
+                connecting = false
+                onConnected()
             }
         },
         enabled = !connecting,
@@ -251,33 +224,6 @@ private fun ConnectButton(connections: DeviceConnections, id: String, onConnecte
         } else {
             Text(stringResource(R.string.connection_connect), style = MaterialTheme.typography.titleMedium)
         }
-    }
-}
-
-/** Whether Android lets the app use power in the background without limits. */
-private fun Context.runsUnrestricted(): Boolean = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName)
-
-/** Android's own question for it. Google Play limits who may ask; this app comes from its GitHub releases. */
-@SuppressLint("BatteryLife")
-private fun Context.unrestrictedRequest() = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri())
-
-/** Shown until the app may use power in the background without limits: some phones cut off one that may not. */
-@Composable
-private fun ColumnScope.BatteryRow() {
-    val context = LocalContext.current
-    var unrestricted by remember { mutableStateOf(context.runsUnrestricted()) }
-    LifecycleResumeEffect(Unit) {
-        unrestricted = context.runsUnrestricted()
-        onPauseOrDispose {}
-    }
-    if (unrestricted) return
-    FormDivider()
-    FormRow(onClick = { runCatching { context.startActivity(context.unrestrictedRequest()) } }) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(stringResource(R.string.background_power), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
-            Text(stringResource(R.string.background_power_why), style = RowLine, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Icon(RomeIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -303,7 +249,6 @@ private fun LiveAccess(node: NodeHost, capability: NodeCapability, onReads: () -
             Text("$reads", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Icon(RomeIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
         }
-        BatteryRow()
     }
 }
 

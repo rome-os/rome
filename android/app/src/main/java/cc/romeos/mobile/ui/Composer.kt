@@ -871,7 +871,7 @@ internal object SendPlace {
         last != null && last.control != control && atMs - last.atMs < DOUBLE_TAP_MS
 }
 
-internal fun Context.allows(permission: String): Boolean =
+private fun Context.allows(permission: String): Boolean =
     ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
 /** A 36 dp round control of the composer, on `fill`. */

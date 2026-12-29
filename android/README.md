@@ -52,7 +52,7 @@ What the service does on Android:
 - Its type is `specialUse`. No other type fits a lasting connection to a server, and Android 15 stops `dataSync` after six hours a day. Google Play reviews this type; the app comes from its GitHub releases.
 - Swiping the app out of Recents, or Stop in the system's list of active apps, ends the service and the connection, and Android does not start it again. The next connection is when the app is opened.
 - In Doze a foreground service keeps its network. Rome never keeps the phone from sleeping (no wake lock). A sleeping phone may answer late, and one whose connection dropped in its sleep comes back when it next wakes or gets another network.
-- Connect asks for the notification and for unrestricted battery use, and connects whatever the answers. Without the notification the connection is the same, and from Android 13 the app is still in the system's list of active apps. Without unrestricted battery use some phones end the app in the background, so the connection's page keeps a row that asks again.
+- Connect asks nothing for it: running in the background is the default. The notification shows only once the app may show notifications, which a voice conversation asks for. Without it the connection is the same, and from Android 13 the app is still in the system's list of active apps. Some phones end an app in the background by battery rules of their own, and then the next connection is when the app is opened.
 
 Signing out turns every Live access off, clears the log and ends the session, and then takes the phone's connections off the Rome.
 
