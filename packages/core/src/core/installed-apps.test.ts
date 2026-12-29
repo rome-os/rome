@@ -1,6 +1,10 @@
+import { globSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "@rstest/core";
+import { parse as parseYaml } from "yaml";
 import { withoutRepeatedHeaders } from "../agent/index.js";
 import { appListLines, installedAppsBlock, type ListedApp } from "./installed-apps.js";
+import { DESCRIPTION_LISTED_CHARS } from "../apps/packaging/manifest.js";
 import { STICKY_HEADERS } from "./sticky-headers.js";
 
 const app = (appId: string, name: string, description: string): ListedApp => ({
@@ -54,5 +58,16 @@ describe("the installed apps list", () => {
     expect(installed.prompt).toContain("- habits ·");
     expect(turn([design, habits], installed.headers).prompt).toBe("Hi");
     expect(turn([habits], installed.headers).prompt).not.toContain("- design ·");
+  });
+
+  it("shows every first-party app's description whole", () => {
+    const root = fileURLToPath(new URL("../../../../rome_apps/", import.meta.url));
+    const manifests = globSync("*/app.yaml", { cwd: root });
+    expect(manifests.length).toBeGreaterThan(5);
+    const tooLong = manifests.filter((file) => {
+      const { description } = parseYaml(readFileSync(`${root}${file}`, "utf-8"));
+      return Array.from(description as string).length > DESCRIPTION_LISTED_CHARS;
+    });
+    expect(tooLong).toEqual([]);
   });
 });

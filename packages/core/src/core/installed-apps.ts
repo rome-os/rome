@@ -1,7 +1,7 @@
 // The short list of enabled apps an agent reads, so it knows what is installed.
-// Field roles: docs/concepts/apps.md. The Concierge reads it in the sticky
-// `<installed_apps>` header (sticky-headers.ts), and not in its system prompt,
-// because a resumed session keeps the prompt it opened with.
+// Field roles: docs/concepts/apps.md. The Concierge and the main agent read it
+// in the sticky `<installed_apps>` header (sticky-headers.ts), and not in their
+// system prompts, because a resumed session keeps the prompt it opened with.
 
 import type { ResolvedApp } from "../apps/state.js";
 import { DESCRIPTION_LISTED_CHARS } from "../apps/packaging/manifest.js";

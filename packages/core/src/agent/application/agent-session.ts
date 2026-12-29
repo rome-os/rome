@@ -523,16 +523,18 @@ interface ManagerDeps {
    */
   stickyHeaders?: readonly string[];
   /**
-   * Header blocks a conversation turn of `agentName` opens with, before what
-   * its chat opens with, such as the services Rome is connected to. Read on
-   * every such turn that is not a subagent's, and again, with `steered`, as an
-   * input goes into one that runs. A `limited` turn, a community account's or
+   * Header blocks a turn of `agentName` opens with, before what its chat opens
+   * with, such as the services Rome is connected to. Read on every turn, and
+   * again, with `steered`, as an input goes into one that runs. A turn is not
+   * `inConversation` when an action or a subagent call holds it. A `limited`
+   * turn, a community account's or
    * an outside event's, may not read what Rome is connected to. Absent or
    * null, none.
    */
   turnHeaders?: (turn: {
     agentName: string;
     romeSessionId: string;
+    inConversation: boolean;
     steered: boolean;
     limited: boolean;
   }) => Promise<string | null>;
@@ -2875,11 +2877,12 @@ class AgentSessionImpl implements AgentSession {
 
   /** The headers Rome opens `sink`'s turn with, or an input `steered` into it. */
   private async romeHeaders(sink: TurnSink, steered: boolean): Promise<string | null> {
-    if (this.kind !== "conversation" || this.isSubagent || !this.deps.turnHeaders) return null;
+    if (!this.deps.turnHeaders) return null;
     return await this.deps
       .turnHeaders({
         agentName: this.key.agentName,
         romeSessionId: sink.romeSessionId,
+        inConversation: this.kind === "conversation" && !this.isSubagent,
         steered,
         limited: !!sink.tier && isLimitedTier(sink.tier),
       })

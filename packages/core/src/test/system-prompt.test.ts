@@ -36,8 +36,6 @@ const mainConfig: TestAgentFile = {
   permissionMode: "acceptEdits",
 };
 
-type TestApps = NonNullable<Parameters<typeof createTestSystemPrompts>[0]>["apps"];
-
 const plainText = { widgets: "plain_text" } as const;
 
 function core(config: TestAgentFile) {
@@ -341,85 +339,10 @@ describe("the system prompt", () => {
     expect(prompt).not.toContain("Your email address:");
   });
 
-  it("drops a disabled app from '# Installed Apps' once the catalog says it changed", () => {
-    // Stand in for AppCatalog.listResolved(): it already filters disabled apps,
-    // so disabling one just removes it from the returned array. The fixed part
-    // is held and reused, so a runtime change is invisible until the catalog's
-    // event drops it.
-    let resolved = [
-      { appId: "weather", manifest: { description: "Weather lookups" } },
-      { appId: "notes", manifest: { description: "Quick notes" } },
-    ];
-    let appChanged = () => {};
-    const appCatalog = {
-      listResolved: () => resolved,
-      subscribe: (handler: () => void) => {
-        appChanged = handler;
-        return () => {};
-      },
-    } as unknown as TestApps;
-
-    const builder = createTestSystemPrompts({ apps: appCatalog });
-
-    const initial = builder.build(core(mainConfig), plainText);
-    expect(initial).toContain("# Installed Apps");
-    expect(initial).toContain("- `weather`: Weather lookups");
-    expect(initial).toContain("- `notes`: Quick notes");
-
-    // Disable `notes`. Until the event, the held fixed part still lists it.
-    resolved = [{ appId: "weather", manifest: { description: "Weather lookups" } }];
-    expect(builder.build(core(mainConfig), plainText)).toContain("- `notes`: Quick notes");
-
-    appChanged();
-    const refreshed = builder.build(core(mainConfig), plainText);
-    expect(refreshed).toContain("- `weather`: Weather lookups");
-    expect(refreshed).not.toContain("- `notes`: Quick notes");
-  });
-
-  it("lists '# Installed Apps' for core subagents too, not just main", () => {
-    const appCatalog = {
-      listResolved: () => [
-        {
-          appId: "connector",
-          manifest: { description: "Connect third-party APIs via connector_proxy" },
-        },
-      ],
-      subscribe: () => () => {},
-    } as unknown as TestApps;
-
-    const subAgentConfig: TestAgentFile = {
-      name: "envoy",
-      description: "A non-main subagent",
-      tier: "large",
-      reasoningEffort: "high",
-      systemPromptPrefix: "You are a subagent.",
-      tools: [],
-      permissionMode: "acceptEdits",
-    };
-
-    const prompt = createTestSystemPrompts({ apps: appCatalog }).build(
-      core(subAgentConfig),
-      plainText,
-    );
-
-    // The connector catalog lives in the connector app's description, surfaced
-    // here — so a subagent must see this section even though it gets no
-    // main-only "# Runtime Context" block.
-    expect(prompt).not.toContain("# Runtime Context");
-    expect(prompt).toContain("# Installed Apps");
-    expect(prompt).toContain("- `connector`: Connect third-party APIs via connector_proxy");
-  });
-
   it("lets app-owned agents fully control their base prompt", () => {
     mkdirSync(mockPaths.profileMemoryDir, { recursive: true });
     writeFileSync(join(mockPaths.profileMemoryDir, "IDENTITY.md"), "Guardian identity");
 
-    const appCatalog = {
-      listResolved: () => [
-        { appId: "connector", manifest: { description: "Platform connector catalog" } },
-      ],
-      subscribe: () => () => {},
-    } as unknown as TestApps;
     const appConfig: TestAgentFile = {
       ...mainConfig,
       name: "app-assistant",
@@ -427,7 +350,7 @@ describe("the system prompt", () => {
       actions: ["*"],
     };
 
-    const prompt = createTestSystemPrompts({ apps: appCatalog }).build(
+    const prompt = createTestSystemPrompts().build(
       { ...appConfig, owner: "app" },
       { contextSuffix: "App-supplied session context.", widgets: "plain_text" },
     );
@@ -437,6 +360,5 @@ describe("the system prompt", () => {
     expect(prompt).not.toContain("# Identity");
     expect(prompt).not.toContain("# Asking The Guardian For Input");
     expect(prompt).not.toContain("# Command Line Tools");
-    expect(prompt).not.toContain("# Installed Apps");
   });
 });

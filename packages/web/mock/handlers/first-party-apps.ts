@@ -24,7 +24,7 @@ const definitions = [
     displayName: "Assistant",
     version: "0.1.6",
     description:
-      'General assistance agents and routine-management guidance. Provides the routine-from-chat skill — reach for it first whenever the guardian wants something to happen automatically: it turns a plain-language "do this automatically" request into an event-triggered ("text me when I get an email from my landlord") or scheduled ("remind me every Friday at 9am") routine instead of hand-building a trigger.',
+      'Turns "do this automatically" into a routine: a reminder, a scheduled job, or a reaction to an event such as a new email. Use it first for anything that should happen on its own, once or again and again.',
     hasFrontend: false,
     iconUrl: assistantIcon,
     hideInLauncher: true,
@@ -34,7 +34,7 @@ const definitions = [
     displayName: "Browser Automation",
     version: "0.2.1",
     description:
-      "Operate the agent's browser to visit and act on websites via predefined automation actions/scripts exposed by the `opencli` tool. You can get the supported commands by running shell command `opencli <site_name> --help`, where site_name can be amazon, google, instagram, linkedin, producthunt, substack, twitter, wikipedia, xiaohongshu, youtube or more. To know all available commands, run `opencli list`. Also drives ChatGPT through the logged-in browser session — `chatgpt_chat` sends a prompt and returns the markdown response, and `chatgpt_image` generates a ChatGPT image and saves it to disk.",
+      "Works on websites through the agent's signed-in browser, with ready commands for Amazon, Google, Instagram, LinkedIn, X, YouTube, Xiaohongshu and more, and asks ChatGPT. Use it when a site has no API or needs the guardian's login.",
     hasFrontend: true,
     iconUrl: browserAutomationIcon,
     hideInLauncher: true,
@@ -54,7 +54,7 @@ const definitions = [
     displayName: "Connector",
     version: "0.14.0",
     description:
-      "Connect and orchestrate third-party APIs (Calendar, Notion, Linear, Supabase, Neon, and more) via Composio. Once a toolkit is connected, call its native provider REST/GraphQL API with the `connector_proxy` action: pass the toolkit slug, a relative `path` (e.g. `/calendar/v3/users/me/calendarList`), and the method — Connector prepends the toolkit's API host and injects the connection's credential, so you handle neither the host nor the token. `connector_proxy` requires the toolkit connected (`connector_connect`) first, and fails closed (not-connected or a non-2xx provider response returns an action error). Connectable toolkits (slug): Gmail (`gmail`), Outlook (`outlook`), Calendar (`googlecalendar`), GitHub (`github`), Slack (`slack`), Notion (`notion`), Drive (`googledrive`), Sheets (`googlesheets`), Docs (`googledocs`), Slides (`googleslides`), Google Ads (`googleads`), Dropbox (`dropbox`), Linear (`linear`), Discord (`discord`), LinkedIn (`linkedin`), Meta Ads (`metaads`), Supabase (`supabase`), Neon (`neon`), HubSpot (`hubspot`), Stripe (`stripe`), Freshdesk (`freshdesk`), Shopify (`shopify`), Otter.ai (`otter_ai_mcp`). This is the set of toolkits that are connectable — not which are currently connected. If you need one that isn't connected yet, ask the guardian to connect it. Connection status is not known here, so if a call comes back as not-connected, ask the guardian to connect it again. Rome fills in each toolkit's API host, so pass only `path` and omit `host` — except where there is no deterministic host: supply `host` for Supabase (the per-project `<project-ref>.supabase.co`) and Freshdesk (the account's `<domain>.freshdesk.com`), or to reach a provider's non-default host (Dropbox content `content.dropboxapi.com`, GitHub uploads `uploads.github.com`). Rome doesn't know a Freshdesk account's domain, so prefer its Composio tools (`connector_search`, then `connector_tool_execute`), which call the connected account's domain themselves. Proxy Freshdesk only for an endpoint those tools don't cover, and ask the guardian for the domain once rather than guessing it. Otter.ai has no REST API to proxy: find its tools with `connector_search` and run them with `connector_tool_execute`.\n\nFor GitHub, prefer the `gh` CLI and `git` directly in the shell (`gh api`, `gh pr`, `git clone/push`) — it's Rome-managed (no Composio). If a `gh`/`git` call reports it is not authenticated, ask the guardian to connect GitHub at `/settings`. To react to GitHub events (push, PRs, issues), use `connector_github_subscribe` (NOT `connector_event_subscribe`, which is Composio-only) — it registers Rome's own webhook on the repo/org and returns the event-bus topic a routine binds to. To stop receiving them, use `connector_github_unsubscribe` with the same repo/org.\n\nSlack is also Rome-managed (no Composio): act on it with `connector_proxy` (toolkit `slack`) against the Slack Web API — e.g. POST `/api/chat.postMessage`, `/api/conversations.list`, `/api/search.messages`. Do NOT use `connector_connect`/`connector_tool_execute` for Slack. If a Slack call comes back not-connected, ask the guardian to connect Slack at `/settings`.\n",
+      "Connects outside services and works in them through their APIs: Google Calendar, Drive, Sheets, Docs and Slides, Google Ads, Dropbox, Linear, Discord, LinkedIn, Meta Ads, Supabase, Neon, HubSpot, Stripe, Freshdesk, Otter.ai. Gmail, Outlook, Slack, Notion, GitHub and Shopify have their own actions.",
     hasFrontend: true,
     iconUrl: connectorIcon,
     hideInLauncher: true,
@@ -91,7 +91,7 @@ const definitions = [
     displayName: "System",
     version: "0.2.21",
     description:
-      "Core system actions for scheduling, messaging, approvals, app store access, and subagent orchestration. In Rome context, 'store' / 'app store' usually means the Rome App Store. Reach here first for app_store_search (search/read Rome Store listings), app_management (install from the Rome Store with source.mode='appstore', install / uninstall / enable / disable a Rome app, or scaffold a new dev app — first-party apps ship with Rome, so only enable/disable applies to them), send_message (send a message through any registered channel adapter), send_user_message (start or continue a webchat conversation on the guardian's behalf), and generate_image (generate an image from a text prompt via the connected image provider).",
+      'Rome\'s own controls: messages on any channel, routines, chats, devices, connections, apps, the Rome App Store and image generation. Use it to send a message, find or install an app ("the store" is the Rome App Store), make an image, or find out why Rome is slow or something failed.',
     hasFrontend: true,
     iconUrl: systemIcon,
     hideInLauncher: true,
