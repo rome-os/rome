@@ -216,6 +216,22 @@ class ChatLinksTest {
         assertEquals(FileOpening.Share, LinkedFile("/api/assets/a.svg", "a.svg").opening)
     }
 
+    /** The same links as the iOS app's `connectionLinksOpenTheAppsOwnPages`. */
+    @Test fun connectionLinksOpenTheAppsOwnPages() {
+        assertEquals(ChatLink.Connections(), link("/settings/connections"))
+        assertEquals(ChatLink.Connections(), link("/settings/connections/"))
+        assertEquals(ChatLink.Connections("microsoft"), link("/settings/connections/microsoft"))
+        assertEquals(ChatLink.Connections("github_app"), link("https://me.romeos.cc/settings/connections/github_app?from=brief"))
+        assertEquals(ChatLink.Connections("composio:notion"), link("/settings/connections/composio%3Anotion"))
+        assertEquals(ChatLink.Connections("a/b"), link("/settings/connections/a%2Fb"))
+        assertEquals(ChatLink.Connections("microsoft"), link("/settings/connections/microsoft", origin = null))
+        // What only the web has stays a page.
+        for (path in listOf("/settings/connections/app-keys", "/settings/connections/a/b", "/settings", "/routines")) {
+            assertEquals(ChatLink.Page("https://me.romeos.cc$path"), link(path))
+        }
+        assertEquals(ChatLink.Other, link("https://example.com/settings/connections/microsoft"))
+    }
+
     @Test fun encodesStrictlyAndDecodesAsUtf8() {
         assertEquals("projects/C%2B%2B/a%2Bb.md", ChatLinks.strict("projects/C++/a+b.md"))
         assertEquals("a+b 报告%zz", ChatLinks.decode("a+b%20%E6%8A%A5%E5%91%8A%zz"))

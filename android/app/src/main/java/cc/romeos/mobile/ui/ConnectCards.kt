@@ -31,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -42,13 +41,11 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.CardConnect
-import cc.romeos.mobile.chat.ChatCards
 import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.ConnectEntry
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.chat.Row as TranscriptRow
 import cc.romeos.mobile.net.AiAccount
-import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.ROME_CREDITS
 
 // The chat's cards that connect something, as iOS draws them (ConnectCardView, AIToolsCard):
@@ -127,14 +124,13 @@ private fun CardState(text: String, busy: Boolean) {
 /**
  * The Concierge's card to connect a service: its mark, its name, and one button that connects
  * it on this phone, in a Custom Tab. Once it works, Rome tells the chat, which goes on. A
- * service Rome Cloud cannot connect from here says why and points to Connections on the web.
+ * service Rome Cloud cannot connect from here says why and points to Settings › Connections.
  */
 @Composable
 fun ConnectCard(row: TranscriptRow.Connect, workspace: Workspace) {
     val cards = workspace.cards
     val state by cards.state.collectAsStateWithLifecycle()
     val phase = state.connects[row.key] ?: CardConnect.Idle
-    val context = LocalContext.current
     LaunchedEffect(row.key) { cards.checkConnected(row.part, row.key) }
     val entry = row.part.connect
     val unavailable = (entry as? ConnectEntry.RomeOAuth)
@@ -155,7 +151,7 @@ fun ConnectCard(row: TranscriptRow.Connect, workspace: Workspace) {
                 CardConnect.Connecting -> CardState(stringResource(R.string.connect_connecting), busy = true)
                 else -> if (unavailable != null) {
                     TextButton(
-                        onClick = { openInTab(context, InstanceApi.originOf(workspace.api.originUrl) + ChatCards.SETTINGS_CONNECTIONS) },
+                        onClick = { workspace.openConnections() },
                         contentPadding = PaddingValues(horizontal = 6.dp),
                         modifier = Modifier.height(32.dp),
                     ) {

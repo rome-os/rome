@@ -156,7 +156,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val apps by workspace.apps.collectAsStateWithLifecycle()
     val appsPage = Screen.Apps in pages
     val notices = remember { SnackbarHostState() }
-    val links = rememberChatLinks(workspace.api, notices, workspace::openTask, workspace::openLinkedApp, workspace::openPage)
+    val links = rememberChatLinks(workspace.api, notices, workspace::openTask, workspace::openLinkedApp, workspace::openConnections, workspace::openPage)
     // The web views of the pages open full screen; a page's view outlives its screen while its app's chat covers it.
     val context = LocalContext.current
     val webs = remember(workspace, context) { AppWebs(context, workspace) }
