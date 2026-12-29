@@ -218,7 +218,8 @@ finds GitHub's issue events, not Linear's.
   `provider:event:github.pull_request`.
 - `inputSchema` says what to name when you wait. For GitHub it is a repository or an
   organization: put it in `filter` as `repository.full_name` (`owner/name`) or
-  `organization.login`. Mail needs nothing.
+  `organization.login`, spelled as GitHub spells it: `acme/web` does not match
+  `Acme/Web`, so read the name from GitHub first. Mail needs nothing.
 - The other `filter` paths read the event's data. GitHub's is its webhook payload.
 - A GitHub routine only fires while Rome is subscribed to the event. After the
   guardian agrees, call `core:github_subscribe` for that repository or
