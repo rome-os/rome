@@ -17,12 +17,9 @@ import kotlinx.serialization.json.put
 enum class NodeOutcome(val wire: String) {
     Ok("ok"),
     Error("error"),
-
-    /** The connection went away before the reply. */
-    Interrupted("interrupted"),
 }
 
-/** One request as Settings lists it. `outcome` is null while it runs, or when its end was never written. */
+/** One request as Settings lists it. `outcome` is null while it runs, or when the connection went away before the reply. */
 data class NodeAuditEntry(
     val seq: Int,
     val time: Instant,

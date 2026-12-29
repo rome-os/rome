@@ -6,19 +6,23 @@ import cc.romeos.mobile.auth.CloudCredential
 import cc.romeos.mobile.auth.SecretStore
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -33,19 +37,16 @@ import okhttp3.WebSocketListener
 /**
  * This phone as a rome-node device, as ios/Rome/Node/NodeHost.swift: the app's Rome Cloud sign-in
  * is the device's identity, and a socket to Rome Cloud's Gateway carries the Rome's requests. It
- * connects while any capability's Live access is on (each off until connected), and lives while the
- * app is in front and signed in.
+ * is up while [serve] runs and any capability's Live access is on (each off until connected).
+ * [PhoneSession] says when that is.
  */
 @MainThread
 class NodeHost(
-    private val scope: CoroutineScope,
     private val store: SecretStore,
     private val audit: NodeAuditLog,
     val capabilities: List<NodeCapability>,
     val kind: DeviceKind,
     private val deviceName: String,
-    /** The sign-in the device connects with; null while it may not (signed out, or no AI data consent yet). */
-    private val credential: () -> CloudCredential?,
     /** Asks Rome Cloud where the Gateway is. */
     private val gatewayUrl: suspend () -> String?,
     http: OkHttpClient,
@@ -72,6 +73,9 @@ class NodeHost(
     /** Each capability's Live access, by its connection id. Kept with the sign-in, so sign-out forgets it. */
     val live: StateFlow<Map<String, Boolean>> = _live.asStateFlow()
 
+    /** Goes up when a switch is turned on after the Gateway stopped the connection: it is tried again. */
+    private val restarts = MutableStateFlow(0)
+
     private val _recent = MutableStateFlow<List<NodeAuditEntry>>(emptyList())
 
     /** The last requests, newest first, as Settings lists them; read again by [reloadRecent]. */
@@ -82,78 +86,40 @@ class NodeHost(
     /** Goes up with each request answered, so Settings reads [recent] again. */
     val answered: StateFlow<Int> = _answered.asStateFlow()
 
-    /** A Live access switch changed: the connection report goes out again. */
-    var onLiveChanged: () -> Unit = {}
-
-    private class Running(val device: String, val job: Job)
-
-    private var running: Running? = null
-    private var front = false
-    private var leaving: Job? = null
-    private val inFlight = MutableStateFlow(0)
-
     fun capability(id: String): NodeCapability? = capabilities.firstOrNull { it.id == id }
 
     fun setLive(id: String, on: Boolean) {
         if (capability(id) == null) return
         store.set(key(id), if (on) "1" else null)
         _live.update { it + (id to on) }
-        if (on && _status.value is Status.Stopped) _status.value = Status.Off
-        sync()
-        onLiveChanged()
+        if (on && _status.value is Status.Stopped) restarts.value++
     }
 
-    /** The account ended: every switch goes off and the log is emptied, so nothing of it carries over. */
+    /** The account ended: every switch goes off. [clearLog] empties the log once nothing runs. */
     fun forgetAccount() {
         for (capability in capabilities) store.set(key(capability.id), null)
         _live.value = capabilities.associate { it.id to false }
         _recent.value = emptyList()
-        sync()
-        scope.launch {
-            withContext(Dispatchers.IO) { audit.removeAll() }
-            _answered.value++
-        }
     }
 
-    /**
-     * The app is in front or has left. Leaving, the requests under way get up to ten seconds to
-     * send their replies before the connection closes.
-     */
-    fun setFront(on: Boolean) {
-        front = on
-        leaving?.cancel()
-        if (on) {
-            if (_status.value is Status.Stopped) _status.value = Status.Off
-            sync()
-        } else if (running != null) {
-            leaving = scope.launch {
-                withTimeoutOrNull(GOODBYE_MILLIS) { inFlight.first { it == 0 } }
-                stop()
-            }
-        }
-    }
-
-    /** Starts, restarts or stops the connection to match the switches, the sign-in and the front. Safe to call at any time. */
-    fun sync() {
-        val credential = if (_live.value.values.any { it }) credential() else null
-        if (credential == null) return stop()
-        if (!front) return
-        if (running?.device == credential.deviceSessionId) return
-        stop()
-        if (_status.value is Status.Stopped) return
-        _status.value = Status.Connecting
-        running = Running(credential.deviceSessionId, scope.launch { run(credential) })
-    }
-
-    /** Closes the connection now, and cuts off the requests under way. */
-    private fun stop() {
-        running?.job?.cancel()
-        running = null
-        if (_status.value !is Status.Stopped) _status.value = Status.Off
+    suspend fun clearLog() {
+        withContext(Dispatchers.IO) { audit.removeAll() }
+        _answered.value++
     }
 
     suspend fun reloadRecent() {
         _recent.value = withContext(Dispatchers.IO) { audit.recent(RECENT) }
+    }
+
+    /** Holds the connection while a Live access is on, until cancelled, which also cuts off the requests under way. */
+    suspend fun serve(credential: CloudCredential) {
+        try {
+            combine(_live.map { live -> live.values.any { it } }, restarts, ::Pair).distinctUntilChanged().collectLatest { (on, _) ->
+                if (on) run(credential) else _status.value = Status.Off
+            }
+        } finally {
+            _status.value = Status.Off
+        }
     }
 
     /** Connects, serves, and connects again after a drop, until cancelled or told to stop. */
@@ -165,9 +131,9 @@ class NodeHost(
             var code: Int? = null
             try {
                 // Asked on every connect, as rome-node does: the Gateway may have moved, and Rome
-                // Cloud is where a revoked device shows first (a 401 there signs the app out).
+                // Cloud is where a revoked device shows first.
                 GatewayUrl.parse(gatewayUrl())?.let { url ->
-                    code = serve(url, credential.accessToken) {
+                    code = connection(url, credential.accessToken) {
                         openedAt = nanoTime()
                         _status.value = Status.Online
                     }
@@ -176,7 +142,6 @@ class NodeHost(
                 // Rome Cloud or the network failed: tried again below.
             }
             NodeStop.of(code)?.let {
-                running = null
                 _status.value = Status.Stopped(it)
                 return
             }
@@ -187,63 +152,77 @@ class NodeHost(
         }
     }
 
-    /** One connection's life, so a request that outlives it is known to be cut off. */
-    private class Session(@Volatile var isLive: Boolean = true)
+    private sealed interface Event {
+        data object Open : Event
+        class Text(val text: String) : Event
+        class Closed(val code: Int?) : Event
+    }
 
     /**
-     * Holds one socket until it ends, and returns the close code the Gateway sent, if any. OkHttp
-     * pings it (`Http.client`), so one left half open by a lost network ends too.
+     * Holds one socket until it ends, and returns the close code the Gateway sent, if any. The
+     * requests it brought end with it. OkHttp pings it (`Http.client`), so one left half open by a
+     * lost network ends too.
      */
-    private suspend fun serve(url: String, token: String, onOpen: () -> Unit): Int? {
-        val session = Session()
-        val ended = CompletableDeferred<Int?>()
+    private suspend fun connection(url: String, token: String, onOpen: () -> Unit): Int? = coroutineScope {
+        val events = Channel<Event>(Channel.UNLIMITED)
         // The token goes in the header, never in the URL.
         val request = Request.Builder().url(url).header("Authorization", "Bearer $token").build()
         val socket = http.newWebSocket(
             request,
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    scope.launch { if (session.isLive) onOpen() }
+                    events.trySend(Event.Open)
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    scope.launch { if (session.isLive) answer(text, webSocket, session) }
+                    events.trySend(Event.Text(text))
                 }
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                    ended.complete(code)
+                    events.trySend(Event.Closed(code))
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                    ended.complete(null)
+                    events.trySend(Event.Closed(null))
                 }
             },
         )
+        val slots = Semaphore(MAX_REQUESTS)
+        var open = false
         try {
-            return ended.await()
+            for (event in events) {
+                when (event) {
+                    Event.Open -> {
+                        open = true
+                        onOpen()
+                    }
+                    is Event.Text -> answer(event.text, socket, slots)
+                    is Event.Closed -> return@coroutineScope event.code
+                }
+            }
+            null
         } finally {
-            session.isLive = false
-            // False once it failed or its close was sent: what is left of it is dropped.
-            if (!socket.close(1000, null)) socket.cancel()
+            coroutineContext.cancelChildren()
+            // One still connecting is cut: a close would wait for it to open, after the next one, whose place it would take.
+            if (!open || !socket.close(1000, null)) socket.cancel()
         }
     }
 
-    private fun answer(text: String, socket: WebSocket, session: Session) {
+    private fun CoroutineScope.answer(text: String, socket: WebSocket, slots: Semaphore) {
         val request = NodeProtocol.request(text) ?: return
-        // Over the cap, a request is refused at once, before the audit log; `system.info` is cheap and always answered.
-        if (inFlight.value >= MAX_REQUESTS && request.action != SYSTEM_INFO) {
+        // `system.info` is cheap and always answered.
+        val counted = request.action != SYSTEM_INFO
+        // Over the cap, a request is refused at once, before the audit log.
+        if (counted && !slots.tryAcquire()) {
             val busy = NodeResult.Failed("busy", "This ${kind.word} is already answering $MAX_REQUESTS requests. Try again when one has finished.")
             socket.send(NodeProtocol.reply(request, busy))
             return
         }
-        inFlight.value++
-        scope.launch {
+        launch {
             try {
-                val result = withContext(Dispatchers.IO) { execute(request, session) }
-                // A connection that ended meanwhile never gets the reply.
-                if (session.isLive) socket.send(NodeProtocol.reply(request, result))
+                socket.send(NodeProtocol.reply(request, withContext(Dispatchers.IO) { execute(request) }))
             } finally {
-                inFlight.value--
+                if (counted) slots.release()
                 _answered.value++
             }
         }
@@ -253,7 +232,7 @@ class NodeHost(
      * `system.info` always; anything else once it is written in the audit log, and not at all when it
      * cannot be. The capability the action belongs to runs it, while its Live access is on.
      */
-    private suspend fun execute(request: NodeRequest, session: Session): NodeResult {
+    private suspend fun execute(request: NodeRequest): NodeResult {
         // Changes nothing and is asked often, so it is not recorded.
         if (request.action == SYSTEM_INFO) return info()
         val started = nanoTime()
@@ -272,11 +251,7 @@ class NodeHost(
                 NodeResult.Failed("failed", "The ${kind.word} could not read this.")
             }
         }
-        val outcome = when {
-            !session.isLive -> NodeOutcome.Interrupted
-            result is NodeResult.Ok -> NodeOutcome.Ok
-            else -> NodeOutcome.Error
-        }
+        val outcome = if (result is NodeResult.Ok) NodeOutcome.Ok else NodeOutcome.Error
         audit.end(seq, outcome, (result as? NodeResult.Failed)?.code, (nanoTime() - started) / 1_000_000)
         return result
     }
@@ -329,7 +304,6 @@ class NodeHost(
         /** Requests answered at once: more get `busy`, not a phone that slows to a crawl. */
         const val MAX_REQUESTS = 4
         private const val RECENT = 50
-        private const val GOODBYE_MILLIS = 10_000L
         private const val HELD_NANOS = 30_000_000_000L
 
         private fun key(id: String) = "connections.live.$id"

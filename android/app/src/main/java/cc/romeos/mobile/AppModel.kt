@@ -15,6 +15,7 @@ import cc.romeos.mobile.apps.RecentApps
 import cc.romeos.mobile.auth.AuthError
 import cc.romeos.mobile.auth.AuthException
 import cc.romeos.mobile.auth.CloudAuth
+import cc.romeos.mobile.auth.CloudCredential
 import cc.romeos.mobile.auth.KeystoreStore
 import cc.romeos.mobile.auth.LoginProvider
 import cc.romeos.mobile.chat.DraftStore
@@ -32,6 +33,7 @@ import cc.romeos.mobile.node.DeviceConnections
 import cc.romeos.mobile.node.DeviceKind
 import cc.romeos.mobile.node.NodeAuditLog
 import cc.romeos.mobile.node.NodeHost
+import cc.romeos.mobile.node.PhoneSession
 import cc.romeos.mobile.romeupdate.InstanceUpdater
 import cc.romeos.mobile.romeupdate.UpdateKeep
 import cc.romeos.mobile.settings.AiConsent
@@ -52,6 +54,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
@@ -65,6 +68,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -190,13 +194,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
 
     /** This phone as a device the Rome's Agent may read live. It answers nothing until the account agreed to [aiConsent]. */
     val node = NodeHost(
-        scope = viewModelScope,
         store = store,
         audit = NodeAuditLog(File(application.noBackupFilesDir, "node-audit.jsonl")),
         capabilities = listOf(DeviceCapability(application)),
         kind = DeviceKind.of(application),
         deviceName = deviceName,
-        credential = { auth.deviceCredential.takeIf { aiConsent.given.value } },
         gatewayUrl = auth::gatewayUrl,
         http = Http.client,
     )
@@ -204,23 +206,44 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** This phone's device connections, reported to the open Rome. */
     val connections = DeviceConnections(
         context = application,
-        scope = viewModelScope,
         node = node,
         deviceName = deviceName,
         installId = installId(application),
-        deviceId = ::deviceId,
-        send = { report -> (_phase.value as? Phase.Ready)?.workspace?.api?.let { report(it, report) } ?: false },
     )
+
+    /** Who this phone's connections run for: the sign-in, and the Rome open with it. */
+    private data class PhoneOwner(val credential: CloudCredential, val api: InstanceApi)
+
+    /** What runs while the guardian is signed in, a Rome is open and the app is in front; all of it stops together. */
+    private val phoneSession = PhoneSession<PhoneOwner>(viewModelScope) { (credential, api) ->
+        coroutineScope {
+            launch { node.serve(credential) }
+            launch { connections.serve(credential.deviceSessionId.lowercase()) { report(api, it) } }
+        }
+    }
+
+    /** The account is over: its connections stop and are forgotten, then its Rome is told that this phone has none. */
+    private fun endPhoneSession(): Job {
+        val api = (_phase.value as? Phase.Ready)?.workspace?.api
+        val device = deviceId()
+        node.forgetAccount()
+        connections.forgetAccount()
+        return phoneSession.end {
+            node.clearLog()
+            if (api != null && device != null) report(api, connections.none(device))
+        }
+    }
 
     /** The rome-node device id: the Rome Cloud sign-in's session. */
     private fun deviceId(): String? = auth.deviceCredential?.deviceSessionId?.lowercase()
 
+    /** False when the report may land later; one the Rome refuses would be refused again. */
     private suspend fun report(api: InstanceApi, report: JsonObject): Boolean = try {
         api.reportDeviceConnections(report)
         true
     } catch (e: IOException) {
         Log.w("DeviceConnections", "report failed: ${e.message}")
-        false
+        e is ApiException && !Http.isServiceUnavailable(e.status)
     }
 
     /** A card's Connect link: the sheet for a connection this phone has, and whether it was connected; null for any other link. */
@@ -353,8 +376,16 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 .distinctUntilChanged()
                 .collect { covered -> (_phase.value as? Phase.Ready)?.workspace?.cover(covered) }
         }
-        // The device connects and stops with the sign-in, which the phase follows, and the consent.
-        viewModelScope.launch { combine(phase, aiConsent.given) { _, _ -> }.collect { node.sync() } }
+        // The phone's connections follow the open Rome, the consent and the app's front, here and nowhere else.
+        viewModelScope.launch {
+            combine(phase, aiConsent.given, front, ::Triple).collectLatest { (phase, given, inFront) ->
+                // The replies under way get ten seconds to go out, and a short look at another app stops nothing.
+                if (!inFront) delay(LEAVING_MILLIS)
+                val api = (phase as? Phase.Ready)?.workspace?.api
+                val credential = auth.deviceCredential
+                phoneSession.follow(if (inFront && given && api != null && credential != null) PhoneOwner(credential, api) else null)
+            }
+        }
         // The preview goes once the open decides on anything but its Rome.
         viewModelScope.launch {
             _phase.collect { phase ->
@@ -432,7 +463,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 lastOpened.forget()
                 forgetAccountFiles()
                 aiConsent.forget()
-                node.forgetAccount()
+                endPhoneSession()
                 loadInstances()
             } catch (e: AuthException) {
                 _phase.value = if (e.error == AuthError.StorageUnavailable) Phase.Failed(e.error) else Phase.SignedOut(e.error)
@@ -467,17 +498,13 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         reopen = null
         closeGame()
         opening?.cancel()
-        // The Rome keeps no connection of this phone once its sign-in is over.
-        val leaving = (_phase.value as? Phase.Ready)?.workspace?.api
-        val device = deviceId()
+        val phoneEnded = endPhoneSession()
         closeWorkspace()
         romeUpdate.reset()
         // The upgrades and answers kept were that guardian's.
         romeUpdatePrefs.edit { clear() }
         // The consent was this account's: the next one agrees again.
         aiConsent.forget()
-        node.forgetAccount()
-        connections.forgetAccount()
         local = null
         dropPreview()
         lastOpened.forget()
@@ -491,7 +518,8 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 resetKey -> Phase.Failed(AuthError.ResetFailed)
                 else -> Phase.Failed(AuthError.SignOutFailed)
             }
-            if (leaving != null && device != null) connections.reportNone(device) { report(leaving, it) }
+            // The Rome hears that this phone has no connections while the sign-in still counts, if it answers soon.
+            withTimeoutOrNull(GOODBYE_MILLIS) { phoneEnded.join() }
             result.credential?.let { auth.revoke(it) }
         }
     }
@@ -798,8 +826,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             _phase.value = Phase.Ready(workspace)
             shown = true
             syncLanguage()
-            // Another Rome may have opened: it is told even what the last one was.
-            connections.report(force = true)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             currentCoroutineContext().ensureActive()
@@ -827,9 +853,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     fun foreground(on: Boolean) {
         // Every workspace, the preview and one still opening too, follows it.
         front.value = on
-        node.setFront(on)
         if (!on) return
-        connections.report()
         update?.foreground()
         syncLanguage()
         if (accountPageOpen) {
@@ -851,7 +875,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     private fun refreshAfterUpgrade() {
         val workspace = (_phase.value as? Phase.Ready)?.workspace ?: return
         workspace.restarted()
-        connections.reportIfUnsent()
         viewModelScope.launch { romeUpdate.check() }
     }
 
@@ -904,6 +927,10 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             return prefs.getString("installId", null) ?: UUID.randomUUID().toString().also { prefs.edit { putString("installId", it) } }
         }
 
+        /** How long the phone's connections go on after the app leaves the front. */
+        const val LEAVING_MILLIS = 10_000L
+        /** How long a sign-out waits for the Rome to hear that this phone's connections are gone. */
+        const val GOODBYE_MILLIS = 3_000L
         /** How long an open waits before it tries again, offline while a preview shows: longer each time. */
         val RETRY_MILLIS = longArrayOf(2_000, 4_000, 8_000, 16_000, 30_000)
         /** How long opening a Rome waits for the update check before Chat shows. */

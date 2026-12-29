@@ -132,7 +132,7 @@ fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) 
                     SettingsPage.Connections -> ConnectionsPage(workspace, app.node)
                     is SettingsPage.PhoneConnection -> PhoneConnectionPage(workspace, app.node, app.connections, page.id)
                     is SettingsPage.LiveReads -> LiveReadsPage(workspace, app.node, page.id)
-                    is SettingsPage.LinkedConnection -> LinkedConnectionPage(workspace, page.name)
+                    is SettingsPage.LinkedConnection -> LinkedConnectionPage(workspace, page.name) { ConnectionsPage(workspace, app.node) }
                     is SettingsPage.Service -> ServicePage(workspace, page.key)
                     SettingsPage.Team -> TeamPage(workspace)
                     SettingsPage.AiData -> AiDataPage(workspace)

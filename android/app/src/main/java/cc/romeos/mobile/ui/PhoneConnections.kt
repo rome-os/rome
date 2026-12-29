@@ -339,7 +339,7 @@ private fun ReadRow(entry: NodeAuditEntry, zone: ZoneId) {
     val detail = when (entry.outcome) {
         NodeOutcome.Ok -> stringResource(R.string.read_done)
         NodeOutcome.Error -> stringResource(failureWords(entry.errorCode))
-        NodeOutcome.Interrupted, null -> stringResource(R.string.read_interrupted)
+        null -> stringResource(R.string.read_interrupted)
     }
     Row(
         horizontalArrangement = Arrangement.spacedBy(12.dp),

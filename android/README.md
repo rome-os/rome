@@ -40,7 +40,13 @@ The emulator covers everything but the sound: check echo, talking over Rome and 
 
 The app connects the phone as a rome-node device (`node/`), as the iOS app does (`ios/Rome/Node`), so an agent can read what the guardian allows. Settings → Connections lists the phone's capabilities under This phone (This tablet on a tablet). Today there is one, Device: `device.status` answers with the battery and network. Each has a page with Connect, then its Live access switch, whether the Rome can reach the phone now, and its recent live reads. A chat's connect card opens the same Connect in a sheet (`ui/PhoneConnections.kt`).
 
-`NodeHost` holds one WebSocket to the Rome Cloud Gateway with the app's own sign-in, only while a Live access is on and the app is in front. When the app leaves the front, the replies under way go out first. A phone removed from the account or replaced by a newer connection says so and tries again the next time the app comes to the front. `DeviceConnections` tells the open Rome what this phone offers and what is on (`PUT /api/device-connections`). `NodeAuditLog` writes each request down before it runs, never an answer, and keeps 30 days on the phone. Signing out turns every Live access off, clears the log, and takes the phone's connections off the Rome.
+`PhoneSession` is the one place that starts and stops this. `AppModel` gives it who is signed in and which Rome is open, or none while the app is not in front or the AI data consent is missing, and everything below runs inside that session and ends with it. Ten seconds after the app leaves the front the session ends, so a reply under way can go out. A request that is still running then is lost, and the agent asks again. The next session waits until the last one's requests are over.
+
+- `NodeHost` holds one WebSocket to the Rome Cloud Gateway with the app's own sign-in, while a Live access is on. A phone removed from the account or replaced by a newer connection says so and tries again when the app comes to the front.
+- `DeviceConnections` tells the open Rome what this phone offers and what is on (`PUT /api/device-connections`), at the start of a session and at each change.
+- `NodeAuditLog` writes each request down before it runs, never an answer, and keeps 30 days on the phone.
+
+Signing out turns every Live access off, ends the session, and then clears the log and takes the phone's connections off the Rome.
 
 To add a capability, implement `NodeCapability` and list it where `AppModel` makes its `NodeHost`. The protocol, the actions and their errors are in [`docs/rome-node.md`](../docs/rome-node.md#android-phone).
 
@@ -59,7 +65,7 @@ The app updates the Rome it opens (`romeupdate/`), by the iOS app's rules (`ios/
 | `app/src/main/java/cc/romeos/mobile/agent` | The Agent page's data: the chat's task list (`TaskListStore`), its task links' live names and statuses (`TaskLinkStore`), its outputs (`OutputsStore`), the Concierge's status line and row rules (`AgentModel`) |
 | `app/src/main/java/cc/romeos/mobile/widget` | Cards described as data: the A2UI data model and rules (`WidgetModel`), drawn with Material 3 (`WidgetCard`) |
 | `app/src/main/java/cc/romeos/mobile/voice` | Dictation over `/ws/voice-input` (`Dictation`, `VoiceWire`); a voice conversation over `/ws/voice-conversation` (`ConversationController`, `Conversation`), its sound (`SpeakerphoneAudio`), notification (`ConversationService`) and voice (`ConversationVoice`) |
-| `app/src/main/java/cc/romeos/mobile/node` | This phone as a device: the Gateway socket (`NodeHost`, `NodeProtocol`), what it can do (`NodeCapability`, `DeviceCapability`), its audit log (`NodeAuditLog`) and the report to the open Rome (`DeviceConnections`) |
+| `app/src/main/java/cc/romeos/mobile/node` | This phone as a device: when it runs (`PhoneSession`), the Gateway socket (`NodeHost`, `NodeProtocol`), what it can do (`NodeCapability`, `DeviceCapability`), its audit log (`NodeAuditLog`) and the report to the open Rome (`DeviceConnections`) |
 | `app/src/main/java/cc/romeos/mobile/romeupdate` | Updating the open Rome (the server): the minimum releases and rules (`UpdateGate`), and the upgrade through Rome Cloud (`InstanceUpdater`) |
 | `app/src/main/java/cc/romeos/mobile/update` | Updating this app from its GitHub releases (`AppUpdater`, `ReleaseFeed`) |
 | `app/src/main/java/cc/romeos/mobile/ui` | Compose screens, bubbles, cards, the composer and the theme |

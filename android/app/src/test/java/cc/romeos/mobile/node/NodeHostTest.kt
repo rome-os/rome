@@ -9,16 +9,21 @@ import cc.romeos.mobile.auth.MemoryStore
 import cc.romeos.mobile.net.RomeJson
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -29,8 +34,11 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Response
 import okhttp3.WebSocket
@@ -59,7 +67,9 @@ class NodeHostTest {
     private val sockets = LinkedBlockingQueue<WebSocket>()
     private val frames = LinkedBlockingQueue<JsonObject>()
     private val waits = CopyOnWriteArrayList<Long>()
-    @Volatile private var credential: CloudCredential? = CloudCredential("romemob_token", "DEV-1")
+
+    private val upgrades = CopyOnWriteArrayList<Call>()
+    private val credential = CloudCredential("romemob_token", "DEV-1")
     @Volatile private var cloudDown = false
     private val hold = CompletableDeferred<Unit>()
 
@@ -105,15 +115,16 @@ class NodeHostTest {
     }
 
     private fun host(vararg capabilities: NodeCapability = arrayOf(device)) = NodeHost(
-        scope = scope,
         store = store,
         audit = NodeAuditLog(File(folder.root, "audit.jsonl")),
         capabilities = capabilities.toList(),
         kind = DeviceKind.Phone,
         deviceName = "Pixel",
-        credential = { credential },
         gatewayUrl = { if (cloudDown) throw AuthException(AuthError.Network) else "ws://127.0.0.1:${gateway.port}/connect" },
-        http = OkHttpClient(),
+        http = OkHttpClient.Builder().addInterceptor { chain ->
+            upgrades.add(chain.call())
+            chain.proceed(chain.request())
+        }.build(),
         pause = {
             waits.add(it)
             delay(5)
@@ -134,19 +145,19 @@ class NodeHostTest {
     private val JsonObject.payload get() = getValue("payload").jsonObject
     private val JsonObject.error get() = payload.getValue("error").jsonObject.getValue("code").jsonPrimitive.content
 
+    private fun serve(host: NodeHost): Job = scope.launch { host.serve(credential) }
+
     private fun online(host: NodeHost): WebSocket {
         accept()
-        on {
-            host.setLive("device", true)
-            host.setFront(true)
-        }
+        on { host.setLive("device", true) }
+        serve(host)
         host.awaits(NodeHost.Status.Online)
         return socket()
     }
 
-    @Test fun connectsOnlyOnceItsLiveAccessIsOnAndTheAppIsInFront() {
+    @Test fun connectsOnlyWhileItsLiveAccessIsOn() {
         val host = host()
-        on { host.setFront(true) }
+        val serving = serve(host)
         assertEquals(NodeHost.Status.Off, host.status.value)
         accept()
         on { host.setLive("device", true) }
@@ -155,8 +166,13 @@ class NodeHostTest {
         // The switch is remembered for the next launch.
         assertEquals(true, host().live.value["device"])
         on { host.setLive("device", false) }
-        assertEquals(NodeHost.Status.Off, host.status.value)
+        host.awaits(NodeHost.Status.Off)
         assertEquals(1, gateway.requestCount)
+        accept()
+        on { host.setLive("device", true) }
+        host.awaits(NodeHost.Status.Online)
+        on { serving.cancelAndJoin() }
+        assertEquals(NodeHost.Status.Off, host.status.value)
     }
 
     @Test fun answersWithTheBatteryAndNetworkAndWritesItDown() {
@@ -205,27 +221,47 @@ class NodeHostTest {
         assertEquals(setOf("s0", "s1", "s2", "s3"), List(4) { reply().getValue("id").jsonPrimitive.content }.toSet())
     }
 
-    @Test fun leavingTheAppSendsTheRepliesUnderWayFirst() {
+    @Test fun aRequestCutOffWithItsConnectionHasNoOutcome() {
         val host = host(device, slow)
-        val socket = online(host)
+        accept()
         on { host.setLive("slow", true) }
-        ask(socket, "slow.read")
-        ask(socket, "system.info")
-        reply()
-        on { host.setFront(false) }
-        assertEquals(NodeHost.Status.Online, host.status.value)
+        val serving = serve(host)
+        ask(socket(), "slow.read")
+        runBlocking { withTimeout(5_000) { while (host.recent.value.isEmpty()) on { host.reloadRecent() } } }
+        on {
+            serving.cancelAndJoin()
+            host.reloadRecent()
+        }
         hold.complete(Unit)
-        assertEquals(JsonPrimitive(true), reply().payload["ok"])
-        host.awaits(NodeHost.Status.Off)
+        assertNull(host.recent.value.single().outcome)
+    }
+
+    @Test fun aSocketStillConnectingIsCutSoItNeverTakesTheNextOnesPlace() {
+        val held = CountDownLatch(1)
+        gateway.dispatcher = object : Dispatcher() {
+            private val asked = AtomicInteger()
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                // The first upgrade is answered only after the second one opened.
+                if (asked.getAndIncrement() == 0) held.await(5, TimeUnit.SECONDS)
+                return MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {}).build()
+            }
+        }
+        val host = host()
+        on { host.setLive("device", true) }
+        val first = serve(host)
+        runBlocking { withTimeout(5_000) { while (gateway.requestCount == 0) delay(5) } }
+        on { first.cancelAndJoin() }
+        assertTrue(upgrades.single().isCanceled())
+        serve(host)
+        host.awaits(NodeHost.Status.Online)
+        held.countDown()
     }
 
     @Test fun connectsAgainAfterADropAndWhileRomeCloudIsDown() {
         cloudDown = true
         val host = host()
-        on {
-            host.setLive("device", true)
-            host.setFront(true)
-        }
+        on { host.setLive("device", true) }
+        serve(host)
         runBlocking { withTimeout(5_000) { while (waits.size < 3) delay(5) } }
         assertTrue("backs off: $waits", waits[0] in 750..1250 && waits[1] in 1500..2500 && waits[2] in 3000..5000)
         cloudDown = false
@@ -237,79 +273,71 @@ class NodeHostTest {
         assertEquals(2, gateway.requestCount)
     }
 
-    @Test fun removedOrReplacedItStopsUntilTheAppIsBackInFront() {
+    @Test fun removedOrReplacedItStopsUntilItIsAskedAgain() {
         val host = host()
-        online(host).close(4002, null)
-        host.awaits(NodeHost.Status.Stopped(NodeStop.Superseded))
-        on { host.sync() }
-        assertEquals(NodeHost.Status.Stopped(NodeStop.Superseded), host.status.value)
         accept()
-        on {
-            host.setFront(false)
-            host.setFront(true)
-        }
-        host.awaits(NodeHost.Status.Online)
+        on { host.setLive("device", true) }
+        val serving = serve(host)
+        socket().close(4002, null)
+        host.awaits(NodeHost.Status.Stopped(NodeStop.Superseded))
+        // The app comes to the front again.
+        on { serving.cancelAndJoin() }
+        accept()
+        serve(host)
         socket().close(4001, null)
         host.awaits(NodeHost.Status.Stopped(NodeStop.Revoked))
-        assertEquals(2, gateway.requestCount)
+        // Or a switch is turned on.
+        accept()
+        on { host.setLive("device", true) }
+        host.awaits(NodeHost.Status.Online)
+        assertEquals(3, gateway.requestCount)
     }
 
-    @Test fun theAccountsEndTurnsEverythingOff() {
+    @Test fun theAccountsEndTurnsEverythingOffAndEmptiesTheLog() {
         val host = host()
         ask(online(host), "device.status")
         reply()
-        on { host.forgetAccount() }
-        assertEquals(NodeHost.Status.Off, host.status.value)
+        on {
+            host.forgetAccount()
+            host.clearLog()
+        }
+        host.awaits(NodeHost.Status.Off)
         assertEquals(mapOf("device" to false), host.live.value)
         assertTrue(store.keys().isEmpty())
-        runBlocking { withTimeout(5_000) { host.answered.first { it == 2 } } }
         on { host.reloadRecent() }
         assertEquals(emptyList<NodeAuditEntry>(), host.recent.value)
-    }
-
-    @Test fun withoutTheConsentOrASignInItStaysOff() {
-        val host = host()
-        credential = null
-        on {
-            host.setLive("device", true)
-            host.setFront(true)
-        }
-        assertEquals(NodeHost.Status.Off, host.status.value)
-        accept()
-        credential = CloudCredential("romemob_token", "DEV-1")
-        on { host.sync() }
-        host.awaits(NodeHost.Status.Online)
-        credential = null
-        on { host.sync() }
-        assertEquals(NodeHost.Status.Off, host.status.value)
     }
 
     // Reports
 
     private val reports = CopyOnWriteArrayList<JsonObject>()
     @Volatile private var lands = true
-    @Volatile private var clock = 0L
 
     private fun connections(host: NodeHost) = DeviceConnections(
         context = ApplicationProvider.getApplicationContext<Context>(),
-        scope = scope,
         node = host,
         deviceName = "Pixel",
         installId = "install-1",
-        deviceId = { credential?.deviceSessionId?.lowercase() },
-        send = {
-            reports.add(it)
-            lands
+        pause = {
+            waits.add(it)
+            delay(5)
         },
-        now = { clock },
     )
 
+    private fun report(connections: DeviceConnections): Job = scope.launch {
+        connections.serve("dev-1") {
+            reports.add(it)
+            lands
+        }
+    }
+
+    private fun awaitReports(count: Int) = runBlocking { withTimeout(5_000) { while (reports.size < count) delay(5) } }
     private val JsonObject.device get() = getValue("device").jsonObject
     private val JsonObject.listed get() = getValue("connections").jsonArray
 
     @Test fun tellsTheRomeOfEachConnectionInBothLanguages() {
-        val connections = connections(host())
-        on { connections.report().join() }
+        report(connections(host()))
+        awaitReports(1)
         val report = reports.single()
         assertEquals("dev-1", report.device.getValue("id").jsonPrimitive.content)
         assertEquals("android", report.device.getValue("platform").jsonPrimitive.content)
@@ -323,35 +351,39 @@ class NodeHostTest {
         assertEquals("device.status", device.getValue("operations").jsonArray.single().jsonObject.getValue("name").jsonPrimitive.content)
     }
 
-    @Test fun theSameReportGoesAgainOnlyWhenForcedLostOrOld() {
-        val connections = connections(host())
+    @Test fun tellsTheRomeOfEachChangeAndAgainUntilItLands() {
+        val host = host()
+        val reporting = report(connections(host))
+        awaitReports(1)
         lands = false
-        on { connections.report().join() }
+        on { host.setLive("device", true) }
+        awaitReports(3)
         lands = true
-        on { connections.report().join() }
-        on { connections.report().join() }
-        assertEquals(2, reports.size)
-        on { connections.report(force = true).join() }
-        assertEquals(3, reports.size)
-        clock += DeviceConnections.RESEND_AFTER_MILLIS
-        on { connections.report().join() }
-        assertEquals(4, reports.size)
+        awaitReports(4)
+        Thread.sleep(50)
+        // Landed: nothing more goes until something changes, or another Rome opens.
+        val sent = reports.size
+        assertEquals(JsonPrimitive(true), reports.last().listed.single().jsonObject["live"])
+        Thread.sleep(50)
+        assertEquals(sent, reports.size)
+        on { reporting.cancelAndJoin() }
+        report(connections(host))
+        awaitReports(sent + 1)
     }
 
     @Test fun connectingTurnsLiveAccessOnAndWaitsForTheReport() {
         val host = host()
         val connections = connections(host)
+        report(connections)
         on { connections.connect("device") }
         assertEquals(true, host.live.value["device"])
         assertEquals(JsonPrimitive(true), reports.last().listed.single().jsonObject["live"])
     }
 
     @Test fun signingOutLeavesTheRomeNoConnection() {
-        val connections = connections(host())
-        val last = CopyOnWriteArrayList<JsonObject>()
-        on { connections.reportNone("dev-1") { last.add(it) } }
-        assertEquals(JsonArray(emptyList()), last.single().listed)
-        assertEquals("dev-1", last.single().device.getValue("id").jsonPrimitive.content)
+        val none = connections(host()).none("dev-1")
+        assertEquals(JsonArray(emptyList()), none.listed)
+        assertEquals("dev-1", none.device.getValue("id").jsonPrimitive.content)
     }
 
     @Test fun aCardWaitsForItsSheet() {
