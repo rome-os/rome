@@ -158,7 +158,9 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
           accounts: { read: () => ({}), refresh: async () => true },
           openCodeModels: ready,
         }),
-        networkMcpServers: () => ({}),
+        networkMcpServers: () => ({
+          "cdp-local-chromium": { command: "npx", args: ["chrome-devtools-mcp"] },
+        }),
         skillCatalog: new SkillLoader(identity),
         turnLifecycle: new TurnListeners(new AppTurnHooks()),
         readAnswerShape,
@@ -182,6 +184,7 @@ it("runs an explicit model through Sessions, keeps the thread on disk and refuse
       JSON.stringify({
         name: key.agentName,
         description: "Worker acceptance",
+        networkDiscovery: true,
         reasoningEffort: "high",
         tier: "large",
         systemPromptPrefix: "Fixture",
