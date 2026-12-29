@@ -40,21 +40,28 @@ function wireState(state: SetupState) {
   return state.status === "done" ? { ...state, conferral: state.grant } : state;
 }
 
+/** How long after its first delivery a return leg may ask GitHub for the
+ *  install: longer than the callback page asks, and short, as a spent leg
+ *  stays known for the life of the process. */
+const INSTALL_ASK_MS = 60_000;
+
 /** GitHub's page to install Rome's GitHub App on, once `state` connected an
  *  account that reaches no installation; null when it needs none. Undefined
- *  while GitHub has not said, and for every other kind: a repeated return leg
- *  asks again. */
+ *  while GitHub has not said or its page is not known, for every other kind,
+ *  and once `returnedAt` is too long ago. A repeated return leg asks again. */
 async function installPageAfter(
   deps: ApiDeps,
   connectionKind: string,
   state: SetupState,
+  returnedAt: number | undefined,
 ): Promise<string | null | undefined> {
   if (connectionKind !== "github_app" || state.status !== "done") return undefined;
+  if (returnedAt === undefined || Date.now() - returnedAt > INSTALL_ASK_MS) return undefined;
   const connectionId = state.grant?.connectionId;
   if (!connectionId || !deps.githubAppInstall) return undefined;
   const { installations, url } = await deps.githubAppInstall(connectionId);
   if (installations === null) return undefined;
-  return installations === 0 ? url : null;
+  return installations === 0 ? (url ?? undefined) : null;
 }
 
 function crossOriginBlocked(c: Context): Response | null {
@@ -263,7 +270,12 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     c.header("Cache-Control", "no-store");
     if (!resumed) return c.json({ matched: false }, 404);
     const outcome = await resumed.outcome;
-    const installPage = await installPageAfter(deps, resumed.connectionKind, outcome.state);
+    const installPage = await installPageAfter(
+      deps,
+      resumed.connectionKind,
+      outcome.state,
+      resumed.returnedAt,
+    );
     // A non-accepted resume (a race that lost the pending-redirect guard) is a
     // 409 so the caller re-polls rather than retrying.
     return c.json(

@@ -424,11 +424,19 @@ describe("CallbackPage after connecting Rome's GitHub App", () => {
     await waitFor(() => expect(assign).toHaveBeenCalledWith(INSTALL_URL), { timeout: 3000 });
     expect(assign).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("landed-on")).toBeNull();
-    // Back from GitHub lands on the connection's page, not this spent callback.
-    expect(replaceState.mock.calls.at(-1)?.[2]).toBe("/settings/connections/github_app");
+    // Back from GitHub lands on the ending, which needs no session and
+    // delivers no leg.
+    const back = String(replaceState.mock.calls.at(-1)?.[2]);
+    cleanup();
+    rs.restoreAllMocks();
+    const fetchMock = stubFetch({});
+    renderCallbackAndTrackLanding(back.replace("/callback", ""));
+    expect(await screen.findByText("Signed in")).toBeTruthy();
+    expect(screen.queryByTestId("landed-on")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("loads the card when Back restores this page from the back/forward cache", async () => {
+  it("loads the ending when Back restores this page from the back/forward cache", async () => {
     const assign = rs.fn();
     const reload = rs.fn();
     rs.stubGlobal("location", { ...window.location, assign, reload });

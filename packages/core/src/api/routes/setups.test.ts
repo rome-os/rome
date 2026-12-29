@@ -1022,13 +1022,14 @@ describe("return leg of Rome's GitHub App", () => {
       ),
     );
     const counts: (number | null)[] = [];
+    let url: string | null = PAGE;
     const asked: (string | null)[] = [];
     const deps = {
       connectionRegistry: registry,
       setupManager: new SetupManager({ registry, participant: ownAccountConnected() }),
       githubAppInstall: async (id: string | null) => {
         asked.push(id);
-        return { url: PAGE, installations: counts.shift() ?? null, accounts: null };
+        return { url, installations: counts.shift() ?? null, accounts: null };
       },
     } as unknown as ApiDeps;
     const app = new Hono().route("/", setupsRoutes(deps));
@@ -1049,10 +1050,26 @@ describe("return leg of Rome's GitHub App", () => {
     );
     // GitHub has not said yet: nothing is named, and the page asks again.
     expect(await post("/setups/return", leg)).not.toHaveProperty("installPage");
+    // Nor while its page is not known: null would say that it needs none.
+    url = null;
+    counts.push(0);
+    expect(await post("/setups/return", leg)).not.toHaveProperty("installPage");
+    url = PAGE;
     counts.push(0);
     expect((await post("/setups/return", leg)).installPage).toBe(PAGE);
     counts.push(1);
     expect((await post("/setups/return", leg)).installPage).toBeNull();
+
+    // A leg delivered long after is still the setup's, and asks GitHub nothing.
+    const asks = asked.length;
+    const now = Date.now();
+    rs.spyOn(Date, "now").mockReturnValue(now + 61_000);
+    counts.push(0);
+    const late = await post("/setups/return", leg);
+    rs.restoreAllMocks();
+    expect(late).toMatchObject({ matched: true, accepted: false });
+    expect(late).not.toHaveProperty("installPage");
+    expect(asked).toHaveLength(asks);
     expect(new Set(asked)).toEqual(new Set([registry.find("github_app")[0]!.id]));
     // A state no setup holds learns nothing.
     expect(await post("/setups/return", { state: "other" })).toEqual({ matched: false });

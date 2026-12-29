@@ -14,6 +14,10 @@ interface OAuthRedeemPayload {
  *  service it belongs to (nothing matched, or an ambiguous delivery). */
 const SETTINGS_CONNECTIONS_PATH = "/settings/connections";
 
+/** This page as the ending it is once a leg was delivered. It needs no
+ *  session, so Back from GitHub can land on it in any browser. */
+const DELIVERED_PATH = "/callback?delivered=1";
+
 /** A connection kind's page in Settings, or the list when the kind is
  *  unknown. */
 function connectionPath(connectionKind: string | undefined): string {
@@ -33,9 +37,8 @@ function connectionPath(connectionKind: string | undefined): string {
 type ReturnOutcome =
   | { redirect: string }
   /** A connect of Rome's GitHub App that reaches no installation: GitHub's
-   *  page that installs it. `redirect` is the connection's page, where Back
-   *  from GitHub returns. */
-  | { install: string; redirect: string }
+   *  page that installs it. */
+  | { install: string }
   | { error: string }
   | { delivered: true }
   | { cancelled: true }
@@ -92,8 +95,7 @@ function handleOAuthReturnOnce(leg: ReturnLeg, fallbackError: string): Promise<R
       // connect that reaches none goes on to install it from this tab.
       if (returned.connectionKind === "github_app") {
         const next = await installPageAfterConnect(leg, returned);
-        const redirect = connectionPath(returned.connectionKind);
-        if (next && "install" in next) return { install: next.install, redirect };
+        if (next && "install" in next) return next;
         // The card lists only setups still running, so a redeem that failed
         // while this page waited is shown here, like one that failed at once.
         if (next && "failed" in next) return { connectionFailed: next.failed || fallbackError };
@@ -164,9 +166,11 @@ export default function CallbackPage() {
   // Why a connect failed, shown with no login link under it.
   const [connectionFailed, setConnectionFailed] = useState<string | null>(null);
   // The leg reached its setup: the Rome tab that started it shows the rest.
-  const [delivered, setDelivered] = useState(false);
+  const ended = searchParams.get("delivered") === "1";
+  const [delivered, setDelivered] = useState(ended);
 
   useEffect(() => {
+    if (ended) return;
     // The `state` is the return-leg correlation for BOTH features (connect-setup
     // resume and sign-in redeem); a broker error with no state has nothing to
     // correlate.
@@ -212,11 +216,11 @@ export default function CallbackPage() {
           return;
         }
         if ("install" in outcome) {
-          // Back from GitHub lands on the connection's page, not on this
-          // callback, whose single-use return leg is spent.
-          window.history.replaceState(window.history.state, "", outcome.redirect);
+          // Back from GitHub lands on the ending, not on this leg, which would
+          // go straight to GitHub again.
+          window.history.replaceState(window.history.state, "", DELIVERED_PATH);
           // A browser can restore this page from its back/forward cache, still
-          // showing the callback at the card's address; load the card instead.
+          // waiting at the ending's address; load the ending instead.
           window.addEventListener(
             "pageshow",
             (event) => {
@@ -239,7 +243,7 @@ export default function CallbackPage() {
     return () => {
       cancelled = true;
     };
-  }, [handoff, code, iss, state, providerError, navigate, t]);
+  }, [ended, handoff, code, iss, state, providerError, navigate, t]);
 
   // An up-to-date broker attaches a readable error_description that core
   // relays as-is; a bare RFC 6749 code (deploy skew, older broker) would
