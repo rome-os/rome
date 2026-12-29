@@ -96,23 +96,22 @@ class NodeHostTest {
         gateway.close()
     }
 
-    private fun accept(times: Int = 1) = repeat(times) {
-        gateway.enqueue(
-            MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
-                override fun onOpen(webSocket: WebSocket, response: Response) {
-                    sockets.add(webSocket)
-                }
+    /** Answers with a socket that closes when it is asked to: the server cannot stop over one left open. */
+    private fun upgrade() = MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            sockets.add(webSocket)
+        }
 
-                override fun onMessage(webSocket: WebSocket, text: String) {
-                    frames.add(RomeJson.parseToJsonElement(text).jsonObject)
-                }
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            frames.add(RomeJson.parseToJsonElement(text).jsonObject)
+        }
 
-                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                    webSocket.close(1000, null)
-                }
-            }).build(),
-        )
-    }
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+            webSocket.close(1000, null)
+        }
+    }).build()
+
+    private fun accept(times: Int = 1) = repeat(times) { gateway.enqueue(upgrade()) }
 
     private fun host(vararg capabilities: NodeCapability = arrayOf(device)) = NodeHost(
         store = store,
@@ -243,7 +242,7 @@ class NodeHostTest {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 // The first upgrade is answered only after the second one opened.
                 if (asked.getAndIncrement() == 0) held.await(5, TimeUnit.SECONDS)
-                return MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {}).build()
+                return upgrade()
             }
         }
         val host = host()
