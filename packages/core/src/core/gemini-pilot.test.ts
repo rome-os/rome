@@ -43,9 +43,11 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
      fs.writeFileSync(saved,"");fs.writeFileSync("slow","");process.exit(0)
    });
  }else if(action==="auth list --format json" && fs.existsSync("slow")){fs.unlinkSync("slow"); console.log("[]");}
+ else if(action==="auth list --format json" && fs.existsSync("fail-logout"))console.log("[]");
  else if(action==="auth list --format json")console.log(JSON.stringify(fs.existsSync(saved)?[{id:"google-ai-plan",connections:(fs.existsSync("multiple")?["other","fixture"]:[fs.existsSync("changed")?"different":"fixture"]).map(id=>({id,type:"credential",method:"oauth"}))}]:[]));
  else if(action==="models")console.log("google-ai-plan/gemini-helium\\ngoogle-ai-plan/gemini-4-neon");
  else if(action==="auth logout google-ai-plan other")fs.unlinkSync("multiple");
+ else if(action==="auth logout google-ai-plan fixture" && fs.existsSync("fail-logout"))process.exit(1);
  else if(action==="auth logout google-ai-plan fixture") fs.unlinkSync(saved);
  else if(args[0]==="run"){
    check.equal(args[args.indexOf("--model")+1],"google-ai-plan/gemini-4-neon");
@@ -72,10 +74,10 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
   const first = await start();
   try {
     expect(first.models.size).toBe(0);
-    const paste = async (value: string) => {
-      const auth = await first.connection.start();
+    const paste = async (value: string, pilot = first) => {
+      const auth = await pilot.connection.start();
       if (!auth) throw Error("Missing login");
-      return first.connection.connect(value, auth.attemptId);
+      return pilot.connection.connect(value, auth.attemptId);
     };
     expect(await paste("http://127.0.0.1:12345/oauth2callback?state=other&code=wrong")).toBe(false);
     expect(await paste("http://127.0.0.1:12345/oauth2callback?state=test")).toBe(false);
@@ -96,12 +98,23 @@ it("uses only the CLI for login, restored Neon turns and logout", async () => {
     await remaining.connection.refresh();
     expect(remaining.models.size).toBe(0);
     expect(remaining.connection.status().cleanupOnly).toBe(true);
-    await remaining.connection.disconnect(remaining.connection.revision());
-    expect(remaining.connection.status().connected).toBe(false);
+    const failure = join(root, "home", "fail-logout");
+    await writeFile(failure, "");
+    await expect(
+      remaining.connection.disconnect(remaining.connection.revision()),
+    ).rejects.toThrow();
+    expect(remaining.connection.status().cleanupOnly).toBe(true);
+    await remaining.connection.refresh();
     remaining.close();
-    await writeFile(join(root, "home", "signed-in"), "");
-    const recovered = createGeminiPilot(await googlePlanCli(join(root, "home"), binary));
-    expect(await recovered.connection.start()).toBeUndefined();
+    await rm(failure);
+    const recovered = await start();
+    expect(recovered.models.size).toBe(0);
+    expect(recovered.connection.status().cleanupOnly).toBe(true);
+    await recovered.connection.disconnect(recovered.connection.revision());
+    expect(recovered.connection.status().connected).toBe(false);
+    expect(
+      await paste("http://127.0.0.1:12345/oauth2callback?state=test&code=fixture", recovered),
+    ).toBe(true);
     expect(recovered.models.has(neon)).toBe(true);
     recovered.close();
     const restored = await start();
@@ -336,6 +349,12 @@ it("never revokes an unseen account and keeps uncertain logout recoverable", asy
     const c = pilot.connection;
     await pilot.restore();
     const first = c.revision();
+    offline = true;
+    await expect(c.refresh()).rejects.toThrow();
+    expect(pilot.models.size).toBe(0);
+    offline = false;
+    await c.refresh();
+    expect(pilot.models.has(neon)).toBe(true);
     id = "second";
     await c.refresh();
     expect(pilot.models.size).toBe(0);

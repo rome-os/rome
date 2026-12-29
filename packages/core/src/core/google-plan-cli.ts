@@ -61,7 +61,7 @@ export async function googlePlanCli(root: string, binary: string) {
   if ((await realpath(root)) !== root) throw Error("Invalid OpenCode directory");
   const cwd = await mkdtemp("/tmp/oc-plan-");
   // A remaining account must not become the payer after logout, even on
-  // restart. Clear this empty marker only when the CLI confirms no accounts.
+  // restart. Only a fresh login can release the hold, never an empty listing.
   const cleanup = join(root, "logout-pending");
   const env = {
     TMPDIR: cwd,
@@ -148,7 +148,7 @@ export async function googlePlanCli(root: string, binary: string) {
       .parse(JSON.parse(await command(["auth", "list", "--format", "json"], signal)));
   }
   return {
-    async account(expected?: string, signal?: AbortSignal) {
+    async account(expected?: string, signal?: AbortSignal, freshLogin = false) {
       let entries = await list(signal);
       // 2.6.7 can list before its plugins finish starting, even just after login.
       if (!entries.length) {
@@ -156,12 +156,12 @@ export async function googlePlanCli(root: string, binary: string) {
         entries = await list(signal);
       }
       const saved = entries[0]?.connections[0];
-      if (!saved) {
-        if (existsSync(cleanup)) await rmdir(cleanup);
-        return;
-      }
+      if (!saved) return;
       if ((expected && expected !== saved.id) || entries[0]?.connections.length !== 1) {
         await mkdir(cleanup, { recursive: true, mode: 0o700 });
+      } else if (freshLogin && !saved.status && existsSync(cleanup)) {
+        signal?.throwIfAborted();
+        await rmdir(cleanup);
       }
       const cleanupOnly = existsSync(cleanup);
       const available =

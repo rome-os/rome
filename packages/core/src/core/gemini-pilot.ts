@@ -5,7 +5,11 @@ import { neon, PlanError, type googlePlanCli } from "./google-plan-cli.js";
 
 type Account = { id: string; available: boolean; cleanupOnly?: boolean };
 type Cli = Omit<Awaited<ReturnType<typeof googlePlanCli>>, "account"> & {
-  account(expected?: string, signal?: AbortSignal): Promise<Account | undefined>;
+  account(
+    expected?: string,
+    signal?: AbortSignal,
+    freshLogin?: boolean,
+  ): Promise<Account | undefined>;
 };
 const count = z.int().nonnegative();
 const usage = z.object({
@@ -106,8 +110,8 @@ export function createGeminiPilot(cli: Cli) {
     attempt?.end.abort();
     attempt = undefined;
   }
-  async function restore(signal?: AbortSignal) {
-    const account = await cli.account(undefined, signal);
+  async function restore(signal?: AbortSignal, freshLogin = false) {
+    const account = await cli.account(undefined, signal, freshLogin);
     signal?.throwIfAborted();
     if (account) activate(account);
     return !!account;
@@ -125,7 +129,10 @@ export function createGeminiPilot(cli: Cli) {
     if (account.available && !account.cleanupOnly) models.add(neon);
   }
   async function probe(owner: NonNullable<typeof current>, signal?: AbortSignal) {
-    const account = await cli.account(owner.id, signal);
+    const account = await cli.account(owner.id, signal).catch((error) => {
+      if (owner === current && !signal?.aborted) models.delete(neon);
+      throw error;
+    });
     if (owner !== current || busy) return;
     if (!account) return clear();
     if (account.id !== owner.id || account.cleanupOnly) {
@@ -248,7 +255,7 @@ export function createGeminiPilot(cli: Cli) {
         // The browser may reach loopback directly. Only the CLI exit, never
         // submitting a URL, confirms sign-in in either case.
         const done = login.exit
-          .then((success) => success && !end.signal.aborted && restore(end.signal))
+          .then((success) => success && !end.signal.aborted && restore(end.signal, true))
           .catch(() => false)
           .finally(() => end.abort());
         attempt.submit = async (value) => login.submit(value) && done;
@@ -281,13 +288,10 @@ export function createGeminiPilot(cli: Cli) {
       current.permits = new WeakSet();
       current.end.abort();
       try {
-        try {
-          await cli.logout(id);
-        } finally {
-          const remaining = await cli.account();
-          clear();
-          if (remaining) activate({ ...remaining, cleanupOnly: true });
-        }
+        await cli.logout(id);
+        const remaining = await cli.account();
+        clear();
+        if (remaining) activate({ ...remaining, cleanupOnly: true });
       } finally {
         busy = false;
       }
@@ -297,7 +301,7 @@ export function createGeminiPilot(cli: Cli) {
     models,
     provider,
     connection,
-    restore,
+    restore: () => restore(),
     close() {
       cancel();
       clear();
