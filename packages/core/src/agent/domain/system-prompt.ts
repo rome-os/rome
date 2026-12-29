@@ -48,7 +48,6 @@ export interface PromptMaterial {
   charter: string | null;
   identity: string | null;
   runtime: RuntimeFacts;
-  installedApps: readonly { appId: string; description: string }[];
 }
 
 /** Value object. What memory adds, read each time a system prompt is built. */
@@ -61,16 +60,14 @@ export interface PromptMemory {
 export interface PromptSources {
   material(): PromptMaterial;
   memory(): PromptMemory;
-  /** The fixed part may be stale: the installed apps changed. */
-  onChanged(listener: () => void): void;
 }
 
 /**
  * The fixed part of a system prompt, the same for every session of the
  * agent. With `setup`, only what a session's setup counts
  * (docs/concepts/sessions.md#setup): the agent's own instructions, the
- * charter and the identity, without the runtime facts and the installed
- * apps, which change with the instance rather than with the agent.
+ * charter and the identity, without the runtime facts, which change with the
+ * instance rather than with the agent.
  */
 export function buildPromptPrefix(
   agent: PromptAgent,
@@ -78,8 +75,8 @@ export function buildPromptPrefix(
   options: { setup?: boolean } = {},
 ): string {
   // An app agent's YAML is its complete base prompt. Rome's identity, policy,
-  // tools, and app catalog are core-agent concerns and must not silently
-  // constrain an app author's agent.
+  // and tools are core-agent concerns and must not silently constrain an app
+  // author's agent.
   if (agent.owner === "app") return agent.systemPromptPrefix.trim();
 
   const sections: string[] = [];
@@ -109,15 +106,6 @@ export function buildPromptPrefix(
   // capabilities. One that delegates its work still checks live facts with
   // them itself. An agent of one app's visitors has no shell.
   if (!policy.appOnly) sections.push(COMMAND_LINE_TOOLS_SECTION);
-
-  // An agent that delegates its work reads a short list of the apps in its
-  // turns instead (core/installed-apps.ts), and an agent of one app's
-  // visitors reaches only that app, which its chat names.
-  const installedApps =
-    options.setup || policy.delegatesWork || policy.appOnly
-      ? null
-      : installedAppsSection(material.installedApps);
-  if (installedApps) sections.push(installedApps);
 
   return sections.join(SECTION_DIVIDER);
 }
@@ -268,22 +256,6 @@ function runtimeSection(runtime: RuntimeFacts): string {
   }
 
   return lines.join("\n");
-}
-
-/**
- * The installed-app catalog, for every core agent and not just main. It also
- * carries the connector catalog: the `connector` app's description lists the
- * toolkits that Composio connects and how to call them, so an agent that can't
- * see this section can't pick connectors. A service Rome connects itself says
- * what it does in `ConnectionDescriptor.agentSummary` and its actions.
- */
-function installedAppsSection(apps: PromptMaterial["installedApps"]): string | null {
-  if (apps.length === 0) return null;
-  return [
-    "# Installed Apps",
-    "",
-    ...apps.map((app) => `- \`${app.appId}\`: ${app.description}`),
-  ].join("\n");
 }
 
 function projectsSection(projects: PromptMemory["projects"]): string {

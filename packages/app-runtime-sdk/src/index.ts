@@ -99,8 +99,9 @@ export interface SupportedConnector {
 
 /**
  * Curated connectable toolkits, not the guardian's active connections. Slugs
- * must stay in sync with `rome_apps/connector/app.yaml`; `apiHost` supplies the
- * proxy default, so callers must pass a host when it is absent.
+ * must stay in sync with the connector app's `connector_connect` description,
+ * and names with its `app.yaml` description; `apiHost` supplies the proxy
+ * default, so callers must pass a host when it is absent.
  */
 export const SUPPORTED_CONNECTORS: readonly SupportedConnector[] = [
   { toolkit: "gmail", displayName: "Gmail", apiHost: "gmail.googleapis.com" },

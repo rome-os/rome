@@ -13,8 +13,8 @@ description: |
   { name: value }), and `headers` ({ name: value }). Rome prepends the toolkit's
   API host, so you supply only the path — omit `host` for the common single-host
   toolkits (Rome fills in their default host). Supply `host` only for the hard
-  cases: a toolkit with no fixed host (Supabase's `<project-ref>.supabase.co`), or
-  to reach a non-default host (Dropbox content `content.dropboxapi.com`). The resolved host must be the toolkit's own API
+  cases: a toolkit with no fixed host (Supabase's `<project-ref>.supabase.co`,
+  Freshdesk's `<domain>.freshdesk.com`), or to reach a non-default host (Dropbox content `content.dropboxapi.com`). The resolved host must be the toolkit's own API
   domain (the credential is never forwarded off-provider); any other host is
   refused.
 
@@ -25,6 +25,12 @@ description: |
   interpolating.) Requires the toolkit connected (connector:connector_connect)
   first. On a 2xx response, returns { status, data,
   headers } as `data`.
+
+  Two toolkits go through connector:connector_search and
+  connector:connector_tool_execute instead. Otter.ai (otter_ai_mcp) has no API to
+  proxy. Rome doesn't know a Freshdesk account's domain, and Freshdesk's tools
+  call it themselves: proxy Freshdesk only for an endpoint they don't cover, and
+  ask the guardian for the domain once rather than guessing it.
 
   Gmail, Outlook, Slack, Notion, GitHub and Shopify have actions of their own,
   such as gmail:read and shopify:call: use those. A saved call that names one

@@ -36,9 +36,9 @@
  *     Social cards carry the host in their cache name (apps/og/store.ts), and the
  *     provisioning step after a link re-renders them, so cards drawn with the
  *     pool host are never served after adoption.
- *   - index.ts `createPromptSources(...)`: `publicOrigin` is a getter. Note
- *     the main-agent prefix is cached on the first turn, so an origin adopted
- *     after a turn only shows once the cache is dropped.
+ *   - index.ts `createPromptSources(...)`: `publicOrigin` is a getter, read each
+ *     time a system prompt is built. A session already open keeps the origin it
+ *     opened with.
  *   - Action workers: the adopt route calls `restartWorkerWarmPool()`, so new
  *     workers fork with the updated env and run `loadConfig()` themselves
  *     (apps/actions/engine.ts `createWorkerProcess`, app-host/worker-runtime.ts).

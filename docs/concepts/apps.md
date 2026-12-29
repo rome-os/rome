@@ -21,7 +21,7 @@ Apps are the extension system. An app bundles related [agents](agents.md), [acti
 Each text about an app has one reader:
 
 - **`tagline`** in `app.yaml` is for people. It is the line on the app's share card.
-- **`description`** in `app.yaml` is for agents. It says only what the app does and when to use it, in at most 300 characters. The Concierge reads the [list of enabled apps](../architecture/concierge.md) with each description cut at that length. A longer one still installs, and an install from source answers with a warning for the author.
+- **`description`** in `app.yaml` is for agents. It says only what the app does and when to use it, in at most 300 characters. The Concierge and the main agent, in a task chat and in a run that an app or a routine starts, read the same [list of enabled apps](../architecture/concierge.md) with each description cut at that length. A longer one still installs, and an install from source answers with a warning for the author.
 - **The descriptions of its actions and skills** are for the agent that found the app and searches it. How to use the app goes there: what each one does, what it needs and what it answers.
 
 ## App ids

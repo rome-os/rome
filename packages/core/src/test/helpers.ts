@@ -613,7 +613,7 @@ export async function buildTestDeps(
   // explicitly (src/test/fixtures/agents/); a test that hits the default agent
   // path without doing so fails loudly with `Agent "main" not found`.
   const sessionRepository = new DrizzleSessionRepository(db);
-  const systemPrompts = createTestSystemPrompts({ apps: appCatalog });
+  const systemPrompts = createTestSystemPrompts();
   const codexAccountChangedListeners = new Set<() => void>();
   const codexAccountService: ModelAccount & CodexLogins = {
     async report() {

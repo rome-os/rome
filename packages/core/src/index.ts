@@ -1272,11 +1272,10 @@ async function main() {
 
   // Set once the email adapter is created (further down). Lets the main-agent
   // runtime context surface Rome's own provisioned inbox address, which is read
-  // live when the prefix is cached on the first turn (after boot/provision).
+  // live each time a system prompt is built.
   let emailAdapterRef: Pick<EmailAdapter, "getAddress"> | null = null;
   const systemPrompts = createSystemPrompts({
     sources: createPromptSources({
-      apps: appCatalog,
       // The provisioned inbox address lives on the live adapter (built from the
       // `inbox` grant); no settings fallback — the row carries pure config only.
       emailAddress: () => emailAdapterRef?.getAddress() || undefined,
@@ -1998,10 +1997,11 @@ async function main() {
       // Rome is connected to, read from Rome's own records and the
       // Composio services as last read: a hint for planning, read again by
       // the thread only when it changes.
-      turnHeaders: async ({ agentName, romeSessionId, steered, limited }) => {
+      turnHeaders: async ({ agentName, romeSessionId, inConversation, steered, limited }) => {
         const isConcierge = agentName === CONCIERGE_AGENT_ID || agentName === "concierge";
+        const readsInstance = !steered && !limited && (isConcierge || isCoreMainAgentId(agentName));
         const connections =
-          !steered && !limited && (isConcierge || isCoreMainAgentId(agentName))
+          readsInstance && inConversation
             ? await readConnectionsHeader({
                 connections: async () => [
                   ...(await registryServices(
@@ -2033,16 +2033,16 @@ async function main() {
                 },
               })
             : null;
-        // The Concierge's system prompt names no app: this list does. Every
-        // other core agent reads the apps in its system prompt.
-        const apps =
-          !steered && !limited && isConcierge
-            ? installedAppsBlock(appCatalog.listResolved())
-            : null;
+        // Both read the same list of apps, and so does a run no conversation
+        // holds, such as one an app or a routine starts: no system prompt
+        // names an app.
+        const apps = readsInstance ? installedAppsBlock(appCatalog.listResolved()) : null;
         // A Concierge chat's every turn and its tasks' open with the chat's
         // memory, one Rome starts itself, such as a wake-up, included, and so
         // does what is steered into one.
-        const memory = await concierge.memoryHeader(agentName, romeSessionId).catch(() => null);
+        const memory = inConversation
+          ? await concierge.memoryHeader(agentName, romeSessionId).catch(() => null)
+          : null;
         return joinHeaders([connections, apps, memory]);
       },
       // A renewal whose agent asks for it starts from a handoff (Concierge chats).
