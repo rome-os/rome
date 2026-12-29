@@ -692,6 +692,8 @@
   },
   "deviceMention": {
     "menuLabel": "设备",
+    "pageTitle": "选择设备",
+    "cancel": "取消",
     "thisDevice": "此设备"
   },
   "slashSkill": {

@@ -1,7 +1,8 @@
 // A device the guardian names in a message to the Concierge, a plain Markdown
 // link: `[@name](#rome-device=DEVICE_ID)` (docs/domains/chats.md#device-link).
-// The dashboard and the phone apps draw it as a chip. The id is the one the
-// `device:` actions take as their account.
+// The dashboard and the phone apps draw it as a chip, in the message and in
+// the message field. The id is the one the `device:` actions take as their
+// account.
 
 /** The start of the href of a link to a device, followed by the device's id. */
 export const DEVICE_LINK_HREF = "#rome-device=";
@@ -16,41 +17,38 @@ export function deviceOfLink(href: string | undefined): string | null {
   }
 }
 
-/** A device picked in the message field, where it reads `@label`. */
-export interface PickedDevice {
+/** A device as a link names it. */
+export interface LinkedDevice {
   id: string;
-  label: string;
+  name: string;
 }
 
-/**
- * The label a picked device gets in the field, which already names `picked`:
- * its name, or with a number when another device there has that name.
- */
-export function deviceLabel(name: string, id: string, picked: readonly PickedDevice[]): string {
-  // A bracket or a line break would end the link's text early.
-  const base = name.replace(/[[\]]/g, "").replace(/\s+/g, " ").trim() || "Device";
-  let label = base;
-  for (let n = 2; picked.some((other) => other.id !== id && other.label === label); n++) {
-    label = `${base} (${n})`;
+/** The link to a device. A bracket or a line break in its name would end the link's text early. */
+export function deviceLink({ id, name }: LinkedDevice): string {
+  const text = name.replace(/[[\]]/g, "").replace(/\s+/g, " ").trim() || "Device";
+  return `[@${text}](${DEVICE_LINK_HREF}${encodeURIComponent(id)})`;
+}
+
+const LINK = /\[@([^[\]\n]+)\]\((#rome-device=[^()\s]+)\)/g;
+
+/** `text` as its plain pieces and the devices its links name, in order. */
+export function splitDeviceLinks(text: string): (string | LinkedDevice)[] {
+  const parts: (string | LinkedDevice)[] = [];
+  let end = 0;
+  for (const match of text.matchAll(LINK)) {
+    const id = deviceOfLink(match[2]);
+    if (id === null) continue;
+    if (match.index > end) parts.push(text.slice(end, match.index));
+    parts.push({ id, name: match[1] });
+    end = match.index + match[0].length;
   }
-  return label;
+  if (end < text.length) parts.push(text.slice(end));
+  return parts;
 }
 
-/**
- * `text` with each `@label` of a picked device turned into its link. A label
- * that runs on into another word, such as one edited since, stays as text, and
- * so does an `@` inside a word, as in a mail address.
- */
-export function linkPickedDevices(text: string, picked: readonly PickedDevice[]): string {
-  if (picked.length === 0) return text;
-  const ids = new Map(picked.map(({ id, label }) => [label, id]));
-  // The longest label first, so `iPhone 17` is not read as `iPhone`.
-  const labels = [...ids.keys()]
-    .sort((a, b) => b.length - a.length)
-    .map((label) => label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return text.replace(
-    new RegExp(`(?<![A-Za-z0-9_])@(${labels.join("|")})(?![A-Za-z0-9_])`, "g"),
-    (_match, label: string) =>
-      `[@${label}](${DEVICE_LINK_HREF}${encodeURIComponent(ids.get(label)!)})`,
-  );
+/** `text` with each device link as `@name`: what a copy holds, and what pasted text becomes. */
+export function plainDeviceLinks(text: string): string {
+  return splitDeviceLinks(text)
+    .map((part) => (typeof part === "string" ? part : `@${part.name}`))
+    .join("");
 }

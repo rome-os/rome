@@ -15,6 +15,51 @@ export function clampTextareaHeight(el: HTMLTextAreaElement, maxHeight = TEXTARE
   el.style.overflowY = el.scrollHeight > maxHeight ? "auto" : "hidden";
 }
 
+// The textarea's own text layout, so the copy wraps at the same places.
+const COPIED_STYLES = [
+  "fontFamily",
+  "fontSize",
+  "fontWeight",
+  "fontStyle",
+  "lineHeight",
+  "letterSpacing",
+  "wordSpacing",
+  "textIndent",
+  "textTransform",
+  "paddingTop",
+  "paddingRight",
+  "paddingBottom",
+  "paddingLeft",
+  "borderTopWidth",
+  "borderRightWidth",
+  "borderBottomWidth",
+  "borderLeftWidth",
+  "tabSize",
+] as const;
+
+/** Gives `copy` the text layout of `el`, so the copy wraps where the field does. */
+export function copyTextLayout(el: HTMLTextAreaElement, copy: HTMLElement): CSSStyleDeclaration {
+  const computed = getComputedStyle(el);
+  for (const name of COPIED_STYLES) copy.style[name] = computed[name];
+  return computed;
+}
+
+/**
+ * Puts `text` in place of the field's text from `start` to `end` the way typing
+ * does: the browser fires the input event and records one undo step. The
+ * browser edits the focused element, so `el` takes the focus.
+ */
+export function replaceAsTyped(el: HTMLTextAreaElement, start: number, end: number, text: string) {
+  if (start === end && !text) return;
+  el.focus();
+  el.setSelectionRange(start, end);
+  if (typeof document.execCommand === "function") {
+    if (document.execCommand(text ? "insertText" : "delete", false, text)) return;
+  }
+  el.setRangeText(text, start, end, "end");
+  el.dispatchEvent(new InputEvent("input", { bubbles: true }));
+}
+
 /** Files pasted into the field join the attachments instead of pasting as text. */
 export function pasteFiles(
   event: ClipboardEvent<HTMLTextAreaElement>,

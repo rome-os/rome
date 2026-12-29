@@ -68,17 +68,33 @@ export function ago(iso: string, locale: string | undefined): string {
   return rtf.format(Math.ceil(seconds / 86_400), "day");
 }
 
+/**
+ * The devices with the computer the host page runs on as its app knows it: the app knows its
+ * state before Rome Cloud does, and has it before Rome Cloud lists it.
+ */
+export function withThisDevice(
+  devices: readonly NodeDevice[],
+  thisDevice: NodeThisDevice | null | undefined,
+): NodeDevice[] {
+  if (!thisDevice) return [...devices];
+  const { id, name, platform, state } = thisDevice;
+  const status = state === "connected" ? "connected" : "not_connected";
+  const isSelf = (device: NodeDevice) => device.id.toLowerCase() === id.toLowerCase();
+  return devices.some(isSelf)
+    ? devices.map((device) => (isSelf(device) ? { ...device, status } : device))
+    : [...devices, { id, name, platform, status }];
+}
+
 /** The devices in the order a list opens with: this computer, the connected ones, then the
  *  rest, each by name. */
-export function inDeviceOrder<Device extends NodeDevice>(
-  devices: readonly Device[],
-  thisDevice: Pick<NodeThisDevice, "id" | "state"> | null | undefined,
+export function inDeviceOrder(
+  devices: readonly NodeDevice[],
+  thisDevice: Pick<NodeThisDevice, "id"> | null | undefined,
   locale: string | undefined,
-): Device[] {
+): NodeDevice[] {
   const self = thisDevice?.id.toLowerCase();
-  const isSelf = (device: Device) => device.id.toLowerCase() === self;
-  const connected = (device: Device) =>
-    isSelf(device) ? thisDevice!.state === "connected" : device.status === "connected";
+  const isSelf = (device: NodeDevice) => device.id.toLowerCase() === self;
+  const connected = (device: NodeDevice) => device.status === "connected";
   return [...devices].sort(
     (a, b) =>
       Number(!isSelf(a)) - Number(!isSelf(b)) ||
@@ -341,12 +357,8 @@ export function NodeDevices({
   const byPeer = useMemo(() => (stats ? statsByPeer(stats) : new Map()), [stats]);
 
   // Only the account's devices show, so a removed device leaves even with recent activity.
-  // This computer shows before Rome Cloud lists it, under the name the app knows.
   const self = thisDevice?.id.toLowerCase();
-  const listed: NodeDevice[] =
-    thisDevice && !devices.some((device) => device.id.toLowerCase() === self)
-      ? [...devices, { id: thisDevice.id, name: thisDevice.name, platform: thisDevice.platform }]
-      : devices;
+  const listed = withThisDevice(devices, thisDevice);
   const showSetup = setup && ready && listed.length === 0;
   const statsOf = (device: NodeDevice): DeviceStats | undefined =>
     byPeer.get(device.id.toLowerCase());

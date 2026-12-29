@@ -399,9 +399,10 @@ A link to a [task chat](#task-chat) in a Concierge message, a Markdown link `[na
 
 A link to one of the guardian's devices in a message to the Concierge, a Markdown link `[@name](#rome-device=DEVICE_ID)`. It says which device the message is about. The Concierge uses that device and no other, and pastes the link into a [task chat](#task-chat)'s brief, so the task uses the same one. The id is the one the `device:` actions take as their account.
 
-- The composer of a [Concierge chat](#concierge-chat) writes it. Typing `@` there opens a menu of the devices the Devices page lists, read as that page reads them and in its order: this computer, the connected ones, then the rest, each by name. A device that is not connected says when it was last active and can still be picked, since a phone connects when its app opens. What follows the `@` filters the names. The menu opens only while a name matches, so any other `@` stays text and Enter still sends. It opens inside a sentence that has no spaces, but not inside a mail address.
-- In the field a picked device reads `@name`, and it becomes its link when the message sends. A name edited since stays text. A second device with the same name reads `@name (2)`. The [draft](#draft) keeps what was picked.
-- The dashboard and the phone apps draw it as an inline chip like a [task link](#task-link)'s, with a device icon and the name the device had when it was picked. It opens nothing and shows no status.
+- Only picking a device in the composer of a [Concierge chat](#concierge-chat) makes one. Typing `@` there offers the devices the Devices page lists, read as that page reads them and in its order: this computer, the connected ones, then the rest, each by name. A device that is not connected says when it was last active and can still be picked, since a phone connects when its app opens. An `@` inside a sentence that has no spaces offers them too, but not one inside a mail address.
+- On a wide screen the devices show in a menu above the field, and what follows the `@` filters their names. The menu is open only while a name matches, so any other `@` stays text and Enter still sends. On a phone, in the apps and in the browser, they show on a page of their own, which only a just typed `@` opens. Leaving the page keeps the `@` as text.
+- The message field holds a picked device as one block, an icon and the name. The cursor never rests inside it, one Backspace deletes it whole, and its text cannot be edited. The [draft](#draft) keeps it. A copy of it reads `@name`, and typed, dictated and pasted text is always plain text, also when it reads `@name` or holds a device's link.
+- The dashboard and the phone apps draw the link in the message the same way, with the name the device had when it was picked. It opens nothing and shows no status.
 - A message that names no device works as before. A visitor cannot read the devices, so a visitor chat has no menu.
 - In a push, a quote and an older app build, it reads as its text, and so it does in a message that goes out to a platform or by email.
 
@@ -497,7 +498,7 @@ One thing a participant said or did in a chat.
 
 ## Draft
 
-What the dashboard's message box holds for one chat before Send: the text, the attachments, the [reply](#chat-thread), the [comments](#comment), the picked skill, the [devices](#device-link) picked with `@`, and, for a chat not made yet, its picks.
+What the dashboard's message box holds for one chat before Send: the text, the attachments, the [reply](#chat-thread), the [comments](#comment), the picked skill, and, for a chat not made yet, its picks.
 
 - Each chat keeps one draft. Opening another chat and reloading the page keep it, and the chat shows it again when it opens. Unlike a [message](#message), a draft stays in the browser: Rome's server never sees it, and other devices and browsers do not share it.
 - A chat not made yet keeps a draft too. The New chat page keeps one, with its project or device folder and its agent. A [topic chat](#topic-chat) opened from the Concierge's plus keeps one, with the [working folders](#working-folder) picked on its blank page. The first send makes the chat, and the draft then belongs to that chat. A [voice conversation](../concepts/rome-cloud.md#voice-conversation) started there makes the chat too, and what was typed or attached waits in that chat, also when the page was left before the chat was made.

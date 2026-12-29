@@ -692,6 +692,8 @@
   },
   "deviceMention": {
     "menuLabel": "Devices",
+    "pageTitle": "Choose a device",
+    "cancel": "Cancel",
     "thisDevice": "This device"
   },
   "slashSkill": {

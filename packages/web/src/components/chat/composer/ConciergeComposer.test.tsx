@@ -7,6 +7,7 @@ import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import i18n from "@/i18n";
 import type { ChatComposerHandle, ChatComposerSnapshot } from "../ChatComposer";
 import { ConciergeComposer, type ConciergeComposerProps } from "./ConciergeComposer";
+import { PHONE_WIDE } from "@/lib/media-query";
 import { ReplyDraftHarness } from "../reply/reply-draft-harness";
 import type { DraftComment, ReplyTarget } from "../reply/reply-draft";
 
@@ -146,7 +147,7 @@ describe("ConciergeComposer", () => {
     expect(screen.queryByRole("button", { name: "Remove skill" })).toBeNull();
   });
 
-  describe("the @ menu of devices", () => {
+  describe("the devices an @ offers", () => {
     const devices = [
       { id: "tower", name: "Tower", platform: "linux", status: "not_connected" },
       { id: "pixel-a", name: "Pixel", platform: "android", status: "connected" },
@@ -157,13 +158,38 @@ describe("ConciergeComposer", () => {
       "/api/devices/last": () => Response.json({ devices }),
       "/api/devices": () => Response.json({ connection: "online", devices }),
     };
-    const open = (props?: Partial<ConciergeComposerProps>) => ({
-      ...renderComposer(props, undefined, undefined, undefined, routes),
-      box: screen.getByRole("textbox") as HTMLTextAreaElement,
-    });
+    const open = (props?: Partial<ConciergeComposerProps>) => {
+      const view = renderComposer(props, undefined, undefined, undefined, routes);
+      const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+      const drawn = () =>
+        [...document.querySelectorAll("[data-device-block]")].map((block) =>
+          block.textContent?.replace(/[\u2003\u2060]/g, "").trim(),
+        );
+      const sent = async (count = 1) => {
+        await waitFor(() => expect(view.onSend).toHaveBeenCalledTimes(count));
+        return view.onSend.mock.calls[count - 1][0].text;
+      };
+      return { ...view, box, drawn, sent };
+    };
+    const clipboard = (type: string, text = "") => {
+      const data = { "text/plain": text };
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, {
+        clipboardData: {
+          files: [],
+          types: [],
+          items: [],
+          getData: () => data["text/plain"],
+          setData: (_type: string, value: string) => {
+            data["text/plain"] = value;
+          },
+        },
+      });
+      return { event, data };
+    };
 
     it("lists connected devices first and sends the picked one as its link", async () => {
-      const { onSend, box } = open();
+      const { onSend, box, drawn, sent } = open();
       await userEvent.type(box, "把文件放到@");
       const options = await screen.findAllByRole("option");
       expect(options.map((option) => option.textContent)).toEqual([
@@ -174,38 +200,34 @@ describe("ConciergeComposer", () => {
       ]);
       await userEvent.keyboard("{Enter}");
       expect(onSend).not.toHaveBeenCalled();
-      expect(box.value).toBe("把文件放到@MacBook Pro ");
+      expect(drawn()).toEqual(["MacBook\u00a0Pro"]);
+      expect(box.value).not.toContain("@");
       expect(screen.queryByRole("listbox")).toBeNull();
       await userEvent.keyboard("{Enter}");
-      await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
-      expect(onSend.mock.calls[0][0].text).toBe("把文件放到[@MacBook Pro](#rome-device=mac)");
+      expect(await sent()).toBe("把文件放到[@MacBook Pro](#rome-device=mac)");
     });
 
     it("filters by name and tells two devices with one name apart", async () => {
-      const { onSend, box } = open();
+      const { box, drawn, sent } = open();
       await userEvent.type(box, "@pix");
       expect(await screen.findAllByRole("option")).toHaveLength(2);
       await userEvent.keyboard("{Tab}");
-      await userEvent.type(box, "to @pix");
+      await userEvent.keyboard("to @pix");
       await screen.findAllByRole("option");
       await userEvent.keyboard("{ArrowDown}{Enter}");
-      expect(box.value).toBe("@Pixel to @Pixel (2) ");
+      expect(drawn()).toEqual(["Pixel", "Pixel"]);
       await userEvent.keyboard("{Enter}");
-      await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
-      expect(onSend.mock.calls[0][0].text).toBe(
-        "[@Pixel](#rome-device=pixel-a) to [@Pixel (2)](#rome-device=pixel-b)",
-      );
+      expect(await sent()).toBe("[@Pixel](#rome-device=pixel-a) to [@Pixel](#rome-device=pixel-b)");
     });
 
     it("leaves an @ that names no device as text, and Enter sends it", async () => {
-      const { onSend, box } = open();
+      const { box, sent } = open();
       await userEvent.type(box, "@");
       await screen.findByRole("listbox");
       await userEvent.type(box, "someone");
       expect(screen.queryByRole("listbox")).toBeNull();
       await userEvent.keyboard("{Enter}");
-      await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
-      expect(onSend.mock.calls[0][0].text).toBe("@someone");
+      expect(await sent()).toBe("@someone");
     });
 
     it("stays closed after Escape until another @", async () => {
@@ -219,7 +241,75 @@ describe("ConciergeComposer", () => {
       expect(await screen.findByRole("listbox")).toBeTruthy();
     });
 
-    it("has no menu in a plain text box and reads no devices", async () => {
+    it("deletes a picked device whole and keeps the cursor out of it", async () => {
+      const { box, drawn } = open();
+      await userEvent.type(box, "to @mac");
+      await screen.findByRole("listbox");
+      await userEvent.keyboard("{Enter}");
+      const end = box.value.length - 1;
+      act(() => {
+        box.setSelectionRange(end - 3, end - 3);
+        document.dispatchEvent(new Event("selectionchange"));
+      });
+      expect(box.selectionStart).toBe(end);
+      act(() => {
+        const event = new InputEvent("beforeinput", {
+          inputType: "deleteContentBackward",
+          bubbles: true,
+          cancelable: true,
+        });
+        box.dispatchEvent(event);
+        expect(event.defaultPrevented).toBe(true);
+      });
+      expect(box.value).toBe("to  ");
+      expect(drawn()).toEqual([]);
+    });
+
+    it("copies a picked device as @name, and pastes a device's link as that text", async () => {
+      const { box, drawn } = open();
+      await userEvent.type(box, "to @mac");
+      await screen.findByRole("listbox");
+      await userEvent.keyboard("{Enter}");
+      box.select();
+      const cut = clipboard("cut");
+      act(() => void box.dispatchEvent(cut.event));
+      expect(cut.data["text/plain"]).toBe("to @MacBook Pro ");
+      expect(box.value).toBe("");
+      act(() => void box.dispatchEvent(clipboard("paste", "[@Mac](#rome-device=mac) hi").event));
+      expect(box.value).toBe("@Mac hi");
+      expect(drawn()).toEqual([]);
+    });
+
+    it("opens a page on a phone, for a just typed @ only", async () => {
+      rs.stubGlobal("matchMedia", (query: string) => ({
+        matches: query === PHONE_WIDE,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }));
+      try {
+        const { box, drawn, sent } = open();
+        await userEvent.type(box, "to @");
+        await screen.findByRole("dialog", { name: "Choose a device" });
+        await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        expect(box.value).toBe("to @");
+        expect(document.activeElement).toBe(box);
+        await userEvent.keyboard("m{Backspace}");
+        expect(screen.queryByRole("dialog")).toBeNull();
+
+        await userEvent.keyboard("{Backspace}@");
+        await userEvent.click(await screen.findByRole("button", { name: "Tower" }));
+        expect(document.activeElement).toBe(box);
+        expect(drawn()).toEqual(["Tower"]);
+        await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+        await userEvent.click(screen.getByRole("button", { name: "Send" }));
+        expect(await sent()).toBe("to [@Tower](#rome-device=tower)");
+      } finally {
+        rs.unstubAllGlobals();
+      }
+    });
+
+    it("has no devices in a plain text box and reads none", async () => {
       const { box } = open({ textOnly: true });
       await userEvent.type(box, "@");
       expect(screen.queryByRole("listbox")).toBeNull();
@@ -231,11 +321,12 @@ describe("ConciergeComposer", () => {
       const onSend = rs.fn(async (_snapshot: ChatComposerSnapshot): Promise<void> => {
         throw new Error("offline");
       });
-      const { box } = open({ onSend });
+      const { box, drawn } = open({ onSend });
       await userEvent.type(box, "@mac");
       await screen.findByRole("listbox");
       await userEvent.keyboard("{Enter}{Enter}");
-      await waitFor(() => expect(box.value).toBe("@MacBook Pro"));
+      await waitFor(() => expect(onSend).toHaveBeenCalledOnce());
+      await waitFor(() => expect(drawn()).toEqual(["MacBook\u00a0Pro"]));
       await userEvent.keyboard("{Enter}");
       await waitFor(() => expect(onSend).toHaveBeenCalledTimes(2));
       const sent = onSend.mock.calls.map(([snapshot]) => snapshot);

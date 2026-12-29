@@ -19,6 +19,7 @@ export {
   inDeviceOrder,
   NodeDeviceCard,
   NodeDevices,
+  withThisDevice,
   type NodeDeviceCardProps,
   type NodeDevicesProps,
 } from "./devices-overview.js";

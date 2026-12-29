@@ -586,8 +586,8 @@ button.rome-upgrade-row:hover {
    horizontal padding only, so it never makes the line taller, and a chip that
    starts a line has its fill start flush with the text under it; the mark sits
    inside the padding. Only the 14px mark carries colour. A status change
-   flashes the tint once. A device link (DeviceLink.tsx) is the same chip, with
-   nothing to open. */
+   flashes the tint once. A device link (DeviceLink.tsx) is the same chip with
+   rounder corners and nothing to open. */
 [data-task-link],
 [data-device-link] {
   display: inline;
@@ -601,6 +601,41 @@ button.rome-upgrade-row:hover {
   -webkit-box-decoration-break: clone;
   @apply rounded-4;
   transition: background-color 120ms ease;
+}
+
+[data-device-link] {
+  @apply rounded-8;
+}
+
+[data-device-link-at] {
+  font-size: 0;
+}
+
+/* A device in the message field, drawn under the field's own text
+   (use-device-blocks.tsx): the same chip. Its characters hold the room for the
+   mark and the space at both ends, so the fill adds no width of its own. */
+[data-device-block] {
+  position: relative;
+  background-color: color-mix(in oklab, var(--foreground) 7%, transparent);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  @apply rounded-8;
+}
+
+[data-device-block] > svg {
+  position: absolute;
+  top: calc(50% - 7px);
+  left: 0.25em;
+  width: 14px;
+  height: 14px;
+  color: var(--foreground);
+}
+
+/* Safari breaks a textarea's line at a space that must not break, and only
+   there: inside a device's name, and not where the text drawn under it does. */
+[data-device-blocks] + textarea {
+  -webkit-nbsp-mode: normal;
+  line-break: auto;
 }
 
 [data-task-link]:hover {

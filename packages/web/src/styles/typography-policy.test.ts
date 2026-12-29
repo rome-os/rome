@@ -33,7 +33,7 @@ describe("typography policy", () => {
     ]);
   });
 
-  it("keeps stylesheet sizes on role tokens or the approved unread-count token", () => {
+  it("keeps stylesheet sizes on role tokens or the approved exceptions", () => {
     // The two checks around this one read utilities and inline styles, so a
     // size written in a plain stylesheet would pass both unseen.
     const declarations = sourceFiles(sourceRoot)
@@ -47,7 +47,11 @@ describe("typography policy", () => {
 
     // The compact guardian count is an approved host-only exception in
     // docs/ui/component-roles.md. Every other stylesheet size uses a role.
-    expect(declarations).toEqual(["globals.css:font-size: var(--row-count-font-size)"]);
+    // A device link's `@` shows in no size, and a copy of the message still has it.
+    expect(declarations.sort()).toEqual([
+      "globals.css:font-size: 0",
+      "globals.css:font-size: var(--row-count-font-size)",
+    ]);
   });
 
   it("binds JavaScript font sizes to a role unless the API is numeric-only", () => {

@@ -1,4 +1,13 @@
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { copyTextLayout } from "./composer-field";
 import type { VoiceInputPreview } from "./use-voice-input";
 
 // Spoken text arrives in bursts. It is shown a character at a time at a
@@ -56,28 +65,6 @@ function useReveal(goal: string): string {
   return reduce ? goal : shown;
 }
 
-// The textarea's own text layout, so the copy wraps at the same places.
-const COPIED_STYLES = [
-  "fontFamily",
-  "fontSize",
-  "fontWeight",
-  "fontStyle",
-  "lineHeight",
-  "letterSpacing",
-  "wordSpacing",
-  "textIndent",
-  "textTransform",
-  "paddingTop",
-  "paddingRight",
-  "paddingBottom",
-  "paddingLeft",
-  "borderTopWidth",
-  "borderRightWidth",
-  "borderBottomWidth",
-  "borderLeftWidth",
-  "tabSize",
-] as const;
-
 /** How far the copy must scroll for the newest spoken character to show. */
 function newestInView(overlay: HTMLElement, last: HTMLElement | null): number {
   return last ? last.offsetTop + last.offsetHeight - overlay.clientHeight : 0;
@@ -94,20 +81,25 @@ function newestInView(overlay: HTMLElement, last: HTMLElement | null): number {
 export function VoiceInputSpokenText({
   textareaRef,
   preview,
+  draw = (text) => text,
 }: {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   preview: VoiceInputPreview | null;
+  /** Draws the field's own text around the spoken part, for a field that styles some of it. */
+  draw?: (text: string) => ReactNode;
 }) {
   if (!preview) return null;
-  return <SpokenOverlay textareaRef={textareaRef} preview={preview} />;
+  return <SpokenOverlay textareaRef={textareaRef} preview={preview} draw={draw} />;
 }
 
 function SpokenOverlay({
   textareaRef,
   preview: { value, start, end },
+  draw,
 }: {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   preview: VoiceInputPreview;
+  draw: (text: string) => ReactNode;
 }) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const lastRef = useRef<HTMLSpanElement>(null);
@@ -156,8 +148,7 @@ function SpokenOverlay({
     const overlay = overlayRef.current;
     const parent = overlay?.offsetParent;
     if (!el || !overlay || !parent) return;
-    const computed = getComputedStyle(el);
-    for (const name of COPIED_STYLES) overlay.style[name] = computed[name];
+    const computed = copyTextLayout(el, overlay);
     const place = () => {
       const box = el.getBoundingClientRect();
       const frame = parent.getBoundingClientRect();
@@ -220,7 +211,7 @@ function SpokenOverlay({
       }}
       className="absolute overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden text-foreground whitespace-pre-wrap break-words border-solid border-transparent [overflow-wrap:break-word]"
     >
-      {value.slice(0, start)}
+      {draw(value.slice(0, start))}
       {chars.map((char, i) => (
         <span
           // By position: a corrected character swaps in place without fading again.
@@ -231,7 +222,7 @@ function SpokenOverlay({
           {char}
         </span>
       ))}
-      {value.slice(end)}
+      {draw(value.slice(end))}
       {/* A trailing newline needs a character after it to take up its line, as in the field. */}
       {value.endsWith("\n") ? "\u200b" : null}
     </div>

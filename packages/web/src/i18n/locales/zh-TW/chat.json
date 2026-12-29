@@ -692,6 +692,8 @@
   },
   "deviceMention": {
     "menuLabel": "裝置",
+    "pageTitle": "選擇裝置",
+    "cancel": "取消",
     "thisDevice": "此裝置"
   },
   "slashSkill": {

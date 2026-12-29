@@ -1,12 +1,19 @@
 import { describe, expect, it } from "@rstest/core";
-import { deviceLabel, deviceOfLink, linkPickedDevices } from "@rome/api-types/device-link";
+import {
+  deviceLink,
+  deviceOfLink,
+  plainDeviceLinks,
+  splitDeviceLinks,
+} from "@rome/api-types/device-link";
 import { findDeviceToken } from "@/components/chat/composer/use-device-mention";
+import { DeviceBlocks } from "@/lib/device-blocks";
 // The phone apps read the same cases.
 import cases from "../../../../tests/fixtures/device-mentions.json";
 
-describe("linkPickedDevices", () => {
-  it.each(cases)("$case", ({ text, picked, sent }) => {
-    expect(linkPickedDevices(text, picked)).toBe(sent);
+describe("the devices in a message", () => {
+  it.each(cases)("$case", ({ text, parts, plain }) => {
+    expect(splitDeviceLinks(text)).toEqual(parts);
+    expect(plainDeviceLinks(text)).toBe(plain);
   });
 });
 
@@ -21,21 +28,48 @@ describe("deviceOfLink", () => {
   });
 });
 
-describe("deviceLabel", () => {
-  it("numbers a second device with one name, and keeps a device picked again", () => {
-    const picked = [{ id: "a", label: "iPhone" }];
-    expect(deviceLabel("iPhone", "b", picked)).toBe("iPhone (2)");
-    expect(deviceLabel("iPhone", "a", picked)).toBe("iPhone");
+describe("deviceLink", () => {
+  it("drops what would end the link's text", () => {
+    expect(deviceLink({ id: "a b", name: "Ray's [old]\nMac" })).toBe(
+      "[@Ray's old Mac](#rome-device=a%20b)",
+    );
+    expect(deviceLink({ id: "a", name: "[]" })).toBe("[@Device](#rome-device=a)");
+  });
+});
+
+describe("DeviceBlocks", () => {
+  it.each(cases)("shows and gives back: $case", ({ text, parts }) => {
+    const blocks = new DeviceBlocks();
+    const shown = blocks.show(text);
+    expect(blocks.links(shown)).toBe(text);
+    expect(blocks.show(blocks.links(shown))).toBe(shown);
+    expect(blocks.find(shown)).toHaveLength(
+      parts.filter((part) => typeof part !== "string").length,
+    );
   });
 
-  it("drops what would end the link's text", () => {
-    expect(deviceLabel("Ray's [old]\nMac", "a", [])).toBe("Ray's old Mac");
+  it("tells devices with one name apart, and shows one device the same each time", () => {
+    const blocks = new DeviceBlocks();
+    const a = blocks.run({ id: "a", name: "Pixel" });
+    expect(blocks.run({ id: "b", name: "Pixel" })).not.toBe(a);
+    expect(blocks.run({ id: "a", name: "Pixel" })).toBe(a);
+  });
+
+  it("finds what is left of a run cut at any place, and no device in it", () => {
+    const blocks = new DeviceBlocks();
+    blocks.run({ id: "a", name: "Mac" });
+    const run = blocks.run({ id: "b", name: "Mac 客厅" });
+    for (let length = 2; length < run.length; length++) {
+      const value = `on ${run.slice(0, length)}|`;
+      expect(blocks.find(value)).toEqual([]);
+      expect(blocks.remnant(value)).toEqual({ start: 3, end: 3 + length });
+    }
+    expect(blocks.remnant(`on ${run} and ${run}`)).toBeNull();
   });
 });
 
 describe("findDeviceToken", () => {
-  const find = (text: string, picked: { id: string; label: string }[] = []) =>
-    findDeviceToken(text, text.length, picked);
+  const find = (text: string) => findDeviceToken(text, text.length);
 
   it("finds an @ at the start, after a space and inside a sentence without spaces", () => {
     expect(find("@")).toEqual({ start: 0, query: "" });
@@ -47,13 +81,12 @@ describe("findDeviceToken", () => {
     expect(find("@MacBook Pro")).toEqual({ start: 0, query: "MacBook Pro" });
   });
 
-  it("finds none in a mail address, on another line, before a space or after a picked name", () => {
+  it("finds none in a mail address, on another line, before a space or after a picked device", () => {
     expect(find("ray@mac")).toBeNull();
     expect(find("@mac\nmini")).toBeNull();
     expect(find("@ mac")).toBeNull();
-    expect(find("@mac", [{ id: "a", label: "mac" }])).toBeNull();
-    expect(find("@mac ", [{ id: "a", label: "mac" }])).toBeNull();
-    expect(find("@macb", [{ id: "a", label: "mac" }])).toEqual({ start: 0, query: "macb" });
-    expect(findDeviceToken("@mac", 0, [])).toBeNull();
+    expect(find(`@${new DeviceBlocks().run({ id: "a", name: "@mac" })}`)).toBeNull();
+    expect(find(new DeviceBlocks().run({ id: "a", name: "@mac" }))).toBeNull();
+    expect(findDeviceToken("@mac", 0)).toBeNull();
   });
 });

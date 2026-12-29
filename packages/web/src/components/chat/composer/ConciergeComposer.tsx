@@ -8,7 +8,6 @@ import {
   useState,
 } from "react";
 import { ArrowUp, Paperclip, X } from "lucide-react";
-import { linkPickedDevices, type PickedDevice } from "@rome/api-types/device-link";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import type {
@@ -41,6 +40,7 @@ import { useSlashSkill } from "./use-slash-skill";
 import { SkillCommandChip, type SkillSelection } from "./SkillCommandChip";
 import { SlashSkillMenu } from "./SlashSkillMenu";
 import { DeviceMentionMenu } from "./DeviceMentionMenu";
+import { DeviceBlocksLayer, useDeviceBlocks } from "./use-device-blocks";
 import { useDeviceMention } from "./use-device-mention";
 import { useChatDraft, useSaveDraftField } from "./use-chat-draft";
 import { useSlotTap } from "./use-slot-tap";
@@ -151,11 +151,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     } = usePendingAttachments(draft.saved?.uploads);
     useSaveDraftField(saveDraft, "uploads", pendingUploads);
     useSaveDraftField(saveDraft, "skill", draftSkill);
-    const [pickedDevices, setPickedDevices] = useState<PickedDevice[]>(
-      () => draft.saved?.devices ?? [],
-    );
-    useSaveDraftField(saveDraft, "devices", pickedDevices);
     const textareaRef = useRef<HTMLTextAreaElement>(null);
+    // `inputText` is the message, with its device links. The field shows each as a block,
+    // so what reads or writes the field itself goes through `field`.
+    const field = useDeviceBlocks({ textareaRef, text: inputText, setText: setInputText });
     // An open topic chat's own name, shortened to fit the box's one line.
     const namedPlaceholder = useFittedPlaceholder(textareaRef, chatName, (name) =>
       t("concierge.placeholderIn", { name }),
@@ -163,18 +162,15 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     const fileInputRef = useRef<HTMLInputElement>(null);
     const textareaFocusedAtPressRef = useRef(false);
     const skillPicker = useSlashSkill({
-      inputText,
-      setInputText,
+      inputText: field.value,
+      setInputText: field.setValue,
       setDraftSkill,
       textareaRef,
       uploadInFlightRef,
     });
     const deviceMention = useDeviceMention({
       textareaRef,
-      value: inputText,
-      setValue: setInputText,
-      picked: pickedDevices,
-      setPicked: setPickedDevices,
+      blocks: field.blocks,
       enabled: !textOnly && !uploadInFlight,
     });
     // The last failed send, so a retry of the same input reuses its inputId.
@@ -187,13 +183,18 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       comments: string;
     } | null>(null);
 
+    const { keep } = draft;
+    const keepDraft = useCallback<typeof keep>(
+      (text, stop) => keep(field.blocks.links(text), stop),
+      [keep, field.blocks],
+    );
     const voice = useVoiceInput({
       textareaRef,
-      value: inputText,
-      setValue: setInputText,
+      value: field.value,
+      setValue: field.setValue,
       notice: draft.notice,
       setNotice: draft.setNotice,
-      keepDraft: draft.keep,
+      keepDraft,
       onSend: () => void runSendRef.current(),
     });
     const runSendRef = useRef<() => Promise<void>>(async () => {});
@@ -296,16 +297,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
         clearedAt = replyDraft?.clear();
       }
       try {
-        await invokeOnSend(
-          snapshotOf(
-            linkPickedDevices(text, pickedDevices),
-            uploads,
-            inputId,
-            replyTo,
-            skill?.name,
-            comments,
-          ),
-        );
+        await invokeOnSend(snapshotOf(text, uploads, inputId, replyTo, skill?.name, comments));
         failedSendRef.current = null;
         if (!clearsOptimistically) {
           // A comment or reply picked while the upload ran was not sent, so it stays.
@@ -327,11 +319,9 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
           // Text typed or dictated while the send was pending is newer than
           // what failed. Dictated words are not in the field until listening ends.
           setInputText((current) => (current === "" && !voiceActiveRef.current ? text : current));
-          sendEnded({ text, skill, devices: pickedDevices, reply: replyTo, comments }, false);
+          sendEnded({ text, skill, reply: replyTo, comments }, false);
           setPendingUploads(uploads);
           setDraftSkill(skill);
-          // A new list saves again with the text: the send emptied the draft.
-          setPickedDevices([...pickedDevices]);
           if (replyTo || comments.length > 0) replyDraft?.restore(replyTo, clearedAt, comments);
         }
       }
@@ -342,7 +332,6 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       setPendingUploads,
       removeSentUploads,
       draftSkill,
-      pickedDevices,
       invokeOnSend,
       snapshotOf,
       replyDraft,
@@ -363,7 +352,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
             const el = textareaRef.current;
             if (!el) return;
             if (options?.focus !== false) el.focus();
-            el.setSelectionRange(text.length, text.length);
+            el.setSelectionRange(el.value.length, el.value.length);
           });
         },
         setSkillSelection: (skill) => {
@@ -516,60 +505,77 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                 query={skillPicker.query}
                 onSelect={skillPicker.accept}
                 anchor={
-                  <textarea
-                    ref={textareaRef}
-                    value={inputText}
-                    onChange={(event) => {
-                      if (uploadInFlightRef.current) return;
-                      voice.noticeEdited();
-                      setInputText(event.target.value);
-                      if (!textOnly) {
-                        skillPicker.update(event.target.value, event.target.selectionEnd);
-                        deviceMention.update(event.target.value, event.target.selectionEnd);
+                  <div className="relative w-full">
+                    {voice.preview ? null : (
+                      <DeviceBlocksLayer
+                        textareaRef={textareaRef}
+                        value={field.value}
+                        draw={field.draw}
+                      />
+                    )}
+                    <textarea
+                      ref={textareaRef}
+                      value={field.value}
+                      onChange={(event) => {
+                        if (uploadInFlightRef.current) return;
+                        voice.noticeEdited();
+                        field.setValue(event.target.value);
+                        if (!textOnly) {
+                          skillPicker.update(event.target.value, event.target.selectionEnd);
+                          deviceMention.update(
+                            event.target.value,
+                            event.target.selectionEnd,
+                            (event.nativeEvent as InputEvent).inputType?.startsWith("insert"),
+                          );
+                        }
+                      }}
+                      onSelect={(event) => {
+                        if (textOnly) return;
+                        const el = event.currentTarget;
+                        skillPicker.update(el.value, el.selectionEnd);
+                        deviceMention.update(el.value, el.selectionEnd);
+                      }}
+                      // On a phone the keyboard needs the room the call's card takes.
+                      onFocus={() => {
+                        if (conversation.active && phoneWide) setCallFolded(true);
+                      }}
+                      onInput={(event) => clampTextareaHeight(event.currentTarget)}
+                      onKeyDown={(event) =>
+                        handleFieldKeyDown(event, {
+                          menus: [skillPicker, deviceMention],
+                          replyDraft,
+                          enterSends: !coarsePointer,
+                          voice,
+                          send: () => void runSend(),
+                        })
                       }
-                    }}
-                    onSelect={(event) => {
-                      if (textOnly) return;
-                      const el = event.currentTarget;
-                      skillPicker.update(el.value, el.selectionEnd);
-                      deviceMention.update(el.value, el.selectionEnd);
-                    }}
-                    // On a phone the keyboard needs the room the call's card takes.
-                    onFocus={() => {
-                      if (conversation.active && phoneWide) setCallFolded(true);
-                    }}
-                    onInput={(event) => clampTextareaHeight(event.currentTarget)}
-                    onKeyDown={(event) =>
-                      handleFieldKeyDown(event, {
-                        menus: [skillPicker, deviceMention],
-                        replyDraft,
-                        enterSends: !coarsePointer,
-                        voice,
-                        send: () => void runSend(),
-                      })
-                    }
-                    onPaste={(event) => {
-                      if (!textOnly) pasteFiles(event, addPendingFiles);
-                    }}
-                    placeholder={
-                      placeholder ??
-                      (pendingUploads.length > 0
-                        ? t("composer.placeholderWithUploads")
-                        : (namedPlaceholder ?? t("concierge.placeholder")))
-                    }
-                    rows={1}
-                    className="block w-full resize-none border-0 bg-transparent text-composer text-foreground placeholder:truncate placeholder:text-subtle-foreground focus:outline-none"
-                    style={{
-                      minHeight: "1lh",
-                      maxHeight: `${TEXTAREA_MAX_HEIGHT}px`,
-                    }}
-                    disabled={uploadInFlight}
-                    readOnly={voice.active}
-                  />
+                      onPaste={(event) => {
+                        if (!textOnly) pasteFiles(event, addPendingFiles);
+                      }}
+                      placeholder={
+                        placeholder ??
+                        (pendingUploads.length > 0
+                          ? t("composer.placeholderWithUploads")
+                          : (namedPlaceholder ?? t("concierge.placeholder")))
+                      }
+                      rows={1}
+                      className="relative block w-full resize-none border-0 bg-transparent text-composer text-foreground placeholder:truncate placeholder:text-subtle-foreground focus:outline-none"
+                      style={{
+                        minHeight: "1lh",
+                        maxHeight: `${TEXTAREA_MAX_HEIGHT}px`,
+                      }}
+                      disabled={uploadInFlight}
+                      readOnly={voice.active}
+                    />
+                  </div>
                 }
               />
               <DeviceMentionMenu mention={deviceMention} textareaRef={textareaRef} />
-              <VoiceInputSpokenText textareaRef={textareaRef} preview={voice.preview} />
+              <VoiceInputSpokenText
+                textareaRef={textareaRef}
+                preview={voice.preview}
+                draw={field.draw}
+              />
             </div>
             {voice.state === "listening" ? (
               <VoiceInputWaveform level={voice.level} className="flex-1 self-center" />
