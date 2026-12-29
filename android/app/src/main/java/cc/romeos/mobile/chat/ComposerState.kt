@@ -40,6 +40,8 @@ internal class ComposerState(
     val draft get() = Draft(text, files.picked, replyTo)
 
     private var opened = false
+    /** How many times an unsent message came back into the draft. */
+    private var returned = 0
     private var lastSnapshot = Draft("", emptyList())
     /** The live draft is read: edits are safe, even while interrupted sends wait for the server. */
     private var restored by mutableStateOf(drafts == null)
@@ -93,6 +95,7 @@ internal class ComposerState(
                 store.unsent(chat.sessionId, chat.sentIds)?.let { unsent ->
                     val merged = DraftStore.combined(listOf(draft, unsent.draft))
                     replace(store.adopt(chat.sessionId, merged, unsent.slots))
+                    returned++
                 }
                 ready = true
             } catch (e: DraftStore.ReadFailure) {
@@ -136,6 +139,12 @@ internal class ComposerState(
         }
     }
 
+    /** Whether no unsent message has come back into the draft since this call. */
+    fun unmixed(): () -> Boolean {
+        val before = returned
+        return { returned == before }
+    }
+
     /**
      * Puts a starting text (an app idea, a quote from an app) into the field, unsent, after what
      * it holds, for the guardian to finish. While the field takes no edits it waits.
@@ -168,6 +177,7 @@ internal class ComposerState(
     fun takeBack(previous: Draft) {
         val current = draft
         replace(if (current.isEmpty) previous else DraftStore.combined(listOf(previous, current)))
+        returned++
     }
 
     private fun replace(value: Draft) {

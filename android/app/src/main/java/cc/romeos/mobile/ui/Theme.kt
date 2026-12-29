@@ -62,6 +62,18 @@ internal class RomeColors(resources: Resources, dark: Boolean) {
         unread = resources.color(R.color.unread),
     )
 
+    val hold = HoldColors(
+        panel = resources.color(R.color.holdPanel),
+        rest = resources.color(R.color.holdRest),
+        restEdge = resources.color(R.color.holdRestEdge),
+        low = resources.color(R.color.holdLow),
+        high = resources.color(R.color.holdHigh),
+        edge = resources.color(R.color.holdEdge),
+        muted = resources.color(R.color.holdMuted),
+        cancel = resources.color(R.color.holdCancel),
+        shadow = resources.color(R.color.cardShadow),
+    )
+
     val settings = SettingsColors(
         page = resources.color(R.color.secondaryPage),
         card = resources.color(R.color.secondaryCard),
@@ -200,3 +212,21 @@ class SettingsColors(val page: Color, val card: Color, val fill: Color)
 @Composable
 @ReadOnlyComposable
 fun settingsColors(): SettingsColors = LocalRomeColors.current.settings
+
+/** Hold to talk's own colors: the field during a hold, and the arc's parts, gray at rest and bright under the finger. */
+@Immutable
+internal class HoldColors(
+    val panel: Color,
+    val rest: Color,
+    val restEdge: Color,
+    val low: Color,
+    val high: Color,
+    val edge: Color,
+    val muted: Color,
+    val cancel: Color,
+    val shadow: Color,
+)
+
+@Composable
+@ReadOnlyComposable
+internal fun holdColors(): HoldColors = LocalRomeColors.current.hold

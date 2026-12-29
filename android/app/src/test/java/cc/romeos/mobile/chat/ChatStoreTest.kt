@@ -1004,6 +1004,35 @@ class ChatStoreTest {
         assertEquals("editing first words\n\nrecover me", drafts.open("c1")!!.text)
     }
 
+    @Test fun wordsAreNotSentWithAnInterruptedSendThatComesBackAfterTheLastOfThem() = runBlocking {
+        val drafts = drafts()
+        val file = PickedFile(dir.upload("photo.jpg", "image/jpeg", byteArrayOf(1)), "")
+        // Files alone: the field's text does not show that they came back.
+        drafts.sending("c1", "one", "", listOf(file), null, fromComposer = true)
+        drafts.release("one")
+        drafts.flush()
+        val page = CountDownLatch(1)
+        holdPage = page
+        val chat = store(drafts)
+        chat.start()
+        val composer = chat.composer
+        composer.open()
+        try {
+            waitFor { composer.ready }
+            val unmixed = composer.unmixed()
+            assertTrue(composer.dictationWriter()("the last words"))
+            assertTrue(unmixed())
+            page.countDown()
+            waitFor { composer.files.picked.isNotEmpty() }
+            assertFalse(unmixed())
+            assertTrue("listening that starts now sends them all", composer.unmixed()())
+            assertEquals("the last words", composer.text)
+        } finally {
+            page.countDown()
+            chat.stop()
+        }
+    }
+
     @Test fun settingAsideOneBrokenSendKeepsTheLiveDraftAndTheOtherSend() = runBlocking {
         val drafts = drafts()
         drafts.sending("c1", "one", "one", emptyList(), null, fromComposer = true)
