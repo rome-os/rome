@@ -66,8 +66,16 @@ const request = z.strictObject({
 const receipt = z.object({
   prompt_tokens: count,
   completion_tokens: count,
-  prompt_tokens_details: z.object({ cached_tokens: count.optional() }).nullish(),
-  completion_tokens_details: z.object({ reasoning_tokens: count.optional() }).nullish(),
+  total_tokens: count.nullish(),
+  prompt_tokens_details: z
+    .object({ cached_tokens: count.nullish(), cache_write_tokens: count.nullish() })
+    .nullish(),
+  completion_tokens_details: z.object({ reasoning_tokens: count.nullish() }).nullish(),
+  prompt_cache_hit_tokens: count.nullish(),
+  cached_tokens: count.nullish(),
+  cache_read_input_tokens: count.nullish(),
+  cache_created_input_tokens: count.nullish(),
+  reasoning_tokens: count.nullish(),
 });
 const id = z.string();
 const tokens = z.strictObject({
@@ -174,7 +182,7 @@ export async function runOpenCodeTurn(
   let relay: Promise<void> | undefined;
   let partial = "";
   let upstreamFailed = false;
-  const receipts = new Map<number, z.infer<typeof receipt>>();
+  const receipts = new Map<number, AgentTokenUsage>();
   let checkpoint: AgentAccounting | undefined;
   function observe(frame: string, round: number) {
     if (!frame.includes('"usage"')) return;
@@ -192,13 +200,27 @@ export async function runOpenCodeTurn(
     const parsed = receipt.safeParse(value?.usage);
     if (!parsed.success) return;
     const r = parsed.data;
-    if (
-      (r.prompt_tokens_details?.cached_tokens ?? 0) > r.prompt_tokens ||
-      (r.completion_tokens_details?.reasoning_tokens ?? 0) > r.completion_tokens
-    )
-      return;
-    // Usage is cumulative within a request, additive across tool rounds.
-    receipts.set(round, r);
+    // Same counters as OpenCode 2.6.7 openai-chat: some upstreams bill reasoning separately.
+    const cached =
+      r.prompt_tokens_details?.cached_tokens ??
+      r.prompt_cache_hit_tokens ??
+      r.cached_tokens ??
+      r.cache_read_input_tokens ??
+      0;
+    const written =
+      r.prompt_tokens_details?.cache_write_tokens ?? r.cache_created_input_tokens ?? 0;
+    const reasoning =
+      r.completion_tokens_details?.reasoning_tokens ?? r.reasoning_tokens ?? undefined;
+    const extra = r.total_tokens === r.prompt_tokens + r.completion_tokens + (reasoning ?? 0);
+    const output = r.completion_tokens + (extra ? (reasoning ?? 0) : 0);
+    if (cached + written > r.prompt_tokens || (reasoning ?? 0) > output) return;
+    receipts.set(round, {
+      inputTokens: r.prompt_tokens - cached - written,
+      cacheReadTokens: cached,
+      cacheWriteTokens: written,
+      outputTokens: output,
+      reasoningTokens: reasoning,
+    });
     const usage: AgentTokenUsage = {
       inputTokens: 0,
       outputTokens: 0,
@@ -206,18 +228,24 @@ export async function runOpenCodeTurn(
       cacheWriteTokens: 0,
     };
     for (const row of receipts.values()) {
-      const cached = row.prompt_tokens_details?.cached_tokens ?? 0;
-      usage.inputTokens += row.prompt_tokens - cached;
-      usage.cacheReadTokens += cached;
-      usage.outputTokens += row.completion_tokens;
-      const reasoning = row.completion_tokens_details?.reasoning_tokens;
-      if (reasoning !== undefined) usage.reasoningTokens = (usage.reasoningTokens ?? 0) + reasoning;
+      usage.inputTokens += row.inputTokens;
+      usage.cacheReadTokens += row.cacheReadTokens;
+      usage.cacheWriteTokens += row.cacheWriteTokens;
+      usage.outputTokens += row.outputTokens;
+      if (row.reasoningTokens !== undefined)
+        usage.reasoningTokens = (usage.reasoningTokens ?? 0) + row.reasoningTokens;
     }
-    checkpoint = { provider: "opencode", model, stop: { reason: "error" }, usage };
+    checkpoint = {
+      provider: "opencode",
+      model,
+      stop: { reason: "error" },
+      context: { usedTokens: r.prompt_tokens },
+      usage,
+    };
     turn.checkpoint?.(checkpoint);
   }
   const upstream = new AbortController();
-  const streamSignal = AbortSignal.any([signal, upstream.signal]);
+
   let rejectTurn!: (error: Error) => void;
   const failure = new Promise<never>((_, reject) => {
     rejectTurn = reject;
@@ -249,7 +277,9 @@ export async function runOpenCodeTurn(
     timer = setTimeout(fail, 10_000);
     worker.send({ type: "interrupt", id }).catch(fail);
   }
-  async function forward(body: z.infer<typeof request>, step: number) {
+  async function forward(body: z.infer<typeof request>, step: number, complete: () => void) {
+    const transport = new AbortController();
+    const streamSignal = AbortSignal.any([signal, upstream.signal, transport.signal]);
     let size = 0;
     let pendingFrame = "";
     let tailComplete = false;
@@ -285,6 +315,9 @@ export async function runOpenCodeTurn(
         if (done) {
           tailComplete = true;
           if (!streamSignal.aborted) await worker.send({ type: "end", id, step }).catch(fail);
+          // A transport's return() can wait for cancellation. DONE settles the relay first.
+          complete();
+          transport.abort();
           return;
         }
       }
@@ -534,8 +567,16 @@ export async function runOpenCodeTurn(
           } as const;
           // A receipt can arrive before the child reports tokens, including during Stop.
           const accounting =
-            checkpoint && (receipts.size === step || !tokens)
-              ? { ...reported, usage: checkpoint.usage }
+            checkpoint &&
+            (!tokens ||
+              ((stopped || upstreamFailed) &&
+                receipts.size === step &&
+                (checkpoint.usage.inputTokens +
+                  checkpoint.usage.cacheReadTokens +
+                  checkpoint.usage.cacheWriteTokens >
+                  tokens.input + tokens.cache.read + tokens.cache.write ||
+                  checkpoint.usage.outputTokens > tokens.output + tokens.reasoning)))
+              ? { ...reported, context: checkpoint.context, usage: checkpoint.usage }
               : reported;
           if (upstreamFailed) {
             return {
@@ -562,7 +603,10 @@ export async function runOpenCodeTurn(
       if (body && consumed && !relay && !signal.aborted) {
         // A request can wait for delivery. Check the grant when it leaves Rome.
         if (grant && !grant.canRequest()) invalid();
-        relay = forward(body, step);
+        const requestBody = body;
+        relay = new Promise<void>((resolve) => {
+          void forward(requestBody, step, resolve).then(resolve, fail);
+        });
       }
     }
   }

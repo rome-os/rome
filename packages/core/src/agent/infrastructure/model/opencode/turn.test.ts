@@ -363,9 +363,35 @@ it("clears a streamed draft when the upstream cuts off before DONE", async () =>
   expect(f.seen.at(-1)).toMatchObject({ type: "text", content: "", turnPhase: "commentary" });
 });
 
-it("retains the receipt if Stop precedes the SDK token report", async () => {
+it.each([
+  [
+    {
+      prompt_tokens: 17,
+      completion_tokens: 3,
+      prompt_tokens_details: { cached_tokens: null },
+      completion_tokens_details: { reasoning_tokens: null },
+    },
+    { inputTokens: 17, outputTokens: 3 },
+  ],
+  [
+    {
+      prompt_tokens: 17,
+      completion_tokens: 3,
+      total_tokens: 22,
+      prompt_tokens_details: { cached_tokens: 5, cache_write_tokens: 2 },
+      completion_tokens_details: { reasoning_tokens: 2 },
+    },
+    {
+      inputTokens: 10,
+      cacheReadTokens: 5,
+      cacheWriteTokens: 2,
+      outputTokens: 5,
+      reasoningTokens: 2,
+    },
+  ],
+])("retains the receipt if Stop precedes the SDK token report %#", async (usage, expected) => {
   const f = fixture([accepted, consumed, request], async function* () {
-    yield 'data: {"usage":{"prompt_tokens":17,"completion_tokens":3}}\n\n';
+    yield "data: " + JSON.stringify({ usage }) + "\n\n";
   });
   const send = f.worker.send;
   f.worker.send = async (message, ...args) => {
@@ -380,6 +406,31 @@ it("retains the receipt if Stop precedes the SDK token report", async () => {
   };
   expect(await f.run()).toMatchObject({
     type: "result",
-    accounting: { stop: { reason: "interrupted" }, usage: { inputTokens: 17, outputTokens: 3 } },
+    accounting: { stop: { reason: "interrupted" }, usage: expected },
   });
+});
+
+it("preserves SDK detail when a complete gateway receipt lacks cache writes and reasoning", async () => {
+  const f = fixture([accepted, consumed, request, result], async function* () {
+    yield 'data: {"usage":{"prompt_tokens":17,"completion_tokens":7,"prompt_tokens_details":{"cached_tokens":5}}}\n\ndata: [DONE]\n\n';
+  });
+  expect((await f.run()).accounting?.usage).toEqual({
+    inputTokens: 10,
+    cacheReadTokens: 5,
+    cacheWriteTokens: 2,
+    outputTokens: 7,
+    reasoningTokens: 3,
+  });
+});
+
+it("settles DONE even when transport cleanup needs cancellation", async () => {
+  const f = fixture([accepted, consumed, request, result], async function* (_, signal) {
+    try {
+      yield "data: [DONE]\n\n";
+    } finally {
+      if (!signal.aborted)
+        await new Promise<void>((resolve) => signal.addEventListener("abort", () => resolve()));
+    }
+  });
+  expect(await f.run()).toMatchObject({ type: "result", content: "answer" });
 });
