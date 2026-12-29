@@ -134,6 +134,28 @@ class ShareLinkTest {
         }
     }
 
+    @Test fun `a link made but not taken yet is revoked when the picks change or share mode ends`() = test {
+        for (then in listOf(emptyList(), listOf("t1", "t2"))) {
+            requests.clear()
+            listed("t1")
+            link.create(null)
+            until { link.made != null }
+            link.pick(then)
+            assertNull(link.made)
+            until { "DELETE /chat/shares/tok" in requests }
+        }
+    }
+
+    @Test fun `a link the screen took is kept when share mode ends`() = test {
+        listed("t1")
+        link.create(null)
+        until { link.made != null }
+        link.made = null
+        link.pick(emptyList())
+        delay(200)
+        assertTrue(requests.none { it.startsWith("DELETE") })
+    }
+
     @Test fun `a refused link is an error, and a changed file lists the files again`() = test {
         listed("t1")
         shareStatus = 500

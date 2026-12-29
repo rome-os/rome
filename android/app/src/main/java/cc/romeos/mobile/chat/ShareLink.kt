@@ -41,7 +41,7 @@ class ShareLink(private val chatId: String, private val api: InstanceApi, privat
     var error by mutableStateOf<Int?>(null)
         private set
 
-    /** The link made, for the system share sheet to offer once. */
+    /** The link made, until the screen takes it for the system share sheet. New picks revoke one not taken. */
     var made by mutableStateOf<ChatShareLink?>(null)
 
     /** The files the guardian took off, by id. Every other one goes along. */
@@ -71,6 +71,11 @@ class ShareLink(private val chatId: String, private val api: InstanceApi, privat
         round += 1
         creating = false
         error = null
+        // The screen can be gone, or rebuilt in the background, before it takes the link.
+        made?.let { unseen ->
+            made = null
+            scope.launch { runCatching { api.revokeShare(unseen.id) } }
+        }
         listFiles()
     }
 

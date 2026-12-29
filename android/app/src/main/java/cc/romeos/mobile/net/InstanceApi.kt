@@ -730,7 +730,8 @@ class InstanceApi(
     /**
      * `POST /chat/sessions/:id/share`: makes a public link of these turns, with copies of `files`.
      * The link names the Agent `agentName`. `layout` is always empty, so a project panel the chat
-     * keeps, which opens every file of its project, never goes along. docs/domains/chats.md#share-link
+     * keeps, which opens every file of its project, never goes along. The answer waits for every
+     * copy, which large files make slow. docs/domains/chats.md#share-link
      */
     suspend fun shareChat(chatId: String, turnIds: List<String>, files: List<String>, agentName: String?): ChatShareLink {
         val body = buildMap<String, JsonElement> {
@@ -739,7 +740,7 @@ class InstanceApi(
             if (files.isNotEmpty()) put("files", JsonArray(files.map(::JsonPrimitive)))
             if (agentName != null) put("agentName", JsonPrimitive(agentName))
         }
-        return RomeJson.decodeFromString(call("/chat/sessions/${seg(chatId)}/share", "POST", JsonObject(body)))
+        return RomeJson.decodeFromString(call("/chat/sessions/${seg(chatId)}/share", "POST", JsonObject(body), slow = true))
     }
 
     /** A link's `url`, made absolute against the Rome when it is a path. */
