@@ -198,6 +198,7 @@ export class AppCatalog {
           iconAbsolutePath: resolveResult.iconAbsolutePath,
           includeSource: resolveResult.manifest.includeSource === true,
           hideInLauncher: resolveResult.manifest.hideInLauncher === true,
+          guardianOnly: resolveResult.manifest.guardianOnly === true,
           artifacts: resolveResult.artifacts,
           web: resolveResult.web,
           api: resolveResult.api,
@@ -231,6 +232,7 @@ export class AppCatalog {
         view.iconAbsolutePath = metadataResult.iconAbsolutePath;
         view.includeSource = metadataResult.includeSource;
         view.hideInLauncher = metadataResult.hideInLauncher;
+        view.guardianOnly = metadataResult.guardianOnly;
       }
     }
 

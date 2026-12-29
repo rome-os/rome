@@ -42,6 +42,7 @@ function buildResolvedApp(
       | "rootPath"
       | "includeSource"
       | "hideInLauncher"
+      | "guardianOnly"
       | "installedAt"
       | "web"
     >
@@ -54,6 +55,7 @@ function buildResolvedApp(
     firstParty: overrides?.firstParty ?? false,
     includeSource: overrides?.includeSource,
     hideInLauncher: overrides?.hideInLauncher,
+    guardianOnly: overrides?.guardianOnly,
     source: overrides?.source ?? { mode: "bundle", path: "/tmp/unused" },
     installedHash: "0".repeat(64),
     installedVersion: "0.0.1",
@@ -541,6 +543,61 @@ describe("GET /apps", () => {
         quiet: false,
         "user-skills": false,
       });
+    } finally {
+      testDb.close();
+    }
+  });
+
+  it("keeps a guardian-only app off a member's launcher and sidebar, and on the guardian's", async () => {
+    const testDb = createTestDb();
+    try {
+      const web = {
+        version: "0.0.1",
+        entry: "entry.js",
+        styles: [],
+        assetVersion: "abcdef123456",
+        displayName: "App",
+        manifestPath: "/tmp/unused/web-manifest.json",
+        distPath: "/tmp/unused",
+      };
+      const deps = {
+        ...(await buildTestDeps(testDb.db)),
+        appCatalog: catalogWith(
+          buildResolvedApp("books", undefined, {
+            guardianOnly: true,
+            web: { ...web, appId: "books" },
+          }),
+          buildResolvedApp("cards", undefined, { web: { ...web, appId: "cards" } }),
+        ),
+      };
+      const app = new Hono()
+        .use("*", sessionActorMiddleware(deps.db), entryStep(["member@example.com"]))
+        .route("/", appsRoutes(deps));
+      const member = `${VISITOR_COOKIE_NAME}=${createVisitorSession("acct-1", "member@example.com")}`;
+      const guardian = `${COOKIE_NAME}=${createSession("guardian-1")}`;
+      const listed = async (Cookie: string) => {
+        const res = await app.request("/apps", { headers: { Cookie } });
+        const body = (await res.json()) as {
+          apps: Array<{ id: string; isInLauncher: boolean; canPin: boolean }>;
+        };
+        return Object.fromEntries(
+          body.apps.map(({ id, isInLauncher, canPin }) => [id, { isInLauncher, canPin }]),
+        );
+      };
+      const pin = async (Cookie: string) =>
+        (await app.request("/sidebar/pins/app/books", { method: "PUT", headers: { Cookie } }))
+          .status;
+
+      const shown = { isInLauncher: true, canPin: true };
+      expect(await listed(member)).toEqual({
+        books: { isInLauncher: false, canPin: false },
+        cards: shown,
+      });
+      expect(await listed(guardian)).toEqual({ books: shown, cards: shown });
+      // Someone signed in as both is the guardian, as the app's API sees them.
+      expect(await listed(`${member}; ${guardian}`)).toEqual({ books: shown, cards: shown });
+      expect(await pin(member)).toBe(409);
+      expect(await pin(guardian)).toBe(200);
     } finally {
       testDb.close();
     }

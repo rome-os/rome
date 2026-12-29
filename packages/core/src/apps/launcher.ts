@@ -5,9 +5,13 @@
 export const SKILL_CARRIER_APP_ID = "user-skills";
 
 /**
- * Whether the app shows on the launcher: the Apps page, the sidebar, search
- * and the app picker. An app off the launcher still opens by URL.
+ * Whether the app shows on this viewer's launcher: the Apps page, the sidebar,
+ * search and the app picker. An app off the launcher still opens by URL.
  */
-export function isInLauncher(app: { appId: string; hideInLauncher?: boolean }): boolean {
+export function isInLauncher(
+  app: { appId: string; hideInLauncher?: boolean; guardianOnly?: boolean },
+  viewer: { isGuardian: boolean },
+): boolean {
+  if (app.guardianOnly === true && !viewer.isGuardian) return false;
   return app.appId !== SKILL_CARRIER_APP_ID && app.hideInLauncher !== true;
 }

@@ -42,6 +42,7 @@ import {
 } from "../../apps/app-permissions.js";
 import { GUARDIAN_ONLY, type Permission } from "../../access/permissions.js";
 import { resolveGuardianSession } from "../../access/guardian-session.js";
+import { currentSessionActor } from "../../access/session-actor.js";
 import type { LiveEventEmit } from "../../lib/live-event.js";
 import { resolveVisitorSession } from "../../access/visitor-session.js";
 import { mayEnter } from "../../access/entry.js";
@@ -99,10 +100,20 @@ export function deriveAppProjectPath(
 /** How the dashboard names its own pages in a sidebar pin. */
 const BUILTIN_PIN_ID = /^[a-z][a-z0-9-]{0,63}$/;
 
-/** Whether the sidebar can hold the app: a running app on the launcher with a page. */
-function canPinApp(view: ReturnType<AppCatalog["list"]>[number]): boolean {
+/** Whom the launcher is drawn for. A request that names no one gets what a member gets. */
+async function launcherViewer(): Promise<{ isGuardian: boolean }> {
+  return { isGuardian: (await currentSessionActor())?.kind === "guardian" };
+}
+
+/** Whether the viewer's sidebar can hold the app: a running app on their launcher with a page. */
+function canPinApp(
+  view: ReturnType<AppCatalog["list"]>[number],
+  viewer: { isGuardian: boolean },
+): boolean {
   const resolved = isResolvedApp(view) ? view : null;
-  return isInLauncher(view) && !!resolved?.web && deriveRuntimeStatusFromView(view) === "active";
+  return (
+    isInLauncher(view, viewer) && !!resolved?.web && deriveRuntimeStatusFromView(view) === "active"
+  );
 }
 
 function toInstalledAppCard(
@@ -110,6 +121,7 @@ function toInstalledAppCard(
   permission: Permission,
   capabilityDetails: AppArtifactDetails,
   visitorChat: boolean,
+  viewer: { isGuardian: boolean },
 ): InstalledAppCard {
   const resolved = isResolvedApp(view) ? view : null;
   const hasFrontend = !!resolved?.web;
@@ -156,9 +168,9 @@ function toInstalledAppCard(
     canUninstall: view.appId !== SYSTEM_APP_ID && !view.firstParty,
     includeSource: view.includeSource === true,
     hideInLauncher: view.hideInLauncher === true,
-    isInLauncher: isInLauncher(view),
+    isInLauncher: isInLauncher(view, viewer),
     canRemix: origin === "appstore" && view.state === "installed" && view.includeSource === true,
-    canPin: canPinApp(view),
+    canPin: canPinApp(view, viewer),
     canPublish:
       view.state === "installed" &&
       view.appId !== SYSTEM_APP_ID &&
@@ -535,12 +547,14 @@ export function appsRoutes(deps: ApiDeps): Hono {
       ...deps.actionLoader.getRegistryLoadFailures(),
       ...deps.skillCatalog.getRegistryLoadFailures(),
     ]);
+    const viewer = await launcherViewer();
     const cards = views.map((view) =>
       toInstalledAppCard(
         view,
         permissions.get(view.appId) ?? GUARDIAN_ONLY,
         artifactDetailsByApp.get(view.appId) ?? emptyArtifactDetails(),
         setting.chatApps.includes(view.appId),
+        viewer,
       ),
     );
 
@@ -894,7 +908,7 @@ export function appsRoutes(deps: ApiDeps): Hono {
   app.put("/sidebar/pins/:type/:id", (c) => setPinned(c, true));
   app.delete("/sidebar/pins/:type/:id", (c) => setPinned(c, false));
 
-  function setPinned(c: Context, pinned: boolean) {
+  async function setPinned(c: Context, pinned: boolean) {
     const type = c.req.param("type");
     const id = c.req.param("id") ?? "";
     if (type !== "app" && type !== "builtin") {
@@ -909,7 +923,9 @@ export function appsRoutes(deps: ApiDeps): Hono {
       if (pinned) {
         const view = deps.appCatalog.get(id);
         if (!view) return c.json({ error: `App "${id}" is not installed` }, 404);
-        if (!canPinApp(view)) return c.json({ error: `App "${id}" cannot be pinned` }, 409);
+        if (!canPinApp(view, await launcherViewer())) {
+          return c.json({ error: `App "${id}" cannot be pinned` }, 409);
+        }
       }
     } else if (!BUILTIN_PIN_ID.test(id)) {
       return c.json({ error: "Invalid built-in page id" }, 400);

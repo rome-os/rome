@@ -164,6 +164,8 @@ export interface RomeAppManifest {
   includeSource?: boolean;
   /** Keeps the app out of the dashboard launcher surfaces. */
   hideInLauncher?: boolean;
+  /** Keeps the app out of a member's launcher surfaces: its own API serves the guardian alone. */
+  guardianOnly?: boolean;
   /** Store version this app was remixed from, when present. */
   remix?: { listing: string; version: string };
   agents: RomeAppArtifactEntry[];

@@ -68,6 +68,7 @@ description: What it does and when to use it # For agents, ≤ 300 chars: they s
 appRoot: dist                    # Optional; defaults to source root if omitted
 includeSource: true              # Optional; publish src/ with the Store bundle
 hideInLauncher: true             # Optional; keep the app off the Apps page, sidebar, search, and app picker. It still opens by URL
+guardianOnly: true               # Optional; keep the app off those surfaces for members. Set it when the API refuses everyone but the guardian on every route; it does not check access itself
 remix:                            # Rome-managed lineage for a derived app
   listing: "@alice/calendar"
   version: 1.2.3
@@ -580,16 +581,19 @@ export function createApiHandler(ctx: RomeAppContext): RomeAppApiHandler {
   `{ kind: "guardian"; userId; via: "cookie" | "loopback" }` |
   `{ kind: "visitor"; accountId; email }` | `{ kind: "anonymous" }`.
   The host already enforces the app's access mode **before** dispatch: on a
-  private app only the guardian reaches the handler, on a shared app the
-  guardian and the allow-listed visitors, on a public app anyone. A request
+  private app the guardian and the members of this Rome reach the handler, on
+  a shared app the allow-listed visitors too, on a public app anyone. A member
+  arrives as `visitor`. A request
   that reaches the handler is already authorized to use the app, so most
   handlers need no caller check at all. Read `caller.kind` only when the app
   differentiates between the guardian and visitors — an owner-privileged
   route (settings writes, agent dispatch, destructive operations) gated with
   `if (request.caller.kind !== "guardian") return Response.json({ error: "forbidden" }, { status: 403 })`,
   or per-visitor data keyed on `caller.email`. Never gate the whole handler
-  this way — that rejects every visitor and public caller, so sharing the
-  app stops working.
+  this way — that rejects every member, visitor and public caller, so sharing
+  the app stops working. The exception is an app for data that only the guardian
+  may see: gate its whole handler, and set `guardianOnly: true` in `app.yaml` so
+  members do not see an app they cannot use.
   Never derive identity from headers yourself — the host strips identity
   headers (`X-Rome-User-Id`, `x-rome-visitor-*`) before dispatch, and on a
   public app any surviving header is attacker-controlled. In the web UI,

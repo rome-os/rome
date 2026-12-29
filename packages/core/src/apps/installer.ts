@@ -77,6 +77,7 @@ export type ResolveDisplayMetadataResult =
       iconAbsolutePath: string | undefined;
       includeSource: boolean;
       hideInLauncher: boolean;
+      guardianOnly: boolean;
     }
   | { ok: false; reason: string };
 
@@ -417,6 +418,7 @@ export class AppInstaller {
           iconCandidate !== undefined && safeIsFile(iconCandidate) ? iconCandidate : undefined,
         includeSource: manifest.includeSource === true,
         hideInLauncher: manifest.hideInLauncher === true,
+        guardianOnly: manifest.guardianOnly === true,
       };
     } catch (err) {
       return {
@@ -487,6 +489,7 @@ export class AppInstaller {
       appRoot: data.appRoot,
       includeSource: data.includeSource,
       hideInLauncher: data.hideInLauncher,
+      guardianOnly: data.guardianOnly,
       remix: data.remix,
       agents: (data.agents ?? []).map(normalizeArtifactEntry),
       actions: (data.actions ?? []).map(normalizeArtifactEntry),

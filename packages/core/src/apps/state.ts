@@ -39,6 +39,8 @@ export interface AppView extends Omit<AppEntry, "state"> {
   includeSource?: boolean;
   /** Passive manifest metadata: keep the app out of the launcher surfaces. */
   hideInLauncher?: boolean;
+  /** Passive manifest metadata: keep the app out of a member's launcher surfaces. */
+  guardianOnly?: boolean;
 }
 
 export interface ResolvedArtifacts {

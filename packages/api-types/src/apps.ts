@@ -116,8 +116,8 @@ export interface InstalledAppCard {
   /** Projection of the installed app.yaml flag. Missing means false. Read `isInLauncher` instead. */
   hideInLauncher?: boolean;
   /**
-   * The app shows on the launcher: the Apps page, the sidebar, search and the
-   * app picker. The iOS app meets instances that predate the field.
+   * The app shows on the launcher of whoever asked: the Apps page, the sidebar,
+   * search and the app picker. The iOS app meets instances that predate the field.
    */
   isInLauncher: boolean;
   /** The app menu offers Remix. */
