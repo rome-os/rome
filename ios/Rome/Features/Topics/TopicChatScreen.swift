@@ -98,8 +98,8 @@ struct TopicChatScreen: View {
                 onUnarchive: unarchive,
                 onDelete: { title in retire(.delete, title) },
                 onOpenApp: headerOpenApp,
-                // A first message on its way makes the chat: a call then would make another.
-                onCall: readOnly || starting != nil ? nil : { callRequests += 1 }
+                // While the chat is being made, a call would make another.
+                onCall: readOnly || starting != nil || startingVoice ? nil : { callRequests += 1 }
             )
         }
         .overlay(alignment: .top) {
