@@ -216,7 +216,7 @@ export function conciergeRoutes(
   // Starts a topic chat for the caller that follows the default provider, with
   // the working folders it names, an app chat when the body names an app. With
   // `main: true` and an app it opens the caller's app main chat instead: 200
-  // with the one they have, 201 with a new one. 404 without the Concierge
+  // with the one they have, unarchived if it was archived, 201 with a new one. 404 without the Concierge
   // service; 400 with the reason for a folder that fails its check or an app
   // it cannot open beside the chat.
   app.post("/concierge/chats", async (c) => {

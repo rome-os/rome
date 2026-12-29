@@ -496,6 +496,25 @@ describe("Ask Rome on an app's own page", () => {
     }
   }, 10_000);
 
+  it("asks the server for the chat, which unarchives it, only once the drafts are read", async () => {
+    forgetChatDraftsForTests();
+    // A read that never ends.
+    rs.stubGlobal("indexedDB", { open: () => ({}) });
+    try {
+      const posted = renderPage(() => Response.json(chat));
+      await addNote("why so few?");
+      await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+      expect(posted).toEqual([]);
+      expect(JSON.parse(screen.getByTestId("location").textContent!).pathname).toBe(
+        "/apps/mirror/weekly",
+      );
+    } finally {
+      rs.unstubAllGlobals();
+      forgetChatDraftsForTests();
+      await resetChatDraftsForTests();
+    }
+  });
+
   it("keeps the card and its note when the chat cannot be opened", async () => {
     renderPage(() => Response.json({ error: "down" }, { status: 503 }));
 

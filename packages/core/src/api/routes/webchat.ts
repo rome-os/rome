@@ -3742,9 +3742,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     if (body.archived && isMainConciergeChat(lookup.session)) {
       return c.json({ error: "The main Concierge chat cannot be archived" }, 409);
     }
-    if (body.archived && isAppMainChat(lookup.session)) {
-      return c.json({ error: "An app's main chat cannot be archived" }, 409);
-    }
     const isTopic = isConciergeChat(lookup.session);
     // A repeated archive changes nothing, so a topic chat is not retired twice.
     if (body.archived && !lookup.session.archivedAt) {

@@ -467,9 +467,9 @@ private struct TopicChatHeader: View {
 /// What a topic chat's header "…" and its row's menu in the drawer offer for
 /// the chat itself, besides Share: a blank chat nothing yet; an archived one,
 /// as on the web, only Unarchive and Delete, since it is set up and pinned
-/// once it is back; an app's main chat, which the server never archives or
-/// deletes, and a chat on a connection, which stays while its platform has
-/// it, only Settings and Pin. A row's menu has Rename in place of Settings, for
+/// once it is back; an app's main chat, which the server never deletes, no
+/// Delete; a chat on a connection, which stays while its platform has it,
+/// only Settings and Pin. A row's menu has Rename in place of Settings, for
 /// a chat whose name is its owner's to change.
 struct TopicHeaderMenu: Equatable {
     enum Item: Hashable, CaseIterable { case settings, pin, rename, archive, unarchive, delete }
@@ -480,9 +480,11 @@ struct TopicHeaderMenu: Equatable {
         if blank {
             items = []
         } else if archived {
-            items = [.unarchive, .delete]
-        } else if appMain || onConnection {
+            items = appMain ? [.unarchive] : [.unarchive, .delete]
+        } else if onConnection {
             items = row ? [.pin] : [.settings, .pin]
+        } else if appMain {
+            items = (row ? [.pin] : [.settings, .pin]) + [.archive]
         } else {
             items = (row ? [.pin, .rename] : [.settings, .pin]) + [.archive, .delete]
         }

@@ -11,6 +11,12 @@
       "reason": "A linked app's page without chat controls",
       "pr": 4315,
       "server": "#4315"
+    },
+    {
+      "tier": "background",
+      "reason": "Archiving an app's main chat",
+      "pr": 4327,
+      "server": "#4327"
     }
   ]
 }

@@ -540,7 +540,7 @@ export interface ChatProps {
   /**
    * Whether this app chat is its app's app main chat
    * (docs/domains/chats.md#app-main-chat): its header shows the app, and it
-   * is never archived or deleted.
+   * is never deleted.
    */
   appMainChat?: boolean;
   /**
@@ -3241,8 +3241,8 @@ export function Chat({
           label: t("share.title", "Share chat"),
           run: () => enterShareMode(),
         },
-        // The main chat and an app main chat stay.
-        ...(isMainChat || appMainChat
+        // The main chat stays. An app main chat is archived, and never deleted.
+        ...(isMainChat
           ? []
           : [
               isArchived
@@ -3258,13 +3258,17 @@ export function Chat({
                     label: t("navbar.archive"),
                     run: () => void topicArchive.archive(),
                   },
-              {
-                key: "delete",
-                icon: <Trash2 />,
-                label: t("navbar.delete"),
-                destructive: true,
-                run: () => setDeleteConfirmOpen(true),
-              },
+              ...(appMainChat
+                ? []
+                : [
+                    {
+                      key: "delete",
+                      icon: <Trash2 />,
+                      label: t("navbar.delete"),
+                      destructive: true,
+                      run: () => setDeleteConfirmOpen(true),
+                    },
+                  ]),
             ]),
       ];
   const headerMenu: HeaderMenu = {
