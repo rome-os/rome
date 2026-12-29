@@ -690,8 +690,11 @@ internal class TopicActions(
         else if (!workspace.restoreTopic(chat.id, movingFollowsBack = false)) failed(R.string.unarchive_failed)
     }
 
+    /** Unarchive from the chat's own bar: it asks what the drawer's does. */
     fun restoreFromBar(chatId: String, onFailure: () -> Unit) = run {
-        if (!workspace.restoreTopic(chatId, movingFollowsBack = false)) onFailure()
+        val moved = workspace.topicWork(chatId)?.movedFollows.orEmpty()
+        if (moved.isNotEmpty()) asking = Ask.Restore(workspace.archived.value.firstOrNull { it.id == chatId } ?: ConciergeChat(chatId), moved)
+        else if (!workspace.restoreTopic(chatId, movingFollowsBack = false)) onFailure()
     }
 
     /** A task chat's, from its own menu: held here, so a failure is still said once the guardian has left the chat. */

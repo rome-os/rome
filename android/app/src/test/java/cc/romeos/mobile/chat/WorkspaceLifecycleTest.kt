@@ -102,6 +102,8 @@ class WorkspaceLifecycleTest {
                         holdTopic?.await(10, TimeUnit.SECONDS)
                         json("{}", topicCode)
                     }
+                    path == "/api/concierge/chats/moved/follows-and-tasks" ->
+                        json("""{"movedFollows":[{"source":"google","label":"Gmail","target":"me@example.com"}]}""")
                     // No live socket: a try to open it is all a test looks for.
                     path == "/ws/events" -> json("{}", 404)
                     path == "/api/concierge/chats" && request.method == "POST" -> json("""{"id":"new"}""")
@@ -671,6 +673,20 @@ class WorkspaceLifecycleTest {
         space.closeAgentPage()
         assertTrue(space.archived.value.isEmpty())
         assertEquals(1, count("/api/chat/sessions/old/archive"))
+    }
+
+    @Test fun unarchiveFromTheBarAsksAboutTheFollowsTheArchiveMoved() = runBlocking {
+        val space = workspace()
+        listedChats = """{"chats":[{"id":"moved","name":"Trip","archived":true}]}"""
+        space.refreshChats().join()
+        val actions = TopicActions(space, this) { error("Unexpected drawer failure") }
+        actions.restoreFromBar("moved") { error("Unarchive failed") }
+        withTimeout(5_000) { while (actions.asking == null) delay(10) }
+        val ask = actions.asking as TopicActions.Ask.Restore
+        assertEquals("Trip", ask.chat.name)
+        assertEquals("Gmail · me@example.com", ask.moved.single().name)
+        assertEquals(0, count("/api/chat/sessions/moved/archive"))
+        space.close()
     }
 
     @Test fun openingTheAgentPageRetriesFailedTasksOnce() {

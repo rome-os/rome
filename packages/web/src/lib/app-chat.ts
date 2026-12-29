@@ -89,22 +89,17 @@ export function appMainChatTarget(
 
 /**
  * Puts `comment` after the comments in chat `chatId`'s draft, so its composer
- * opens with it (docs/domains/chats.md#draft). It waits until the stored
- * drafts are read, so the comment joins the ones there rather than replacing
- * them, and answers false, adding nothing, when they cannot be read.
+ * opens with it (docs/domains/chats.md#draft). Call it once the stored drafts
+ * are read (`chatDraftsRead`), so the comment joins the ones there rather
+ * than replacing them.
  */
-async function addDraftComment(
-  chatId: string,
-  comment: Omit<DraftComment, "id">,
-): Promise<boolean> {
-  if (!(await chatDraftsRead())) return false;
+function addDraftComment(chatId: string, comment: Omit<DraftComment, "id">): void {
   const comments = loadChatDraft(chatId)?.comments ?? [];
   saveChatDraft(
     chatId,
     { comments: [...comments, { ...comment, id: randomUUID() }] },
     currentAuthEpoch(),
   );
-  return true;
 }
 
 /**
@@ -124,27 +119,26 @@ export function useOpenAppChat(): (
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   return useCallback(
-    (appId: string, page?: string, comment?: Omit<DraftComment, "id">) =>
-      openAppMainChat(appId).then(
-        async (chat) => {
-          if (comment && !(await addDraftComment(chat.id, comment))) {
-            toast.error(t("appChat.openFailed"));
-            return false;
-          }
-          // Listed before the page opens, so it opens as the app's chat at once.
-          listConciergeChatInCache(queryClient, chat);
-          void refreshTopicChats(queryClient);
-          // The open may have unarchived the chat, which may be the one on screen.
-          emitSessionsChanged();
-          const target = appMainChatTarget(chat, appId, page);
-          navigate(target.to, { state: target.state });
-          return true;
-        },
-        () => {
-          toast.error(t("appChat.openFailed"));
-          return false;
-        },
-      ),
+    async (appId: string, page?: string, comment?: Omit<DraftComment, "id">) => {
+      try {
+        // Before the open, which unarchives an archived chat: a comment that
+        // has no draft to go into opens nothing.
+        if (comment && !(await chatDraftsRead())) throw new Error("The drafts cannot be read");
+        const chat = await openAppMainChat(appId);
+        if (comment) addDraftComment(chat.id, comment);
+        // Listed before the page opens, so it opens as the app's chat at once.
+        listConciergeChatInCache(queryClient, chat);
+        void refreshTopicChats(queryClient);
+        // The open may have unarchived the chat, which may be the one on screen.
+        emitSessionsChanged();
+        const target = appMainChatTarget(chat, appId, page);
+        navigate(target.to, { state: target.state });
+        return true;
+      } catch {
+        toast.error(t("appChat.openFailed"));
+        return false;
+      }
+    },
     [navigate, queryClient, t],
   );
 }
