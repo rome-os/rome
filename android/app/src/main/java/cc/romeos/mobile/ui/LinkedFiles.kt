@@ -49,16 +49,18 @@ internal fun rememberChatLinks(
     notices: SnackbarHostState,
     openTask: (String) -> Unit,
     openApp: (id: String, page: String?, start: String?) -> Unit,
+    openConnections: (name: String?) -> Unit,
     openPage: (String) -> Unit,
 ): ChatLinkOpener {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val task by rememberUpdatedState(openTask)
     val app by rememberUpdatedState(openApp)
+    val connections by rememberUpdatedState(openConnections)
     val page by rememberUpdatedState(openPage)
     val preview = rememberFilePreview(api)
     return remember(api, context, notices) {
-        ChatLinkOpener(context, api, scope, notices, preview, openTask = { task(it) }, openApp = { id, at, start -> app(id, at, start) }) { page(it) }
+        ChatLinkOpener(context, api, scope, notices, preview, openTask = { task(it) }, openApp = { id, at, start -> app(id, at, start) }, openConnections = { connections(it) }) { page(it) }
     }
 }
 
@@ -71,6 +73,8 @@ internal class ChatLinkOpener(
     private val openTask: (String) -> Unit,
     /** One of the Rome's apps, full screen. */
     private val openApp: (id: String, page: String?, start: String?) -> Unit,
+    /** Settings › Connections, or the page of the service or account a link names. */
+    private val openConnections: (name: String?) -> Unit,
     /** A page of the Rome, in the app's web view with the session. */
     private val openPage: (String) -> Unit,
 ) : UriHandler {
@@ -85,6 +89,7 @@ internal class ChatLinkOpener(
             ChatLink.UnopenableFile -> say(R.string.cannot_open)
             is ChatLink.Page -> openPage(link.url)
             is ChatLink.App -> openApp(link.id, link.page, link.start)
+            is ChatLink.Connections -> openConnections(link.name)
             is ChatLink.Task -> openTask(link.chatId)
             ChatLink.Other -> openSystem(uri)
         }

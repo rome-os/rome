@@ -85,6 +85,19 @@ class ServiceConnections(
             return all.firstOrNull { it.kind == id } ?: all.asSequence().flatMap { it.otherWays }.firstOrNull { it.kind == id }
         }
 
+        /**
+         * The key of the page a link's `name` opens, as the dashboard reads it: a kind, the kind
+         * that holds it as another way, or an account by its id, which has a page of its own only
+         * beside other accounts. Null when the list holds none of these.
+         */
+        fun pageKey(name: String): String? {
+            val all = kinds.orEmpty()
+            (all.firstOrNull { it.kind == name } ?: all.firstOrNull { kind -> kind.otherWays.any { it.kind == name } })?.let { return it.kind }
+            val id = current(name)
+            val holder = all.firstOrNull { kind -> kind.accounts.any { it.id == id } } ?: return null
+            return if (holder.accounts.size > 1) "${holder.kind}#$id" else holder.kind
+        }
+
         private val notConnected: List<ConnectionKind> get() = kinds.orEmpty().filter { it.accounts.isEmpty() }
 
         /** The list's rows in order: kinds that need the guardian, the connected ones, then Rome's own to add. */
@@ -117,20 +130,22 @@ class ServiceConnections(
 
     /**
      * Reads the list. `retrying` clears a failure first; a read on the timer keeps the failure
-     * on screen until a read succeeds. A reply older than one already shown is dropped.
+     * on screen until a read succeeds. A reply older than one already shown is dropped. Whether
+     * the list now shown is as fresh as this read.
      */
-    suspend fun load(retrying: Boolean = true) {
+    suspend fun load(retrying: Boolean = true): Boolean {
         if (retrying) _state.update { it.copy(failed = false) }
         val read = ++readsStarted
         val reply = runCatching { api.connectCall("GET", "/api/connections") }.getOrNull()
-        if (read <= newestShown) return
+        if (read <= newestShown) return true
         val kinds = reply?.takeIf { it.ok }?.let { ConnectionKind.list(it.body) }
         if (kinds == null) {
             if (_state.value.kinds == null) _state.update { it.copy(failed = true) }
-            return
+            return false
         }
         newestShown = read
         _state.update { it.copy(kinds = kinds, failed = false) }
+        return true
     }
 
     fun loadSoon() {

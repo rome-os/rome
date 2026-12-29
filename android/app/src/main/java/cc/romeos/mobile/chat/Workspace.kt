@@ -660,8 +660,9 @@ class Workspace(
 
     private val _settings = MutableStateFlow<List<SettingsPage>>(emptyList())
     /**
-     * The app's Settings while open: its pages, Settings itself first; empty while closed. Kept
-     * here, they outlive Activity recreation, which a new appearance starts.
+     * The app's Settings while open: its pages, Settings itself first, or the Connections page a
+     * link opens ([openConnections]); empty while closed. Kept here, they outlive Activity
+     * recreation, which a new appearance starts.
      */
     val settings: StateFlow<List<SettingsPage>> = _settings.asStateFlow()
 
@@ -759,7 +760,15 @@ class Workspace(
         openSettingsPage(SettingsPage.AiTools)
     }
 
-    /** Back from Settings' page on top; from Settings itself, it closes. */
+    /**
+     * Settings' sheet, starting on Connections, or on the page of the service or account `name`
+     * stands for: a link in a chat, or a connect card's Settings. Back and Close go to the chat.
+     */
+    fun openConnections(name: String? = null) {
+        setSettings(listOf(if (name == null) SettingsPage.Connections else SettingsPage.LinkedConnection(name)))
+    }
+
+    /** Back from Settings' page on top; from its first page, it closes. */
     fun settingsBack() {
         setSettings(_settings.value.dropLast(1))
     }

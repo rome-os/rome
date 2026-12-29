@@ -25,6 +25,9 @@ sealed interface SettingsPage {
     /** One service's page, by its key: a kind's id, or `kind#account` for one account of several. */
     data class Service(val key: String) : SettingsPage
 
+    /** The page of the service or account a tapped link names, by its kind or its account's id: Settings' first page then. */
+    data class LinkedConnection(val name: String) : SettingsPage
+
     /** Team: who else uses this Rome. */
     data object Team : SettingsPage
 

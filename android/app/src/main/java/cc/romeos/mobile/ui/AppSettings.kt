@@ -49,6 +49,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -129,6 +130,7 @@ fun AppSettings(workspace: Workspace, app: AppModel, pages: List<SettingsPage>) 
                     SettingsPage.AiTools -> AiToolsPage(workspace)
                     SettingsPage.ChatGptLogin -> ChatGptLoginPage(workspace)
                     SettingsPage.Connections -> ConnectionsPage(workspace)
+                    is SettingsPage.LinkedConnection -> LinkedConnectionPage(workspace, page.name)
                     is SettingsPage.Service -> ServicePage(workspace, page.key)
                     SettingsPage.Team -> TeamPage(workspace)
                     SettingsPage.AiData -> AiDataPage(workspace)
@@ -159,9 +161,14 @@ internal fun SettingsPages(pages: List<SettingsPage>, onBack: () -> Unit, conten
         modifier = Modifier.background(settingsColors().page),
         onBack = onBack,
         entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
-        entryProvider = { page -> NavEntry(page, content = content) },
+        entryProvider = { page ->
+            NavEntry(page) { CompositionLocalProvider(LocalFirstPage provides (it == pages.firstOrNull())) { content(it) } }
+        },
     )
 }
+
+/** Whether the page is the sheet's first, whose Back closes the sheet: its frame then shows Close. */
+private val LocalFirstPage = compositionLocalOf { false }
 
 @Composable
 private fun SettingsMain(workspace: Workspace, app: AppModel) {
@@ -170,7 +177,7 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
     val release by workspace.release.collectAsStateWithLifecycle()
     val name by workspace.name.collectAsStateWithLifecycle()
     var confirmSignOut by rememberSaveable { mutableStateOf(false) }
-    SettingsPageScaffold(title = stringResource(R.string.settings), onClose = workspace::closeSettings) {
+    SettingsPageScaffold(title = stringResource(R.string.settings), onBack = workspace::settingsBack) {
         AccountCard(
             name = account?.name ?: name,
             avatarUrl = account?.avatarUrl,
@@ -252,7 +259,7 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
 }
 
 /**
- * The page frame of Settings and its pages: a title bar with Close (Settings) or Back (a page),
+ * The page frame of Settings and its pages: a title bar with Close (the first page) or Back,
  * the rows scrolling under it. A page that [fills] the screen can push its last rows to the bottom
  * with a weighted spacer.
  */
@@ -260,8 +267,7 @@ private fun SettingsMain(workspace: Workspace, app: AppModel) {
 @Composable
 internal fun SettingsPageScaffold(
     title: String,
-    onClose: (() -> Unit)? = null,
-    onBack: (() -> Unit)? = null,
+    onBack: () -> Unit,
     fills: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -271,9 +277,12 @@ internal fun SettingsPageScaffold(
             TopAppBar(
                 title = { Text(title) },
                 navigationIcon = {
-                    when {
-                        onClose != null -> IconButton(onClick = onClose) { Icon(RomeIcons.Close, contentDescription = stringResource(R.string.close)) }
-                        onBack != null -> IconButton(onClick = onBack) { Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back)) }
+                    IconButton(onClick = onBack) {
+                        if (LocalFirstPage.current) {
+                            Icon(RomeIcons.Close, contentDescription = stringResource(R.string.close))
+                        } else {
+                            Icon(RomeIcons.ArrowBack, contentDescription = stringResource(R.string.back))
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = settingsColors().page),
