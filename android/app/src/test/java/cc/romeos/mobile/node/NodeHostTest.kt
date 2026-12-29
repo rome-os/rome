@@ -15,12 +15,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -73,6 +75,16 @@ class NodeHostTest {
     private val upgrades = CopyOnWriteArrayList<Call>()
     private val credential = CloudCredential("romemob_token", "DEV-1")
     @Volatile private var cloudDown = false
+
+    /** The wait before the next try lasts until it is cut short. */
+    @Volatile private var endless = false
+
+    /** How far the host's clock is ahead. */
+    private val later = AtomicLong()
+
+    /** Runs before Rome Cloud says where the Gateway is. */
+    @Volatile private var lookup: suspend () -> Unit = {}
+    private val lookups = AtomicInteger()
     private val hold = CompletableDeferred<Unit>()
 
     /** A capability whose `slow.read` waits for [hold]. */
@@ -121,15 +133,20 @@ class NodeHostTest {
         capabilities = capabilities.toList(),
         kind = DeviceKind.Phone,
         deviceName = "Pixel",
-        gatewayUrl = { if (cloudDown) throw AuthException(AuthError.Network) else "ws://127.0.0.1:${gateway.port}/connect" },
+        gatewayUrl = {
+            lookups.incrementAndGet()
+            lookup()
+            if (cloudDown) throw AuthException(AuthError.Network) else "ws://127.0.0.1:${gateway.port}/connect"
+        },
         http = OkHttpClient.Builder().addInterceptor { chain ->
             upgrades.add(chain.call())
             chain.proceed(chain.request())
         }.build(),
         pause = {
             waits.add(it)
-            delay(5)
+            if (endless) awaitCancellation() else delay(5)
         },
+        nanoTime = { System.nanoTime() + later.get() },
     )
 
     /** Runs on the host's own thread, as the app runs it on the main one. */
@@ -274,23 +291,111 @@ class NodeHostTest {
         assertEquals(2, gateway.requestCount)
     }
 
-    @Test fun removedOrReplacedItStopsUntilItIsAskedAgain() {
+    @Test fun aNetworkThatArrivesEndsTheWaitAndLeavesAConnectionAlone() {
+        cloudDown = true
+        endless = true
+        val host = host()
+        on { host.setLive("device", true) }
+        serve(host)
+        runBlocking { withTimeout(5_000) { while (waits.isEmpty()) delay(5) } }
+        cloudDown = false
+        accept()
+        on { host.retry() }
+        host.awaits(NodeHost.Status.Online)
+        on { host.retry() }
+        ask(socket(), "device.status")
+        assertEquals("true", reply().payload.getValue("ok").jsonPrimitive.content)
+        assertEquals(1, gateway.requestCount)
+    }
+
+    @Test fun aRetryLeavesATryUnderWayAndFollowsOneThatFails() {
+        endless = true
+        val answer = CompletableDeferred<Unit>()
+        lookup = { answer.await() }
+        val host = host()
+        on { host.setLive("device", true) }
+        serve(host)
+        runBlocking { withTimeout(5_000) { while (lookups.get() == 0) delay(5) } }
+        on { host.retry() }
+        on { host.retry() }
+        assertEquals(1, lookups.get())
+        // It fails, and the next one does not wait, though this one's wait would never end.
+        lookup = {}
+        accept()
+        answer.completeExceptionally(AuthException(AuthError.Network))
+        host.awaits(NodeHost.Status.Online)
+        assertEquals(2, lookups.get())
+        // One that lands leaves nothing to follow: a later drop waits.
+        socket().close(1001, null)
+        runBlocking { withTimeout(5_000) { while (waits.isEmpty()) delay(5) } }
+        assertEquals(2, lookups.get())
+    }
+
+    @Test fun aRetryLeavesATryThatLandsAlone() {
+        endless = true
+        val answer = CompletableDeferred<Unit>()
+        lookup = { answer.await() }
         val host = host()
         accept()
         on { host.setLive("device", true) }
-        val serving = serve(host)
+        serve(host)
+        runBlocking { withTimeout(5_000) { while (lookups.get() == 0) delay(5) } }
+        on { host.retry() }
+        answer.complete(Unit)
+        host.awaits(NodeHost.Status.Online)
+        socket().close(1001, null)
+        runBlocking { withTimeout(5_000) { while (waits.isEmpty()) delay(5) } }
+        host.awaits(NodeHost.Status.Connecting)
+        assertEquals(1, lookups.get())
+    }
+
+    @Test fun replacedItComesBackAfterAWaitThatGrowsUntilOneHolds() {
+        val host = host()
+        accept(9)
+        on { host.setLive("device", true) }
+        serve(host)
+        val minute = 60_000L
+        repeat(7) { socket().close(4002, null) }
+        val held = socket()
+        host.awaits(NodeHost.Status.Online)
+        assertEquals(listOf(1, 2, 4, 8, 16, 30, 30).map { it * minute }, waits.toList())
+        later.set(TimeUnit.MINUTES.toNanos(10))
+        held.close(4002, null)
+        socket()
+        assertEquals(minute, waits.last())
+    }
+
+    @Test fun replacedItSaysSoAndLastsWhileItWaitsAndComesToTheFrontAtOnce() {
+        endless = true
+        val host = host()
+        accept()
+        on { host.setLive("device", true) }
+        serve(host)
         socket().close(4002, null)
         host.awaits(NodeHost.Status.Stopped(NodeStop.Superseded))
-        // The app comes to the front again.
-        on { serving.cancelAndJoin() }
+        assertTrue(host.status.value.lasts)
         accept()
+        on { host.retry() }
+        host.awaits(NodeHost.Status.Online)
+    }
+
+    @Test fun removedItStopsUntilItIsAskedAgain() {
+        val host = host()
+        accept()
+        on { host.setLive("device", true) }
         serve(host)
+        socket().close(4001, null)
+        host.awaits(NodeHost.Status.Stopped(NodeStop.Revoked))
+        assertFalse(host.status.value.lasts)
+        accept()
+        on { host.retry() }
         socket().close(4001, null)
         host.awaits(NodeHost.Status.Stopped(NodeStop.Revoked))
         // Or a switch is turned on.
         accept()
         on { host.setLive("device", true) }
         host.awaits(NodeHost.Status.Online)
+        assertTrue(waits.isEmpty())
         assertEquals(3, gateway.requestCount)
     }
 

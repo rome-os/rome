@@ -1,5 +1,6 @@
 package cc.romeos.mobile.node
 
+import android.os.SystemClock
 import androidx.annotation.MainThread
 import cc.romeos.mobile.auth.AuthException
 import cc.romeos.mobile.auth.CloudCredential
@@ -16,11 +17,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -51,14 +52,18 @@ class NodeHost(
     private val gatewayUrl: suspend () -> String?,
     http: OkHttpClient,
     private val pause: suspend (Long) -> Unit = ::delay,
-    private val nanoTime: () -> Long = System::nanoTime,
+    /** Counts the phone's sleep too, which `System.nanoTime` leaves out. */
+    private val nanoTime: () -> Long = SystemClock::elapsedRealtimeNanos,
 ) {
     sealed interface Status {
+        /** It is up, or comes back by itself. */
+        val lasts get() = this == Connecting || this == Online || this == Stopped(NodeStop.Superseded)
+
         data object Off : Status
         data object Connecting : Status
         data object Online : Status
 
-        /** Stopped for good, until the app comes to the front again or a switch is turned on. */
+        /** Stopped by the Gateway: one that was replaced comes back after a while, the other on [retry]. */
         data class Stopped(val why: NodeStop) : Status
     }
 
@@ -73,8 +78,8 @@ class NodeHost(
     /** Each capability's Live access, by its connection id. Kept with the sign-in, so sign-out forgets it. */
     val live: StateFlow<Map<String, Boolean>> = _live.asStateFlow()
 
-    /** Goes up when a switch is turned on after the Gateway stopped the connection: it is tried again. */
-    private val restarts = MutableStateFlow(0)
+    /** The connection is to be tried again without a wait ([retry]). */
+    private val asked = Channel<Unit>(Channel.CONFLATED)
 
     private val _recent = MutableStateFlow<List<NodeAuditEntry>>(emptyList())
 
@@ -92,7 +97,15 @@ class NodeHost(
         if (capability(id) == null) return
         store.set(key(id), if (on) "1" else null)
         _live.update { it + (id to on) }
-        if (on && _status.value is Status.Stopped) restarts.value++
+        if (on && _status.value is Status.Stopped) retry()
+    }
+
+    /**
+     * The app is in front, or the phone got a network: a connection that waits or was stopped is
+     * tried now. A try under way goes on, and should it fail the next one follows at once.
+     */
+    fun retry() {
+        if (_status.value is Status.Stopped || _status.value == Status.Connecting) asked.trySend(Unit)
     }
 
     /**
@@ -118,7 +131,7 @@ class NodeHost(
     /** Holds the connection while a Live access is on, until cancelled, which also cuts off the requests under way. */
     suspend fun serve(credential: CloudCredential) {
         try {
-            combine(_live.map { live -> live.values.any { it } }, restarts, ::Pair).distinctUntilChanged().collectLatest { (on, _) ->
+            _live.map { live -> live.values.any { it } }.distinctUntilChanged().collectLatest { on ->
                 if (on) run(credential) else _status.value = Status.Off
             }
         } finally {
@@ -126,9 +139,10 @@ class NodeHost(
         }
     }
 
-    /** Connects, serves, and connects again after a drop, until cancelled or told to stop. */
+    /** Connects, serves, and connects again after a drop, until cancelled. */
     private suspend fun run(credential: CloudCredential) {
         var attempt = 0
+        var replaced = 0
         while (true) {
             _status.value = Status.Connecting
             var openedAt: Long? = null
@@ -140,20 +154,38 @@ class NodeHost(
                     code = connection(url, credential.accessToken) {
                         openedAt = nanoTime()
                         _status.value = Status.Online
+                        // What was asked for on the way here is done.
+                        asked.tryReceive()
                     }
                 }
             } catch (_: AuthException) {
                 // Rome Cloud or the network failed: tried again below.
             }
-            NodeStop.of(code)?.let {
-                _status.value = Status.Stopped(it)
-                return
+            val held = openedAt?.let { nanoTime() - it } ?: 0
+            if (held >= STABLE_NANOS) replaced = 0
+            val stop = NodeStop.of(code)
+            if (stop != null) {
+                _status.value = Status.Stopped(stop)
+                // As the desktop app: only this app holds its sign-in, so what replaced it was most
+                // likely its own earlier handshake, which the Gateway finished late.
+                if (stop == NodeStop.Superseded) restCut(NodeBackoff.replacedMillis(replaced++)) else asked.receive()
+                attempt = 0
+                continue
             }
             // A connection that held for 30 seconds starts the backoff over.
-            openedAt?.let { if (nanoTime() - it >= HELD_NANOS) attempt = 0 }
+            if (held >= HELD_NANOS) attempt = 0
             _status.value = Status.Connecting
-            pause(NodeBackoff.millis(attempt++, Random.nextDouble()))
+            attempt = if (restCut(NodeBackoff.millis(attempt, Random.nextDouble()))) 0 else attempt + 1
         }
+    }
+
+    /** Waits, and says whether [retry] cut it short. */
+    private suspend fun restCut(millis: Long): Boolean = coroutineScope {
+        val rest = launch { pause(millis) }
+        select {
+            asked.onReceive { true }
+            rest.onJoin { false }
+        }.also { rest.cancel() }
     }
 
     private sealed interface Event {
@@ -309,6 +341,9 @@ class NodeHost(
         const val MAX_REQUESTS = 4
         private const val RECENT = 50
         private const val HELD_NANOS = 30_000_000_000L
+
+        /** How long a connection holds before the wait after a replaced one starts over. */
+        private const val STABLE_NANOS = 600_000_000_000L
 
         private fun key(id: String) = "connections.live.$id"
     }

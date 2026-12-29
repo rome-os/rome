@@ -32,6 +32,7 @@ import cc.romeos.mobile.node.DeviceConnections
 import cc.romeos.mobile.node.DeviceKind
 import cc.romeos.mobile.node.NodeAuditLog
 import cc.romeos.mobile.node.NodeHost
+import cc.romeos.mobile.node.PhoneService
 import cc.romeos.mobile.node.PhoneSession
 import cc.romeos.mobile.node.lands
 import cc.romeos.mobile.romeupdate.InstanceUpdater
@@ -214,10 +215,11 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     /** Who this phone's connections run for: the sign-in, and the Rome open with it. */
     private data class PhoneOwner(val credential: CloudCredential, val api: InstanceApi)
 
-    /** What runs while the guardian is signed in, a Rome is open and the app is in front; all of it stops together. */
+    /** What runs while the guardian is signed in and a Rome is open, in the background too ([PhoneService]); all of it stops together. */
     private val phoneSession = PhoneSession<PhoneOwner>(viewModelScope) { (credential, api) ->
         coroutineScope {
             launch { node.serve(credential) }
+            launch { Connectivity.arrivals(application).collect { node.retry() } }
             launch { connections.serve(credential.deviceSessionId.lowercase()) { api.lands(it) } }
         }
     }
@@ -367,16 +369,15 @@ class AppModel(application: Application) : AndroidViewModel(application) {
                 .distinctUntilChanged()
                 .collect { covered -> (_phase.value as? Phase.Ready)?.workspace?.cover(covered) }
         }
-        // The phone's connections follow the open Rome, the consent and the app's front, here and nowhere else.
+        // The phone's connections follow the open Rome and the consent, here and nowhere else.
         viewModelScope.launch {
-            combine(phase, aiConsent.given, front, ::Triple).collectLatest { (phase, given, inFront) ->
-                // The replies under way get ten seconds to go out, and a short look at another app stops nothing.
-                if (!inFront) delay(LEAVING_MILLIS)
+            combine(phase, aiConsent.given, ::Pair).collect { (phase, given) ->
                 val api = (phase as? Phase.Ready)?.workspace?.api
                 val credential = auth.deviceCredential
-                phoneSession.follow(if (inFront && given && api != null && credential != null) PhoneOwner(credential, api) else null)
+                phoneSession.follow(if (given && api != null && credential != null) PhoneOwner(credential, api) else null)
             }
         }
+        viewModelScope.launch { node.status.map { it.lasts }.distinctUntilChanged().collect { keepRunning() } }
         // The preview goes once the open decides on anything but its Rome.
         viewModelScope.launch {
             _phase.collect { phase ->
@@ -841,10 +842,17 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** The app goes on in the background while this phone is connected. Android lets that start only from the front, so each time it is there asks again. */
+    private fun keepRunning() {
+        if (node.status.value.lasts) PhoneService.start(getApplication()) else PhoneService.stop(getApplication())
+    }
+
     fun foreground(on: Boolean) {
         // Every workspace, the preview and one still opening too, follows it.
         front.value = on
         if (!on) return
+        node.retry()
+        keepRunning()
         update?.foreground()
         syncLanguage()
         if (accountPageOpen) {
@@ -904,6 +912,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        PhoneService.stop(getApplication())
         dropPreview()
         closeWorkspace()
         update?.close()
@@ -918,8 +927,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             return prefs.getString("installId", null) ?: UUID.randomUUID().toString().also { prefs.edit { putString("installId", it) } }
         }
 
-        /** How long the phone's connections go on after the app leaves the front. */
-        const val LEAVING_MILLIS = 10_000L
         /** How long a sign-out waits for the Rome to hear that this phone's connections are gone. */
         const val GOODBYE_MILLIS = 3_000L
         /** How long an open waits before it tries again, offline while a preview shows: longer each time. */

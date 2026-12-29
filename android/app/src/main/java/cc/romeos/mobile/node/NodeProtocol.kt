@@ -75,7 +75,7 @@ object GatewayUrl {
     }
 }
 
-/** The Gateway ended the connection for good: no reconnect. */
+/** The Gateway ended the connection, and not for a drop. */
 enum class NodeStop {
     /** The device was removed from the account. */
     Revoked,
@@ -97,4 +97,7 @@ enum class NodeStop {
 object NodeBackoff {
     /** 1 s, doubling to 60 s, scattered by 0.75 to 1.25 (`random` in 0..<1). */
     fun millis(attempt: Int, random: Double): Long = (min(60, 1 shl min(attempt, 6)) * 1000 * (0.75 + random * 0.5)).toLong()
+
+    /** After a connection was replaced: a minute, doubling to 30. */
+    fun replacedMillis(times: Int): Long = min(30, 1 shl min(times, 5)) * 60_000L
 }
