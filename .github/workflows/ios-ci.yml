@@ -11,6 +11,7 @@ on:
       - "design/colors.json"
       - "tests/fixtures/chat-links.md"
       - "tests/fixtures/chat-messages.json"
+      - "tests/fixtures/transcript-parts.json"
       - "tests/fixtures/vault-grants.json"
       - ".github/workflows/ios-ci.yml"
   push:
@@ -20,6 +21,7 @@ on:
       - "design/colors.json"
       - "tests/fixtures/chat-links.md"
       - "tests/fixtures/chat-messages.json"
+      - "tests/fixtures/transcript-parts.json"
       - "tests/fixtures/vault-grants.json"
       - ".github/workflows/ios-ci.yml"
   # Nightly, every voice input UI test, including the ones too long for each PR,

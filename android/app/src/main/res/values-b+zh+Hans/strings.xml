@@ -871,6 +871,7 @@
 
     <!-- Voice conversation, and Settings → Voice. -->
     <string name="voice_conversation">语音对话</string>
+    <string name="voice_conversation_took">语音对话 %1$s</string>
     <string name="mute">静音</string>
     <string name="unmute">取消静音</string>
     <string name="voice_conversation_end">结束语音对话</string>

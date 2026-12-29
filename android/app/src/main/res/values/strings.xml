@@ -88,6 +88,8 @@
     <string name="switch_sign_in_failed">%1$s sign-in failed, switched to %2$s</string>
     <string name="switch_unavailable">%1$s is temporarily unavailable, switched to %2$s</string>
     <string name="switch_quota">%1$s quota ran out, switched to %2$s</string>
+    <!-- A status line: the instance wrote its words. -->
+    <string name="status_line" translatable="false">%1$s</string>
     <string name="switch_to">Switched to %1$s</string>
     <string name="resend_failed">Couldn\'t send. Try again</string>
     <string name="stop_failed">Couldn\'t stop. Try again</string>
@@ -883,6 +885,8 @@
 
     <!-- Voice conversation, and Settings → Voice. -->
     <string name="voice_conversation">Voice conversation</string>
+    <!-- The line a voice conversation leaves in its chat: "Voice conversation 2:05". -->
+    <string name="voice_conversation_took">Voice conversation %1$s</string>
     <string name="mute">Mute</string>
     <string name="unmute">Unmute</string>
     <string name="voice_conversation_end">End the voice conversation</string>

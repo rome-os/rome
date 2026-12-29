@@ -102,7 +102,7 @@ private fun turnErrorHint(error: TurnError): String? = when (error.kind) {
     TurnError.Kind.Other -> null
 }
 
-/** The one faint centered line of the transcript: the chat moving to another model, or a failure card that settled (iOS `NoticeLine`). */
+/** The one faint centered line of the transcript: the chat moving to another model, a failure card that settled, or a status line (iOS `NoticeLine`). */
 @Composable
 fun NoticeLine(text: Words) {
     Text(

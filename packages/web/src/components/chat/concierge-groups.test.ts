@@ -122,6 +122,20 @@ describe("buildConciergeItems", () => {
     expect(items[2]).toMatchObject({ kind: "notice", call: { seconds: 125 } });
   });
 
+  it("keeps what a message holds beside a status line", () => {
+    const line = {
+      type: "status_line",
+      text: { en: "Paused", "zh-CN": "已暂停", "zh-TW": "已暫停" },
+    };
+    for (const other of [
+      { type: "error", error: "limit" },
+      { type: "text", content: "Done" },
+    ]) {
+      const message = { ...say("both", 0), content: JSON.stringify([other, line]) };
+      expect(shape(build([agentRow(message)]))).toEqual(["sep", "A:both"]);
+    }
+  });
+
   it("keeps the earlier model on a model-switch notice", () => {
     const items = build([
       {

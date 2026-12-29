@@ -914,6 +914,7 @@ private fun TranscriptRowView(
         )
         is TranscriptRow.Error -> TurnErrorCard(row.error, onSeeUsage = workspace::openSettings)
         is TranscriptRow.Notice -> NoticeLine(row.text)
+        is TranscriptRow.StatusLine -> NoticeLine(row.text)
         is TranscriptRow.ProviderFailure -> Box(card) { ProviderFailureCard(row.part, row.messageId, store, workspace) }
         is TranscriptRow.ProviderOutage -> ProviderOutageNotice(row.part)
         is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), onOpen = ::openOnWeb)
@@ -931,7 +932,7 @@ private fun TranscriptRowView(
 
 /** Space above a row: bubbles of one run sit close, everything else apart. */
 internal fun rowGap(row: TranscriptRow) = when (row) {
-    TranscriptRow.UnreadDivider, is TranscriptRow.Notice, is TranscriptRow.ProviderOutage -> 14.dp
+    TranscriptRow.UnreadDivider, is TranscriptRow.Notice, is TranscriptRow.StatusLine, is TranscriptRow.ProviderOutage -> 14.dp
     is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
     else -> 12.dp
 }

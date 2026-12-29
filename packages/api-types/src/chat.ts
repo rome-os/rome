@@ -4,6 +4,7 @@
 import type { MessagePart } from "@rome-os/app-runtime";
 import { z } from "zod";
 import type { ConciergeConnectEntry } from "./concierge.js";
+import type { AboutLanguage } from "./connection-about.js";
 import type { TraceErrorEvent } from "./trace-segments.js";
 
 export type {
@@ -441,6 +442,15 @@ export interface VoiceCallPart {
   seconds: number;
 }
 
+/** Host-written line: something that happened in the chat and is only words. `text` holds
+ * them in every language Rome writes, so a new line needs no client release. Every
+ * text-only status is one of these, never a part type of its own:
+ * docs/domains/chats.md#status-line. */
+export interface StatusLinePart {
+  type: "status_line";
+  text: Record<AboutLanguage, string>;
+}
+
 /** One part of a stored WebChat message's content. */
 export type TranscriptPart =
   | Exclude<MessagePart, { type: "text" | "widget" }>
@@ -454,7 +464,8 @@ export type TranscriptPart =
   | QuotaSwitchPart
   | ProviderFailurePart
   | ProviderOutagePart
-  | VoiceCallPart;
+  | VoiceCallPart
+  | StatusLinePart;
 
 /** The person or automation that sent a WebChat user message, resolved at load
  * time. Absent when no sender was recorded. Automation names the actual source;

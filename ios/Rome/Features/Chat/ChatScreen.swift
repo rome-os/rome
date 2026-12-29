@@ -463,8 +463,8 @@ struct ConciergeRow: View, Equatable {
             ErrorLine(error: error)
         case .notice(_, let text):
             NoticeLine(text: text)
-        case .voiceCall(_, let seconds):
-            NoticeLine(text: MessagePart.voiceCallText(seconds: seconds))
+        case .statusLine(_, let text):
+            NoticeLine(text: text)
         case .unreadDivider:
             UnreadDivider()
         }
