@@ -11,79 +11,103 @@ export const GITHUB_EVENT_HEADER = "x-github-event";
 /** Subscribes to every event, also those GitHub adds later. */
 export const EVERY_EVENT = "*";
 
-/** The events of GitHub's webhooks on a repository or an organization, the most used
- *  first: https://docs.github.com/webhooks/webhook-events-and-payloads */
-const EVENT_NAMES = [
-  "push",
-  "pull_request",
-  "pull_request_review",
-  "pull_request_review_comment",
-  "issues",
-  "issue_comment",
-  "workflow_run",
-  "workflow_job",
-  "check_suite",
-  "check_run",
-  "status",
-  "release",
-  "create",
-  "delete",
-  "deployment_status",
-  "branch_protection_configuration",
-  "branch_protection_rule",
-  "code_scanning_alert",
-  "commit_comment",
-  "custom_property",
-  "custom_property_values",
-  "dependabot_alert",
-  "deploy_key",
-  "deployment",
-  "deployment_protection_rule",
-  "deployment_review",
-  "discussion",
-  "discussion_comment",
-  "fork",
-  "gollum",
-  "issue_dependencies",
-  "issue_relates_to",
-  "label",
-  "member",
-  "membership",
-  "merge_group",
-  "meta",
-  "milestone",
-  "org_block",
-  "organization",
-  "package",
-  "page_build",
-  "personal_access_token_request",
-  "project",
-  "project_card",
-  "project_column",
-  "projects_v2",
-  "projects_v2_item",
-  "projects_v2_status_update",
-  "public",
-  "pull_request_review_thread",
-  "registry_package",
-  "repository",
-  "repository_advisory",
-  "repository_dispatch",
-  "repository_import",
-  "repository_ruleset",
-  "repository_vulnerability_alert",
-  "secret_scanning_alert",
-  "secret_scanning_alert_location",
-  "secret_scanning_scan",
-  "security_and_analysis",
-  "sponsorship",
-  "star",
-  "sub_issues",
-  "team",
-  "team_add",
-  "watch",
-  "workflow_dispatch",
-];
+/** When each event of GitHub's webhooks on a repository or an organization happens, the
+ *  most used first: https://docs.github.com/webhooks/webhook-events-and-payloads
+ *  A person's own words for it, such as PR and CI, are what a search finds it by. */
+const EVENTS = {
+  push: "Commits were pushed to a branch, or a branch or tag was pushed or deleted.",
+  pull_request:
+    "A pull request (PR) was opened, closed, merged, reopened, edited, labeled or assigned, got new commits, or got a review request.",
+  pull_request_review:
+    "A pull request (PR) review was submitted: approved, changes requested or commented. Also when one is edited or dismissed.",
+  pull_request_review_comment:
+    "Someone commented on a line of a pull request's (PR) diff, or edited or deleted such a comment.",
+  issues:
+    "An issue was opened, closed, reopened, edited, labeled, assigned or added to a milestone.",
+  issue_comment:
+    "Someone commented on an issue, or in the conversation of a pull request (PR), or edited or deleted such a comment.",
+  workflow_run:
+    "A GitHub Actions workflow run (CI, build) was requested, started or completed, with its result, such as success or failure.",
+  workflow_job: "One job of a GitHub Actions workflow run (CI) was queued, started or completed.",
+  check_suite: "All the checks (CI) of a commit completed, with their result.",
+  check_run: "One check (CI) of a commit was created or completed, with its result.",
+  status:
+    "The commit status that an outside CI reports changed: pending, success, failure or error.",
+  release: "A release was published, created, edited, unpublished or deleted.",
+  create: "A branch or a tag was created.",
+  delete: "A branch or a tag was deleted.",
+  deployment_status:
+    "A deployment (deploy) got a new status, such as success or failure of a deploy to production.",
+  branch_protection_configuration: "All branch protections of a repository were turned on or off.",
+  branch_protection_rule: "A branch protection rule was created, edited or deleted.",
+  code_scanning_alert:
+    "A code scanning security alert was created, fixed, closed or reopened, or appeared in another branch.",
+  commit_comment: "Someone commented on a commit.",
+  custom_property: "An organization's custom property was defined, changed or deleted.",
+  custom_property_values: "The custom property values of a repository changed.",
+  dependabot_alert:
+    "A Dependabot security alert on a vulnerable dependency was created, fixed, dismissed or reopened.",
+  deploy_key: "A deploy key was added to a repository or removed.",
+  deployment: "A deployment (deploy) was created.",
+  deployment_protection_rule:
+    "A deployment (deploy) waits for a protection rule to let it through.",
+  deployment_review: "A deployment (deploy) waits for approval, or was approved or rejected.",
+  discussion: "A discussion was created, answered, closed, reopened, labeled or edited.",
+  discussion_comment: "Someone commented on a discussion, or edited or deleted such a comment.",
+  fork: "Someone forked a repository.",
+  gollum: "A wiki page was created or updated.",
+  issue_dependencies:
+    "An issue was marked as blocked by, or blocking, another issue, or the mark was removed.",
+  issue_relates_to: "An issue was linked to a related issue, or the link was removed.",
+  label: "A repository's label itself was created, edited, archived or deleted.",
+  member: "A collaborator was added to a repository, removed, or given other permissions.",
+  membership: "Someone was added to an organization's team, or removed.",
+  merge_group:
+    "The merge queue asked for checks on a group of pull requests (PRs), or removed the group.",
+  meta: "The webhook itself was deleted.",
+  milestone: "A milestone was created, closed, opened, edited or deleted.",
+  org_block: "An organization blocked or unblocked a user.",
+  organization:
+    "An organization was renamed or deleted, or a member was invited, added or removed.",
+  package: "A package was published or updated in GitHub Packages.",
+  page_build: "A GitHub Pages site was built, whether it worked or not.",
+  personal_access_token_request:
+    "Someone asked an organization to approve a personal access token, or the request was approved, denied or cancelled.",
+  project: "A classic project board was created, closed, reopened, edited or deleted.",
+  project_card: "A card on a classic project board was created, moved, edited or deleted.",
+  project_column: "A column of a classic project board was created, moved, edited or deleted.",
+  projects_v2: "An organization's project was created, closed, reopened, edited or deleted.",
+  projects_v2_item:
+    "An item in an organization's project was added, edited, moved or archived, such as when its status field changes.",
+  projects_v2_status_update:
+    "A status update on an organization's project was posted, edited or deleted.",
+  public: "A private repository was made public.",
+  pull_request_review_thread:
+    "A review comment thread of a pull request (PR) was resolved or unresolved.",
+  registry_package:
+    "A package was published or updated in GitHub Packages. GitHub recommends the package event instead.",
+  repository:
+    "A repository was created, deleted, archived, renamed, transferred, or made public or private.",
+  repository_advisory: "A security advisory of a repository was reported or published.",
+  repository_dispatch: "A custom event that someone sent through GitHub's API.",
+  repository_import: "The import of a repository into GitHub succeeded, failed or was cancelled.",
+  repository_ruleset: "A repository's ruleset was created, edited or deleted.",
+  repository_vulnerability_alert:
+    "A vulnerability alert on a dependency. GitHub is replacing it with dependabot_alert.",
+  secret_scanning_alert:
+    "A leaked secret, such as a key or token, was found in a repository, or its alert was resolved or reopened.",
+  secret_scanning_alert_location: "A known leaked secret was found in one more place.",
+  secret_scanning_scan: "A secret scan of a repository completed.",
+  security_and_analysis:
+    "A repository's security features, such as secret scanning, were turned on or off.",
+  sponsorship: "Someone started, changed or cancelled a GitHub sponsorship.",
+  star: "Someone starred a repository, or took the star back.",
+  sub_issues: "A sub-issue or a parent issue was added to an issue or removed.",
+  team: "An organization's team was created, edited or deleted, or its access to a repository changed.",
+  team_add: "A team was given access to a repository.",
+  watch: "Someone started watching a repository.",
+  workflow_dispatch: "Someone started a GitHub Actions workflow by hand.",
+};
 
 const TARGET_SCHEMA = {
   type: "object",
@@ -100,9 +124,9 @@ const TARGET_SCHEMA = {
 };
 
 export const GITHUB_EVENTS: readonly ServiceEventType[] = [
-  ...EVENT_NAMES.map((name) => ({
+  ...Object.entries(EVENTS).map(([name, happens]) => ({
     name,
-    description: `GitHub's \`${name}\` webhook event, on a repository or an organization. Its data is the webhook's payload.`,
+    description: `${happens} Its data is GitHub's webhook body.`,
     inputSchema: TARGET_SCHEMA,
   })),
   {
