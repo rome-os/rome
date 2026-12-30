@@ -7,6 +7,7 @@ import { checkConnectionEvents } from "./connection-events.js";
 const CONTRACT = "connections/connection-layer/connections.ts";
 const OFFERS =
   "services(): void; list(): void; tools(): void; accountFor(): void; callTool(): void; events(): void; listen(): void;";
+const BOOT = "await routineEngine.start();\nawait newMail.start();\nconnections.start();";
 const OLDER = 'import type { StoredSubscriptions } from "./stored-subscriptions.js";';
 
 let root: string;
@@ -14,7 +15,6 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "connection-events-"));
   write(CONTRACT, `export interface Connections { ${OFFERS} }`);
   write("connections/github/subscriptions.ts", OLDER);
-  write("concierge/new-mail.ts", OLDER);
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -44,7 +44,7 @@ describe("how core gets a service's events", () => {
     write("connections/connection-layer/following.ts", OLDER);
     write("routines/wait.test.ts", "connections.subscribe(id, to);");
     write("test/kit.ts", "connections.subscribe(id, to);");
-    write("index.ts", "const connections = new RomeConnections(deps);\nconnections.start();");
+    write("index.ts", `const connections = new RomeConnections(deps);\n${BOOT}`);
     write("connections/app.ts", 'let own: Pick<RomeConnections, "callToolOn">;');
     write("apps/catalog.ts", "appCatalog.subscribe(reload); events.subscribe(topic, name);");
     expect(checkConnectionEvents(root)).toEqual([]);
@@ -61,9 +61,20 @@ describe("how core gets a service's events", () => {
   });
 
   it("has a file that subscribes no more taken off the list", () => {
-    write("concierge/new-mail.ts", "connections.listen(source, on);");
+    write("connections/github/subscriptions.ts", "connections.listen(source, on);");
     expect(checkConnectionEvents(root)).toEqual([
-      expect.stringMatching(/^concierge\/new-mail\.ts subscribes no more/),
+      expect.stringMatching(/^connections\/github\/subscriptions\.ts subscribes no more/),
+    ]);
+  });
+
+  it.each([
+    ["after it", "await routineEngine.start();\nconnections.start();\nawait newMail.start();"],
+    ["unawaited", "await routineEngine.start();\nnewMail.start();\nconnections.start();"],
+    ["never", "await routineEngine.start();\n// await newMail.start();\nconnections.start();"],
+  ])("refuses a listener that starts %s", (_when, text) => {
+    write("index.ts", text);
+    expect(checkConnectionEvents(root)).toEqual([
+      expect.stringMatching(/^index\.ts must await newMail\.start\(\) before/),
     ]);
   });
 

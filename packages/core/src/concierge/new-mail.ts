@@ -1,27 +1,20 @@
-// Asks Connections for the new mail of every connected mailbox, whether or not anyone
-// follows it: routines and event waits listen for it and ask for nothing themselves.
-// Contract: docs/architecture/mail-watch.md.
+// Listens for the new mail of each mailbox that someone follows, so that its service sends
+// it. The mail itself is owed to the Concierge, which gets it from Events
+// (mail-subscriptions.ts). Contract: docs/architecture/mail-watch.md.
 
-import { Cause, Effect, Fiber, Option, Queue, Result } from "effect";
 import type {
-  Connection,
   Connections,
+  HeldConnection,
   HeldConnections,
-  NotRun,
+  Status,
 } from "../connections/connection-layer/connections.js";
-import { sameAccount } from "../connections/connection-layer/following.js";
-import type { StoredSubscriptions } from "../connections/connection-layer/stored-subscriptions.js";
 import { type PullConnections, pullOf } from "../connections/pull-actions.js";
 import { NO_RELAY } from "../connections/posted-events.js";
-import type { NoAnswer } from "../connections/service-adapter.js";
 import { createLogger } from "../logger.js";
 import type { MailAnswer, MailSource, MailStatus } from "./watch-sources.js";
 
 const log = createLogger("new-mail");
 
-/** How long it waits after a mailbox could not be subscribed to: twice as long each time. */
-const AGAIN_MS = 60_000;
-const LONGEST_MS = 60 * 60_000;
 const ADDRESS_MS = 30_000;
 
 interface Mailbox extends Pick<MailSource, "kind" | "label"> {
@@ -46,79 +39,145 @@ export const MAILBOXES: readonly Mailbox[] = [
   },
 ];
 
-/** The one subscription to an account's new mail, whoever asks for it. */
-export const newMailOf = ({ service, account }: Pick<Connection, "service" | "account">) => ({
-  id: `core:new-mail:${service}:${account.toLowerCase()}`,
-  service,
-  account,
-  event: "new_message",
-  args: {},
-});
+/** One mailbox that someone follows. */
+export interface FollowedMailbox {
+  /** The kind of its connection. */
+  source: string;
+  /** Its own address. Left out, it is every mailbox of the kind. */
+  target?: string;
+}
 
 export interface NewMailDeps {
-  connections: Pick<Connections, "list"> & Pick<StoredSubscriptions, "subscribe">;
-  /** Whether the subscription is stored. One that is needs no more asking: Connections
-   *  follows it by itself. */
-  subscribed(id: string): boolean;
+  connections: Pick<Connections, "listen">;
+  /** The mailboxes that someone follows now. */
+  followed(): Promise<readonly FollowedMailbox[]>;
   mailboxes: PullConnections;
   held: Pick<HeldConnections, "all">;
   /** The URL of Rome's relay mailbox. Null while there is none. */
   relayUrl(): Promise<string | null>;
 }
 
+const newMailOf = ({ service, account }: Pick<HeldConnection, "service" | "account">) => ({
+  service,
+  account,
+  event: "new_message",
+  args: {},
+});
+
 export class NewMail {
-  readonly #changed = Effect.runSync(Queue.sliding<void>(1));
-  #running?: Fiber.Fiber<never>;
+  /** The mailboxes it listens to, by connection. */
+  readonly #listening = new Map<string, { account: string; stop: () => void }>();
+  /** Empty until `start`. */
+  #followed: readonly FollowedMailbox[] = [];
+  #reads = 0;
+  /** The read that `#followed` is from. */
+  #readAt = 0;
   /** The address each mailbox gave last, by connection, for while it cannot say. */
   readonly #addresses = new Map<string, { address: string; turn: number }>();
   #turns = 0;
 
   constructor(private readonly deps: NewMailDeps) {}
 
-  /** Call it once `Connections` follows. */
-  start(): void {
-    this.#running ??= Effect.runFork(this.#keepSubscribed());
+  /** Await it before `Connections` starts, which ends at the service what nobody listens to.
+   *  Nothing stops it: a Rome that shuts down still wants the mail. */
+  start(): Promise<void> {
+    return this.followsChanged();
   }
 
-  async stop(): Promise<void> {
-    if (this.#running) await Effect.runPromise(Fiber.interrupt(this.#running));
+  /** For a follow that was made, changed or ended. */
+  async followsChanged(): Promise<void> {
+    const read = ++this.#reads;
+    const followed = await this.deps.followed();
+    // One that began later knows them better.
+    if (read < this.#readAt) return;
+    this.#readAt = read;
+    this.#followed = followed;
+    this.changed();
   }
 
-  /** For a connection that was made, fixed or renewed. */
+  /** For a connection that was made, fixed, renewed or ended. What it stops and starts again
+   *  in one turn, as for an account with a new name, asks the service for nothing. */
   changed(): void {
-    Queue.offerUnsafe(this.#changed, undefined);
+    const wanted = new Map(this.#wanted().map((each) => [each.connectionId, each]));
+    for (const [id, { account, stop }] of this.#listening) {
+      if (wanted.get(id)?.account === account) continue;
+      stop();
+      this.#listening.delete(id);
+    }
+    for (const [id, mailbox] of wanted) {
+      if (this.#listening.has(id)) continue;
+      const { service, account } = mailbox;
+      const status = (now: Status) => {
+        if (now.state === "broken")
+          log.warn("new mail of a followed mailbox does not come", {
+            service,
+            account,
+            reason: now.reason,
+          });
+      };
+      const stop = this.deps.connections.listen(newMailOf(mailbox), { status });
+      this.#listening.set(id, { account, stop });
+    }
+  }
+
+  /** The connected mailboxes that someone follows. */
+  #wanted(): HeldConnection[] {
+    const wanted = new Set<HeldConnection>();
+    const held = this.deps.held.all();
+    for (const { source, target } of this.#followed) {
+      const mailboxes = held.filter(({ kind }) => kind === source);
+      for (const each of target === undefined ? mailboxes : this.#at(target, mailboxes))
+        wanted.add(each);
+    }
+    return [...wanted];
+  }
+
+  /** The mailbox with this address. A mailbox that has not said its own yet, as after a boot,
+   *  is taken by its account, whose name can differ. When that finds none, it can be any of
+   *  them, and each is listened to until it says: a mailbox left out loses its mail. */
+  #at(target: string, mailboxes: HeldConnection[]): HeldConnection[] {
+    const address = target.toLowerCase();
+    const known = mailboxes.filter(
+      ({ connectionId }) => this.#addresses.get(connectionId)?.address.toLowerCase() === address,
+    );
+    if (known.length > 0) return known;
+    const silent = mailboxes.filter(({ connectionId }) => !this.#addresses.has(connectionId));
+    const named = silent.filter(({ account }) => account.toLowerCase() === address);
+    return named.length > 0 ? named : silent;
   }
 
   /** Each connected mailbox, and one that is not connected for a service without any. */
   sources(): MailSource[] {
     const held = this.deps.held.all();
-    return MAILBOXES.flatMap((mailbox): MailSource[] => {
-      const { kind, label } = mailbox;
+    return MAILBOXES.flatMap(({ kind, label }): MailSource[] => {
       const connected = held.filter((each) => each.kind === kind);
       if (connected.length === 0)
         return [
           {
             kind,
             label,
-            ensure: (dryRun) => this.ensure(mailbox, { dryRun }),
+            listen: async () => ({ ok: false, error: this.#notConnected(label).reason }),
             status: async () => this.#notConnected(label),
           },
         ];
       const name = nameIn(connected, label);
-      return connected.map(({ connectionId, account }) => ({
-        kind,
-        label,
-        connectionId,
-        address: this.#addresses.get(connectionId)?.address ?? account.toLowerCase(),
-        ensure: (dryRun) => this.ensure(mailbox, { account, dryRun }),
-        status: () => this.#statusOf(connectionId, label, name(account)),
-      }));
+      return connected.map((each) => {
+        const { connectionId, account } = each;
+        return {
+          kind,
+          label,
+          connectionId,
+          address: this.#addresses.get(connectionId)?.address ?? account.toLowerCase(),
+          listen: () => this.#listenTo(each),
+          status: () => this.#statusOf(connectionId, label, name(account)),
+        };
+      });
     });
   }
 
-  #notConnected(label: string): MailStatus {
+  #notConnected(label: string) {
     return {
-      status: "not_connected",
+      status: "not_connected" as const,
       reason: `${label} is not connected. Connect it in Settings → Connections.`,
     };
   }
@@ -137,8 +196,10 @@ export class NewMail {
       const turn = ++this.#turns;
       const account = await pull.address(AbortSignal.timeout(ADDRESS_MS));
       // One asked later knows it better.
-      if (turn > (this.#addresses.get(connectionId)?.turn ?? 0))
+      if (turn > (this.#addresses.get(connectionId)?.turn ?? 0)) {
         this.#addresses.set(connectionId, { address: account, turn });
+        this.changed();
+      }
       return { status: "ready", account };
     } catch (error) {
       return {
@@ -148,89 +209,21 @@ export class NewMail {
     }
   }
 
-  /**
-   * Subscribes to the new mail of `account`, or with `dryRun` only says whether Rome has.
-   * Without an account it is the service's only one. With several it is refused, as is a
-   * name that several have.
-   */
-  async ensure(
-    { service, label }: Mailbox,
-    { account, dryRun }: { account?: string; dryRun: boolean },
-  ): Promise<MailAnswer> {
-    const all = this.deps.connections.list().filter((each) => each.service === service);
-    const meant =
-      account === undefined ? all : all.filter((each) => sameAccount(each.account, account));
-    const [connection] = meant;
-    if (!connection)
-      return { ok: false, error: `${service}_not_connected: ${label} is not connected.` };
-    if (meant.length > 1)
-      return {
-        ok: false,
-        error: `${label} has more than one account, so name the one it is about: ${meant.map((each) => each.account).join(", ")}.`,
-      };
-    if (connection.state !== "working") {
-      const name = nameIn(all, label)(connection.account);
-      return {
-        ok: false,
-        error: `${service}_connection_broken: ${name} needs reconnecting. Ask the guardian to reconnect ${name} in Settings → Connections.`,
-      };
-    }
-    const there = this.deps.subscribed(newMailOf(connection).id);
-    if (dryRun) return { ok: true, subscription: there ? "active" : "inactive" };
-    const answer = await Effect.runPromise(Effect.result(this.#subscribe(connection)));
-    // A pass during this call took the mailbox for subscribed to.
-    if (Result.isFailure(answer)) this.changed();
-    return Result.isSuccess(answer)
-      ? { ok: true, subscription: there ? "existing" : "created" }
-      : { ok: false, error: messageOf(answer.failure) };
-  }
-
-  #subscribe(connection: Connection): Effect.Effect<void, NotRun | NoAnswer> {
-    const { id, ...to } = newMailOf(connection);
-    return this.deps.connections.subscribe(id, to);
-  }
-
-  #keepSubscribed(): Effect.Effect<never> {
-    /** Whether every mailbox that works is subscribed to. */
-    const pass = Effect.gen({ self: this }, function* () {
-      let all = true;
-      for (const connection of this.deps.connections.list()) {
-        const { service, account, state } = connection;
-        if (state !== "working" || !MAILBOXES.some((each) => each.service === service)) continue;
-        if (this.deps.subscribed(newMailOf(connection).id)) continue;
-        const answer = yield* Effect.result(this.#subscribe(connection));
-        if (Result.isSuccess(answer)) continue;
-        all = false;
-        log.warn("new mail not subscribed to", {
-          service,
-          account,
-          error: messageOf(answer.failure),
-        });
-      }
-      return all;
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.interrupt
-          : Effect.sync(() => {
-              log.error("new mail not subscribed to", { error: String(Cause.squash(cause)) });
-              return false;
-            }),
-      ),
-    );
-    return Effect.gen({ self: this }, function* () {
-      let wait = AGAIN_MS;
-      for (;;) {
-        // Before the pass, so that a change during it causes another.
-        yield* Queue.clear(this.#changed);
-        if (yield* pass) {
-          wait = AGAIN_MS;
-          yield* Queue.take(this.#changed);
-          continue;
-        }
-        const changed = yield* Effect.timeoutOption(Queue.take(this.#changed), wait);
-        wait = Option.isSome(changed) ? AGAIN_MS : Math.min(wait * 2, LONGEST_MS);
-      }
+  /** Answers once the service sends the mailbox's new mail, or why it does not. */
+  #listenTo(mailbox: HeldConnection): Promise<MailAnswer> {
+    return new Promise((resolve) => {
+      const stop = this.deps.connections.listen(newMailOf(mailbox), {
+        status: (now) => {
+          if (now.state === "working")
+            return resolve({
+              ok: true,
+              // After a read, so that a follow stored by then keeps the service sending.
+              release: () => this.followsChanged().finally(stop),
+            });
+          stop();
+          resolve({ ok: false, error: now.reason });
+        },
+      });
     });
   }
 }

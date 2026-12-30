@@ -180,3 +180,22 @@ it("goes on for one account while the other is broken, over a restart, and after
   expect(await arrive(ME, "m4")).toBe(400);
   expect(await arrive(WORK, "w3")).toBe(200);
 });
+
+it("asks for the mail of the followed mailbox only, and ends none of it at a restart", async () => {
+  const { gateway, arrive, told, asked, now, me, reboot } = await rome();
+  await now().follow({ source: "google", target: WORK });
+  expect([...gateway.watched]).toEqual([WORK]);
+  // One on its way when the watch ended is held back this long.
+  await pass(2 * 60_000);
+  expect(await arrive(ME, "m1")).toBe(400);
+  expect(await arrive(WORK, "w1")).toBe(200);
+  expect(told()).toEqual([`${WORK} w1`]);
+  asked();
+  await reboot();
+  expect(asked()).toEqual([]);
+  // A connection that changes is still not followed.
+  await now().connect({ id: me, token: ME });
+  expect(asked()).toEqual([]);
+  expect(await arrive(WORK, "w2")).toBe(200);
+  expect(told()).toEqual([`${WORK} w1`, `${WORK} w2`]);
+});

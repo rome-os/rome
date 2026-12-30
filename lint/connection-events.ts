@@ -2,7 +2,7 @@
 // (`Connections.listen`), and the connection layer subscribes for whoever listens.
 // Outside packages/core/src/connections/connection-layer/ and tests, only the files in
 // ALLOWED still subscribe by an id of their own, and what `Connections` offers is
-// exactly OFFERS. The public index of connections shows nothing of that layer.
+// exactly OFFERS. Whoever listens does so before that layer starts. The public index of connections shows nothing of that layer.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -19,12 +19,16 @@ const CONTRACT = `${LAYER}connections.ts`;
 const ALLOWED: Readonly<Record<string, string>> = {
   "connections/github/subscriptions.ts":
     "github_subscribe and github_unsubscribe, which apps installed from outside Rome call, and a wait on a GitHub event",
-  "concierge/new-mail.ts": "the tools that subscribe to the new mail of a mailbox",
 };
 
 /** What `Connections` offers. Of events, it lists them and lets others listen. A change here
  *  is a change of the design in rome-os/rome#4358. */
 const OFFERS = ["accountFor", "callTool", "events", "list", "listen", "services", "tools"];
+
+/** Where Rome starts, and who listens there. Each has to listen before the connection layer
+ *  starts, which ends at the service what nobody listens to. */
+const BOOT = "index.ts";
+const LISTENERS = ["routineEngine", "newMail"];
 
 const SUBSCRIBES = /\bStoredSubscriptions\b|\bstored-subscriptions\b/g;
 /** The class of the connection layer can subscribe too, so others name the methods they use. */
@@ -51,6 +55,7 @@ export function checkConnectionEvents(srcDir: string): string[] {
       findings.push(
         `${PUBLIC} shows a part of the connection layer. Its callers are given Connections by index.ts.`,
       );
+    if (file === BOOT) findings.push(...startedLate(text));
     const found = [SUBSCRIBES, CALLS, WHOLE_CLASS]
       .flatMap((pattern) => [...text.matchAll(pattern)])
       .sort((one, other) => one.index - other.index);
@@ -70,6 +75,18 @@ export function checkConnectionEvents(srcDir: string): string[] {
       `${CONTRACT}: Connections offers ${offers.join(", ")}, and by design it offers ${OFFERS.join(", ")}.`,
     );
   return findings;
+}
+
+/** Each listener that has not listened when the connection layer starts. */
+function startedLate(text: string): string[] {
+  const follows = /^\s*connections\.start\(\);/m.exec(text)?.index;
+  if (follows === undefined) return [`${BOOT} does not start the connection layer.`];
+  return LISTENERS.filter(
+    (name) => !new RegExp(`^\\s*await ${name}\\.start\\(\\);`, "m").test(text.slice(0, follows)),
+  ).map(
+    (name) =>
+      `${BOOT} must await ${name}.start() before connections.start(): what nobody listens to then is ended at its service.`,
+  );
 }
 
 /** The names the interface `Connections` has, in order, with what it extends. */

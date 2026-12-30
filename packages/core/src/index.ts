@@ -380,7 +380,7 @@ import { startFollowing } from "./concierge/following.js";
 import { createComposioServices } from "./concierge/composio-services.js";
 import { timezoneOfOwner } from "./concierge/follow-settings.js";
 import { startServiceFollows } from "./concierge/service-follows.js";
-import { MAILBOXES, NewMail, newMailOf } from "./concierge/new-mail.js";
+import { MAILBOXES, NewMail } from "./concierge/new-mail.js";
 import { createWatchSources } from "./concierge/watch-sources.js";
 import { ConnectionIntros } from "./concierge/connection-intros.js";
 import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
@@ -1546,13 +1546,6 @@ async function main() {
   // (`eventSources`).
   const eventSources = new EventSources({
     listSources: () => [
-      ...MAILBOXES.map((mailbox) => ({
-        appId: EVENT_PUBLISHER,
-        events: mailbox.topic,
-        keys: [],
-        ensure: ({ account }: { account?: string }) =>
-          newMail.ensure(mailbox, { account, dryRun: false }),
-      })),
       githubEvents.source(),
       ...appCatalog
         .listResolved()
@@ -2368,7 +2361,7 @@ async function main() {
 
   const newMail = new NewMail({
     connections,
-    subscribed: (id) => eventSubscriptions.subscription(id) !== undefined,
+    followed: () => following.followedNow(),
     mailboxes: connectionRegistry,
     held,
     relayUrl: () => relayDepositUrl(),
@@ -2532,6 +2525,12 @@ async function main() {
     agentRunner,
     triageRecord: webchatRepo,
   });
+  following.store.onChange(
+    () =>
+      void newMail
+        .followsChanged()
+        .catch((error: unknown) => log.warn("change of follows not taken up", { error })),
+  );
   const collecting = { connections: connectionRegistry, following };
   mailSubscriptions.register((event) => collectMail(collecting, event));
   const serviceFollows = startServiceFollows(concierge, following, {
@@ -3864,11 +3863,10 @@ async function main() {
   formerGithubUrls.start();
   for (const { kind, label } of MAILBOXES)
     try {
-      const mailbox = held.all().find((each) => each.kind === kind);
       takeOverMailWatch(
         db,
         kind,
-        mailbox && { connectionId: mailbox.connectionId, subscription: newMailOf(mailbox) },
+        held.all().find((each) => each.kind === kind),
       );
     } catch (error) {
       log.error("mail watch not taken over; new mail starts again from now", { label, error });
@@ -3879,8 +3877,8 @@ async function main() {
   } catch (error) {
     log.error("repositories followed through the GitHub App not taken over", { error });
   }
+  await newMail.start();
   connections.start();
-  newMail.start();
 
   favorDispatchRunner.start();
 
@@ -4186,7 +4184,7 @@ async function main() {
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
     formerGithubUrls.stop();
-    const followingStopped = Promise.all([newMail.stop(), connections.stop()]);
+    const followingStopped = connections.stop();
     const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();
     routineEngine.stop();

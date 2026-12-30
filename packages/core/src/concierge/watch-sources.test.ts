@@ -8,7 +8,7 @@ it("keeps the later read of the mailboxes when an earlier one ends after it", as
     label: "Gmail",
     connectionId,
     status: () => new Promise((resolve) => ends.push(resolve)),
-    ensure: async () => ({ ok: true, subscription: "active" }),
+    listen: async () => ({ ok: true, release: async () => {} }),
   });
   let mailboxes = [mailbox("c1")];
   const sources = createWatchSources(() => mailboxes);
