@@ -113,7 +113,6 @@ final class TranscriptStore {
     /// Each connect card's state, by row, kept while the card scrolls away.
     private(set) var connectPhases: [String: ConnectPhase] = [:]
     @ObservationIgnored private var connectRuns: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private lazy var connectBrowser = WebSignInBrowser()
     /// The instance's routines, for routine cards; nil until read, or when
     /// they cannot be read (a visitor, an error), which leaves the status out.
     private(set) var routines: [RoutineRef]?
@@ -1860,12 +1859,16 @@ final class TranscriptStore {
     }
 
     /// A card for a service that already works shows Connected when it opens,
-    /// and tells nobody: an old card must not wake Chat again.
+    /// and tells nobody: an old card must not wake Chat again. GitHub with no
+    /// repository picked keeps its button, which goes on to pick some.
     func checkConnected(_ part: MessagePart.ConnectCardPart, rowId: String) async {
         guard connectPhases[rowId] == nil || connectPhases[rowId] == .idle else { return }
         guard let list = try? await backend.connectors(),
-              let entry = list.first(where: { $0.service == part.service }), entry.working,
-              connectPhases[rowId] == nil || connectPhases[rowId] == .idle
+              let entry = list.first(where: { $0.service == part.service }), entry.working
+        else { return }
+        if entry.service == ConnectRunner.gitHubApp, let id = entry.connectionId,
+           await SetupRunner(backend: backend, browser: WebSignInBrowser()).install(of: id) != .done { return }
+        guard connectPhases[rowId] == nil || connectPhases[rowId] == .idle
         else { return }
         connectPhases[rowId] = .connected(account: entry.account)
     }
@@ -1877,7 +1880,7 @@ final class TranscriptStore {
         let backend = backend
         let runner = ConnectRunner(
             backend: backend,
-            browser: connectBrowser,
+            browser: WebSignInBrowser(),
             openDashboard: { url in UIApplication.shared.open(url) },
             origin: backend.origin
         )

@@ -219,8 +219,9 @@ enum MessagePart: Hashable, Sendable {
 
     /// How a client starts connecting a service (`ConciergeConnectEntry`).
     enum ConnectEntry: Hashable, Sendable {
-        /// Rome Cloud's sign-in for the service, at `url`.
-        case romeOAuth(url: String?, available: Bool, unavailableReason: String?)
+        /// Rome Cloud's sign-in for the service: the setup to POST at `start`,
+        /// or only the sign-in's `url` from an instance that names none.
+        case romeOAuth(url: String?, available: Bool, unavailableReason: String?, start: String? = nil)
         /// One call on this Rome that answers a link.
         case composio(method: String, path: String, body: JSONValue)
         /// The dashboard's Connections page is the only way in.
@@ -231,7 +232,7 @@ enum MessagePart: Hashable, Sendable {
 
         private var hashKey: String {
             switch self {
-            case .romeOAuth(let url, let available, let reason): return "oauth|\(url ?? "")|\(available)|\(reason ?? "")"
+            case .romeOAuth(let url, let available, let reason, let start): return "oauth|\(url ?? "")|\(available)|\(reason ?? "")|\(start ?? "")"
             case .composio(let method, let path, let body):
                 return "composio|\(method)|\(path)|\(body)"
             case .dashboard: return "dashboard"
@@ -245,7 +246,8 @@ enum MessagePart: Hashable, Sendable {
                 self = .romeOAuth(
                     url: value?["url"]?.string,
                     available: value?["available"]?.bool ?? false,
-                    unavailableReason: value?["unavailableReason"]?.string
+                    unavailableReason: value?["unavailableReason"]?.string,
+                    start: value?["start"]?.string
                 )
             case "composio":
                 self = .composio(

@@ -32,6 +32,12 @@ final class ServiceConnectionsStore {
     /// opened on the old account follows to the new.
     private(set) var replaced: [String: String] = [:]
 
+    /// What to say when a reconnect signed in to another account than its own,
+    /// by the page key that started it.
+    private(set) var otherAccount: [String: String] = [:]
+
+    func dismissOtherAccount(_ key: String) { otherAccount[key] = nil }
+
     /// The account id now standing for `id`, after any reconnects.
     func current(_ id: String) -> String {
         var id = id
@@ -41,10 +47,9 @@ final class ServiceConnectionsStore {
     }
 
     @ObservationIgnored private let backend: RomeBackend
-    @ObservationIgnored private let browser: ConnectBrowser
+    /// A run's own browser, so one that ends late closes no other's page.
+    @ObservationIgnored private let makeBrowser: () -> ConnectBrowser
     @ObservationIgnored private var runs: [String: Task<Void, Never>] = [:]
-    /// The setup each running connect follows, by page key.
-    @ObservationIgnored private var setups: [String: String] = [:]
     /// Waits between a setup's checks; tests skip them.
     @ObservationIgnored var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// The clock the sooner reads are timed by; tests move it.
@@ -66,15 +71,9 @@ final class ServiceConnectionsStore {
     /// as while the platform is down, goes back to every 30 seconds.
     static let checkingWindow: Duration = .seconds(30)
 
-    init(backend: RomeBackend, browser: ConnectBrowser? = nil) {
+    init(backend: RomeBackend, makeBrowser: @escaping () -> ConnectBrowser = { WebSignInBrowser() }) {
         self.backend = backend
-        if let browser {
-            self.browser = browser
-        } else {
-            let sheet = WebSignInBrowser()
-            self.browser = sheet
-            sheet.onCancel = { [weak self] in self?.stopConnecting() }
-        }
+        self.makeBrowser = makeBrowser
     }
 
     /// Reads the list. `retrying` clears a failure first, so a retry the
@@ -184,13 +183,13 @@ final class ServiceConnectionsStore {
         runs[key]?.cancel()
         onTheWeb.remove(key)
         afterDisconnect[key] = nil
+        otherAccount[key] = nil
         phases[key] = .connecting
         runs[key] = Task { [weak self] in
             guard let self else { return }
             let outcome = await self.follow(path, for: key)
             guard !Task.isCancelled else { return }
             self.runs[key] = nil
-            self.setups[key] = nil
             await self.load()
             // The page reads the account from the list; only a failure or a
             // step on the web stays.
@@ -211,98 +210,44 @@ final class ServiceConnectionsStore {
     }
 
     private func follow(_ path: String, for key: String) async -> Outcome {
+        let browser = makeBrowser()
         defer { browser.close() }
-        guard let apiPath = ConnectRunner.apiPath(path) else { return .ended(.failed(String(localized: "This connection cannot start here"))) }
-        let returnOrigin = backend.origin.map { JSONValue.string($0.absoluteString) } ?? .null
-        guard let started = try? await backend.connectCall(method: "POST", apiPath: apiPath, body: .object(["returnOrigin": returnOrigin])) else {
-            return .ended(.failed(String(localized: "Connection did not start")))
+        let setups = SetupRunner(backend: backend, browser: browser, sleep: sleep)
+        switch await setups.run(path, kind: String(key.prefix { $0 != "#" })) {
+        case .connected(let grant, _):
+            if let id = grant.connectionId, let ended = grant.ended, id != ended { replaced[ended] = id }
+            // The alert shows only once the sheet is gone.
+            browser.close()
+            if let notice = await setups.otherAccountNotice(grant) {
+                await sleep(.milliseconds(700))
+                otherAccount[key] = notice
+            }
+            return .ended(.connected(account: nil))
+        case .page(let kind):
+            guard let kind else { return .ended(.failed(String(localized: "Connection did not start"))) }
+            return await waitForAccount(of: kind, browser)
+        case .failed(let reason): return .ended(.failed(reason))
+        case .closed: return .ended(.idle)
+        case .onTheWeb: return .onTheWeb
         }
-        guard started.ok else {
-            return .ended(.failed(started.body["error"]?.string ?? String(localized: "Connection did not start")))
-        }
-        guard let cid = started.body["cid"]?.string else {
-            return await followWithoutSetup(started.body)
-        }
-        setups[key] = cid
-        var step = SetupStep(state: started.body["state"])
-        var opened: String?
+    }
+
+    /// Reads the list until the kind gains an account or its broken one works
+    /// again, for a page with no setup to read, as Shopify's and Composio's.
+    private func waitForAccount(of kindId: String, _ browser: ConnectBrowser) async -> Outcome {
+        let before = kind(kindId)
         for _ in 0..<ConnectTiming.attempts {
-            switch step {
-            case .done(let id, let ended):
-                if let id, let ended, id != ended { replaced[ended] = id }
-                return .ended(.connected(account: nil))
-            case .failed(let reason): return .ended(.failed(reason))
-            case .cancelled: return .ended(.idle)
-            case .onTheWeb: return .onTheWeb
-            case .openPage(let page):
-                if page != opened {
-                    guard let url = ConnectRunner.webURL(page, origin: backend.origin) else { return .ended(.failed(String(localized: "Connection did not start"))) }
-                    browser.open(url)
-                    opened = page
-                }
-            case .wait: break
-            }
-            await sleep(ConnectTiming.interval)
+            let closed = await browser.closed(within: ConnectTiming.interval, sleep: sleep)
             if Task.isCancelled { return .ended(.idle) }
-            if let read = try? await backend.connectCall(method: "GET", apiPath: "/api/setups/\(Self.segment(cid))", body: nil), read.ok {
-                step = SetupStep(state: read.body["state"])
+            await load()
+            let now = kind(kindId)
+            if (now?.accounts.count ?? 0) > (before?.accounts.count ?? 0)
+                || (before?.status != .working && now?.status == .working) {
+                return .ended(.connected(account: nil))
             }
+            if closed { return .ended(.idle) }
         }
         return .ended(.failed(nil))
-    }
-
-    /// A start that answers a page but no setup to read, as Shopify's and
-    /// Composio's do: open the page, and read the list until the kind gains
-    /// an account or its broken one works again.
-    private func followWithoutSetup(_ body: JSONValue) async -> Outcome {
-        let kindId = body["connectionKind"]?.string
-        switch SetupStep(state: body["state"]) {
-        case .done(let id, let ended):
-            if let id, let ended, id != ended { replaced[ended] = id }
-            return .ended(.connected(account: nil))
-        case .openPage(let page):
-            guard let kindId, let url = ConnectRunner.webURL(page, origin: backend.origin) else {
-                return .ended(.failed(String(localized: "Connection did not start")))
-            }
-            let before = kind(kindId)
-            browser.open(url)
-            for _ in 0..<ConnectTiming.attempts {
-                await sleep(ConnectTiming.interval)
-                if Task.isCancelled { return .ended(.idle) }
-                await load()
-                let now = kind(kindId)
-                if (now?.accounts.count ?? 0) > (before?.accounts.count ?? 0)
-                    || (before?.status != .working && now?.status == .working) {
-                    return .ended(.connected(account: nil))
-                }
-            }
-            return .ended(.failed(nil))
-        case .failed(let reason): return .ended(.failed(reason))
-        default: return .ended(.failed(String(localized: "Connection did not start")))
-        }
-    }
-
-    /// The guardian closed the sign-in sheet: stop waiting, and read the list
-    /// once, in case they finished just before.
-    private func stopConnecting() {
-        for (key, run) in runs {
-            run.cancel()
-            phases[key] = nil
-        }
-        runs = [:]
-        let followed = Array(setups.values)
-        setups = [:]
-        Task {
-            // A reconnect may have finished just before the sheet closed:
-            // read each setup once, so a page on a replaced account follows.
-            for cid in followed {
-                if let read = try? await backend.connectCall(method: "GET", apiPath: "/api/setups/\(Self.segment(cid))", body: nil), read.ok,
-                   case .done(let newId?, let endedId?) = SetupStep(state: read.body["state"]), newId != endedId {
-                    replaced[endedId] = newId
-                }
-            }
-            await load()
-        }
     }
 
     /// Ends the account's connection, a Composio service's too.
@@ -338,15 +283,13 @@ final class ServiceConnectionsStore {
         return pageKey.contains("#") || kind(String(pageKey.prefix { $0 != "#" })) == nil
     }
 
-    private static func segment(_ value: String) -> String {
+    static func segment(_ value: String) -> String {
         value.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? value
     }
 
     #if DEBUG
     /// Snapshot runs only: a connect that failed, as its page shows it.
     func showDemoPhase(_ phase: ConnectPhase?, for key: String) { phases[key] = phase }
-    /// Tests only: the guardian closed the sign-in sheet.
-    func debugSheetClosed() { stopConnecting() }
     #endif
 }
 
@@ -399,7 +342,10 @@ extension ConnectionStatus {
         switch self {
         case .working: return String(localized: "Connected")
         case .needsSetup: return String(localized: "Needs setup")
-        case .broken: return String(localized: "Needs reconnecting")
+        case .broken(.accessRefused): return String(localized: "Sign-in expired")
+        case .broken(.accountUnknown): return String(localized: "Rome can't tell which account this is")
+        case .broken(.permissionMissing): return String(localized: "Some permissions weren't allowed")
+        case .broken(.other): return String(localized: "Needs reconnecting")
         case .unknown: return String(localized: "Needs attention")
         }
     }
@@ -582,6 +528,8 @@ struct ServiceConnectionScreen: View {
     /// A disconnect was started from this page, which then leaves by its
     /// own rule (`leavesPage`).
     @State private var disconnectedHere = false
+    /// The connect or reconnect last started from this page.
+    @State private var startedHere: String?
     @Environment(\.dismiss) private var dismiss
 
     private var kindId: String { String(key.prefix { $0 != "#" }) }
@@ -686,7 +634,17 @@ struct ServiceConnectionScreen: View {
         } message: { _ in
             Text("Your Rome can no longer use this account. Chats, tasks and follows that use it stop until it is connected again.")
         }
+        .alert(
+            Text("Another account was connected"),
+            isPresented: Binding(get: { otherAccount != nil }, set: { if !$0, let startedHere { store.dismissOtherAccount(startedHere) } }),
+            presenting: otherAccount
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { Text(verbatim: $0) }
     }
+
+    /// What a reconnect started here left to say of another account.
+    private var otherAccount: String? { startedHere.flatMap { store.otherAccount[$0] } }
 
     @ViewBuilder
     private var afterDisconnectNote: some View {
@@ -714,7 +672,7 @@ struct ServiceConnectionScreen: View {
                     switch account.status {
                     case .working: if account.label == nil { Text("Connected") }
                     case .needsSetup: Text("Needs setup").foregroundStyle(Palette.warningText)
-                    case .broken: Text("Needs reconnecting").foregroundStyle(Palette.destructive)
+                    case .broken: Text(verbatim: account.status.words).foregroundStyle(Palette.destructive)
                     case .unknown: Text("Needs attention").foregroundStyle(Palette.warningText)
                     }
                 } else if kind.accounts.isEmpty {
@@ -767,7 +725,7 @@ struct ServiceConnectionScreen: View {
             // What this app cannot connect, it does not reconnect or
             // disconnect either: the web does.
             if onTheWeb {
-                if account.status == .broken, Self.starts(account.reconnect) {
+                if account.status.isBroken, Self.starts(account.reconnect) {
                     WebNote(text: onAComputer
                         ? "Reconnect it on the web: open Settings → Connections in a browser on a computer."
                         : "Reconnect it on the web: open Settings → Connections in a browser.")
@@ -867,7 +825,10 @@ struct ServiceConnectionScreen: View {
                     ? "Connect it on the web: open Settings → Connections in a browser on a computer."
                     : "Connect it on the web: open Settings → Connections in a browser.")
             case .start:
-                PrimaryButton(title: title, loading: phase == .connecting) { store.start(action, for: phaseKey) }
+                PrimaryButton(title: title, loading: phase == .connecting) {
+                    startedHere = phaseKey
+                    store.start(action, for: phaseKey)
+                }
             case .unavailable(let reason):
                 Text(verbatim: reason)
                     .romeFont(15)
