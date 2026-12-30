@@ -1,3 +1,4 @@
+import { openCodeCandidate } from "@rome/api-types/models";
 import type { DraftDeviceFolder } from "@/lib/device-folder";
 import {
   Chrome,
@@ -108,6 +109,7 @@ function WidgetContent({
   sessionId,
   interaction,
   readOnlyChat = false,
+  textOnlyChat = false,
 }: {
   widget: WidgetPlacement;
   dragging: boolean;
@@ -115,6 +117,8 @@ function WidgetContent({
   interaction?: boolean;
   /** The chat is read only, as a chat on a connection: its tabs add no comments to it. */
   readOnlyChat?: boolean;
+  /** The chat takes no files: its tabs add no comments on pictures to it. */
+  textOnlyChat?: boolean;
 }) {
   switch (widget.type) {
     case "desktop":
@@ -136,6 +140,7 @@ function WidgetContent({
           sessionId={sessionId}
           interaction={interaction}
           takesComments={!readOnlyChat}
+          textOnly={textOnlyChat}
           route={widget.route}
           params={widget.params}
           dragging={dragging}
@@ -461,6 +466,8 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
   // A chat on a connection is read only: nothing beside it comments on it,
   // and it is never shared or deleted here.
   const onConnection = openKind?.connection !== undefined;
+  // Until the chat loads, it may be one on OpenCode, which takes no files.
+  const textOnlyChat = sessionLoading || !!openCodeCandidate(model);
   const chatName = isMainConcierge ? conciergeName : sessionName;
   // The chat a guardian names is the one they keep a tab on, so the name
   // outranks the route's own title. Claimed here rather than in FreePage so it
@@ -503,9 +510,12 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
   const fileAskRome = useMemo<FileAskRomeTarget | null>(
     () =>
       chatSessionId && !onConnection
-        ? { add: (comment) => eventBus.emit<AskRomeComment>(ASK_ROME_COMMENT_EVENT, comment) }
+        ? {
+            add: (comment) => eventBus.emit<AskRomeComment>(ASK_ROME_COMMENT_EVENT, comment),
+            textOnly: textOnlyChat,
+          }
         : null,
-    [chatSessionId, eventBus, onConnection],
+    [chatSessionId, eventBus, onConnection, textOnlyChat],
   );
 
   return (
@@ -530,6 +540,7 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
                   dragging={dragging}
                   sessionId={chatSessionId}
                   readOnlyChat={onConnection}
+                  textOnlyChat={textOnlyChat}
                 />
               )}
               fullHref={getWidgetFullHref}

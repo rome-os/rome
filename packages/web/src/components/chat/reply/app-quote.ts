@@ -10,7 +10,10 @@ import type { AppQuoteSource, DraftComment, PictureQuoteSource } from "./reply-d
 
 /** The page asks its tab whether it takes comments. */
 export const APP_ASK_ROME_READY = "rome:ask-rome:ready";
-/** The tab answers that it takes comments, or says so once its chat is made. */
+/**
+ * The tab answers that it takes comments, or says so once its chat is made.
+ * `textOnly` says its chat takes no files, so none on a picture.
+ */
 export const APP_ASK_ROME_ON = "rome:ask-rome:on";
 /** The tab says it takes comments no longer, as when a new chat opens beside it. */
 export const APP_ASK_ROME_OFF = "rome:ask-rome:off";

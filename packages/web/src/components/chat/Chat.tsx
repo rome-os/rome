@@ -1010,6 +1010,9 @@ export function Chat({
     (!isForkChat || onConnection) &&
     !openCodeCandidate(storedModelSelection);
 
+  // Until the chat loads, it may be one on OpenCode, which takes no files.
+  const textOnlyChat = sessionLoading || !!openCodeCandidate(storedModelSelection);
+
   // Ordered, unique turn ids of the main session — the selectable share unit.
   const mainTurnIds = useMemo(() => {
     const ids: string[] = [];
@@ -2607,14 +2610,24 @@ export function Chat({
       const omitSources =
         !!openCodeCandidate(snapshot.largeModelSelection ?? storedModelSelection) ||
         (!concierge && !!mainSessionId && (sessionLoading || !sessionKind));
+      // Concierge hands work to task chats, which see their own workspace.
+      // An app chat sends only its app's tab, whose page its header links.
+      // Read before the pictures load: another chat may be open after.
+      const ws = concierge
+        ? appChatId
+          ? appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
+          : null
+        : snapshotWorkspaceForSend(workspaceContextRegistry);
       let pictures: Awaited<ReturnType<typeof attachPictures>>;
       try {
         pictures = await attachPictures(
           snapshot.comments ?? [],
           snapshot.uploads.map((upload) => upload.file.name),
+          controls.signal,
         );
       } catch (error) {
-        setStreamError(t("comment.pictureUnreadable"));
+        if (!controls.signal?.aborted && mainSessionIdRef.current === sendingSessionId)
+          setStreamError(t("comment.pictureUnreadable"));
         throw error;
       }
       const files = [...snapshot.uploads.map((upload) => upload.file), ...pictures.files];
@@ -2672,13 +2685,6 @@ export function Chat({
           }
           if (comments.length > 0) formData.set("comments", commentFormField(comments));
           for (const file of files) formData.append("files", file);
-          // Concierge hands work to task chats, which see their own workspace.
-          // An app chat sends only its app's tab, whose page its header links.
-          const ws = concierge
-            ? appChatId
-              ? appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
-              : null
-            : snapshotWorkspaceForSend(workspaceContextRegistry);
           if (ws) formData.set("workspace", JSON.stringify(ws));
           // The turn reads the chat's working folders, so one just changed is
           // stored first, and a change that failed holds the message back.
@@ -2919,8 +2925,11 @@ export function Chat({
   // file's sheet, puts its comment in this chat's own composer, a task chat's
   // in the side pane too. A chat not made yet takes none.
   const ownFileAskRome = useMemo<FileAskRomeTarget | null>(
-    () => (mainSessionId && addComment ? { add: (comment) => addComment(comment) } : null),
-    [mainSessionId, addComment],
+    () =>
+      mainSessionId && addComment
+        ? { add: (comment) => addComment(comment), textOnly: textOnlyChat }
+        : null,
+    [mainSessionId, addComment, textOnlyChat],
   );
   const setPaneCollapsed = toolTrace.setPaneCollapsed;
   useEffect(() => {
@@ -3716,7 +3725,7 @@ export function Chat({
                     {/* The chat under a reply chain in focus takes no comments. */}
                     <AskRomeSelection
                       root={chain.focus ? null : scrollerEl}
-                      pictures={!openCodeCandidate(storedModelSelection)}
+                      pictures={!textOnlyChat}
                     />
                     {chain.focus ? (
                       <ChainFocusLayer

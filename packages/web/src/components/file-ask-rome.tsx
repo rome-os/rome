@@ -21,6 +21,8 @@ import type { FileQuoteSource } from "@/components/chat/reply/reply-draft";
 /** Where Ask Rome in a file's preview puts its comment: the chat beside it. */
 export interface FileAskRomeTarget {
   add: (comment: AskRomeComment) => void;
+  /** The chat takes no files, so a picture offers no Ask Rome. */
+  textOnly?: boolean;
 }
 
 /**
@@ -47,6 +49,7 @@ export function ClosingAskRome({ close, children }: { close: () => void; childre
     () =>
       target
         ? {
+            ...target,
             add: (comment) => {
               target.add(comment);
               closeRef.current();
@@ -217,7 +220,7 @@ export function FilePictureAskRome({
   root: Element | null;
 }) {
   const target = useFileAskRomeTarget();
-  if (!target) return null;
+  if (!target || target.textOnly) return null;
   return (
     <PictureAskRome
       quoted={(image) =>

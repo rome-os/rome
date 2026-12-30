@@ -343,4 +343,4 @@ export {
   type FailoverReason,
   type ProviderFailureReason,
 } from "./domain/failover-reason.js";
-export { reachesPublicHost } from "./application/limited-builtins.js";
+export { publicAddressesOf } from "./application/limited-builtins.js";

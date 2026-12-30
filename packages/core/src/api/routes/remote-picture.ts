@@ -12,7 +12,8 @@ export function remotePictureRoutes(options: RemotePictureOptions = {}): Hono {
     if (!picture) return c.json({ error: "Rome cannot read a picture there" }, 404);
     return c.body(new Uint8Array(picture.data), 200, {
       "Content-Type": picture.mimeType,
-      "Cache-Control": "private, no-store",
+      // The card loads the picture, and the send loads it again soon after.
+      "Cache-Control": "private, max-age=300",
       "Content-Security-Policy": "default-src 'none'; sandbox",
       "X-Content-Type-Options": "nosniff",
     });

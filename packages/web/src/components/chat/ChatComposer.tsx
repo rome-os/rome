@@ -756,7 +756,8 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     const comments = replyDraft?.comments ?? [];
     if (!inputText.trim() && pendingUploads.length === 0 && !draftSkill && comments.length === 0)
       return;
-    if (uploadsTooLarge(pendingUploads) || (textOnly && pendingUploads.length)) return;
+    if (uploadsTooLarge(pendingUploads) || (textOnly && carriesFiles(pendingUploads, comments)))
+      return;
 
     const text = inputText.trim();
     // An edited comment is a new message, so it takes a new input id.

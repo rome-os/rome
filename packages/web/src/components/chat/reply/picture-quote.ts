@@ -1,4 +1,5 @@
 import { fileOfChatLink } from "@rome/api-types/chat-file-links";
+import { uploadFileName } from "@rome/api-types/uploads";
 import { isInternalHref } from "@/lib/internal-href";
 import { VIEWER_PICTURE_ATTR } from "@/lib/reply-pictures";
 import type { DraftComment, PictureQuoteSource } from "./reply-draft";
@@ -101,52 +102,47 @@ async function asPng(blob: Blob): Promise<Blob> {
   }
 }
 
-async function load(src: string): Promise<Blob> {
+/**
+ * The picture's bytes, in a type agents read. Rejects when it cannot be loaded.
+ * Read anew each time: a file at one address may have changed since.
+ */
+export async function loadPicture(
+  { src }: PictureQuoteSource,
+  signal?: AbortSignal,
+): Promise<Blob> {
   // Another site's picture shows here, but a page may not read its bytes, so Rome does.
   const own = /^(?:data|blob):/.test(src) || isInternalHref(src);
-  const response = await fetch(own ? src : `/api/picture?url=${encodeURIComponent(src)}`);
+  const response = await fetch(own ? src : `/api/picture?url=${encodeURIComponent(src)}`, {
+    signal,
+  });
   if (!response.ok) throw new Error(`Picture answered ${response.status}`);
   const blob = await response.blob();
   if (!blob.type.startsWith("image/")) throw new Error("Not a picture");
   return READABLE.has(blob.type) ? blob : asPng(blob);
 }
 
-// The last pictures loaded, so a send does not load again what its card just did.
-const loads = new Map<string, Promise<Blob>>();
-const MAX_LOADS = 10;
-
-/** The picture's bytes, in a type agents read. Rejects when it cannot be loaded. */
-export function loadPicture({ src }: PictureQuoteSource): Promise<Blob> {
-  const known = loads.get(src);
-  if (known) return known;
-  const loading = load(src);
-  loads.set(src, loading);
-  loading.catch(() => loads.delete(src));
-  for (const oldest of loads.keys()) {
-    if (loads.size <= MAX_LOADS) break;
-    loads.delete(oldest);
-  }
-  return loading;
-}
-
 /**
  * The files `comments` on pictures send, and the comments naming each picture
- * as its file is named, apart from every other file of the message.
+ * as its file is named, apart from every other file of the message. `signal`
+ * stops the loads.
  */
 export async function attachPictures(
   comments: DraftComment[],
   names: string[],
+  signal?: AbortSignal,
 ): Promise<{ comments: DraftComment[]; files: File[] }> {
-  const taken = new Set(names);
+  const taken = new Set(names.map(uploadFileName));
   const files: File[] = [];
-  const blobs = await Promise.all(comments.map(({ picture }) => picture && loadPicture(picture)));
+  const blobs = await Promise.all(
+    comments.map(({ picture }) => picture && loadPicture(picture, signal)),
+  );
   const named = comments.map((comment, index) => {
     const blob = blobs[index];
     if (!blob) return comment;
     const base = comment.quotes[0]?.quote || "picture";
     const extension = READABLE.get(blob.type) ?? "png";
-    let name = `${base}.${extension}`;
-    for (let n = 2; taken.has(name); n++) name = `${base} ${n}.${extension}`;
+    let name = uploadFileName(`${base}.${extension}`);
+    for (let n = 2; taken.has(name); n++) name = uploadFileName(`${base} ${n}.${extension}`);
     taken.add(name);
     files.push(new File([blob], name, { type: blob.type }));
     return { ...comment, quotes: comment.quotes.map((quote) => ({ ...quote, quote: name })) };

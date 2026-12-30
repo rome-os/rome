@@ -267,6 +267,27 @@ describe("Ask Rome on an app's page in the side panel", () => {
     expect(heard.slice(1).map((comment) => comment.picture)).toEqual([{ src }, undefined]);
   });
 
+  it("tells the page when its chat takes no files, so only text offers it", () => {
+    render(
+      <WorkspaceEventBusContext.Provider value={createWorkspaceEventBus()}>
+        <AppWidget appId="mirror" sessionId="s1" textOnly dragging={false} />
+      </WorkspaceEventBusContext.Provider>,
+    );
+    const frame = (screen.getByTitle("Mirror") as HTMLIFrameElement).contentWindow!;
+    const answered = rs.spyOn(frame, "postMessage").mockImplementation(() => {});
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: APP_ASK_ROME_READY },
+        origin: window.location.origin,
+        source: frame,
+      }),
+    );
+    expect(answered).toHaveBeenCalledWith(
+      { type: APP_ASK_ROME_ON, textOnly: true },
+      window.location.origin,
+    );
+  });
+
   it("is not offered beside a chat that takes no comments, as a chat on a connection", () => {
     const bus = createWorkspaceEventBus();
     const heard: AskRomeComment[] = [];

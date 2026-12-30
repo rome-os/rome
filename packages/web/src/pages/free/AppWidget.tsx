@@ -27,6 +27,13 @@ import { useWorkspaceEventBus } from "./workspace-event-bus";
 const GLOBAL_PARAMS_MESSAGE = "rome:global-params";
 const GLOBAL_PARAMS_READY = "rome:global-params:ready";
 
+/** What the tab answers its page about Ask Rome. */
+const ASK_ROME_ANSWERS = {
+  none: { type: APP_ASK_ROME_OFF },
+  text: { type: APP_ASK_ROME_ON, textOnly: true },
+  all: { type: APP_ASK_ROME_ON },
+};
+
 interface AppWidgetProps {
   appId: string;
   /**
@@ -53,6 +60,8 @@ interface AppWidgetProps {
    * read only: the app's page then offers no Ask Rome.
    */
   takesComments?: boolean;
+  /** The chat takes no files, so a picture in the app offers no Ask Rome. */
+  textOnly?: boolean;
   /** In-app route — rides the src path (`/full/apps/<appId>/<route>`). */
   route?: string;
   /** Flat scalar params appended to the src as query keys (e.g. `orderId`). */
@@ -66,6 +75,7 @@ export function AppWidget({
   sessionId,
   interaction,
   takesComments: chatTakesComments = true,
+  textOnly = false,
   route,
   params,
   dragging,
@@ -145,8 +155,10 @@ export function AppWidget({
   // message makes it, and the page is told then.
   const eventBus = useWorkspaceEventBus();
   const takesComments = eventBus !== null && Boolean(sessionId) && chatTakesComments;
-  const takesRef = useRef(takesComments);
-  takesRef.current = takesComments;
+  // What the page is told: no comments, comments on text alone, or on pictures too.
+  const takes = !takesComments ? "none" : textOnly ? "text" : "all";
+  const takesRef = useRef<keyof typeof ASK_ROME_ANSWERS>(takes);
+  takesRef.current = takes;
   const nameRef = useRef(frameTitle);
   nameRef.current = frameTitle;
   useEffect(() => {
@@ -160,9 +172,9 @@ export function AppWidget({
         note?: unknown;
         picture?: { src?: unknown };
       } | null;
-      if (!data || typeof data !== "object" || !takesRef.current) return;
+      if (!data || typeof data !== "object" || takesRef.current === "none") return;
       if (data.type === APP_ASK_ROME_READY) {
-        frame.postMessage({ type: APP_ASK_ROME_ON }, window.location.origin);
+        frame.postMessage(ASK_ROME_ANSWERS[takesRef.current], window.location.origin);
       } else if (data.type === APP_ASK_ROME_ADD) {
         if (typeof data.quote !== "string" || !data.quote.trim()) return;
         const src = data.picture?.src;
@@ -181,15 +193,12 @@ export function AppWidget({
     return () => window.removeEventListener("message", onMessage);
   }, [eventBus, appId]);
   // A chat made, or left for a new one, while the page is up tells it so.
-  const toldRef = useRef(takesComments);
+  const toldRef = useRef(takes);
   useEffect(() => {
-    if (toldRef.current === takesComments) return;
-    toldRef.current = takesComments;
-    iframeRef.current?.contentWindow?.postMessage(
-      { type: takesComments ? APP_ASK_ROME_ON : APP_ASK_ROME_OFF },
-      window.location.origin,
-    );
-  }, [takesComments]);
+    if (toldRef.current === takes) return;
+    toldRef.current = takes;
+    iframeRef.current?.contentWindow?.postMessage(ASK_ROME_ANSWERS[takes], window.location.origin);
+  }, [takes]);
 
   // An install or rebuild of this app is passed to its page, which reloads the
   // app when its web bundle changed. A reconnect passes one too, in case a

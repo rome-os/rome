@@ -82,17 +82,17 @@ function appPicture(appId: string, image: HTMLImageElement) {
  * the note to the tab, which puts them in the chat's composer.
  */
 export function AppAskRome({ appId }: { appId: string }) {
-  const [on, setOn] = useState(false);
+  const [takes, setTakes] = useState<"none" | "text" | "all">("none");
 
   useEffect(() => {
     const parent = window.parent;
     if (parent === window) return;
     const onMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== parent) return;
-      const data = event.data as { type?: unknown } | null;
+      const data = event.data as { type?: unknown; textOnly?: unknown } | null;
       if (!data || typeof data !== "object") return;
-      if (data.type === APP_ASK_ROME_ON) setOn(true);
-      else if (data.type === APP_ASK_ROME_OFF) setOn(false);
+      if (data.type === APP_ASK_ROME_ON) setTakes(data.textOnly ? "text" : "all");
+      else if (data.type === APP_ASK_ROME_OFF) setTakes("none");
     };
     window.addEventListener("message", onMessage);
     parent.postMessage({ type: APP_ASK_ROME_READY }, window.location.origin);
@@ -100,7 +100,7 @@ export function AppAskRome({ appId }: { appId: string }) {
   }, []);
 
   const read = useCallback(() => readAppSelection(appId), [appId]);
-  const ask = useAskRome(on ? read : null, null);
+  const ask = useAskRome(takes === "none" ? null : read, null);
   const add = (comment: { quotes: { quote: string }[]; note: string; picture?: object }) =>
     window.parent.postMessage(
       {
@@ -115,7 +115,9 @@ export function AppAskRome({ appId }: { appId: string }) {
   return (
     <>
       <AskRomePopover ask={ask} onAdd={({ quotes }, note) => add({ quotes, note })} />
-      {on ? <PictureAskRome quoted={(image) => appPicture(appId, image)} onAdd={add} /> : null}
+      {takes === "all" ? (
+        <PictureAskRome quoted={(image) => appPicture(appId, image)} onAdd={add} />
+      ) : null}
     </>
   );
 }

@@ -151,29 +151,32 @@ export function PictureAskRome({
   }, [close]);
 
   // Loaded while the note is written: a picture Rome cannot read says so on
-  // the card, and the send does not wait for it.
+  // the card, and is not added.
   const asked = writing ? picked?.picture : undefined;
+  const readable = useRef<Promise<boolean>>(Promise.resolve(true));
   useEffect(() => {
     setUnreadable(false);
     if (!asked) return;
-    let current = true;
-    loadPicture(asked).catch(() => {
-      if (current) setUnreadable(true);
-    });
-    return () => {
-      current = false;
-    };
+    const loading = new AbortController();
+    readable.current = loadPicture(asked, loading.signal).then(
+      () => !loading.signal.aborted,
+      () => {
+        if (!loading.signal.aborted) setUnreadable(true);
+        return false;
+      },
+    );
+    return () => loading.abort();
   }, [asked]);
 
   return (
     <AskRomePopover
       ask={{ picked, writing, setWriting, note, setNote, close, anchor }}
       refusal={refusal ?? (unreadable ? t("comment.pictureUnreadable") : null)}
-      onAdd={({ quotes, picture, image }, text) => {
-        const add = (kept: PictureQuoteSource) =>
-          onAdd({ quotes, note: text, picture: kept }, image);
-        if (!picture.src.startsWith("blob:")) return add(picture);
-        return keptPicture(picture).then(async (kept) => (await add(kept)) !== false);
+      onAdd={async ({ quotes, picture, image }, text) => {
+        // False too when the card was closed meanwhile.
+        if (!(await readable.current)) return false;
+        const kept = await keptPicture(picture);
+        return (await onAdd({ quotes, note: text, picture: kept }, image)) !== false;
       }}
     />
   );

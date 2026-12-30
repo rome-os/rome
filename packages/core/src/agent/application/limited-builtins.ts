@@ -71,27 +71,31 @@ async function fetchRefusal(
 ): Promise<string | null> {
   const refused =
     "Refused: in this turn you may fetch only a public page, never this machine or its network.";
-  return (await reachesPublicHost(String(url), addressesOf)) ? null : refused;
+  // The fetch resolves the name again, so one that changes in between is not
+  // caught: an accepted limit.
+  return (await publicAddressesOf(String(url), addressesOf)) ? null : refused;
 }
 
-/** Whether `url` names a public host, never this machine or its network. */
-export async function reachesPublicHost(
+/**
+ * The addresses of the host `url` names, or null when any of them is this
+ * machine or its network, or there are none.
+ */
+export async function publicAddressesOf(
   url: string,
   addressesOf: (host: string) => Promise<string[]> = systemAddressesOf,
-): Promise<boolean> {
+): Promise<string[] | null> {
   let host: string;
   try {
     host = new URL(url).hostname.replace(/^\[|\]$/g, "").toLowerCase();
   } catch {
-    return false;
+    return null;
   }
-  if (isInternalName(host)) return false;
-  if (isIP(host)) return !isInternalAddress(host);
+  if (isInternalName(host)) return null;
+  if (isIP(host)) return isInternalAddress(host) ? null : [host];
   // A name that resolves to this machine or its network is refused like the
-  // address itself. The fetch resolves it again, so a name that changes in
-  // between is not caught: an accepted limit.
+  // address itself.
   const addresses = await addressesOf(host).catch(() => [] as string[]);
-  return addresses.length > 0 && !addresses.some(isInternalAddress);
+  return addresses.length > 0 && !addresses.some(isInternalAddress) ? addresses : null;
 }
 
 async function systemAddressesOf(host: string): Promise<string[]> {

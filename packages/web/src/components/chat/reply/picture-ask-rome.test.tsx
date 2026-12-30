@@ -1,7 +1,7 @@
 // @rstest-environment jsdom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
-import { FileAskRomeContext } from "@/components/file-ask-rome";
+import { FileAskRomeContext, type FileAskRomeTarget } from "@/components/file-ask-rome";
 import { FilePreview } from "@/components/file-preview";
 import i18n from "@/i18n";
 import { AskRomeSelection } from "./AskRomeSelection";
@@ -14,7 +14,7 @@ import { type DraftComment, ReplyDraftProvider, type ReplyDraft } from "./reply-
 const ASSET = "/api/assets/0f3c2a9d7b1e4c6a8d5f2b7e9a1c3d4e.png";
 const PNG = () => new Response("png", { headers: { "content-type": "image/png" } });
 const askRome = { name: "Ask Rome", hidden: true };
-const fetched = rs.fn(async (_url: string) => PNG());
+const fetched = rs.fn(async (_url: string, _init?: RequestInit) => PNG());
 
 beforeAll(async () => {
   await i18n.changeLanguage("en");
@@ -28,6 +28,13 @@ afterEach(() => {
   cleanup();
   rs.unstubAllGlobals();
 });
+
+const textOf = (file: File) =>
+  new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.readAsText(file);
+  });
 
 const comment = (over: Partial<DraftComment>): DraftComment => ({
   id: "c",
@@ -97,12 +104,13 @@ describe("Ask Rome on a chat's picture", () => {
     const note = document.querySelector("[data-ask-rome] textarea") as HTMLTextAreaElement;
     fireEvent.change(note, { target: { value: "where is this?" } });
     fireEvent.keyDown(note, { key: "Enter" });
+    await waitFor(() => expect(addComment).toHaveBeenCalledTimes(1));
     expect(addComment).toHaveBeenCalledWith({
       note: "where is this?",
       quotes: [{ messageId: "m1", author: "guardian", quote: "Sunset" }],
       picture: { src: ASSET },
     });
-    expect(document.querySelector("[data-ask-rome]")).toBeNull();
+    await waitFor(() => expect(document.querySelector("[data-ask-rome]")).toBeNull());
   });
 
   it("opens its card at once from the viewer", () => {
@@ -126,6 +134,21 @@ describe("Ask Rome on a chat's picture", () => {
     expect(add.disabled).toBe(true);
   });
 
+  it("keeps the card and its note when Add is pressed before a load that fails", async () => {
+    let answer = (_response: Response) => {};
+    fetched.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    const { addComment } = renderChat();
+    fireEvent.pointerOver(screen.getByAltText("Sunset"));
+    fireEvent.click(await screen.findByRole("button", askRome));
+    const note = document.querySelector("[data-ask-rome] textarea") as HTMLTextAreaElement;
+    fireEvent.change(note, { target: { value: "where?" } });
+    fireEvent.keyDown(note, { key: "Enter" });
+    answer(new Response(null, { status: 404 }));
+    expect(await screen.findByText("Rome couldn't load this picture.")).toBeTruthy();
+    expect(note.value).toBe("where?");
+    expect(addComment).not.toHaveBeenCalled();
+  });
+
   it("offers none on what is no message picture, or in a chat that takes no files", async () => {
     for (const [pictures, alt] of [
       [false, "Sunset"],
@@ -140,10 +163,9 @@ describe("Ask Rome on a chat's picture", () => {
   });
 });
 
-it("a picture file beside the chat takes a comment that names the file", async () => {
-  const add = rs.fn();
+const pictureFile = (target: FileAskRomeTarget) =>
   render(
-    <FileAskRomeContext.Provider value={{ add }}>
+    <FileAskRomeContext.Provider value={target}>
       <FilePreview
         file={{
           kind: "image",
@@ -152,7 +174,7 @@ it("a picture file beside the chat takes a comment that names the file", async (
           url: "/x.png",
           size: 1,
         }}
-        title="chart.png"
+        title="projects/a/chart.png"
         text=""
         textView="preview"
         source={null}
@@ -161,9 +183,21 @@ it("a picture file beside the chat takes a comment that names the file", async (
       />
     </FileAskRomeContext.Provider>,
   );
+
+it("a picture file beside a chat that takes no files offers none", async () => {
+  pictureFile({ add: rs.fn(), textOnly: true });
+  fireEvent.pointerOver(screen.getByAltText("chart.png"));
+  await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+  expect(document.querySelector("[data-ask-rome]")).toBeNull();
+});
+
+it("a picture file beside the chat takes a comment that names the file", async () => {
+  const add = rs.fn();
+  pictureFile({ add });
   fireEvent.pointerOver(screen.getByAltText("chart.png"));
   fireEvent.click(await screen.findByRole("button", askRome));
   fireEvent.click(document.querySelector("[data-ask-rome] [type=submit]")!);
+  await waitFor(() => expect(add).toHaveBeenCalledTimes(1));
   expect(add).toHaveBeenCalledWith(
     expect.objectContaining({
       file: { path: "/projects/a/chart.png", name: "chart.png" },
@@ -188,24 +222,52 @@ describe("sending a comment on a picture", () => {
           }),
         }),
       ],
-      ["Sunset.png"],
+      ["Sunset.png", "Sunset 2.png"],
     );
-    expect(files.map((file) => file.name)).toEqual(["Sunset 2.png", "Sunset 3.png", "Chart.png"]);
+    expect(files.map((file) => file.name)).toEqual(["Sunset-3.png", "Sunset-4.png", "Chart.png"]);
     // The browser may not read another site's picture, so Rome does.
-    expect(fetched).toHaveBeenCalledWith(`/api/picture?url=${encodeURIComponent(outside)}`);
+    expect(fetched).toHaveBeenCalledWith(
+      `/api/picture?url=${encodeURIComponent(outside)}`,
+      expect.anything(),
+    );
     const sent = foldSourcedComments("thanks", comments);
     expect(sent.comments).toEqual([]);
     expect(sent.text).toBe(
       [
-        `> — [Sunset 2.png](<${ASSET}>)`,
+        `> — [Sunset-3.png](<${ASSET}>)`,
         "brighter",
-        `> — [Sunset 3.png](<${outside}>)`,
+        `> — [Sunset-4.png](<${outside}>)`,
         "like this",
         "> Chart.png\n> — [Mirror](</apps/mirror>)",
         "why flat?",
         "thanks",
       ].join("\n\n"),
     );
+  });
+
+  it("sends what the address holds by then, not what it held before", async () => {
+    const chart = comment({ picture: { src: "/api/projects/asset/chart.png?path=a" } });
+    for (const version of ["one", "two"]) {
+      fetched.mockImplementation(
+        async () => new Response(version, { headers: { "content-type": "image/png" } }),
+      );
+      const { files } = await attachPictures([chart], []);
+      expect(files[0]!.size).toBe(version.length);
+      expect(await textOf(files[0]!)).toBe(version);
+    }
+  });
+
+  it("stops when the send is cancelled", async () => {
+    fetched.mockImplementation(
+      (_url, init) =>
+        new Promise((_resolve, reject) =>
+          init!.signal!.addEventListener("abort", () => reject(new Error("aborted"))),
+        ),
+    );
+    const cancel = new AbortController();
+    const sending = attachPictures([comment({})], [], cancel.signal);
+    cancel.abort();
+    await expect(sending).rejects.toThrow("aborted");
   });
 
   it("fails whole when a picture cannot be loaded", async () => {
