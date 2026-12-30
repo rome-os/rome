@@ -8,12 +8,14 @@ description: >-
   word in full or with its boundaries, such as pull.?request or \bpr\b: a bare pr also finds project and protection.
   Returns events as { service, name, description, inputSchema, accounts }. Read each one's service: linear|issue finds GitHub's
   issue events, not Linear's.
-  To wait for one, use the event name provider:event:<service>.<name>, such as provider:event:github.pull_request.
-  inputSchema holds what to name when waiting. Name it in the filter: GitHub's repo as repository.full_name, or its org
-  as organization.login. The other filter fields are paths into the event's data.
+  To wait for one, name its source: { service, event, args, account }, such as
+  { service: "github", event: "pull_request", args: { repo: "acme/web" } }. event is the result's name, and args is what
+  its inputSchema asks for. It goes in the trigger of system:create_routine, in source of propose_routine, and in event
+  of `defer`. That is all it takes: Rome has the service send the event while the routine is on or
+  the wait lasts, and says why when it cannot.
   accounts lists the connected accounts of the service. When it is empty, the service has to be connected first. When
-  it has several, name one as the account when waiting.
-  `defer` subscribes to a GitHub event by itself. A routine does not: call core:github_subscribe for it too.
+  it has several, name one as account.
+  To act on some of the source's events only, add a filter, whose fields are paths into the event's data.
   Events of third-party apps connected through Composio, such as Linear and Stripe, are not here: find those with
   connector:connector_event_search. An app's own events are not here either: the app says their names.
 complexity: simple

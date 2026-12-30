@@ -41,7 +41,7 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
         return {
           status: "error",
           error:
-            "GitHub events don't run through Composio. Use core:github_subscribe with a repo ('owner/name') or org and the events you want.",
+            "GitHub events don't run through Composio. Find the event with system:search_event_catalog and give it to system:create_routine or defer.",
         };
       }
       try {

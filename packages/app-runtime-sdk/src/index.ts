@@ -3193,7 +3193,8 @@ export interface EventBusTrigger {
 }
 
 /** An event that Rome's services have, as `system:search_event_catalog` answers it.
- * A routine waits for it as `provider:event:<service>.<name>`. */
+ * A routine waits for it with its `service`, its `name` as `event`, `args` that fit its
+ * `inputSchema`, and one of its `accounts`. */
 export interface CatalogEvent {
   /** Who has it, such as `github`. */
   service: string;

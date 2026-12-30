@@ -116,6 +116,20 @@ describe("romeToolPorts actions", () => {
     expect(await actions.find(turn(), "missing")).toBeUndefined();
   });
 
+  it("lists no older action, and still finds and runs one that is named", async () => {
+    const older = action("core:github_subscribe");
+    const run = rs.fn(async () => ({ status: "ok" as const, data: {} }));
+    const { actions } = romeToolPorts({
+      actionRegistry: { ...registry, get: () => older, getForAgent: () => [older, ...ACTIONS] },
+      actionEngine: { run } as unknown as ActionEngine,
+    });
+    const names = (await actions.list(turn())).map(({ name }) => name);
+    expect(names).toEqual(ACTIONS.map(({ config }) => config.name));
+    expect(await actions.find(turn(), "core:github_subscribe")).toBeDefined();
+    await actions.run(turn(), "core:github_subscribe", { repo: "acme/web" });
+    expect(run).toHaveBeenCalledOnce();
+  });
+
   it("runs a permitted action attributed to the turn, and refuses any other", async () => {
     const { actions, run } = ports();
     await actions.run(turn(), "system:send_message", { text: "hi" });

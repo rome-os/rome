@@ -36,8 +36,6 @@ export const NAMING: Readonly<Record<string, string>> = {
   "connections/github/subscriptions.ts": "github_subscribe answers with the topics",
   "connections/github/watch-actions.ts":
     "the text of github_subscribe says which topics it answers with",
-  "connections/gmail/tools.ts": "a tool's text names the event of new mail",
-  "connections/outlook/tools.ts": "a tool's text names the event of new mail",
   "db/repositories/old-mail-watches.ts": "reads the mail that an older Rome published",
   "db/repositories/routines.ts": "gives an older routine the only account its service has",
   "events/event-sources.ts": "warns that nobody declares an event which is named as a service's",
