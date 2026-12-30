@@ -2,8 +2,14 @@ package cc.romeos.mobile.ui
 
 import android.Manifest
 import android.os.Looper
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -20,6 +26,9 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import cc.romeos.mobile.chat.Quote
 import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.InstanceApi
@@ -135,6 +144,7 @@ class CallButtonTest {
 
     /** Moves the clock by hand: the waveform never rests. */
     private fun frames(ms: Long = 500) {
+        Snapshot.sendApplyNotifications()
         shadowOf(Looper.getMainLooper()).idle()
         compose.mainClock.advanceTimeBy(ms)
     }
@@ -154,6 +164,18 @@ class CallButtonTest {
         frames()
     }
 
+    private lateinit var view: View
+    private var shown by mutableStateOf(true)
+
+    private fun keyboard(up: Boolean) {
+        val insets = WindowInsetsCompat.Builder()
+            .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, if (up) 300 else 0))
+            .setVisible(WindowInsetsCompat.Type.ime(), up)
+            .build()
+        ViewCompat.dispatchApplyWindowInsets(view.rootView, insets)
+        frames()
+    }
+
     private fun item(label: String) = compose.onNodeWithContentDescription(label)
     private fun sent(path: String) = told.filter { it.first == path }.map { it.second }
 
@@ -166,7 +188,8 @@ class CallButtonTest {
             waitFor { space.current.value?.state?.value?.loaded == true && space.voiceConversation.value && space.voiceInput.value }
             val store = space.current.value!!
             host.get().setContent {
-                RomeTheme {
+                view = LocalView.current
+                if (shown) RomeTheme {
                     ChatScreen(store, space, header = { modifier, onCloseThread, onShare, onCall ->
                         FloatingChatHeader("Rome", null, null, onMenu = {}, onAgent = {}, modifier = modifier, onCloseThread = onCloseThread, onShare = onShare, onCall = onCall, call = space.headerCall(store))
                     })
@@ -264,6 +287,23 @@ class CallButtonTest {
         frames()
         assertFalse(space.calls.call.value.folded)
         field.assertIsNotFocused()
+    }
+
+    /** Back from another chat, whose keyboard is still closing. */
+    @Test fun onlyAKeyboardThatComesUpFoldsTheCard() = inChat { space ->
+        call(space)
+        keyboard(up = true)
+        assertTrue(space.calls!!.call.value.folded)
+        space.calls.setFolded(false)
+        shown = false
+        frames()
+        shown = true
+        frames()
+        item("Mute").assertIsDisplayed()
+        assertFalse(space.calls.call.value.folded)
+        keyboard(up = false)
+        keyboard(up = true)
+        assertTrue(space.calls.call.value.folded)
     }
 
     @Test fun aDoubleTapOnTheFoldButtonDoesNotHangUp() = inChat { space ->

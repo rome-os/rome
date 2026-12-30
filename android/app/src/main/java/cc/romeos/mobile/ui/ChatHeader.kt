@@ -16,6 +16,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,11 +58,14 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
@@ -229,9 +233,10 @@ internal fun FloatingChatHeader(
     var cardHeight by remember { mutableIntStateOf(0) }
     val cardShown by remember(motion) { derivedStateOf { motion.growth > 0f } }
     Box(modifier.fillMaxWidth()) {
-    // Rows fade out before the card: beside it they would show in strips.
+    // Rows fade out before the card: beside it they would show in strips. Hidden, they take no taps either.
+    val shield = if (open) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
     Spacer(
-        Modifier.matchParentSize().drawBehind {
+        Modifier.matchParentSize().then(shield).drawBehind {
             if (motion.growth == 0f) return@drawBehind
             val foot = cardHeight.toFloat()
             val fade = Brush.verticalGradient(listOf(page, page.copy(alpha = 0f)), startY = foot - CallCard.GAP.toPx(), endY = foot)
@@ -398,7 +403,10 @@ internal fun ChatIdentity(
             }
             .clearAndSetSemantics {
                 contentDescription = if (call != null) showCall else if (title == null) name else "$name, $title$count"
-                if (callWords != null) stateDescription = callWords
+                if (callWords != null) {
+                    stateDescription = callWords
+                    liveRegion = LiveRegionMode.Polite
+                }
                 role = Role.Button
                 heading()
                 onClick { onOpen(); true }

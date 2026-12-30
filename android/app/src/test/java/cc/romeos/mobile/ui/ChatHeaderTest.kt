@@ -3,7 +3,9 @@ package cc.romeos.mobile.ui
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
@@ -167,6 +169,29 @@ class ChatHeaderTest {
             tapAvatar()
             compose.onNodeWithContentDescription("Back").performTouchInput { click() }
             assertEquals(listOf("app", "app", "app", "back"), done)
+        }
+    }
+
+    /** A row hidden beside the open card, such as an approval, is never tapped unseen. */
+    @Test fun whatTheOpenCardHidesTakesNoTaps() {
+        var taps = 0
+        var now by mutableStateOf(Call(chatId = "a", active = true))
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            host.get().setContent {
+                RomeTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().clickable { taps += 1 })
+                        FloatingChatHeader("Rome", null, null, onMenu = {}, onAgent = {}, call = HeaderCall(now, {}, {}, {}))
+                    }
+                }
+            }
+            val hidden = Offset(4f, compose.onNodeWithContentDescription("Mute").fetchSemanticsNode().boundsInRoot.center.y)
+            compose.onRoot().performTouchInput { click(hidden) }
+            compose.runOnIdle { assertEquals(0, taps) }
+            now = now.copy(folded = true)
+            compose.waitForIdle()
+            compose.onRoot().performTouchInput { click(hidden) }
+            compose.runOnIdle { assertEquals(1, taps) }
         }
     }
 

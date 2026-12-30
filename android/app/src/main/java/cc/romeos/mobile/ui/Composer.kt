@@ -465,7 +465,12 @@ internal fun Composer(
     val callOpen = callHere && !call.folded
     val foldCall = { if (callHere) calls?.setFolded(true) }
     LaunchedEffect(focused) { if (focused) foldCall() }
-    LaunchedEffect(imeVisible) { if (imeVisible) foldCall() }
+    // Only as it comes up: one still closing from the page before leaves the card open.
+    var imeWasVisible by remember { mutableStateOf(imeVisible) }
+    LaunchedEffect(imeVisible) {
+        if (imeVisible && !imeWasVisible) foldCall()
+        imeWasVisible = imeVisible
+    }
     LaunchedEffect(expanded) { if (expanded) foldCall() }
     LaunchedEffect(callOpen) {
         if (!callOpen) return@LaunchedEffect
