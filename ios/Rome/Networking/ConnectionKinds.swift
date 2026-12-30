@@ -256,6 +256,12 @@ enum ConnectionStatus: Equatable, Sendable {
 
     var needsAttention: Bool { self != .working }
 
+    /// Whether `setting` is still to be changed, of all the account waits on.
+    func waits(on setting: NeededSetting) -> Bool {
+        guard case .needsSetup(let settings) = self else { return false }
+        return settings.contains { $0.id == setting.id && $0.params == setting.params }
+    }
+
     var isBroken: Bool {
         if case .broken = self { return true }
         return false

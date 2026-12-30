@@ -177,8 +177,9 @@ final class ServiceConnectionsStore {
 
     /// Starts the setup `action` names and follows it until the account
     /// works: a sign-in opens in the browser sheet, and a form sends the
-    /// guardian to the web.
-    func start(_ action: ConnectAction?, for key: String) {
+    /// guardian to the web. With `account`, the sign-in chooses what Rome
+    /// reaches of it, and the list is read until it shows the choice.
+    func start(_ action: ConnectAction?, for key: String, choosingFor account: ConnectionAccount? = nil) {
         guard case .start(let path) = action else { return }
         runs[key]?.cancel()
         onTheWeb.remove(key)
@@ -196,6 +197,10 @@ final class ServiceConnectionsStore {
             switch outcome {
             case .ended(let phase):
                 if case .failed = phase { self.phases[key] = phase } else { self.phases[key] = nil }
+                if case .connected = phase, let account {
+                    self.pageWatch?.cancel()
+                    self.pageWatch = Task { [weak self] in await self?.readUntilChanged(account) }
+                }
             case .onTheWeb:
                 self.phases[key] = nil
                 self.onTheWeb.insert(key)
@@ -252,15 +257,16 @@ final class ServiceConnectionsStore {
 
     /// Reads the list while a page of the platform is open or was just closed.
     @ObservationIgnored private var pageWatch: Task<Void, Never>?
-    /// Reads after such a page is closed: the instance keeps what GitHub
-    /// answered for 15 seconds.
+    /// Reads after such a page is closed: the instance keeps what the
+    /// platform answered for 15 seconds.
     static let readsAfterPage = 8
 
     /// Opens a page of the platform, in the sign-in sheet, that changes how
     /// `account` stands or what Rome reaches of it, and reads the list until
-    /// it changed. A setting the account waited on closes the page itself; a
-    /// page of choices stays until the guardian closes it.
-    func openPage(_ url: URL, for account: ConnectionAccount) {
+    /// it changed. A page opened for `setting` closes itself once the account
+    /// no longer waits on that one; a page of choices, with no setting, stays
+    /// until the guardian closes it.
+    func openPage(_ url: URL, for account: ConnectionAccount, setting: ConnectionStatus.NeededSetting? = nil) {
         pageWatch?.cancel()
         let browser = makeBrowser()
         browser.open(url)
@@ -268,22 +274,29 @@ final class ServiceConnectionsStore {
             for _ in 0..<ConnectTiming.installAttempts {
                 if await browser.closed(within: ConnectTiming.interval, sleep: sleep) { break }
                 if Task.isCancelled { return browser.close() }
-                guard account.status != .working else { continue }
-                if await self?.changed(account) != false { return browser.close() }
+                guard let setting else { continue }
+                guard let self else { return browser.close() }
+                if let now = await self.read(account), !now.status.waits(on: setting) { return browser.close() }
             }
-            for _ in 0..<Self.readsAfterPage {
-                if await self?.changed(account) != false { return }
-                await sleep(ConnectTiming.interval)
-                if Task.isCancelled { return }
-            }
+            await self?.readUntilChanged(account)
         }
     }
 
-    /// Reads the list, and whether it shows `account` otherwise than before.
-    private func changed(_ account: ConnectionAccount) async -> Bool {
+    /// Reads the list until it shows `account` otherwise than before, a few
+    /// times at most.
+    private func readUntilChanged(_ account: ConnectionAccount) async {
+        for _ in 0..<Self.readsAfterPage {
+            if let now = await read(account), now.status != account.status || now.reach != account.reach { return }
+            await sleep(ConnectTiming.interval)
+            if Task.isCancelled { return }
+        }
+    }
+
+    /// Reads the list, and `account` in it; nil while it is not there or the
+    /// instance is still checking it.
+    private func read(_ account: ConnectionAccount) async -> ConnectionAccount? {
         await load(retrying: false)
-        guard let now = kinds?.lazy.flatMap(\.accounts).first(where: { $0.id == account.id }), !now.checking else { return false }
-        return now.status != account.status || now.reach != account.reach
+        return kinds?.lazy.flatMap(\.accounts).first { $0.id == account.id && !$0.checking }
     }
 
     /// Whether a connect or reconnect of the kind runs now.
@@ -615,11 +628,11 @@ struct ServiceConnectionScreen: View {
                     }
                     if kind.accounts.isEmpty {
                         ServiceDescription(kind: kind, about: kind.about)
-                    } else if let account {
+                    } else {
                         // What it lets the agent do, as the instance writes it:
                         // the account's own lines where they name it, else the kind's.
-                        ServiceDisclosures(kind: kind, about: account.about ?? kind.about)
-                        if !kind.managedOnTheWeb { disconnectButton(kind, account) }
+                        ServiceDisclosures(kind: kind, about: account?.about ?? kind.about)
+                        if let account, !kind.managedOnTheWeb { disconnectButton(kind, account) }
                     }
                 }
                 .padding(.horizontal, 16)
@@ -750,7 +763,7 @@ struct ServiceConnectionScreen: View {
     private func accountParts(_ kind: ConnectionKind, _ account: ConnectionAccount) -> some View {
         switch account.status {
         case .needsSetup(let settings) where !settings.isEmpty:
-            NeededSettingsCard(settings: settings) { store.openPage($0, for: account) }
+            NeededSettingsCard(settings: settings) { store.openPage($0, for: account, setting: $1) }
         case .broken:
             if kind.managedOnTheWeb, Self.starts(account.reconnect) {
                 WebNote(text: kind.needsAComputer
@@ -769,24 +782,25 @@ struct ServiceConnectionScreen: View {
                 ReachCard(reach: reach, busy: store.phases["\(kindId)#\(account.id)"] == .connecting, disabled: store.connecting(kindId)) { change in
                     switch change {
                     case .page(let url): store.openPage(url, for: account)
-                    case .signIn(let path): start(.start(path), for: "\(kindId)#\(account.id)")
+                    case .signIn(let path): start(.start(path), for: "\(kindId)#\(account.id)", choosingFor: account)
                     }
                 }
                 outcome(of: "\(kindId)#\(account.id)")
             }
         }
         if kind.managedOnTheWeb {
-            if !account.status.isBroken, account.status != .unknown {
+            // Said already where the web reconnects it.
+            if account.status != .unknown, !(account.status.isBroken && Self.starts(account.reconnect)) {
                 WebNote(text: "Manage it on the web: open Settings → Connections in a browser.")
             }
-        } else if Self.choosesWhereItAnswers.contains(kind.kind), !account.status.isBroken {
+        } else if kind.kind == Self.slack, !account.status.isBroken {
             WebNote(text: "Choose where Rome answers in \(kind.name) on the web: open Settings → Connections in a browser.")
         }
     }
 
-    /// Kinds whose chats the web turns on and off one by one, which this app
-    /// leaves to it.
-    private static let choosesWhereItAnswers: Set<String> = ["slack_app", "discord_app"]
+    /// The kind this app connects, while the web turns its chats on and off
+    /// one by one.
+    private static let slack = "slack_app"
 
     /// Whether `action` is a setup to start, not why one cannot.
     private static func starts(_ action: ConnectAction?) -> Bool {
@@ -794,9 +808,9 @@ struct ServiceConnectionScreen: View {
         return false
     }
 
-    private func start(_ action: ConnectAction?, for phaseKey: String) {
+    private func start(_ action: ConnectAction?, for phaseKey: String, choosingFor account: ConnectionAccount? = nil) {
         startedHere = phaseKey
-        store.start(action, for: phaseKey)
+        store.start(action, for: phaseKey, choosingFor: account)
     }
 
     /// Connect, for a kind with no account; one only the web finishes, as a
@@ -952,14 +966,14 @@ private struct AccountRow: View {
 /// dashboard makes, stays text.
 private struct NeededSettingsCard: View {
     let settings: [ConnectionStatus.NeededSetting]
-    let onOpen: (URL) -> Void
+    let onOpen: (URL, ConnectionStatus.NeededSetting) -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             ForEach(Array(settings.enumerated()), id: \.offset) { index, setting in
                 let last = index == settings.count - 1
                 if let url = setting.url {
-                    Button { onOpen(url) } label: { row(setting, opens: true, last: last) }.buttonStyle(RowPressStyle())
+                    Button { onOpen(url, setting) } label: { row(setting, opens: true, last: last) }.buttonStyle(RowPressStyle())
                 } else {
                     row(setting, opens: false, last: last)
                 }
@@ -1004,7 +1018,8 @@ private struct NeededSettingsCard: View {
 }
 
 /// The repositories or pages Rome reaches, opening where they are changed. One
-/// owner's stand beside the title, several owners' under it, a line each.
+/// owner's stand beside the title where they fit, else under it; several
+/// owners' under it, a line each.
 private struct ReachCard: View {
     let reach: AccountReach
     let busy: Bool
@@ -1025,9 +1040,24 @@ private struct ReachCard: View {
 
     private var row: some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(reach.of == .repositories ? "Repositories" : "Pages").romeFont(17).foregroundStyle(Palette.fg)
-                if reach.parts.count > 1 {
+            if reach.parts.count == 1 {
+                let words = Text(verbatim: reach.words(reach.parts[0])).romeFont(15).foregroundStyle(Palette.sub)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        title
+                        Spacer(minLength: 8)
+                        words
+                    }
+                    .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        title
+                        words.fixedSize(horizontal: false, vertical: true)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 2) {
+                    title
                     ForEach(Array(reach.parts.enumerated()), id: \.offset) { _, part in
                         Text(verbatim: "\(part.owner ?? ""): \(reach.words(part))")
                             .romeFont(15)
@@ -1035,14 +1065,7 @@ private struct ReachCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-            }
-            .layoutPriority(1)
-            Spacer(minLength: 8)
-            if reach.parts.count == 1 {
-                Text(verbatim: reach.words(reach.parts[0]))
-                    .romeFont(15)
-                    .foregroundStyle(Palette.sub)
-                    .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if busy { Spinner(size: 16, color: Palette.sub) } else if reach.change != nil { SettingsChevron() }
         }
@@ -1051,6 +1074,10 @@ private struct ReachCard: View {
         .frame(minHeight: 52)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
+    }
+
+    private var title: some View {
+        Text(reach.of == .repositories ? "Repositories" : "Pages").romeFont(17).foregroundStyle(Palette.fg)
     }
 }
 

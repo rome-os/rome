@@ -697,12 +697,48 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         let store = store(backend, browser)
         await store.load()
         let before = try #require(store.kind("github_app")?.accounts.first)
-        let page = try #require(before.pendingInstall?.url)
-        store.openPage(page, for: before)
+        let setting = try #require(before.pendingInstall)
+        let page = try #require(setting.url)
+        store.openPage(page, for: before, setting: setting)
         #expect(browser.opened == [page])
         for _ in 0..<400 where browser.isOpen { await Task.yield() }
         #expect(!browser.isOpen)
         #expect(backend.connectCalls.count == 3)
+    }
+
+    /// An account may wait on two approvals and have repositories to choose at
+    /// once: only the approval opened closes its page, and nothing the choices.
+    @Test func onlyItsOwnSettingClosesAPage() async throws {
+        let backend = FakeBackend()
+        let waiting = { (logins: [String], names: [String]) -> ConnectReply in
+            let settings = logins.map { login -> JSONValue in
+                .object(["id": .string("github-app.permissions.organization"), "params": .object(["login": .string(login)]), "text": .string("Approve"), "url": .string("https://github.com/\(login)")])
+            }
+            let status: JSONValue = .object(["state": .string("needs-setup"), "settings": .array(settings)])
+            let reach: JSONValue = .object(["of": .string("repositories"), "parts": .array([.object(["chosen": .object(["names": .array(names.map(JSONValue.string)), "more": .number(0)])])])])
+            return list(kind("github_app", "GitHub", status: status, accounts: [.object(["id": .string("g-1"), "handle": .string("lin-dev"), "status": status, "reach": reach])]))
+        }
+        let browser = SilentBrowser()
+        let store = store(backend, browser)
+        store.sleep = { _ in await Task.yield() }
+        backend.replies["/api/connections"] = [waiting(["acme", "rome"], ["site"])]
+        await store.load()
+        let before = try #require(store.kind("github_app")?.accounts.first)
+        guard case .needsSetup(let settings) = before.status, let acme = settings.first, let page = acme.url else { Issue.record("no settings"); return }
+
+        // Another owner's approval, and other repositories.
+        backend.replies["/api/connections"] = [waiting(["acme"], ["site", "api"])]
+        store.openPage(page, for: before, setting: acme)
+        for _ in 0..<100 { await Task.yield() }
+        #expect(browser.isOpen)
+        backend.replies["/api/connections"] = [waiting([], ["site", "api"])]
+        for _ in 0..<400 where browser.isOpen { await Task.yield() }
+        #expect(!browser.isOpen)
+
+        store.openPage(page, for: before)
+        for _ in 0..<100 { await Task.yield() }
+        #expect(browser.isOpen)
+        browser.dismiss()
     }
 
     /// A page of choices is the guardian's to close, and the list is read
