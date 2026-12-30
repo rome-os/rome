@@ -34,7 +34,7 @@ class RoutinesTest {
     }
 
     @Test fun aCardWithoutANameShowsOnlyOnTheWebAndOneWithoutAnActionCannotBeTurnedOn() {
-        assertEquals(Part.WebOnly, Part.parse("""[{"type":"routine_draft_card","toolUseId":"t1","draft":{}}]""").single())
+        assertEquals(Part.WebOnly(), Part.parse("""[{"type":"routine_draft_card","toolUseId":"t1","draft":{}}]""").single())
         val part = part(card("""{"name":"Old","trigger":{"type":"event"}}""", key = null))
         assertNull(part.spec)
         assertFalse(RoutineCard.offersTurnOn(part, RoutineStatus.NotOn))

@@ -18,6 +18,9 @@
     <!-- Calendar in Settings › Connections: asked for when the guardian connects it (node/CalendarCapability.kt). -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <!-- The share-location card (ui/LocationShare.kt): asked for on Share, and read once for that press. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- The app installs its own updates from its GitHub releases (update/AppUpdater.kt). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Android 12 and later install those updates without asking, once Rome installed the app itself. -->

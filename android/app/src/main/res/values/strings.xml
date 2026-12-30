@@ -103,6 +103,12 @@
     <string name="device_connect_note">So your Rome can read the data you allow.</string>
     <string name="share_location_title">Share your location?</string>
     <string name="share_location">Share</string>
+    <string name="location_shared">Location shared · ±%1$s</string>
+    <string name="location_not_shared">Not shared</string>
+    <string name="location_refused">Location access is off for Rome. Turn it on in Settings, or tap Not now.</string>
+    <string name="location_off">Location is off on this device. Turn it on in Settings, or tap Not now.</string>
+    <string name="location_finding">Finding your location…</string>
+    <string name="location_not_found">Couldn\'t find your location. Try again, or tap Not now.</string>
     <string name="stat_low">Low</string>
     <string name="stat_high">High</string>
     <string name="stat_normal">Normal</string>
@@ -592,7 +598,7 @@
     <string name="ai_data_messages_line">Sent to %1$s to write your Agent\'s replies.</string>
     <string name="ai_data_voice_line">Sent through Rome Cloud to its speech provider, with a list of names and terms from your memory, to turn it into text. The text then goes to %1$s.</string>
     <string name="ai_data_voice_line_named">Sent through Rome Cloud to %1$s, with a list of names and terms from your memory, to turn it into text. The text then goes to %2$s.</string>
-    <string name="ai_data_calendar">Calendar</string>
+    <string name="ai_data_calendar">Calendar and location</string>
     <string name="ai_data_calendar_line">Only what you allow. Sent to %1$s when your Agent needs it to answer you.</string>
     <string name="ai_data_card">What Rome sends, and to whom</string>
     <string name="ai_data_messages">Messages and photos</string>

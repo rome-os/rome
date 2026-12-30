@@ -99,6 +99,12 @@
     <string name="device_connect_note">让你的 Rome 读取你允许的数据。</string>
     <string name="share_location_title">共享你的位置？</string>
     <string name="share_location">共享</string>
+    <string name="location_shared">已共享位置 · ±%1$s</string>
+    <string name="location_not_shared">未共享</string>
+    <string name="location_refused">Rome 的位置权限已关闭。请在设置中开启，或轻点“以后再说”。</string>
+    <string name="location_off">此设备的定位服务已关闭。请在设置中开启，或轻点“以后再说”。</string>
+    <string name="location_finding">正在定位…</string>
+    <string name="location_not_found">无法获取你的位置。请重试，或轻点“以后再说”。</string>
     <string name="stat_low">偏低</string>
     <string name="stat_high">偏高</string>
     <string name="stat_normal">正常</string>
@@ -583,7 +589,7 @@
     <string name="ai_data_messages_line">发送给 %1$s，用来生成你的 Agent 的回复。</string>
     <string name="ai_data_voice_line">连同记忆里的专有名词和术语清单，经 Rome Cloud 发送给它的语音服务商，用来转成文字。转出的文字再发送给 %1$s。</string>
     <string name="ai_data_voice_line_named">连同记忆里的专有名词和术语清单，经 Rome Cloud 发送给 %1$s，用来转成文字。转出的文字再发送给 %2$s。</string>
-    <string name="ai_data_calendar">日历</string>
+    <string name="ai_data_calendar">日历和位置</string>
     <string name="ai_data_calendar_line">只发送你允许的数据。你的 Agent 需要用它来回答你时，会发送给 %1$s。</string>
     <string name="ai_data_card">Rome 发送什么、发给谁</string>
     <string name="ai_data_messages">消息和照片</string>

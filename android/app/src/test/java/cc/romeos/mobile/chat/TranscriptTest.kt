@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -172,12 +173,65 @@ class TranscriptTest {
         }
     }
 
-    @Test fun theLocationCardStaysOnTheWebAndConnectIsDrawn() {
-        val ui = """"ui":{"components":[{"id":"root","component":"Column","children":[]}]}"""
-        val location = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"location-card",$ui}}]"""
-        assertEquals(listOf<Row>(Row.WebOnly("a1:0")), rows(listOf(msg("a1", "assistant", location))))
-        val connect = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"connect-card",$ui}}]"""
+    @Test fun theLocationCardIsDrawnAndFoldsToHowItEnded() {
+        fun card(app: String) = """[{"type":"pending_interaction","toolUseId":"tu","appId":"$app","render":{"componentId":"location-card",
+            "props":{"reason":"To find coffee near you"},"ui":{"components":[{"id":"root","component":"Column","children":[]}]}}}]"""
+        val request = msg("a1", "assistant", card("core"))
+        assertTrue((rows(listOf(request)).single() as Row.Widget).part.asksLocation)
+        // An app's card that names itself so gets no position.
+        assertFalse((rows(listOf(msg("a1", "assistant", card("some-app")))).single() as Row.Widget).part.asksLocation)
+        val ends = mapOf(
+            """{"status":"shared","accuracyMeters":18,"fixedAt":"2026-12-30T02:00:00.000Z"}""" to Outcome.LocationShared("18 m"),
+            """{"status":"shared","accuracyMeters":25400,"fixedAt":"2026-12-30T02:00:00.000Z"}""" to Outcome.LocationShared("25 km"),
+            """{"status":"declined","dismissed":true}""" to Outcome.LocationNotShared,
+            // A message sent instead closed it.
+            """{"dismissed":true}""" to Outcome.LocationNotShared,
+        )
+        for ((output, outcome) in ends) {
+            val answer = msg("u1", "user", """[{"type":"interaction_result","toolUseId":"tu","messageId":"a1","output":$output}]""", turn = "t2")
+            assertEquals(Row.Settled("a1:0", "To find coffee near you", outcome), rows(listOf(request, answer)).single())
+        }
+    }
+
+    /** Codex uses `item_0` again in each turn, and a typed reply dismisses a card by that id alone. */
+    @Test fun anAnswerIsForTheCardBeforeItNeverALaterOne() {
+        fun card(component: String, props: String) = """[{"type":"pending_interaction","toolUseId":"item_0","appId":"core","render":{"componentId":"$component",
+            "props":$props,"ui":{"components":[{"id":"root","component":"Column","children":[]}]}}}]"""
+        val location = card("location-card", """{"reason":"To find coffee near you"}""")
+        val question = card("question-card", """{"questions":[{"id":"q","question":"Tea or coffee?","type":"single"}]}""")
+        val ai = """[{"type":"pending_interaction","toolUseId":"item_0","appId":"core","render":{"componentId":"ai-tools-card"}}]"""
+        fun typed(id: String) = msg(id, "user", """[{"type":"text","content":"never mind"},{"type":"interaction_result","toolUseId":"item_0","output":{"dismissed":true}}]""")
+        for (later in listOf(location, question, ai)) {
+            val rows = rows(listOf(msg("a1", "assistant", question), typed("u1"), msg("a2", "assistant", later)))
+            assertEquals(Row.Settled("a1:0", "Tea or coffee?", Outcome.Dismissed), rows.first())
+            val open = rows.last()
+            assertTrue(open.toString(), (open is Row.Widget && open.answer == null) || (open is Row.AiTools && !open.done))
+        }
+        // The later card takes its own answer.
+        val both = rows(listOf(msg("a1", "assistant", question), typed("u1"), msg("a2", "assistant", location), typed("u2")))
+        assertEquals(listOf("Tea or coffee?" to Outcome.Dismissed, "To find coffee near you" to Outcome.LocationNotShared), both.filterIsInstance<Row.Settled>().map { it.title to it.outcome })
+        // A named card is answered wherever its answer stands; an app's card the web draws takes its own.
+        val named = msg("u3", "user", """[{"type":"interaction_result","toolUseId":"item_0","messageId":"a1","output":{"dismissed":true}}]""")
+        val late = rows(listOf(msg("a1", "assistant", question), msg("a2", "assistant", location), named))
+        assertTrue(late[0] is Row.Settled && late[1] is Row.Widget)
+        val app = """[{"type":"pending_interaction","toolUseId":"item_0","appId":"some-app","render":{"componentId":"own"}}]"""
+        assertTrue(rows(listOf(msg("a1", "assistant", question), msg("a2", "assistant", app), typed("u1"))).first() is Row.Widget)
+    }
+
+    @Test fun aConnectCardDescribedAsDataIsDrawn() {
+        val connect = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"connect-card",
+            "ui":{"components":[{"id":"root","component":"Column","children":[]}]}}}]"""
         assertTrue(rows(listOf(msg("a2", "assistant", connect))).single() is Row.Widget)
+    }
+
+    /** Only what the web does draw sends the guardian there. */
+    @Test fun aKindTheWebLeavesOutDrawsNothing() {
+        for (kind in listOf("computer_access", "handoff", "submission_card", "tool_use", "thinking")) {
+            assertTrue(kind, rows(listOf(msg("a1", "assistant", """[{"type":"$kind","status":"authorized"}]"""))).isEmpty())
+        }
+        val appCard = """[{"type":"widget","toolUseId":"tu","appId":"some-app","componentId":"picker","text":"Pick one"}]"""
+        assertEquals(listOf<Row>(Row.WebOnly("a2:0")), rows(listOf(msg("a2", "assistant", appCard))))
+        assertEquals(listOf<Row>(Row.WebOnly("a3:0")), rows(listOf(msg("a3", "assistant", """[{"type":"from_a_newer_rome"}]"""))))
     }
 
     @Test fun aConnectCardReadsItsServiceAndEntry() {
@@ -327,6 +381,21 @@ class TranscriptTest {
             zone = ZoneOffset.UTC,
         )
         assertEquals(listOf("time-a", "a:0", "b:0", "time-c", "c:0"), out.map { it.key })
+    }
+
+    /** A message that draws nothing gets no time line, and the next one's still counts from what was drawn. */
+    @Test fun aMessageThatDrawsNothingGetsNoTimeLine() {
+        val hidden = """[{"type":"turn_recap"}]"""
+        val history = listOf(
+            msg("a", "user", text("a"), at = "2026-12-15T10:00:00Z"),
+            msg("h", "assistant", hidden, at = "2026-12-15T12:00:00Z"),
+            msg("b", "assistant", text("b"), at = "2026-12-15T12:30:00Z"),
+            msg("end", "assistant", hidden, at = "2026-12-16T12:00:00Z"),
+        )
+        fun keys(unread: String?) = Transcript.rows(history, emptyList(), zone = ZoneOffset.UTC, unreadFrom = unread).map { it.key }
+        assertEquals(listOf("time-a", "a:0", "time-b", "b:0"), keys(null))
+        assertEquals(listOf("time-a", "a:0", "time-b", "unread-divider", "b:0"), keys("h"))
+        assertEquals(listOf("time-a", "a:0", "time-b", "b:0"), keys("end"))
     }
 
     @Test fun newestPageReplacesFromItsFirstHeldMessage() {
