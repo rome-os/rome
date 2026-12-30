@@ -1868,7 +1868,6 @@ const actionCatalog: ActionCatalogEntry[] = [
 
 const settings: SettingsMap = {
   guardianTimezone: "America/Los_Angeles",
-  showAiToolUsage: true,
   // The mock Rome holds chats, so it is one the layout migration kept on both modes.
   chatListLayout: "chat_and_agent",
 };

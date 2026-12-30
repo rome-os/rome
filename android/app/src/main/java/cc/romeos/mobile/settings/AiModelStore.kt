@@ -21,8 +21,6 @@ import kotlinx.coroutines.launch
 class AiModelStore(private val api: InstanceApi, private val scope: CoroutineScope) {
     data class State(
         val status: AiToolsStatus? = null,
-        /** Whether usage shows beside each account: the instance's setting. */
-        val showsUsage: Boolean = true,
         val credits: RomeCreditsResponse.Credits? = null,
         /** The provider a change of the default is on its way for. */
         val settingDefault: String? = null,
@@ -32,11 +30,11 @@ class AiModelStore(private val api: InstanceApi, private val scope: CoroutineSco
         /** The account whose logout failed, until the next try. */
         val logoutFailed: AiAccount? = null,
     ) {
-        val summary: AiSummary get() = AiSummary.of(status, showsUsage, credits?.availableDollars)
+        val summary: AiSummary get() = AiSummary.of(status, credits?.availableDollars)
 
         fun line(account: AiAccount): AiAccountLine = AiAccountLine.of(status?.provider(account))
 
-        fun usageBars(account: AiAccount, now: Instant): List<AiUsageBar> = AiUsageBar.of(status?.provider(account), showsUsage, now)
+        fun usageBars(account: AiAccount, now: Instant): List<AiUsageBar> = AiUsageBar.of(status?.provider(account), now)
 
         /** The default as the server reads it; null before it has one. */
         val defaultProvider: String? get() = status?.defaultProvider?.provider
@@ -61,7 +59,6 @@ class AiModelStore(private val api: InstanceApi, private val scope: CoroutineSco
     /** Reads it all again. */
     suspend fun refresh() {
         read { api.aiTools() }?.let { status -> _state.update { it.copy(status = status) } }
-        read { api.showsAiToolUsage() }?.let { shows -> _state.update { it.copy(showsUsage = shows) } }
         if (_state.value.showsCredits) read { api.romeCredits() }?.let { credits -> _state.update { it.copy(credits = credits) } }
     }
 

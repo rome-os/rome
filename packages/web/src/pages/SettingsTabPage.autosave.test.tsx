@@ -114,22 +114,6 @@ describe("SettingsPage Advanced autosave", () => {
     expect(screen.queryByRole("button", { name: /^Save$/ })).toBeNull();
   });
 
-  it("autosaves a developer setting when changed", async () => {
-    const calls = mockSettingsBackend();
-    const user = userEvent.setup();
-    renderAdvancedSettings();
-
-    await user.click(await screen.findByRole("switch", { name: "Show Claude and ChatGPT usage" }));
-
-    await waitFor(() =>
-      expect(calls).toContainEqual({
-        url: "/api/settings",
-        method: "PUT",
-        body: { showAiToolUsage: false },
-      }),
-    );
-  });
-
   it("keeps Presentation mode under Features, outside Developer Settings", async () => {
     mockSettingsBackend();
     renderAdvancedSettings();

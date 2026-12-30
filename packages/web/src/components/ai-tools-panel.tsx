@@ -499,8 +499,8 @@ function configuredApiProvider(
 
 interface AiToolsPanelProps {
   hiddenProviders?: readonly AiToolProviderId[];
-  /** Null while the choice is unknown: the cards wait for it. */
-  showUsage?: boolean | null;
+  /** Show each account's usage and when it was last checked. */
+  showUsage?: boolean;
   /** Show the account's Rome credits above the sign-ins when it has any. */
   showRomeCredits?: boolean;
   /** Credits the caller already read. The panel then shows these and does not
@@ -1129,12 +1129,13 @@ function DefaultProviderNote({ state }: { state: DefaultProviderState | null | u
   );
 }
 
+/** A ChatGPT API key is logged in too, but only a subscription has usage windows. */
 export function shouldShowAiToolUsage(
-  showAiToolUsage: boolean,
+  showUsage: boolean,
   status: AIToolStatus | undefined,
   available: boolean,
 ): boolean {
-  return showAiToolUsage && available && status?.loggedIn === true;
+  return showUsage && available && status?.loggedIn === true && status.authMode !== "apikey";
 }
 
 export function AiToolsPanel({
@@ -1195,11 +1196,14 @@ export function AiToolsPanel({
   const [refreshError, setRefreshError] = useState<string | null>(null);
   const defaultProviderQuery = useDefaultProvider({ refetchInterval: AI_TOOLS_REFETCH_MS });
   const defaultProvider = defaultProviderQuery.data;
-  // The accounts, the default among them and the usage setting decide each
-  // card's height and the cards' order, so they draw once all three are known.
-  // A read that fails holds nothing up.
+  const settingsQuery = useSettings();
+  // The accounts, the default among them and, beside the usage, whether ChatGPT
+  // credits show decide each card's height and the cards' order, so they draw
+  // once all are known. A read that fails holds nothing up.
   const cardsPending =
-    awaitsFirstRead(status) || awaitsFirstRead(defaultProviderQuery) || showUsage === null;
+    awaitsFirstRead(status) ||
+    awaitsFirstRead(defaultProviderQuery) ||
+    (showUsage && awaitsFirstRead(settingsQuery));
   const fetchesRomeCredits = showRomeCredits && providedRomeCredits === undefined;
   // Rome Cloud owns the balance. A failed read keeps the last known one rather
   // than hiding the row during a transient outage.
@@ -1501,15 +1505,16 @@ export function AiToolsPanel({
   const orderedProviders = [...visibleProviders].sort(
     (a, b) => Number(sortsFirst(b.statusKey)) - Number(sortsFirst(a.statusKey)),
   );
-  // The latest usage read across the signed-in accounts, for "Last checked".
+  // The latest usage read across the accounts that show it, for "Last checked".
   const lastCheckedAt = orderedProviders
-    .map((provider) => toolStatus[provider.statusKey])
-    .filter((status) => status?.loggedIn === true)
-    .map((status) => status?.usage?.checkedAt)
+    .filter(({ statusKey, available }) =>
+      shouldShowAiToolUsage(showUsage, toolStatus[statusKey], available),
+    )
+    .map(({ statusKey }) => toolStatus[statusKey]?.usage?.checkedAt)
     .filter((at): at is string => at !== undefined && !Number.isNaN(Date.parse(at)))
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 
-  const allowsChatgptCredits = useSettings().data?.["aiTools.codex.allowCredits"] === true;
+  const allowsChatgptCredits = settingsQuery.data?.["aiTools.codex.allowCredits"] === true;
   // How tall each card stood, so the next visit's placeholders match it.
   const cardShapes =
     cardsPending || !status.data
@@ -1573,7 +1578,7 @@ export function AiToolsPanel({
 
   const checkedLabels = useRememberedCount(
     `${shapesKey}.checked`,
-    cardShapes && Number(showUsage === true && lastCheckedAt !== undefined),
+    cardShapes && Number(showUsage && lastCheckedAt !== undefined),
     1,
   );
   const noteRows = useRememberedCount(
@@ -1642,7 +1647,7 @@ export function AiToolsPanel({
                 ? t("aiTools.otherProviders.custom.providerName")
                 : (configuredAnthropicProvider?.providerName ?? accountType ?? providerName);
             const shouldShowUsage =
-              !usesApiKey && shouldShowAiToolUsage(showUsage === true, status, provider.available);
+              !usesApiKey && shouldShowAiToolUsage(showUsage, status, provider.available);
             const connected = isLoggedIn || usesApiKey;
             // A connected account at its usage limit says so, and whether the
             // limit could be confirmed, instead of reading as merely connected.

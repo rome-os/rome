@@ -132,7 +132,6 @@ import { desktopMacPermissions } from "@/lib/electron-shell";
 
 interface SettingsData {
   "feedback.agentReportsEnabled"?: boolean;
-  showAiToolUsage?: boolean;
   tierModelMappings?: TierModelMappings;
 }
 
@@ -303,19 +302,10 @@ export default function SettingsPage() {
  */
 function GeneralSection() {
   const { t } = useTranslation("settings");
-  // Null until the settings are read: the account cards wait for it, so
-  // usage never flashes in for a guardian who turned it off.
-  const query = useSettings();
-  const settings = query.data as SettingsData | undefined;
-  const showUsage = settings
-    ? (settings.showAiToolUsage ?? true)
-    : awaitsFirstRead(query)
-      ? null
-      : false;
   return (
     <Measure>
       <Section className="gap-8">
-        <AiToolsPanel showRomeCredits showUsage={showUsage} />
+        <AiToolsPanel showRomeCredits showUsage />
         <ProfileNames />
         <SettingsGroup title={t("appearance.title")}>
           <AppearanceRows />
@@ -946,12 +936,7 @@ function AdvancedSection({
           onSave={onSave}
           saving={saving}
         />
-        <DeveloperSettingsSection
-          settings={settings}
-          failure={failure}
-          onSave={onSave}
-          saving={saving}
-        />
+        <DeveloperSettingsSection settings={settings} onSave={onSave} saving={saving} />
         {showEasterEgg && <AdvancedEasterEggOverlay onClose={() => setShowEasterEgg(false)} />}
       </Section>
     </Measure>
@@ -1039,12 +1024,10 @@ function SettingsToggleRow({
 
 function DeveloperSettingsSection({
   settings,
-  failure,
   onSave,
   saving,
 }: {
   settings: SettingsData | null;
-  failure: SettingsFailure | null;
   onSave: (p: Record<string, unknown>) => Promise<void>;
   saving: boolean;
 }) {
@@ -1053,12 +1036,6 @@ function DeveloperSettingsSection({
   return (
     <SettingsGroup title={t("advanced.developerSettings.title")}>
       <FormRows>
-        <AiToolUsageAdvancedSection
-          settings={settings}
-          failure={failure}
-          onSave={onSave}
-          saving={saving}
-        />
         <TierModelMappingsRow settings={settings} onSave={onSave} saving={saving} />
       </FormRows>
     </SettingsGroup>
@@ -1425,39 +1402,6 @@ function FeaturesSection() {
         <PresentationModeRow />
       </FormRows>
     </SettingsGroup>
-  );
-}
-
-function AiToolUsageAdvancedSection({
-  settings,
-  failure,
-  onSave,
-  saving,
-}: {
-  settings: SettingsData | null;
-  failure: SettingsFailure | null;
-  onSave: (p: Record<string, unknown>) => Promise<void>;
-  saving: boolean;
-}) {
-  const { t } = useTranslation("settings");
-  // The guardian's own choice here, over the saved one.
-  const [chosen, setChosen] = useState<boolean | null>(null);
-  const enabled = settings && (chosen ?? settings.showAiToolUsage ?? true);
-
-  function toggle(next: boolean) {
-    setChosen(next);
-    void onSave({ showAiToolUsage: next });
-  }
-
-  return (
-    <SettingsToggleRow
-      title={t("advanced.aiToolUsage.title")}
-      label={t("advanced.aiToolUsage.toggleLabel")}
-      checked={enabled}
-      failure={failure}
-      onChange={toggle}
-      disabled={saving}
-    />
   );
 }
 

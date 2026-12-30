@@ -33,26 +33,25 @@ class AiModelTest {
         )
 
     @Test fun theSummaryFollowsTheDefaultsState() {
-        assertEquals(AiSummary.Loading, AiSummary.of(null, true, null))
-        assertEquals(AiSummary.NotSetUp, AiSummary.of(status(), true, null))
-        assertEquals(AiSummary.Ready("anthropic", AiUsed(12, fiveHour = true)), AiSummary.of(status(claude = claudeIn, default = "anthropic"), true, null))
-        assertEquals(AiSummary.Ready("anthropic", null), AiSummary.of(status(claude = claudeIn, default = "anthropic"), false, null))
+        assertEquals(AiSummary.Loading, AiSummary.of(null, null))
+        assertEquals(AiSummary.NotSetUp, AiSummary.of(status(), null))
+        assertEquals(AiSummary.Ready("anthropic", AiUsed(12, fiveHour = true)), AiSummary.of(status(claude = claudeIn, default = "anthropic"), null))
         assertEquals(
             AiSummary.Paused("anthropic", "2030-01-01T00:00:00Z"),
-            AiSummary.of(status(claude = Provider(loggedIn = true, quotaExhausted = true, quotaExhaustedUntil = "2030-01-01T00:00:00Z"), default = "anthropic"), true, null),
+            AiSummary.of(status(claude = Provider(loggedIn = true, quotaExhausted = true, quotaExhaustedUntil = "2030-01-01T00:00:00Z"), default = "anthropic"), null),
         )
-        assertEquals(AiSummary.NeedsLogin("openai", expired = true), AiSummary.of(status(codex = Provider(loggedIn = true, needsReauth = true), default = "openai"), true, null))
-        assertEquals(AiSummary.Credits(2.0), AiSummary.of(status(default = "rome_credits"), true, 2.0))
+        assertEquals(AiSummary.NeedsLogin("openai", expired = true), AiSummary.of(status(codex = Provider(loggedIn = true, needsReauth = true), default = "openai"), null))
+        assertEquals(AiSummary.Credits(2.0), AiSummary.of(status(default = "rome_credits"), 2.0))
     }
 
     @Test fun withNoDefaultYetALoggedInAccountRunsClaudeFirst() {
         val both = status(claude = claudeIn, codex = Provider(loggedIn = true)).copy(defaultProvider = null)
-        assertEquals("anthropic", AiSummary.of(both, true, null).named)
+        assertEquals("anthropic", AiSummary.of(both, null).named)
     }
 
     @Test fun anApiKeyShowsNoUsage() {
         val key = Provider(loggedIn = true, authMethod = "stored-compatible", usage = Usage(fiveHour = Window(50.0)))
-        assertEquals(AiSummary.Ready("anthropic", null), AiSummary.of(status(claude = key, default = "anthropic"), true, null))
+        assertEquals(AiSummary.Ready("anthropic", null), AiSummary.of(status(claude = key, default = "anthropic"), null))
         assertEquals(AiAccountLine.State.ApiKey, AiAccountLine.of(key).state)
         assertEquals(AiAccountLine.Action.None, AiAccountLine.of(key).action)
     }
@@ -65,7 +64,7 @@ class AiModelTest {
 
     private val now = Instant.parse("2030-01-01T00:00:00Z")
 
-    private fun bars(usage: Usage?) = AiUsageBar.of(Provider(loggedIn = true, usage = usage), true, now)
+    private fun bars(usage: Usage?) = AiUsageBar.of(Provider(loggedIn = true, usage = usage), now)
 
     @Test fun anAccountHasABarForEachWindowItReports() {
         val (five, seven) = AiUsageBar.Window.FiveHour to AiUsageBar.Window.SevenDay
@@ -80,12 +79,11 @@ class AiModelTest {
     }
 
     @Test fun onlyALoggedInAccountShowsItsUsage() {
-        assertTrue(AiUsageBar.of(claudeIn, false, now).isEmpty())
-        assertTrue(AiUsageBar.of(claudeIn.copy(loggedIn = false), true, now).isEmpty())
-        assertTrue(AiUsageBar.of(claudeIn.copy(needsReauth = true), true, now).isEmpty())
-        assertTrue(AiUsageBar.of(claudeIn.copy(authMethod = "environment"), true, now).isEmpty())
+        assertTrue(AiUsageBar.of(claudeIn.copy(loggedIn = false), now).isEmpty())
+        assertTrue(AiUsageBar.of(claudeIn.copy(needsReauth = true), now).isEmpty())
+        assertTrue(AiUsageBar.of(claudeIn.copy(authMethod = "environment"), now).isEmpty())
         // At its quota the bars stay.
-        assertEquals(2, AiUsageBar.of(claudeIn.copy(quotaExhausted = true), true, now).size)
+        assertEquals(2, AiUsageBar.of(claudeIn.copy(quotaExhausted = true), now).size)
     }
 
     @Test fun aBarComparesItsUsageWithTheTimePassed() {
@@ -122,9 +120,9 @@ class AiModelTest {
 
     @Test fun aChatGptApiKeyShowsNoUsage() {
         val key = Provider(loggedIn = true, authMode = "apikey", usage = Usage(sevenDay = Window(40.0)))
-        assertTrue(AiUsageBar.of(key, true, now).isEmpty())
-        assertEquals(1, AiUsageBar.of(key.copy(authMode = "chatgpt"), true, now).size)
-        assertEquals(AiSummary.Ready("openai", null), AiSummary.of(status(codex = key, default = "openai"), true, null))
+        assertTrue(AiUsageBar.of(key, now).isEmpty())
+        assertEquals(1, AiUsageBar.of(key.copy(authMode = "chatgpt"), now).size)
+        assertEquals(AiSummary.Ready("openai", null), AiSummary.of(status(codex = key, default = "openai"), null))
         // It can still be logged out of.
         assertEquals(AiAccountLine.Action.LogOut, AiAccountLine.of(key).action)
     }

@@ -16,12 +16,10 @@ import Testing
 
     @Test func aDefaultThatRunsShowsItsTightestWindow() {
         let read = status(codex: Provider(loggedIn: true, usage: Self.usage, quotaExhausted: false), default: .openai)
-        let summary = AIModelSummary.of(read, showsUsage: true, credits: nil)
+        let summary = AIModelSummary.of(read, credits: nil)
         #expect(summary == .ready(.openai, usage: "12% of 5h used"))
         #expect(summary.text == "ChatGPT · 12% of 5h used")
         #expect(summary.tone == .plain)
-        // With usage turned off on the web, the name alone.
-        #expect(AIModelSummary.of(read, showsUsage: false, credits: nil).text == "ChatGPT")
     }
 
     @Test func aWeeklyWindowCanBeTheTightest() {
@@ -31,7 +29,7 @@ import Testing
     }
 
     private func bars(_ usage: AIToolsStatus.Usage?, now: Date = .now) -> [AIUsageBar] {
-        AIUsageBar.of(Provider(loggedIn: true, usage: usage), showsUsage: true, now: now)
+        AIUsageBar.of(Provider(loggedIn: true, usage: usage), now: now)
     }
 
     @Test func anAccountHasABarForEachWindowItReports() {
@@ -46,19 +44,18 @@ import Testing
     }
 
     @Test func onlyALoggedInAccountShowsItsUsage() {
-        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage), showsUsage: false).isEmpty)
-        #expect(AIUsageBar.of(Provider(loggedIn: false, usage: Self.usage), showsUsage: true).isEmpty)
-        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, needsReauth: true), showsUsage: true).isEmpty)
-        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, authMethod: "environment"), showsUsage: true).isEmpty)
+        #expect(AIUsageBar.of(Provider(loggedIn: false, usage: Self.usage)).isEmpty)
+        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, needsReauth: true)).isEmpty)
+        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, authMethod: "environment")).isEmpty)
         // At its quota the bars stay.
-        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, quotaExhausted: true), showsUsage: true).count == 2)
+        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, quotaExhausted: true)).count == 2)
     }
 
     @Test func aChatGPTAPIKeyShowsNoUsage() {
         let key = Provider(loggedIn: true, usage: Self.usage, authMode: "apikey")
-        #expect(AIUsageBar.of(key, showsUsage: true).isEmpty)
-        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, authMode: "chatgpt"), showsUsage: true).count == 2)
-        #expect(AIModelSummary.of(status(codex: key, default: .openai), showsUsage: true, credits: nil) == .ready(.openai, usage: nil))
+        #expect(AIUsageBar.of(key).isEmpty)
+        #expect(AIUsageBar.of(Provider(loggedIn: true, usage: Self.usage, authMode: "chatgpt")).count == 2)
+        #expect(AIModelSummary.of(status(codex: key, default: .openai), credits: nil) == .ready(.openai, usage: nil))
         // It can still be logged out of.
         #expect(AIAccountLine.of(key).action == .logOut)
     }
@@ -107,7 +104,7 @@ import Testing
         let now = Date.now
         let until = now.addingTimeInterval(3600)
         let read = status(codex: Provider(loggedIn: true, quotaExhausted: true, quotaExhaustedUntil: RomeDate.string(until)), default: .openai)
-        let summary = AIModelSummary.of(read, showsUsage: true, credits: nil)
+        let summary = AIModelSummary.of(read, credits: nil)
         #expect(summary == .paused(.openai, until: RomeDate.string(until)))
         #expect(summary.tone == .warning)
         #expect(summary.text.hasPrefix("ChatGPT · Quota used up until "))
@@ -118,21 +115,21 @@ import Testing
 
     @Test func anExpiredDefaultNeedsTheGuardian() {
         let read = status(codex: Provider(loggedIn: false, needsReauth: true), default: .openai)
-        let summary = AIModelSummary.of(read, showsUsage: true, credits: nil)
+        let summary = AIModelSummary.of(read, credits: nil)
         #expect(summary == .needsLogin(.openai, expired: true))
         #expect(summary.text == "ChatGPT · Log in again")
         #expect(summary.tone == .danger)
         // The only account logged out and no credits took over: nothing runs.
-        let gone = AIModelSummary.of(status(codex: Provider(loggedIn: false), default: .openai), showsUsage: true, credits: nil)
+        let gone = AIModelSummary.of(status(codex: Provider(loggedIn: false), default: .openai), credits: nil)
         #expect(gone == .notSetUp)
         #expect(gone.offersConnect)
         // The default logged out while the other runs: the default says so.
-        let other = AIModelSummary.of(status(claude: Provider(loggedIn: true), codex: Provider(loggedIn: false), default: .openai), showsUsage: true, credits: nil)
+        let other = AIModelSummary.of(status(claude: Provider(loggedIn: true), codex: Provider(loggedIn: false), default: .openai), credits: nil)
         #expect(other.text == "ChatGPT · Not logged in")
     }
 
     @Test func noDefaultMeansChatCannotReply() {
-        let summary = AIModelSummary.of(status(default: nil), showsUsage: true, credits: nil)
+        let summary = AIModelSummary.of(status(default: nil), credits: nil)
         #expect(summary == .notSetUp)
         #expect(summary.text == "Not set up")
         #expect(summary.tone == .danger)
@@ -140,20 +137,20 @@ import Testing
         // Credits a server could use, but not chosen: still not set up.
         var usable = status(default: nil)
         usable.defaultProvider?.romeCreditsUsable = true
-        #expect(AIModelSummary.of(usable, showsUsage: true, credits: 2).offersConnect)
+        #expect(AIModelSummary.of(usable, credits: 2).offersConnect)
     }
 
     @Test func romeCreditsAsTheDefaultShowWhatIsLeft() {
-        let summary = AIModelSummary.of(status(default: .romeCredits), showsUsage: true, credits: 2)
+        let summary = AIModelSummary.of(status(default: .romeCredits), credits: 2)
         #expect(summary == .credits(dollars: 2))
         #expect(summary.text == "Rome credits · $2.00 left")
-        #expect(AIModelSummary.of(status(default: .romeCredits), showsUsage: true, credits: nil).text == "Rome credits")
+        #expect(AIModelSummary.of(status(default: .romeCredits), credits: nil).text == "Rome credits")
     }
 
     @Test func noDefaultSetYetReadsTheLoggedInAccount() {
         let read = AIToolsStatus(claude: Provider(loggedIn: true), codex: Provider(loggedIn: false))
-        #expect(AIModelSummary.of(read, showsUsage: false, credits: nil) == .ready(.anthropic, usage: nil))
-        #expect(AIModelSummary.of(nil, showsUsage: true, credits: nil) == .loading)
+        #expect(AIModelSummary.of(read, credits: nil) == .ready(.anthropic, usage: nil))
+        #expect(AIModelSummary.of(nil, credits: nil) == .loading)
     }
 
     @Test func theDefaultDecodesFromTheWire() throws {
