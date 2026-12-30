@@ -148,6 +148,13 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
         }
     }
 
+    /// The step left once GitHub's sign-in is done: picking the repositories
+    /// Rome's GitHub App may reach. Nil once some are picked.
+    var pendingInstall: ConnectionStatus.NeededSetting? {
+        guard case .needsSetup(let settings) = status else { return nil }
+        return settings.first { $0.id == "github-app.install" }
+    }
+
     /// How a person tells it apart: the communities it is in, else its
     /// handle, else its name. Rome's Discord bot is told apart by its
     /// servers, not by the bot's own name, which is the same on every Rome.
@@ -162,7 +169,7 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
 enum ConnectionStatus: Equatable, Sendable {
     case working
     case needsSetup([NeededSetting])
-    case broken
+    case broken(BrokenReason)
     /// A state a newer instance answers that this app does not know. It
     /// needs the guardian, as every state but working does, and the web
     /// says what to do.
@@ -180,7 +187,21 @@ enum ConnectionStatus: Equatable, Sendable {
         var url: URL? = nil
     }
 
+    /// Why only reconnecting fixes a broken account.
+    enum BrokenReason: String, Sendable {
+        case accessRefused = "access-refused"
+        case accountUnknown = "account-unknown"
+        case permissionMissing = "permission-missing"
+        /// A reason this app does not know, or none from an older instance.
+        case other
+    }
+
     var needsAttention: Bool { self != .working }
+
+    var isBroken: Bool {
+        if case .broken = self { return true }
+        return false
+    }
 
     /// Nil for null; `unknown` for a state this app does not know, so an
     /// account in it still shows.
@@ -188,7 +209,7 @@ enum ConnectionStatus: Equatable, Sendable {
         guard let state = value["state"]?.string else { return nil }
         switch state {
         case "working": self = .working
-        case "broken": self = .broken
+        case "broken": self = .broken(value["reason"]?.string.flatMap(BrokenReason.init(rawValue:)) ?? .other)
         case "needs-setup":
             self = .needsSetup((value["settings"]?.array ?? []).compactMap { setting in
                 guard let id = setting["id"]?.string, let text = setting["text"]?.string else { return nil }
@@ -218,6 +239,22 @@ enum ConnectAction: Equatable, Sendable {
     }
 }
 
+/// The account a finished setup connected.
+struct SetupGrant: Equatable, Sendable {
+    let connectionId: String?
+    /// The account a reconnect replaced with this one.
+    let ended: String?
+    /// The account a reconnect asked for when the sign-in reached another:
+    /// that one is as it was.
+    let insteadOf: String?
+
+    init(json value: JSONValue?) {
+        connectionId = value?["connectionId"]?.string
+        ended = value?["ended"]?.string
+        insteadOf = value?["insteadOf"]?.string
+    }
+}
+
 /// What a setup asks next, as `GET /api/setups/:cid` answers it.
 enum SetupStep: Equatable, Sendable {
     /// Open this page: a sign-in or an install. It may be relative to the
@@ -227,9 +264,7 @@ enum SetupStep: Equatable, Sendable {
     case wait
     /// It asks for a form or shows a view that only the web draws.
     case onTheWeb
-    /// The account is connected; a reconnect that wrote a new account says
-    /// which one it ended.
-    case done(connectionId: String?, ended: String?)
+    case done(SetupGrant)
     case failed(String?)
     case cancelled
 
@@ -257,7 +292,7 @@ enum SetupStep: Equatable, Sendable {
                 self = .onTheWeb
             }
         case "awaiting-input": self = .onTheWeb
-        case "done": self = .done(connectionId: value?["grant"]?["connectionId"]?.string, ended: value?["grant"]?["ended"]?.string)
+        case "done": self = .done(SetupGrant(json: value?["grant"]))
         case "failed": self = .failed(value?["reason"]?.string)
         case "cancelled": self = .cancelled
         default: self = .failed(nil)

@@ -1860,12 +1860,16 @@ final class TranscriptStore {
     }
 
     /// A card for a service that already works shows Connected when it opens,
-    /// and tells nobody: an old card must not wake Chat again.
+    /// and tells nobody: an old card must not wake Chat again. GitHub with no
+    /// repository picked keeps its button, which goes on to pick some.
     func checkConnected(_ part: MessagePart.ConnectCardPart, rowId: String) async {
         guard connectPhases[rowId] == nil || connectPhases[rowId] == .idle else { return }
         guard let list = try? await backend.connectors(),
-              let entry = list.first(where: { $0.service == part.service }), entry.working,
-              connectPhases[rowId] == nil || connectPhases[rowId] == .idle
+              let entry = list.first(where: { $0.service == part.service }), entry.working
+        else { return }
+        if entry.service == ConnectRunner.gitHubApp, let id = entry.connectionId,
+           await SetupRunner(backend: backend, browser: connectBrowser).install(of: id) != .done { return }
+        guard connectPhases[rowId] == nil || connectPhases[rowId] == .idle
         else { return }
         connectPhases[rowId] = .connected(account: entry.account)
     }

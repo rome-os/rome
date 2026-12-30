@@ -76,15 +76,172 @@ enum ConnectPhase: Equatable, Sendable {
 /// Where the guardian finishes connecting: a browser over the app.
 @MainActor
 protocol ConnectBrowser: AnyObject {
+    /// Whether a page shows: false once the guardian closed it.
+    var isOpen: Bool { get }
     /// Shows `url`, replacing a page already shown.
     func open(_ url: URL)
     func close()
+}
+
+extension ConnectBrowser {
+    /// Waits `interval`, or less once the guardian closes the page. Whether
+    /// they closed it: the caller then reads once more, as they may have
+    /// finished just before, and stops.
+    func closed(within interval: Duration, sleep: (Duration) async -> Void) async -> Bool {
+        for _ in 0..<5 {
+            if !isOpen { return true }
+            await sleep(interval / 5)
+            if Task.isCancelled { return false }
+        }
+        return !isOpen
+    }
 }
 
 /// The web's timings: a check every 2.5 seconds, about two minutes in all.
 enum ConnectTiming {
     static let interval: Duration = .milliseconds(2500)
     static let attempts = 48
+    /// About ten minutes to pick repositories on GitHub.
+    static let installAttempts = 240
+    /// About half a minute for GitHub to answer while no page shows.
+    static let checkingAttempts = 12
+}
+
+/// Runs one setup the instance starts, for Settings and a chat's connect card
+/// alike: opens its sign-in, reads the setup until it ends, and for Rome's
+/// GitHub App keeps the page open until repositories are picked.
+@MainActor
+struct SetupRunner {
+    let backend: RomeBackend
+    let browser: ConnectBrowser
+    var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+
+    enum Outcome: Equatable {
+        /// `finished` is false while no repository is picked on GitHub.
+        case connected(SetupGrant, finished: Bool)
+        /// A page is open with no setup to read, as Shopify's: the caller
+        /// watches the list for the kind.
+        case page(kind: String?)
+        case failed(String?)
+        /// The guardian closed the page, or the setup was cancelled.
+        case closed
+        /// The setup asks for what only the web shows, such as a form.
+        case onTheWeb
+    }
+
+    /// Starts the setup at `path`. With `chatId`, the instance tells that
+    /// chat once the sign-in is done.
+    func run(_ path: String, chatId: String? = nil) async -> Outcome {
+        let notStarted = Outcome.failed(String(localized: "Connection did not start"))
+        guard let apiPath = ConnectRunner.apiPath(path) else { return .failed(String(localized: "This connection cannot start here")) }
+        var body: [String: JSONValue] = ["returnOrigin": backend.origin.map { .string($0.absoluteString) } ?? .null]
+        if let chatId { body["chatId"] = .string(chatId) }
+        guard let started = try? await backend.connectCall(method: "POST", apiPath: apiPath, body: .object(body)) else { return notStarted }
+        guard started.ok else { return started.body["error"]?.string.map { .failed($0) } ?? notStarted }
+        var step = SetupStep(state: started.body["state"])
+        guard let cid = started.body["cid"]?.string else {
+            switch step {
+            case .done(let grant): return .connected(grant, finished: true)
+            case .failed(let reason): return .failed(reason)
+            case .openPage(let page):
+                guard let url = ConnectRunner.webURL(page, origin: backend.origin) else { return notStarted }
+                browser.open(url)
+                return .page(kind: started.body["connectionKind"]?.string)
+            default: return notStarted
+            }
+        }
+        var opened: String?
+        var closed = false
+        for _ in 0..<ConnectTiming.attempts {
+            switch step {
+            case .done(let grant):
+                guard let id = grant.connectionId else { return .connected(grant, finished: true) }
+                return .connected(grant, finished: await waitForInstall(id))
+            case .failed(let reason): return .failed(reason)
+            case .cancelled: return .closed
+            case .onTheWeb: return .onTheWeb
+            case .openPage(let page) where page != opened && !closed:
+                guard let url = ConnectRunner.webURL(page, origin: backend.origin) else { return notStarted }
+                browser.open(url)
+                opened = page
+            case .openPage, .wait: break
+            }
+            if closed || Task.isCancelled { return .closed }
+            if opened == nil {
+                await sleep(ConnectTiming.interval)
+            } else {
+                closed = await browser.closed(within: ConnectTiming.interval, sleep: sleep)
+            }
+            if Task.isCancelled { return .closed }
+            if let read = try? await backend.connectCall(method: "GET", apiPath: "/api/setups/\(ServiceConnectionsStore.segment(cid))", body: nil), read.ok {
+                step = SetupStep(state: read.body["state"])
+            }
+        }
+        return .failed(nil)
+    }
+
+    /// Waits until the account needs no install on GitHub, and answers
+    /// whether it needs none. An account of any other kind needs none at the
+    /// first read. The sign-in page goes on to GitHub's by itself; with
+    /// `opensPage`, no page shows yet and this opens GitHub's.
+    func waitForInstall(_ id: String, opensPage: Bool = false) async -> Bool {
+        var shows = !opensPage
+        var closed = shows && !browser.isOpen
+        for attempt in 0..<ConnectTiming.installAttempts {
+            switch await install(of: id) {
+            case .done: return true
+            case .needed(let url?) where !shows:
+                browser.open(url)
+                shows = true
+            case .needed, .checking, .unread: break
+            }
+            if closed || Task.isCancelled { return false }
+            if shows {
+                closed = await browser.closed(within: ConnectTiming.interval, sleep: sleep)
+            } else {
+                guard attempt < ConnectTiming.checkingAttempts else { return false }
+                await sleep(ConnectTiming.interval)
+            }
+        }
+        return false
+    }
+
+    enum Install: Equatable {
+        case done
+        /// The instance is still asking GitHub.
+        case checking
+        case needed(URL?)
+        /// The list could not be read.
+        case unread
+    }
+
+    /// How the account's install stands now.
+    func install(of id: String) async -> Install {
+        guard let accounts = await accounts() else { return .unread }
+        guard let account = accounts.first(where: { $0.id == id }) else { return .done }
+        if account.checking { return .checking }
+        return account.pendingInstall.map { .needed($0.url) } ?? .done
+    }
+
+    /// What to say when a reconnect signed in to another account than the one
+    /// asked for; nil when it did not.
+    func otherAccountNotice(_ grant: SetupGrant) async -> String? {
+        guard let asked = grant.insteadOf, let reached = grant.connectionId else { return nil }
+        let accounts = await accounts() ?? []
+        let name = { (id: String) in accounts.first { $0.id == id }?.label }
+        guard let other = name(reached), let account = name(asked) else {
+            return String(localized: "Connected to another account instead. The one you chose was not reconnected.")
+        }
+        return String(localized: "Connected to \(other) instead. \(account) was not reconnected.")
+    }
+
+    /// Every account the instance lists, or nil when it cannot be read.
+    private func accounts() async -> [ConnectionAccount]? {
+        guard let reply = try? await backend.connectCall(method: "GET", apiPath: "/api/connections", body: nil), reply.ok,
+              let list = reply.body["kinds"]?.array else { return nil }
+        let kinds = list.compactMap(ConnectionKind.init(json:))
+        return (kinds + kinds.flatMap(\.otherWays)).flatMap(\.accounts)
+    }
 }
 
 /// Runs one connect, from a card's tap to Connected or a reason.
@@ -99,6 +256,10 @@ struct ConnectRunner {
     var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     var interval = ConnectTiming.interval
     var attempts = ConnectTiming.attempts
+
+    /// The kind whose sign-in is not the whole connect: Rome's GitHub App
+    /// reaches nothing until repositories are picked.
+    nonisolated static let gitHubApp = "github_app"
 
     /// Where a connect entry that needs the guardian's own page sends them.
     nonisolated static let settingsConnectionsPath = "/settings/connections"
@@ -118,25 +279,23 @@ struct ConnectRunner {
                 return .failed(String(localized: "Could not check the connection"))
             }
             if fresh.working {
+                if service == Self.gitHubApp, let id = fresh.connectionId, await !setups.waitForInstall(id, opensPage: true) {
+                    return .failed(Self.repositoriesLeft)
+                }
                 await tell(chatId, service)
                 return .connected(account: fresh.account)
             }
             // The saved entry only draws the card: a sign-in done since must not be undone.
+            if case .romeOAuth(_, true, _, let path?) = fresh.connect {
+                return await runSetup(path, for: fresh, chatId: chatId)
+            }
             let started = try await start(fresh.connect ?? .dashboard, chatId: chatId)
             if started.connected {
                 await tell(chatId, service)
                 return .connected(account: await readConnector()?.account)
             }
-            for _ in 0..<attempts {
-                await sleep(interval)
-                if Task.isCancelled { return .idle }
-                if let now = await readConnector(), now.working {
-                    // The Rome tells the chat of a connect its own start carried the chat on.
-                    if !started.romeTells { await tell(chatId, service) }
-                    return .connected(account: now.account)
-                }
-            }
-            return .failed(nil)
+            // The Rome tells the chat of a connect its own start carried the chat on.
+            return await watch(service, origin: entryOrigin, chatId: started.romeTells ? nil : chatId)
         } catch Failure.reason(let reason) {
             return .failed(reason)
         } catch {
@@ -144,11 +303,58 @@ struct ConnectRunner {
         }
     }
 
-    /// The connector list's entry for `service` now, from `origin` when it
-    /// is named, or nil when the list cannot be read or has none.
-    func readConnector(_ service: String, origin: String? = nil) async -> ConnectorState? {
+    private var setups: SetupRunner { SetupRunner(backend: backend, browser: browser, sleep: sleep) }
+
+    private static var repositoriesLeft: String { String(localized: "Pick repositories on GitHub to finish") }
+
+    /// Runs the entry's setup, as Settings does. The instance tells the chat
+    /// once the sign-in is done, but of GitHub's this card tells it, once
+    /// repositories are picked.
+    private func runSetup(_ path: String, for entry: ConnectorState, chatId: String?) async -> ConnectPhase {
+        let tellsHere = entry.service == Self.gitHubApp
+        switch await setups.run(path, chatId: tellsHere ? nil : chatId) {
+        case .connected(let grant, let finished):
+            if tellsHere, finished { await tell(chatId, entry.service) }
+            if let notice = await setups.otherAccountNotice(grant) { return .failed(notice) }
+            guard finished else { return .failed(Self.repositoriesLeft) }
+            return .connected(account: await readConnector(entry.service, origin: entry.origin, connectionId: grant.connectionId)?.account)
+        case .page:
+            return await watch(entry.service, origin: entry.origin, connectionId: entry.broken ? entry.connectionId : nil, chatId: chatId)
+        case .failed(let reason): return .failed(reason)
+        case .closed: return .idle
+        case .onTheWeb: return .failed(String(localized: "Finish connecting in Settings → Connections on the web, from a computer."))
+        }
+    }
+
+    /// Reads the list until the service works, then tells `chatId`. Stops
+    /// once the guardian closes the page, when one was opened.
+    private func watch(_ service: String, origin: String?, connectionId: String? = nil, chatId: String?) async -> ConnectPhase {
+        let shows = browser.isOpen
+        for _ in 0..<attempts {
+            var closed = false
+            if shows {
+                closed = await browser.closed(within: interval, sleep: sleep)
+            } else {
+                await sleep(interval)
+            }
+            if Task.isCancelled { return .idle }
+            if let now = await readConnector(service, origin: origin, connectionId: connectionId), now.working {
+                await tell(chatId, service)
+                return .connected(account: now.account)
+            }
+            if closed { return .idle }
+        }
+        return .failed(nil)
+    }
+
+    /// The connector list's entry for `service` now, from `origin` and for
+    /// the account `connectionId` when they are named, or nil when the list
+    /// cannot be read or has none.
+    func readConnector(_ service: String, origin: String? = nil, connectionId: String? = nil) async -> ConnectorState? {
         guard let list = try? await backend.connectors() else { return nil }
-        return list.first { $0.service == service && (origin == nil || $0.origin == origin) }
+        return list.first {
+            $0.service == service && (origin == nil || $0.origin == origin) && (connectionId == nil || $0.connectionId == connectionId)
+        }
     }
 
     /// Sends the guardian where they connect. `connected` when the service
@@ -156,7 +362,7 @@ struct ConnectRunner {
     /// card's chat, so the Rome tells the Concierge there itself.
     private func start(_ entry: MessagePart.ConnectEntry, chatId: String?) async throws -> (connected: Bool, romeTells: Bool) {
         switch entry {
-        case .romeOAuth(let url, let available, let reason):
+        case .romeOAuth(let url, let available, let reason, _):
             guard available, let link = Self.webURL(url, origin: origin) else {
                 throw Failure.reason(reason ?? String(localized: "Cannot be connected here"))
             }
@@ -257,22 +463,19 @@ final class WebSignInBrowser: NSObject, ConnectBrowser, ASWebAuthenticationPrese
     /// The open sheet's mark, so a sheet the app already replaced or closed
     /// reports nothing.
     private var shown: UUID?
-    /// The guardian closed the sheet themselves. Not called when the app
-    /// closes it or opens the next page.
-    var onCancel: (() -> Void)?
+
+    var isOpen: Bool { shown != nil }
 
     func open(_ url: URL) {
         close()
         let mark = UUID()
         // The flows end on Rome Cloud's or the service's own page, not on a link
         // back to the app: the card watches the connector list and closes this.
-        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: nil) { [weak self] _, error in
-            guard (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin else { return }
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: nil) { [weak self] _, _ in
             Task { @MainActor in
                 guard let self, self.shown == mark else { return }
                 self.shown = nil
                 self.session = nil
-                self.onCancel?()
             }
         }
         session.presentationContextProvider = self
