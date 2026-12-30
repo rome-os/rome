@@ -34,6 +34,10 @@ struct TopicChatScreen: View {
     @State private var callRequests = 0
     /// Settings from the header, while its sheet is up.
     @State private var settings: ChatSettingsRequest?
+    /// Rename from the header, while its alert is asked for.
+    @State private var renaming: TopicRenameRequest?
+    /// A new name is on its way to the server.
+    @State private var savingName = false
     /// Archive or Delete from the header, while it is read and asked.
     @State private var retiring: TopicRetireRequest?
     /// Unarchive from the archived chat's banner, while it is read and asked.
@@ -89,6 +93,11 @@ struct TopicChatScreen: View {
                     guard let chatId else { return }
                     Task { await workspace.pinTopic(chatId, pinned: pinned) }
                 },
+                onRename: { chat in
+                    composerFocused = false
+                    renaming = TopicRenameRequest(chatId: chat.id, name: chat.name)
+                },
+                savingName: savingName,
                 onArchive: { title in retire(.archive, title) },
                 onUnarchive: unarchive,
                 onDelete: { title in retire(.delete, title) },
@@ -121,6 +130,7 @@ struct TopicChatScreen: View {
         }
         .askRomeCard(connection == nil ? store : nil)
         .environment(\.sharesMessages, connection == nil)
+        .topicRename($renaming, saving: $savingName, workspace: workspace)
         .topicRetire($retiring, workspace: workspace) { _ in onArchived() }
         .topicRestore($restoring, workspace: workspace)
         .pageBackground()
@@ -403,6 +413,10 @@ private struct TopicChatHeader: View {
     let onSettings: () -> Void
     /// Pin (true) or unpin (false).
     let onPin: (Bool) -> Void
+    /// Rename, for the chat as it is named now.
+    let onRename: (ConciergeChat) -> Void
+    /// A new name is being saved: Rename is off until it is.
+    let savingName: Bool
     /// Archive, with the chat's current title.
     let onArchive: (String) -> Void
     /// Unarchive, for an archived chat.
@@ -428,6 +442,8 @@ private struct TopicChatHeader: View {
             appMain: chat?.appMain == true,
             onConnection: chat?.connection != nil
         )
+        // A chat not read yet has no name to start from, and may be an app's.
+        let rename: (() -> Void)? = menu.has(.rename) ? chat.map { chat in { onRename(chat) } } : nil
         ChatHeader(
             // The Concierge's name, as in the main chat; the topic's own
             // title stays in the "…" menu.
@@ -442,10 +458,12 @@ private struct TopicChatHeader: View {
                 let store = workspace.topicStore(id)
                 return store.threadFocus == nil ? nil : { store.closeThread() }
             },
-            // A blank chat has nothing to set, pin, archive or delete yet.
+            // A blank chat has nothing to set, pin, rename, archive or delete yet.
             onSettings: menu.has(.settings) ? onSettings : nil,
             pinned: menu.has(.pin) && (chatId.map(workspace.topics.isPinned) ?? false),
             onPin: menu.has(.pin) ? onPin : nil,
+            onRename: rename,
+            savingName: savingName,
             onArchive: menu.has(.archive) ? { onArchive(title) } : nil,
             onUnarchive: menu.has(.unarchive) ? onUnarchive : nil,
             onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
@@ -468,24 +486,25 @@ private struct TopicChatHeader: View {
 /// as on the web, only Unarchive and Delete, since it is set up and pinned
 /// once it is back; an app's main chat, which the server never deletes, no
 /// Delete; a chat on a connection, which stays while its platform has it,
-/// only Settings and Pin. A row's menu has Rename in place of Settings, for
-/// a chat whose name is its owner's to change.
+/// only Settings and Pin. Rename is there for a chat whose name is its
+/// owner's to change. A row's menu has no Settings.
 struct TopicHeaderMenu: Equatable {
     enum Item: Hashable, CaseIterable { case settings, pin, rename, archive, unarchive, delete }
 
     let items: [Item]
 
     init(blank: Bool, archived: Bool, appMain: Bool = false, onConnection: Bool = false, row: Bool = false) {
+        let settings: [Item] = row ? [] : [.settings]
         if blank {
             items = []
         } else if archived {
             items = appMain ? [.unarchive] : [.unarchive, .delete]
         } else if onConnection {
-            items = row ? [.pin] : [.settings, .pin]
+            items = settings + [.pin]
         } else if appMain {
-            items = (row ? [.pin] : [.settings, .pin]) + [.archive]
+            items = settings + [.pin, .archive]
         } else {
-            items = (row ? [.pin, .rename] : [.settings, .pin]) + [.archive, .delete]
+            items = settings + [.pin, .rename, .archive, .delete]
         }
     }
 
