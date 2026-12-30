@@ -12,6 +12,8 @@ const log = createLogger("schedule-trigger");
 export class ScheduleTriggerProvider implements TriggerProvider {
   readonly type = "schedule";
   private jobs = new Map<string, Cron>();
+  /** The dated one-offs whose fire is still running. */
+  private firing = new Set<string>();
 
   constructor(
     private routinesRepo: RoutinesRepository,
@@ -50,6 +52,7 @@ export class ScheduleTriggerProvider implements TriggerProvider {
         // need to handle that here.
         const fireAt = parseDateAndLocalTime(trigger.date, trigger.localTime, tzid);
         const fireOnce = async () => {
+          this.firing.add(routine.id);
           try {
             await fire({ scheduledTime: new Date().toISOString() });
             await this.routinesRepo.updateNextRun(routine.id, null);
@@ -62,13 +65,22 @@ export class ScheduleTriggerProvider implements TriggerProvider {
               name: routine.name,
               error: err instanceof Error ? err.message : String(err),
             });
+          } finally {
+            this.firing.delete(routine.id);
           }
         };
         // A `defer` wake-up whose time passed while Rome was down still wakes
-        // its chat, now. Another one-off that was missed stays missed.
-        if (fireAt.getTime() <= Date.now() && routine.actionName === RESUME_SESSION_ACTION) {
-          log.info("firing a missed defer wake-up", { routineId: routine.id, name: routine.name });
-          void withoutSessionActor(() => fireOnce());
+        // its chat, now. Another one-off that was missed stays missed, though
+        // croner would still fire a date up to a second past. A one-off that is
+        // activated again while it fires, as by a rename, does not fire twice.
+        if (fireAt.getTime() <= Date.now()) {
+          if (routine.actionName === RESUME_SESSION_ACTION && !this.firing.has(routine.id)) {
+            log.info("firing a missed defer wake-up", {
+              routineId: routine.id,
+              name: routine.name,
+            });
+            void withoutSessionActor(() => fireOnce());
+          }
           return;
         }
         const job = withoutSessionActor(

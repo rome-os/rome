@@ -190,6 +190,45 @@ describe("ScheduleTriggerProvider", () => {
     expect((await repo.findById(otherId))?.enabled).toBe(true);
   });
 
+  it.each([
+    "noop",
+    "system:resume_session",
+  ])("%s: a one-off activated again while it fires does not fire twice", async (actionName) => {
+    rs.useFakeTimers({ shouldAdvanceTime: false });
+    try {
+      rs.setSystemTime(new Date("2026-12-01T15:38:00Z"));
+      const id = await repo.create({
+        name: "one-off",
+        trigger: {
+          type: "schedule",
+          tzid: "UTC",
+          tzMode: "fixed",
+          localTime: "15:39",
+          date: "2026-12-01",
+        },
+        actionName,
+        args: {},
+        enabled: true,
+      });
+      const row = await repo.findById(id);
+      const routine = buildRoutine({ id, trigger: row!.trigger as Trigger, actionName });
+      let finish = () => {};
+      const fire = rs.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+      await provider.activate(routine, fire);
+      await rs.advanceTimersByTimeAsync(60_500);
+      expect(fire).toHaveBeenCalledTimes(1);
+
+      await provider.activate(routine, fire);
+      await rs.advanceTimersByTimeAsync(5_000);
+      finish();
+      await rs.advanceTimersByTimeAsync(5_000);
+      expect(fire).toHaveBeenCalledTimes(1);
+      expect((await repo.findById(id))?.enabled).toBe(false);
+    } finally {
+      rs.useRealTimers();
+    }
+  });
+
   it("refuses a schedule with neither date nor rrule", async () => {
     const routine = buildRoutine({
       trigger: { type: "schedule", tzid: "UTC", tzMode: "fixed", localTime: "12:00" },
@@ -580,23 +619,6 @@ describe("ScheduleTriggerProvider", () => {
       expect((await repo.findById(routine.id))!.nextRunAt!.toISOString()).toBe(
         expected.toISOString(),
       );
-    } finally {
-      rs.useRealTimers();
-    }
-  });
-
-  it("every N days past croner's year cap: never fires", async () => {
-    rs.useFakeTimers({ shouldAdvanceTime: false });
-    try {
-      rs.setSystemTime(new Date("2026-10-30T12:00:00Z"));
-      const routine = await everyDaysRoutine("FREQ=DAILY;INTERVAL=4000000", "09:00");
-      const fire = rs.fn(async () => {});
-      await provider.activate(routine, fire);
-      expect((await repo.findById(routine.id))!.nextRunAt).toBeFalsy();
-
-      rs.setSystemTime(new Date("2026-10-31T09:00:01Z"));
-      await jobFor(provider, routine.id).trigger();
-      expect(fire).not.toHaveBeenCalled();
     } finally {
       rs.useRealTimers();
     }

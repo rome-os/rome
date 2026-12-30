@@ -179,6 +179,14 @@ function skipsOf(routine: Routine): number[] {
     .filter((at) => !Number.isNaN(at));
 }
 
+// A run in the hour a clock change skips was once timed up to an hour later, and
+// a skip saved then holds that time. A task's own runs are most of a day apart.
+const SAME_RUN_MS = 3_600_000;
+
+/** Whether one of `skips` is the run at `run`. */
+const isSkipped = (skips: number[], run: number): boolean =>
+  skips.some((at) => Math.abs(at - run) <= SAME_RUN_MS);
+
 /** A schedule routine's args with skips `skips`, none when the list is empty. */
 function withSkips(routine: Routine, skips: number[]): Record<string, unknown> {
   const { skips: _old, ...args } = routine.args as Record<string, unknown>;
@@ -327,8 +335,8 @@ export class TaskSchedules {
   async nextRunOf(routine: Routine): Promise<number | null> {
     if (!routine.enabled || routine.trigger.type !== "schedule") return null;
     let next = routine.nextRunAt?.getTime() ?? null;
-    const skips = new Set(skipsOf(routine));
-    if (next === null || !skips.has(next)) return next;
+    const skips = skipsOf(routine);
+    if (next === null || !isSkipped(skips, next)) return next;
     const schedule = scheduleOfRoutine(routine);
     if (!schedule) return null;
     const zone =
@@ -337,7 +345,7 @@ export class TaskSchedules {
     const days = schedule.days ? schedule.days.map((day) => CRON_DAY[day]).join(",") : "*";
     const cron = new Cron(`${minute} ${hour} * * ${days}`, { timezone: zone });
     // Each skip is one run, so the walk ends within as many steps.
-    for (let step = 0; next !== null && skips.has(next) && step <= skips.size; step++) {
+    for (let step = 0; next !== null && isSkipped(skips, next) && step <= skips.length; step++) {
       next = cron.nextRun(new Date(next))?.getTime() ?? null;
     }
     return next;
@@ -357,11 +365,11 @@ export class TaskSchedules {
     const skips = skipsOf(routine);
     // A run started by hand before its time is no scheduled fire.
     if (skips.length === 0 || firedAt < firing - 60_000) return false;
-    const later = skips.filter((at) => at > firing);
+    const later = skips.filter((at) => at > firing + SAME_RUN_MS);
     if (later.length !== skips.length) {
       await this.deps.routines.update(routine.id, { args: withSkips(routine, later) });
     }
-    return skips.includes(firing);
+    return isSkipped(skips, firing);
   }
 
   private async reactivate(id: string): Promise<void> {
