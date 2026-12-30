@@ -9,6 +9,7 @@ import { RomeConnections } from "../connections/connection-layer/connections.js"
 import { eventAccountFor } from "../connections/connection-layer/event-account.js";
 import { eventMeant } from "../connections/connection-layer/event-meant.js";
 import { fakeGithub, GATEWAY, type Post } from "../connections/github/fake-github.js";
+import { keepEarlierEvents } from "../connections/github/earlier-events.js";
 import { githubFormerUrls, githubReceiver } from "../connections/github/former-urls.js";
 import { githubSubscriptions } from "../connections/github/subscriptions.js";
 import { heldConnections } from "../connections/held-connections.js";
@@ -92,7 +93,11 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
       })
       .run();
 
-  const store = new EventSubscriptionsRepository(db);
+  let heldNow: ReturnType<typeof heldConnections> | undefined;
+  const store = new EventSubscriptionsRepository(db, (id, state, before) => {
+    const connection = heldNow?.all().find(({ connectionId }) => connectionId === id);
+    if (connection) keepEarlierEvents(store, connection.account, state, before);
+  });
   const events = new Events(db);
   const heard: { topic: string; id: string; data: Record<string, unknown> }[] = [];
   for (const name of ["push", "issues", "workflow_run", "star"])
@@ -122,6 +127,7 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
       backoff: { baseMs: 1, maxMs: 1 },
     });
     const held = heldConnections(registry);
+    heldNow = held;
     const posted = new PostedEvents({
       mailboxUrl: async () => mailbox.url,
       claimMailbox: () => () => {},
@@ -203,7 +209,10 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
     engine.registerProvider("event-bus", triggers);
     const startRoutines = async () => {
       const { byName } = await nameStoredSources(routinesRepo, serviceEvents.meant);
-      await github.endFormerWaits(byName);
+      await github.endFormerWaits(byName, () => {
+        for (const { connectionId, account } of held.all())
+          keepEarlierEvents(store, account, store.syncStateOf(connectionId));
+      });
       await engine.start();
     };
     const stop = async () => {
@@ -823,8 +832,28 @@ describe("an older Rome's webhook", () => {
       status: "error",
       error: expect.stringMatching(/^membership: .*until then: issues\. Not tried: star\.$/),
     });
-    expect(store.subscriptionsTo("github").map(({ event }) => event)).toEqual(["issues"]);
+    expect(store.subscriptionsTo("github").map(({ event }) => event)).toEqual([
+      "issues",
+      // The older Rome's, which is recorded from now on.
+      "push",
+    ]);
     expect(github.hooksOf(HOOKS).map(({ events }) => events)).toEqual([["issues", "push"]]);
+  });
+
+  it("outlives a wait there, with the events it had, until someone unsubscribes", async () => {
+    const { github, defer, unsubscribe, happens, ids } = await rome({ older: true });
+    github.addHook(HOOKS, MAILBOX, ["push"], OLD_SECRET);
+    expect(await defer({ service: "github", event: "workflow_run", args: WEB })).toMatchObject({
+      ok: true,
+    });
+    await happens("Acme/Web", "workflow_run", "g1");
+    await settle();
+    expect(github.hooksOf(HOOKS).map(({ events }) => events)).toEqual([["push"]]);
+    await happens("Acme/Web", "push", "g2");
+    expect(ids()).toEqual(["github:octocat:g1", "github:octocat:g2"]);
+    await unsubscribe(WEB);
+    await settle();
+    expect(github.hooksOf(HOOKS)).toEqual([]);
   });
 
   it("stays the first account's when a second one subscribes and unsubscribes there", async () => {
@@ -1307,7 +1336,10 @@ describe.each(TWO_WAYS)("a routine on an event of %s", (kind) => {
     const filter = onRepo("acme/web");
     await routine("older", { eventName: "provider:event:github.push", filter });
     await routine("twice", { ...PUSH, filter });
-    await routine("another", { ...PUSH, filter: onRepo("Acme/Api") });
+    expect(await routine("another", { ...PUSH, filter: onRepo("Acme/Api") })).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("args and filter name different places"),
+    });
     await happens("Acme/Web", "push", "g1");
     expect(ran.sort()).toEqual(["older", "twice"]);
   });

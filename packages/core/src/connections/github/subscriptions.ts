@@ -174,10 +174,12 @@ export function githubSubscriptions({
     /** Ends what an older Rome subscribed to for a `defer`. Call it before Rome follows
      *  GitHub, once every such wait listens by itself. `byName` holds the events that
      *  routines wait for by name alone: one of GitHub's may come only through such a
-     *  subscription, so then all of them stay. */
-    async endFormerWaits(byName: readonly string[]): Promise<void> {
+     *  subscription, so then all of them stay. `keepEarlier` keeps what the webhooks there
+     *  had from before those waits. */
+    async endFormerWaits(byName: readonly string[], keepEarlier: () => void): Promise<void> {
       if (byName.some((name) => name.startsWith(TOPIC_PREFIX))) return;
       const waits = subscriptions().filter(({ id }) => id.startsWith(FORMER_WAIT_IDS));
+      if (waits.length > 0) keepEarlier();
       for (const { id } of waits) await Effect.runPromise(connections.unsubscribe(id));
       if (waits.length > 0) log.info("subscriptions of older waits ended", { ended: waits.length });
     },

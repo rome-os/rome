@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Cron } from "croner";
 import { withoutSessionActor } from "../access/session-actor.js";
 import type { TriggerProvider } from "./trigger-provider.js";
@@ -7,7 +8,7 @@ import { retiredEventError, retiredEventService } from "../events/retired-events
 import { EventsError, type Event, type Events } from "../events/events.js";
 import { createLogger } from "../logger.js";
 import { isDeferWait } from "./defer.js";
-import { type ServiceEvents, sourceOf } from "./event-source.js";
+import { type EventSource, type ServiceEvents, sourceOf } from "./event-source.js";
 
 const log = createLogger("event-bus-trigger");
 
@@ -134,7 +135,11 @@ export class EventBusTriggerProvider implements TriggerProvider {
     if (source) {
       if (!this.serviceEvents) throw new Error("no service sends events here");
       return this.serviceEvents.listen(source, {
-        event: (event) => this.onEvent(routine.id, event),
+        event: (event) => {
+          // It may have been published just before the routine was given another source.
+          const now = this.registrations.get(routine.id)?.routine.trigger;
+          if (now && isSamePlace(sourceOf(now), source)) this.onEvent(routine.id, event);
+        },
         status: (status) => {
           if (status.state === "working") return;
           log.warn("the events a routine waits for do not reach Rome", {
@@ -242,6 +247,11 @@ export class EventBusTriggerProvider implements TriggerProvider {
     });
   }
 }
+
+/** Whether the two are the same but for the account, which each event is compared with. */
+const isSamePlace = (one: EventSource | undefined, other: EventSource): boolean =>
+  one !== undefined &&
+  isDeepStrictEqual({ ...one, account: undefined }, { ...other, account: undefined });
 
 /** Whether the event happened in `account`. Connections adds the account to the data of
  * each event it publishes, and compares names in any case. */

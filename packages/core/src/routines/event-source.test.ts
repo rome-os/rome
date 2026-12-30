@@ -214,6 +214,29 @@ describe("a routine on a source", () => {
     expect(ran).toEqual([{ account: "Yu@acme.com" }]);
   });
 
+  it("runs on no event of its former place that was still on its way", async () => {
+    const { create, tell, routines, sources, publish, ran, deps } = rome();
+    const made = create({ ...MAIL, args: { box: "a" } });
+    await settle();
+    await tell();
+    await made;
+    const [{ id }] = await routines.findAll();
+    const published = publish("1");
+    await updateRoutine(deps, id, {
+      trigger: {
+        type: "event-bus",
+        eventName: "provider:event:mail.new",
+        ...MAIL,
+        args: { box: "b" },
+      },
+    });
+    await published;
+    expect(ran).toEqual([]);
+    expect(sources()).toEqual([{ ...MAIL, args: { box: "b" } }]);
+    await publish("2");
+    expect(ran).toHaveLength(1);
+  });
+
   it("asks no service for an app's own event", async () => {
     const { create, asked, routines } = rome();
     expect(await create({ eventName: "app:done" })).toMatchObject({ status: "ok" });

@@ -68,7 +68,7 @@ A subscription from before the ids named the account keeps its id, and `core:git
 
 The gateway posts to `…/h/abc/github`, as it keeps one URL and one secret for each Rome. The secret is the row `rome_cloud` of `watch_state`, and the gateways for mail use it too. A webhook posts to `…/h/abc/github/<connection id>`. Rome does not tell from it whose delivery it is. It tells whose webhook it is, so that no account deletes another's.
 
-An older version gave the gateway `…/h/abc/github/<connection id>` and the connection's own secret. The first start after the upgrade gives it the new ones, and what was signed with the older secret is taken for as long as the connection stays. A webhook that an older version made keeps its URL and its secret until someone subscribes on its target. It then moves, and keeps the events it had until nothing is subscribed to there, or GitHub is disconnected. Connecting again brings back what someone subscribed to, and not those events. Until then `github/former-urls.ts` takes what comes to these:
+An older version gave the gateway `…/h/abc/github/<connection id>` and the connection's own secret. The first start after the upgrade gives it the new ones, and what was signed with the older secret is taken for as long as the connection stays. A webhook that an older version made keeps its URL and its secret until someone subscribes or listens on its target. It then moves, and Rome subscribes to the events it had as `core:github_subscribe` does, because someone may still want them. `core:github_unsubscribe` ends them, and a routine or a wait that ends does not. Connecting again brings them back like the rest. Until then `github/former-urls.ts` takes what comes to these:
 
 | URL | Given out |
 | --- | --- |

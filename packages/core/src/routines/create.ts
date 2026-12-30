@@ -704,7 +704,8 @@ export async function checkRoutineTrigger(
   }
   let asked: Trigger;
   if (rawTrigger.type === "event-bus") {
-    const event = (deps.serviceEvents?.meant ?? namedOnly)(rawTrigger);
+    const filter = rawTrigger.filter?.map((each) => ({ ...each, field: each.field.trim() }));
+    const event = (deps.serviceEvents?.meant ?? namedOnly)({ ...rawTrigger, filter });
     if ("error" in event) return { ok: false, error: event.error };
     // The filter stays whole: whoever made the routine may read it back.
     asked = { ...rawTrigger, eventName: event.eventName, ...event.source };

@@ -335,6 +335,7 @@ import { cloudSecretOf } from "./db/repositories/cloud-secret.js";
 import { takeOverMailWatch } from "./db/repositories/old-mail-watches.js";
 import { registerGithubWatchActions } from "./connections/github/watch-actions.js";
 import { GITHUB_EVENT_HEADER } from "./connections/github/events.js";
+import { keepEarlierEvents } from "./connections/github/earlier-events.js";
 import { githubFormerUrls, githubReceiver } from "./connections/github/former-urls.js";
 import { githubSubscriptions } from "./connections/github/subscriptions.js";
 import { adoptGithubAppWatches } from "./db/repositories/github-app-watches.js";
@@ -1298,7 +1299,11 @@ async function main() {
     instanceMemoryMB: instanceMemory === null ? null : Math.round(instanceMemory / 1_048_576),
   });
   const held = heldConnections(connectionRegistry);
-  const eventSubscriptions = new EventSubscriptionsRepository(db);
+  const eventSubscriptions = new EventSubscriptionsRepository(db, (id, state, before) => {
+    const connection = held.all().find(({ connectionId }) => connectionId === id);
+    if (connection?.service === "github")
+      keepEarlierEvents(eventSubscriptions, connection.account, state, before);
+  });
   const connections = new RomeConnections({
     held,
     claimApproval: (id, { service, account, tool, args }, card) =>
@@ -3863,7 +3868,15 @@ async function main() {
   const storedSources = await nameStoredSources(routinesRepo, serviceEvents.meant);
   if (storedSources.named > 0)
     log.info("event routines from before sources now name theirs", { named: storedSources.named });
-  await githubEvents.endFormerWaits(storedSources.byName);
+  await githubEvents.endFormerWaits(storedSources.byName, () => {
+    for (const { service, connectionId, account } of held.all())
+      if (service === "github")
+        keepEarlierEvents(
+          eventSubscriptions,
+          account,
+          eventSubscriptions.syncStateOf(connectionId),
+        );
+  });
   await routineEngine.start();
   followDevices = (list) =>
     void moveSavedDeviceCalls({ routines: routinesRepo, engine: routineEngine }, list);

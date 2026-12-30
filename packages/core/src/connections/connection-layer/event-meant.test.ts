@@ -61,6 +61,18 @@ describe("the event a routine means", () => {
     });
   });
 
+  it("cannot be in two places, by its args and its filter", () => {
+    const source = { service: "github", event: "push" };
+    expect(
+      eventMeant(held, { ...source, args: { repo: "Acme/Api" }, filter: [repo, main] }),
+    ).toEqual({ error: expect.stringContaining('repository.full_name "Acme/Web"') });
+    // One repository of an organization.
+    expect(eventMeant(held, { ...source, args: { org: "Acme" }, filter: [repo] })).toMatchObject({
+      source: { args: { org: "Acme" } },
+      filter: [repo],
+    });
+  });
+
   it("is new mail by its name alone, as a mailbox is no argument", () => {
     const eventName = "provider:event:gmail.new_message";
     expect(eventMeant(held, { eventName })).toEqual({
