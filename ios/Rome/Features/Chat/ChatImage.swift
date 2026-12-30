@@ -201,7 +201,7 @@ extension EnvironmentValues {
 }
 
 /// The image's page: the messages as the chat shows them, without quotes,
-/// reactions and times, over a small Rome mark.
+/// reactions and times, over one line with Rome's mark and its site.
 struct ChatImagePage: View {
     let rows: [(row: TranscriptRow, info: RowInfo)]
 
@@ -211,16 +211,20 @@ struct ChatImagePage: View {
                 bubble(item.row, item.info)
                     .padding(.top, index == 0 ? 0 : TranscriptSpacing.top(item.row, after: rows[index - 1].row))
             }
-            HStack(spacing: 5) {
-                Mascot(ink: Palette.faint).frame(height: 14)
-                Text(verbatim: "Rome").romeFont(11, .medium)
+            HStack(alignment: .firstTextBaseline, spacing: 0) {
+                HStack(spacing: 7) {
+                    Mascot(ink: Palette.fg).frame(height: 24)
+                    Text(verbatim: "Rome").romeFont(18, .semibold).foregroundStyle(Palette.fg)
+                }
+                Spacer(minLength: 0)
+                Text(verbatim: "romeos.cc").romeFont(15, .medium).foregroundStyle(Palette.sub)
             }
-            .foregroundStyle(Palette.faint)
-            .padding(.top, 16)
+            // In line with the text of a full-width bubble.
+            .padding(.horizontal, 14)
+            .padding(.top, 18)
         }
         .padding(.horizontal, Metrics.pagePadding)
-        .padding(.top, 24)
-        .padding(.bottom, 16)
+        .padding(.vertical, 24)
         .frame(width: ChatImage.width)
         .background(Palette.bg)
     }

@@ -603,7 +603,7 @@ A picture of chosen turns of a dashboard chat, drawn on the phone by the iOS and
 
 - It starts from the same share mode as a [share link](#share-link) and takes the same picked turns, whole. Create image and Create link are two results of one pick, and neither depends on the other.
 - The phone draws it and keeps it only for its preview. Nothing is sent to the instance and no link is made. Closing the preview goes back to share mode with the turns still picked.
-- It shows what was said, in the chat's order and in the app's light or dark look: text, formatting, tables, code, diagrams and pictures, over a small Rome mark. Tables and code wrap, since a picture does not scroll. A file shows by its name.
+- It shows what was said, in the chat's order and in the app's light or dark look: text, formatting, tables, code, diagrams and pictures, over one line with the Rome mark, its name and romeos.cc. Tables and code wrap, since a picture does not scroll. A file shows by its name.
 - It leaves out cards, tool lines, errors, times, reactions and the quote a reply draws. A pick with nothing to draw makes no image.
 - Every picture loads first. When one does not, no image is made and share mode says so.
 - It is as wide as a chat on a phone, whatever the device. A long pick is drawn at a lower resolution, and one too long for that asks for fewer messages.
