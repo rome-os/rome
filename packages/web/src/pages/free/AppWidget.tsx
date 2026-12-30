@@ -154,18 +154,25 @@ export function AppWidget({
     function onMessage(event: MessageEvent) {
       const frame = iframeRef.current?.contentWindow;
       if (event.origin !== window.location.origin || !frame || event.source !== frame) return;
-      const data = event.data as { type?: unknown; quote?: unknown; note?: unknown } | null;
+      const data = event.data as {
+        type?: unknown;
+        quote?: unknown;
+        note?: unknown;
+        picture?: { src?: unknown };
+      } | null;
       if (!data || typeof data !== "object" || !takesRef.current) return;
       if (data.type === APP_ASK_ROME_READY) {
         frame.postMessage({ type: APP_ASK_ROME_ON }, window.location.origin);
       } else if (data.type === APP_ASK_ROME_ADD) {
         if (typeof data.quote !== "string" || !data.quote.trim()) return;
+        const src = data.picture?.src;
         eventBus?.emit<AskRomeComment>(
           ASK_ROME_COMMENT_EVENT,
           appComment({
             quote: data.quote,
             note: typeof data.note === "string" ? data.note : "",
             app: { appId, name: nameRef.current, page: appPageOf(frame.location) },
+            ...(typeof src === "string" ? { picture: { src } } : {}),
           }),
         );
       }

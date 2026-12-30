@@ -9,7 +9,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
 import { cn } from "@/lib/utils";
 import { CommentQuotes } from "./CommentQuotes";
-import type { DraftQuote } from "./reply-draft";
+import type { DraftQuote, PictureQuoteSource } from "./reply-draft";
 
 /** How long a selection made with the keyboard rests before Ask Rome offers itself. */
 const SETTLE_MS = 250;
@@ -24,6 +24,8 @@ export interface AskRomePick {
    * place, such as in an editor or a frame.
    */
   rect?: () => DOMRect;
+  /** The picture picked, in place of a selection: Ask Rome sits on its corner. */
+  picture?: PictureQuoteSource;
 }
 
 /**
@@ -176,9 +178,10 @@ export function AskRomePopover<P extends AskRomePick>({
     >
       <PopoverAnchor virtualRef={anchor} />
       <PopoverContent
-        side={coarsePointer ? "bottom" : "top"}
+        side={coarsePointer || picked.picture ? "bottom" : "top"}
         hideWhenDetached
-        align="center"
+        align={picked.picture ? "end" : "center"}
+        sideOffset={picked.picture ? 0 : undefined}
         collisionPadding={CHAT_POPOVER_FIT.collisionPadding}
         // The button takes no focus, so the selection stays as it is.
         onOpenAutoFocus={(event) => event.preventDefault()}
@@ -197,7 +200,7 @@ export function AskRomePopover<P extends AskRomePick>({
               add();
             }}
           >
-            <CommentQuotes quotes={picked.quotes} lines={2} />
+            <CommentQuotes quotes={picked.quotes} picture={picked.picture} lines={2} />
             <Textarea
               value={note}
               onChange={(event) => setNote(event.target.value)}

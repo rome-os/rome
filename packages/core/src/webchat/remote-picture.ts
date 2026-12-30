@@ -1,0 +1,63 @@
+// A picture on another site, read for the dashboard, whose page may show it
+// but not read its bytes. docs/domains/chats.md#comment
+
+import { reachesPublicHost } from "../agent/index.js";
+import { sniffImageMimeType } from "../lib/image-mime.js";
+
+const MAX_BYTES = 20 * 1024 * 1024;
+const MAX_REDIRECTS = 5;
+const TIMEOUT_MS = 15_000;
+
+export interface RemotePictureOptions {
+  fetchImpl?: typeof fetch;
+  /** Every address a host resolves to. Defaults to the system's resolver. */
+  addressesOf?: (host: string) => Promise<string[]>;
+}
+
+/**
+ * The picture at `url`, or null when it is not a PNG, JPEG, GIF, WebP or AVIF
+ * of at most 20 MB on a public host. Each redirect is held to the same.
+ * Sends no cookies and no address of the page it is on.
+ */
+export async function readRemotePicture(
+  url: string,
+  { fetchImpl = fetch, addressesOf }: RemotePictureOptions = {},
+): Promise<{ data: Buffer; mimeType: string } | null> {
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  try {
+    let at = url;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      if (!/^https?:\/\//i.test(at) || !(await reachesPublicHost(at, addressesOf))) return null;
+      const response = await fetchImpl(at, {
+        redirect: "manual",
+        signal,
+        // Some sites answer a request that names no browser with a refusal.
+        headers: { Accept: "image/*", "User-Agent": "Mozilla/5.0 (compatible; Rome)" },
+      });
+      const next = response.headers.get("location");
+      if (response.status >= 300 && response.status < 400 && next) {
+        await response.body?.cancel();
+        at = new URL(next, at).href;
+        continue;
+      }
+      if (!response.ok || !response.body) {
+        await response.body?.cancel();
+        return null;
+      }
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      // Leaving the loop early cancels the body.
+      for await (const chunk of response.body) {
+        size += chunk.byteLength;
+        if (size > MAX_BYTES) return null;
+        chunks.push(chunk);
+      }
+      const data = Buffer.concat(chunks);
+      const mimeType = sniffImageMimeType(data);
+      return mimeType ? { data, mimeType } : null;
+    }
+  } catch {
+    // Unreachable, too slow, or an address that does not parse.
+  }
+  return null;
+}

@@ -68,7 +68,7 @@ import { VoiceInputSpokenText } from "./composer/VoiceInputSpokenText";
 import { WorkspaceContextChips } from "./composer/WorkspaceContextChips";
 import { ReplyBar } from "./reply/ReplyBar";
 import {
-  commentFormField,
+  carriesFiles,
   useReplyDraft,
   type DraftComment,
   type ReplyTarget,
@@ -649,14 +649,17 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
 
   const invokeOnSend = useCallback(
     (snapshot: ChatComposerSnapshot, clearDraftOnAdoption = false) =>
-      trackUpload(snapshot.uploads, (controls) =>
-        onSend(snapshot, {
-          ...controls,
-          onSessionCreated: () => {
-            sessionCreatedRef.current = true;
-            if (clearDraftOnAdoption && textareaRef.current) clearNewChatDraft();
-          },
-        }),
+      trackUpload(
+        snapshot.uploads,
+        (controls) =>
+          onSend(snapshot, {
+            ...controls,
+            onSessionCreated: () => {
+              sessionCreatedRef.current = true;
+              if (clearDraftOnAdoption && textareaRef.current) clearNewChatDraft();
+            },
+          }),
+        carriesFiles(snapshot.uploads, snapshot.comments),
       ),
     [onSend, trackUpload],
   );
@@ -757,7 +760,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
 
     const text = inputText.trim();
     // An edited comment is a new message, so it takes a new input id.
-    const sentComments = commentFormField(comments);
+    const sentComments = JSON.stringify(comments);
     // The textarea holds the untrimmed value; compare against that when
     // deciding whether the user edited the box during an upload.
     const rawText = inputText;
@@ -796,7 +799,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
     // text the user may still be reading (or about to cancel) reads as loss.
     // It clears only once the server has accepted the turn.
     voice.dismissNotice();
-    const clearsOptimistically = uploads.length === 0;
+    const clearsOptimistically = !carriesFiles(uploads, comments);
     if (persistNewChatDraft) {
       clearNewChatDraft();
       skipNextDraftSaveRef.current = clearsOptimistically && (inputText !== "" || skill !== null);

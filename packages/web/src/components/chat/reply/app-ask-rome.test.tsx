@@ -259,6 +259,12 @@ describe("Ask Rome on an app's page in the side panel", () => {
         app: { appId: "mirror", name: "Mirror", page: appPageOf(frame.location) },
       },
     ]);
+
+    // One on a picture carries the picture, and nothing that is no address.
+    const src = "https://example.com/trail.jpg";
+    send({ type: APP_ASK_ROME_ADD, quote: "Trail", note: "", picture: { src } });
+    send({ type: APP_ASK_ROME_ADD, quote: "Trail", note: "", picture: { src: 1 } });
+    expect(heard.slice(1).map((comment) => comment.picture)).toEqual([{ src }, undefined]);
   });
 
   it("is not offered beside a chat that takes no comments, as a chat on a connection", () => {

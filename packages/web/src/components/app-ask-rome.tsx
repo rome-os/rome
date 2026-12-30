@@ -14,7 +14,10 @@ import {
   appPageOf,
   appQuoteText,
 } from "@/components/chat/reply/app-quote";
+import { PictureAskRome } from "@/components/chat/reply/PictureAskRome";
 import { rangeText } from "@/components/chat/reply/quote-scope";
+import type { DraftComment } from "@/components/chat/reply/reply-draft";
+import { isPicture } from "@/components/file-ask-rome";
 import { useOpenAppChat } from "@/lib/app-chat";
 
 /**
@@ -66,6 +69,11 @@ function readAppSelection(appId: string): AskRomePick | null {
   return { quotes: [{ messageId: "", author: "guardian" as const, quote }], range };
 }
 
+/** What a comment on `image` names, or null for one app `appId` does not show. */
+function appPicture(appId: string, image: HTMLImageElement) {
+  return image.getRootNode() === appRoot(appId) && isPicture(image) ? {} : null;
+}
+
 /**
  * Ask Rome on app `appId`'s page while it shows in a chat's side panel
  * (docs/domains/chats.md#comment). The page is a frame of the panel's app
@@ -93,17 +101,22 @@ export function AppAskRome({ appId }: { appId: string }) {
 
   const read = useCallback(() => readAppSelection(appId), [appId]);
   const ask = useAskRome(on ? read : null, null);
+  const add = (comment: { quotes: { quote: string }[]; note: string; picture?: object }) =>
+    window.parent.postMessage(
+      {
+        type: APP_ASK_ROME_ADD,
+        quote: comment.quotes[0]?.quote ?? "",
+        note: comment.note,
+        ...(comment.picture ? { picture: comment.picture } : {}),
+      },
+      window.location.origin,
+    );
 
   return (
-    <AskRomePopover
-      ask={ask}
-      onAdd={(picked, note) =>
-        window.parent.postMessage(
-          { type: APP_ASK_ROME_ADD, quote: picked.quotes[0]?.quote ?? "", note },
-          window.location.origin,
-        )
-      }
-    />
+    <>
+      <AskRomePopover ask={ask} onAdd={({ quotes }, note) => add({ quotes, note })} />
+      {on ? <PictureAskRome quoted={(image) => appPicture(appId, image)} onAdd={add} /> : null}
+    </>
   );
 }
 
@@ -119,21 +132,23 @@ export function AppPageAskRome({ appId, appName }: { appId: string; appName: str
   const openAppChat = useOpenAppChat();
   const read = useCallback(() => readAppSelection(appId), [appId]);
   const ask = useAskRome(read, null);
+  const add = (comment: Pick<DraftComment, "quotes" | "note" | "picture">) => {
+    const page = appPageOf(location);
+    return openAppChat(
+      appId,
+      page,
+      appComment({
+        quote: comment.quotes[0]?.quote ?? "",
+        note: comment.note,
+        app: { appId, name: appName, page },
+        picture: comment.picture,
+      }),
+    );
+  };
   return (
-    <AskRomePopover
-      ask={ask}
-      onAdd={(picked, note) => {
-        const page = appPageOf(location);
-        return openAppChat(
-          appId,
-          page,
-          appComment({
-            quote: picked.quotes[0]?.quote ?? "",
-            note,
-            app: { appId, name: appName, page },
-          }),
-        );
-      }}
-    />
+    <>
+      <AskRomePopover ask={ask} onAdd={({ quotes }, note) => add({ quotes, note })} />
+      <PictureAskRome quoted={(image) => appPicture(appId, image)} onAdd={add} />
+    </>
   );
 }

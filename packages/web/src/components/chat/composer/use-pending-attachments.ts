@@ -43,11 +43,13 @@ export interface PendingAttachments {
   /**
    * Runs one send. When `uploads` is not empty, the tray is in flight until
    * `send` settles, `progress` follows its reports and `cancel` aborts its
-   * signal. A send without attachments leaves every field untouched.
+   * signal. A send without attachments leaves every field untouched, unless
+   * `carriesFiles` says it brings files of its own.
    */
   track: (
     uploads: PendingUpload[],
     send: (controls: AttachmentUploadControls) => void | Promise<void>,
+    carriesFiles?: boolean,
   ) => Promise<void>;
   /** Aborts the upload in flight, if any. */
   cancel: () => void;
@@ -90,8 +92,9 @@ export function usePendingAttachments(initial: PendingUpload[] = NO_UPLOADS): Pe
     async (
       sending: PendingUpload[],
       send: (controls: AttachmentUploadControls) => void | Promise<void>,
+      carriesFiles = false,
     ) => {
-      const tracksUpload = sending.length > 0;
+      const tracksUpload = carriesFiles || sending.length > 0;
       const controller = new AbortController();
       // Every send holds reloads off, past the field too: a send goes on when
       // the guardian leaves the chat, and a reload would cut it off.

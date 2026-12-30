@@ -7,6 +7,7 @@ import {
   useAskRome,
 } from "@/components/chat/reply/AskRomePopover";
 import { type AskRomeComment, fileQuoteText } from "@/components/chat/reply/comment-sources";
+import { PictureAskRome } from "@/components/chat/reply/PictureAskRome";
 import { rangeText } from "@/components/chat/reply/quote-scope";
 import type { FileQuoteSource } from "@/components/chat/reply/reply-draft";
 
@@ -189,6 +190,42 @@ function FileAskRomePopover({
         target.add({ quotes: picked.quotes, note, file: picked.file });
         onAdded?.();
       }}
+    />
+  );
+}
+
+/** Marks the picture a preview shows as the file itself, rather than one in it. */
+export const FILE_PICTURE_ATTR = "data-file-picture";
+/** The least a picture in a file or an app measures each way to offer Ask Rome, so icons do not. */
+export const MIN_PICTURE_SIDE = 80;
+
+/** Whether `image` shows large enough to be a picture and not an icon. */
+export function isPicture(image: HTMLImageElement): boolean {
+  const { width, height } = image.getBoundingClientRect();
+  return width >= MIN_PICTURE_SIDE && height >= MIN_PICTURE_SIDE;
+}
+
+/**
+ * Ask Rome on the pictures `root`, a file's preview, shows. `file` is the file
+ * as a comment names it; without one the comment links the picture.
+ */
+export function FilePictureAskRome({
+  file,
+  root,
+}: {
+  file: QuotedFile | null;
+  root: Element | null;
+}) {
+  const target = useFileAskRomeTarget();
+  if (!target) return null;
+  return (
+    <PictureAskRome
+      quoted={(image) =>
+        root?.contains(image) && (image.hasAttribute(FILE_PICTURE_ATTR) || isPicture(image))
+          ? {}
+          : null
+      }
+      onAdd={(comment) => target.add(file ? { ...comment, file: { ...file } } : comment)}
     />
   );
 }

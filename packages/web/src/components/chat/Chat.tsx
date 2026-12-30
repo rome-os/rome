@@ -126,6 +126,7 @@ import {
 } from "@/components/chat/reply/reply-draft";
 import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
+import { attachPictures } from "@/components/chat/reply/picture-quote";
 import { FileAskRomeContext, type FileAskRomeTarget } from "@/components/file-ask-rome";
 import {
   ASK_ROME_COMMENT_EVENT,
@@ -2606,12 +2607,26 @@ export function Chat({
       const omitSources =
         !!openCodeCandidate(snapshot.largeModelSelection ?? storedModelSelection) ||
         (!concierge && !!mainSessionId && (sessionLoading || !sessionKind));
+      let pictures: Awaited<ReturnType<typeof attachPictures>>;
+      try {
+        pictures = await attachPictures(
+          snapshot.comments ?? [],
+          snapshot.uploads.map((upload) => upload.file.name),
+        );
+      } catch (error) {
+        setStreamError(t("comment.pictureUnreadable"));
+        throw error;
+      }
+      const files = [...snapshot.uploads.map((upload) => upload.file), ...pictures.files];
       const { text: sentText, comments } = foldSourcedComments(
         snapshot.text,
-        snapshot.comments ?? [],
+        pictures.comments,
         omitSources,
       );
-      const baseOptimisticText = buildOptimisticUserText(sentText, snapshot.uploads);
+      const baseOptimisticText = buildOptimisticUserText(
+        sentText,
+        files.map((file) => ({ file })),
+      );
       // Mirror the server's persisted form for a structured skill turn
       // (`/<name> task`) so the optimistic row matches what the reload shows.
       const optimisticText = snapshot.skillName
@@ -2656,9 +2671,7 @@ export function Chat({
             }
           }
           if (comments.length > 0) formData.set("comments", commentFormField(comments));
-          for (const upload of snapshot.uploads) {
-            formData.append("files", upload.file);
-          }
+          for (const file of files) formData.append("files", file);
           // Concierge hands work to task chats, which see their own workspace.
           // An app chat sends only its app's tab, whose page its header links.
           const ws = concierge
@@ -2675,7 +2688,7 @@ export function Chat({
           // POST returns JSON `{ turnId }`. SSE lives on a
           // separate GET keyed by turnId.
           const accepted = await postSessionTurn(sendingSessionId, formData, {
-            onUploadProgress: snapshot.uploads.length ? controls.onUploadProgress : undefined,
+            onUploadProgress: files.length ? controls.onUploadProgress : undefined,
             signal: controls.signal,
           });
           return accepted;
@@ -2683,7 +2696,7 @@ export function Chat({
         optimisticContent,
         // A text-only send shows its bubble at once. An upload keeps its text
         // in the composer until the server accepts it, so its bubble waits too.
-        snapshot.uploads.length === 0 ? snapshot.inputId : undefined,
+        files.length === 0 ? snapshot.inputId : undefined,
       );
     },
     [
@@ -3701,7 +3714,10 @@ export function Chat({
                       />
                     </ScrollArea>
                     {/* The chat under a reply chain in focus takes no comments. */}
-                    <AskRomeSelection root={chain.focus ? null : scrollerEl} />
+                    <AskRomeSelection
+                      root={chain.focus ? null : scrollerEl}
+                      pictures={!openCodeCandidate(storedModelSelection)}
+                    />
                     {chain.focus ? (
                       <ChainFocusLayer
                         focus={chain.focus}
