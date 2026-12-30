@@ -1129,12 +1129,13 @@ function DefaultProviderNote({ state }: { state: DefaultProviderState | null | u
   );
 }
 
+/** A ChatGPT API key is logged in too, but only a subscription has usage windows. */
 export function shouldShowAiToolUsage(
   showUsage: boolean,
   status: AIToolStatus | undefined,
   available: boolean,
 ): boolean {
-  return showUsage && available && status?.loggedIn === true;
+  return showUsage && available && status?.loggedIn === true && status.authMode !== "apikey";
 }
 
 export function AiToolsPanel({
@@ -1504,11 +1505,12 @@ export function AiToolsPanel({
   const orderedProviders = [...visibleProviders].sort(
     (a, b) => Number(sortsFirst(b.statusKey)) - Number(sortsFirst(a.statusKey)),
   );
-  // The latest usage read across the signed-in accounts, for "Last checked".
+  // The latest usage read across the accounts that show it, for "Last checked".
   const lastCheckedAt = orderedProviders
-    .map((provider) => toolStatus[provider.statusKey])
-    .filter((status) => status?.loggedIn === true)
-    .map((status) => status?.usage?.checkedAt)
+    .filter(({ statusKey, available }) =>
+      shouldShowAiToolUsage(showUsage, toolStatus[statusKey], available),
+    )
+    .map(({ statusKey }) => toolStatus[statusKey]?.usage?.checkedAt)
     .filter((at): at is string => at !== undefined && !Number.isNaN(Date.parse(at)))
     .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
 

@@ -48,7 +48,7 @@ cases:
           Use Scroll inside the Advanced settings panel to reach the bottom, where "Developer
           settings" and "Model ID mappings" are visible. Stop without opening the editor.
       - aiAssert: >-
-          "Developer settings" shows the "AI tool usage" switch, no "Model selector" switch,
+          "Developer settings" shows no "AI tool usage" switch, no "Model selector" switch,
           and a "Model ID mappings" row marked "Danger" with an "Edit" button.
       - aiAct: >-
           Click "Edit" next to "Model ID mappings" once. Do not modify or save any values.

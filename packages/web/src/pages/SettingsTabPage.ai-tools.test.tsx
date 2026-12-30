@@ -141,6 +141,25 @@ describe("AI Tools refresh", () => {
   });
 
   it.each([
+    ["chatgpt", true],
+    ["apikey", false],
+  ] as const)("shows usage of a ChatGPT login with authMode=%s: %s", async (authMode, visible) => {
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input) => {
+      if (String(input) !== "/api/ai-tools/status") return ok({});
+      const usage = {
+        checkedAt: new Date().toISOString(),
+        source: "test",
+        fiveHour: { usedPercent: 37 },
+      };
+      return ok({ codex: { loggedIn: true, authMode, usage } });
+    }) as typeof fetch);
+    render(<AiToolsPanel showUsage />);
+    await screen.findByText("Connected");
+    expect(screen.queryAllByText(/37%/).length > 0).toBe(visible);
+    expect(screen.queryAllByText(/^Last checked/).length > 0).toBe(visible);
+  });
+
+  it.each([
     [false, { hasCredits: true, unlimited: false, balance: "125.75" }, undefined, null],
     [
       true,
