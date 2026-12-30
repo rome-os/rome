@@ -3,7 +3,7 @@
 
 import { createHmac } from "node:crypto";
 import { rs } from "@rstest/core";
-import { NewMail } from "../concierge/new-mail.js";
+import { type FollowedMailbox, NewMail } from "../concierge/new-mail.js";
 import { RomeConnections } from "../connections/connection-layer/connections.js";
 import { CredentialRejected } from "../connections/errors.js";
 import { heldConnections } from "../connections/held-connections.js";
@@ -67,7 +67,13 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
   const events = new Events(db);
   const told: Event[] = [];
   events.listen(topic, (event) => void told.push(event));
-  const world = { relay: RELAY as string | null, renewals: 0, renews: true };
+  const world = {
+    relay: RELAY as string | null,
+    renewals: 0,
+    renews: true,
+    /** What the Concierge follows: every mailbox, unless a test says otherwise. */
+    followed: [{ source: kind }] as FollowedMailbox[],
+  };
 
   /** Rome as it boots over the same database. */
   const boot = async () => {
@@ -117,9 +123,10 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
     });
     const newMail = new NewMail({
       connections,
-      subscribed: (id) => store.subscription(id) !== undefined,
+      followed: async () => world.followed,
       mailboxes: registry,
       held,
+      watched: (id) => store.syncStateOf(id) !== null,
       relayUrl: async () => world.relay,
     });
     registry.onClientChange(() => newMail.changed());
@@ -136,13 +143,22 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       get source() {
         return newMail.sources().find((each) => each.kind === kind)!;
       },
+      /** Has each mailbox say its address, as the Concierge does a minute after a start. */
+      readAddresses: async () => {
+        for (const each of newMail.sources()) await each.status();
+        await settle();
+      },
+      follow: async (...followed: FollowedMailbox[]) => {
+        world.followed = followed;
+        await newMail.followsChanged();
+        await settle();
+      },
       start: async () => {
+        await newMail.start();
         connections.start();
-        newMail.start();
         await settle();
       },
       stop: async () => {
-        await newMail.stop();
         await connections.stop();
         await registry.stopAll();
       },

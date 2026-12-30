@@ -108,6 +108,8 @@ export interface Following {
   send(source: string, items: readonly FollowItem[], owner?: ConciergeOwner): Promise<number>;
   /** Whether `send` would keep an item from `target` for anyone, so a sender can skip the work of making one. */
   followed(source: string, target: string): Promise<boolean>;
+  /** What anyone gets items from now. Without a target it is everything at the source. */
+  followedNow(): Promise<{ source: string; target?: string }[]>;
   store: FollowStore;
   rules(owner?: ConciergeOwner): Promise<ConciergeFollowRules>;
   /** Changes the fields given and answers the rules as stored. */
@@ -548,6 +550,17 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
     const { follows } = await readStored();
     return Object.keys(follows).some((person) => hears(follows, person, { source, target }));
   };
+  const followedNow: Following["followedNow"] = async () => {
+    const { follows } = await readStored();
+    return Object.values(follows).flatMap((settings) =>
+      Object.entries(settings).flatMap(([key, setting]) => {
+        if (setting.off || setting.ended) return [];
+        const [source, ...named] = key.split(":") as [string, ...string[]];
+        const target = setting.target ?? named.join(":");
+        return [{ source, ...(target ? { target } : {}) }];
+      }),
+    );
+  };
   const send: Following["send"] = async (source, items, owner) => {
     const { follows } = await readStored();
     // Before the items are looked up, so one forgotten by now counts as new.
@@ -589,6 +602,7 @@ export function startFollowing(service: ConciergeService, deps: FollowingDeps): 
   return {
     send,
     followed,
+    followedNow,
     store,
     rules: async (owner = GUARDIAN_OWNER) => rulesOf(await readStored(), owner),
     setRules: (change, owner) => store.exclusive(() => setRules(change, owner)),

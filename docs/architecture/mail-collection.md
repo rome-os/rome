@@ -6,7 +6,7 @@ How a new mail of a connected Gmail or Outlook mailbox reaches [Following](conci
 
 The collector first asks Following whether anyone follows the mailbox. When nobody does, it takes the event and reads nothing.
 
-The [mail watch](mail-watch.md) announces each new mail either way, so a routine or an event wait hears of it without a follow. Mail lookups and Dream read the mailbox themselves, followed or not ([Pull](pull.md)).
+The [mail watch](mail-watch.md) also announces a mailbox that only a routine or an event wait listens to, and those need no follow. Mail lookups and Dream read the mailbox themselves, followed or not ([Pull](pull.md)).
 
 Following is asked when the collector takes the event, not when the mail arrived. Starting to follow a mailbox fetches no older mail, but an event that still waited then is read.
 
@@ -35,7 +35,7 @@ Earlier versions stored the sender, subject and preview of each mail in a `sourc
 
 ## Recovery reads from the last place
 
-The [mail watch](mail-watch.md) checks when a mailbox is connected and every six hours, also when a check fell due while Rome was off, and reads what no announcement told of.
+The [mail watch](mail-watch.md) checks when someone begins to listen to a mailbox and every six hours, also when a check fell due while Rome was off, and reads what no announcement told of.
 This is not a new polling source framework or a mailbox archive import.
 A first watch establishes its baseline rather than importing old mail.
 

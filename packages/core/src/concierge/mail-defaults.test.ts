@@ -98,10 +98,10 @@ async function setup(
       label: connectionId === "c-google" ? "Gmail" : "Outlook",
       connectionId,
       status: async () => status,
-      ensure: async () =>
+      listen: async () =>
         watch.fails
           ? { ok: false as const, error: "no relay" }
-          : { ok: true as const, subscription: "active" },
+          : { ok: true as const, release: async () => {} },
     })),
   );
   const said: string[] = [];

@@ -186,11 +186,16 @@ function setup(
       await options.sourcesHeld;
       return status();
     },
-    ensure: async (dryRun: boolean) => {
-      calls.push(["mail_ensure", { source: kind, dryRun }]);
+    listen: async () => {
+      calls.push(["mail_listen", { source: kind }]);
       return options.refuse
         ? { ok: false as const, error: options.refuse }
-        : { ok: true as const, subscription: dryRun ? "inactive" : "created" };
+        : {
+            ok: true as const,
+            // The follows there are by then.
+            release: async () =>
+              void calls.push(["mail_release", { followed: await core.followedNow() }]),
+          };
     },
   });
   const deps: FollowingDeps & Pick<ServiceFollowsDeps, "actions"> = {
@@ -421,15 +426,15 @@ describe("following_list", () => {
 });
 
 describe("follow", () => {
-  it("checks first, then starts the mailbox's watch", async () => {
+  it("has the mailbox's service send its mail until the follow is stored", async () => {
     const s = setup();
     const follow = await s.following().follow({
       source: "google",
       preference: "Only mail about invoices.",
     });
-    expect(s.calls.filter(([name]) => name === "mail_ensure")).toEqual([
-      ["mail_ensure", { source: "google", dryRun: true }],
-      ["mail_ensure", { source: "google", dryRun: false }],
+    expect(s.calls.filter(([name]) => name !== "mail_status")).toEqual([
+      ["mail_listen", { source: "google" }],
+      ["mail_release", { followed: [{ source: "google", target: ME }] }],
     ]);
     expect(follow).toMatchObject({ target: ME, preference: "Only mail about invoices." });
     s.stop();
@@ -498,11 +503,11 @@ describe("configure and unfollow", () => {
     });
     expect(await fire(s, "m1")).toBe(0);
     s.calls.length = 0;
-    // On again, its mailbox's watch is started again.
+    // On again, its service is asked for its mail again.
     expect(
       await s.following().configure({ source: "google", kinds: { new_mail: true } }),
     ).toMatchObject({ state: "active", preference: "Skip newsletters" });
-    expect(s.calls).toContainEqual(["mail_ensure", { source: "google", dryRun: false }]);
+    expect(s.calls).toContainEqual(["mail_listen", { source: "google" }]);
     expect(await fire(s, "m1")).toBe(1);
     expect(await s.following().configure({ source: "microsoft" })).toBeNull();
     s.stop();
@@ -1491,19 +1496,13 @@ describe("delivery", () => {
 });
 
 describe("whether a source can be followed now", () => {
-  it("is ready once its mailbox is and its watch could start", async () => {
+  it("is ready once its mailbox is", async () => {
     const s = setup();
     expect(await s.following().sourceStatus("google", "c1")).toEqual({
       status: "ready",
       target: ME,
     });
     expect(await s.following().sourceStatus("nowhere", "c1")).toEqual({ status: "none" });
-    s.stop();
-  });
-
-  it("waits while the watch cannot start, as when the mailbox cannot be notified yet", async () => {
-    const s = setup({ refuse: "the gateway is not configured" });
-    expect(await s.following().sourceStatus("google", "c1")).toEqual({ status: "waiting" });
     s.stop();
   });
 
