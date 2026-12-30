@@ -263,6 +263,7 @@ private let composio = MessagePart.ConnectEntry.composio(
         #expect(await runner(backend, browser).run(service: "google", chatId: "c") == .connected(account: "lin@example.com"))
         #expect(browser.opened.map(\.absoluteString) == [page])
         #expect(startBody(backend)?["chatId"]?.string == "c")
+        #expect(startBody(backend)?["force"]?.bool == true, "a setup started elsewhere would tell another chat")
         #expect(backend.oauthStarts.isEmpty && backend.notified.isEmpty)
     }
 
@@ -365,6 +366,28 @@ private let composio = MessagePart.ConnectEntry.composio(
         card.sleep = { _ in await browser.dismiss() }
         #expect(await card.run(service: "google", chatId: "c") == .idle)
         #expect(backend.connectCalls.filter { $0.path == "/api/setups/s-1" }.count == 1)
+    }
+
+    /// Closed right after signing in, while the instance still finishes.
+    @Test func closingWhileTheInstanceFinishesStillConnects() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("google")], [entry("google", state: "working", id: "c-1", account: "lin@example.com")]]
+        signIn("/api/connections/google/start", done: ["connectionId": .string("c-1")], on: backend)
+        let finishing = ConnectReply(ok: true, body: .object(["state": .object(["status": .string("presenting"), "view": .object(["progress": .bool(true)])])]))
+        backend.replies["/api/setups/s-1"] = [finishing, finishing] + (backend.replies["/api/setups/s-1"] ?? [])
+        let browser = FakeBrowser()
+        var card = runner(backend, browser)
+        card.sleep = { _ in await browser.dismiss() }
+        #expect(await card.run(service: "google", chatId: "c") == .connected(account: "lin@example.com"))
+    }
+
+    /// An account that went away meanwhile is not connected.
+    @Test func gitHubDisconnectedMeanwhileIsNotConnected() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("github_app")]]
+        signIn("/api/connections/github_app/start", done: ["connectionId": .string("g-1")], on: backend)
+        backend.replies["/api/connections"] = [accounts("github_app", ("g-1", "lin-dev", false)), accounts("github_app")]
+        #expect(await runner(backend, FakeBrowser()).run(service: "github_app", chatId: "c") == .failed(nil))
     }
 
     @Test func readsTheSetupFromTheEntry() {

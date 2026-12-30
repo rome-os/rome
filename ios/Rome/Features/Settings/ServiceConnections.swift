@@ -47,7 +47,8 @@ final class ServiceConnectionsStore {
     }
 
     @ObservationIgnored private let backend: RomeBackend
-    @ObservationIgnored private let browser: ConnectBrowser
+    /// A run's own browser, so one that ends late closes no other's page.
+    @ObservationIgnored private let makeBrowser: () -> ConnectBrowser
     @ObservationIgnored private var runs: [String: Task<Void, Never>] = [:]
     /// Waits between a setup's checks; tests skip them.
     @ObservationIgnored var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
@@ -70,9 +71,9 @@ final class ServiceConnectionsStore {
     /// as while the platform is down, goes back to every 30 seconds.
     static let checkingWindow: Duration = .seconds(30)
 
-    init(backend: RomeBackend, browser: ConnectBrowser? = nil) {
+    init(backend: RomeBackend, makeBrowser: @escaping () -> ConnectBrowser = { WebSignInBrowser() }) {
         self.backend = backend
-        self.browser = browser ?? WebSignInBrowser()
+        self.makeBrowser = makeBrowser
     }
 
     /// Reads the list. `retrying` clears a failure first, so a retry the
@@ -209,6 +210,7 @@ final class ServiceConnectionsStore {
     }
 
     private func follow(_ path: String, for key: String) async -> Outcome {
+        let browser = makeBrowser()
         defer { browser.close() }
         let setups = SetupRunner(backend: backend, browser: browser, sleep: sleep)
         switch await setups.run(path, kind: String(key.prefix { $0 != "#" })) {
@@ -223,7 +225,7 @@ final class ServiceConnectionsStore {
             return .ended(.connected(account: nil))
         case .page(let kind):
             guard let kind else { return .ended(.failed(String(localized: "Connection did not start"))) }
-            return await waitForAccount(of: kind)
+            return await waitForAccount(of: kind, browser)
         case .failed(let reason): return .ended(.failed(reason))
         case .closed: return .ended(.idle)
         case .onTheWeb: return .onTheWeb
@@ -232,7 +234,7 @@ final class ServiceConnectionsStore {
 
     /// Reads the list until the kind gains an account or its broken one works
     /// again, for a page with no setup to read, as Shopify's and Composio's.
-    private func waitForAccount(of kindId: String) async -> Outcome {
+    private func waitForAccount(of kindId: String, _ browser: ConnectBrowser) async -> Outcome {
         let before = kind(kindId)
         for _ in 0..<ConnectTiming.attempts {
             let closed = await browser.closed(within: ConnectTiming.interval, sleep: sleep)

@@ -120,8 +120,8 @@ struct SetupRunner {
     var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
 
     enum Outcome: Equatable {
-        /// `finished` is false while no repository is picked on GitHub.
-        case connected(SetupGrant, finished: Bool)
+        /// `install` is how GitHub's repositories stand; done for any other kind.
+        case connected(SetupGrant, install: Install)
         /// A page is open with no setup to read, as Shopify's: the caller
         /// watches the list for the kind.
         case page(kind: String?)
@@ -133,18 +133,22 @@ struct SetupRunner {
     }
 
     /// Starts the setup at `path`, of a connection of `kind`. With `chatId`,
-    /// the instance tells that chat once it is connected.
+    /// the instance tells that chat once it is connected: a setup already
+    /// running tells the chat it was started from, so this starts a new one.
     func run(_ path: String, kind: String, chatId: String? = nil) async -> Outcome {
         let notStarted = Outcome.failed(String(localized: "Connection did not start"))
         guard let apiPath = ConnectRunner.apiPath(path) else { return .failed(String(localized: "This connection cannot start here")) }
         var body: [String: JSONValue] = ["returnOrigin": backend.origin.map { .string($0.absoluteString) } ?? .null]
-        if let chatId { body["chatId"] = .string(chatId) }
+        if let chatId {
+            body["chatId"] = .string(chatId)
+            body["force"] = .bool(true)
+        }
         guard let started = try? await backend.connectCall(method: "POST", apiPath: apiPath, body: .object(body)) else { return notStarted }
         guard started.ok else { return started.body["error"]?.string.map { .failed($0) } ?? notStarted }
         var step = SetupStep(state: started.body["state"])
         guard let cid = started.body["cid"]?.string else {
             switch step {
-            case .done(let grant): return .connected(grant, finished: true)
+            case .done(let grant): return .connected(grant, install: .done)
             case .failed(let reason): return .failed(reason)
             case .openPage(let page):
                 guard let url = ConnectRunner.webURL(page, origin: backend.origin) else { return notStarted }
@@ -155,22 +159,30 @@ struct SetupRunner {
         }
         var opened: String?
         var closed = false
-        for _ in 0..<ConnectTiming.attempts {
+        var readsLeft = ConnectTiming.checkingAttempts
+        for attempt in 0...ConnectTiming.attempts {
             switch step {
             case .done(let grant):
-                guard kind == ConnectRunner.gitHubApp, let id = grant.connectionId else { return .connected(grant, finished: true) }
-                return .connected(grant, finished: await waitForInstall(id))
+                guard kind == ConnectRunner.gitHubApp, let id = grant.connectionId else { return .connected(grant, install: .done) }
+                return .connected(grant, install: await waitForInstall(id))
             case .failed(let reason): return .failed(reason)
             case .cancelled: return .closed
             case .onTheWeb: return .onTheWeb
-            case .openPage(let page) where page != opened && !closed:
+            // Left before the sign-in was done.
+            case .openPage where closed: return .closed
+            case .openPage(let page) where page != opened:
                 guard let url = ConnectRunner.webURL(page, origin: backend.origin) else { return notStarted }
                 browser.open(url)
                 opened = page
             case .openPage, .wait: break
             }
-            if closed || Task.isCancelled { return .closed }
-            if opened == nil {
+            guard attempt < ConnectTiming.attempts else { break }
+            if closed {
+                // Signed in, then closed: the instance is still finishing.
+                guard readsLeft > 0 else { return .closed }
+                readsLeft -= 1
+            }
+            if closed || opened == nil {
                 await sleep(ConnectTiming.interval)
             } else {
                 closed = await browser.closed(within: ConnectTiming.interval, sleep: sleep)
@@ -178,43 +190,49 @@ struct SetupRunner {
             if Task.isCancelled { return .closed }
             if let read = try? await backend.connectCall(method: "GET", apiPath: "/api/setups/\(ServiceConnectionsStore.segment(cid))", body: nil), read.ok {
                 step = SetupStep(state: read.body["state"])
+            } else if closed {
+                step = .wait
             }
         }
         return .failed(nil)
     }
 
     /// Waits until the account of Rome's GitHub App has repositories, and
-    /// answers whether it does. The sign-in page goes on to GitHub's by itself; with
+    /// answers how it stood last. The sign-in page goes on to GitHub's by itself; with
     /// `opensPage`, no page shows yet and this opens GitHub's.
-    func waitForInstall(_ id: String, opensPage: Bool = false) async -> Bool {
+    func waitForInstall(_ id: String, opensPage: Bool = false) async -> Install {
         var shows = !opensPage
         var closed = shows && !browser.isOpen
         var readsLeft = ConnectTiming.readsAfterClosing
+        var last = Install.unread
         for attempt in 0..<ConnectTiming.installAttempts {
-            switch await install(of: id) {
-            case .done: return true
+            last = await install(of: id)
+            switch last {
+            case .done, .lost: return last
             case .needed(let url?) where !shows:
                 browser.open(url)
                 shows = true
             case .needed, .checking, .unread: break
             }
-            if Task.isCancelled { return false }
+            if Task.isCancelled { return last }
             if closed {
-                guard readsLeft > 0 else { return false }
+                guard readsLeft > 0 else { return last }
                 readsLeft -= 1
                 await sleep(ConnectTiming.interval)
             } else if shows {
                 closed = await browser.closed(within: ConnectTiming.interval, sleep: sleep)
             } else {
-                guard attempt < ConnectTiming.checkingAttempts else { return false }
+                guard attempt < ConnectTiming.checkingAttempts else { return last }
                 await sleep(ConnectTiming.interval)
             }
         }
-        return false
+        return last
     }
 
     enum Install: Equatable {
         case done
+        /// The account is gone, or needs a new sign-in.
+        case lost
         /// The instance is still asking GitHub.
         case checking
         case needed(URL?)
@@ -225,8 +243,9 @@ struct SetupRunner {
     /// How the account's install stands now.
     func install(of id: String) async -> Install {
         guard let accounts = await accounts() else { return .unread }
-        guard let account = accounts.first(where: { $0.id == id }) else { return .done }
+        guard let account = accounts.first(where: { $0.id == id }) else { return .lost }
         if account.checking { return .checking }
+        if account.status.isBroken || account.status == .unknown { return .lost }
         return account.pendingInstall.map { .needed($0.url) } ?? .done
     }
 
@@ -286,9 +305,8 @@ struct ConnectRunner {
                 return .failed(String(localized: "Could not check the connection"))
             }
             if fresh.working {
-                if service == Self.gitHubApp, let id = fresh.connectionId, await !setups.waitForInstall(id, opensPage: true) {
-                    return .failed(Self.repositoriesLeft)
-                }
+                if service == Self.gitHubApp, let id = fresh.connectionId,
+                   let left = Self.left(await setups.waitForInstall(id, opensPage: true)) { return left }
                 await tell(chatId, service)
                 return .connected(account: fresh.account)
             }
@@ -312,15 +330,24 @@ struct ConnectRunner {
 
     private var setups: SetupRunner { SetupRunner(backend: backend, browser: browser, sleep: sleep) }
 
-    private static var repositoriesLeft: String { String(localized: "Pick repositories on GitHub to finish") }
+    /// What a card shows while GitHub's repositories are not picked; nil once
+    /// they are.
+    private static func left(_ install: SetupRunner.Install) -> ConnectPhase? {
+        switch install {
+        case .done: return nil
+        case .lost: return .failed(nil)
+        case .needed: return .failed(String(localized: "Pick repositories on GitHub to finish"))
+        case .checking, .unread: return .failed(String(localized: "Could not check the connection"))
+        }
+    }
 
     /// Runs the entry's setup, as Settings does. The instance tells the chat
     /// its start named, of GitHub once repositories are picked.
     private func runSetup(_ path: String, for entry: ConnectorState, chatId: String?) async -> ConnectPhase {
         switch await setups.run(path, kind: entry.service, chatId: chatId) {
-        case .connected(let grant, let finished):
+        case .connected(let grant, let install):
             if let notice = await setups.otherAccountNotice(grant) { return .failed(notice) }
-            guard finished else { return .failed(Self.repositoriesLeft) }
+            if let left = Self.left(install) { return left }
             return .connected(account: await readConnector(entry.service, origin: entry.origin, connectionId: grant.connectionId)?.account)
         case .page:
             return await watch(entry.service, origin: entry.origin, connectionId: entry.broken ? entry.connectionId : nil, chatId: chatId)

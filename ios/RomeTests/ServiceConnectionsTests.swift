@@ -16,7 +16,7 @@ private final class SilentBrowser: ConnectBrowser {
 
 @MainActor
 private func store(_ backend: FakeBackend, _ browser: SilentBrowser = SilentBrowser()) -> ServiceConnectionsStore {
-    let store = ServiceConnectionsStore(backend: backend, browser: browser)
+    let store = ServiceConnectionsStore(backend: backend, makeBrowser: { browser })
     store.sleep = { _ in }
     return store
 }
