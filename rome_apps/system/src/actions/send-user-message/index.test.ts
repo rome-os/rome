@@ -141,6 +141,23 @@ describe("send_user_message", () => {
     expect(result.status).toBe("ok");
   });
 
+  it.each([
+    "concierge",
+    "core:concierge",
+  ])("names a new %s chat as it is created, since only a person renames it later", async (agentName) => {
+    const fetchImpl = makeFetch(
+      jsonResponse(200, { id: "sess-6" }),
+      jsonResponse(202, { turnId: null, disposition: "system_turn" }),
+    );
+    const action = createSendUserMessageAction(config, { fetchImpl, baseUrl: BASE });
+
+    const result = await action.execute({ text: "hello", agentName, sessionName: " Trips " });
+
+    expect(requestBody(fetchImpl, 0)).toEqual({ agentName, name: "Trips" });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(result.status).toBe("ok");
+  });
+
   it("treats a rename failure as a warning, not an action error", async () => {
     const fetchImpl = makeFetch(
       jsonResponse(200, { id: "sess-5" }),

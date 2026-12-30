@@ -11066,6 +11066,44 @@ describe("Webchat API", () => {
       for (const prompt of prompts) expect(prompt).not.toContain("from_owner");
     });
 
+    it("keeps the name a new chat was given, and names an untitled one from its first message", async () => {
+      const { runtime } = await setup();
+      const generateTitle = rs.fn(async () => "Calendar");
+      deps.conversationTitleGenerator = { generate: generateTitle };
+      const { routes } = runtime;
+      const loopback = { kind: "guardian" as const, userId: "seat", via: "loopback" as const };
+      const post = (path: string, body: unknown) =>
+        runWithSessionActor(loopback, () =>
+          routes.request(path, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          }),
+        );
+      const start = async (name?: string) => {
+        const res = await post("/chat/sessions", { agentName: "core:concierge", name });
+        return ((await res.json()) as { id: string }).id;
+      };
+      const nameOf = async (id: string) => (await deps.webchatRepo.getSession(id))?.name;
+
+      const named = await start("Trips");
+      const untitled = await start();
+      for (const id of [named, "concierge", untitled]) {
+        const res = await post(`/chat/sessions/${id}/turns`, {
+          text: "Remind me before each meeting",
+          automatedSource: "agent:core:main",
+          automatedActorKind: "guardian",
+        });
+        expect(res.status).toBe(202);
+      }
+
+      await rs.waitFor(async () => expect(await nameOf(untitled)).toBe("Calendar"));
+      expect(generateTitle).toHaveBeenCalledOnce();
+      expect(generateTitle).toHaveBeenCalledWith("Remind me before each meeting");
+      expect(await nameOf(named)).toBe("Trips");
+      expect(await nameOf("concierge")).toBe("Concierge");
+    });
+
     it("runs an agent account's post the same way, named by the agent", async () => {
       const { runSystemTurn, runtime } = await setup();
       await deps.settingsRepo.set("agentName", "Milo");

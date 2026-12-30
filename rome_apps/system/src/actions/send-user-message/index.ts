@@ -12,6 +12,11 @@ function getInternalApiBaseUrl(): string {
   return `http://127.0.0.1:${port}`;
 }
 
+// A Concierge chat takes its name only as it is created: afterwards a rename is
+// a person's own (docs/domains/chats.md#chat-settings), and the first message
+// names only an untitled one.
+const CONCIERGE_AGENT_NAMES = new Set(["concierge", "core:concierge"]);
+
 export const sendUserMessageInputSchema = z.object({
   text: z
     .string()
@@ -115,9 +120,10 @@ export function createSendUserMessageAction(
       let sessionId = input.sessionId?.trim();
       const createdSession = !sessionId;
       const sessionName = input.sessionName?.trim();
+      const agentName = input.agentName?.trim();
+      const namedAtCreation = !!agentName && CONCIERGE_AGENT_NAMES.has(agentName);
 
       if (!sessionId) {
-        const agentName = input.agentName?.trim();
         const projectPath = input.projectPath?.trim();
         const res = await fetchImpl(`${baseUrl}/api/chat/sessions`, {
           method: "POST",
@@ -125,6 +131,7 @@ export function createSendUserMessageAction(
           body: JSON.stringify({
             ...(agentName ? { agentName } : {}),
             ...(projectPath ? { projectPath } : {}),
+            ...(namedAtCreation && sessionName ? { name: sessionName } : {}),
           }),
         });
         if (!res.ok) {
@@ -172,11 +179,11 @@ export function createSendUserMessageAction(
       const turn = (await res.json()) as { turnId?: unknown };
       const turnId = typeof turn.turnId === "string" ? turn.turnId : "";
 
-      // The first turn on a fresh session auto-names it from the message text
+      // The first turn on any other fresh session auto-names it from the message text
       // (synchronously, before the turn POST responds), so an explicit name is
       // applied after the turn to stick. Best-effort: the message is already
       // delivered, so a rename failure downgrades to a warning, not an error.
-      if (createdSession && sessionName) {
+      if (createdSession && sessionName && !namedAtCreation) {
         const renamed = await fetchImpl(
           `${baseUrl}/api/chat/sessions/${encodeURIComponent(sessionId)}/name`,
           {
