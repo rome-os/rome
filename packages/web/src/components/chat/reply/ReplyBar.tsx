@@ -112,7 +112,7 @@ function CommentChip({ comment }: { comment: DraftComment }) {
         icon={
           comment.picture ? (
             <img
-              src={thumbnailSrc(comment.picture.src, 160)}
+              src={thumbnailSrc(comment.picture.src, 900)}
               alt=""
               className="size-4 shrink-0 rounded-4 object-cover"
             />

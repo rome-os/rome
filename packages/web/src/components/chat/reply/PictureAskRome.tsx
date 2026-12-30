@@ -127,7 +127,7 @@ export function PictureAskRome({
       after(SHOW_MS, () => {
         next = null;
         // A selection's own button comes first.
-        if (!latest.current.picked && document.querySelector("[data-ask-rome]")) return;
+        if (!latest.current.picked && document.querySelector('[data-ask-rome="selection"]')) return;
         if (!image.isConnected || !pick(image)) setPicked(null);
       });
     };
@@ -177,9 +177,16 @@ export function PictureAskRome({
     return () => loading.abort();
   }, [asked]);
 
+  // The picture may have changed under its button, as a slideshow's does.
+  const open = (next: boolean) => {
+    const about = next && picked && quoted(picked.image);
+    if (about) setPicked(pickOf(picked.image, about) ?? picked);
+    setWriting(next);
+  };
+
   return (
     <AskRomePopover
-      ask={{ picked, writing, setWriting, note, setNote, close, anchor }}
+      ask={{ picked, writing, setWriting: open, note, setNote, close, anchor }}
       refusal={refusal ?? (unreadable ? t("comment.pictureUnreadable") : null)}
       onAdd={async ({ quotes, picture, image }, text) => {
         // False too when the card was closed meanwhile.

@@ -97,6 +97,32 @@ describe("Ask Rome on a chat's picture", () => {
     await waitFor(() => expect(button()).toBeNull());
   });
 
+  it("asks about the picture shown when its button is pressed", async () => {
+    const { addComment } = renderChat();
+    const image = screen.getByAltText("Sunset");
+    fireEvent.pointerOver(image);
+    const button = await screen.findByRole("button", askRome);
+    image.dataset.viewerSrc = "/api/assets/next.png";
+    image.dataset.viewerAlt = "Next";
+    fireEvent.click(button);
+    fireEvent.click(document.querySelector("[data-ask-rome] [type=submit]")!);
+    await waitFor(() => expect(addComment).toHaveBeenCalledTimes(1));
+    expect(addComment.mock.calls[0]![0]).toMatchObject({
+      quotes: [{ quote: "Next" }],
+      picture: { src: "/api/assets/next.png" },
+    });
+  });
+
+  it("moves from another surface's picture, whose button is still there", async () => {
+    const other = document.createElement("div");
+    other.dataset.askRome = "picture";
+    document.body.append(other);
+    renderChat();
+    fireEvent.pointerOver(screen.getByAltText("Sunset"));
+    await waitFor(() => expect(document.querySelector("[data-ask-rome] button")).toBeTruthy());
+    other.remove();
+  });
+
   it("adds a comment with the picture, its message and the note", async () => {
     const { addComment } = renderChat();
     fireEvent.pointerOver(screen.getByAltText("Sunset"));
@@ -295,6 +321,6 @@ it("the chip shows the picture and its note", () => {
     </ReplyDraftProvider>,
   );
   const chip = document.querySelector("[data-comment-chip]")!;
-  expect(chip.querySelector("img")?.getAttribute("src")).toBe(`${ASSET}?w=160`);
+  expect(chip.querySelector("img")?.getAttribute("src")).toBe(`${ASSET}?w=900`);
   expect(chip.textContent).toContain("brighter");
 });

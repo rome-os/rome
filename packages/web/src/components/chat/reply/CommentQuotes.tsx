@@ -45,7 +45,7 @@ export function CommentQuotes({
           <>
             {picture ? (
               <img
-                src={thumbnailSrc(picture.src, 320)}
+                src={thumbnailSrc(picture.src, 900)}
                 alt=""
                 className="mb-1 block max-h-32 max-w-full rounded-8 object-contain"
               />

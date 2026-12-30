@@ -453,6 +453,7 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
     loading: sessionLoading,
     sessionName,
     model,
+    largeModelSelection,
     reasoningEffort,
     pinnedAgentMention,
     forkable,
@@ -467,7 +468,7 @@ export function FreeGrid({ sessionId }: { sessionId?: string }) {
   // and it is never shared or deleted here.
   const onConnection = openKind?.connection !== undefined;
   // Until the chat loads, it may be one on OpenCode, which takes no files.
-  const textOnlyChat = sessionLoading || !!openCodeCandidate(model);
+  const textOnlyChat = sessionLoading || !!openCodeCandidate(largeModelSelection);
   const chatName = isMainConcierge ? conciergeName : sessionName;
   // The chat a guardian names is the one they keep a tab on, so the name
   // outranks the route's own title. Claimed here rather than in FreePage so it

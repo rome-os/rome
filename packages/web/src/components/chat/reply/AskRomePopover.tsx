@@ -189,7 +189,7 @@ export function AskRomePopover<P extends AskRomePick>({
         onInteractOutside={(event) => {
           if (!writing) event.preventDefault();
         }}
-        data-ask-rome
+        data-ask-rome={picked.picture ? "picture" : "selection"}
         className={cn(writing ? "w-80 gap-2" : "w-auto p-1", writing && CHAT_POPOVER_FIT.className)}
       >
         {writing ? (

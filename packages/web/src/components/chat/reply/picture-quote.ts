@@ -26,6 +26,9 @@ const READABLE = new Map([
 const MAX_NAME = 60;
 /** The width a drawing without a size of its own, as an SVG may be, is sent at. */
 const DRAWN_WIDTH = 1200;
+/** The most bytes of a picture without an address the draft keeps as they are, and the size a larger one is redrawn at. */
+const MAX_KEPT_BYTES = 2 * 1024 * 1024;
+const KEPT_SIDE = 2000;
 
 /** The picture under `target`, also through the button its viewer lays over it. */
 export function pictureAt(target: EventTarget | null | undefined): HTMLImageElement | null {
@@ -70,11 +73,16 @@ export function pictureSource(image: HTMLImageElement): PictureQuoteSource | nul
 
 /**
  * `picture` with an address that outlives its page: a `blob:` one ends with
- * the page that made it, so it becomes the picture's own bytes.
+ * the page that made it, so it becomes the picture's own bytes. The draft
+ * keeps those bytes and is stored at each edit, so a large picture is redrawn
+ * smaller.
  */
 export async function keptPicture(picture: PictureQuoteSource): Promise<PictureQuoteSource> {
-  if (!picture.src.startsWith("blob:")) return picture;
-  const blob = await (await fetch(picture.src)).blob();
+  if (!/^(?:data|blob):/.test(picture.src)) return picture;
+  const whole = await (await fetch(picture.src)).blob();
+  const large = whole.size > MAX_KEPT_BYTES;
+  if (!large && picture.src.startsWith("data:")) return picture;
+  const blob = large ? await redrawn(whole, "image/jpeg", KEPT_SIDE) : whole;
   const src = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result));
@@ -84,18 +92,28 @@ export async function keptPicture(picture: PictureQuoteSource): Promise<PictureQ
   return { src };
 }
 
-async function asPng(blob: Blob): Promise<Blob> {
+/** `blob` drawn anew as `type`, at most `side` pixels each way. */
+async function redrawn(blob: Blob, type: string, side = Number.POSITIVE_INFINITY): Promise<Blob> {
   const url = URL.createObjectURL(blob);
   try {
     const image = new Image();
     image.src = url;
     await image.decode();
+    const width = image.naturalWidth || DRAWN_WIDTH;
+    const height = image.naturalHeight || DRAWN_WIDTH;
+    const scale = Math.min(1, side / Math.max(width, height));
     const canvas = document.createElement("canvas");
-    canvas.width = image.naturalWidth || DRAWN_WIDTH;
-    canvas.height = image.naturalHeight || DRAWN_WIDTH;
-    canvas.getContext("2d")?.drawImage(image, 0, 0, canvas.width, canvas.height);
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext("2d");
+    if (context && type === "image/jpeg") {
+      // A JPEG has no transparency, which would come out black.
+      context.fillStyle = "#fff";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+    }
+    context?.drawImage(image, 0, 0, canvas.width, canvas.height);
     return await new Promise((resolve, reject) =>
-      canvas.toBlob((png) => (png ? resolve(png) : reject(new Error("not drawn"))), "image/png"),
+      canvas.toBlob((drawn) => (drawn ? resolve(drawn) : reject(new Error("not drawn"))), type),
     );
   } finally {
     URL.revokeObjectURL(url);
@@ -118,7 +136,7 @@ export async function loadPicture(
   if (!response.ok) throw new Error(`Picture answered ${response.status}`);
   const blob = await response.blob();
   if (!blob.type.startsWith("image/")) throw new Error("Not a picture");
-  return READABLE.has(blob.type) ? blob : asPng(blob);
+  return READABLE.has(blob.type) ? blob : redrawn(blob, "image/png");
 }
 
 /**
