@@ -16,7 +16,6 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
-import android.os.SystemClock
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.LinkedBlockingQueue
@@ -45,8 +44,6 @@ class SpeakerphoneAudio(context: Context, private val interruptions: AudioInterr
     private val manager = context.getSystemService(AudioManager::class.java)
     private val choice = MicrophoneChoice(context)
     private val main = Handler(Looper.getMainLooper())
-    private val microphone = LevelReading()
-    private val reply = LevelReading()
     private var recorder: Recorder? = null
     private var player: Player? = null
     private var onChunk: ((ByteString) -> Unit)? = null
@@ -85,7 +82,7 @@ class SpeakerphoneAudio(context: Context, private val interruptions: AudioInterr
         manager.mode = AudioManager.MODE_IN_COMMUNICATION
         try {
             route()
-            recorder = Recorder(choice, microphone, chunks) { lost ->
+            recorder = Recorder(choice, chunks) { lost ->
                 main.post { if (recorder === lost) onLost?.invoke() }
             }
         } catch (e: Exception) {
@@ -104,8 +101,6 @@ class SpeakerphoneAudio(context: Context, private val interruptions: AudioInterr
         recorder = null
         player?.close()
         player = null
-        microphone.reset()
-        reply.reset()
     }
 
     /** Puts the phone's audio back as other apps expect it. The focus request stays, so the end of a call is told. */
@@ -147,18 +142,14 @@ class SpeakerphoneAudio(context: Context, private val interruptions: AudioInterr
         val current = player?.takeIf { it.sampleRate == sampleRate } ?: run {
             player?.close()
             // A speaker that cannot start leaves the reply to be read in the chat.
-            runCatching { Player(sampleRate, reply) }.getOrNull().also { player = it }
+            runCatching { Player(sampleRate) }.getOrNull().also { player = it }
         }
         current?.play(chunk)
     }
 
     override fun clear() {
         player?.clear()
-        reply.reset()
     }
-
-    override val microphoneLevel get() = microphone.current
-    override val replyLevel get() = reply.current
 
     override fun close() {
         if (closed) return
@@ -180,7 +171,7 @@ class SpeakerphoneAudio(context: Context, private val interruptions: AudioInterr
 
 /** The microphone, read on a thread of its own. `onLost` runs on that thread once a read fails. */
 @SuppressLint("MissingPermission") // The composer asks for the microphone before a conversation starts.
-private class Recorder(choice: MicrophoneChoice, level: LevelReading, onChunk: (ByteString) -> Unit, onLost: (Recorder) -> Unit) {
+private class Recorder(choice: MicrophoneChoice, onChunk: (ByteString) -> Unit, onLost: (Recorder) -> Unit) {
     private val record = AudioRecord(
         MediaRecorder.AudioSource.VOICE_COMMUNICATION,
         ConversationWire.SAMPLE_RATE,
@@ -212,9 +203,7 @@ private class Recorder(choice: MicrophoneChoice, level: LevelReading, onChunk: (
             while (!closed) {
                 val read = record.read(buffer, 0, buffer.size)
                 if (closed || read <= 0) break
-                val chunk = buffer.toByteString(0, read)
-                level.set(loudness(chunk))
-                onChunk(chunk)
+                onChunk(buffer.toByteString(0, read))
             }
             // The thread that reads frees it, so a read never runs on a released recorder.
             free()
@@ -240,7 +229,7 @@ private class Recorder(choice: MicrophoneChoice, level: LevelReading, onChunk: (
 }
 
 /** The reply's audio, written on a thread of its own a little ahead of what is heard. */
-private class Player(val sampleRate: Int, private val level: LevelReading) {
+private class Player(val sampleRate: Int) {
     private val track = AudioTrack.Builder()
         .setAudioAttributes(SpeakerphoneAudio.ATTRIBUTES)
         .setAudioFormat(
@@ -259,14 +248,13 @@ private class Player(val sampleRate: Int, private val level: LevelReading) {
         track.play()
         thread(name = "rome-reply") {
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)
-            // 40 ms at a time, so the level follows the voice and a clear is quick.
+            // 40 ms at a time, so a clear is quick.
             val step = sampleRate * 2 / 25
             while (!closed) {
                 val (turn, chunk) = queue.take()
                 var at = 0
                 while (at < chunk.size && !closed && cleared == turn) {
                     val slice = chunk.substring(at, minOf(at + step, chunk.size))
-                    level.set(loudness(slice))
                     val written = track.write(slice.toByteArray(), 0, slice.size)
                     if (written <= 0) break
                     at += written
@@ -296,25 +284,6 @@ private class Player(val sampleRate: Int, private val level: LevelReading) {
         clear()
         // Wakes the thread, which frees the track.
         queue.put(cleared to ByteString.EMPTY)
-    }
-}
-
-/** The last loudness read on an audio thread. One older than [STALE_MS] is silence. */
-internal class LevelReading(private val clock: () -> Long = SystemClock::uptimeMillis) {
-    @Volatile private var reading = 0f to 0L
-
-    fun set(value: Float) {
-        reading = value to clock()
-    }
-
-    fun reset() {
-        reading = 0f to 0L
-    }
-
-    val current: Float get() = reading.let { (value, at) -> if (clock() - at > STALE_MS) 0f else value }
-
-    private companion object {
-        const val STALE_MS = 250L
     }
 }
 

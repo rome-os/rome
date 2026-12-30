@@ -72,6 +72,31 @@ function ports(
   return { ...built, run, getSession, provided: sessionTools };
 }
 
+it("shows no card for a routine on an event that no service has as named", async () => {
+  const { sessionTools } = romeToolPorts({
+    actionRegistry: registry,
+    actionEngine: {} as ActionEngine,
+    eventMeant: ({ event }) => ({ error: `GitHub has no event "${event}".` }),
+  });
+  const tools = await sessionTools.forTurn(turn(), true);
+  const refused = await tools
+    .find(({ name }) => name === "propose_routine")!
+    .handler({
+      kind: "event",
+      sentence: "When someone pushes, Rome tells you.",
+      name: "Pushes",
+      watchLabel: "GitHub · push",
+      thenSummary: "tell you",
+      source: { service: "github", event: "pushed" },
+      actionName: "system:send_message",
+      args: {},
+    });
+  expect(refused).toMatchObject({
+    isError: true,
+    content: [{ text: expect.stringContaining('GitHub has no event "pushed".') }],
+  });
+});
+
 describe("romeToolPorts actions", () => {
   it("lists and permits only what the turn's agent may call, under any of its names", async () => {
     const { actions } = ports();
@@ -89,6 +114,20 @@ describe("romeToolPorts actions", () => {
     expect((await actions.find(turn(), "system:send_message"))?.name).toBe("system:send_message");
     expect(await actions.find(turn(), "secret")).toBeUndefined();
     expect(await actions.find(turn(), "missing")).toBeUndefined();
+  });
+
+  it("lists no older action, and still finds and runs one that is named", async () => {
+    const older = action("core:github_subscribe");
+    const run = rs.fn(async () => ({ status: "ok" as const, data: {} }));
+    const { actions } = romeToolPorts({
+      actionRegistry: { ...registry, get: () => older, getForAgent: () => [older, ...ACTIONS] },
+      actionEngine: { run } as unknown as ActionEngine,
+    });
+    const names = (await actions.list(turn())).map(({ name }) => name);
+    expect(names).toEqual(ACTIONS.map(({ config }) => config.name));
+    expect(await actions.find(turn(), "core:github_subscribe")).toBeDefined();
+    await actions.run(turn(), "core:github_subscribe", { repo: "acme/web" });
+    expect(run).toHaveBeenCalledOnce();
   });
 
   it("runs a permitted action attributed to the turn, and refuses any other", async () => {

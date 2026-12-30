@@ -6,6 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import i18n from "@/i18n";
 import { CONCIERGE_CHATS_QUERY_KEY } from "@/hooks/use-concierge";
+import { CHAT_SESSIONS_CHANGED_EVENT } from "@/lib/session-events";
 import { AppChatButton } from "./app-chat-button";
 
 function LocationProbe() {
@@ -45,6 +46,9 @@ describe("AppChatButton", () => {
       }
       return Response.json({}, { status: 404 });
     }) as typeof fetch);
+    // An open that unarchives the chat on screen has it read its state again.
+    const changed = rs.fn();
+    window.addEventListener(CHAT_SESSIONS_CHANGED_EVENT, changed, { once: true });
     const queryClient = new QueryClient();
     queryClient.setQueryData(CONCIERGE_CHATS_QUERY_KEY, {
       chats: [{ id: "concierge", name: "Main chat", main: true, unread: 0 }],
@@ -81,6 +85,7 @@ describe("AppChatButton", () => {
       ),
     );
     expect(posted).toEqual([{ appId: "weather", main: true }]);
+    expect(changed).toHaveBeenCalledTimes(1);
     // Listed before the page opened, so the page knows it is the app's chat.
     expect(listedOnOpen).toEqual(["concierge", "concierge-app-1"]);
   });

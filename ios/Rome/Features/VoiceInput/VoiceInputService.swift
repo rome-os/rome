@@ -259,7 +259,10 @@ final class VoiceInputController {
     @ObservationIgnored private var sendNeedsWords = false
     /// Whether a hold is on, which `SpokenTextRevealer.holding` draws differently.
     @ObservationIgnored var holding = false {
-        didSet { revealer?.holding = holding }
+        didSet {
+            revealer?.holding = holding
+            if holding { dictation?.held() }
+        }
     }
     /// Whether the finger is on Cancel: see `SpokenTextRevealer.cancelling`.
     @ObservationIgnored var cancelling = false {
@@ -275,7 +278,7 @@ final class VoiceInputController {
         makeSource = source
     }
 
-    func start(service: VoiceInputService, chat: String?, field: VoiceInputField, text: Binding<String>, handle: ComposerTextHandle) {
+    func start(service: VoiceInputService, chat: String?, field: VoiceInputField, text: Binding<String>, handle: ComposerTextHandle, timing: VoiceInputTiming = VoiceInputTiming()) {
         guard dictation == nil, let request = service.socketRequest() else { return }
         startInterval = VoiceInputSignpost.begin(field)
         let original = text.wrappedValue
@@ -295,6 +298,7 @@ final class VoiceInputController {
         let dictation = VoiceDictation(
             request: request,
             source: MeteredAudioSource(makeSource(), meter: meter),
+            timing: timing,
             handlers: .init(
                 onCapture: { [weak self] in self?.capturing = true },
                 onText: { [weak self] heard in

@@ -1,5 +1,6 @@
 package cc.romeos.mobile.voice
 
+import android.os.SystemClock
 import cc.romeos.mobile.net.InstanceApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -43,8 +44,8 @@ interface ConversationControl {
 /** The open Rome's voice conversation, as every page draws it. */
 data class Call(
     /**
-     * The chat it talks in, or the last one did: its field shows the controls, and how it ended. A
-     * new topic chat's blank page (`Workspace.NEW_CHAT`) until its chat is made.
+     * The chat it talks in, or the last one did: its header shows the card, and its field how it
+     * ended. A new topic chat's blank page (`Workspace.NEW_CHAT`) until its chat is made.
      */
     val chatId: String? = null,
     val active: Boolean = false,
@@ -52,10 +53,15 @@ data class Call(
     val makingChat: Boolean = false,
     val state: ConversationState = ConversationState.Listening,
     val muted: Boolean = false,
+    val connection: ConversationConnection = ConversationConnection.Connecting,
+    /** When Rome first answered, in milliseconds since the phone started; null while the call is still being made. */
+    val startedAt: Long? = null,
+    /** The card in its chat's header is folded into the avatar. A new conversation starts with it open. */
+    val folded: Boolean = false,
     /** Why the last one ended on its own; it goes on the next edit, send or start. */
     val notice: ConversationStop? = null,
 ) {
-    /** Whether it runs in `chat`, whose field then holds its controls. */
+    /** Whether it runs in `chat`, whose header then holds its controls. */
     fun runsIn(chat: String): Boolean = active && chatId == chat
 
     /** Whether a page of `chat` (null for a page with none) shows the way back to it. */
@@ -74,10 +80,11 @@ class ConversationController internal constructor(
     private val front: StateFlow<Boolean>,
     /** The chat on this phone's screens with this id, where the words show; null while none shows it. */
     private val words: (String) -> ConversationWords?,
+    private val clock: () -> Long = SystemClock::elapsedRealtime,
     private val connect: (WebSocketListener) -> WebSocket,
 ) : ConversationControl {
     constructor(api: InstanceApi, scope: CoroutineScope, phone: ConversationPhone, front: StateFlow<Boolean>, words: (String) -> ConversationWords?) :
-        this(scope, phone, front, words, { listener ->
+        this(scope, phone, front, words, connect = { listener ->
             val url = api.url("").newBuilder().encodedPath(ConversationWire.PATH).build()
             // Told it is a phone, Rome does not also push the replies it speaks here to the guardian's other phones.
             api.http.newWebSocket(api.signed(Request.Builder().url(url)).header("x-rome-client", "phone").build(), listener)
@@ -87,7 +94,6 @@ class ConversationController internal constructor(
     val call: StateFlow<Call> = _call.asStateFlow()
 
     private var conversation: Conversation? = null
-    private var audio: ConversationAudio? = null
     /** What Rome has heard of the guardian's turn, not sent yet. */
     private var heard = ""
     private var noticeJob: Job? = null
@@ -126,6 +132,11 @@ class ConversationController internal constructor(
                 _call.value = _call.value.copy(state = state)
                 showHeard()
             },
+            onConnection = { connection ->
+                val now = _call.value
+                val answered = clock().takeIf { connection == ConversationConnection.Connected }
+                _call.value = now.copy(connection = connection, startedAt = now.startedAt ?: answered)
+            },
             onHeard = {
                 heard = it
                 showHeard()
@@ -133,7 +144,6 @@ class ConversationController internal constructor(
             onTurn = { text, inputId -> shown()?.voiceTurnSent(text, inputId) },
             onEnded = ::ended,
         )
-        audio = sound
         conversation = started
         phone.show(this)
         started.start()
@@ -149,6 +159,11 @@ class ConversationController internal constructor(
         conversation?.end()
     }
 
+    /** Folds the card into the header's avatar, or opens it again. */
+    fun setFolded(folded: Boolean) {
+        if (conversation != null) _call.value = _call.value.copy(folded = folded)
+    }
+
     fun toggleMute() = setMuted(!_call.value.muted)
 
     /** Nothing changes when it already is so: the notification's button may be tapped twice. */
@@ -158,17 +173,6 @@ class ConversationController internal constructor(
         _call.value = _call.value.copy(muted = muted)
         running.setMuted(muted)
         phone.setMuted(muted)
-    }
-
-    /** How loud whoever is talking is, 0 to 1: Rome while it speaks, the guardian otherwise. */
-    fun level(): Float {
-        val sound = audio ?: return 0f
-        val now = _call.value
-        return when {
-            now.state == ConversationState.Speaking -> sound.replyLevel
-            now.muted -> 0f
-            else -> sound.microphoneLevel
-        }
     }
 
     /** A chat came on screen with a store of its own: the words heard show in it again. */
@@ -204,7 +208,6 @@ class ConversationController internal constructor(
         // A refused turn stored nothing: the chat drops what showed it as sent.
         if (reason == ConversationStop.ChatRefused) shown()?.voiceTurnsRefused()
         conversation = null
-        audio = null
         phone.hide()
         val over = Call(chatId = _call.value.chatId)
         if (reason == null) _call.value = over else say(over, reason)

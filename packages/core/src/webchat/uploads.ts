@@ -1,5 +1,4 @@
-import { basename } from "node:path";
-import { MAX_MESSAGE_UPLOAD_BYTES } from "@rome/api-types/uploads";
+import { MAX_MESSAGE_UPLOAD_BYTES, uploadFileName } from "@rome/api-types/uploads";
 import { withoutLocation } from "../assets/image-location.js";
 import { AssetTooLargeError, storeAssetBytes } from "../assets/store.js";
 
@@ -18,18 +17,6 @@ export interface SavedWebchatUpload {
   /** The URL the dashboard serves it from: `/api/assets/<id>.<ext>`. */
   url: string;
   size: number;
-}
-
-function sanitizeUploadFileName(fileName: string): string {
-  const stripped = basename(fileName).trim();
-  const normalized = stripped.replace(/[\0-\x1f<>:"/\\|?*\u007f]+/g, "-").replace(/\s+/g, "-");
-  const trimmed = normalized.replace(/^-+|-+$/g, "");
-
-  if (!trimmed || trimmed === "." || trimmed === "..") {
-    return "upload";
-  }
-
-  return trimmed;
 }
 
 function escapeMarkdownLabel(label: string): string {
@@ -74,7 +61,7 @@ export async function saveWebchatUploads(
   if (total > MAX_MESSAGE_UPLOAD_BYTES) throw new UploadsTooLargeError(MAX_MESSAGE_UPLOAD_BYTES);
   const savedUploads: SavedWebchatUpload[] = [];
   for (const upload of uploads) {
-    const name = sanitizeUploadFileName(upload.name);
+    const name = uploadFileName(upload.name);
     const stored = await storeAssetBytes(withoutLocation(upload.data), name, options);
     savedUploads.push({
       name,

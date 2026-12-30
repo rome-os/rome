@@ -1,7 +1,10 @@
 // Two Gmail accounts behind the one URL and secret that Rome Cloud's gateway keeps for a Rome.
 
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
+import { eventMeant } from "../connections/connection-layer/event-meant.js";
 import { EventBusTriggerProvider } from "../routines/event-bus-trigger-provider.js";
+import { nameStoredSources, type ServiceEvents } from "../routines/event-source.js";
+import type { Routine, Trigger } from "../routines/types.js";
 import { mailWorld, ME, pass, RELAY } from "./mail-world.js";
 
 rs.mock("../instance/instance-identity.js", () => ({ cloudBearer: async () => "instance" }));
@@ -45,6 +48,7 @@ async function rome() {
         return Response.json({ emailAddress: email, topicName: "projects/a/topics/t" });
       }
       if (!token || refused.has(token)) return Response.json({}, { status: 401 });
+      if (url.pathname.endsWith("/profile")) return Response.json({ emailAddress: token });
       if (url.pathname.endsWith("/watch"))
         return Response.json({ historyId: mails[token].length + 1 });
       const from = Number(url.searchParams.get("startHistoryId")) - 1;
@@ -96,9 +100,11 @@ async function rome() {
         { url: gateway.url, secret: gateway.secret, header: "x-rome-google-signature" },
       );
     },
-    reboot: async () => {
+    /** `listens` runs where Rome's routines start. */
+    reboot: async (listens?: (rome: typeof now) => Promise<void>) => {
       await now.stop();
       now = await world.boot();
+      await listens?.(now);
       await now.start();
     },
   };
@@ -179,4 +185,71 @@ it("goes on for one account while the other is broken, over a restart, and after
   expect([...gateway.watched]).toEqual([WORK]);
   expect(await arrive(ME, "m4")).toBe(400);
   expect(await arrive(WORK, "w3")).toBe(200);
+});
+
+it("asks for the mail of the followed mailbox only, and ends none of it at a restart", async () => {
+  const { gateway, arrive, told, asked, now, me, reboot } = await rome();
+  await now().follow({ source: "google", target: WORK });
+  // It was watched, and may be the one until it says otherwise.
+  expect([...gateway.watched]).toEqual([ME, WORK]);
+  await now().readAddresses();
+  expect([...gateway.watched]).toEqual([WORK]);
+  // One on its way when the watch ended is held back this long.
+  await pass(2 * 60_000);
+  expect(await arrive(ME, "m1")).toBe(400);
+  expect(await arrive(WORK, "w1")).toBe(200);
+  expect(told()).toEqual([`${WORK} w1`]);
+  asked();
+  await reboot();
+  expect(asked()).toEqual([]);
+  // A connection that changes is still not followed.
+  await now().connect({ id: me, token: ME });
+  expect(asked()).toEqual([]);
+  expect(await arrive(WORK, "w2")).toBe(200);
+  expect(told()).toEqual([`${WORK} w1`, `${WORK} w2`]);
+});
+
+it("goes on for a routine from before sources, on a mailbox that nobody follows", async () => {
+  const { gateway, arrive, now, events, world, reboot } = await rome();
+  const routine: Routine = {
+    id: "r",
+    name: "mail",
+    enabled: true,
+    trigger: { type: "event-bus", eventName: TOPIC, account: ME },
+    actionName: "noop",
+    args: {},
+    createdAt: new Date(),
+  };
+  const stored = {
+    findAll: async () => [routine],
+    update: async (_id: string, { trigger }: { trigger?: Trigger }) => {
+      if (trigger) routine.trigger = trigger;
+    },
+  };
+  const ran: unknown[] = [];
+  let routines: EventBusTriggerProvider | undefined;
+  const start = () =>
+    reboot(async ({ connections, held }) => {
+      routines?.stop();
+      const service: ServiceEvents = {
+        listen: (source, on) => connections.listen(source, on),
+        meant: (asked) => eventMeant(held, asked),
+      };
+      await nameStoredSources(stored, service.meant);
+      routines = new EventBusTriggerProvider(events, stored, service);
+      await routines.activate(routine, async (payload) => void ran.push(payload.messageId));
+    });
+
+  // The older Rome watched every mailbox.
+  expect([...gateway.watched]).toEqual([ME, WORK]);
+  world.followed = [];
+  await start();
+  expect([...gateway.watched]).toEqual([ME]);
+  await arrive(ME, "m1");
+  await start();
+  await now().readAddresses();
+  expect([...gateway.watched]).toEqual([ME]);
+  await arrive(ME, "m2");
+  await pass(0);
+  expect(ran).toEqual(["m1", "m2"]);
 });

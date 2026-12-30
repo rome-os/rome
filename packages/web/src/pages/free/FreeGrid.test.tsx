@@ -42,6 +42,8 @@ rs.mock("@/hooks/use-concierge", () => ({
 const identity = rs.hoisted(() => ({
   current: { sessionName: null } as {
     sessionName: string | null;
+    model?: string;
+    largeModelSelection?: string;
     forkable?: boolean;
     pinnedAgentMention?: { appId: string; appLabel: string; agentName: string; iconUrl: null };
   },
@@ -61,11 +63,11 @@ rs.mock("@/components/chat/Chat", () => ({
   },
 }));
 rs.mock("./AppWidget", () => ({
-  AppWidget: ({ placementId }: { placementId: string }) => {
+  AppWidget: ({ placementId, textOnly }: { placementId: string; textOnly: boolean }) => {
     useEffect(() => {
       mounted(placementId);
     }, [placementId]);
-    return <iframe title="Seeded app" />;
+    return <iframe title="Seeded app" data-text-only={textOnly} />;
   },
 }));
 
@@ -170,6 +172,20 @@ afterEach(() => {
   localStorage.clear();
   concierge.chatId = null;
   identity.current = { sessionName: null };
+});
+
+describe("a chat's tabs", () => {
+  it.each([
+    ["opencode/google-ai-plan/gemini-4-neon", "true"],
+    ["anthropic/claude-sonnet-5-5", "false"],
+  ])("know whether a chat on %s takes no files", async (largeModelSelection, textOnly) => {
+    // The model a session runs on names no provider of its own.
+    const model = largeModelSelection.replace("opencode/", "");
+    identity.current = { sessionName: null, model, largeModelSelection };
+    renderGrid();
+    fireEvent.click(screen.getByRole("button", { name: "Open notes" }));
+    expect((await screen.findByTitle("Seeded app")).dataset.textOnly).toBe(textOnly);
+  });
 });
 
 describe("FreeGrid navigation seeds", () => {

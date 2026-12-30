@@ -2992,6 +2992,46 @@ describe("AgentRunner", () => {
       await manager.shutdown();
     });
 
+    it("opens a run no conversation holds with Rome's headers, told that none does", async () => {
+      const prompts: string[] = [];
+      const provider: ModelProvider = {
+        id: "anthropic",
+        builtinTools: new Set(),
+        async openSession(params) {
+          return createSessionFromRun(
+            "anthropic",
+            async function* ({ prompt }) {
+              prompts.push(prompt);
+              yield { type: "result", content: "ok" };
+            },
+            params,
+          );
+        },
+      };
+      const manager = createSessions(
+        {
+          ...managerDeps(createTestModelResolver({ providers: [provider] })),
+          stickyHeaders: ["installed_apps"],
+          turnHeaders: async ({ inConversation }) =>
+            `<installed_apps>in a conversation: ${inConversation}</installed_apps>`,
+        },
+        { keepAliveAcrossTurns: true },
+      );
+      // As an app or a routine opens the main agent: with no thread.
+      const session = await manager.open(
+        { agentName: "test-main", channelThreadKey: "adhoc:routine" },
+        {},
+      );
+      for (const prompt of ["one", "two"]) {
+        const handle = await session.submit({ prompt }, { priority: "next" }).turn;
+        await collectMessages(handle.events());
+      }
+
+      expect(prompts[0]).toContain("in a conversation: false");
+      expect(prompts[1]).not.toContain("<installed_apps");
+      await manager.shutdown();
+    });
+
     it("reads Rome's headers as a steered input leaves, and again after one the provider kept", async () => {
       const prompts: string[] = [];
       const steered: string[] = [];
@@ -4055,7 +4095,6 @@ describe("AgentRunner", () => {
       const identity = { text: "**Agent Name:** Yo" };
       const charter = { text: "Be kind." };
       const instance = {
-        apps: [] as { appId: string; description: string }[],
         publicOrigin: undefined as string | undefined,
       };
       let sessionTools: RomeTool[];
@@ -4093,11 +4132,9 @@ describe("AgentRunner", () => {
               docsDir: null,
               ...(instance.publicOrigin ? { publicOrigin: instance.publicOrigin } : {}),
             },
-            installedApps: instance.apps,
           }),
           // Memory is not part of the setup.
           memory: () => ({ index: `Memory read at ${Math.random()}`, projects: [] }),
-          onChanged: () => {},
         };
         const manager = createSessions(
           {
@@ -4185,7 +4222,6 @@ describe("AgentRunner", () => {
         retryQuiet.ms = 50;
         identity.text = "**Agent Name:** Yo";
         charter.text = "Be kind.";
-        instance.apps = [];
         instance.publicOrigin = undefined;
         sessionTools = [tool("Send one message.")];
         held.clear();
@@ -4498,15 +4534,13 @@ describe("AgentRunner", () => {
         }
       });
 
-      it("keeps the session when an app is installed or the instance's address changes", async () => {
-        const runner = renewingRunner(new MockModelProvider(replies(3)));
+      it("keeps the session when the instance's address changes", async () => {
+        const runner = renewingRunner(new MockModelProvider(replies(2)));
         const first = await turn(runner);
-        instance.apps = [{ appId: "notes", description: "Takes notes." }];
-        const afterInstall = await turn(runner);
         instance.publicOrigin = "https://rome.example.com";
         const afterAddress = await turn(runner);
 
-        expect([afterInstall, afterAddress]).toEqual([first, first]);
+        expect(afterAddress).toBe(first);
       });
 
       /** A provider whose every open names a thread of its own, as real ones do. */

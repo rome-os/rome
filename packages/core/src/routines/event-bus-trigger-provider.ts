@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { Cron } from "croner";
 import { withoutSessionActor } from "../access/session-actor.js";
 import type { TriggerProvider } from "./trigger-provider.js";
@@ -7,14 +8,20 @@ import { retiredEventError, retiredEventService } from "../events/retired-events
 import { EventsError, type Event, type Events } from "../events/events.js";
 import { createLogger } from "../logger.js";
 import { isDeferWait } from "./defer.js";
+import { type EventSource, type ServiceEvents, sourceOf } from "./event-source.js";
 
 const log = createLogger("event-bus-trigger");
 
 interface Registration {
   routine: Routine;
   fire: (payload: Record<string, unknown>) => Promise<void>;
-  /** Removes the routine's own listener. */
+  /** What an event must be, besides being of the trigger's source. */
+  filter: EventFilterCondition[];
+  /** Removes the routine's own listener. For an event of a service, it also says that the
+   * routine wants no more of them, which a shutdown does not mean. */
   stopListening: () => void;
+  /** Why the service does not send the events now. */
+  brokenReason?: string;
   /** Ends a `once` wait with a deadline when no event came by then. */
   deadline?: Cron;
   /** When that wait ends: an event published later does not settle it. */
@@ -34,7 +41,8 @@ function deadlineOf(routine: Routine): { at: Date; waitingFor: string | null } |
  * Fires routines whose `event-bus` trigger matches a published event. Each
  * active routine has its own listener, so it fires only on events published
  * while it was active: never twice for one event, and never on one published
- * before it was activated or while Rome restarts.
+ * before it was activated or while Rome restarts. A trigger that names a source
+ * listens to that, so the service sends its events while the routine is active.
  *
  * A matching routine's action is fired without awaiting completion: a slow
  * downstream action must not stall the publisher's `events.publish` RPC. The
@@ -55,6 +63,7 @@ export class EventBusTriggerProvider implements TriggerProvider {
   constructor(
     private events: Pick<Events, "listen">,
     private routinesRepo: Pick<RoutinesRepository, "update">,
+    private serviceEvents?: ServiceEvents,
   ) {}
 
   async activate(
@@ -71,7 +80,8 @@ export class EventBusTriggerProvider implements TriggerProvider {
     const registration: Registration = {
       routine,
       fire,
-      stopListening: this.listen(routine, trigger.eventName),
+      filter: this.filterOf(trigger),
+      stopListening: this.listen(routine, trigger),
     };
     this.registrations.set(routine.id, registration);
     const deadline = trigger.once && !retired ? deadlineOf(routine) : null;
@@ -122,9 +132,39 @@ export class EventBusTriggerProvider implements TriggerProvider {
    * event published just before the routine activates again fires the new
    * activation once.
    */
-  private listen(routine: Routine, eventName: string): () => void {
+  private listen(routine: Routine, trigger: EventBusTrigger): () => void {
+    const source = sourceOf(trigger);
+    // An event may have been published just before the routine was given another source.
+    const isStillThere = () => {
+      const now = this.registrations.get(routine.id)?.routine.trigger;
+      const place = now && sourceOf(now);
+      return place && source ? isSamePlace(place, source) : place === source;
+    };
+    if (source) {
+      if (!this.serviceEvents) throw new Error("no service sends events here");
+      return this.serviceEvents.listen(source, {
+        event: (event) => {
+          if (isStillThere()) this.onEvent(routine.id, event);
+        },
+        status: (status) => {
+          const registration = this.registrations.get(routine.id);
+          // One that this routine had before it was activated again may still be told.
+          if (registration?.routine === routine)
+            registration.brokenReason = status.state === "broken" ? status.reason : undefined;
+          if (status.state === "working") return;
+          log.warn("the events a routine waits for do not reach Rome", {
+            routineId: routine.id,
+            name: routine.name,
+            reason: status.reason,
+          });
+        },
+      });
+    }
+    const { eventName } = trigger;
     try {
-      return this.events.listen(eventName, (event) => this.onEvent(routine.id, event));
+      return this.events.listen(eventName, (event) => {
+        if (isStillThere()) this.onEvent(routine.id, event);
+      });
     } catch (error) {
       if (!(error instanceof EventsError) || error.code !== "invalid_name") throw error;
       // Routine creation lets such a name through, and no event can have it,
@@ -138,6 +178,13 @@ export class EventBusTriggerProvider implements TriggerProvider {
     }
   }
 
+  /** A stored filter may name the source's target once more, as the older form does. The
+   * source alone decides that, as a filter would miss a name spelled in another case. */
+  private filterOf(trigger: EventBusTrigger): EventFilterCondition[] {
+    const event = sourceOf(trigger) && this.serviceEvents?.meant(trigger);
+    return (event && "filter" in event ? event.filter : trigger.filter) ?? [];
+  }
+
   deactivate(routineId: string): void {
     const registration = this.registrations.get(routineId);
     registration?.deadline?.stop();
@@ -145,14 +192,28 @@ export class EventBusTriggerProvider implements TriggerProvider {
     this.registrations.delete(routineId);
   }
 
+  /** Listens to the account's source before it stops the listener that named none, so that
+   * the service is asked for nothing new and no event falls between the two. */
+  accountNamed(routineId: string): void {
+    const registration = this.registrations.get(routineId);
+    if (!registration || !sourceOf(registration.routine.trigger)) return;
+    const { routine, stopListening } = registration;
+    registration.stopListening = this.listen(routine, routine.trigger as EventBusTrigger);
+    stopListening();
+  }
+
+  brokenReason(routineId: string): string | undefined {
+    return this.registrations.get(routineId)?.brokenReason;
+  }
+
   isActive(routineId: string): boolean {
     return this.registrations.has(routineId);
   }
 
   stop(): void {
-    for (const registration of this.registrations.values()) {
-      registration.deadline?.stop();
-      registration.stopListening();
+    for (const { routine, deadline, stopListening } of this.registrations.values()) {
+      deadline?.stop();
+      if (!sourceOf(routine.trigger)) stopListening();
     }
     this.registrations.clear();
   }
@@ -160,12 +221,12 @@ export class EventBusTriggerProvider implements TriggerProvider {
   private onEvent(routineId: string, event: Event): void {
     const registration = this.registrations.get(routineId);
     if (!registration) return;
-    const { routine, fire } = registration;
+    const { routine, fire, filter } = registration;
     const trigger = routine.trigger as EventBusTrigger;
     if (trigger.eventName !== event.topic) return;
     if (trigger.account !== undefined && !isOf(event, trigger.account)) return;
     if (trigger.sourcePattern && !matchesSource(trigger.sourcePattern, event.publisher)) return;
-    if (trigger.filter && !matchesFilter(trigger.filter, event.data)) return;
+    if (!matchesFilter(filter, event.data)) return;
     if (trigger.once) {
       if (registration.deadlineAt && event.publishedAt > registration.deadlineAt) return;
       this.fireOnce(routine.id, event.data);
@@ -202,6 +263,10 @@ export class EventBusTriggerProvider implements TriggerProvider {
     });
   }
 }
+
+/** Whether the two are the same but for the account, which each event is compared with. */
+const isSamePlace = (one: EventSource, other: EventSource): boolean =>
+  isDeepStrictEqual({ ...one, account: undefined }, { ...other, account: undefined });
 
 /** Whether the event happened in `account`. Connections adds the account to the data of
  * each event it publishes, and compares names in any case. */

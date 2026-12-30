@@ -33,13 +33,6 @@ protocol RomeBackend: AnyObject, Sendable {
     /// Starts a topic chat with the working folders its blank page picked.
     /// A folder that fails its check starts no chat (400, with the reason).
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat
-    /// Starts a topic chat with those folders, an app chat with `appId`
-    /// when given (the app must be running and have a page, else 400).
-    func startTopicChat(workingFolders: [WorkingFolder], appId: String?) async throws -> ConciergeChat
-    /// Opens the person's app main chat with `appId`: the one they have, or
-    /// a new one the server makes now. Instances before app main chats
-    /// answer 400.
-    func openAppMainChat(appId: String) async throws -> ConciergeChat
     /// A Concierge chat's settings: its name, working folders and instructions.
     func chatSettings(chatId: String) async throws -> ChatSettings
     /// Changes a Concierge chat's settings: a nil field stays. When what was
@@ -217,30 +210,8 @@ protocol RomeBackend: AnyObject, Sendable {
     func instanceSettings() async -> InstanceSettings?
     /// Whether this session is the instance's guardian, not a visitor.
     func isGuardian() async -> Bool
-    /// The instance's apps, every origin; `AppLinks.mine` picks the guardian's.
+    /// The instance's apps, every origin.
     func apps() async throws -> [InstalledApp]
-    /// `GET /apps/updates`: the apps with a newer release. Rome Cloud is
-    /// asked once per app, so it is read sparingly (`AppActionsStore`).
-    func appUpgrades() async throws -> [AppUpgrade]
-    /// `POST /apps` with the upgrade's source: the app is installed again at
-    /// the newer release.
-    func upgradeApp(id: String, source: JSONValue) async throws
-    /// `PATCH /apps/<id>`: turns the app on or off.
-    func setAppEnabled(id: String, enabled: Bool) async throws
-    /// `DELETE /apps/<id>`; `purge` erases its data too.
-    func uninstallApp(id: String, purge: Bool) async throws
-    /// The dashboard sidebar's pins, `sidebarPins` in `GET /settings`, as
-    /// stored; nil when none were ever saved.
-    func sidebarPins() async throws -> [JSONValue]?
-    /// Saves the dashboard sidebar's pins, in full.
-    func saveSidebarPins(_ pins: [JSONValue]) async throws
-    /// The ids of the apps pinned to the dashboard sidebar, in order. An
-    /// instance that predates it throws.
-    func appPins() async throws -> [String]
-    /// Pins the app to the dashboard sidebar, or unpins it, and keeps every
-    /// other pin; answers the new list of pinned apps. An instance that
-    /// predates it throws.
-    func setAppPinned(id: String, pinned: Bool) async throws -> [String]
     /// The session cookie for a web view on the instance; nil without one.
     func webSessionCookie() -> HTTPCookie?
     /// The language the server writes in for the guardian: "en" or "zh-CN".
@@ -352,17 +323,6 @@ final class LiveBackend: RomeBackend {
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat {
         guard !workingFolders.isEmpty else { return try await startTopicChat() }
         return try await client.post("/concierge/chats", json: .object(["workingFolders": .array(workingFolders.map(\.input))]), as: ConciergeChat.self)
-    }
-
-    func startTopicChat(workingFolders: [WorkingFolder], appId: String?) async throws -> ConciergeChat {
-        guard let appId else { return try await startTopicChat(workingFolders: workingFolders) }
-        var body: [String: JSONValue] = ["appId": .string(appId)]
-        if !workingFolders.isEmpty { body["workingFolders"] = .array(workingFolders.map(\.input)) }
-        return try await client.post("/concierge/chats", json: .object(body), as: ConciergeChat.self)
-    }
-
-    func openAppMainChat(appId: String) async throws -> ConciergeChat {
-        try await client.post("/concierge/chats", json: .object(["appId": .string(appId), "main": .bool(true)]), as: ConciergeChat.self)
     }
 
     func chatSettings(chatId: String) async throws -> ChatSettings {
@@ -865,55 +825,6 @@ final class LiveBackend: RomeBackend {
         return list.apps
     }
 
-    func appUpgrades() async throws -> [AppUpgrade] {
-        let list: AppUpgrades = try await client.get("/apps/updates")
-        return list.upgradable
-    }
-
-    func upgradeApp(id: String, source: JSONValue) async throws {
-        try await appWrite(method: "POST", apiPath: "/api/apps", body: .object(["source": source]))
-    }
-
-    func setAppEnabled(id: String, enabled: Bool) async throws {
-        try await appWrite(method: "PATCH", apiPath: "/api/apps/\(escape(id))", body: .object(["enabled": .bool(enabled)]))
-    }
-
-    func uninstallApp(id: String, purge: Bool) async throws {
-        try await appWrite(method: "DELETE", apiPath: "/api/apps/\(escape(id))", body: .object(["purge": .bool(purge)]))
-    }
-
-    /// An app's lifecycle write, as the web sends it. Through `exchange`,
-    /// which keeps the path as built: a Store app's id is one encoded
-    /// segment (`@alice%2Fmeals`), and a path would encode it twice. The
-    /// server answers once the install or removal is done, which can take
-    /// minutes, so the request waits as long. A refusal throws.
-    private func appWrite(method: String, apiPath: String, body: JSONValue) async throws {
-        let reply = try await client.exchange(method: method, apiPath: apiPath, json: body, timeout: 300)
-        guard reply.ok else { throw APIError.server(status: 0, message: reply.body["error"]?.string) }
-    }
-
-    func sidebarPins() async throws -> [JSONValue]? {
-        let settings: JSONValue = try await client.get("/settings")
-        return settings["sidebarPins"]?.array
-    }
-
-    func saveSidebarPins(_ pins: [JSONValue]) async throws {
-        try await client.put("/settings", json: .object(["sidebarPins": .array(pins)]))
-    }
-
-    func appPins() async throws -> [String] {
-        let sidebar: SidebarPins = try await client.get("/sidebar")
-        return sidebar.pins.filter { $0.type == "app" }.map(\.id)
-    }
-
-    func setAppPinned(id: String, pinned: Bool) async throws -> [String] {
-        let reply = try await client.exchange(method: pinned ? "PUT" : "DELETE", apiPath: "/api/sidebar/pins/app/\(escape(id))", json: nil)
-        guard reply.ok, let pins = reply.body["pins"]?.array else {
-            throw APIError.server(status: 0, message: reply.body["error"]?.string)
-        }
-        return pins.compactMap { pin in pin["type"]?.string == "app" ? pin["id"]?.string : nil }
-    }
-
     func webSessionCookie() -> HTTPCookie? { client.sessionCookie() }
 
     func sendFeedback(_ text: String) async throws {
@@ -1100,8 +1011,6 @@ extension RomeBackend {
     func instanceSettings() async -> InstanceSettings? { InstanceSettings() }
     func pendingApprovals() async throws -> [PendingApproval] { [] }
     func startTopicChat(workingFolders: [WorkingFolder]) async throws -> ConciergeChat { try await startTopicChat() }
-    func startTopicChat(workingFolders: [WorkingFolder], appId: String?) async throws -> ConciergeChat { try await startTopicChat(workingFolders: workingFolders) }
-    func openAppMainChat(appId: String) async throws -> ConciergeChat { throw APIError.notFound }
     func chatSettings(chatId: String) async throws -> ChatSettings { throw APIError.notFound }
     func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings { throw APIError.notFound }
     func chatLocations() async throws -> ChatLocations { throw APIError.notFound }
@@ -1133,15 +1042,6 @@ extension RomeBackend {
     func saveVoiceSpeaking(_ speaking: VoiceSpeaking) async throws -> VoiceSpeaking { speaking }
     func voiceSample(_ speaking: VoiceSpeaking, language: String) async throws -> Data { throw APIError.notFound }
     func apps() async throws -> [InstalledApp] { [] }
-    /// Stand-ins offer no upgrades and change no app.
-    func appUpgrades() async throws -> [AppUpgrade] { [] }
-    func upgradeApp(id: String, source: JSONValue) async throws { throw APIError.notFound }
-    func setAppEnabled(id: String, enabled: Bool) async throws { throw APIError.notFound }
-    func uninstallApp(id: String, purge: Bool) async throws { throw APIError.notFound }
-    func sidebarPins() async throws -> [JSONValue]? { nil }
-    func saveSidebarPins(_ pins: [JSONValue]) async throws { throw APIError.notFound }
-    func appPins() async throws -> [String] { throw APIError.notFound }
-    func setAppPinned(id: String, pinned: Bool) async throws -> [String] { throw APIError.notFound }
     func webSessionCookie() -> HTTPCookie? { nil }
     func refreshAITools(_ provider: DefaultModelProvider) async throws -> AIToolsStatus { try await aiTools() }
     func startChatGPTDeviceLogin() async throws -> DeviceLoginCode { throw APIError.notFound }

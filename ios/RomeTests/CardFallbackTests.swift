@@ -58,9 +58,8 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
 
     /// A voice conversation leaves a line of text, not a card to open on the web.
     @Test func aVoiceConversationIsAQuietLine() {
-        #expect(parts([["type": "voice_call", "seconds": 7]]) == [.voiceCall(seconds: 7)])
-        #expect(rows([["type": "voice_call", "seconds": 7]]) == [.voiceCall(id: "m:0", seconds: 7)])
-        #expect(MessagePart.voiceCallText(seconds: 7) == "Voice conversation 0:07")
+        #expect(parts([["type": "voice_call", "seconds": 7]]) == [.statusLine("Voice conversation 0:07")])
+        #expect(rows([["type": "voice_call", "seconds": 7]]) == [.statusLine(id: "m:0", text: "Voice conversation 0:07")])
         #expect(MessagePart.voiceCallText(seconds: 125) == "Voice conversation 2:05")
         #expect(MessagePart.voiceCallText(seconds: 3725) == "Voice conversation 1:02:05")
         // One without its length draws nothing, as on the web.
@@ -71,6 +70,42 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
     @Test func aVoiceConversationKeepsTheErrorBeforeIt() {
         let error: [String: Any] = ["type": "error", "error": "limit"]
         #expect(rows([error, ["type": "voice_call", "seconds": 7]]).map(\.id) == ["m:0", "m:1"])
+    }
+
+    /// The words come from the instance, so a status this build never heard of still reads.
+    @Test func aStatusLineSaysTheInstancesWords() {
+        #expect(parts([["type": "status_line", "text": ["en": "Paused", "zh-CN": "已暂停"]]]) == [.statusLine("Paused")])
+        #expect(rows([["type": "status_line", "text": ["en": " \n"]]]).isEmpty)
+        #expect(rows([["type": "status_line"]]).isEmpty)
+    }
+
+    /// Every kind of part a chat holds draws here, or its sample says iOS
+    /// does not draw it yet and it falls back (tests/fixtures/transcript-parts.json).
+    @Test func everyKindOfPartDrawsAsItsSampleSays() throws {
+        let file = URL(filePath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appending(path: "tests/fixtures/transcript-parts.json")
+        let samples = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Any]])
+        #expect(!samples.isEmpty)
+        for sample in samples {
+            let part = try #require(sample["part"] as? [String: Any])
+            let type = try #require(part["type"] as? String)
+            let expected = (sample["clients"] as? [String: String])?["ios"] ?? sample["draws"] as? String
+            let drawn = rows([part])
+            #expect(drawn.first.map(Self.kind) ?? "none" == expected, "\(type)")
+            if let says = sample["says"] as? [String: String], case .statusLine(_, let text)? = drawn.first {
+                #expect(text == says["en"])
+            }
+        }
+    }
+
+    private static func kind(_ row: TranscriptRow) -> String {
+        switch row {
+        case .agentText, .userText: "bubble"
+        case .notice, .statusLine: "line"
+        case .webOnly: "fallback"
+        default: "card"
+        }
     }
 
     /// A newer server's part this build does not know is a row, not a gap.
@@ -253,7 +288,8 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
     }
 }
 
-/// Dashboard pages open in the app's web view, which tells the dashboard it is the app.
+/// The dashboard's pages a card opens in Safari, and how the app's own web
+/// view of a linked app names itself to the dashboard.
 @Suite struct InstancePageTests {
     let origin = URL(string: "https://me.romeos.cc")!
 
@@ -266,13 +302,5 @@ private func rows(_ items: [[String: Any]]) -> [TranscriptRow] {
     @Test func theUserAgentNamesTheApp() {
         #expect(InstancePages.applicationName(webKitDefault: "Mobile/15E148", version: "1.0.0") == "Mobile/15E148 RomeiOS/1.0.0")
         #expect(InstancePages.applicationName(webKitDefault: nil, version: "1.0.0") == "RomeiOS/1.0.0")
-    }
-
-    @MainActor
-    @Test func theOpenerHandsThePageToTheStack() {
-        var opened: [URL] = []
-        let action = OpenInstancePageAction { opened.append($0) }
-        action(InstancePages.routines(origin: origin))
-        #expect(opened == [URL(string: "https://me.romeos.cc/routines")!])
     }
 }

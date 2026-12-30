@@ -4,7 +4,6 @@ import { ActionEngine } from "../apps/actions/engine.js";
 import { ActionRegistryImpl } from "../apps/actions/registry.js";
 import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { RoutinesRepository, toRoutine } from "../db/repositories/routines.js";
-import { EventCatalog } from "../event-catalog.js";
 import { Events } from "../events/events.js";
 import { EventService } from "../events/event-service.js";
 import { systemClock } from "../lib/clock.js";
@@ -22,7 +21,7 @@ describe("system:publish_event as a coordination root", () => {
       createPublishEventAction(
         { ...buildAction("system:publish_event").config, sideEffects: "write" },
         "system",
-        { eventBus: new EventService(bus, new EventCatalog()) },
+        { eventBus: new EventService(bus) },
       ),
     );
     // The routine's target is itself a coordination root, so it too runs in

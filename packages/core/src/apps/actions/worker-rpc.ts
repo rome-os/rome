@@ -5,6 +5,7 @@ import { parseWorkerCallParams } from "../../lib/worker-call-params.js";
 import { runWithHookInvocationContext } from "../../core/hook-recursion.js";
 import type { BackendTurnRunner, PreviewPayload, ThreadContext } from "@rome-os/app-runtime";
 import { MAX_EVENT_ID } from "../../events/events.js";
+import type { EventCatalog } from "../../events/event-search.js";
 import type { EventService } from "../../events/event-service.js";
 import type { AppLifecycleService } from "../lifecycle-service.js";
 import type { AppStoreReader } from "../store-service.js";
@@ -106,17 +107,15 @@ const EventsPublishParams = z.object({
 });
 
 const EventsSearchCatalogParams = z.object({
-  query: z.string().default(""),
-  limit: z.number().int().positive().max(50).default(10),
-  match: z.record(z.string(), z.string()).optional(),
-  account: z.string().optional(),
+  query: z.string(),
+  limit: z.number().optional(),
 });
 
 export interface WorkerRpcServices {
-  /** Event coordinator (bus + catalog). `events.publish` / `events.searchCatalog`
-   * delegate the business logic here so it is shared with the main-process
-   * action path; the handler only validates the wire params. */
+  /** What `events.publish` and `events.searchCatalog` delegate to, shared with the
+   * main-process action path; the handlers only validate the wire params. */
   eventService: EventService;
+  eventCatalog: EventCatalog;
   /** App lifecycle coordinator (scaffold + AppManager + table purge). The
    * `apps.*` handlers delegate to it; the handler only validates wire params. */
   appLifecycle: AppLifecycleService;
@@ -315,14 +314,11 @@ export class WorkerRpcServer {
   }
 
   private async handleEventsSearchCatalog(params: unknown): Promise<unknown> {
-    const { query, limit, match, account } = parseWorkerCallParams(
+    const { query, limit } = parseWorkerCallParams(
       "events.searchCatalog",
       EventsSearchCatalogParams,
       params,
     );
-    return await this.services.eventService.search(query, limit, {
-      ...(match ? { match } : {}),
-      ...(account ? { account } : {}),
-    });
+    return await this.services.eventCatalog.search(query, limit);
   }
 }

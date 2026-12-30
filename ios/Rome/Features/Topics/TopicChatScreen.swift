@@ -18,12 +18,8 @@ struct TopicChatScreen: View {
     /// Nothing covers the chat, the drawer included; read for a blank chat,
     /// which `visibleChat` cannot name.
     var inFront = true
-    /// Pushed over an app in its sheet: the header has Back in place of the
-    /// drawer button, and `onMenu` goes back.
-    var backs = false
-    /// An app chat's app, from a tap on the header's avatar; nil leaves the
-    /// tap on the Agent page.
-    var onOpenApp: ((InstalledApp) -> Void)? = nil
+    /// An app chat's app, from a tap on the header's avatar.
+    let onOpenApp: (InstalledApp) -> Void
 
     @Environment(\.visibleChat) private var visibleChat
     @State private var draft = ""
@@ -38,6 +34,10 @@ struct TopicChatScreen: View {
     @State private var callRequests = 0
     /// Settings from the header, while its sheet is up.
     @State private var settings: ChatSettingsRequest?
+    /// Rename from the header, while its alert is asked for.
+    @State private var renaming: TopicRenameRequest?
+    /// A new name is on its way to the server.
+    @State private var savingName = false
     /// Archive or Delete from the header, while it is read and asked.
     @State private var retiring: TopicRetireRequest?
     /// Unarchive from the archived chat's banner, while it is read and asked.
@@ -78,7 +78,6 @@ struct TopicChatScreen: View {
                 draftKey: draftKey,
                 // A chat on a connection is shared on its platform, not from here.
                 share: connection == nil ? store?.share : nil,
-                backs: backs,
                 onMenu: {
                     // The keyboard would stay up over the drawer.
                     composerFocused = false
@@ -94,16 +93,25 @@ struct TopicChatScreen: View {
                     guard let chatId else { return }
                     Task { await workspace.pinTopic(chatId, pinned: pinned) }
                 },
+                onRename: { chat in
+                    composerFocused = false
+                    renaming = TopicRenameRequest(chatId: chat.id, name: chat.name)
+                },
+                savingName: savingName,
                 onArchive: { title in retire(.archive, title) },
                 onUnarchive: unarchive,
                 onDelete: { title in retire(.delete, title) },
-                onOpenApp: headerOpenApp,
+                onOpenApp: { app in
+                    // The keyboard goes down under the app.
+                    composerFocused = false
+                    onOpenApp(app)
+                },
                 // While the chat is being made, a call would make another.
                 onCall: readOnly || starting != nil || startingVoice ? nil : { callRequests += 1 }
             )
         }
         .overlay(alignment: .top) {
-            TopicBannerColumn(workspace: workspace, chatId: chatId) {
+            TopicBannerColumn(workspace: workspace, chatId: chatId, draftKey: draftKey, share: store?.share) {
                 VStack(spacing: 8) {
                     VoiceConversationReturnSlot(workspace: workspace, chat: chatId ?? draftKey)
                     if archived {
@@ -122,6 +130,7 @@ struct TopicChatScreen: View {
         }
         .askRomeCard(connection == nil ? store : nil)
         .environment(\.sharesMessages, connection == nil)
+        .topicRename($renaming, saving: $savingName, workspace: workspace)
         .topicRetire($retiring, workspace: workspace) { _ in onArchived() }
         .topicRestore($restoring, workspace: workspace)
         .pageBackground()
@@ -138,16 +147,10 @@ struct TopicChatScreen: View {
             await store?.readChatSession()
             await options
         }
-        .composerDraft(workspace.drafts, chat: chatId ?? draftKey, text: $draft, attachments: attachments, transcript: store, onReply: { store?.restoreReply($0) }, prefill: Binding(
-            get: { workspace.composerPrefills[chatId ?? draftKey] },
-            set: { workspace.composerPrefills[chatId ?? draftKey] = $0 }
-        ), commentPrefill: Binding(
-            get: { chatId.flatMap { workspace.commentPrefills[$0] } },
-            set: { if let chatId { workspace.commentPrefills[chatId] = $0 } }
-        ), share: Binding(
+        .composerDraft(workspace.drafts, chat: chatId ?? draftKey, text: $draft, attachments: attachments, transcript: store, onReply: { store?.restoreReply($0) }, share: Binding(
             get: { workspace.composerShares[chatId ?? draftKey] },
             set: { workspace.composerShares[chatId ?? draftKey] = $0 }
-        )) { composerFocused = true }
+        ))
         .toolbar(.hidden, for: .navigationBar)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 10) {
@@ -191,6 +194,8 @@ struct TopicChatScreen: View {
             guard chatId == nil, !archived else { return }
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled, chatId == nil, draft.isEmpty, attachments.images.isEmpty, !attachments.isPreparing else { return }
+            // Nor for a call just started here: the keyboard would fold its card.
+            guard workspace.voiceConversation(in: draftKey) == nil else { return }
             composerFocused = true
         }
         // A chat on a connection hears nothing live: its people speak on
@@ -281,16 +286,6 @@ struct TopicChatScreen: View {
             .readableColumn()
             .contentShape(Rectangle())
             .onTapGesture { composerFocused = false }
-        }
-    }
-
-    /// The avatar's tap in an app chat, when the shell opens apps from here:
-    /// the keyboard goes down under the app.
-    private var headerOpenApp: ((InstalledApp) -> Void)? {
-        guard let onOpenApp else { return nil }
-        return { app in
-            composerFocused = false
-            onOpenApp(app)
         }
     }
 
@@ -413,8 +408,6 @@ private struct TopicChatHeader: View {
     let chatId: String?
     let draftKey: String
     let share: ChatShareFlow?
-    /// Back in place of the drawer button (`TopicChatScreen.backs`).
-    let backs: Bool
     let onMenu: () -> Void
     /// The Agent page for this chat, on a tab or as it was last.
     let onAgent: (AgentTab?) -> Void
@@ -422,6 +415,10 @@ private struct TopicChatHeader: View {
     let onSettings: () -> Void
     /// Pin (true) or unpin (false).
     let onPin: (Bool) -> Void
+    /// Rename, for the chat as it is named now.
+    let onRename: (ConciergeChat) -> Void
+    /// A new name is being saved: Rename is off until it is.
+    let savingName: Bool
     /// Archive, with the chat's current title.
     let onArchive: (String) -> Void
     /// Unarchive, for an archived chat.
@@ -429,7 +426,7 @@ private struct TopicChatHeader: View {
     /// Delete, with the chat's current title.
     let onDelete: (String) -> Void
     /// Opens an app chat's app.
-    let onOpenApp: ((InstalledApp) -> Void)?
+    let onOpenApp: (InstalledApp) -> Void
     /// Starts a voice conversation in the chat; nil in one with no composer.
     let onCall: (() -> Void)?
     @Environment(AppModel.self) private var model
@@ -439,15 +436,17 @@ private struct TopicChatHeader: View {
         let chat = chatId.flatMap(workspace.topicChat)
         let title = TopicChatsStore.title(chat)
         let activity = workspace.topics.activity(for: chatId)
+        let cardOpen = VoiceConversationCard.shows(in: workspace, chat: chatId ?? draftKey, share: share)
         // An app chat goes by its app, its icon inside the avatar.
         let app = workspace.chatApp(chatId)
-        let openApp = Self.openApp(workspace.headerApp(chatId), onOpenApp)
         let menu = TopicHeaderMenu(
             blank: chatId == nil,
             archived: workspace.isArchivedTopic(chatId),
             appMain: chat?.appMain == true,
             onConnection: chat?.connection != nil
         )
+        // A chat not read yet has no name to start from, and may be an app's.
+        let rename: (() -> Void)? = menu.has(.rename) ? chat.map { chat in { onRename(chat) } } : nil
         ChatHeader(
             // The Concierge's name, as in the main chat; the topic's own
             // title stays in the "…" menu.
@@ -458,60 +457,58 @@ private struct TopicChatHeader: View {
             onMenu: onMenu,
             onAgent: onAgent,
             zoomSource: AgentZoom.source(chatId ?? draftKey),
-            tasks: chatId.flatMap { workspace.taskList(forChat: $0) },
             onCloseThread: chatId.flatMap { id -> (() -> Void)? in
                 let store = workspace.topicStore(id)
                 return store.threadFocus == nil ? nil : { store.closeThread() }
             },
-            // A blank chat has nothing to set, pin, archive or delete yet.
+            // A blank chat has nothing to set, pin, rename, archive or delete yet.
             onSettings: menu.has(.settings) ? onSettings : nil,
             pinned: menu.has(.pin) && (chatId.map(workspace.topics.isPinned) ?? false),
             onPin: menu.has(.pin) ? onPin : nil,
+            onRename: rename,
+            savingName: savingName,
             onArchive: menu.has(.archive) ? { onArchive(title) } : nil,
             onUnarchive: menu.has(.unarchive) ? onUnarchive : nil,
             onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
             onCall: VoiceConversationOffer.shows(in: workspace, store: chatId.map(workspace.topicStore)) ? onCall : nil,
+            call: workspace.voiceConversation(in: chatId ?? draftKey),
             blank: chatId == nil,
-            tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) },
-            backs: backs,
-            onOpenApp: openApp
+            tile: app.map { app in { size in AnyView(AppIcon(app: app, backend: workspace.backend, size: size)) } },
+            onOpenApp: workspace.headerApp(chatId).map { app in { onOpenApp(app) } }
         )
         .shareModeHeader(share)
         // Rows blur under the header as in the main Chat, past the status
         // capsule while one hangs below the row.
         .background(alignment: .top) {
-            ChatHeaderBlur(reach: ChatHeaderBlur.reach(statusShows: activity?.statusLine != nil, dynamicTypeSize))
+            ChatHeaderBlur(reach: ChatHeaderBlur.reach(statusShows: activity?.statusLine != nil && !cardOpen, dynamicTypeSize))
         }
-    }
-
-    /// The avatar's tap on the app: nil, so the Agent page, without an app or a way to open it.
-    private static func openApp(_ app: InstalledApp?, _ open: ((InstalledApp) -> Void)?) -> (() -> Void)? {
-        guard let app, let open else { return nil }
-        return { open(app) }
     }
 }
 
 /// What a topic chat's header "…" and its row's menu in the drawer offer for
 /// the chat itself, besides Share: a blank chat nothing yet; an archived one,
 /// as on the web, only Unarchive and Delete, since it is set up and pinned
-/// once it is back; an app's main chat, which the server never archives or
-/// deletes, and a chat on a connection, which stays while its platform has
-/// it, only Settings and Pin. A row's menu has Rename in place of Settings, for
-/// a chat whose name is its owner's to change.
+/// once it is back; an app's main chat, which the server never deletes, no
+/// Delete; a chat on a connection, which stays while its platform has it,
+/// only Settings and Pin. Rename is there for a chat whose name is its
+/// owner's to change. A row's menu has no Settings.
 struct TopicHeaderMenu: Equatable {
     enum Item: Hashable, CaseIterable { case settings, pin, rename, archive, unarchive, delete }
 
     let items: [Item]
 
     init(blank: Bool, archived: Bool, appMain: Bool = false, onConnection: Bool = false, row: Bool = false) {
+        let settings: [Item] = row ? [] : [.settings]
         if blank {
             items = []
         } else if archived {
-            items = [.unarchive, .delete]
-        } else if appMain || onConnection {
-            items = row ? [.pin] : [.settings, .pin]
+            items = appMain ? [.unarchive] : [.unarchive, .delete]
+        } else if onConnection {
+            items = settings + [.pin]
+        } else if appMain {
+            items = settings + [.pin, .archive]
         } else {
-            items = (row ? [.pin, .rename] : [.settings, .pin]) + [.archive, .delete]
+            items = settings + [.pin, .rename, .archive, .delete]
         }
     }
 
@@ -519,18 +516,26 @@ struct TopicHeaderMenu: Equatable {
 }
 
 /// A topic chat's banners, below its header row and, while the chat works,
-/// the status capsule that hangs under it, as in the main Chat
-/// (`ChatBanners`). It reads the status itself, so a status change moves
+/// the status capsule that hangs under it, or a voice conversation's open
+/// card, as in the main Chat (`ChatBanners`). It reads the status itself, so a status change moves
 /// the banners and never redraws the transcript.
 private struct TopicBannerColumn<Content: View>: View {
     let workspace: Workspace
     let chatId: String?
+    let draftKey: String
+    let share: ChatShareFlow?
     @ViewBuilder var content: () -> Content
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let status = workspace.topics.activity(for: chatId)?.statusLine != nil
-        content().padding(.top, 70 + (status ? ChatIdentity.statusHeight(for: dynamicTypeSize) : 0))
+        content().padding(.top, 70 + below)
+    }
+
+    private var below: CGFloat {
+        if VoiceConversationCard.shows(in: workspace, chat: chatId ?? draftKey, share: share) {
+            return VoiceConversationCard.room(for: dynamicTypeSize)
+        }
+        return workspace.topics.activity(for: chatId)?.statusLine == nil ? 0 : ChatIdentity.statusHeight(for: dynamicTypeSize)
     }
 }
 

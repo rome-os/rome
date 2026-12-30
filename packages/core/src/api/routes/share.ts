@@ -31,6 +31,8 @@ import {
   sharedCopyPath,
 } from "../../webchat/shared-files.js";
 import { rangeOf } from "./chat-outputs.js";
+import type { ChatShareSnapshot } from "../share-snapshot.js";
+import { withVoiceCallLines } from "../../voice-conversation/call-line.js";
 
 // Only these open in the browser; anything else, html and svg's scripts
 // included, downloads or runs nothing (`sandbox`).
@@ -170,7 +172,8 @@ export function shareRoutes(deps: ApiDeps): Hono {
       }),
     );
     // The stored copies name files in the asset store, which stay the server's.
-    const { files: _stored, ...shown } = snapshot as { files?: unknown };
+    const { files: _stored, ...shown } = snapshot as { files?: unknown } & ChatShareSnapshot;
+    if (Array.isArray(shown.messages)) shown.messages = withVoiceCallLines(shown.messages);
     return c.json({
       id: share.id,
       kind: "chat",

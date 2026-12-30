@@ -21,6 +21,7 @@ import { attachNodeConsoleServer } from "../desktops/node-console-server.js";
 import { attachDesktopProxy } from "../desktops/desktop-proxy-server.js";
 import { attachAppWebSocket } from "./routes/app-websocket-server.js";
 import { attachVoiceInputServer, NO_VOICE_INPUT } from "../voice-input/index.js";
+import { voiceCallLine } from "../voice-conversation/call-line.js";
 import { attachVoiceConversationServer } from "../voice-conversation/conversation-server.js";
 import {
   beginMeeting,
@@ -68,6 +69,7 @@ import { vaultRoutes } from "./routes/vault.js";
 import { uptimeRoutes } from "./routes/uptime.js";
 import { buildInfoRoutes } from "./routes/build-info.js";
 import { linkPreviewRoutes } from "./routes/link-previews.js";
+import { remotePictureRoutes } from "./routes/remote-picture.js";
 import { diagnosisRoutes } from "./routes/diagnosis.js";
 import { feedbackRoutes } from "./routes/feedback.js";
 import { systemUpgradeRoutes } from "./routes/system-upgrade.js";
@@ -101,7 +103,6 @@ import { appStoreRoutes } from "./routes/app-store.js";
 import { showcasePresetRoutes } from "./routes/showcase-presets.js";
 import { shareRoutes } from "./routes/share.js";
 import { routinesRoutes } from "./routes/routines.js";
-import { eventCatalogRoutes } from "./routes/event-catalog.js";
 import { favorRoutes } from "./routes/favors.js";
 import { sessionsRoutes } from "./routes/sessions.js";
 import { SessionQueryRepository } from "../db/repositories/session-query.js";
@@ -227,6 +228,7 @@ export function buildApp(
   api.route("/", conciergeRoutes(deps));
   api.route("/", chatTaskListRoutes(deps));
   api.route("/", linkPreviewRoutes(deps));
+  api.route("/", remotePictureRoutes());
   api.route("/", devicesRoutes(deps));
   api.route("/", personalDataRoutes(deps));
   api.route(
@@ -239,7 +241,6 @@ export function buildApp(
   api.route("/", appKeysRoutes(deps));
   api.route("/", vaultRoutes(deps));
   api.route("/", routinesRoutes(deps));
-  api.route("/", eventCatalogRoutes(deps));
   for (const feature of deps.features ?? []) api.route("/", feature.routes);
   api.route("/", assistantsRoutes(deps));
   api.route("/", webhookInvocationsRoutes(deps));
@@ -489,7 +490,7 @@ export async function startApi(config: ApiConfig, deps: ApiDeps): Promise<ApiHan
                         // A line of the chat's own: no turn said it, and the agent does not get it.
                         keep: (id, ms) =>
                           deps.webchatRepo.addBackendMessage(id, uuidv7(), [
-                            { type: "voice_call", seconds: Math.round(ms / 1000) },
+                            voiceCallLine(Math.round(ms / 1000)),
                           ]),
                       },
                       chatId,

@@ -239,6 +239,9 @@ export interface SetupReturnResult {
   /** The dashboard origin the setup was started on, when it named one. */
   returnOrigin?: string;
   state?: SetupState;
+  /** For a finished connect of Rome's GitHub App: GitHub's page to install it
+   *  on, or null when the account needs none. Absent while GitHub has not said. */
+  installPage?: string | null;
 }
 
 /** What a sign-in page sends back. `handoff` is Rome Cloud's. `code` and `iss`
@@ -278,6 +281,7 @@ export async function submitSetupReturn(leg: ReturnLeg): Promise<SetupReturnResu
         : {}),
       ...(typeof payload.returnOrigin === "string" ? { returnOrigin: payload.returnOrigin } : {}),
       state: payload.state,
+      ...(payload.installPage === undefined ? {} : { installPage: payload.installPage }),
     };
   }
   // Not matched. A 5xx is ambiguous (the grant may have landed); a 404 (or any

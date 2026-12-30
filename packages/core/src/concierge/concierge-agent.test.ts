@@ -60,6 +60,11 @@ describe("the Concierge agent", () => {
     ]);
   });
 
+  it("explains the list of installed apps, and names no app", () => {
+    expect(line("- `<installed_apps>`")).toContain("lists the installed apps");
+    expect(prompt).not.toMatch(/design:/);
+  });
+
   it("reads a device itself through the device actions, with no task chat", () => {
     expect(prompt).toContain(
       "Call the actions listed for you with `execute_action`: they are not tasks.",
@@ -228,6 +233,17 @@ describe("the Concierge agent", () => {
     expect(line("- Stopping or archiving a task cancels its checks")).toContain(
       "Ignore a wake-up for an ended task",
     );
+  });
+
+  it("asks once, in a private chat, how something big in their life went", () => {
+    const rule = line("- In a private chat, when something big in their life is ahead");
+    for (const text of [
+      "only they will know how it went",
+      "say you will ask, and set one check for after it",
+      "Ask once, lightly, with nothing private in it or in the check's name",
+      "no answer, let it go",
+    ])
+      expect(rule).toContain(text);
   });
 
   it("alerts to a mail, and reminds of it, with what the mail asks and by when", () => {

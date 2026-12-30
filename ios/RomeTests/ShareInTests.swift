@@ -72,13 +72,18 @@ private func file(_ name: String, _ bytes: Data = Data("%PDF".utf8)) throws -> U
 
     @Test func aLinkWithNothingSharedOpensNothing() async {
         let app = AppModel()
-        await app.openFromWidget(.share, inbox: inbox())
+        await app.openShare(inbox: inbox())
         #expect(app.takeShare() == nil)
     }
 
+    /// The app takes no other link: the ones of the widget it once had, on an
+    /// old Home Screen, open it and nothing more.
     @Test func theLinkIsOnlyItself() throws {
-        #expect(WidgetLink(url: WidgetLink.share.url(scheme: "rome-dev")) == .share)
-        #expect(WidgetLink(url: try #require(URL(string: "rome://share/x"))) == nil)
+        #expect(ShareInbox.isLink(try #require(URL(string: "rome://share"))))
+        #expect(ShareInbox.isLink(try #require(URL(string: "rome-dev://share"))))
+        for other in ["rome://share/x", "rome://apps", "rome://new-app", "rome://app/b/habits", "https://share"] {
+            #expect(!ShareInbox.isLink(try #require(URL(string: other))), "\(other)")
+        }
     }
 }
 

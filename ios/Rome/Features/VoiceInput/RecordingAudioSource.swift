@@ -34,7 +34,12 @@ final class RecordingAudioSource: VoiceAudioSource {
 
     func requestAccess() async -> Bool { allowed }
 
-    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws {
+    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) async throws -> MicrophoneStart? {
+        play(onChunk: onChunk)
+        return nil
+    }
+
+    func play(onChunk: @escaping @Sendable (Data) -> Void) {
         self.onChunk = onChunk
         let chunk = VoiceInputWire.sampleRate / 10 * 2
         playing = Task { [weak self] in
@@ -58,12 +63,13 @@ final class RecordingAudioSource: VoiceAudioSource {
         onChunk(chunk)
     }
 
-    func finish() { close() }
+    func finish(released: @escaping @MainActor () -> Void) { close(released: released) }
 
-    func close() {
+    func close(released: @escaping @MainActor () -> Void) {
         playing?.cancel()
         playing = nil
         onChunk = nil
+        released()
     }
 
     /// The samples of a WAV file's `data` chunk; the file itself when it has none.

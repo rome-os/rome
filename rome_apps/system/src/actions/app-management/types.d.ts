@@ -153,6 +153,8 @@ export interface InstallResult {
   installedHash: string | null;
   installedVersion: string | null;
   error: { code: string; message: string } | null;
+  /** What the author of a `source` install should improve. None of it stops the install. */
+  warnings?: string[];
 }
 
 export interface UninstallResult {

@@ -2,9 +2,21 @@
   "entries": [
     {
       "tier": "background",
-      "reason": "Dragging a pinned chat to a new place",
-      "pr": 4048,
-      "server": "#4025"
+      "reason": "GitHub's sign-in page goes on to picking repositories by itself, which the sign-in sheet waits for",
+      "pr": 4342,
+      "server": "#4340"
+    },
+    {
+      "tier": "background",
+      "reason": "A chat hears that GitHub is connected only once repositories are picked, as its card says",
+      "pr": 4342,
+      "server": "#4344"
+    },
+    {
+      "tier": "background",
+      "reason": "A connection's page shows the repositories or pages Rome reaches, and changes them",
+      "pr": 4349,
+      "server": "#4343"
     }
   ]
 }

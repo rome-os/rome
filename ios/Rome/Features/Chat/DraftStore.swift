@@ -68,11 +68,12 @@ final class DraftStore {
 
     /// The chat's draft. Unsent slots merge into it, oldest first, except
     /// ones whose message is already in `transcript`; photos past four stay
-    /// in a kept slot for later. Photos decode off the main actor.
-    func load(chat: String, transcript: [SentMessage] = []) async -> Draft? {
+    /// in a kept slot for later. Photos decode off the main actor. A blank
+    /// chat takes back another blank chat's unsent message, unless `alone`.
+    func load(chat: String, transcript: [SentMessage] = [], alone: Bool = false) async -> Draft? {
         if let draft = pending[chat] { return draft }
         let folder = folder(chat)
-        let others = Self.isBlank(chat) ? blankFolders(except: chat) : []
+        let others = Self.isBlank(chat) && !alone ? blankFolders(except: chat) : []
         let skip = unsettled
         let root = root
         return await disk.value(nil) {
@@ -435,7 +436,24 @@ final class DraftStore {
             else { return nil }
             return ComposerImage(id: id, data: data, fileExtension: (name as NSString).pathExtension)
         }
-        return Draft(text: manifest.text, photos: photos, reply: manifest.reply, comments: manifest.comments ?? [])
+        let (text, comments) = unfoldedAppComments(text: manifest.text, comments: manifest.comments ?? [])
+        return Draft(text: text, photos: photos, reply: manifest.reply, comments: comments)
+    }
+
+    /// Builds before 1.0 kept a comment on text selected in an app, whose
+    /// quote names no message, as a chip. It moves ahead of the text, the way
+    /// it was sent: a block quote with the app's name, and its note under it.
+    nonisolated static func unfoldedAppComments(text: String, comments: [CommentDraft]) -> (text: String, comments: [CommentDraft]) {
+        let fromApps = comments.filter { $0.quotes.contains { $0.messageId.isEmpty } }
+        guard !fromApps.isEmpty else { return (text, comments) }
+        let blocks = fromApps.map { comment in
+            let lines = comment.quotes.flatMap { quote in
+                quote.text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) + (quote.name.map { ["— \($0)"] } ?? [])
+            }
+            return [lines.map { "> \($0)" }.joined(separator: "\n"), comment.note].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
+        let rest = comments.filter { comment in !fromApps.contains { $0.id == comment.id } }
+        return ((blocks + [text]).filter { !$0.isEmpty }.joined(separator: "\n\n"), rest)
     }
 
     nonisolated private static func modified(_ url: URL) -> Date {
@@ -507,16 +525,10 @@ private struct ComposerDraft: ViewModifier {
     let transcript: TranscriptStore?
     /// A restored draft was a reply: the reply bar comes back.
     let onReply: ((ReplyTarget) -> Void)?
-    /// A prompt to put in the composer, unsent, then cleared. It waits for the
-    /// restore, so it never takes the place of a draft still loading.
-    let prefill: Binding<String?>
-    /// The prompt went in: the composer takes focus.
-    let onPrefill: () -> Void
     /// What another app shared, to put after the draft, unsent, then cleared.
+    /// It waits for the restore, so it never takes the place of a draft still
+    /// loading.
     let share: Binding<IncomingShare?>
-    /// Comments to add as chips, then cleared, as `prefill` is: Ask Rome on
-    /// text selected in an app hands them to the app's app main chat.
-    let commentPrefill: Binding<[CommentDraft]?>
     /// Saving waits until the restore ran, so it never writes over the draft
     /// with an empty composer.
     @State private var restored = false
@@ -527,8 +539,9 @@ private struct ComposerDraft: ViewModifier {
         content
             .task(id: "\(chat)|\(ready)") {
                 guard ready, !restored else { return }
+                let alone = share.wrappedValue?.startsChat == true
                 if text.isEmpty && attachments.images.isEmpty,
-                   let draft = await store.load(chat: chat, transcript: transcript?.sentMessages ?? []) {
+                   let draft = await store.load(chat: chat, transcript: transcript?.sentMessages ?? [], alone: alone) {
                     // The chat changed or closed while it loaded: this draft is not its.
                     guard !Task.isCancelled else { return }
                     // Typed into while it loaded: what was typed wins.
@@ -540,15 +553,11 @@ private struct ComposerDraft: ViewModifier {
                     }
                 }
                 restored = true
-                applyPrefill()
                 applyShare()
-                applyCommentPrefill()
             }
             .onChange(of: chat) { restored = false }
             .onChange(of: restored, initial: true) { attachments.draftSettled = restored }
-            .onChange(of: prefill.wrappedValue) { applyPrefill() }
             .onChange(of: share.wrappedValue) { applyShare() }
-            .onChange(of: commentPrefill.wrappedValue) { applyCommentPrefill() }
             .onChange(of: text) { save() }
             .onChange(of: attachments.images.map(\.id)) { save() }
             // Picking or dropping a reply changes what the draft is for.
@@ -560,26 +569,11 @@ private struct ComposerDraft: ViewModifier {
             }
     }
 
-    private func applyPrefill() {
-        guard restored, let prompt = prefill.wrappedValue else { return }
-        prefill.wrappedValue = nil
-        text = ComposerPrefill.merged(draft: text, prompt: DeviceLink.plain(prompt))
-        onPrefill()
-    }
-
     private func applyShare() {
         guard restored, let shared = share.wrappedValue else { return }
         share.wrappedValue = nil
         if !shared.text.isEmpty { text = ComposerPrefill.merged(draft: text, prompt: DeviceLink.plain(shared.text)) }
         Task { await attachments.add(shared) }
-    }
-
-    /// Needs the chat's transcript, which holds the chips: without one, the
-    /// comments wait.
-    private func applyCommentPrefill() {
-        guard restored, let transcript, let comments = commentPrefill.wrappedValue, !comments.isEmpty else { return }
-        commentPrefill.wrappedValue = nil
-        for comment in comments { transcript.saveComment(comment) }
     }
 
     private func save() {
@@ -590,8 +584,8 @@ private struct ComposerDraft: ViewModifier {
 
 extension View {
     /// Keeps the composer's text and photos as the chat's draft, and puts a
-    /// `prefill` prompt or a `share` after it and `commentPrefill` comments beside it.
-    func composerDraft(_ store: DraftStore, chat: String, text: Binding<String>, attachments: ComposerAttachments, transcript: TranscriptStore?, onReply: ((ReplyTarget) -> Void)? = nil, prefill: Binding<String?> = .constant(nil), commentPrefill: Binding<[CommentDraft]?> = .constant(nil), share: Binding<IncomingShare?> = .constant(nil), onPrefill: @escaping () -> Void = {}) -> some View {
-        modifier(ComposerDraft(store: store, chat: chat, text: text, attachments: attachments, transcript: transcript, onReply: onReply, prefill: prefill, onPrefill: onPrefill, share: share, commentPrefill: commentPrefill))
+    /// `share` after it.
+    func composerDraft(_ store: DraftStore, chat: String, text: Binding<String>, attachments: ComposerAttachments, transcript: TranscriptStore?, onReply: ((ReplyTarget) -> Void)? = nil, share: Binding<IncomingShare?> = .constant(nil)) -> some View {
+        modifier(ComposerDraft(store: store, chat: chat, text: text, attachments: attachments, transcript: transcript, onReply: onReply, share: share))
     }
 }

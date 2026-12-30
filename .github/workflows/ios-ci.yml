@@ -12,6 +12,7 @@ on:
       - "tests/fixtures/chat-links.md"
       - "tests/fixtures/chat-messages.json"
       - "tests/fixtures/device-mentions.json"
+      - "tests/fixtures/transcript-parts.json"
       - "tests/fixtures/vault-grants.json"
       - ".github/workflows/ios-ci.yml"
   push:
@@ -22,6 +23,7 @@ on:
       - "tests/fixtures/chat-links.md"
       - "tests/fixtures/chat-messages.json"
       - "tests/fixtures/device-mentions.json"
+      - "tests/fixtures/transcript-parts.json"
       - "tests/fixtures/vault-grants.json"
       - ".github/workflows/ios-ci.yml"
   # Nightly, every voice input UI test, including the ones too long for each PR,
@@ -272,7 +274,7 @@ jobs:
             # Use the same lists for inclusion and exclusion so every new
             # test class runs on the remaining shard until assigned elsewhere.
             drawer=(DrawerOlderTests DrawerSwipeTests MainChatSettingsTests OutputsTabTests)
-            menus=(AppChatTests ReplyMenuTests PhotoViewerTests SharedLinksStopTests)
+            menus=(AppLinkTests ReplyMenuTests PhotoViewerTests SharedLinksStopTests)
             case "$SHARD" in
               drawer) extra=("${drawer[@]/#/-only-testing:RomeUITests/}") ;;
               menus) extra=("${menus[@]/#/-only-testing:RomeUITests/}") ;;

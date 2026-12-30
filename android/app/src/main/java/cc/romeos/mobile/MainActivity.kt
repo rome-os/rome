@@ -2,9 +2,11 @@ package cc.romeos.mobile
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
@@ -40,6 +42,11 @@ class MainActivity : ComponentActivity() {
             opening
         }
         enableEdgeToEdge()
+        // Back from the first page leaves the app running, as Android 12 and later do by themselves for an app
+        // opened from its icon. First here, so every page's own Back comes before it.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !intent.hasCategory(Intent.CATEGORY_LAUNCHER)) {
+            onBackPressedDispatcher.addCallback(this) { moveTaskToBack(true) }
+        }
         if (savedInstanceState == null) handle(intent)
         // Android's page for an update (its install setting, its confirm) opens once the app is in front,
         // if it was left while downloading.

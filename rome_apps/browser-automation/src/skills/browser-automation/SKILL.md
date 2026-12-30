@@ -12,7 +12,7 @@ Use this skill when a task requires browser automation, web interaction, page in
 
 1. Prefer specialized Rome apps for browser automation. Search installed Rome apps, actions, and skills for a domain-specific capability before using a generic browser tool.
 2. If a specialized Rome app is available, use that app's action or skill and follow its instructions.
-3. If no specialized app is available, run bash command `opencli <site> --help` to check whether OpenCLI is available and what browser automation commands it exposes.
+3. If no specialized app is available, run bash command `opencli <site> --help` to check whether OpenCLI is available and what browser automation commands it exposes. `opencli list` shows the commands of every site.
 4. Use OpenCLI only after checking `opencli <site> --help` and selecting a command that matches the task.
 
 ## Browser connections

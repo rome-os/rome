@@ -133,11 +133,5 @@ class ConversationVoiceTest {
         assertEquals(0f, loudness(samples(0, 0, 0, 0)))
         assertEquals(1f, loudness(samples(32_000, -32_000)))
         assertTrue(loudness(samples(1_000, -1_000)) in 0.3f..0.7f)
-        var now = 0L
-        val level = LevelReading { now }
-        level.set(0.5f)
-        assertEquals(0.5f, level.current)
-        now = 1_000
-        assertEquals(0f, level.current)
     }
 }

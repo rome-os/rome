@@ -53,13 +53,13 @@
     "light": { "hex": "#3C2814", "alpha": 0.18 },
     "dark": { "hex": "#000000", "alpha": 0.35 }
   },
-  "primary": { "light": "#D86F4C", "dark": "#D86F4C" },
-  "primaryIcon": { "light": "#D86F4C", "dark": "#E07C5A" },
+  "primary": { "light": "#DF5F1A", "dark": "#DF5F1A" },
+  "primaryIcon": { "light": "#DF5F1A", "dark": "#DF5F1A" },
   "primarySoft": {
-    "light": { "hex": "#D86F4C", "alpha": 0.14 },
-    "dark": { "hex": "#D86F4C", "alpha": 0.2 }
+    "light": { "hex": "#DF5F1A", "alpha": 0.14 },
+    "dark": { "hex": "#DF5F1A", "alpha": 0.2 }
   },
-  "primaryText": { "light": "#B4532F", "dark": "#EE9A7C" },
+  "primaryText": { "light": "#BB4A01", "dark": "#DF5F1A" },
   "destructive": { "light": "#E0232B", "dark": "#FF6056" },
   "unread": { "light": "#E80010", "dark": "#E80010" },
   "dangerSoft": {

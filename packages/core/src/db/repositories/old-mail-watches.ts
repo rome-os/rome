@@ -2,16 +2,10 @@
 // of `watch_state` for each kind, or, where the Connector app read the mail, settings.
 
 import { and, eq, sql } from "drizzle-orm";
-import type { Subscription } from "../../connections/connection-layer/following.js";
+import type { HeldConnection } from "../../connections/connection-layer/connections.js";
 import { mailStateOf } from "../../connections/mail-events.js";
 import type { DrizzleDb } from "../index.js";
-import {
-  connectionSyncStates,
-  events,
-  eventSubscriptions,
-  settings,
-  watchState,
-} from "../schema.js";
+import { connectionSyncStates, events, settings, watchState } from "../schema.js";
 
 type MailKind = "google" | "microsoft";
 
@@ -33,15 +27,14 @@ export interface OldMailWatch {
 const rowOf = (kind: MailKind) => and(eq(watchState.kind, kind), eq(watchState.key, "mailbox"));
 
 /**
- * Hands the watch of `kind` over to Connections, once: `to.subscription`, and as the
- * connection's `syncState` where reading goes on. Without a connection the watch only
- * goes. Mail told of in the last days gets the event ids it would have now, so that none
+ * Hands the watch of `kind` over to Connections, once, as the `syncState` of `to`,
+ * where reading goes on. Without a connection the watch only goes. Mail told of in the last days gets the event ids it would have now, so that none
  * is told twice. Call it before Connections follows.
  */
 export function takeOverMailWatch(
   db: DrizzleDb,
   kind: MailKind,
-  to: { connectionId: string; subscription: Subscription } | undefined,
+  to: Pick<HeldConnection, "connectionId" | "service" | "account"> | undefined,
 ): void {
   const watch =
     (db.select({ value: watchState.value }).from(watchState).where(rowOf(kind)).get()?.value as
@@ -51,7 +44,7 @@ export function takeOverMailWatch(
     db.delete(settings).where(eq(settings.key, OLD_MAIL_WATCH_KEYS[kind])).run();
     db.delete(watchState).where(rowOf(kind)).run();
     if (!watch || watch.connectionId !== to?.connectionId) return;
-    const { connectionId, subscription } = to;
+    const { connectionId, service, account } = to;
     const { mailbox, emailAddress, secret, position: place, subscription: renewal } = watch;
     const state = mailStateOf({
       mailbox,
@@ -64,8 +57,6 @@ export function takeOverMailWatch(
       .values({ connectionId, state })
       .onConflictDoUpdate({ target: connectionSyncStates.connectionId, set: { state } })
       .run();
-    db.insert(eventSubscriptions).values(subscription).onConflictDoNothing().run();
-    const { service, account, event } = subscription;
     const before = `${kind}:${mailbox}:`;
     db.update(events)
       .set({
@@ -73,7 +64,7 @@ export function takeOverMailWatch(
       })
       .where(
         and(
-          eq(events.topic, `provider:event:${service}.${event}`),
+          eq(events.topic, `provider:event:${service}.new_message`),
           sql`substr(${events.eventId}, 1, ${before.length}) = ${before}`,
         ),
       )

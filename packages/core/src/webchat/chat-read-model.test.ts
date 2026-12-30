@@ -925,6 +925,10 @@ describe("ChatReadModel", () => {
           ],
         ],
         ["call", [{ type: "voice_call", seconds: 125 }]],
+        [
+          "status",
+          [{ type: "status_line", text: { en: "Paused", "zh-CN": "已暂停", "zh-TW": "已暫停" } }],
+        ],
         ["blank", [{ type: "text", content: "  " }]],
         ["words", [{ type: "text", content: "Booked." }]],
         ["card", [{ type: "task_chat", chatId: "t1", title: "Flights" }]],

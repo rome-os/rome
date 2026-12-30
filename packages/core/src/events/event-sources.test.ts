@@ -5,18 +5,13 @@ const github: DeclaredEventSource = {
   appId: "connector",
   events: "provider:event:github.*",
   keys: [["repository.full_name"], ["organization.login"]],
-  types: ["push", "workflow_run"],
   ensureAction: "connector_event_ensure",
 };
 
 const REPO_FILTER = [{ field: "repository.full_name", equals: "acme/widgets" }];
 
-function sources(known: string[] = [], list: DeclaredEventSource[] = [github]) {
-  return new EventSources({
-    listSources: () => list,
-    isKnownEventType: (name) => known.includes(name),
-  });
-}
+const sources = (list: DeclaredEventSource[] = [github]) =>
+  new EventSources({ listSources: () => list });
 
 describe("EventSources", () => {
   it("finds the source whose events glob matches", () => {
@@ -24,82 +19,52 @@ describe("EventSources", () => {
     expect(sources().sourceFor("provider:event:gmail.new")).toBeUndefined();
   });
 
-  it("lists one subscribable entry per declared type", () => {
-    expect(sources().declaredEntries()).toEqual([
-      {
-        eventType: "provider:event:github.push",
-        appId: "connector",
-        subscribable: true,
-        keys: github.keys,
-      },
-      {
-        eventType: "provider:event:github.workflow_run",
-        appId: "connector",
-        subscribable: true,
-        keys: github.keys,
-      },
-    ]);
-  });
-
-  it("lists a source that declares one exact event as that event", () => {
-    const gmail: DeclaredEventSource = {
-      appId: "connector",
-      events: "provider:event:gmail.gmail_new_gmail_message",
-      keys: [],
-      types: [],
-      ensureAction: "connector_event_ensure",
-    };
-    const list = sources([], [gmail]);
-    expect(list.declaredEntries().map((e) => e.eventType)).toEqual([gmail.events]);
-    expect(list.sourceFor(gmail.events)?.appId).toBe("connector");
-  });
-
   it("leaves another Gmail event undeclared, so its wait is set with a warning", async () => {
     const gmail: DeclaredEventSource = {
       appId: "connector",
       events: "provider:event:gmail.gmail_new_gmail_message",
       keys: [],
-      types: [],
       ensureAction: "connector_event_ensure",
     };
     const run = rs.fn<RunEnsureAction>();
-    const result = await sources([], [gmail]).prepareWait(
+    const result = await sources([gmail]).prepareWait(
       "provider:event:gmail.gmail_email_sent",
       [],
       run,
     );
-    expect(result).toMatchObject({ ok: true, warning: expect.stringContaining("no app declares") });
+    expect(result).toMatchObject({
+      ok: true,
+      warning: expect.stringContaining("the name may be wrong"),
+    });
     expect(run).not.toHaveBeenCalled();
   });
 
   describe("prepareWait", () => {
-    it("hands its account to the source, and subscribes to nothing without one it needs", async () => {
-      const waits: unknown[] = [];
-      const mail: DeclaredEventSource = {
-        appId: "connector",
-        events: "mail",
-        keys: [],
-        types: [],
-        ensure: async (wait) => {
-          waits.push(wait);
-          return { ok: true, subscription: "created" };
-        },
-      };
-      const two = new EventSources({
-        listSources: () => [mail],
-        isKnownEventType: () => false,
-        eventAccountFor: (_event, account) => (account ? { account } : { error: "Which one?" }),
-      });
+    it("answers the source of a service's own event, and asks no app about it", async () => {
       const run = rs.fn<RunEnsureAction>();
-      expect(await two.prepareWait("mail", [], run)).toEqual({ ok: false, error: "Which one?" });
-      expect(await two.probe("mail", [], run)).toEqual({ ok: false, error: "Which one?" });
-      expect(waits).toEqual([]);
-      expect(await two.prepareWait("mail", [], run, "yu@acme.com")).toMatchObject({ ok: true });
-      expect(waits).toEqual([
-        { eventName: "mail", filter: [], account: "yu@acme.com", dryRun: false },
-      ]);
-      await two.probe("mail", [], run, "yu@acme.com");
-      expect(waits[1]).toMatchObject({ account: "yu@acme.com", dryRun: true });
+      const source = { service: "github", event: "push", args: { repo: "acme/widgets" } };
+      const known = new EventSources({
+        listSources: () => [github],
+        eventAccountFor: (_event, account) => (account ? { account } : { error: "Which one?" }),
+        meant: ({ eventName = "", filter }) =>
+          filter?.length
+            ? { eventName, source, filter: [] }
+            : { eventName, lacks: "Say which repository." },
+      });
+      const push = "provider:event:github.push";
+      expect(await known.prepareWait(push, REPO_FILTER, run)).toEqual({
+        ok: false,
+        error: "Which one?",
+      });
+      expect(await known.prepareWait(push, REPO_FILTER, run, "mona")).toEqual({
+        ok: true,
+        source,
+      });
+      expect(await known.prepareWait(push, [], run, "mona")).toEqual({
+        ok: false,
+        error: "Say which repository.",
+      });
+      expect(run).not.toHaveBeenCalled();
     });
 
     it("calls the ensure action and returns its subscription", async () => {
@@ -130,7 +95,7 @@ describe("EventSources", () => {
         appId: "calendar",
         ensureAction: "calendar:calendar_ensure",
       };
-      await sources([], [remixed]).prepareWait("provider:event:github.push", REPO_FILTER, run);
+      await sources([remixed]).prepareWait("provider:event:github.push", REPO_FILTER, run);
       expect(run).toHaveBeenCalledWith("calendar:calendar_ensure", expect.anything());
     });
 
@@ -155,7 +120,7 @@ describe("EventSources", () => {
         data: { subscription: "existing" },
       }));
       const list = [{ ...github, keys: [] }];
-      const result = await sources([], list).prepareWait("provider:event:github.push", [], run);
+      const result = await sources(list).prepareWait("provider:event:github.push", [], run);
       expect(result).toEqual({ ok: true, subscription: "existing" });
     });
 
@@ -189,14 +154,14 @@ describe("EventSources", () => {
       expect(result.ok).toBe(false);
     });
 
-    it("accepts an undeclared event, with a warning when nothing has emitted it", async () => {
+    it("warns about an undeclared event named as a service's, and not about an app's own", async () => {
       const run = rs.fn<RunEnsureAction>();
-      expect(await sources(["test.ci.done"]).prepareWait("test.ci.done", [], run)).toEqual({
+      expect(await sources().prepareWait("test.ci.done", [], run)).toEqual({ ok: true });
+      const unknown = await sources().prepareWait("provider:event:gmail.new_message", [], run);
+      expect(unknown).toMatchObject({
         ok: true,
+        warning: expect.stringContaining("system:search_event_catalog"),
       });
-      const unseen = await sources().prepareWait("provider:event:gmail.new_message", [], run);
-      expect(unseen.ok).toBe(true);
-      if (unseen.ok) expect(unseen.warning).toContain("system:search_event_catalog");
       expect(run).not.toHaveBeenCalled();
     });
 
@@ -239,22 +204,6 @@ describe("EventSources", () => {
       ]);
       expect(first.ok).toBe(false);
       expect(second).toEqual({ ok: true, subscription: "existing" });
-    });
-  });
-
-  describe("probe", () => {
-    it("asks in dry-run mode and reports whether the subscription is active", async () => {
-      const run = rs.fn<RunEnsureAction>(async () => ({
-        status: "ok",
-        data: { subscription: "active" },
-      }));
-      const result = await sources().probe("provider:event:github.push", REPO_FILTER, run);
-      expect(result).toEqual({ ok: true, active: true });
-      expect(run).toHaveBeenCalledWith("connector:connector_event_ensure", {
-        eventName: "provider:event:github.push",
-        filter: REPO_FILTER,
-        dryRun: true,
-      });
     });
   });
 });

@@ -1,6 +1,5 @@
 package cc.romeos.mobile.ui
 
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.SharedTransitionLayout
@@ -99,6 +98,7 @@ import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstalledApp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -127,10 +127,6 @@ fun ChatShell(workspace: Workspace, app: AppModel, listShown: MutableState<Boole
     }
     val calling = workspace.voiceCall().active
     KeepScreenOn(calling)
-    // Before Android 12, Back from the first page closes the app, and the voice conversation with it.
-    // First here, so every page's own Back comes before it.
-    val activity = LocalActivity.current
-    BackHandler(enabled = calling && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) { activity?.moveTaskToBack(true) }
     Box(Modifier.fillMaxSize()) {
         ChatPanes(workspace, app, actions, listShown)
         TopicActionDialogs(actions)
@@ -150,13 +146,13 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val search by workspace.search.collectAsStateWithLifecycle()
     val agentName by workspace.agentName.collectAsStateWithLifecycle()
     val activity by workspace.activity.collectAsStateWithLifecycle()
-    val taskList by workspace.tasks.collectAsStateWithLifecycle()
     val taskLinks by workspace.taskLinks.collectAsStateWithLifecycle()
     val archived by workspace.archived.collectAsStateWithLifecycle()
     val pages by workspace.pages.collectAsStateWithLifecycle()
     val apps by workspace.apps.collectAsStateWithLifecycle()
     val appsPage = Screen.Apps in pages
     val notices = remember { SnackbarHostState() }
+    val callMotion = remember { CallCardMotion() }
     val links = rememberChatLinks(workspace.api, notices, workspace::openTask, workspace::openLinkedApp, workspace::openConnections, workspace::openPage)
     // The web views of the pages open full screen; a page's view outlives its screen while its app's chat covers it.
     val context = LocalContext.current
@@ -279,7 +275,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         val chat = chats.firstOrNull { it.id == current.sessionId } ?: archived.firstOrNull { it.id == current.sessionId }
                                         val session = current.sessionDetails()
                                         val isArchived = chat?.archived ?: (session?.archivedAt != null)
-                                        val needsYou = taskList?.state?.collectAsStateWithLifecycle()?.value?.needsYou == true
                                         val connection = chat?.connection
                                         // An app chat goes by its app, whose page its avatar opens.
                                         val shownApp = chatApp(workspace, current)
@@ -289,26 +284,30 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                             workspace = workspace,
                                             mainChatApp = shownApp?.takeIf { chat?.appMain == true },
                                             drawerVisible = drawerVisible,
-                                            header = { modifier, onCloseThread, onShare ->
+                                            header = { modifier, onCloseThread, onShare, onCall ->
                                                 FloatingChatHeader(
                                                     name = shownApp?.name ?: agentDisplayName(agentName),
                                                     line = ActivityLine.of(activity[current.sessionId]),
                                                     topic = when {
-                                                        current.blank -> stringResource(R.string.new_chat)
                                                         chat == null -> session?.name?.takeIf { it.isNotBlank() }
                                                         chat.main -> null
                                                         else -> chatTitle(chat)
                                                     },
-                                                    needsYou = needsYou,
                                                     onMenu = onMenu,
                                                     onAgent = workspace::openAgentPage,
                                                     zoomSource = current,
                                                     onCloseThread = onCloseThread,
                                                     modifier = modifier,
                                                     menuDot = !listOpen && TopicList.hasUnread(chats, besides = current.sessionId),
-                                                    onSettings = if (current.blank || isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
+                                                    blank = current.blank,
+                                                    chat = chat,
+                                                    actions = actions,
+                                                    onSettings = if (isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
                                                     // A chat on a connection is shared on its platform, not from here.
                                                     onShare = onShare.takeIf { connection == null },
+                                                    onCall = onCall,
+                                                    call = workspace.headerCall(current),
+                                                    callMotion = callMotion,
                                                     opening = opening,
                                                     tile = shownApp?.let { { size -> AppIcon(workspace, it.id, it.name, size) } },
                                                     // A blank page's app has no chat with it yet: the Agent page.
@@ -370,25 +369,33 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                     entry<Screen.AppChat>(metadata = ScreenMotion.page) { page ->
                                         val chat = page.store
                                         val shownApp = chatApp(workspace, chat) ?: page.app
-                                        val tasks by page.lists.tasks.state.collectAsStateWithLifecycle()
+                                        // Archived from the list pinned beside it, or elsewhere.
+                                        val listed = archived.firstOrNull { it.id == chat.sessionId } ?: chats.firstOrNull { it.id == chat.sessionId }
+                                        val isArchived = listed?.archived == true
                                         ChatScreen(
                                             store = chat,
+                                            footer = if (isArchived) {
+                                                { ArchivedBar(chat.sessionId, actions) }
+                                            } else null,
                                             workspace = workspace,
                                             mainChatApp = shownApp,
                                             // The same header as from the drawer, with Back; its avatar goes back to the app under it.
-                                            header = { modifier, onCloseThread, onShare ->
+                                            header = { modifier, onCloseThread, onShare, onCall ->
                                                 FloatingChatHeader(
                                                     name = shownApp.name,
                                                     line = ActivityLine.of(activity[chat.sessionId]),
                                                     topic = shownApp.name,
-                                                    needsYou = tasks.needsYou,
                                                     onMenu = workspace::back,
                                                     onAgent = { workspace.openAppAgent(page, it) },
                                                     onCloseThread = onCloseThread,
                                                     modifier = modifier,
                                                     zoomSource = chat,
-                                                    onSettings = { workspace.openChatSettings(ChatSettingsRequest(chat.sessionId, appMain = true)) },
+                                                    chat = listed,
+                                                    actions = actions,
+                                                    onSettings = if (isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(chat.sessionId, appMain = true)) } },
                                                     onShare = onShare,
+                                                    onCall = onCall,
+                                                    call = workspace.headerCall(chat),
                                                     tile = { size -> AppIcon(workspace, shownApp.id, shownApp.name, size) },
                                                     onOpenApp = if (ChatApps.opens(shownApp, apps)) { { openApp(shownApp) } } else null,
                                                     backs = true,
@@ -462,9 +469,10 @@ fun ChatScreen(
     /**
      * A header floating over the transcript (a Concierge chat's), in place of the top app bar.
      * While a reply chain is in focus it gets the chain's close action, and once the chat has a
-     * turn to share, the action that opens share mode.
+     * turn to share, the action that opens share mode. Last comes the action that starts a voice
+     * conversation, while the chat offers one.
      */
-    header: (@Composable (Modifier, (() -> Unit)?, (() -> Unit)?) -> Unit)? = null,
+    header: (@Composable (Modifier, (() -> Unit)?, (() -> Unit)?, (() -> Unit)?) -> Unit)? = null,
     /** Drawn in place of the composer, as an archived chat's Unarchive bar. */
     footer: (@Composable () -> Unit)? = null,
     /** A line just above the composer, part of its bar: the "updated" notice. */
@@ -501,6 +509,9 @@ fun ChatScreen(
     var layer by remember(store) { mutableStateOf<ThreadView?>(null) }
     if (thread != null) layer = thread
     ThreadBackHandler(drawerVisible, thread != null, store::closeThread)
+    // Taps on the header's phone, which the composer answers. It has one only while it shows.
+    val callTaps = remember(store) { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+    val offersCall = footer == null && layer == null && workspace.offersConversation(store)
     val share = remember(store) { ShareMode(store.shareLink(), store::shareTurns) }
     // Leaving the chat ends share mode, so a link still being made is revoked.
     DisposableEffect(share) { onDispose(share::cancel) }
@@ -517,7 +528,7 @@ fun ChatScreen(
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
     // On a landscape cover screen the keyboard can push the editor under the header.
-    val compact = LocalWindowInfo.current.containerDpSize.height < WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND.dp
+    val compact = compactHeight()
     val compactEditing = compact && WindowInsets.isImeVisible
     // Share mode: from a message's Share with its turn picked, from the header's with none yet.
     val onShare: (String?) -> Unit = { turn ->
@@ -714,6 +725,7 @@ fun ChatScreen(
                             compactEditing = compactEditing,
                             hold = hold,
                             holdFits = available >= HoldArc.FITS.dp,
+                            callTaps = callTaps,
                             onSent = {
                                 // The guardian's own message brings the list to it. Under a reply chain the
                                 // chat stays where it is; the chain shows the send at its end.
@@ -772,11 +784,20 @@ fun ChatScreen(
             if (sharing) {
                 ShareBar(share)
             } else if (!compactEditing) {
-                header(Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } }, if (layer != null) store::closeThread else null, if (turns.turnOfRow.isEmpty()) null else ({ onShare(null) }))
+                header(
+                    Modifier.onSizeChanged { headerHeight = with(density) { it.height.toDp() } },
+                    if (layer != null) store::closeThread else null,
+                    if (turns.turnOfRow.isEmpty()) null else ({ onShare(null) }),
+                    if (offersCall) ({ callTaps.tryEmit(Unit) }) else null,
+                )
             }
         }
     }
 }
+
+/** The window is a phone on its side, or as low as one. */
+@Composable
+internal fun compactHeight(): Boolean = LocalWindowInfo.current.containerDpSize.height < WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND.dp
 
 /** Scrolls the list (newest at the bottom, laid out upward) to a message's first row. */
 private suspend fun scrollTo(list: LazyListState, state: ChatState, messageId: String) {
@@ -914,6 +935,7 @@ private fun TranscriptRowView(
         )
         is TranscriptRow.Error -> TurnErrorCard(row.error, onSeeUsage = workspace::openSettings)
         is TranscriptRow.Notice -> NoticeLine(row.text)
+        is TranscriptRow.StatusLine -> NoticeLine(row.text)
         is TranscriptRow.ProviderFailure -> Box(card) { ProviderFailureCard(row.part, row.messageId, store, workspace) }
         is TranscriptRow.ProviderOutage -> ProviderOutageNotice(row.part)
         is TranscriptRow.WebOnly -> Line(stringResource(R.string.shown_only_on_web), onOpen = ::openOnWeb)
@@ -931,7 +953,7 @@ private fun TranscriptRowView(
 
 /** Space above a row: bubbles of one run sit close, everything else apart. */
 internal fun rowGap(row: TranscriptRow) = when (row) {
-    TranscriptRow.UnreadDivider, is TranscriptRow.Notice, is TranscriptRow.ProviderOutage -> 14.dp
+    TranscriptRow.UnreadDivider, is TranscriptRow.Notice, is TranscriptRow.StatusLine, is TranscriptRow.ProviderOutage -> 14.dp
     is TranscriptRow.AgentText -> if (row.position == cc.romeos.mobile.chat.Position.Middle || row.position == cc.romeos.mobile.chat.Position.Last) 3.dp else 12.dp
     else -> 12.dp
 }

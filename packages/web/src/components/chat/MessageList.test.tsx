@@ -610,6 +610,25 @@ describe("timeline anchors", () => {
     expect(screen.getByRole("button", { name: "Select message" })).toBeTruthy();
   });
 
+  it("lets a status line be left out of a share", () => {
+    const toggled: string[] = [];
+    const line = {
+      ...commentary("", "a-status"),
+      turnId: "call",
+      content: JSON.stringify([{ type: "status_line", text: { en: "Paused" } }]),
+    };
+    render(
+      settledList([line], {
+        selectedTurns: new Set(["call"]),
+        selectableSessionId: "s-1",
+        onToggleTurn: (turnId) => toggled.push(turnId),
+      }),
+    );
+    expect(screen.getByText("Paused")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /select message/i }));
+    expect(toggled).toEqual(["call"]);
+  });
+
   it("keeps the anchor on a row share mode cannot select", () => {
     // No turnId, so this row is dimmed rather than made selectable — a third
     // render branch, and it still has to carry the anchor.

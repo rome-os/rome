@@ -334,8 +334,8 @@ export async function startConciergeTopicChat(
 
 /**
  * Opens the caller's app main chat with app `appId`
- * (docs/domains/chats.md#app-main-chat): the one they have, else a new one,
- * which the server makes on this first open. Answers it.
+ * (docs/domains/chats.md#app-main-chat): the one they have, unarchived if it
+ * was archived, else a new one, which the server makes on this first open. Answers it.
  */
 export async function openAppMainChat(appId: string): Promise<ConciergeChatDto> {
   const body: ConciergeChatStartRequest = { appId, main: true };

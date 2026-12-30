@@ -27,7 +27,6 @@ const material: PromptMaterial = {
     internalApiBaseUrl: "http://127.0.0.1:4141",
     docsDir: null,
   },
-  installedApps: [{ appId: "weather", description: "Weather lookups" }],
 };
 
 describe("buildPromptPrefix", () => {
@@ -63,14 +62,13 @@ describe("buildPromptPrefix", () => {
       "# Identity",
       "# Runtime Context",
       "# Command Line Tools",
-      "# Installed Apps",
     ]);
   });
 
   it("gives runtime context only to an agent whose policy loads memory", () => {
     const prefix = buildPromptPrefix({ ...agent, name: "envoy" }, material);
     expect(prefix).not.toContain("# Runtime Context");
-    expect(prefix).toContain("# Installed Apps");
+    expect(prefix).toContain("# Command Line Tools");
   });
 
   it("gives an agent that delegates its work the command line tools and only where memory and the docs are", () => {
@@ -81,7 +79,6 @@ describe("buildPromptPrefix", () => {
     expect(prefix).toContain("# Command Line Tools");
     expect(prefix).toContain("run `gh` rather than answering from memory");
     expect(prefix).toContain("`device:` actions");
-    expect(prefix).not.toContain("# Installed Apps");
     const runtime = prefix.split("\n\n---\n\n").find((s) => s.startsWith("# Runtime Context"));
     expect(runtime).toBe(
       [
@@ -108,14 +105,13 @@ describe("buildPromptPrefix", () => {
     ).toBe(task);
   });
 
-  it("gives an agent of one app's visitors no command line tools and no other apps", () => {
+  it("gives an agent of one app's visitors no command line tools", () => {
     const prefix = buildPromptPrefix(
       { ...agent, name: "app-visitor", policy: { loadMemory: false, appOnly: true } },
       material,
     );
     expect(prefix).not.toContain("# Runtime Context");
     expect(prefix).not.toContain("# Command Line Tools");
-    expect(prefix).not.toContain("# Installed Apps");
   });
 
   it("leaves a heading the identity already has", () => {

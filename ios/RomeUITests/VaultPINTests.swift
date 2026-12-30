@@ -50,6 +50,35 @@ final class VaultPINTests: XCTestCase {
         XCTAssertFalse(allow.exists)
     }
 
+    /// One tap on the field, where a finger lands, brings the keyboard up
+    /// after a trip out of the app. It taps the screen, not the element:
+    /// XCUITest finds its own way to an element, and passed while the first
+    /// tap a person made was lost.
+    @MainActor
+    func testFirstTapAfterLeavingTheAppTakesThePIN() {
+        let app = openCard()
+        let field = app.secureTextFields["vault-pin"].firstMatch
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        field.typeText("01234")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        app.activate()
+        XCTAssertTrue(app.wait(for: .runningForeground, timeout: 10))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        // The app zooms back in; a tap during that is lost whatever the field does.
+        Thread.sleep(forTimeInterval: 1)
+        let frame = field.frame
+        app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: frame.midX, dy: frame.midY)).tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the first tap did not focus the PIN field")
+        app.typeText("01234")
+        let allow = app.buttons["Allow for 15 min"].firstMatch
+        XCTAssertFalse(allow.isEnabled, "digits typed before leaving are still there")
+        app.typeText("5")
+        XCTAssertTrue(allow.wait(for: \.isEnabled, toEqual: true, timeout: 5))
+    }
+
     @MainActor
     func testRejectWithoutEnteringAPIN() {
         let app = openCard()

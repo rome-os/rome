@@ -275,7 +275,8 @@
     "close": "关闭",
     "cancel": "取消",
     "openApp": "打开 {{name}}",
-    "openFile": "打开 {{name}}"
+    "openFile": "打开 {{name}}",
+    "pictureUnreadable": "Rome 无法读取这张图片。"
   },
   "senderParticipant": "某人",
   "senderGuardian": "守护者",
@@ -299,9 +300,9 @@
     "sessionModel": "会话模型：{{model}}",
     "sessionModelWithEffort": "会话模型：{{model}}，推理强度：{{effort}}",
     "more": "更多操作",
-    "archive": "归档对话",
+    "archive": "归档",
     "unarchive": "取消归档",
-    "delete": "删除对话",
+    "delete": "删除",
     "deleteConfirm": "永久删除该对话？此操作无法撤销。"
   },
   "archived": {
@@ -862,7 +863,6 @@
     "hangUp": "结束",
     "fold": "收起",
     "unfold": "展开",
-    "took": "语音对话 {{time}}",
     "state": {
       "connecting": "正在接通",
       "reconnecting": "重连中",
@@ -1046,6 +1046,7 @@
   },
   "chatHeader": {
     "menu": "聊天菜单",
+    "share": "分享",
     "project": "项目 · {{name}}",
     "nextModel": "下次回答：{{model}}"
   },

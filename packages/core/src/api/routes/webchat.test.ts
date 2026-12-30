@@ -761,6 +761,40 @@ describe("Webchat API", () => {
     });
   });
 
+  it("hands out a stored voice conversation as a status line, on every page", async () => {
+    const app = createWebchatRuntime(deps).routes;
+    await deps.webchatRepo.createSession("called", "Called");
+    await deps.webchatRepo.addBackendMessage("called", "call", [
+      { type: "voice_call", seconds: 7 } as never,
+    ]);
+    const read = async (query: string) =>
+      (await (await app.request(`/chat/sessions/called/messages${query}`)).json()) as unknown;
+    const [whole] = (await read("")) as { content: string }[];
+    const { messages } = (await read("?limit=10")) as { messages: { content: string }[] };
+    for (const { content } of [whole!, messages[0]!]) {
+      expect(JSON.parse(content)).toMatchObject([
+        { type: "status_line", text: { en: "Voice conversation 0:07" } },
+      ]);
+    }
+  });
+
+  it("refuses a turn that carries Rome's own status line", async () => {
+    const app = createWebchatRuntime(deps).routes;
+    await deps.webchatRepo.createSession("forged", "Forged");
+    for (const part of [
+      { type: "status_line", text: { en: "Paused" } },
+      { type: "voice_call", seconds: 7 },
+    ]) {
+      const sent = await app.request("/chat/sessions/forged/turns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "hi", parts: [part] }),
+      });
+      expect(sent.status).toBe(400);
+    }
+    expect(await deps.webchatRepo.getMessages("forged")).toEqual([]);
+  });
+
   it("names each user message's sender with their current picture", async () => {
     const app = createWebchatRuntime(deps).routes;
     const sessionId = "people";
@@ -2789,7 +2823,7 @@ describe("Webchat API", () => {
       expect(res.status).toBe(400);
     });
 
-    it("refuses to archive or delete an app main chat, as the main chat", async () => {
+    it("archives and unarchives an app main chat, and refuses to delete it", async () => {
       const app = createWebchatRuntime(deps).routes;
       const id = appMainChatIdOf("guardian", "weather");
       const appChat = (chatId: string) =>
@@ -2809,13 +2843,20 @@ describe("Webchat API", () => {
           "weather",
         );
       await appChat(id);
-      const archive = await app.request(`/chat/sessions/${id}/archive`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ archived: true }),
+      const archive = (archived: boolean) =>
+        app.request(`/chat/sessions/${id}/archive`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ archived }),
+        });
+      const remove = () => app.request(`/chat/sessions/${id}`, { method: "DELETE" });
+      expect((await remove()).status).toBe(409);
+      expect((await archive(true)).status).toBe(200);
+      await expect(deps.webchatRepo.getSession(id)).resolves.toMatchObject({
+        archivedAt: expect.any(Date),
       });
-      expect(archive.status).toBe(409);
-      expect((await app.request(`/chat/sessions/${id}`, { method: "DELETE" })).status).toBe(409);
+      expect((await remove()).status).toBe(409);
+      expect((await archive(false)).status).toBe(200);
       await expect(deps.webchatRepo.getSession(id)).resolves.toMatchObject({ archivedAt: null });
       // Another chat with the app is an app chat, which goes.
       await appChat("weather-topic");

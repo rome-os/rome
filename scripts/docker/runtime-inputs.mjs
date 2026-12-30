@@ -8,6 +8,8 @@ export const rootFiles = [
   ".dockerignore",
   "Caddyfile",
   "Dockerfile",
+  // The web build imports it, outside every package below.
+  "design/colors.json",
   "package.json",
   "pnpm-lock.yaml",
   "sshd_config",

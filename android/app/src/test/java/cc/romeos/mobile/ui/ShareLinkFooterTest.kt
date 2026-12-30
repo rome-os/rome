@@ -90,7 +90,7 @@ class ShareLinkFooterTest {
     @Test fun theHeadersMenuOpensShareMode() {
         val chosen = mutableListOf<String>()
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
-            host.get().setContent { RomeTheme { ChatHeaderActions("Trip", needsYou = false, onAgent = {}, onSettings = {}, onShare = { chosen += "share" }) } }
+            host.get().setContent { RomeTheme { ChatHeaderActions("Trip", onAgent = {}, onSettings = {}, onShare = { chosen += "share" }) } }
             compose.onNodeWithContentDescription("More options").performClick()
             compose.onNodeWithText("Share", useUnmergedTree = true).performClick()
             compose.waitForIdle()

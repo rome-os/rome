@@ -21,8 +21,13 @@ final class VoiceDictation {
     private let session: URLSession
     private let sender = AudioSender()
     private let stopTiming: VoiceStopTiming
+    /// How long the start took, step by step.
+    private(set) var timing: VoiceInputTiming
     /// The stop's interval has run: the microphone is already released.
     private var stopTimed = false
+    /// The microphone is starting, and what a stop meanwhile left to do after it.
+    private var starting = false
+    private var afterStart: (() -> Void)?
     private var task: URLSessionWebSocketTask?
     private var settled = ""
     private var pending = ""
@@ -32,11 +37,12 @@ final class VoiceDictation {
     private var stopTimer: Task<Void, Never>?
     private var path: NWPathMonitor?
 
-    init(request: URLRequest, source: VoiceAudioSource, session: URLSession = .shared, stopTiming: VoiceStopTiming = SignpostStopTiming(), handlers: Handlers) {
+    init(request: URLRequest, source: VoiceAudioSource, session: URLSession = .shared, stopTiming: VoiceStopTiming = SignpostStopTiming(), timing: VoiceInputTiming = VoiceInputTiming(), handlers: Handlers) {
         self.request = request
         self.source = source
         self.session = session
         self.stopTiming = stopTiming
+        self.timing = timing
         self.handlers = handlers
     }
 
@@ -53,20 +59,32 @@ final class VoiceDictation {
             sender.attach(socket)
             socket.resume()
             sender.send(text: VoiceInputWire.start(sampleRate: VoiceInputWire.sampleRate))
+            starting = true
             do {
                 let sender = sender
-                try source.start(onChunk: { chunk in sender.send(audio: chunk) }, onLost: { [weak self] in
+                let start = try await source.start(onChunk: { chunk in sender.send(audio: chunk) }, onLost: { [weak self] in
                     self?.finish(VoiceInputStop(reason: .microphoneFailed))
                 })
+                timing.captured(start)
+                started()
             } catch {
+                started()
                 return finish(VoiceInputStop(reason: .microphoneFailed))
             }
-            handlers.onCapture()
+            // It may have ended, or been stopped, while the microphone started.
+            guard !done else { return }
+            if !stopping { handlers.onCapture() }
             // The first word from the instance also waits for the handshake.
             heardFromRome(within: VoiceInputWire.quietLimit + .seconds(5))
             receive(socket)
             watchNetwork()
         }
+    }
+
+    private func started() {
+        starting = false
+        afterStart?()
+        afterStart = nil
     }
 
     /// Stops listening and waits for the rest of the text.
@@ -75,9 +93,11 @@ final class VoiceDictation {
         stopping = true
         // Nothing went out yet: nothing more can come back.
         guard task != nil else { return }
-        releaseMicrophone(cause: "guardian") { source.finish() }
-        sender.send(text: VoiceInputWire.stop)
-        sender.endAudio()
+        releaseMicrophone(cause: "guardian", source.finish) { [weak self] in
+            guard let self, !self.done else { return }
+            self.sender.send(text: VoiceInputWire.stop(self.timing))
+            self.sender.endAudio()
+        }
         stopTimer = Task { [weak self] in
             try? await Task.sleep(for: VoiceInputWire.stopTimeout)
             guard !Task.isCancelled else { return }
@@ -104,18 +124,28 @@ final class VoiceDictation {
         handlers.onDone(heard, stop)
     }
 
-    /// Times the stop from here until `release` has returned, which stops the
-    /// capture and deactivates the audio session. Once per dictation.
-    private func releaseMicrophone(cause: String, _ release: () -> Void) {
-        guard !stopTimed else { return release() }
+    /// A hold is on: its arc shows from the next frame.
+    func held() { timing.held() }
+
+    /// Times the stop from here until `release` is done, which stops the
+    /// capture and deactivates the audio session. Once per dictation. `release`
+    /// never waits; what follows it does, for a start still under way, whose
+    /// time the log and the `stop` message tell.
+    private func releaseMicrophone(cause: String, _ release: (@escaping @MainActor () -> Void) -> Void, then: @escaping @MainActor () -> Void = {}) {
+        guard !stopTimed else { return release(then) }
         stopTimed = true
         stopTiming.begin(cause: cause)
-        release()
-        stopTiming.end()
+        release {
+            let end = {
+                self.stopTiming.end(self.timing)
+                then()
+            }
+            if self.starting { self.afterStart = end } else { end() }
+        }
     }
 
     private func teardown(cause: String) {
-        releaseMicrophone(cause: cause) { source.close() }
+        releaseMicrophone(cause: cause, source.close)
         sender.endAudio()
         quiet?.cancel()
         stopTimer?.cancel()

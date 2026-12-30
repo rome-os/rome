@@ -242,6 +242,15 @@
     "failed": "失敗",
     "failedAriaLabel": "{{name}}，上次執行失敗"
   },
+  "broken": {
+    "badge": "需要處理",
+    "ariaLabel": "{{name}}，可能收不到觸發它的事件",
+    "title": "此例行工作可能收不到觸發它的事件",
+    "not_connected": "{{service}} 未連線。",
+    "broken": "{{service}} 需要重新連線。",
+    "missing_scope": "{{service}} 已連線，但缺少所需的權限。",
+    "openConnections": "開啟連線"
+  },
   "failedLine": "上次執行失敗 · {{when}}",
   "footer": {
     "next": "下次執行 {{when}}",

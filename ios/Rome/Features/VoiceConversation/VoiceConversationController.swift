@@ -5,6 +5,8 @@ import UIKit
 /// Where a voice conversation's words show: the chat it talks in.
 @MainActor
 protocol VoiceConversationWords: AnyObject {
+    /// A voice conversation talks in the chat now.
+    var voiceTalks: Bool { get set }
     /// The guardian's words not sent yet, as they grow; empty shows none.
     func voiceHeard(_ words: String)
     /// Rome sent the guardian's turn to the chat as the message `inputId`.
@@ -27,8 +29,14 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
     private(set) var active = false
     private(set) var state: VoiceConversationState = .listening
     private(set) var muted = false
-    /// The chat the conversation talks in, or the last one did: its field
-    /// shows the controls, and the notice of how it ended.
+    private(set) var connection: VoiceConversationConnection = .connecting
+    /// When Rome first answered; nil while the call is still being made.
+    private(set) var startedAt: Date?
+    /// The card in the chat's header is folded into the avatar. A new
+    /// conversation starts with it open.
+    private(set) var folded = false
+    /// The chat the conversation talks in, or the last one did: its header
+    /// shows the card, and its field the notice of how it ended.
     private(set) var chatId: String?
     /// A new topic chat's conversation is making its chat: `chatId` is the
     /// blank page's draft key until then, which no page can be returned to.
@@ -39,7 +47,6 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
     @ObservationIgnored private let noticeTimer: VoiceNoticeTimer
     @ObservationIgnored private let makeAudio: @MainActor () -> VoiceConversationAudio
     @ObservationIgnored private var conversation: VoiceConversation?
-    @ObservationIgnored private var audio: VoiceConversationAudio?
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
     /// The Lock Screen and Dynamic Island's sign that a conversation runs.
     @ObservationIgnored private let presence: VoiceConversationPresence
@@ -50,7 +57,13 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
     /// Counts starts, so a chat made for one conversation never lands on a later one.
     @ObservationIgnored private var starts = 0
     /// The chat that shows the guardian's words as they are heard, then sent.
-    @ObservationIgnored weak var words: VoiceConversationWords?
+    @ObservationIgnored weak var words: VoiceConversationWords? {
+        didSet {
+            guard oldValue !== words else { return }
+            oldValue?.voiceTalks = false
+            words?.voiceTalks = true
+        }
+    }
     /// What Rome has heard of the guardian's turn, not sent yet.
     @ObservationIgnored private var heard = ""
 
@@ -94,6 +107,9 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         notice = nil
         noticeTimer.cancel()
         state = .listening
+        connection = .connecting
+        startedAt = nil
+        folded = false
         muted = false
         active = true
         // In front, the screen stays on while the conversation runs.
@@ -103,7 +119,6 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         presence.show()
         remote.current = self
         let audio = makeAudio()
-        self.audio = audio
         // The made chat is where the conversation's controls and words go.
         var make: (@MainActor () async -> String?)?
         if let makeChat {
@@ -128,7 +143,8 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
                 onState: { [weak self] state in self?.changed(state) },
                 onEnded: { [weak self] reason in self?.ended(reason) },
                 onHeard: { [weak self] words in self?.heardSoFar(words) },
-                onTurn: { [weak self] text, inputId in self?.words?.voiceTurnSent(text, inputId: inputId) }
+                onTurn: { [weak self] text, inputId in self?.words?.voiceTurnSent(text, inputId: inputId) },
+                onConnection: { [weak self] connection in self?.connected(connection) }
             )
         )
         self.conversation = conversation
@@ -138,6 +154,12 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
 
     /// The guardian's End.
     func end() { conversation?.end() }
+
+    /// Folds the card into the header's avatar, or opens it again.
+    func setFolded(_ folded: Bool) {
+        guard active else { return }
+        self.folded = folded
+    }
 
     func toggleMute() {
         setMuted(!muted)
@@ -150,13 +172,6 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         self.muted = muted
         conversation.setMuted(muted)
         presence.setMuted(muted)
-    }
-
-    /// How loud whoever is talking is, 0 to 1: Rome while it speaks, the guardian otherwise.
-    func level() -> Float {
-        guard active, let audio else { return 0 }
-        if state == .speaking { return audio.replyLevel }
-        return muted ? 0 : audio.microphoneLevel
     }
 
     /// `chat`'s field is back on screen, perhaps with a new store: the words
@@ -191,6 +206,15 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         showHeard()
     }
 
+    func connected(_ connection: VoiceConversationConnection) {
+        guard connection != self.connection else { return }
+        self.connection = connection
+        if connection == .connected, startedAt == nil { startedAt = .now }
+        if connection == .reconnecting {
+            UIAccessibility.post(notification: .announcement, argument: String(localized: "Reconnecting"))
+        }
+    }
+
     func heardSoFar(_ words: String) {
         heard = words
         showHeard()
@@ -209,11 +233,12 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         if reason == .chatRefused { words?.voiceTurnsRefused() }
         words = nil
         conversation = nil
-        audio = nil
         active = false
         makingChat = false
         muted = false
         state = .listening
+        // `connection` and `startedAt` stay until the next start: the card
+        // still shows the time as it shrinks away.
         UIApplication.shared.isIdleTimerDisabled = false
         presence.hide()
         remote.release(self)

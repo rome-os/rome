@@ -148,9 +148,9 @@ function emberLight(token: string): string {
 // ─── The mapping DESIGN.md's prose states ─────────────────────────────────────
 
 const COLOR_SEMANTICS: Record<string, readonly string[]> = {
-  // "The brand. The `brand` token under Ember and Ash"
-  "coral-ember": ["brand"],
-  "rust-ember": ["primary", "primary-text"], // "The one interactive accent in light mode"
+  // "The single-hue orange accent (`--orange-400`), shared by `primary` and `brand`"
+  "coral-ember": ["primary", "brand"],
+  "rust-ember": ["primary-text"], // "The same hue darkened (`--orange-600`) for light-mode links"
   "burnt-ember": ["primary-hover"], // "the `primary-hover` token"
   "ember-flare": ["ring", "info"], // "The focus ring under Ember and the Ember `info` mark"
   "linen-canvas": ["background"], // "The generic dashboard ground"

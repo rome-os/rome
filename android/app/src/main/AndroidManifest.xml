@@ -11,7 +11,16 @@
     <!-- It goes on with the screen locked or another app in front, and its notification mutes and ends it. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- The phone's connection to Rome goes on in the background, and its notification says so. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- Calendar in Settings › Connections: asked for when the guardian connects it (node/CalendarCapability.kt). -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <uses-permission android:name="android.permission.WRITE_CALENDAR" />
+    <!-- The share-location card (ui/LocationShare.kt): asked for on Share, and read once for that press. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- The app installs its own updates from its GitHub releases (update/AppUpdater.kt). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Android 12 and later install those updates without asking, once Rome installed the app itself. -->
@@ -68,6 +77,17 @@
             android:name=".voice.ConversationService"
             android:exported="false"
             android:foregroundServiceType="microphone" />
+
+        <!-- specialUse: no other type fits a lasting connection to a server, and dataSync is cut off after six hours a day. -->
+        <service
+            android:name=".node.PhoneService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="true">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the connection the user turned on, over which the user's own Rome asks this device for what they allowed." />
+        </service>
 
         <service
             android:name=".ui.PdfService"

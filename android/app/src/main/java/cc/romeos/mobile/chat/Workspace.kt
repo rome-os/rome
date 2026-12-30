@@ -112,7 +112,7 @@ class Workspace(
     val voiceProblem: StateFlow<String?> = _voiceProblem.asStateFlow()
 
     private val _voiceConversation = MutableStateFlow(false)
-    /** Whether this Rome offers a voice conversation: an empty message field shows its button. */
+    /** Whether this Rome offers a voice conversation: a chat's header shows its phone. */
     val voiceConversation: StateFlow<Boolean> = _voiceConversation.asStateFlow()
 
     /** The Rome's one voice conversation, which goes on whatever is on screen. */
@@ -235,7 +235,7 @@ class Workspace(
     /** The Agent page's tab, kept after the page closes, so the page draws it while it slides away. */
     val agentTab: StateFlow<AgentTab> = _agentTab.asStateFlow()
 
-    /** The Concierge chat's task list on screen: it lights the header's Tasks dot. */
+    /** The Concierge chat's task list, for its Agent page. */
     private val _tasks = MutableStateFlow<TaskListStore?>(null)
     val tasks: StateFlow<TaskListStore?> = _tasks.asStateFlow()
 
@@ -436,8 +436,8 @@ class Workspace(
             leaving.remove(held)?.cancel()
             return held
         }
-        return if (concierge) ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead)
-        else ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts)
+        if (!concierge) return ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts)
+        return ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead, voiceTalks = { calls?.call?.value?.runsIn(chatId) == true })
     }
 
     private fun begin(store: ChatStore, empty: Boolean = false) {
@@ -497,6 +497,7 @@ class Workspace(
         setChats(TopicList.added(_chats.value, chat))
         // The next launch, offline too, lists it.
         keepLaunch()
+        blank.composer.moveTo(chat.id)
         val store = storeOf(chat.id)
         when {
             closed -> store.stop()
@@ -906,22 +907,34 @@ class Workspace(
     fun closePage(page: AppPage) = setPages(_pages.value.filterNot { it is Screen.Web && it.page === page })
 
     /**
-     * The app's chat button: its main chat on top, made on the server at its first open while the
-     * button turns; nothing once the app's page `from` has closed meanwhile. A chat already on the
-     * stack is the same store; the chat right under the app has the app close onto it.
+     * The app's chat button: its main chat on top, while the button turns. The server makes it at
+     * its first open and unarchives an archived one, so the chat shows only once the server has
+     * answered: the phone's list may not know yet that it was archived elsewhere. When the server
+     * cannot be asked, a listed chat still opens, as any chat does offline. Nothing opens once the
+     * app's page `from` has closed meanwhile. A chat already on the stack is the same store; the
+     * chat right under the app has the app close onto it.
      */
     fun openAppChat(app: InstalledApp, from: AppPage, then: (ChatStore) -> Unit = {}) {
         if (_appChatOpening.value != null) return
         val listed = _chats.value.firstOrNull { it.appMain && it.appId == app.id }?.id
-        if (listed != null) return showAppChat(app, from, listed, then)
         _appChatOpening.value = app.id
         scope.launch {
-            val chat = runCatching { api.openAppMainChat(app.id) }.getOrNull()
-            _appChatOpening.value = null
-            if (chat == null || closed) return@launch
-            listChanged += 1
-            setChats(TopicList.added(_chats.value, chat))
-            showAppChat(app, from, chat.id, then)
+            try {
+                val chat = runCatching { api.openAppMainChat(app.id) }.getOrNull()
+                val chatId = chat?.id ?: listed
+                if (chatId == null || closed) return@launch
+                if (chat != null) {
+                    listChanged += 1
+                    _archived.value = _archived.value.filter { it.id != chat.id }
+                    // One already listed keeps its pin and place.
+                    if (_chats.value.none { it.id == chat.id }) setChats(TopicList.added(_chats.value, chat))
+                }
+                // Its pin and place, or whether it is archived, come with the list.
+                if (listed == null || chat == null) refreshChats()
+                showAppChat(app, from, chatId, then)
+            } finally {
+                _appChatOpening.value = null
+            }
         }
     }
 

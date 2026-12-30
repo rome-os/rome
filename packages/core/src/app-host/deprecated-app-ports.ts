@@ -236,8 +236,7 @@ export function deprecatedRepositoriesFor(
   };
 }
 
-/** The Connector's actions that only pass a call on to core. Agents are still
- *  given them (https://github.com/rome-os/rome/issues/3552). */
+/** The Connector's actions that only pass a call on to core. */
 const FORWARDERS = new Set([
   "connector:connector_github_subscribe",
   "connector:connector_github_unsubscribe",

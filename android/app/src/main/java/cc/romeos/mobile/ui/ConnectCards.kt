@@ -79,7 +79,7 @@ private fun ConnectCardFrame(
     }
 }
 
-/** A card's capsule action, 32 high: filled for the one step it asks, quiet (iOS `fill`) for a retry. */
+/** A card's capsule action, 32 high: filled for the one step it asks, quiet (iOS `fill`) for a retry or a step on GitHub. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CardAction(text: String, weight: FontWeight, quiet: Boolean = false, onClick: () -> Unit) {
@@ -123,7 +123,8 @@ private fun CardState(text: String, busy: Boolean) {
 
 /**
  * The Concierge's card to connect a service: its mark, its name, and one button that connects
- * it on this phone, in a Custom Tab. Once it works, Rome tells the chat, which goes on. A
+ * it on this phone, in a Custom Tab. Once it works, Rome tells the chat, which goes on. GitHub
+ * works once repositories are picked: until then the button opens GitHub's page for them. A
  * service Rome Cloud cannot connect from here says why and points to Settings › Connections.
  */
 @Composable
@@ -139,6 +140,8 @@ fun ConnectCard(row: TranscriptRow.Connect, workspace: Workspace) {
     val subline: Pair<String, Boolean>? = when {
         unavailable != null -> unavailable to false
         phase is CardConnect.Connected -> phase.account?.let { it to false }
+        phase is CardConnect.PickRepositories -> stringResource(R.string.connect_pick_repositories) to false
+        phase is CardConnect.ReachedOther -> otherAccountWords(phase.other) to true
         phase is CardConnect.Failed -> failedWords(phase) to true
         else -> null
     }
@@ -158,7 +161,13 @@ fun ConnectCard(row: TranscriptRow.Connect, workspace: Workspace) {
                         Text(stringResource(R.string.settings), style = CardText.body, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.tertiary)
                     }
                 } else {
-                    CardAction(stringResource(if (phase is CardConnect.Failed) R.string.try_again else R.string.connect), FontWeight.Medium) {
+                    val picks = phase is CardConnect.PickRepositories
+                    val label = when {
+                        picks -> R.string.connect_open_github
+                        phase == CardConnect.Idle -> R.string.connect
+                        else -> R.string.try_again
+                    }
+                    CardAction(stringResource(label), FontWeight.Medium, quiet = picks) {
                         cards.connect(row.part, row.key, row.sessionId)
                     }
                 }
@@ -184,6 +193,7 @@ private fun failedWords(phase: CardConnect.Failed): String = phase.reason ?: str
         CardConnect.Why.Unavailable -> R.string.connect_unavailable
         CardConnect.Why.DidNotStart -> R.string.connection_did_not_start
         CardConnect.Why.CannotStartHere -> R.string.connection_cannot_start_here
+        CardConnect.Why.OnTheWeb -> R.string.connection_finish_on_web
     },
 )
 

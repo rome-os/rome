@@ -5,7 +5,9 @@ description: |
   "send a slack message", "run a supabase query", "list neon branches") and
   return the matching tools — slug, description, owning toolkit, and input
   schema. Use this to discover the exact slug a workflow or agent step should
-  run; never invent slugs. Optionally scope the search to one toolkit (e.g.
+  run; never invent slugs. Otter.ai (otter_ai_mcp) works only through these
+  tools, and Freshdesk best does: run what you find with
+  connector:connector_tool_execute. Optionally scope the search to one toolkit (e.g.
   github, supabase, neon) and cap the result count.
 entry: ./index.ts
 complexity: simple

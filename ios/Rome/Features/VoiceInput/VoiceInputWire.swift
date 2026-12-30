@@ -151,7 +151,7 @@ enum VoiceInputWire {
     static let stopTimeout: Duration = .seconds(20)
 
     static func start(sampleRate: Int) -> String { #"{"type":"start","sampleRate":\#(sampleRate)}"# }
-    static let stop = #"{"type":"stop"}"#
+    static func stop(_ timing: VoiceInputTiming) -> String { #"{"type":"stop","timing":\#(timing.json)}"# }
 }
 
 /// Spoken text as it lands at the cursor, the way a guardian typing it would:

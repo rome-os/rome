@@ -14,6 +14,7 @@ let routines: RoutinesRepository;
 let deps: RoutineToolDeps;
 let finishRun: () => void;
 const routineEngine = {
+  brokenReason: () => undefined,
   activate: rs.fn(async () => {}),
   deactivate: rs.fn(async () => {}),
   runNow: rs.fn(

@@ -1,5 +1,5 @@
 // Finding things in a catalog: the regex query an agent searches with, its
-// ranking and its limit. Actions and skills share them.
+// ranking and its limit. Actions, skills and events share them.
 
 const DEFAULT_SEARCH_LIMIT = 10;
 export const MAX_SEARCH_LIMIT = 25;
@@ -73,4 +73,27 @@ export function createSearchMatcher(queryText: string): ((text: string) => boole
 
   const regex = compileSearchRegex(trimmed);
   return (text) => matchesRegex(regex, text);
+}
+
+/** The entries with one of `texts` matching the query, up to the limit. A match in the name
+ *  ranks above one in the description, which ranks above any other. Equals come by name, and
+ *  so does everything for an empty query. */
+export function searchCatalog<Entry>(
+  catalog: readonly Entry[],
+  queryText: string,
+  limit: number | undefined,
+  textOf: (entry: Entry) => { name: string; description: string; texts: readonly string[] },
+): Entry[] {
+  const matches = createSearchMatcher(queryText);
+  return catalog
+    .map((entry) => ({ entry, ...textOf(entry) }))
+    .filter(({ texts }) => !matches || texts.some(matches))
+    .map(({ entry, name, description }) => ({
+      entry,
+      name,
+      score: (matches?.(name) ? 5 : 0) + (matches?.(description) ? 3 : 0),
+    }))
+    .sort((left, right) => right.score - left.score || left.name.localeCompare(right.name))
+    .slice(0, normalizeSearchLimit(limit))
+    .map(({ entry }) => entry);
 }

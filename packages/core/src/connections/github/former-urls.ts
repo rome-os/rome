@@ -60,6 +60,8 @@ export function githubFormerUrls({
 }: GithubFormerUrlsDeps) {
   const outside = AsyncLocalStorage.snapshot();
   let started = false;
+  /** Whose the events are: Rome had one account when it gave these URLs out. */
+  const accountNow = () => connections.list().find(({ service }) => service === "github")?.account;
 
   return {
     /** Call it once routines listen: an event published before that would reach none of them. */
@@ -67,8 +69,16 @@ export function githubFormerUrls({
       started = true;
       if (store.secret()) claimMailbox();
       try {
+        const account = accountNow();
         for (const { id, topic, payload } of store.owed(new Date()))
-          outside(() => publish({ name: topic, source: PUBLISHER, id, payload }));
+          outside(() =>
+            publish({
+              name: topic,
+              source: PUBLISHER,
+              id,
+              payload: account === undefined ? payload : { ...payload, account },
+            }),
+          );
       } catch (error) {
         log.error("events the Connector owed not all published", { error: String(error) });
       }
@@ -89,7 +99,7 @@ export function githubFormerUrls({
       if (event === "ping") return "taken";
       // Published as Connections does, so a delivery that also comes to the connection's own
       // URL is a repeat.
-      const account = connections.list().find(({ service }) => service === "github")?.account;
+      const account = accountNow();
       outside(() =>
         publish({
           name: `provider:event:github.${event.name}`,

@@ -28,9 +28,9 @@ import Testing
         #expect(!space.isMainChat("topic-1"))
     }
 
-    /// New app on a visitor's Apps screen asks the visitor's own main chat,
-    /// never the guardian's `concierge`.
-    @Test func aVisitorsNewAppGoesToTheirOwnChat() async {
+    /// What a visitor sends goes to the visitor's own main chat, never the
+    /// guardian's `concierge`.
+    @Test func aVisitorsMessageGoesToTheirOwnChat() async {
         let backend = FakeBackend()
         backend.mainChat = ConciergeSessionInfo(id: Self.visitorChat, unread: 0)
         backend.identity = .success(AccountIdentity(name: "Visitor", isGuardian: false))
@@ -38,11 +38,9 @@ import Testing
         await space.readRole()
         await space.openConcierge()
         #expect(space.isVisitor)
-        // What Apps' onStart does, then the composer's send.
-        space.composerPrefills[conciergeChatID] = AppIdea.habitTracker.prompt
-        space.concierge.send(space.composerPrefills[conciergeChatID] ?? "")
+        space.concierge.send("Plan my week")
         try? await Task.sleep(for: .milliseconds(50))
-        #expect(backend.calls.contains("send \(Self.visitorChat) \(AppIdea.habitTracker.prompt)"))
+        #expect(backend.calls.contains("send \(Self.visitorChat) Plan my week"))
         #expect(!backend.calls.contains { $0.hasPrefix("send \(conciergeChatID) ") })
     }
 
