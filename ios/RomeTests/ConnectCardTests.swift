@@ -346,6 +346,17 @@ private let composio = MessagePart.ConnectEntry.composio(
         #expect(store.connectPhases["m:0"] == .connected(account: nil))
     }
 
+    /// Said before that account's repositories are picked.
+    @Test func gitHubReconnectedToAnotherAccountSaysSoFirst() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("github_app", state: "broken", id: "g-1", account: "lin-dev")]]
+        signIn("/api/connections/g-1/start", done: ["connectionId": .string("g-2"), "insteadOf": .string("g-1")], on: backend)
+        backend.replies["/api/connections"] = [accounts("github_app", ("g-1", "lin-dev", true), ("g-2", "work", false))]
+        #expect(await runner(backend, FakeBrowser()).run(service: "github_app", chatId: nil)
+            == .failed(String(localized: "Connected to \("work") instead. \("lin-dev") was not reconnected.")))
+        #expect(backend.connectCalls.filter { $0.path == "/api/connections" }.count == 1)
+    }
+
     @Test func aReconnectToAnotherAccountSaysSo() async {
         let backend = FakeBackend()
         backend.connectorReads = [[entry("microsoft", state: "broken", id: "m-1", account: "lin@example.com")]]
@@ -366,6 +377,7 @@ private let composio = MessagePart.ConnectEntry.composio(
         card.sleep = { _ in await browser.dismiss() }
         #expect(await card.run(service: "google", chatId: "c") == .idle)
         #expect(backend.connectCalls.filter { $0.path == "/api/setups/s-1" }.count == 1)
+        #expect(backend.connectCalls.last?.path == "/api/setups/s-1/cancel", "Settings would take it up, and wake this chat")
     }
 
     /// Closed right after signing in, while the instance still finishes.

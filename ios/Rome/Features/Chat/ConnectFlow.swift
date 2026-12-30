@@ -158,43 +158,72 @@ struct SetupRunner {
             }
         }
         var opened: String?
-        var closed = false
-        var readsLeft = ConnectTiming.checkingAttempts
         for attempt in 0...ConnectTiming.attempts {
-            switch step {
-            case .done(let grant):
-                guard kind == ConnectRunner.gitHubApp, let id = grant.connectionId else { return .connected(grant, install: .done) }
-                return .connected(grant, install: await waitForInstall(id))
-            case .failed(let reason): return .failed(reason)
-            case .cancelled: return .closed
-            case .onTheWeb: return .onTheWeb
-            // Left before the sign-in was done.
-            case .openPage where closed: return .closed
-            case .openPage(let page) where page != opened:
+            if let end = await outcome(of: step, kind: kind) { return end }
+            if case .openPage(let page) = step, page != opened {
                 guard let url = ConnectRunner.webURL(page, origin: backend.origin) else { return notStarted }
                 browser.open(url)
                 opened = page
-            case .openPage, .wait: break
             }
-            guard attempt < ConnectTiming.attempts else { break }
-            if closed {
-                // Signed in, then closed: the instance is still finishing.
-                guard readsLeft > 0 else { return .closed }
-                readsLeft -= 1
-            }
-            if closed || opened == nil {
+            guard attempt < ConnectTiming.attempts, !Task.isCancelled else { break }
+            if opened == nil {
                 await sleep(ConnectTiming.interval)
-            } else {
-                closed = await browser.closed(within: ConnectTiming.interval, sleep: sleep)
+            } else if await browser.closed(within: ConnectTiming.interval, sleep: sleep) {
+                let last = await lastStep(cid)
+                if let last, let end = await outcome(of: last, kind: kind) { return end }
+                // Left before signing in. A setup started for a chat ends too:
+                // one that Settings took up later would tell that chat.
+                if chatId != nil, case .openPage = last {
+                    _ = try? await backend.connectCall(method: "POST", apiPath: "\(Self.path(cid))/cancel", body: nil)
+                }
+                return .closed
             }
             if Task.isCancelled { return .closed }
-            if let read = try? await backend.connectCall(method: "GET", apiPath: "/api/setups/\(ServiceConnectionsStore.segment(cid))", body: nil), read.ok {
-                step = SetupStep(state: read.body["state"])
-            } else if closed {
-                step = .wait
-            }
+            if let read = try? await read(cid) { step = read }
         }
-        return .failed(nil)
+        return Task.isCancelled ? .closed : .failed(nil)
+    }
+
+    private static func path(_ cid: String) -> String { "/api/setups/\(ServiceConnectionsStore.segment(cid))" }
+
+    /// The setup's step now, or nil for one the instance does not answer.
+    private func read(_ cid: String) async throws -> SetupStep? {
+        let reply = try await backend.connectCall(method: "GET", apiPath: Self.path(cid), body: nil)
+        return reply.ok ? SetupStep(state: reply.body["state"]) : nil
+    }
+
+    /// Where the setup stands once the guardian closed its page. They may have
+    /// finished just before, so one the instance still works on is read a
+    /// little longer. Nil when it cannot be read.
+    private func lastStep(_ cid: String) async -> SetupStep? {
+        var unread = 0
+        for _ in 0..<ConnectTiming.checkingAttempts {
+            do {
+                let step = try await read(cid)
+                if step != .wait { return step }
+            } catch {
+                unread += 1
+                if unread > ConnectTiming.readsAfterClosing { return nil }
+            }
+            if Task.isCancelled { return nil }
+            await sleep(ConnectTiming.interval)
+        }
+        return nil
+    }
+
+    /// What a step ends the run with; nil while it goes on.
+    private func outcome(of step: SetupStep, kind: String) async -> Outcome? {
+        switch step {
+        case .done(let grant):
+            // Another account than the one asked for is said first: its
+            // repositories are a step of their own.
+            guard kind == ConnectRunner.gitHubApp, grant.insteadOf == nil, let id = grant.connectionId else { return .connected(grant, install: .done) }
+            return .connected(grant, install: await waitForInstall(id))
+        case .failed(let reason): return .failed(reason)
+        case .cancelled: return .closed
+        case .onTheWeb: return .onTheWeb
+        case .openPage, .wait: return nil
+        }
     }
 
     /// Waits until the account of Rome's GitHub App has repositories, and
@@ -358,12 +387,13 @@ struct ConnectRunner {
     }
 
     /// Reads the list until the service works, then tells `chatId`. Stops
-    /// once the guardian closes the page, when one was opened.
+    /// soon after the guardian closes the page, when one was opened.
     private func watch(_ service: String, origin: String?, connectionId: String? = nil, chatId: String?) async -> ConnectPhase {
         let shows = browser.isOpen
+        var closed = false
+        var readsLeft = ConnectTiming.readsAfterClosing
         for _ in 0..<attempts {
-            var closed = false
-            if shows {
+            if shows, !closed {
                 closed = await browser.closed(within: interval, sleep: sleep)
             } else {
                 await sleep(interval)
@@ -373,7 +403,10 @@ struct ConnectRunner {
                 await tell(chatId, service)
                 return .connected(account: now.account)
             }
-            if closed { return .idle }
+            if closed {
+                guard readsLeft > 0 else { return .idle }
+                readsLeft -= 1
+            }
         }
         return .failed(nil)
     }
