@@ -87,6 +87,12 @@ describe("contextMenuItems", () => {
     expect(labels({ ...picture, frame: null })).toEqual(["Save Image As…"]);
   });
 
+  it("offers no Save for a picture whose address Chromium left out", () => {
+    expect(labels({ ...picture, srcURL: "" })).toEqual(["Copy Image"]);
+    const linked = { ...picture, srcURL: "", frame: null, linkURL: "https://example.com/x" };
+    expect(labels(linked)).toEqual(["Copy Link"]);
+  });
+
   it("offers nothing for a picture that did not load", () => {
     expect(labels({ ...picture, hasImageContents: false })).toEqual([]);
   });
@@ -117,6 +123,10 @@ describe("originalPicture", () => {
     [
       `${ROME}/api/projects/asset/a.png?path=p%2Fa.png&w=900`,
       `${ROME}/api/projects/asset/a.png?path=p%2Fa.png`,
+    ],
+    [
+      `${ROME}/api/chat/sessions/c1/outputs/o1/thumbnail?w=160`,
+      `${ROME}/api/chat/sessions/c1/outputs/o1/content`,
     ],
     [`${ROME}/api/apps/photos/a.png?w=900`, `${ROME}/api/apps/photos/a.png?w=900`],
     ["https://example.com/api/assets/a.png?w=900", "https://example.com/api/assets/a.png?w=900"],

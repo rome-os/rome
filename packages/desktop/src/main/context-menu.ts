@@ -44,6 +44,9 @@ const messages: Record<DesktopLocale, typeof en> = {
 /** The routes whose pictures `thumbnailSrc` in packages/web asks for with a width, `w`. */
 const RESIZED_PATH = /^\/api\/(?:(?:projects|memory)\/asset|assets|share)(?:\/|$)/;
 
+/** A chat output's thumbnail, whose original is the output's `content`. */
+const OUTPUT_THUMBNAIL_PATH = /^(\/api\/chat\/sessions\/[^/]+\/outputs\/[^/]+)\/thumbnail$/;
+
 /** The address of the original of a picture the page at `pageURL` shows as a thumbnail. */
 export function originalPicture(srcURL: string, pageURL: string): string {
   if (!URL.canParse(srcURL) || !URL.canParse(pageURL)) return srcURL;
@@ -51,7 +54,9 @@ export function originalPicture(srcURL: string, pageURL: string): string {
   const page = new URL(pageURL);
   // Not `origin`, which is "null" for the picture window's own scheme.
   if (src.protocol !== page.protocol || src.host !== page.host) return srcURL;
-  if (!RESIZED_PATH.test(src.pathname) || !src.searchParams.has("w")) return srcURL;
+  const output = OUTPUT_THUMBNAIL_PATH.exec(src.pathname)?.[1];
+  if (output) src.pathname = `${output}/content`;
+  else if (!RESIZED_PATH.test(src.pathname) || !src.searchParams.has("w")) return srcURL;
   src.searchParams.delete("w");
   return src.href;
 }
@@ -80,15 +85,19 @@ export function contextMenuItems(
     // copyImageAt looks only in the main frame's process, so it copies nothing
     // from a sandboxed or cross-site frame, such as an HTML file's preview.
     const reachable = params.frame?.processId === contents.mainFrame.processId;
-    groups.push([
-      ...(reachable
-        ? [{ label: t.copyImage, click: () => contents.copyImageAt(params.x, params.y) }]
-        : []),
-      {
+    const group: Electron.MenuItemConstructorOptions[] = [];
+    if (reachable)
+      group.push({
+        label: t.copyImage,
+        click: () => contents.copyImageAt(params.x, params.y),
+      });
+    // Chromium leaves out an address that is too long, such as a large `data:` one.
+    if (params.srcURL)
+      group.push({
         label: t.saveImage,
         click: () => contents.downloadURL(originalPicture(params.srcURL, params.pageURL)),
-      },
-    ]);
+      });
+    if (group.length > 0) groups.push(group);
   }
 
   if (params.isEditable)
