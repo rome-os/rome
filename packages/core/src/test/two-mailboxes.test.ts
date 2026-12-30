@@ -45,6 +45,7 @@ async function rome() {
         return Response.json({ emailAddress: email, topicName: "projects/a/topics/t" });
       }
       if (!token || refused.has(token)) return Response.json({}, { status: 401 });
+      if (url.pathname.endsWith("/profile")) return Response.json({ emailAddress: token });
       if (url.pathname.endsWith("/watch"))
         return Response.json({ historyId: mails[token].length + 1 });
       const from = Number(url.searchParams.get("startHistoryId")) - 1;
@@ -184,6 +185,9 @@ it("goes on for one account while the other is broken, over a restart, and after
 it("asks for the mail of the followed mailbox only, and ends none of it at a restart", async () => {
   const { gateway, arrive, told, asked, now, me, reboot } = await rome();
   await now().follow({ source: "google", target: WORK });
+  // It was watched, and may be the one until it says otherwise.
+  expect([...gateway.watched]).toEqual([ME, WORK]);
+  await now().readAddresses();
   expect([...gateway.watched]).toEqual([WORK]);
   // One on its way when the watch ended is held back this long.
   await pass(2 * 60_000);

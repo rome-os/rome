@@ -143,6 +143,11 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       get source() {
         return newMail.sources().find((each) => each.kind === kind)!;
       },
+      /** Has each mailbox say its address, as the Concierge does a minute after a start. */
+      readAddresses: async () => {
+        for (const each of newMail.sources()) await each.status();
+        await settle();
+      },
       follow: async (...followed: FollowedMailbox[]) => {
         world.followed = followed;
         await newMail.followsChanged();
