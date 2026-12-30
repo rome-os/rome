@@ -27,6 +27,9 @@ const READY_WAIT_MS = 2 * 60_000;
 const READY_POLL_MS = 5_000;
 /** How long the Concierge of the chat Connect was pressed in waits to hear what Rome posted. */
 const TELL_WAIT_MS = 10_000;
+/** How long an account waits for the guardian to finish on its platform, such
+ *  as to pick repositories on GitHub right after signing in. */
+const REACH_WAIT_MS = 10 * 60_000;
 /** The most introduced accounts kept; the oldest go first. */
 const MAX_INTRODUCED = 500;
 
@@ -76,6 +79,10 @@ export interface ConnectionIntrosDeps {
   settings: Pick<SettingsRepository, "get" | "set">;
   /** Whether Rome still has the connection, working or not. */
   stillConnected: (connection: { kind: string; connectionId: string }) => boolean;
+  /** Whether the account reaches nothing until the guardian finishes on its
+   *  platform, as Rome's GitHub App with no repository picked; null while the
+   *  platform has not said. */
+  reachesNothing?: (account: { kind: string; connectionId: string }) => Promise<boolean | null>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   readyWaitMs?: number;
@@ -105,6 +112,8 @@ function introText(label: string, intro: ConnectionIntro, language: string | nul
 export class ConnectionIntros {
   readonly #deps: ConnectionIntrosDeps;
   #writes: Promise<unknown> = Promise.resolve();
+  /** The chats to be told of a kind once its account reaches something. */
+  readonly #waiting = new Set<string>();
 
   constructor(deps: ConnectionIntrosDeps) {
     this.#deps = deps;
@@ -152,6 +161,7 @@ export class ConnectionIntros {
       account.fromChat && (await service.ownerOfLiveChat(account.fromChat)) === owner
         ? account.fromChat
         : null;
+    if (!(await this.#reaches(account, fromChat))) return "none";
     // The Concierge there goes on as soon as Rome knows what it posted, and
     // without `shown` once that takes longer, such as while a follow's source
     // gets ready, or when posting failed.
@@ -173,6 +183,41 @@ export class ConnectionIntros {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** Whether `chatId` is told of `kind` by itself, once its account reaches
+   *  something: a client that saw it connect then has nothing to tell. */
+  tells(chatId: string, kind: string): boolean {
+    return this.#waiting.has(`${chatId} ${kind}`);
+  }
+
+  /**
+   * Waits until the account reaches something. False when it still reaches
+   * nothing at the end, or was disconnected: there is nothing to say. A
+   * platform that never answers does not hold the account back.
+   */
+  async #reaches(account: ConnectedAccount, fromChat: string | null): Promise<boolean> {
+    const { reachesNothing, stillConnected } = this.#deps;
+    const { kind, connectionId } = account;
+    if (!reachesNothing || !connectionId) return true;
+    const waiting = `${fromChat} ${kind}`;
+    const deadline = this.#now() + REACH_WAIT_MS;
+    this.#waiting.add(waiting);
+    try {
+      for (;;) {
+        const nothing = await reachesNothing({ kind, connectionId }).catch(() => null);
+        if (nothing === false) return true;
+        if (!stillConnected({ kind, connectionId })) return false;
+        if (this.#now() >= deadline) return nothing === null;
+        await this.#sleep(READY_POLL_MS);
+      }
+    } finally {
+      this.#waiting.delete(waiting);
+    }
+  }
+
+  #sleep(ms: number): Promise<void> {
+    return this.#deps.sleep?.(ms) ?? new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   async #introduce(
@@ -263,7 +308,6 @@ export class ConnectionIntros {
 
   /** Waits until the mailbox can be followed, and answers its address; null when it cannot be in time. */
   async #mailboxReady(source: string, connectionId: string): Promise<string | null> {
-    const sleep = this.#deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     const deadline = this.#now() + (this.#deps.readyWaitMs ?? READY_WAIT_MS);
     for (;;) {
       const following = this.#deps.following();
@@ -271,7 +315,7 @@ export class ConnectionIntros {
       if (now?.status === "ready") return now.target;
       // A provider that failed to answer lists no source, so "none" can pass too.
       if (this.#now() >= deadline) return null;
-      await sleep(READY_POLL_MS);
+      await this.#sleep(READY_POLL_MS);
     }
   }
 }

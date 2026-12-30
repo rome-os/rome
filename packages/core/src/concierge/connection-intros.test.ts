@@ -12,6 +12,9 @@ function setup(
     language?: string;
     /** Whether Rome still has the connection. */
     connected?: () => boolean;
+    /** Answers whether the account reaches nothing, at each look. */
+    reachesNothing?: () => boolean | null;
+    now?: () => number;
     /** Real waits, in milliseconds, for a test of what happens while posting takes long. */
     waits?: { tell: number; ready: number; poll: number };
   } = {},
@@ -56,6 +59,8 @@ function setup(
       set: async (key: string, value: unknown) => void settings.set(key, value),
     },
     stillConnected: options.connected ?? (() => true),
+    ...(options.reachesNothing ? { reachesNothing: async () => options.reachesNothing!() } : {}),
+    ...(options.now ? { now: options.now } : {}),
     sleep: options.waits
       ? (ms: number) =>
           new Promise((resolve) => setTimeout(resolve, Math.min(ms, options.waits!.poll)))
@@ -81,6 +86,37 @@ describe("a connected account", () => {
     expect(await s.intros.connected(github({ fromChat: "topic" }))).toBe("intro");
     expect(s.said).toEqual([["topic", "GitHub is connected. Ask me about it."]]);
     expect(s.told).toEqual([["topic", "github", "intro"]]);
+  });
+
+  it("waits for the guardian to pick repositories before anything is said", async () => {
+    const looks: (boolean | null)[] = [null, true, false];
+    const s = setup({
+      reachesNothing: () => {
+        expect(s.said).toEqual([]);
+        expect(s.told).toEqual([]);
+        // A client that sees it connect meanwhile leaves the telling to Rome.
+        expect(s.intros.tells("topic", "github")).toBe(true);
+        return looks.shift()!;
+      },
+    });
+    expect(await s.intros.connected(github({ fromChat: "topic" }))).toBe("intro");
+    expect(looks).toEqual([]);
+    expect(s.told).toEqual([["topic", "github", "intro"]]);
+    expect(s.intros.tells("topic", "github")).toBe(false);
+  });
+
+  it("says nothing of an account that never reaches anything, or is disconnected first", async () => {
+    let now = 0;
+    const later = () => (now += 60_000);
+    const never = setup({ reachesNothing: () => true, now: later });
+    expect(await never.intros.connected(github({ fromChat: "topic" }))).toBe("none");
+    const gone = setup({ reachesNothing: () => true, connected: () => false });
+    expect(await gone.intros.connected(github({ fromChat: "topic" }))).toBe("none");
+    for (const s of [never, gone]) expect([s.said, s.told]).toEqual([[], []]);
+
+    // A platform that never answers does not hold it back.
+    const silent = setup({ reachesNothing: () => null, now: later });
+    expect(await silent.intros.connected(github({ fromChat: "topic" }))).toBe("intro");
   });
 
   it("reads in the guardian's language", async () => {

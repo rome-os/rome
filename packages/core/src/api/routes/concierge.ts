@@ -72,7 +72,8 @@ export function streamEvents(
 }
 
 export function conciergeRoutes(
-  deps: Pick<ApiDeps, "concierge" | "webchatRepo"> & Partial<Pick<ApiDeps, "appCatalog">>,
+  deps: Pick<ApiDeps, "concierge" | "webchatRepo"> &
+    Partial<Pick<ApiDeps, "appCatalog" | "connectionIntros">>,
 ): Hono {
   const app = new Hono();
 
@@ -445,7 +446,10 @@ export function conciergeRoutes(
     } catch (err) {
       return c.json({ error: messageOf(err) }, 502);
     }
-    concierge.serviceConnected(chatId, service);
+    // Rome tells this chat itself once the account reaches something.
+    if (!deps.connectionIntros?.tells(chatId, service)) {
+      concierge.serviceConnected(chatId, service);
+    }
     return c.body(null, 202);
   });
 

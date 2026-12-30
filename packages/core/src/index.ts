@@ -2479,6 +2479,11 @@ async function main() {
       }
     },
     settings: settingsRepo,
+    reachesNothing: async ({ kind, connectionId }) => {
+      if (kind !== "github_app") return false;
+      const { installations } = await readGithubAppInstall(connectionId);
+      return installations === null ? null : installations === 0;
+    },
     stillConnected: ({ kind, connectionId }) =>
       // One being disconnected is still listed, with no state.
       connectionRegistry
