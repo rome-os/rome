@@ -73,7 +73,7 @@ export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> 
    * leaves no record of its own. One a member has a record of may be theirs,
    * and its mail is not for the guardian's chat.
    */
-  const chosen = async ({ id, mailbox }: Older, state: BriefScheduleState): Promise<boolean> => {
+  const chosen = async (mailbox: WatchSource, state: BriefScheduleState): Promise<boolean> => {
     const { follows } = await readFollowing(settings);
     const kept = [follows, settingsOfLegacyFollows(state.legacyFollowing, null)]
       .flatMap((each) => Object.values(each))
@@ -89,13 +89,14 @@ export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> 
     const about = ({ source, target }: { source?: string; target?: string }) =>
       (source?.trim() === COMPOSIO_GMAIL ? "google" : source?.trim()) === mailbox.source &&
       (!target?.trim() || target.trim().toLowerCase() === mailbox.account?.toLowerCase());
-    // The card that offered alerts on connecting, before they started by themselves.
+    // The card that offered alerts on connecting, before they started by themselves. It came
+    // once per account, so a mailbox connected again has only the card of its first connection.
     const { offers } = (state.legacySuggestions ?? {}) as {
-      offers?: { connectionId?: string; owner?: string; outcome?: string }[];
+      offers?: { kind?: string; owner?: string; outcome?: string }[];
     };
     const answered = offers?.some(
-      ({ connectionId, owner = GUARDIAN_OWNER, outcome }) =>
-        connectionId === id &&
+      ({ kind, owner = GUARDIAN_OWNER, outcome }) =>
+        kind === mailbox.source &&
         (owner !== GUARDIAN_OWNER || outcome === "skipped" || outcome === "accepted"),
     );
     return answered === true || [...kept, ...asked].some(about);
@@ -134,7 +135,7 @@ export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> 
             delivery: { now: true, digest: true },
             chatId,
           },
-          () => chosen({ id, mailbox }, state),
+          () => chosen(mailbox, state),
         );
         if (on) followed.push(mailbox.label);
         mailboxes.push(id);

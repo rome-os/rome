@@ -325,7 +325,7 @@ describe("what the guardian turned off", () => {
       ["accepted", []],
       ["open", [GMAIL]],
     ] as const) {
-      const s = await setup({ offers: [{ connectionId: "c-google", outcome }] });
+      const s = await setup({ offers: [{ connectionId: "c-before", kind: "google", outcome }] });
       await s.refresh();
       expect(await s.followed()).toEqual(followed);
     }
@@ -363,7 +363,7 @@ describe("what the guardian turned off", () => {
     const follows = await setup();
     await follows.following().follow({ source: "google" }, "visitor:dan");
     const offered = await setup({
-      offers: [{ connectionId: "c-google", owner: "visitor:dan", outcome: "open" }],
+      offers: [{ kind: "google", owner: "visitor:dan", outcome: "open" }],
     });
     for (const s of [follows, offered]) {
       await s.refresh();
