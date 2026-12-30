@@ -311,7 +311,7 @@ export class TaskSchedules {
     if (next === null) return false;
     // A skip whose run is gone by is dropped.
     const firing = routine.nextRunAt?.getTime() ?? next;
-    const kept = skipsOf(routine).filter((at) => at >= firing);
+    const kept = skipsOf(routine).filter((at) => at >= firing - SAME_RUN_MS);
     await this.deps.routines.update(routine.id, { args: withSkips(routine, [...kept, next]) });
     await this.reactivate(routine.id);
     return true;

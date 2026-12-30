@@ -335,6 +335,21 @@ describe("TaskSchedules", () => {
     expect((await routines.findByKey(taskScheduleKey("task-1")))?.args).not.toHaveProperty("skips");
   });
 
+  it("keeps a skip when the zone moves by an hour and the next run is cancelled too", async () => {
+    zone = "Europe/Paris";
+    await schedules.set(task, { at: "12:25", report: "every_run", brief: "b" });
+    const cancelNext = async () => {
+      const [check] = await checks.inChat("concierge");
+      expect(await checks.cancel("concierge", check!.id)).toBe(true);
+    };
+    await cancelNext();
+    await moveTo("Europe/London");
+    await cancelNext();
+
+    expect(await checks.inChat("concierge")).toMatchObject([{ at: at(14, 12, 25) }]);
+    expect(await schedules.takeSkip("task-1", at(12, 12, 25))).toBe(true);
+  });
+
   it("skips every run cancelled before the first of them fires", async () => {
     await schedules.set(task, { at: "12:25", report: "every_run", brief: "b" });
     const cancelNext = async () => {
