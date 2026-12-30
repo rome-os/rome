@@ -2481,6 +2481,8 @@ async function main() {
     settings: settingsRepo,
     reachesNothing: async ({ kind, connectionId }) => {
       if (kind !== "github_app") return false;
+      const conn = connectionRegistry.find(kind).find(({ id }) => id === connectionId);
+      if (conn?.state() !== "working") return true;
       const { installations } = await readGithubAppInstall(connectionId);
       return installations === null ? null : installations === 0;
     },

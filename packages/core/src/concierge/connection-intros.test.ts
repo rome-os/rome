@@ -137,6 +137,16 @@ describe("a connected account", () => {
     expect(await silent.intros.connected(github({ fromChat: "topic" }))).toBe("intro");
   });
 
+  it("counts the chat as told when the first look finds repositories, and only a chat it tells", async () => {
+    const s = setup({ reachesNothing: () => false, now: () => 0 });
+    await s.intros.connected(github({ fromChat: "topic" }));
+    expect(s.intros.tells("topic", "github")).toBe(true);
+    // Another person's chat, which Rome does not tell.
+    await s.intros.connected(github({ accountKey: "github:2", fromChat: "visitor-main" }));
+    expect(s.told).toHaveLength(1);
+    expect(s.intros.tells("visitor-main", "github")).toBe(false);
+  });
+
   it("tells a chat once when its account is signed in to again meanwhile", async () => {
     const looks: (boolean | null)[] = [true, false];
     const s = setup({ reachesNothing: () => looks.shift()! });

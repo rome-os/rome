@@ -117,8 +117,8 @@ function introText(label: string, intro: ConnectionIntro, language: string | nul
 export class ConnectionIntros {
   readonly #deps: ConnectionIntrosDeps;
   #writes: Promise<unknown> = Promise.resolve();
-  /** The chats Rome itself tells of a kind that had to reach something first:
-   *  how many waits run, and until when one that ended counts. */
+  /** The chats Rome itself tells of a kind: how many waits for it run, and
+   *  until when one that ended counts. */
   readonly #telling = new Map<string, { waits: number; until: number }>();
   /** The accounts waited for, each with the chat it is for. */
   readonly #waits = new Set<string>();
@@ -165,11 +165,13 @@ export class ConnectionIntros {
     const { service } = this.#deps;
     // A device's capability is the guardian's, whoever's phone reported it.
     const owner = account.device ? GUARDIAN_OWNER : (account.owner ?? GUARDIAN_OWNER);
-    if (!(await this.#reaches(account))) return "none";
-    const fromChat =
+    const liveChat = async () =>
       account.fromChat && (await service.ownerOfLiveChat(account.fromChat)) === owner
         ? account.fromChat
         : null;
+    if (!(await this.#reaches(account, await liveChat()))) return "none";
+    // The wait can take long: the chat may be gone since.
+    const fromChat = await liveChat();
     // The Concierge there goes on as soon as Rome knows what it posted, and
     // without `shown` once that takes longer, such as while a follow's source
     // gets ready, or when posting failed.
@@ -203,11 +205,11 @@ export class ConnectionIntros {
   /**
    * Waits until the account reaches something. False once it is disconnected,
    * or while another wait for it runs: there is nothing to say then. A platform that never answered does not hold
-   * the account back.
+   * the account back. `fromChat` is the chat Rome tells then.
    */
-  async #reaches(account: ConnectedAccount): Promise<boolean> {
+  async #reaches(account: ConnectedAccount, fromChat: string | null): Promise<boolean> {
     const { reachesNothing, stillConnected } = this.#deps;
-    const { kind, connectionId, fromChat } = account;
+    const { kind, connectionId } = account;
     if (!reachesNothing || !connectionId) return true;
     // The first wait introduces the account; a later sign-in to it adds nothing.
     const wait = `${fromChat} ${connectionId}`;
@@ -220,7 +222,6 @@ export class ConnectionIntros {
     const soon = this.#now() + REACH_SOON_MS;
     let answered = false;
     let reached = false;
-    let waited = false;
     try {
       for (;;) {
         const nothing = await reachesNothing({ kind, connectionId }).catch(() => null);
@@ -229,13 +230,12 @@ export class ConnectionIntros {
         const late = this.#now() >= soon;
         reached = nothing === false || (late && !answered);
         if (reached) return true;
-        waited = true;
         await this.#sleep(late ? REACH_LATER_POLL_MS : READY_POLL_MS);
       }
     } finally {
       this.#waits.delete(wait);
       telling.waits -= 1;
-      if (reached && waited) telling.until = this.#now() + TOLD_MS;
+      if (reached) telling.until = this.#now() + TOLD_MS;
       else if (telling.waits === 0 && this.#now() >= telling.until) this.#telling.delete(key);
     }
   }
