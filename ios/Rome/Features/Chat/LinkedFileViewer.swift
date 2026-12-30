@@ -227,7 +227,7 @@ final class PlaybackSession {
     private let voiceRuns: @MainActor () -> Bool
     private var before: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
 
-    init(voiceRuns: @escaping @MainActor () -> Bool = { MicrophoneSource.capturing || VoiceConversationRemote.shared.current != nil }) {
+    init(voiceRuns: @escaping @MainActor () -> Bool = { MicrophoneSource.use != .none || VoiceConversationRemote.shared.current != nil }) {
         self.voiceRuns = voiceRuns
     }
 

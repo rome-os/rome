@@ -230,12 +230,12 @@ final class RecordedConversationAudio: VoiceConversationAudio {
     func requestAccess() async -> Bool { await source.requestAccess() }
 
     func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws {
-        try source.start(onChunk: onChunk, onLost: onLost)
+        source.play(onChunk: onChunk)
     }
 
     func play(_ chunk: Data, sampleRate: Int) {}
     func clear() {}
     func resume() throws {}
-    func close() { source.close() }
+    func close() { source.close {} }
 }
 #endif

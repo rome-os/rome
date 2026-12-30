@@ -37,15 +37,17 @@ import Testing
     /// not, so this checks the category rather than playback.
     @MainActor
     @Test(.enabled(if: AVAudioApplication.shared.recordPermission == .granted, "Needs the microphone allowed"))
-    func voiceInputLeavesTheAudioSessionAbleToPlay() throws {
+    func voiceInputLeavesTheAudioSessionAbleToPlay() async {
         let session = AVAudioSession.sharedInstance()
         let source = MicrophoneSource()
         // Without an input to record from, start throws, and must release the session too.
-        if (try? source.start(onChunk: { _ in }, onLost: {})) != nil {
+        if (try? await source.start(onChunk: { _ in }, onLost: {})) != nil {
+            #expect(MicrophoneSource.use == .recording)
             #expect(session.category == .record)
             #expect(session.allowHapticsAndSystemSoundsDuringRecording)
         }
-        source.close()
+        await withCheckedContinuation { released in source.close { released.resume() } }
+        #expect(MicrophoneSource.use == .none)
         #expect(session.category == .soloAmbient)
         #expect(session.mode == .default)
         #expect(!session.allowHapticsAndSystemSoundsDuringRecording)

@@ -1,3 +1,4 @@
+import Foundation
 import os
 
 /// Which message field a voice input start came from.
@@ -59,4 +60,63 @@ final class SignpostStopTiming: VoiceStopTiming {
         self.interval = nil
         VoiceInputSignpost.endStop(interval)
     }
+}
+
+/// How long a dictation took to start: each step in milliseconds since the
+/// finger went down. Goes to the phone's log, and with the stop to the
+/// guardian's own Rome, whose log a real phone's numbers can be read from.
+struct VoiceInputTiming: Encodable, Sendable {
+    /// Where the touch was.
+    enum Touch: String, Encodable { case microphone, field }
+
+    private(set) var touch: Touch?
+    /// The app learned of the touch, and for the field that it has stayed.
+    private(set) var handledMs: Int
+    /// Capture runs: words are heard from here on.
+    private(set) var capturingMs: Int?
+    /// The hold started.
+    private(set) var heldMs: Int?
+    /// Of `capturingMs`, what the audio session and the engine took.
+    private(set) var sessionMs: Int?
+    private(set) var engineMs: Int?
+    private(set) var input: String?
+
+    private let downAt: Date
+    private static let logger = Logger(subsystem: VoiceInputSignpost.subsystem, category: VoiceInputSignpost.category)
+
+    private enum CodingKeys: String, CodingKey { case touch, handledMs, capturingMs, heldMs, sessionMs, engineMs, input }
+
+    init(touch: Touch? = nil, downAt: Date = .now) {
+        self.touch = touch
+        self.downAt = downAt
+        handledMs = Self.since(downAt)
+    }
+
+    mutating func captured(_ start: MicrophoneStart?) {
+        capturingMs = Self.since(downAt)
+        sessionMs = start?.sessionMs
+        engineMs = start?.engineMs
+        input = start?.input
+    }
+
+    mutating func held() {
+        if heldMs == nil { heldMs = Self.since(downAt) }
+    }
+
+    var json: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return (try? encoder.encode(self)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    }
+
+    func log() {
+        let line = json
+        Self.logger.notice("start \(line, privacy: .public)")
+    }
+
+    private static func since(_ time: Date) -> Int { max(0, Int((Date.now.timeIntervalSince(time) * 1000).rounded())) }
+}
+
+extension Duration {
+    var wholeMilliseconds: Int { Int((self / .milliseconds(1)).rounded()) }
 }

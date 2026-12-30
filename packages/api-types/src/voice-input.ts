@@ -35,6 +35,21 @@ export const VOICE_INPUT_SOCKET_PATH = "/ws/voice-input";
 /** The audio a client sends after `start`: raw PCM, signed 16-bit little-endian, mono. */
 export const VOICE_INPUT_SAMPLE_RATE = 16_000;
 
+const voiceInputTimingSchema = z.object({
+  touch: z.enum(["microphone", "field"]).optional(),
+  /** The app learned of the touch. */
+  handledMs: z.number().int().min(0).optional(),
+  /** Audio is captured from here on. */
+  capturingMs: z.number().int().min(0).optional(),
+  /** The hold started. */
+  heldMs: z.number().int().min(0).optional(),
+  /** Of `capturingMs`, what the audio session and the audio engine took. */
+  sessionMs: z.number().int().min(0).optional(),
+  engineMs: z.number().int().min(0).optional(),
+  /** The kind of microphone, as the client's system names it. */
+  input: z.string().max(64).optional(),
+});
+
 /**
  * What a client sends as text frames. `start` comes first, then binary audio
  * frames, then `stop`. After `stop` Rome sends the rest of the text and then
@@ -50,7 +65,15 @@ export const voiceInputClientMessageSchema = z.discriminatedUnion("type", [
      */
     bufferedMs: z.number().int().min(0).optional(),
   }),
-  z.object({ type: z.literal("stop") }),
+  z.object({
+    type: z.literal("stop"),
+    /**
+     * How long the client took to start, for Rome's log: each step in
+     * milliseconds since the finger went down. A malformed one is dropped, so
+     * it never costs the dictation.
+     */
+    timing: voiceInputTimingSchema.optional().catch(undefined),
+  }),
 ]);
 export type VoiceInputClientMessage = z.infer<typeof voiceInputClientMessageSchema>;
 

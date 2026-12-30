@@ -12,11 +12,24 @@ protocol VoiceAudioSource: AnyObject {
     /// about 100 ms at a time, on any thread. Throws when capture cannot start.
     /// `onLost` runs once if capture stops by itself after it started, as
     /// when the input changes and capture cannot go on from the new one.
-    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws
+    /// Returns once capture runs, which on a phone can take longer than a hold's
+    /// delay. `finish` and `close` may come before that: they take effect after it.
+    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) async throws -> MicrophoneStart?
     /// Hands over the audio still buffered, then releases the microphone.
-    func finish()
-    /// Releases the microphone at once. Safe to call more than once.
-    func close()
+    /// `released` runs once both are done.
+    func finish(released: @escaping @MainActor () -> Void)
+    /// Releases the microphone. Safe to call more than once.
+    func close(released: @escaping @MainActor () -> Void)
+}
+
+/// What starting the microphone took, for `VoiceInputTiming`.
+struct MicrophoneStart: Sendable {
+    /// Setting up and activating the audio session.
+    var sessionMs: Int
+    /// Starting capture from the input.
+    var engineMs: Int
+    /// The kind of input, as iOS names it, such as `MicrophoneBuiltIn`.
+    var input: String?
 }
 
 enum VoiceAudioSources {
@@ -44,14 +57,16 @@ enum VoiceAudioSources {
 /// Audio is never written anywhere: each chunk goes to `onChunk` and is dropped.
 @MainActor
 final class MicrophoneSource: VoiceAudioSource {
-    private let engine = AVAudioEngine()
-    private var capture: PCMChunker?
-    private var running = false
-    /// Whether any microphone source is recording now, which leaves the
-    /// audio session active.
-    private(set) static var capturing = false
-    private var routeChanges: NSObjectProtocol?
-    private var configurationChanges: NSObjectProtocol?
+    /// What voice input does with the audio session now.
+    enum Use { case none, changing, recording }
+    /// Other audio leaves the session alone unless this is `none`. It is
+    /// `changing` while the microphone starts or is being released.
+    private(set) static var use = Use.none
+    /// The source `use` is about: the last one that started.
+    private static weak var user: MicrophoneSource?
+
+    private let capture = MicrophoneCapture()
+    private var started = false
 
     func requestAccess() async -> Bool {
         switch AVAudioApplication.shared.recordPermission {
@@ -61,88 +76,148 @@ final class MicrophoneSource: VoiceAudioSource {
         }
     }
 
-    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws {
+    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) async throws -> MicrophoneStart? {
+        started = true
+        Self.user = self
+        Self.use = .changing
+        do {
+            let start = try await capture.start(onChunk: onChunk, onLost: { Task { @MainActor in onLost() } })
+            // Not when it was closed meanwhile: its release is on its way.
+            if started { now(.recording) }
+            return start
+        } catch {
+            started = false
+            now(.none)
+            throw error
+        }
+    }
+
+    func finish(released: @escaping @MainActor () -> Void) { end(flushing: true, released) }
+    func close(released: @escaping @MainActor () -> Void) { end(flushing: false, released) }
+
+    private func end(flushing: Bool, _ released: @escaping @MainActor () -> Void) {
+        guard started else { return released() }
+        started = false
+        now(.changing)
+        capture.stop(flushing: flushing) {
+            self.now(.none)
+            released()
+        }
+    }
+
+    private func now(_ use: Use) {
+        if Self.user === self { Self.use = use }
+    }
+
+    /// Returns once every microphone closed before this call is released, so
+    /// that its release does not end the audio that comes next.
+    static func allReleased() async {
+        await withCheckedContinuation { done in MicrophoneCapture.queue.async { done.resume() } }
+    }
+}
+
+/// `MicrophoneSource`'s engine and its use of the audio session. Starting and
+/// stopping them blocks the calling thread, on a phone for longer than a frame,
+/// so both run on one serial queue and never on main. The queue is shared: a
+/// release always ends before the next start. Everything here runs on it.
+private final class MicrophoneCapture: @unchecked Sendable {
+    static let queue = DispatchQueue(label: "cc.romeos.voice-input.microphone", qos: .userInteractive)
+
+    private lazy var engine = AVAudioEngine()
+    private var chunker: PCMChunker?
+    private var running = false
+    private var observers: [NSObjectProtocol] = []
+
+    /// `onLost` as for `VoiceAudioSource.start`, on the queue.
+    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @Sendable () -> Void) async throws -> MicrophoneStart {
+        try await withCheckedThrowingContinuation { started in
+            Self.queue.async { started.resume(with: Result { try self.begin(onChunk: onChunk, onLost: onLost) }) }
+        }
+    }
+
+    func stop(flushing: Bool, released: @escaping @MainActor () -> Void) {
+        Self.queue.async {
+            if flushing, self.running { self.chunker?.flush() }
+            self.release()
+            Task { @MainActor in released() }
+        }
+    }
+
+    private func begin(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @Sendable () -> Void) throws -> MicrophoneStart {
         let session = AVAudioSession.sharedInstance()
+        let began = ContinuousClock.now
         do {
             try MicrophoneChoice.prepare(session)
             MicrophoneChoice.allowHaptics(session)
             try session.setActive(true)
+            MicrophoneChoice().apply(to: session)
         } catch {
             MicrophoneChoice.release(session)
             throw error
         }
-        MicrophoneChoice().apply(to: session)
+        let active = ContinuousClock.now
         do {
-            try tapInput(onChunk: onChunk)
-            engine.prepare()
-            try engine.start()
+            try startEngine(onChunk: onChunk)
         } catch {
             engine.inputNode.removeTap(onBus: 0)
             MicrophoneChoice.release(session)
             throw error
         }
+        let ran = ContinuousClock.now
         running = true
-        Self.capturing = true
-        routeChanges = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { note in
-            let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
-            MainActor.assumeIsolated {
-                MicrophoneChoice().routeChanged(reason, connected: (AVAudioSession.sharedInstance().availableInputs ?? []).map(\.uid))
-            }
-        }
-        configurationChanges = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.restart(onChunk: onChunk, onLost: onLost) }
-        }
+        // Each goes on to the queue by itself: iOS may post them from a thread
+        // that a call on the queue waits for.
+        observers = [
+            NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { [weak self] note in
+                let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
+                Self.queue.async {
+                    guard self?.running == true else { return }
+                    MicrophoneChoice().routeChanged(reason, connected: (AVAudioSession.sharedInstance().availableInputs ?? []).map(\.uid))
+                }
+            },
+            NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
+                Self.queue.async { self?.restart(onChunk: onChunk, onLost: onLost) }
+            },
+        ]
+        return MicrophoneStart(sessionMs: (active - began).wholeMilliseconds, engineMs: (ran - active).wholeMilliseconds,
+                               input: session.currentRoute.inputs.first?.portType.rawValue)
     }
 
-    /// Taps the input in the format it has now.
-    private func tapInput(onChunk: @escaping @Sendable (Data) -> Void) throws {
+    /// Captures from the input in the format it has now.
+    private func startEngine(onChunk: @escaping @Sendable (Data) -> Void) throws {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard let chunker = PCMChunker(from: format, onChunk: onChunk) else { throw VoiceAudioError.noInput }
-        capture = chunker
-        input.installTap(onBus: 0, bufferSize: 4096, format: format, block: Self.tap(chunker))
+        self.chunker = chunker
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in chunker.take(buffer) }
+        engine.prepare()
+        try engine.start()
     }
 
     /// iOS stops the engine when the input's format changes, as when a
     /// Bluetooth microphone is taken off and the built-in one, at another
     /// sample rate, takes over. Capture goes on from the input that took over.
-    private func restart(onChunk: @escaping @Sendable (Data) -> Void, onLost: @MainActor () -> Void) {
+    private func restart(onChunk: @escaping @Sendable (Data) -> Void, onLost: @Sendable () -> Void) {
         guard running else { return }
-        capture?.flush()
+        chunker?.flush()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         do {
-            try tapInput(onChunk: onChunk)
-            engine.prepare()
-            try engine.start()
+            try startEngine(onChunk: onChunk)
         } catch {
-            close()
+            release()
             onLost()
         }
     }
 
-    /// Built outside the main actor: the audio thread calls it.
-    nonisolated private static func tap(_ chunker: PCMChunker) -> AVAudioNodeTapBlock {
-        { buffer, _ in chunker.take(buffer) }
-    }
-
-    func finish() {
-        guard running else { return }
-        capture?.flush()
-        close()
-    }
-
-    func close() {
+    private func release() {
         guard running else { return }
         running = false
-        Self.capturing = false
-        if let routeChanges { NotificationCenter.default.removeObserver(routeChanges) }
-        routeChanges = nil
-        if let configurationChanges { NotificationCenter.default.removeObserver(configurationChanges) }
-        configurationChanges = nil
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers = []
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
-        capture = nil
+        chunker = nil
         // Lets the system's microphone indicator go off, and videos play.
         MicrophoneChoice.release()
     }

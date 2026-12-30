@@ -121,6 +121,8 @@ struct Composer: View {
     /// the field starts the microphone itself, and a haptic played as the audio
     /// session changes to recording can get lost.
     private var feltTarget: ReleaseTarget? { voice.capturing ? press.target : nil }
+    /// A hold whose words are heard: the arc may come up before the microphone runs.
+    private var hears: Bool { holding && voice.capturing }
     /// Holding the field talks while it is empty and no keyboard is up, with
     /// or without attachments. Otherwise a long press there is the system's:
     /// paste, selection, moving the cursor. On an iPad it always is, for the
@@ -403,8 +405,8 @@ struct Composer: View {
         ComposerTextView(
             text: $text,
             focused: $focused,
-            placeholder: holding ? String(localized: "Listening") : placeholder,
-            named: holding ? nil : named,
+            placeholder: hears ? String(localized: "Listening") : placeholder,
+            named: hears ? nil : named,
             onPasteImages: attachments.map { attachments in
                 { providers in Task { await attachments.add(providers: providers) } }
             },
@@ -558,7 +560,7 @@ struct Composer: View {
     }
 
     /// Starts listening, unless the tap is the second one of a double tap.
-    private func listen(_ voiceInput: VoiceInputService) {
+    private func listen(_ voiceInput: VoiceInputService, timing: VoiceInputTiming = VoiceInputTiming()) {
         // The spoken words would take the place of a draft or a share that
         // comes in while they are heard.
         guard attachments?.draftSettled ?? true else { return }
@@ -567,7 +569,7 @@ struct Composer: View {
             call?.edited(in: conversationKey)
             hint = nil
             slotRoomListening = slotRoom
-            voice.start(service: voiceInput, chat: voiceKey, field: voiceField, text: $text, handle: textHandle)
+            voice.start(service: voiceInput, chat: voiceKey, field: voiceField, text: $text, handle: textHandle, timing: timing)
         }
         // An empty Send's place folds away as Stop ends a task chat's turn,
         // which can bring voice input under the second tap of a double tap.
@@ -612,7 +614,7 @@ struct Composer: View {
         let asks = VoiceAudioSources.asksFirst
         if !asks, !onField {
             keepsKeyboard = focused
-            listen(voiceInput)
+            listen(voiceInput, timing: VoiceInputTiming(touch: .microphone, downAt: finger.time))
             // A dropped second tap, a draft not back yet, or no socket to listen on.
             guard voice.active else {
                 press.begin()
@@ -624,7 +626,7 @@ struct Composer: View {
                 Task { await askForMicrophone(voiceInput) }
             } else if onField {
                 keepsKeyboard = false
-                listen(voiceInput)
+                listen(voiceInput, timing: VoiceInputTiming(touch: .field, downAt: finger.time - HoldPress.delay / .seconds(1)))
             }
             guard voice.state == .listening else { return false }
             voice.holding = true

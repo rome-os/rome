@@ -52,6 +52,21 @@ import Testing
         #expect(await source.requestAccess() == false)
     }
 
+    @Test func theStopTellsWhatTheStartTook() throws {
+        var timing = VoiceInputTiming(touch: .microphone, downAt: .now - 2)
+        timing.captured(MicrophoneStart(sessionMs: 210, engineMs: 95, input: "MicrophoneBuiltIn"))
+        timing.held()
+        let stop = try #require(try JSONSerialization.jsonObject(with: Data(VoiceInputWire.stop(timing).utf8)) as? [String: Any])
+        #expect(stop["type"] as? String == "stop")
+        let sent = try #require(stop["timing"] as? [String: Any])
+        #expect(sent["touch"] as? String == "microphone")
+        #expect(sent["sessionMs"] as? Int == 210)
+        #expect(sent["engineMs"] as? Int == 95)
+        #expect(sent["input"] as? String == "MicrophoneBuiltIn")
+        for step in ["handledMs", "capturingMs", "heldMs"] { #expect((sent[step] as? Int ?? 0) >= 2000, "\(step)") }
+        #expect(sent.count == 7)
+    }
+
     // MARK: Rule 9's StopListening interval
 
     @Test func aStopsIntervalEndsOnlyOnceTheMicrophoneIsReleased() async {
@@ -400,12 +415,19 @@ private final class LoggingSource: VoiceAudioSource {
     private(set) var lose: (@MainActor () -> Void)?
     init(log: StopLog) { self.log = log }
     func requestAccess() async -> Bool { true }
-    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws {
+    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) async throws -> MicrophoneStart? {
         lose = onLost
         onStart?()
+        return nil
     }
-    func finish() { log.events.append("finish") }
-    func close() { log.events.append("close") }
+    func finish(released: @escaping @MainActor () -> Void) {
+        log.events.append("finish")
+        released()
+    }
+    func close(released: @escaping @MainActor () -> Void) {
+        log.events.append("close")
+        released()
+    }
 }
 
 /// The signpost, which Rome doesn't own: it says when the interval ran.

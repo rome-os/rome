@@ -379,6 +379,27 @@ describe("voice input socket", () => {
     ]);
   });
 
+  it.each([
+    [{ touch: "microphone", handledMs: 8, capturingMs: 340 }, true],
+    [{ handledMs: "soon" }, false],
+  ])("logs what the client says its start took: %j", async (timing, logged) => {
+    const info = rs.spyOn(console, "log").mockImplementation(() => {});
+    const fake = await fakeSoniox();
+    fake.onText = (text) => (text === "" ? [{ tokens: [], finished: true }] : []);
+    const { client, messages, closed } = await dictation(fake);
+    client.send(JSON.stringify({ type: "start", sampleRate: 16000 }));
+    client.send(JSON.stringify({ type: "stop", timing }));
+    await closed;
+    // A malformed one does not cost the dictation.
+    expect(messages).toEqual([{ type: "ended" }]);
+    const stopped = info.mock.calls
+      .map(([line]) => String(line))
+      .find((line) => line.includes("voice input stopped"));
+    expect(stopped).toBeDefined();
+    expect(stopped?.includes("clientStart")).toBe(logged);
+    expect(stopped?.includes("340")).toBe(logged);
+  });
+
   it("drops standalone filler sounds from the text it streams back", async () => {
     const fake = await fakeSoniox();
     fake.onText = (text) =>

@@ -14,13 +14,14 @@ enum VoiceInputTouch {
     case at(Finger)
     /// The same at the last point, which `at` may not have reported.
     case lifted(Finger)
-    /// The system took the touch. Also comes after `lifted`, when it says nothing new.
+    /// The system took the touch.
     case cancelled
 }
 
 /// The microphone beside the message field: one tap starts listening, one
 /// stops it, and a hold talks until the finger lifts. It hands on each touch
 /// as it happens, because listening starts as the finger goes down.
+/// `TouchSurface` reads it: SwiftUI reports a still finger about 80 ms late.
 struct VoiceInputButton: View {
     let state: VoiceInputController.State
     /// A hold is on: `HoldArcView` takes the microphone's place.
@@ -29,7 +30,7 @@ struct VoiceInputButton: View {
     /// VoiceOver's activation, which is always a tap.
     let onActivate: () -> Void
 
-    @GestureState private var touching = false
+    @State private var touching = false
 
     private var label: LocalizedStringKey {
         switch state {
@@ -47,16 +48,12 @@ struct VoiceInputButton: View {
             .scaleEffect(touching ? 0.9 : 1)
             .animation(.spring(response: 0.25, dampingFraction: 0.8), value: touching)
             .frame(width: 36, height: 36)
-            .contentShape(Circle())
-            // Read in screen space: the field grows under the finger.
-            .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .global)
-                    .updating($touching) { _, touching, _ in touching = true }
-                    .onChanged { onTouch(.at(finger($0))) }
-                    .onEnded { onTouch(.lifted(finger($0))) }
-            )
-            // `onEnded` never runs for a touch the system takes; this does.
-            .onChange(of: touching) { _, now in if !now { onTouch(.cancelled) } }
+            .overlay {
+                TouchSurface { touch in
+                    if case .at = touch { touching = true } else { touching = false }
+                    onTouch(touch)
+                }
+            }
             .disabled(state == .finishing)
             .accessibilityElement()
             .accessibilityLabel(label)
@@ -64,9 +61,78 @@ struct VoiceInputButton: View {
             .accessibilityAction(.default, onActivate)
             .accessibilityIdentifier("voice-input")
     }
+}
 
-    private func finger(_ value: DragGesture.Value) -> VoiceInputTouch.Finger {
-        VoiceInputTouch.Finger(start: value.startLocation, travel: value.translation, time: value.time)
+/// Hands on each touch on it as UIKit has it, from the finger going down.
+/// Read in the window: the field grows under the finger.
+struct TouchSurface: UIViewRepresentable {
+    let onTouch: (VoiceInputTouch) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onTouch: onTouch) }
+
+    func makeUIView(context: Context) -> UIView {
+        let view = UIView()
+        view.addGestureRecognizer(Recognizer(target: context.coordinator, action: #selector(Coordinator.touched)))
+        return view
+    }
+
+    func updateUIView(_ view: UIView, context: Context) {
+        context.coordinator.onTouch = onTouch
+        view.gestureRecognizers?.first?.isEnabled = context.environment.isEnabled
+    }
+
+    /// Follows the first finger, from the moment it is down.
+    final class Recognizer: UIGestureRecognizer {
+        private(set) var start = CGPoint.zero
+        /// When the finger's last change happened, on the clock `Date` uses.
+        private(set) var time = Date.now
+        private weak var finger: UITouch?
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard finger == nil, let first = touches.first else { return touches.forEach { ignore($0, for: event) } }
+            touches.subtracting([first]).forEach { ignore($0, for: event) }
+            finger = first
+            start = first.location(in: nil)
+            follow(first, .began)
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+            if let finger { follow(finger, .changed) }
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
+            if let finger { follow(finger, .ended) }
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent) { state = .cancelled }
+
+        override func reset() {
+            super.reset()
+            finger = nil
+        }
+
+        private func follow(_ touch: UITouch, _ next: UIGestureRecognizer.State) {
+            time = Date(timeIntervalSinceNow: touch.timestamp - ProcessInfo.processInfo.systemUptime)
+            state = next
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject {
+        var onTouch: (VoiceInputTouch) -> Void
+
+        init(onTouch: @escaping (VoiceInputTouch) -> Void) { self.onTouch = onTouch }
+
+        @objc func touched(_ touch: Recognizer) {
+            let point = touch.location(in: nil)
+            let travel = CGSize(width: point.x - touch.start.x, height: point.y - touch.start.y)
+            let finger = VoiceInputTouch.Finger(start: touch.start, travel: travel, time: touch.time)
+            switch touch.state {
+            case .began, .changed: onTouch(.at(finger))
+            case .ended: onTouch(.lifted(finger))
+            default: onTouch(.cancelled)
+            }
+        }
     }
 }
 

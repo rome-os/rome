@@ -60,6 +60,8 @@ final class VoiceConversation {
             let asks = VoiceAudioSources.asksFirst
             if asks { handlers.onConnection(.asking) }
             guard await audio.requestAccess() else { return finish(.microphoneBlocked) }
+            // Voice input that just ended may still hold the audio session.
+            await MicrophoneSource.allReleased()
             // Ended while the system asked.
             guard !done else { return }
             if asks { handlers.onConnection(.connecting) }
