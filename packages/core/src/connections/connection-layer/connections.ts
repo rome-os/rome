@@ -29,6 +29,10 @@ import type { StoredSubscriptions } from "./stored-subscriptions.js";
 
 const log = createLogger("connections");
 
+/** A service may declare it, to be subscribed to for all of its events. Each is published under
+ *  its own name, so whoever listened to this one would never get any. */
+const EVERY_EVENT = "*";
+
 /** What names a connection, in words a person knows. */
 export interface ConnectionRef {
   /** `gmail`. It leads the name of each of its tools. */
@@ -388,7 +392,13 @@ export class RomeConnections implements Connections, StoredSubscriptions {
   /** The connection that is asked for `source`, also while its sign-in is broken. */
   #asked(source: Source): Result.Result<HeldConnection, NotRun> {
     return Effect.runSync(
-      Effect.result(Effect.tap(this.#meant(source), (meant) => this.#checked(meant, source))),
+      Effect.result(
+        Effect.tap(this.#meant(source), (meant) =>
+          source.event === EVERY_EVENT
+            ? Effect.fail(unknownEvent(meant, source.event))
+            : this.#checked(meant, source),
+        ),
+      ),
     );
   }
 
@@ -427,10 +437,7 @@ export class RomeConnections implements Connections, StoredSubscriptions {
         .services()
         .find((each) => each.kind === kind)
         ?.events.find(({ name }) => name === event);
-      if (!type)
-        return Effect.fail(
-          new NotRun({ reason: "unknown_event", message: `${label} has no event "${event}".` }),
-        );
+      if (!type) return Effect.fail(unknownEvent({ label }, event));
       const invalid = validateActionArgs(`${service}.${event}`, args, type.inputSchema);
       return invalid ? Effect.fail(refusal(undefined, "bad_arguments", invalid)) : Effect.void;
     });
@@ -625,6 +632,9 @@ const requiredError = (
 
 const broken = (connection: HeldConnection, tool?: ServiceTool) =>
   refusal(tool, "needs_reconnect", requiredError(connection, "connection_broken", "broken"));
+
+const unknownEvent = ({ label }: Pick<HeldConnection, "label">, event: string) =>
+  new NotRun({ reason: "unknown_event", message: `${label} has no event "${event}".` });
 
 const refused = ({ label }: HeldConnection, message: string) =>
   refusal(undefined, "refused", `${label} refused: ${message}`);

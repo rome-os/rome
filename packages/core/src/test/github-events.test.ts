@@ -335,6 +335,20 @@ describe.each(TWO_WAYS)("a repository, connected as %s", (kind) => {
     expect(github.happens("Acme/Web", "push", "g2")).toEqual([]);
   });
 
+  it("refuses to listen to *, which no event is named, and asks GitHub nothing", async () => {
+    const { connections, github } = await rome({ kind });
+    const told: unknown[] = [];
+    connections().listen(
+      { service: "github", event: "*", args: WEB },
+      { status: (status) => void told.push(status) },
+    );
+    await settle();
+    expect(told).toEqual([
+      { state: "broken", reason: expect.stringContaining('has no event "*"') as string },
+    ]);
+    expect(github.happens("Acme/Web", "push", "g1")).toEqual([]);
+  });
+
   it("tells of every event with *", async () => {
     const { subscribe, happens, ids } = await rome({ kind });
     expect(await subscribe(WEB, "*")).toMatchObject({ status: "ok", data: { topics: null } });
