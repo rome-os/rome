@@ -3193,6 +3193,9 @@ export interface CatalogEvent {
   description: string;
   /** Of the arguments that getting it takes, as JSON Schema. */
   inputSchema: Record<string, unknown>;
+  /** The service's connected accounts, as the `account` of a call or a trigger names them.
+   * Empty while the service is not connected. */
+  accounts: string[];
 }
 
 export interface PollTrigger {

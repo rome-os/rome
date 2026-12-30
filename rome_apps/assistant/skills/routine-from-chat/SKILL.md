@@ -211,8 +211,8 @@ matches.
 
 `system:search_event_catalog({ query })` finds them, connected or not. The query is
 a regular expression, such as `pull.?request|merge`. Each result is
-`{ service, name, description, inputSchema }`. Check its `service`: `linear|issue`
-finds GitHub's issue events, not Linear's.
+`{ service, name, description, inputSchema, accounts }`. Check its `service`:
+`linear|issue` finds GitHub's issue events, not Linear's.
 
 - `eventName` is `provider:event:<service>.<name>`, such as
   `provider:event:github.pull_request`.
@@ -224,7 +224,9 @@ finds GitHub's issue events, not Linear's.
 - A GitHub routine only fires while Rome is subscribed to the event. After the
   guardian agrees, call `core:github_subscribe` for that repository or
   organization and event.
-- When the service is not connected, say that it has to be connected first.
+- `accounts` lists the service's connected accounts. When it is empty, say that the
+  service has to be connected first. When it has several, name the one
+  that the guardian means as the event's account.
 
 ## Schedule routines — translating natural language
 
