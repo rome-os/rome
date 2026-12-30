@@ -10,6 +10,7 @@ import {
   VOICE_INPUT_ALIVE_INTERVAL_MS,
   VOICE_INPUT_QUIET_LIMIT_MS,
   VOICE_INPUT_SOCKET_PATH,
+  type VoiceInputClientMessage,
   type VoiceInputServerMessage,
   type VoiceInputStopReason,
   voiceInputClientMessageSchema,
@@ -137,6 +138,8 @@ export function serve(ws: WebSocket, options: ServeOptions): void {
   let openedAt: number | null = null;
   let stopAt: number | null = null;
   let earlyBytes = 0;
+  // What the client says its start took.
+  let clientStart: Extract<VoiceInputClientMessage, { type: "stop" }>["timing"];
 
   const reply = (message: VoiceInputServerMessage) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
@@ -157,6 +160,7 @@ export function serve(ws: WebSocket, options: ServeOptions): void {
       openMs: openedAt === null ? null : openedAt - since,
       stopMs: stopAt === null ? null : stopAt - since,
       endMs: Date.now() - since,
+      ...(clientStart ? { clientStart } : {}),
     });
     reportUsage(outcome);
   };
@@ -326,6 +330,7 @@ export function serve(ws: WebSocket, options: ServeOptions): void {
       return;
     }
     stopAt ??= Date.now();
+    clientStart ??= message.data.timing;
     if (starting) {
       // A stop does not wait forever for the source to open.
       stopAsked = true;

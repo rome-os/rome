@@ -144,6 +144,14 @@ import UIKit
         #expect(press.end() == nil)
     }
 
+    /// The main thread may be busy as the finger goes down, and learn of it late.
+    @Test func theDelayRunsFromTheFingerAndNotFromWhenTheAppLearnsOfIt() async {
+        let press = HoldPress(delay: .seconds(60))
+        press.begin(at: .now - 60) { true }
+        await waitUntil(for: 5) { press.target != nil }
+        #expect(press.target == .send)
+    }
+
     // MARK: Holding the field
 
     /// Otherwise touches fall through to the text view: its tap, its long press.
@@ -193,6 +201,24 @@ import UIKit
         #expect(!voice.capturing)
     }
 
+    /// On a phone the microphone may start after the finger has lifted.
+    @Test func aStopWhileTheMicrophoneStartsReleasesItOnceItRuns() async {
+        let field = Field("")
+        let microphone = StartingSource()
+        let voice = VoiceInputController(source: { microphone })
+        voice.start(service: field.service, chat: "chat", field: .chat, text: field.binding, handle: field.handle)
+        await waitUntil { microphone.starting != nil }
+        #expect(!voice.capturing)
+        voice.stop()
+        #expect(voice.state == .finishing)
+        microphone.starting?.resume()
+        await waitUntil { microphone.ran }
+        await nextTurn()
+        #expect(!voice.capturing)
+        #expect(microphone.finished)
+        voice.discard(service: field.service, chat: "chat", text: field.binding, handle: field.handle)
+    }
+
     /// The header's phone waits for a hold to end, its pending send included,
     /// and works again after it.
     @Test func aHoldEndsWithItsListening() {
@@ -204,6 +230,21 @@ import UIKit
         voice.discard(service: field.service, chat: "chat", text: field.binding, handle: field.handle)
         #expect(!voice.active)
         #expect(!voice.holding)
+    }
+
+    /// The system says that the finger stayed only later, on a busy main thread much later.
+    @Test func aHoldOnTheFieldTellsWhenItsFingerWentDown() throws {
+        var fingers: [VoiceInputTouch.Finger] = []
+        let field = HoldField(holds: true, onDown: {}, onTap: {}) { if case .at(let finger) = $0 { fingers.append(finger) } }
+        let coordinator = field.makeCoordinator()
+        let surface = HoldField.Surface(frame: CGRect(x: 0, y: 0, width: 200, height: 50))
+        let hold = BegunHold()
+        surface.addGestureRecognizer(hold)
+        surface.touchesBegan([EarlierTouch()], with: nil)
+        coordinator.held(hold)
+        let finger = try #require(fingers.first)
+        #expect(abs(Date.now.timeIntervalSince(finger.downAt) - 10) < 5)
+        #expect(finger.time.timeIntervalSince(finger.downAt) > 5)
     }
 
     /// It would be sent with the words.
@@ -460,8 +501,8 @@ import UIKit
     }
 
     /// Waits up to a minute, since a busy CI machine stalls the main actor.
-    private func waitUntil(_ condition: () -> Bool) async {
-        for _ in 0..<3000 where !condition() { try? await Task.sleep(for: .milliseconds(20)) }
+    private func waitUntil(for seconds: Int = 60, _ condition: () -> Bool) async {
+        for _ in 0..<(seconds * 50) where !condition() { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// A send waits one turn of the main queue for the field's text.
@@ -497,9 +538,9 @@ private final class UnansweredSource: VoiceAudioSource {
         try? await Task.sleep(for: .seconds(30))
         return false
     }
-    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws {}
-    func finish() {}
-    func close() {}
+    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) async throws -> MicrophoneStart? { nil }
+    func finish(released: @escaping @MainActor () -> Void) { released() }
+    func close(released: @escaping @MainActor () -> Void) { released() }
 }
 
 /// The microphone, which starts, or fails to, once the test calls `allowed`.
@@ -517,10 +558,41 @@ private final class SlowSource: VoiceAudioSource {
         }
     }
     func requestAccess() async -> Bool { await withCheckedContinuation { asked = $0 } }
-    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws {
+    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) async throws -> MicrophoneStart? {
         starts?.resume()
         if fails { throw VoiceAudioError.noInput }
+        return nil
     }
-    func finish() {}
-    func close() {}
+    func finish(released: @escaping @MainActor () -> Void) { released() }
+    func close(released: @escaping @MainActor () -> Void) { released() }
+}
+
+/// The microphone, whose start takes until the test ends it.
+@MainActor
+private final class StartingSource: VoiceAudioSource {
+    private(set) var starting: CheckedContinuation<Void, Never>?
+    private(set) var ran = false
+    private(set) var finished = false
+    func requestAccess() async -> Bool { true }
+    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) async throws -> MicrophoneStart? {
+        await withCheckedContinuation { starting = $0 }
+        ran = true
+        return nil
+    }
+    func finish(released: @escaping @MainActor () -> Void) {
+        finished = true
+        released()
+    }
+    func close(released: @escaping @MainActor () -> Void) { released() }
+}
+
+/// A finger that went down 10 s ago.
+private final class EarlierTouch: UITouch {
+    private let began = ProcessInfo.processInfo.systemUptime - 10
+    override var timestamp: TimeInterval { began }
+}
+
+/// The system saying that the finger stayed.
+private final class BegunHold: UILongPressGestureRecognizer {
+    override var state: UIGestureRecognizer.State { get { .began } set {} }
 }
