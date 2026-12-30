@@ -53,6 +53,8 @@ export interface NewMailDeps {
   followed(): Promise<readonly FollowedMailbox[]>;
   mailboxes: PullConnections;
   held: Pick<HeldConnections, "all">;
+  /** Whether the service sends the connection's new mail already, as from before a restart. */
+  watched(connectionId: string): boolean;
   /** The URL of Rome's relay mailbox. Null while there is none. */
   relayUrl(): Promise<string | null>;
 }
@@ -132,9 +134,10 @@ export class NewMail {
     return [...wanted];
   }
 
-  /** The mailbox with this address. A mailbox that has not said its own yet, as after a boot,
-   *  is taken by its account, whose name can differ. When that finds none, it can be any of
-   *  them, and each is listened to until it says: a mailbox left out loses its mail. */
+  /** The mailbox with this address. After a boot none has said its own yet, and an account's
+   *  name can be another's address. So until a mailbox says, it is taken by its name, and one
+   *  that is watched already is kept: a watch ended on a guess loses mail. When that finds
+   *  none, it can be any of them. */
   #at(target: string, mailboxes: HeldConnection[]): HeldConnection[] {
     const address = target.toLowerCase();
     const known = mailboxes.filter(
@@ -142,8 +145,11 @@ export class NewMail {
     );
     if (known.length > 0) return known;
     const silent = mailboxes.filter(({ connectionId }) => !this.#addresses.has(connectionId));
-    const named = silent.filter(({ account }) => account.toLowerCase() === address);
-    return named.length > 0 ? named : silent;
+    const likely = silent.filter(
+      ({ connectionId, account }) =>
+        account.toLowerCase() === address || this.deps.watched(connectionId),
+    );
+    return likely.length > 0 ? likely : silent;
   }
 
   /** Each connected mailbox, and one that is not connected for a service without any. */

@@ -41,7 +41,7 @@ The topics were `provider:event:google.gmail_new_message` and `provider:event:mi
 A check renews the watch and then reads, so it also finds mail that no request told of. It runs every six hours, and when someone begins to listen to a mailbox. A connection that is fixed goes on from the last check, and what the gateway announced meanwhile causes a read. A check that fell due while Rome was off runs when it starts. The service and the gateway keep a watch for at least a day, so one failed check ends nothing.
 
 - Only a mailbox that someone listens to is watched: a person who follows it, a routine or an event wait. When the last of them stops, its watch is removed and its gateway is told to stop.
-- A follow names the mailbox's own address, which can differ from the account it is connected under. Until each mailbox has said its address after a start, a follow that no account matches has all of them watched.
+- A follow names the mailbox's own address, which can differ from the account it is connected under. After a start, a mailbox that was watched stays so until it has said its address, and a follow that matches no account has all of them watched until then.
 - The Concierge listens before Connections starts, and does not stop when Rome shuts down. So a restart asks the service nothing, and ends no watch.
 - A watch that could not begin because no answer came is tried again every minute. One that was refused is tried again with the next check, or when its connection changes.
 - Each renewal sends the address that the relay mailbox has now, and the one signing secret.

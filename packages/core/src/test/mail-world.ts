@@ -126,6 +126,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
       followed: async () => world.followed,
       mailboxes: registry,
       held,
+      watched: (id) => store.syncStateOf(id) !== null,
       relayUrl: async () => world.relay,
     });
     registry.onClientChange(() => newMail.changed());

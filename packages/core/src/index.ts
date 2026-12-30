@@ -2364,6 +2364,7 @@ async function main() {
     followed: () => following.followedNow(),
     mailboxes: connectionRegistry,
     held,
+    watched: (id) => eventSubscriptions.syncStateOf(id) !== null,
     relayUrl: () => relayDepositUrl(),
   });
   connectionRegistry.onClientChange(() => newMail.changed());

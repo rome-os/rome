@@ -11,7 +11,11 @@ function setup(...followed: FollowedMailbox[]) {
   const listeners = new Set<{ source: Source; on: ListenHandler }>();
   /** What a mailbox says, where that is not its account. */
   const addresses: Record<string, string | Promise<string>> = {};
-  const world = { followed: async () => followed as readonly FollowedMailbox[] };
+  const world = {
+    followed: async () => followed as readonly FollowedMailbox[],
+    /** The connections whose service sends their mail already. */
+    watched: [] as string[],
+  };
   const newMail = new NewMail({
     connections: {
       listen: (source, on) => {
@@ -21,6 +25,7 @@ function setup(...followed: FollowedMailbox[]) {
       },
     },
     followed: () => world.followed(),
+    watched: (id) => world.watched.includes(id),
     held: {
       all: () =>
         accounts.map(({ account }, i) => ({
@@ -116,6 +121,21 @@ describe("the mailboxes it listens to", () => {
     for (const source of newMail.sources()) await source.status();
     expect(heard()).toEqual(["me@home.example"]);
   });
+});
+
+it("keeps a watch it has until that mailbox says its address, also when another has the name", async () => {
+  const { newMail, heard, addresses, world } = setup({
+    source: "google",
+    target: "me@work.example",
+  });
+  // The first account is named as the second mailbox's address.
+  addresses.c1 = "me@old.example";
+  addresses.c2 = "me@work.example";
+  world.watched = ["c2"];
+  await newMail.start();
+  expect(heard()).toContain("me@home.example");
+  for (const source of newMail.sources()) await source.status();
+  expect(heard()).toEqual(["me@home.example"]);
 });
 
 describe("the address of a mailbox", () => {
