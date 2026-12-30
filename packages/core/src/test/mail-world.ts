@@ -112,6 +112,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
         transaction: (write) => db.transaction(write),
         publish: ({ name, source, id, payload }) =>
           void events.publish(name, { id, publisher: source, data: payload }),
+        listen: (topic, listener) => events.listen(topic, listener),
       },
     });
     const newMail = new NewMail({

@@ -116,6 +116,8 @@ interface Follower<Data> {
   wanted: readonly EventSource[];
   /** Null until the service first accepted something. Only the connection's loop writes it. */
   state: PostedSyncState<Data> | null;
+  /** What the service refused of `wanted` when it was last compared. */
+  refused: Progress["refused"];
   /** Whether the service has what is wanted. Until then no request is taken, as the first save
    *  tells Connections that it has, and one that is for nobody may be of what is being asked for. */
   settled: boolean;
@@ -223,11 +225,13 @@ export class PostedEvents {
           const url = (yield* urlNow) ?? (wanted.length === 0 ? follower.state?.url : null);
           if (!url) {
             const refused = wanted.map((source) => ({ source, message: NO_RELAY }));
+            follower.refused = refused;
             if (!saidNoRelay) yield* save({ events: [], syncState: follower.state, refused });
             saidNoRelay = true;
             due = Date.now() + AGAIN_MS;
             return;
           }
+          saidNoRelay = false;
           this.#unsure.add(connectionId);
           const { events, refused, data, ...told } = yield* sync({
             wanted,
@@ -245,6 +249,7 @@ export class PostedEvents {
           yield* save({ events, syncState: next, refused });
           this.#unsure.delete(connectionId);
           follower.state = next;
+          follower.refused = refused;
           due = syncBy;
           follower.settled = true;
         }).pipe(
@@ -339,7 +344,7 @@ export class PostedEvents {
       const { events, data } = told;
       // A request never puts off a round.
       const next = { ...state, data, syncBy: Math.min(told.syncBy, state.syncBy) };
-      yield* save({ events, syncState: next, refused: [] });
+      yield* save({ events, syncState: next, refused: follower.refused });
       follower.state = next;
       return true;
     });
@@ -361,6 +366,7 @@ export class PostedEvents {
           read,
           wanted,
           state,
+          refused: [],
           settled: false,
           backBy: null,
         };

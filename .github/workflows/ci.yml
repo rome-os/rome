@@ -144,6 +144,7 @@ jobs:
       - run: pnpm lint:imports
       - run: pnpm lint:devices
       - run: pnpm lint:messaging
+      - run: pnpm lint:connection-events
 
       # Dead-code analysis. Knip resolves the import graph across every
       # workspace, so it needs the full install above and cannot move to a

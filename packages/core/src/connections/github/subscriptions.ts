@@ -9,6 +9,7 @@ import { createLogger } from "../../logger.js";
 import { actionResultOf } from "../connection-actions.js";
 import { type Connections, NotRun } from "../connection-layer/connections.js";
 import { type Subscription, sameAccount } from "../connection-layer/following.js";
+import type { StoredSubscriptions } from "../connection-layer/stored-subscriptions.js";
 import type { HttpResponse } from "../http-call.js";
 import type { NoAnswer } from "../service-adapter.js";
 import { EVERY_EVENT, type GithubTarget, keyOf, nameOf, targetOf } from "./events.js";
@@ -31,7 +32,7 @@ const REPO_FIELD = "repository.full_name";
 const ORG_FIELD = "organization.login";
 
 export interface GithubSubscriptionsDeps {
-  connections: Pick<Connections, "accountFor" | "callTool" | "list" | "subscribe" | "unsubscribe">;
+  connections: Pick<Connections, "accountFor" | "callTool" | "list"> & StoredSubscriptions;
   /** Every subscription to GitHub, whoever made it. */
   subscriptions(): readonly Subscription[];
   /** The relay mailbox's URL, or null while there is none. */

@@ -17,4 +17,5 @@ export const NO_EVENTS: EventsDeps = {
   },
   transaction: unused,
   publish: unused,
+  listen: unused,
 };

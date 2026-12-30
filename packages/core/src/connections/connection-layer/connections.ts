@@ -2,27 +2,36 @@
 // those tools. A service has one set of tools, however many accounts it has, and
 // a call names the account beside the arguments. Which connection that reaches is
 // decided here and nowhere else, each time a tool is called. The same rule finds the
-// account whose events are asked for; following.ts runs what brings them.
+// account whose events are asked for; listening.ts holds who wants them, and following.ts
+// runs what brings them.
 //
 // Which accounts are connected, and how each stands, is asked each time.
 // `HeldConnections` is all this layer knows of how a connection is kept.
 
 import { Data, Effect, Result } from "effect";
 import { validateActionArgs } from "../../apps/actions/validate-action-args.js";
+import type { Event } from "../../events/events.js";
 import { createLogger } from "../../logger.js";
 import { connectionRequiredError } from "../connection-required.js";
 import { CredentialRejected } from "../errors.js";
 import {
   type EventSource,
   NoAnswer,
+  type ServiceAdapter,
   type ServiceClient,
   type ServiceEventType,
   type ServiceTool,
   type ToolResult,
 } from "../service-adapter.js";
 import { type EventsDeps, Following, SourceRefused, sameAccount } from "./following.js";
+import { Listening, type Standing } from "./listening.js";
+import type { StoredSubscriptions } from "./stored-subscriptions.js";
 
 const log = createLogger("connections");
+
+/** A service may declare it, to be subscribed to for all of its events. Each is published under
+ *  its own name, so whoever listened to this one would never get any. */
+const EVERY_EVENT = "*";
 
 /** What names a connection, in words a person knows. */
 export interface ConnectionRef {
@@ -72,6 +81,25 @@ export interface ApprovalCard {
   fields?: { label: string; value: string }[];
 }
 
+/** Which event, and where. The first three come from a record of the event catalog. */
+export interface Source extends EventSource {
+  readonly service: string;
+  /** May be left out while the service has one account. */
+  readonly account?: string;
+}
+
+/** Whether the events of a source reach Rome, and if not, why, and what to do next. */
+export type Status = { state: "working" } | { state: "broken"; reason: string };
+
+export interface ListenHandler {
+  /** Gets each event of the source at most once, with the account in its data. It may be
+   *  left out by who gets the events from Events and only needs the service to send them. */
+  event?(event: Event): void;
+  /** Gets the first status once the service has answered, or once it is known why the
+   *  source cannot be had, and then each one that differs from the last. */
+  status(status: Status): void;
+}
+
 /** The tool did not run, so nothing happened at the service. Of `subscribe`: there
  *  is no such subscription. */
 export class NotRun extends Data.TaggedError("NotRun")<{
@@ -111,16 +139,14 @@ export interface Connections {
   callTool(call: ToolCall): Effect.Effect<ToolResult, NotRun | NoAnswer>;
   /** What can happen at each service, and the accounts it can happen in. */
   events(): readonly (ServiceEventType & { service: string; accounts: readonly string[] })[];
-  /** From now on, what happens there is published on Events, as
-   *  `provider:event:<service>.<event>`, until `unsubscribe(id)`. The service has
-   *  accepted it when this succeeds. When it fails, `id` is what it was before. The
-   *  caller makes `id` and saves it first. The same id again is the same subscription. */
-  subscribe(
-    id: string,
-    to: EventSource & { service: string; account?: string },
-  ): Effect.Effect<void, NotRun | NoAnswer>;
-  /** Ends this subscription and no other. */
-  unsubscribe(id: string): Effect.Effect<void>;
+  /** Listens to a source until the function it returns is called. The service sends its
+   *  events for as long as someone listens to it. It returns at once and calls `on` later,
+   *  also for a source that cannot be had: that one is asked for once what is in the way
+   *  is gone. An event published before the stop may still come after it.
+   *
+   *  Nothing of it is stored. After a restart, listen again before Rome starts to follow the
+   *  services, and call no stop when Rome shuts down: it would have them send no more. */
+  listen(source: Source, on: ListenHandler): () => void;
 }
 
 /** One connection, as the rest of Connections keeps it. */
@@ -154,6 +180,8 @@ export interface HeldConnections {
     label: string;
     kind: string;
     events: readonly ServiceEventType[];
+    /** See `ServiceAdapter.isOf`. */
+    isOf?: ServiceAdapter["isOf"];
   }[];
   /** The host of `service` when it is one the person added, connected or not. */
   addedAt?(service: string): string | undefined;
@@ -200,22 +228,42 @@ function cardOf(
     : { ...card, fields: [{ label: "Account", value: account }, ...(card.fields ?? [])] };
 }
 
-export class RomeConnections implements Connections {
+export class RomeConnections implements Connections, StoredSubscriptions {
   readonly #following: Following;
+  readonly #listening: Listening;
 
   /** Make it at boot: events are published in the async context it is made in. */
   constructor(private readonly deps: ConnectionsDeps) {
-    this.#following = new Following(deps.held, deps.events);
+    this.#listening = new Listening({
+      connectionIdOf: (source) => Result.getOrUndefined(this.#asked(source))?.connectionId,
+      standingOf: (source) => this.#standingOf(source),
+      askAgain: (source) => {
+        const asked = this.#asked(source);
+        if (Result.isSuccess(asked))
+          this.#following.askAgain(asked.success.connectionId, eventSourceOf(source));
+      },
+      hear: (source, heard) =>
+        // What `heard` returns goes back: Events logs a promise that rejects.
+        deps.events.listen(`provider:event:${source.service}.${source.event}`, (event) =>
+          this.#isOf(source, event) ? heard(event) : undefined,
+        ),
+      sourcesChanged: () => this.#following.wantedChanged(),
+    });
+    this.#following = new Following(deps.held, deps.events, this.#listening);
   }
 
-  /** Follows what is subscribed to. Call it once routines and the other listeners
-   *  listen: what is published before that reaches none of them. */
+  /** Follows what is wanted. Call it once routines and the other listeners listen: what is
+   *  published before that reaches none of them, and what they listen to is ended at the
+   *  service. */
   start(): void {
     this.#following.start();
+    this.#listening.start();
   }
 
-  /** Follows nothing more, once each round with a service has ended. */
+  /** Follows nothing more, once each round with a service has ended. The services keep
+   *  what they were asked for. */
   stop(): Promise<void> {
+    this.#listening.stop();
     return this.#following.stop();
   }
 
@@ -311,28 +359,14 @@ export class RomeConnections implements Connections {
 
   subscribe(
     id: string,
-    { service, account, event, args }: EventSource & { service: string; account?: string },
+    { service, account, event, args }: Source,
   ): Effect.Effect<void, NotRun | NoAnswer> {
     return Effect.gen({ self: this }, function* () {
       const meant = yield* this.#meant({ service, account });
       if (!meant.followEvents) return yield* Effect.fail(broken(meant));
-      const type = this.deps.held
-        .services()
-        .find(({ kind }) => kind === meant.kind)
-        ?.events.find(({ name }) => name === event);
-      if (!type)
-        return yield* Effect.fail(
-          new NotRun({
-            reason: "unknown_event",
-            message: `${meant.label} has no event "${event}".`,
-          }),
-        );
-      const invalid = validateActionArgs(`${service}.${event}`, args, type.inputSchema);
-      if (invalid) return yield* Effect.fail(refusal(undefined, "bad_arguments", invalid));
+      yield* this.#checked(meant, { event, args });
       yield* this.#following.subscribe(meant, id, { event, args }).pipe(
-        Effect.catchTag("SourceRefused", ({ message }) =>
-          Effect.fail(refusal(undefined, "refused", `${meant.label} refused: ${message}`)),
-        ),
+        Effect.catchTag("SourceRefused", ({ message }) => Effect.fail(refused(meant, message))),
         Effect.catch((error) =>
           error instanceof CredentialRejected
             ? // It may have been disconnected meanwhile.
@@ -345,6 +379,66 @@ export class RomeConnections implements Connections {
 
   unsubscribe(id: string): Effect.Effect<void> {
     return this.#following.unsubscribe(id);
+  }
+
+  listen(source: Source, on: ListenHandler): () => void {
+    return this.#listening.add(source, on);
+  }
+
+  /** What is asked of the service for `connection`, each source once. */
+  wantedOf(connection: HeldConnection): EventSource[] {
+    return this.#following.wantedOf(connection);
+  }
+
+  /** The connection that is asked for `source`, also while its sign-in is broken. */
+  #asked(source: Source): Result.Result<HeldConnection, NotRun> {
+    return Effect.runSync(
+      Effect.result(
+        Effect.tap(this.#meant(source), (meant) =>
+          source.event === EVERY_EVENT
+            ? Effect.fail(unknownEvent(meant, source.event))
+            : this.#checked(meant, source),
+        ),
+      ),
+    );
+  }
+
+  #standingOf(source: Source): Standing {
+    const asked = this.#asked(source);
+    if (Result.isFailure(asked)) return { state: "broken", reason: asked.failure.message };
+    const { success: connection } = asked;
+    if (!connection.followEvents) return { state: "broken", reason: broken(connection).message };
+    const answer = this.#following.answerTo(connection.connectionId, eventSourceOf(source));
+    if (!answer) return { state: "asked", label: connection.label };
+    return answer.refused === undefined
+      ? { state: "working" }
+      : { state: "broken", reason: refused(connection, answer.refused).message };
+  }
+
+  /** Whether an event on the topic of `source` is of its account and its `args`. */
+  #isOf(source: Source, { data }: Event): boolean {
+    const asked = this.#asked(source);
+    if (Result.isFailure(asked) || typeof data.account !== "string") return false;
+    const { kind, account } = asked.success;
+    if (!sameAccount(account, data.account)) return false;
+    const isOf = this.deps.held.services().find((each) => each.kind === kind)?.isOf;
+    return isOf?.(data, source.args) ?? true;
+  }
+
+  /** Fails when the account's service has no such event, or not with these `args`. */
+  #checked(
+    { kind, service, label }: HeldConnection,
+    { event, args }: EventSource,
+  ): Effect.Effect<void, NotRun> {
+    return Effect.suspend(() => {
+      const type = this.deps.held
+        .services()
+        .find((each) => each.kind === kind)
+        ?.events.find(({ name }) => name === event);
+      if (!type) return Effect.fail(unknownEvent({ label }, event));
+      const invalid = validateActionArgs(`${service}.${event}`, args, type.inputSchema);
+      return invalid ? Effect.fail(refusal(undefined, "bad_arguments", invalid)) : Effect.void;
+    });
   }
 
   /** Runs a tool on the connection an app names by its id, which the App SDK does
@@ -536,6 +630,14 @@ const requiredError = (
 
 const broken = (connection: HeldConnection, tool?: ServiceTool) =>
   refusal(tool, "needs_reconnect", requiredError(connection, "connection_broken", "broken"));
+
+const unknownEvent = ({ label }: Pick<HeldConnection, "label">, event: string) =>
+  new NotRun({ reason: "unknown_event", message: `${label} has no event "${event}".` });
+
+const refused = ({ label }: HeldConnection, message: string) =>
+  refusal(undefined, "refused", `${label} refused: ${message}`);
+
+const eventSourceOf = ({ event, args }: Source): EventSource => ({ event, args });
 
 /** Why `tool` did not run, with what the service says of a call that did not. */
 function refusal(
