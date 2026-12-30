@@ -118,7 +118,7 @@ export class ScheduleTriggerProvider implements TriggerProvider {
           // its year cap, and so does this.
           let candidate = job.nextRun();
           for (let i = 0; candidate && i < 2000; i++) {
-            const day = wakeDay(candidate, trigger.localTime, tzid);
+            const day = localDayNumber(candidate, tzid);
             const ahead = daysToOccurrence(day, anchorDay, everyDays);
             if (ahead === 0) {
               if (!hasGridHoles || allowedTimes!.has(clock.format(candidate))) return candidate;
@@ -136,7 +136,9 @@ export class ScheduleTriggerProvider implements TriggerProvider {
         let expected: Date | null = null;
         const job = withoutSessionActor(
           () =>
-            new Cron(cronPattern, { timezone: tzid }, async () => {
+            // "no-wildcard" keeps a daily list of times, such as 01:00 and 02:00,
+            // to one run each on a day the clocks change.
+            new Cron(cronPattern, { timezone: tzid, fixedTimeRule: "no-wildcard" }, async () => {
               try {
                 const due =
                   (everyDays === 1 && !hasGridHoles) ||
@@ -348,25 +350,6 @@ export function localDayNumber(at: Date, tzid: string): number {
 // change days, so its midnight can be up to the DST delta late. This margin
 // exceeds any DST delta and stays well under a day.
 const DAY_START_MARGIN_MS = 3 * 3_600_000;
-
-/** The local day number a daily wake at `localTime` belongs to. Croner moves
- * a wake that falls in a DST gap forward by the gap, which can carry a late
- * evening wake past midnight, so a wake that reads earlier than `localTime`
- * belongs to the day before. */
-function wakeDay(at: Date, localTime: string, tzid: string): number {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: tzid,
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(at);
-  const read = (type: Intl.DateTimeFormatPartTypes) =>
-    Number(parts.find((p) => p.type === type)?.value);
-  const [hour, minute] = localTime.split(":").map(Number);
-  // Intl can emit "24" for midnight, as in parseDateAndLocalTime.
-  const wokeAt = (read("hour") % 24) * 60 + read("minute");
-  return localDayNumber(at, tzid) - (wokeAt < hour * 60 + minute ? 1 : 0);
-}
 
 /** An instant a few hours before the local midnight that opens day number
  * `day` in `tzid`, for croner's strictly-after `nextRun(prev)`. */

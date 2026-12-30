@@ -478,33 +478,95 @@ describe("ScheduleTriggerProvider", () => {
     }
   });
 
-  it("every three days: counts a wake moved past midnight by a DST gap on the day it was due", async () => {
-    // Nuuk springs forward at 23:00 on 2026-03-28, an occurrence, so croner
-    // moves its 23:30 wake to 00:30 on Mar 29. Read by the day it lands on,
-    // that wake looks like an off day and Mar 28 would be dropped.
+  it("runs each of a day's times once on the days the clocks change", async () => {
     rs.useFakeTimers({ shouldAdvanceTime: false });
     try {
-      rs.setSystemTime(new Date("2026-03-26T01:31:00Z")); // Mar 25, 23:31 local
-      const routine = await everyDaysRoutine(
-        "FREQ=DAILY;INTERVAL=3",
-        "23:30",
-        "America/Godthab",
-        new Date("2026-01-03T12:00:00Z"),
-      );
-      const fire = rs.fn(async () => {});
-      await provider.activate(routine, fire);
-      expect((await repo.findById(routine.id))!.nextRunAt!.toISOString()).toBe(
-        "2026-03-29T01:30:00.000Z",
-      );
-
-      rs.setSystemTime(new Date("2026-03-29T01:30:01Z"));
-      await jobFor(provider, routine.id).trigger();
-      expect(fire).toHaveBeenCalledTimes(1);
-      expect((await repo.findById(routine.id))!.nextRunAt!.toISOString()).toBe(
-        "2026-04-01T00:30:00.000Z",
-      );
+      // Los Angeles springs forward at 02:00 on 2026-03-08 and falls back at
+      // 02:00 on 2026-11-01, so 02:00 is missing once and 01:00 comes twice.
+      for (const [day, runs] of [
+        ["2026-03-08T08:30:00Z", ["2026-03-08T09:00:00.000Z", "2026-03-08T10:00:00.000Z"]],
+        ["2026-11-01T07:30:00Z", ["2026-11-01T08:00:00.000Z", "2026-11-01T10:00:00.000Z"]],
+      ] as const) {
+        rs.setSystemTime(new Date(day));
+        const fired: string[] = [];
+        const routine = buildRoutine({
+          trigger: {
+            type: "schedule",
+            tzid: "America/Los_Angeles",
+            tzMode: "fixed",
+            localTime: "01:00",
+            rrule: "FREQ=DAILY;BYHOUR=1,2",
+          },
+        });
+        await provider.activate(routine, async () => {
+          fired.push(new Date().toISOString());
+        });
+        await rs.advanceTimersByTimeAsync(12 * 3_600_000);
+        expect(fired).toEqual(runs);
+      }
     } finally {
       rs.useRealTimers();
+    }
+  });
+
+  // Node can run a timer up to a millisecond early. Croner then sets the timer
+  // again, and the due time passes while it does. #2100: a one-off never fired,
+  // and a daily routine waited for the next day.
+  it.each([
+    ["one-off", { date: "2026-12-01" }],
+    ["daily", { rrule: "FREQ=DAILY" }],
+  ])("%s: fires once when its timer runs a moment early", async (_name, when) => {
+    const due = Date.parse("2026-12-01T15:39:00Z");
+    // The clock read, counted from the early wake, that first sees the due time.
+    for (let crossing = 2; crossing <= 8; crossing++) {
+      rs.useFakeTimers({ shouldAdvanceTime: false });
+      rs.setSystemTime(due - 60_000);
+      const id = await repo.create({
+        name: "early",
+        trigger: { type: "schedule", tzid: "UTC", tzMode: "fixed", localTime: "15:39", ...when },
+        actionName: "noop",
+        args: {},
+        enabled: true,
+      });
+      const row = await repo.findById(id);
+      const fire = rs.fn(async () => {});
+      // Run the first timer 1 ms early, with a clock that moves on as it is read.
+      const setTimer = globalThis.setTimeout;
+      let wake: (() => void) | undefined;
+      globalThis.setTimeout = ((run: () => void) => {
+        wake = run;
+        return 0;
+      }) as unknown as typeof setTimeout;
+      try {
+        await provider.activate(buildRoutine({ id, trigger: row!.trigger as Trigger }), fire);
+      } finally {
+        globalThis.setTimeout = setTimer;
+      }
+      rs.setSystemTime(due - 1);
+      const FakeDate = globalThis.Date;
+      let reads = 0;
+      const read = () => (++reads >= crossing ? due + 1 : due - 1);
+      globalThis.Date = class extends FakeDate {
+        constructor(...args: [] | [number]) {
+          super(...((args.length ? args : [read()]) as [number]));
+        }
+        static override now = read;
+        static override [Symbol.hasInstance](value: unknown) {
+          return value instanceof FakeDate;
+        }
+      } as unknown as DateConstructor;
+      try {
+        wake!();
+      } finally {
+        globalThis.Date = FakeDate;
+      }
+      try {
+        await rs.advanceTimersByTimeAsync(3_600_000);
+        expect(fire, `crossing at read ${crossing}`).toHaveBeenCalledTimes(1);
+      } finally {
+        provider.deactivate(id);
+        rs.useRealTimers();
+      }
     }
   });
 
@@ -527,7 +589,7 @@ describe("ScheduleTriggerProvider", () => {
     rs.useFakeTimers({ shouldAdvanceTime: false });
     try {
       rs.setSystemTime(new Date("2026-10-30T12:00:00Z"));
-      const routine = await everyDaysRoutine("FREQ=DAILY;INTERVAL=400000", "09:00");
+      const routine = await everyDaysRoutine("FREQ=DAILY;INTERVAL=4000000", "09:00");
       const fire = rs.fn(async () => {});
       await provider.activate(routine, fire);
       expect((await repo.findById(routine.id))!.nextRunAt).toBeFalsy();

@@ -81,7 +81,7 @@
     "bcrypt": "^6.0.0",
     "better-sqlite3": "^13.0.3",
     "chokidar": "^5.0.0",
-    "croner": "^10.0.1",
+    "croner": "^11.2.1",
     "discord.js": "^14.26.2",
     "dompurify": "^3.4.11",
     "dotenv": "^17.3.1",
