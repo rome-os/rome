@@ -14,6 +14,22 @@ import { plainDeviceLinks } from "@rome/api-types/device-link";
 import { DeviceBlocks } from "@/lib/device-blocks";
 import { copyTextLayout, replaceAsTyped } from "./composer-field";
 
+/** What a delete of a character or a word takes from the cursor, as the browser counts a word. */
+function deleteReach(el: HTMLTextAreaElement, forward: boolean, word: boolean): [number, number] {
+  const at = el.selectionStart;
+  let gap = 0;
+  if (word) {
+    getSelection()?.modify?.("extend", forward ? "forward" : "backward", "word");
+    const { selectionStart: start, selectionEnd: end } = el;
+    el.setSelectionRange(at, at);
+    if (start !== end) return [start, end];
+    // Firefox extends no selection in a field: up to the word, which is enough to see a block there.
+    const spaces = forward ? /^[^\S\u2003]*/ : /\s*$/;
+    gap = (forward ? el.value.slice(at) : el.value.slice(0, at)).match(spaces)?.[0].length ?? 0;
+  }
+  return forward ? [at, at + gap + 1] : [at - gap - 1, at];
+}
+
 /**
  * Devices in a composer's textarea, each one block: the cursor never rests
  * inside it, and it deletes as a whole. `text` is the message, with its device
@@ -36,9 +52,18 @@ export function useDeviceBlocks({
     const el = textareaRef.current;
     if (!el) return;
     let caret = el.selectionStart;
+    // The cursor last moved by a press on the field, not by a key. A press on a
+    // phone's keyboard moves it one character at a time, with no key.
+    let pressed = false;
+    const press = () => {
+      pressed = true;
+    };
+    const key = () => {
+      pressed = false;
+    };
 
-    // A cursor that walks into a block lands past it, and one put there goes to
-    // the nearer end. A selection takes a block whole, or lets go of it whole.
+    // A cursor that walks into a block, by a character or a word, lands past it,
+    // and one put there goes to the nearer end. A selection takes a block whole, or lets go of it whole.
     const leaveBlocks = () => {
       if (document.activeElement !== el) return;
       const { selectionStart: start, selectionEnd: end, selectionDirection: way } = el;
@@ -49,13 +74,12 @@ export function useDeviceBlocks({
       if (start === end) {
         if (first) {
           const near = start - first.start < first.end - start ? first.start : first.end;
-          const steppedIn = Math.abs(start - caret) === 1;
           const to =
-            steppedIn && caret === first.start
-              ? first.end
-              : steppedIn && caret === first.end
-                ? first.start
-                : near;
+            (pressed && Math.abs(start - caret) !== 1) || (first.start < caret && caret < first.end)
+              ? near
+              : caret <= first.start
+                ? first.end
+                : first.start;
           el.setSelectionRange(to, to);
         }
       } else if (first || last) {
@@ -74,18 +98,29 @@ export function useDeviceBlocks({
       if (event.isComposing) return;
       // `selectionchange` comes late: a press and a key right after it get here first.
       leaveBlocks();
-      if (el.selectionStart !== el.selectionEnd || !event.inputType.startsWith("delete")) return;
-      const at = el.selectionStart;
-      const forward = event.inputType.endsWith("Forward");
-      const block = blocks.find(el.value).find((one) => (forward ? one.start : one.end) === at);
-      if (!block) return;
+      // A delete of a line takes its blocks whole by itself.
+      const kind = /^delete(Content|Word)(Back|For)ward$/.exec(event.inputType);
+      if (!kind || el.selectionStart !== el.selectionEnd) return;
+      const [start, end] = deleteReach(el, kind[2] === "For", kind[1] === "Word");
+      const cut = blocks.find(el.value).filter((block) => block.start < end && start < block.end);
+      if (cut.length === 0) return;
+      const last = cut[cut.length - 1];
+      // Windows takes the space after a word along with it, and a block starts with one.
+      const spaceOnly = start < last.start && end === last.start + 1;
       // Safari deletes from the selection it had before this event, so the edit is made here.
       event.preventDefault();
-      replaceAsTyped(el, block.start, block.end, "");
+      replaceAsTyped(
+        el,
+        Math.min(start, cut[0].start),
+        spaceOnly ? last.start : Math.max(end, last.end),
+        "",
+      );
     };
 
     // Some phone keyboards delete without asking first.
-    const input = () => {
+    const input = (event: Event) => {
+      // An undo passes through what was left on its way back to the whole block.
+      if ((event as InputEvent).inputType?.startsWith("history")) return;
       const left = blocks.remnant(el.value);
       if (left) replaceAsTyped(el, left.start, left.end, "");
     };
@@ -109,6 +144,8 @@ export function useDeviceBlocks({
     };
 
     document.addEventListener("selectionchange", leaveBlocks);
+    el.addEventListener("pointerdown", press);
+    el.addEventListener("keydown", key);
     el.addEventListener("beforeinput", beforeInput);
     el.addEventListener("input", input);
     el.addEventListener("copy", copy);
@@ -116,6 +153,8 @@ export function useDeviceBlocks({
     el.addEventListener("paste", paste);
     return () => {
       document.removeEventListener("selectionchange", leaveBlocks);
+      el.removeEventListener("pointerdown", press);
+      el.removeEventListener("keydown", key);
       el.removeEventListener("beforeinput", beforeInput);
       el.removeEventListener("input", input);
       el.removeEventListener("copy", copy);

@@ -20,14 +20,15 @@ import type { PickerToken } from "./use-token-picker";
 
 /**
  * The `@` the cursor is typing a device's name after: on the cursor's line,
- * not inside a word, as in a mail address. A name can hold spaces, and text
- * around it needs none, as in Chinese. Null after a device already picked.
+ * not inside a word, as in a mail address, or after a slash, as in a scoped
+ * skill or a web address. A name can hold spaces, and text around it needs
+ * none, as in Chinese. Null after a device already picked.
  */
 export function findDeviceToken(value: string, cursor: number): PickerToken | null {
   const line = value.lastIndexOf("\n", cursor - 1) + 1;
   const start = value.lastIndexOf("@", cursor - 1);
   if (cursor === 0 || start < line) return null;
-  if (start > 0 && /[A-Za-z0-9_]/.test(value[start - 1])) return null;
+  if (start > 0 && /[A-Za-z0-9_/]/.test(value[start - 1])) return null;
   const query = value.slice(start + 1, cursor);
   if (/^\s/.test(query) || holdsDeviceRun(query)) return null;
   return { start, query };
@@ -46,10 +47,13 @@ export function findDeviceToken(value: string, cursor: number): PickerToken | nu
 export function useDeviceMention({
   textareaRef,
   blocks,
+  value,
   enabled,
 }: {
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   blocks: DeviceBlocks;
+  /** What the field holds. */
+  value: string;
   /** While false, nothing opens. */
   enabled: boolean;
 }) {
@@ -88,16 +92,20 @@ export function useDeviceMention({
   /** Call after every change of the value, with `typed`, or of the cursor. */
   const update = useCallback(
     (text: string, cursor: number, typed = false) => {
-      if (page && !typed) return;
       let next = findDeviceToken(text, cursor);
       if (page && next?.query) next = null;
-      setToken((current) =>
-        current?.start === next?.start && current?.query === next?.query ? current : next,
-      );
+      setToken((current) => {
+        if (current?.start === next?.start && current?.query === next?.query) return current;
+        return page && !typed ? null : next;
+      });
       if (next === null || page) setDismissed(null);
     },
     [page],
   );
+  // A send empties the field without an edit: devices still being read must not open for its `@`.
+  useEffect(() => {
+    if (!value) setToken(null);
+  }, [value]);
   const close = useCallback(() => setDismissed(found?.start ?? null), [found]);
 
   // Closes the devices and gives the field the focus back. In one step with the

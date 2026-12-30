@@ -265,6 +265,81 @@ describe("ConciergeComposer", () => {
       expect(drawn()).toEqual([]);
     });
 
+    it("moves past a device with a long name when a word move lands in it", async () => {
+      const { box } = open();
+      await userEvent.type(box, "to @mac");
+      await screen.findByRole("listbox");
+      await userEvent.keyboard("{Enter}");
+      const end = box.value.length - 1;
+      const land = (at: number) =>
+        act(() => {
+          box.setSelectionRange(at, at);
+          document.dispatchEvent(new Event("selectionchange"));
+        });
+      land(end);
+      await userEvent.keyboard("{Control}");
+      land(end - 5);
+      expect(box.selectionStart).toBe("to ".length);
+      land("to ".length + 4);
+      expect(box.selectionStart).toBe(end);
+      act(() => void box.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+      land(end - 5);
+      expect(box.selectionStart).toBe(end);
+    });
+
+    it("leaves what an undo brings back of a device alone", async () => {
+      const { box } = open();
+      await userEvent.type(box, "to @mac");
+      await screen.findByRole("listbox");
+      await userEvent.keyboard("{Enter}");
+      const part = box.value.slice(0, -6);
+      const put = (inputType: string) =>
+        act(() => {
+          box.setRangeText(part, 0, box.value.length, "end");
+          box.dispatchEvent(new InputEvent("input", { inputType, bubbles: true }));
+        });
+      put("historyUndo");
+      expect(box.value).toBe(part);
+      put("deleteContentBackward");
+      expect(box.value).toBe("to ");
+    });
+
+    it("keeps a device first in the field when a skill is picked before it", async () => {
+      const skill = {
+        name: "notes:tidy",
+        localName: "tidy",
+        ownerId: "notes",
+        ownerType: "app",
+        ownerLabel: "Notes",
+        description: "Tidy notes",
+      };
+      const view = renderComposer(undefined, undefined, undefined, undefined, {
+        ...routes,
+        "/api/skills": () => Response.json({ skills: [skill] }),
+      });
+      const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+      await userEvent.type(box, "@mac");
+      await screen.findByRole("listbox");
+      await userEvent.keyboard("{Enter}");
+      await userEvent.type(box, "/ti", { initialSelectionStart: 0, initialSelectionEnd: 0 });
+      await userEvent.click(await screen.findByText("/tidy"));
+      await screen.findByRole("button", { name: "Remove skill" });
+      await userEvent.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(view.onSend).toHaveBeenCalledOnce());
+      expect(view.onSend.mock.calls[0][0].text).toBe("[@MacBook Pro](#rome-device=mac)");
+    });
+
+    it("offers no devices for the @ of a scoped skill or a web address", async () => {
+      const { box } = open();
+      await userEvent.type(box, "@");
+      await screen.findByRole("listbox");
+      for (const text of ["/@", "https://example.com/@"]) {
+        await userEvent.clear(box);
+        await userEvent.type(box, text);
+        expect(screen.queryByRole("listbox", { name: "Devices" })).toBeNull();
+      }
+    });
+
     it("copies a picked device as @name, and pastes a device's link as that text", async () => {
       const { box, drawn } = open();
       await userEvent.type(box, "to @mac");
@@ -304,6 +379,47 @@ describe("ConciergeComposer", () => {
         await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
         await userEvent.click(screen.getByRole("button", { name: "Send" }));
         expect(await sent()).toBe("to [@Tower](#rome-device=tower)");
+      } finally {
+        rs.unstubAllGlobals();
+      }
+    });
+
+    it.each([
+      "deleted",
+      "sent",
+    ])("opens no page on a phone for an @ %s before the devices are read", async (gone) => {
+      rs.stubGlobal("matchMedia", (query: string) => ({
+        matches: query === PHONE_WIDE,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }));
+      let answer = () => {};
+      const read = new Promise<void>((resolve) => {
+        answer = resolve;
+      });
+      const wait = async (response: () => Response) => {
+        await read;
+        return response();
+      };
+      try {
+        const view = renderComposer(undefined, undefined, undefined, undefined, {
+          "/api/devices/last": () => wait(routes["/api/devices/last"]),
+          "/api/devices": () => wait(routes["/api/devices"]),
+        });
+        const box = screen.getByRole("textbox") as HTMLTextAreaElement;
+        await userEvent.type(box, "to @");
+        if (gone === "deleted") await userEvent.keyboard("{Backspace}");
+        else {
+          await userEvent.click(screen.getByRole("button", { name: "Send" }));
+          await waitFor(() => expect(view.onSend).toHaveBeenCalledOnce());
+        }
+        await act(async () => {
+          answer();
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        });
+        expect(screen.queryByRole("dialog")).toBeNull();
+        await userEvent.type(box, "@");
+        await screen.findByRole("dialog", { name: "Choose a device" });
       } finally {
         rs.unstubAllGlobals();
       }

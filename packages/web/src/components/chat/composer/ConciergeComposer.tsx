@@ -171,6 +171,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
     const deviceMention = useDeviceMention({
       textareaRef,
       blocks: field.blocks,
+      value: field.value,
       enabled: !textOnly && !uploadInFlight,
     });
     // The last failed send, so a retry of the same input reuses its inputId.
