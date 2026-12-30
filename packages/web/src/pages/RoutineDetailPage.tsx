@@ -4,7 +4,9 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { ArrowLeft, Check, ChevronRight, Clock, Radio, X } from "lucide-react";
 import { Spinner } from "@rome-os/ui/spinner";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { InlineSkeleton } from "@/components/inline-skeleton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { List, ListRow } from "@/components/ui/list-row";
@@ -19,6 +21,7 @@ import {
   lastRunFailed,
   relativeTime,
   routineDisplayName,
+  type BrokenEvents,
   type Routine,
   type RoutineRun,
 } from "@/lib/routine-language";
@@ -71,6 +74,7 @@ export default function RoutineDetailPage() {
             <div ref={header.measure}>
               <RoutineHeader routine={routine} t={t} />
             </div>
+            {routine.broken && <BrokenEventsAlert broken={routine.broken} t={t} />}
             <div ref={runs.measure}>
               <WhatItRuns routine={routine} t={t} />
             </div>
@@ -160,6 +164,8 @@ function RoutineHeader({ routine, t }: { routine: Routine; t: TFunction }) {
       titleAside={
         !routine.enabled ? (
           <Badge variant="muted">{t("routine.badgeDisabled")}</Badge>
+        ) : routine.broken ? (
+          <Badge variant="destructive">{t("broken.badge")}</Badge>
         ) : lastRunFailed(routine) ? (
           <Badge variant="destructive">
             <X aria-hidden />
@@ -182,6 +188,30 @@ function RoutineHeader({ routine, t }: { routine: Routine; t: TFunction }) {
         </span>
       }
     />
+  );
+}
+
+// Why the event the routine waits for cannot reach Rome, and where to put it right.
+function BrokenEventsAlert({ broken, t }: { broken: BrokenEvents; t: TFunction }) {
+  return (
+    <Alert variant="destructive">
+      <AlertTitle>{t("broken.title")}</AlertTitle>
+      <AlertDescription>
+        {"reason" in broken
+          ? broken.reason
+          : t(`broken.${broken.state}`, { service: broken.service })}
+      </AlertDescription>
+      {"service" in broken && (
+        <Button
+          asChild
+          size="sm"
+          variant="secondary"
+          className="col-start-2 mt-1 justify-self-start"
+        >
+          <Link to="/settings/connections">{t("broken.openConnections")}</Link>
+        </Button>
+      )}
+    </Alert>
   );
 }
 

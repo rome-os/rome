@@ -242,6 +242,15 @@
     "failed": "失败",
     "failedAriaLabel": "{{name}}，上次运行失败"
   },
+  "broken": {
+    "badge": "需要处理",
+    "ariaLabel": "{{name}}，收不到触发它的事件",
+    "title": "此例程收不到触发它的事件",
+    "not_connected": "{{service}} 未连接。",
+    "broken": "{{service}} 需要重新连接。",
+    "missing_scope": "{{service}} 已连接，但缺少所需的权限。",
+    "openConnections": "打开连接"
+  },
   "failedLine": "上次运行失败 · {{when}}",
   "footer": {
     "next": "下次运行 {{when}}",

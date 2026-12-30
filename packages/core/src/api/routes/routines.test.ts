@@ -22,6 +22,7 @@ import type { TriggerProvider } from "../../routines/trigger-provider.js";
 import type { Action } from "../../apps/actions/types.js";
 import type { ApiDeps } from "../deps.js";
 import type { Routine, Trigger } from "../../routines/types.js";
+import { connectionRequiredError } from "../../connections/connection-required.js";
 import { FakeClock } from "../../test/kit/index.js";
 import { entryStep } from "../../test/entry-step.js";
 
@@ -954,6 +955,59 @@ describe("Routines API", () => {
     const rows = (await res.json()) as { name: string }[];
     expect(rows.length).toBe(2);
     expect(rows.map((r) => r.name)).toEqual(expect.arrayContaining(["routine-a", "routine-b"]));
+  });
+
+  it("lists why a routine's event cannot reach Rome, without what is for an agent", async () => {
+    const trigger = {
+      type: "event-bus" as const,
+      eventName: "provider:event:github.push",
+      service: "github",
+      event: "push",
+      args: { repo: "Acme/Web" },
+    };
+    let tell: (reason: string) => void = () => {};
+    routineEngine.registerProvider(
+      "event-bus",
+      new EventBusTriggerProvider(
+        testEvents().events,
+        { update: async () => {} },
+        {
+          meant: () => ({ eventName: trigger.eventName }),
+          listen: (_source, on) => {
+            tell = (reason) => on.status({ state: "broken", reason });
+            return () => {};
+          },
+        },
+      ),
+    );
+    const id = await new RoutinesRepository(testDb.db).create({
+      name: "deploy",
+      trigger,
+      actionName: "noop",
+      args: {},
+    });
+    await routineEngine.start();
+    const broken = async () => {
+      const listed = (await (await app.request("/routines")).json()) as {
+        id: string;
+        broken?: unknown;
+      }[];
+      return listed.find((each) => each.id === id)?.broken;
+    };
+    expect(await broken()).toBeUndefined();
+    tell(
+      connectionRequiredError("github_connection_broken", {
+        kind: "github",
+        service: "GitHub",
+        state: "broken",
+        connect: "settings",
+      }),
+    );
+    expect(await broken()).toEqual({ service: "GitHub", state: "broken" });
+    tell("GitHub refused: github_app_not_installed: The app is not installed on Acme/Web.");
+    expect(await broken()).toEqual({
+      reason: "GitHub refused: The app is not installed on Acme/Web.",
+    });
   });
 
   it("patches an existing routine", async () => {

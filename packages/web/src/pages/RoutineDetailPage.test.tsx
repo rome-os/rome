@@ -135,3 +135,21 @@ describe("RoutineDetailPage", () => {
     expect(valueOf("Account")).toBe("ann@example.com");
   });
 });
+
+describe("a routine whose event cannot reach Rome", () => {
+  it("says which connection to put right, and links to Connections", () => {
+    routine = { ...summary, broken: { service: "GitHub", state: "broken" } };
+    renderPage();
+    expect(screen.getByRole("alert").textContent).toContain("GitHub needs reconnecting.");
+    expect(screen.getByRole("link", { name: "Open Connections" }).getAttribute("href")).toBe(
+      "/settings/connections",
+    );
+  });
+
+  it("gives the service's own words when it is not the connection", () => {
+    routine = { ...summary, broken: { reason: "GitHub refused: Not Found." } };
+    renderPage();
+    expect(screen.getByRole("alert").textContent).toContain("GitHub refused: Not Found.");
+    expect(screen.queryByRole("link", { name: "Open Connections" })).toBeNull();
+  });
+});

@@ -501,6 +501,23 @@ describe("RoutinesPage", () => {
     expect(screen.queryByRole("button", { name: /Stop Needs approval/ })).toBeNull();
   });
 
+  it("marks a routine whose event cannot reach Rome, over how its last run went", async () => {
+    mockBackend({
+      routines: [
+        scheduleRoutine({
+          id: "s1",
+          name: "Deploy watch",
+          lastRun: { status: "error", firedAt: new Date().toISOString() },
+          broken: { service: "GitHub", state: "broken" },
+        }),
+      ],
+    });
+    renderPage();
+    const link = await screen.findByRole("link", { name: "Deploy watch, can't receive its event" });
+    expect(link.textContent).toContain("Needs attention");
+    expect(link.textContent).not.toContain("Failed");
+  });
+
   it("filters failed routines through the list menu without a page-level failure badge", async () => {
     mockBackend({
       routines: [
