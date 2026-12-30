@@ -1,14 +1,16 @@
 // Runs what brings a connection's events: one `followEvents` for each connection that
-// has something subscribed to.
+// has something wanted: the stored subscriptions, and what is listened to now
+// (listening.ts).
 //
 // Each connection has one fiber (`#follow`), and only that fiber runs `followEvents`,
 // so two never run at once. Everything else tells it the news through a queue, and it
-// then starts over with what is stored and connected at that moment. A subscription is
+// then starts over with what is wanted and connected at that moment. A subscription is
 // therefore stored before the fiber is told of it.
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { Cause, Data, Deferred, Effect, Exit, Latch, Queue, Scope, Semaphore } from "effect";
+import type { Event } from "../../events/events.js";
 import { createLogger } from "../../logger.js";
 import { CredentialRejected } from "../errors.js";
 import {
@@ -24,9 +26,13 @@ const log = createLogger("connection-events");
 /** Who publishes the events. Routines can match on it, so it is the same for every service. */
 export const EVENT_PUBLISHER = "connector";
 /** How long `subscribe` waits for the service, its turn included. */
-const ANSWER_LIMIT_MS = 30_000;
+export const ANSWER_LIMIT_MS = 30_000;
 /** How long a `followEvents` that ended waits for a change before it runs again. */
 const AGAIN_MS = 60_000;
+
+/** Why a source is not had, when the service said nothing within `ANSWER_LIMIT_MS`. */
+export const didNotAnswer = (label: string) =>
+  `${label} did not answer within ${ANSWER_LIMIT_MS / 1000} seconds.`;
 
 type FollowEvents = ServiceClient["followEvents"];
 
@@ -69,6 +75,15 @@ export interface EventsDeps {
     id: string;
     payload: Record<string, unknown>;
   }): void;
+  /** `Events.listen`. */
+  listen(topic: string, listener: (event: Event) => void): () => void;
+}
+
+/** What is listened to now. */
+export interface Listened {
+  sourcesOf(connectionId: string): EventSource[];
+  /** Hears that a service answered, or that a connection is not what it was. */
+  look(): void;
 }
 
 export class SourceRefused extends Data.TaggedError("SourceRefused")<{
@@ -90,7 +105,13 @@ interface Follower {
   news: Queue.Queue<News>;
   /** One `subscribe` at a time, so that each one that fails knows what to put back. */
   turn: Semaphore.Semaphore;
+  /** What the fiber acts on now. Null until it runs. */
+  asked: EventSource[] | null;
+  /** What the service said, of those in `asked` that it has answered for. */
+  answer: { to: EventSource[]; refused: Progress["refused"] };
 }
+
+const NO_ANSWER: Follower["answer"] = { to: [], refused: [] };
 
 export const sameAccount = (one: string, other: string) =>
   one.toLowerCase() === other.toLowerCase();
@@ -106,8 +127,13 @@ export class Following {
   constructor(
     private readonly held: HeldConnections,
     private readonly deps: EventsDeps,
+    private readonly listened: Listened,
   ) {
-    deps.clients.onClientChange((id) => this.#tell(id, { what: "client changed" }));
+    deps.clients.onClientChange((id) => {
+      this.#tell(id, { what: "client changed" });
+      // It can also change which account a source means that names none.
+      listened.look();
+    });
     deps.clients.onDisconnect((id, followEvents) => this.#endAll(id, followEvents));
   }
 
@@ -159,9 +185,7 @@ export class Following {
           orElse: () =>
             Effect.fail(
               new NoAnswer({
-                cause: new Error(
-                  `${label} did not answer within ${ANSWER_LIMIT_MS / 1000} seconds.`,
-                ),
+                cause: new Error(didNotAnswer(label)),
               }),
             ),
         }),
@@ -175,6 +199,44 @@ export class Following {
       this.deps.store.removeSubscription(id);
       this.#tellAccount(ended);
     });
+  }
+
+  /** What is wanted of `connection` now, each source once. */
+  wantedOf({ connectionId, service, account }: HeldConnection): EventSource[] {
+    const stored = this.deps.store
+      .subscriptionsTo(service)
+      .filter((each) => sameAccount(each.account, account))
+      .map(({ event, args }) => ({ event, args }));
+    const wanted: EventSource[] = [];
+    for (const each of [...stored, ...this.listened.sourcesOf(connectionId)])
+      if (!wanted.some(isSource(each))) wanted.push(each);
+    return wanted;
+  }
+
+  /** Has each connection start over that is asked for something else than is wanted of it. */
+  wantedChanged(): void {
+    for (const each of this.held.all()) {
+      const asked = this.#followers.get(each.connectionId)?.asked ?? [];
+      if (!sameSources(asked, this.wantedOf(each)))
+        this.#tell(each.connectionId, { what: "subscriptions changed" });
+    }
+  }
+
+  /** What the service last said of a source: that it has it, or why it refuses it.
+   *  Undefined while it has not answered. */
+  answerTo(connectionId: string, source: EventSource): { refused?: string } | undefined {
+    const { to, refused } = this.#followers.get(connectionId)?.answer ?? NO_ANSWER;
+    if (!to.some(isSource(source))) return undefined;
+    return { refused: refused.find((each) => isSource(source)(each.source))?.message };
+  }
+
+  /** Asks the service once more for a source that it refused. */
+  askAgain(connectionId: string, source: EventSource): void {
+    const follower = this.#followers.get(connectionId);
+    if (!follower || this.answerTo(connectionId, source)?.refused === undefined) return;
+    const { to, refused } = follower.answer;
+    follower.answer = { to: to.filter((each) => !isSource(source)(each)), refused };
+    this.#tell(connectionId, { what: "subscriptions changed" });
   }
 
   #tellAccount({ service, account }: Subscription): void {
@@ -196,6 +258,8 @@ export class Following {
     const follower: Follower = {
       news: Effect.runSync(Queue.unbounded<News>()),
       turn: Semaphore.makeUnsafe(1),
+      asked: null,
+      answer: NO_ANSWER,
     };
     // Before the fiber runs: without news, one for a connection that is gone ends at once.
     if (first) Queue.offerUnsafe(follower.news, first);
@@ -235,6 +299,7 @@ export class Following {
           // Nothing runs between the two, so no news is lost.
           if (Queue.sizeUnsafe(news) > 0) continue;
           this.#followers.delete(connectionId);
+          this.listened.look();
           return;
         }
         const exit = yield* Effect.exit(
@@ -274,10 +339,11 @@ export class Following {
     return Effect.gen({ self: this }, function* () {
       const { connectionId, followEvents } = connection;
       if (!followEvents) {
+        this.#followerOf(connectionId).answer = NO_ANSWER;
         yield* answer(waiting, Exit.fail(new CredentialRejected()));
         return yield* this.#receive(connection);
       }
-      if (this.#wantedOf(connection).length === 0) {
+      if (this.#take(connection).length === 0) {
         yield* this.#end(connectionId, followEvents);
         yield* answer(waiting, Exit.succeed([]));
         return yield* Effect.never;
@@ -289,7 +355,7 @@ export class Following {
   /** Takes what comes for `connection` by itself, while it has no sign-in to ask with. */
   #receive(connection: HeldConnection): Effect.Effect<never, CredentialRejected> {
     const { followWhileBroken } = connection;
-    return followWhileBroken && this.#wantedOf(connection).length > 0
+    return this.#take(connection).length > 0 && followWhileBroken
       ? this.#followWith(followWhileBroken, connection, [])
       : Effect.never;
   }
@@ -301,26 +367,41 @@ export class Following {
     waiting: Heard[],
   ): Effect.Effect<never, CredentialRejected> {
     const { connectionId, service, account } = connection;
+    const wanted = this.#take(connection);
     return follow({
-      wanted: this.#wantedOf(connection),
+      wanted,
       syncState: this.deps.store.syncStateOf(connectionId),
       save: (progress) =>
         Effect.suspend(() => {
           this.#save(connection, progress);
-          for (const { source, message } of progress.refused)
-            log.warn("a service refused a subscription", {
-              service,
-              account,
-              event: source.event,
-              message,
-            });
+          const follower = this.#followerOf(connectionId);
+          const said = { to: wanted, refused: progress.refused };
+          // Without a sign-in the service was asked nothing.
+          if (follow === connection.followEvents && !isDeepStrictEqual(follower.answer, said)) {
+            follower.answer = said;
+            for (const { source, message } of progress.refused)
+              log.warn("a service refused a subscription", {
+                service,
+                account,
+                event: source.event,
+                message,
+              });
+            this.listened.look();
+          }
           return answer(waiting, Exit.succeed(progress.refused));
         }),
     });
   }
 
-  #wantedOf(connection: HeldConnection): EventSource[] {
-    return wantedOf(this.deps.store, connection);
+  /** {@link wantedOf}, for the fiber to act on. What the service said of a source that is
+   *  not wanted now does not hold once it is wanted again. */
+  #take(connection: HeldConnection): EventSource[] {
+    const follower = this.#followerOf(connection.connectionId);
+    const wanted = this.wantedOf(connection);
+    follower.asked = wanted;
+    const { to, refused } = follower.answer;
+    follower.answer = { to: to.filter((each) => wanted.some(isSource(each))), refused };
+    return wanted;
   }
 
   #save({ connectionId, service, account }: HeldConnection, { events, syncState }: Progress) {
@@ -397,20 +478,11 @@ export class Following {
   }
 }
 
-/** What is subscribed to of `connection` now, each source once. */
-export function wantedOf(
-  store: Pick<EventStore, "subscriptionsTo">,
-  { service, account }: Pick<HeldConnection, "service" | "account">,
-): EventSource[] {
-  const wanted: EventSource[] = [];
-  for (const { event, args, ...by } of store.subscriptionsTo(service)) {
-    if (sameAccount(by.account, account) && !wanted.some(isSource({ event, args })))
-      wanted.push({ event, args });
-  }
-  return wanted;
-}
-
 const isSource = (one: EventSource) => (other: EventSource) => isDeepStrictEqual(one, other);
+
+/** Whether both hold the same, each of them once. */
+const sameSources = (one: EventSource[], other: EventSource[]) =>
+  one.length === other.length && one.every((each) => other.some(isSource(each)));
 
 /** Answers all of `waiting`, and leaves none. */
 const answer = (

@@ -10,6 +10,7 @@ import type {
   NotRun,
 } from "../connections/connection-layer/connections.js";
 import { sameAccount } from "../connections/connection-layer/following.js";
+import type { StoredSubscriptions } from "../connections/connection-layer/stored-subscriptions.js";
 import { type PullConnections, pullOf } from "../connections/pull-actions.js";
 import { NO_RELAY } from "../connections/posted-events.js";
 import type { NoAnswer } from "../connections/service-adapter.js";
@@ -55,7 +56,7 @@ export const newMailOf = ({ service, account }: Pick<Connection, "service" | "ac
 });
 
 export interface NewMailDeps {
-  connections: Pick<Connections, "list" | "subscribe">;
+  connections: Pick<Connections, "list"> & Pick<StoredSubscriptions, "subscribe">;
   /** Whether the subscription is stored. One that is needs no more asking: Connections
    *  follows it by itself. */
   subscribed(id: string): boolean;

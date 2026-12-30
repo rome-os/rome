@@ -14,7 +14,7 @@ import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import type { EventSource, Progress, ServiceClient } from "../service-adapter.js";
 import type { ConnectionDescriptor, Credential } from "../types.js";
-import { type NotRun, RomeConnections } from "./connections.js";
+import { type NotRun, RomeConnections, type Source, type Status } from "./connections.js";
 
 type Ask = Parameters<ServiceClient["followEvents"]>[0];
 interface Run extends Ask {
@@ -90,6 +90,7 @@ function rome() {
           },
         },
       ],
+      isOf: ({ repo }, args) => repo === args.repo,
       createClient: (_address, { material }, connectionId) => ({
         callTool: () => Effect.die("not called"),
         followEvents: (ask) =>
@@ -140,8 +141,10 @@ function rome() {
           if (!publishes) throw new Error("the disk is full");
           events.publish(name, { id, publisher: source, data: payload });
         },
+        listen: (topic, listener) => events.listen(topic, listener),
       },
     });
+    open.push(() => void connections.stop());
     await registry.load();
     const connect = (login = "yu", over: { id?: string; token?: string } = {}) =>
       registry.giveGrant(
@@ -161,11 +164,22 @@ function rome() {
       await Effect.runPromise(connections.unsubscribe(id));
       await settle();
     };
+    /** Listens, and keeps what the listener is told and gets. */
+    const hear = async (to: Source) => {
+      const told: Status[] = [];
+      const got: string[] = [];
+      const stop = connections.listen(to, {
+        status: (status) => void told.push(status),
+        event: ({ id }) => void got.push(id),
+      });
+      await settle();
+      return { told, got, stop };
+    };
     const stop = async () => {
       await connections.stop();
       await registry.stopAll();
     };
-    return { registry, connections, connect, ask, end, stop };
+    return { registry, connections, connect, ask, end, hear, stop };
   };
   open.push(() => {
     void events.stop();
@@ -583,4 +597,229 @@ it("runs a client that broke down again after a minute", async () => {
   const before = runs.length;
   await rs.advanceTimersByTimeAsync(600_000);
   expect(runs).toHaveLength(before);
+});
+
+const working = { state: "working" };
+
+it("asks the service for what is listened to, until the last one stops", async () => {
+  const { hear, now, runs, tell, store, id } = await started();
+  const one = await hear(push("a/b"));
+  const two = await hear({ ...push("a/b"), account: "YU" });
+  expect(now()).toMatchObject([{ connectionId: id, wanted: [source("a/b")] }]);
+  expect(runs).toHaveLength(1);
+  expect([one.told, two.told]).toEqual([[working], [working]]);
+  await tell("a/b", "d1");
+  one.stop();
+  one.stop();
+  await settle();
+  expect(runs).toHaveLength(1);
+  await tell("a/b", "d2");
+  expect(one.got).toEqual(["forge:yu:d1"]);
+  expect(two.got).toEqual(["forge:yu:d1", "forge:yu:d2"]);
+  two.stop();
+  await settle();
+  expect(now()).toEqual([]);
+  expect(runs.at(-1)).toMatchObject({ wanted: [] });
+  expect(store.syncStateOf(id)).toBeNull();
+});
+
+it("asks for one source once that is subscribed to and listened to, until both end", async () => {
+  const { ask, end, hear, now } = await started();
+  await ask("one", push("a/b"));
+  const first = await hear(push("a/b"));
+  expect(first.told).toEqual([working]);
+  expect(now()).toMatchObject([{ wanted: [source("a/b")] }]);
+  first.stop();
+  await settle();
+  expect(now()).toMatchObject([{ wanted: [source("a/b")] }]);
+  const second = await hear(push("a/b"));
+  await end("one");
+  expect(now()).toMatchObject([{ wanted: [source("a/b")] }]);
+  second.stop();
+  await settle();
+  expect(now()).toEqual([]);
+});
+
+it("gives a listener only the events of its own source and account", async () => {
+  const { hear, tell, connect, events } = await started();
+  await connect("li");
+  const mine = await hear({ ...push("a/b"), account: "yu" });
+  const other = await hear({ ...push("a/c"), account: "yu" });
+  await tell("a/b", "d1");
+  events.publish("provider:event:forge.push", {
+    id: "forge:li:d2",
+    publisher: "connector",
+    data: { repo: "a/b", account: "li" },
+  });
+  await settle();
+  expect(mine.got).toEqual(["forge:yu:d1"]);
+  expect(other.got).toEqual([]);
+});
+
+it("says at once why a source cannot be had, and asks the service nothing", async () => {
+  const { hear, ask, connect, runs } = await started();
+  /** What `subscribe` fails with is what the listener is told. */
+  const same = async (to: Source, words: string) => {
+    const { told, stop } = await hear(to);
+    const { message } = failed(await ask("one", to));
+    expect(message).toContain(words);
+    expect(told).toEqual([{ state: "broken", reason: message }]);
+    stop();
+  };
+  await same({ ...push("a/b"), service: "smithy" }, "not_connected");
+  await same({ ...push("a/b"), account: "li" }, "not_connected");
+  await same({ ...push("a/b"), event: "pull" }, 'no event "pull"');
+  await same({ ...push("a/b"), event: "pu\nll" }, "no event");
+  await same({ ...push("a/b"), args: {} }, "repo");
+  await connect("li");
+  await same(push("a/b"), "more than one account");
+  expect(runs).toEqual([]);
+});
+
+it("tells the listeners of a refused source alone, and asks again for one that starts", async () => {
+  const { hear, ask, tell, service } = await started();
+  const good = await hear(push("a/b"));
+  service.refuses = ({ args }) => (args.repo === "a/none" ? "No such repository." : undefined);
+  const first = await hear(push("a/none"));
+  const refused = { state: "broken", reason: "Forge refused: No such repository." };
+  expect(first.told).toEqual([refused]);
+  expect(failed(await ask("one", push("a/none"))).message).toBe(refused.reason);
+  service.refuses = () => undefined;
+  const second = await hear(push("a/none"));
+  expect(second.told).toEqual([working]);
+  expect(first.told).toEqual([refused, working]);
+  await tell("a/none", "d1");
+  expect(first.got).toEqual(["forge:yu:d1"]);
+  expect(good.told).toEqual([working]);
+});
+
+it("tells of a refusal that comes later, and of its end", async () => {
+  const { hear, now } = await started();
+  const { told } = await hear(push("a/b"));
+  const say = async (refused: Progress["refused"]) => {
+    await Effect.runPromise(now()[0].save({ ...nothing({}), refused }));
+    await settle();
+  };
+  await say([{ source: source("a/b"), message: "Gone." }]);
+  await say([{ source: source("a/b"), message: "Gone." }]);
+  await say([]);
+  expect(told).toEqual([working, { state: "broken", reason: "Forge refused: Gone." }, working]);
+});
+
+it("asks for a source once its service is connected, and again when that comes back", async () => {
+  const { boot, now } = rome();
+  const { connections, connect, registry, hear } = await boot();
+  connections.start();
+  const { told, got } = await hear(push("a/b"));
+  expect(told).toMatchObject([{ state: "broken" }]);
+  const { id } = await connect("yu");
+  await settle();
+  expect(told.slice(1)).toEqual([working]);
+  const disconnected = registry.disconnect(id);
+  await settle();
+  await rs.advanceTimersByTimeAsync(1);
+  await disconnected;
+  await settle();
+  expect(told.slice(2)).toEqual([told[0]]);
+  await connect("yu");
+  await settle();
+  expect(told.slice(3)).toEqual([working]);
+  expect(now()).toMatchObject([{ wanted: [source("a/b")] }]);
+  expect(got).toEqual([]);
+});
+
+it("says that a source without an account is unclear once there are two, and stops asking", async () => {
+  const { hear, connect, now, registry } = await started();
+  const { told } = await hear(push("a/b"));
+  const { id } = await connect("li");
+  await settle();
+  expect(told).toMatchObject([working, { state: "broken" }]);
+  expect(now()).toEqual([]);
+  await registry.disconnect(id);
+  await settle();
+  expect(told.at(-1)).toEqual(working);
+  expect(now()).toMatchObject([{ token: "yu", wanted: [source("a/b")] }]);
+});
+
+it("tells a listener of a broken sign-in, gives it what still comes, and goes on after", async () => {
+  const { hear, tell, service, connect, id, now } = await started();
+  const { told, got } = await hear(push("a/b"));
+  const { follow, renew } = service;
+  service.follow = () => Effect.fail(new CredentialRejected());
+  service.renew = () => Effect.fail(new CredentialRejected());
+  // It has the service asked again, which finds the sign-in refused.
+  await hear(push("a/c"));
+  expect(told).toHaveLength(2);
+  expect(told[1]).toMatchObject({ state: "broken", reason: expect.stringContaining("Forge") });
+  await tell("a/b", "d1");
+  expect(got).toEqual(["forge:yu:d1"]);
+  Object.assign(service, { follow, renew });
+  await connect("yu", { id, token: "new" });
+  await settle();
+  expect(told.slice(2)).toEqual([working]);
+  expect(now()).toMatchObject([{ token: "new", wanted: [source("a/b"), source("a/c")] }]);
+});
+
+it("says that a silent service did not answer, and that it works once it does", async () => {
+  const { hear, service } = await started();
+  const { follow } = service;
+  service.follow = (run) => Effect.andThen(Effect.sleep("40 seconds"), follow(run));
+  const { told } = await hear(push("a/b"));
+  expect(told).toEqual([]);
+  await rs.advanceTimersByTimeAsync(31_000);
+  const silent = { state: "broken", reason: "Forge did not answer within 30 seconds." };
+  expect(told).toEqual([silent]);
+  await rs.advanceTimersByTimeAsync(10_000);
+  await settle();
+  expect(told).toEqual([silent, working]);
+});
+
+it("asks the service nothing when a listener stops and starts again in one turn", async () => {
+  const { hear, connections, now, runs } = await started();
+  const first = await hear(push("a/b"));
+  await hear(push("a/c"));
+  const before = runs.length;
+  first.stop();
+  await Promise.resolve();
+  const told: Status[] = [];
+  connections.listen(push("a/b"), { status: (status) => void told.push(status) });
+  await settle();
+  expect(told).toEqual([working]);
+  expect(runs).toHaveLength(before);
+  expect(now()).toMatchObject([{ wanted: [source("a/b"), source("a/c")] }]);
+});
+
+it("ends nothing at the service in a shutdown, and asks for the same after a restart", async () => {
+  const { hear, tell, stop, boot, runs, now } = await started();
+  const { told, stop: end } = await hear(push("a/b"));
+  await tell("a/b", "d1");
+  const before = runs.length;
+  await stop();
+  // One that stops this late is not taken for one who wants no more.
+  end();
+  await settle();
+  expect(told).toEqual([working]);
+  expect(runs).toHaveLength(before);
+
+  const next = await boot();
+  const again = await next.hear(push("a/b"));
+  expect(again.told).toEqual([]);
+  expect(runs).toHaveLength(before);
+  next.connections.start();
+  await settle();
+  expect(runs).toHaveLength(before + 1);
+  expect(now()).toMatchObject([{ wanted: [source("a/b")], syncState: { at: "d1" } }]);
+  expect(again.told).toEqual([working]);
+  await next.stop();
+});
+
+it("does not carry the turn that listens on into what the listener does", async () => {
+  const turn = new AsyncLocalStorage<string>();
+  const { connections, tell } = await started();
+  const seen: unknown[] = [];
+  const note = () => void seen.push(turn.getStore());
+  turn.run("an agent's turn", () => connections.listen(push("a/b"), { event: note, status: note }));
+  await settle();
+  await tell("a/b", "d1");
+  expect(seen).toEqual([undefined, undefined]);
 });

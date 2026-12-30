@@ -12,7 +12,7 @@ import { githubGateway, sharedFollows } from "../github-app/gateway.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { NoAnswer, ServiceAdapter } from "../service-adapter.js";
 import type { Credential } from "../types.js";
-import { GITHUB_EVENTS, keyOf, targetOf } from "./events.js";
+import { GITHUB_EVENTS, isOfTarget, keyOf, targetOf } from "./events.js";
 import { followGithub, readGithubRequest } from "./follow.js";
 import type { AskGithub } from "./webhooks.js";
 
@@ -157,6 +157,7 @@ export const github = (
         : access.renewAccess(address, credential),
     tools: () => tools,
     events: () => GITHUB_EVENTS,
+    isOf: isOfTarget,
     followWhileBroken: (connectionId) => posted.followWhileBroken(connectionId, readGithubRequest),
     createClient(address, credential, connectionId) {
       const api = apiOf(address, credential);

@@ -10,7 +10,11 @@ import type {
   HeldConnection,
   HeldConnections,
 } from "../connections/connection-layer/connections.js";
-import { Following, type Subscription } from "../connections/connection-layer/following.js";
+import {
+  type EventsDeps,
+  Following,
+  type Subscription,
+} from "../connections/connection-layer/following.js";
 import { CredentialRejected } from "../connections/errors.js";
 import { NotSent } from "../connections/http-call.js";
 import { type Known, PostedEvents, type PostingService } from "../connections/posted-events.js";
@@ -333,6 +337,15 @@ it("compares with the service when it is time, counted over a restart", async ()
   expect(ids()).toEqual(["p0", "p1"]);
 });
 
+it("says of a refused source that it is refused also when it saves another one's event", async () => {
+  const { follow, post, saves } = rome();
+  await follow(push("a/b"), push("a/none"));
+  const refused = [{ source: push("a/none"), message: "No such repository." }];
+  expect(saves).toMatchObject([{ refused }]);
+  expect(await post({ id: "p1" })).toBe(200);
+  expect(saves.slice(1)).toMatchObject([{ events: [{ id: "p1" }], refused }]);
+});
+
 it("asks again about what the service refused when it starts again", async () => {
   const { follow, forge, saves } = rome();
   await follow(push("a/b"), push("a/none"));
@@ -484,7 +497,7 @@ it("does not let Connections take a posted request for the service's answer", as
     label: "Forge",
     followEvents,
   } as HeldConnection;
-  const following = new Following({ all: () => [connection] } as unknown as HeldConnections, {
+  const deps: EventsDeps = {
     ...NO_EVENTS,
     store: {
       subscription: (id) => subscriptions.get(id),
@@ -498,6 +511,10 @@ it("does not let Connections take a posted request for the service's answer", as
     },
     transaction: (write) => write(),
     publish: () => {},
+  };
+  const following = new Following({ all: () => [connection] } as unknown as HeldConnections, deps, {
+    sourcesOf: () => [],
+    look: () => {},
   });
   following.start();
   const subscribe = (id: string, repo: string) =>

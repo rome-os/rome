@@ -5,7 +5,6 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { RomeConnections } from "../connections/connection-layer/connections.js";
-import { wantedOf } from "../connections/connection-layer/following.js";
 import { fakeGithub, GATEWAY, type Post } from "../connections/github/fake-github.js";
 import { githubFormerUrls, githubReceiver } from "../connections/github/former-urls.js";
 import { githubSubscriptions } from "../connections/github/subscriptions.js";
@@ -110,7 +109,7 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
         held
           .all()
           .filter((each) => each.kind === kind && each.connectionId !== id)
-          .flatMap((each) => wantedOf(store, each)),
+          .flatMap((each) => connections.wantedOf(each)),
       cloudSecret: () => cloudSecretOf(db),
     });
     const notHere = () => Promise.reject(new Error("this test connects by giving a grant"));
@@ -129,7 +128,13 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
       held,
       claimApproval: async () => false,
       offersCard: () => false,
-      events: { store, clients: registry, transaction: (write) => db.transaction(write), publish },
+      events: {
+        store,
+        clients: registry,
+        transaction: (write) => db.transaction(write),
+        publish,
+        listen: (topic, listener) => events.listen(topic, listener),
+      },
     });
     const former = githubFormerUrls({
       store: new GithubWebhooks(db),
@@ -307,6 +312,27 @@ describe.each(TWO_WAYS)("a repository, connected as %s", (kind) => {
     await endOther("mine");
     expect(github.happens("Acme/Web", "push", "g3")).toEqual([]);
     expect(await unsubscribe(WEB)).toMatchObject({ status: "ok", data: { deleted: 0 } });
+  });
+
+  it("gives a listener the events of its repository, however either spells it", async () => {
+    const { connections, happens, github } = await rome({ kind });
+    const got: string[] = [];
+    const told: unknown[] = [];
+    const listen = (event: string, repo: string) =>
+      connections().listen(
+        { service: "github", event, args: { repo } },
+        { event: ({ id }) => void got.push(id), status: (status) => void told.push(status) },
+      );
+    const ends = [listen("push", "acme/WEB"), listen("push", "Acme/Api")];
+    await settle();
+    expect(told).toEqual([{ state: "working" }, { state: "working" }]);
+    ends[1]();
+    await settle();
+    await happens("Acme/Web", "push", "g1");
+    expect(got).toEqual(["github:octocat:g1"]);
+    ends[0]();
+    await settle();
+    expect(github.happens("Acme/Web", "push", "g2")).toEqual([]);
   });
 
   it("tells of every event with *", async () => {

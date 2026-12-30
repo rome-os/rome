@@ -327,7 +327,7 @@ import { remoteMcp } from "./connections/mcp/adapter.js";
 import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
 import { hashArgs } from "./apps/actions/replay.js";
 import { heldConnections } from "./connections/held-connections.js";
-import { EVENT_PUBLISHER, wantedOf } from "./connections/connection-layer/following.js";
+import { EVENT_PUBLISHER } from "./connections/connection-layer/following.js";
 import { currentCallOf } from "./connections/connection-layer/old-calls.js";
 import { EventSubscriptionsRepository } from "./db/repositories/event-subscriptions.js";
 import { cloudSecretOf } from "./db/repositories/cloud-secret.js";
@@ -1311,6 +1311,7 @@ async function main() {
       clients: connectionRegistry,
       transaction: (write) => db.transaction(write),
       publish: (event) => eventService.publishNow(event),
+      listen: (topic, listener) => events.listen(topic, listener),
     },
   });
   const accountOfEvents = (eventName: string, account?: string) =>
@@ -3008,7 +3009,7 @@ async function main() {
       held
         .all()
         .filter((each) => each.kind === kind && each.connectionId !== id)
-        .flatMap((each) => wantedOf(eventSubscriptions, each)),
+        .flatMap((each) => connections.wantedOf(each)),
     cloudSecret: () => cloudSecretOf(db),
   });
   for (const { service } of MAILBOXES)
