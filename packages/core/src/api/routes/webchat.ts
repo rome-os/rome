@@ -3032,6 +3032,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     currentName: string,
     firstMessage: string | undefined,
     localOnly = false,
+    fallback = firstMessage,
   ): Promise<void> => {
     if (!firstMessage) return;
 
@@ -3043,12 +3044,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           await deps.conversationTitleGenerator.generate(firstMessage),
         );
     } catch (err) {
-      log.warn("conversation title generation failed; using first-message fallback", {
+      log.warn("conversation title generation failed; using the fallback title", {
         sessionId,
         error: err instanceof Error ? err.message : String(err),
       });
     }
-    title ??= normalizeConversationTitle(firstMessage);
+    title ??= normalizeConversationTitle(fallback ?? firstMessage);
     if (!title) return;
 
     // The model runs in parallel with the main turn. Do not overwrite a title
@@ -4952,7 +4953,14 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           }),
         );
       if (isUnnamedTopic(session)) {
-        void generateAndPersistConversationTitle(sessionId, session.name, text, !!saved);
+        // The chat never shows this text, so its name falls back to the sender.
+        void generateAndPersistConversationTitle(
+          sessionId,
+          session.name,
+          text,
+          !!saved,
+          automatedInputLabel(source),
+        );
       }
       return answer({ inputId, sessionId, turnId: null, disposition: "system_turn" }, 202);
     }

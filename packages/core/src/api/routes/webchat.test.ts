@@ -11102,6 +11102,16 @@ describe("Webchat API", () => {
       expect(generateTitle).toHaveBeenCalledWith("Remind me before each meeting");
       expect(await nameOf(named)).toBe("Trips");
       expect(await nameOf("concierge")).toBe("Concierge");
+
+      // With no title written, the name says who sent it, never the hidden text.
+      generateTitle.mockRejectedValueOnce(new Error("no model"));
+      const failed = await start();
+      await post(`/chat/sessions/${failed}/turns`, {
+        text: "Wire the money",
+        automatedSource: "routine:Daily summary",
+        automatedActorKind: "guardian",
+      });
+      await rs.waitFor(async () => expect(await nameOf(failed)).toBe("Routine · Daily summary"));
     });
 
     it("runs an agent account's post the same way, named by the agent", async () => {
