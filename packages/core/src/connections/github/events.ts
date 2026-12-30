@@ -166,8 +166,9 @@ export function isOfTarget(
   const { full_name } = (repository ?? {}) as { full_name?: unknown };
   const { login } = (organization ?? {}) as { login?: unknown };
   const target = targetOf({ args });
-  const from = "repo" in target ? { repo: String(full_name) } : { org: String(login) };
-  return keyOf(target) === keyOf(from);
+  if ("repo" in target)
+    return typeof full_name === "string" && keyOf(target) === keyOf({ repo: full_name });
+  return typeof login === "string" && keyOf(target) === keyOf({ org: login });
 }
 
 /** The event a delivery tells of. `"ping"` for GitHub's test of a new webhook, and null

@@ -43,11 +43,20 @@ export type ParsedDefer = { ok: true; wakeUp: WakeUp } | { ok: false; error: str
 
 // Strict: an unknown key (say, a field nested one level off) is an error the
 // model sees and fixes, not a field silently dropped.
-const deferEventSchema = z.strictObject({
-  eventName: z
+const eventNamePart = (field: string) =>
+  z
     .string()
     .transform((value) => value.trim())
-    .refine((value) => value.length > 0, { message: "defer.event.eventName is required" }),
+    .refine((value) => value.length > 0, {
+      message: `defer.event.${field} must be non-empty when provided`,
+    })
+    .optional();
+
+const deferEventFields = z.strictObject({
+  service: eventNamePart("service"),
+  event: eventNamePart("event"),
+  args: z.record(z.string(), z.unknown()).optional(),
+  eventName: eventNamePart("eventName"),
   account: z
     .string()
     .transform((value) => value.trim())
@@ -81,6 +90,17 @@ const deferEventSchema = z.strictObject({
     .optional(),
   deadline: z.string().optional(),
 });
+
+const deferEventSchema = deferEventFields.refine(
+  ({ service, event, args, eventName }) =>
+    eventName === undefined
+      ? service !== undefined && event !== undefined
+      : service === undefined && event === undefined && args === undefined,
+  {
+    message:
+      "defer.event needs either service and event, with args, or eventName for an event that is not in the catalog",
+  },
+);
 
 const WAITING_FOR_REQUIRED =
   'defer.event.waitingFor is required — a few words saying what you wait for, e.g. "the CI run"';

@@ -11,6 +11,7 @@ import { messagingRules } from "./rules/messaging.js";
 import { kindRulesFor } from "./rules/kinds.js";
 import { layerRules, layerRulesFor } from "./rules/layers.js";
 import { libraryRules } from "./rules/library.js";
+import { routineRules } from "./rules/routines.js";
 import { serviceRules } from "./rules/services.js";
 
 const root = mkdtempSync(join(tmpdir(), "import-rules-"));
@@ -581,6 +582,37 @@ describe("checkImports with the Messaging rules", () => {
       "connections/messaging/messaging.ts:4 → ../kinds/telegram/client.js (connections/kinds/telegram/client.ts) [messaging-knows-apps-by-interface]",
       "connections/messaging/messaging.ts:5 → ../../chats/chats.js (chats/chats.ts) [messaging-below-chats]",
       "connections/messaging/messaging.ts:6 → ../../participation/listen.js (participation/listen.ts) [messaging-below-chats]",
+    ]);
+  });
+});
+
+describe("checkImports with the Routines rule", () => {
+  const at = mkdtempSync(join(tmpdir(), "import-rules-routines-"));
+  afterAll(() => rmSync(at, { recursive: true, force: true }));
+  const put = (path: string, text: string) => {
+    mkdirSync(dirname(join(at, path)), { recursive: true });
+    writeFileSync(join(at, path), text);
+  };
+  put("package.json", JSON.stringify({ type: "module" }));
+  put(
+    "tsconfig.json",
+    JSON.stringify({ compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext" } }),
+  );
+  put("src/connections/connection-layer/connections.ts", "export type Source = { id: string };\n");
+  put("src/events/events.ts", "export const events = 1;\n");
+  const text = [
+    'import "../events/events.js";',
+    'import type { Source } from "../connections/connection-layer/connections.js";',
+  ].join("\n");
+  put("src/routines/provider.ts", text);
+  put("src/routines/provider.test.ts", text);
+
+  it("keeps Connections out of Routines, tests excepted", () => {
+    const lines = checkImports(join(at, "src"), join(at, "tsconfig.json"), routineRules)
+      .map(formatImportViolation)
+      .map((line) => line.replace(/: .*$/, ""));
+    expect(lines).toEqual([
+      "routines/provider.ts:2 → ../connections/connection-layer/connections.js (connections/connection-layer/connections.ts) [routines-below-connections]",
     ]);
   });
 });

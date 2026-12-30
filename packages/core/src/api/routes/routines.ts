@@ -191,6 +191,7 @@ export function routinesRoutes(deps: ApiDeps): Hono {
             resolveOneOffDate(trigger, () => resolveGuardianTimezone(deps.settingsRepo)),
           hasTriggerType: (type) => deps.routineEngine.hasProvider(type),
           eventAccountFor: deps.eventAccountFor,
+          serviceEvents: deps.serviceEvents,
           isTaskChat: async (chatId) => isTaskChat(await deps.webchatRepo.getSession(chatId)),
         },
         { kind: "person", ...(madeIn ? { madeIn } : {}) },

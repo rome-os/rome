@@ -279,8 +279,7 @@ describe("defer", () => {
       .listTools("ask_user")
       .find((tool) => tool.name === "defer");
     const event = (served?.inputSchema as { properties: { event: Record<string, unknown> } })
-      .properties.event as { required: string[]; properties: Record<string, unknown> };
-    expect(event.required).toEqual(["eventName"]);
+      .properties.event as { properties: Record<string, unknown> };
     expect(event.properties).not.toHaveProperty("deadline");
     expect(event.properties).toMatchObject({
       filter: { items: { required: ["field", "equals"] } },
@@ -297,6 +296,25 @@ describe("defer", () => {
       note: "Read the run.",
       event: { eventName: "ci.done" },
     });
+  });
+
+  it("waits for a service's event by its source, and says what is missing without one", async () => {
+    const schedule = rs.fn().mockResolvedValue({ ok: true, waitingFor: "github.push" });
+    const wait = (event: Record<string, unknown>) =>
+      tools({ defer: { schedule, finalText: "deliver" } }).callTool("ask_user", "defer", {
+        name: "CI",
+        note: "Read the run.",
+        event,
+      });
+    const source = { service: "github", event: "push", args: { repo: "acme/web" } };
+    for (const named of [{}, { service: "github" }, { ...source, eventName: "ci.done" }]) {
+      const refused = await wait(named);
+      expect(refused.isError).toBe(true);
+      expect(refused.content[0].text).toContain("either service and event");
+    }
+    expect(schedule).not.toHaveBeenCalled();
+    expect((await wait(source)).isError).toBeFalsy();
+    expect(schedule).toHaveBeenCalledWith(TURN, expect.objectContaining({ event: source }));
   });
 
   it("names no task for an agent whose policy checks none", async () => {
@@ -344,7 +362,7 @@ describe("defer", () => {
         properties: { event: { required: string[] } };
       }
     ).properties.event;
-    expect(event.required).toEqual(["eventName", "waitingFor", "deadline"]);
+    expect(event.required).toEqual(["waitingFor", "deadline"]);
     const refused = await served.callTool("ask_user", "defer", {
       name: "CI",
       note: "Read the run.",

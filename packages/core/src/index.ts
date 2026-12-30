@@ -323,6 +323,7 @@ import { ConnectionActions } from "./connections/connection-actions.js";
 import { RomeAddedServices } from "./connections/added-services.js";
 import { RomeConnections } from "./connections/connection-layer/connections.js";
 import { eventAccountFor } from "./connections/connection-layer/event-account.js";
+import { eventMeant } from "./connections/connection-layer/event-meant.js";
 import { remoteMcp } from "./connections/mcp/adapter.js";
 import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
 import { hashArgs } from "./apps/actions/replay.js";
@@ -334,6 +335,7 @@ import { cloudSecretOf } from "./db/repositories/cloud-secret.js";
 import { takeOverMailWatch } from "./db/repositories/old-mail-watches.js";
 import { registerGithubWatchActions } from "./connections/github/watch-actions.js";
 import { GITHUB_EVENT_HEADER } from "./connections/github/events.js";
+import { keepEarlierEvents } from "./connections/github/earlier-events.js";
 import { githubFormerUrls, githubReceiver } from "./connections/github/former-urls.js";
 import { githubSubscriptions } from "./connections/github/subscriptions.js";
 import { adoptGithubAppWatches } from "./db/repositories/github-app-watches.js";
@@ -453,6 +455,7 @@ import {
 import type { Routine, Trigger } from "./routines/types.js";
 import { resolveGuardianTimezone } from "./instance/timezone.js";
 import { EventBusTriggerProvider } from "./routines/event-bus-trigger-provider.js";
+import { nameStoredSources, type ServiceEvents } from "./routines/event-source.js";
 import { RESUME_SESSION_ACTION } from "./routines/defer.js";
 import { ManualTriggerProvider } from "./routines/manual-trigger-provider.js";
 import type { EmailInboundResult } from "./connections/kinds/email/email-control.js";
@@ -1297,7 +1300,15 @@ async function main() {
     instanceMemoryMB: instanceMemory === null ? null : Math.round(instanceMemory / 1_048_576),
   });
   const held = heldConnections(connectionRegistry);
-  const eventSubscriptions = new EventSubscriptionsRepository(db);
+  const eventSubscriptions: EventSubscriptionsRepository = new EventSubscriptionsRepository(
+    db,
+    (id, state, before): unknown => {
+      const connection = held.all().find(({ connectionId }) => connectionId === id);
+      return connection?.service === "github"
+        ? keepEarlierEvents(eventSubscriptions, connection.account, state, before)
+        : state;
+    },
+  );
   const connections = new RomeConnections({
     held,
     claimApproval: (id, { service, account, tool, args }, card) =>
@@ -1317,6 +1328,10 @@ async function main() {
   });
   const accountOfEvents = (eventName: string, account?: string) =>
     eventAccountFor(connections, eventName, account);
+  const serviceEvents: ServiceEvents = {
+    listen: (source, on) => connections.listen(source, on),
+    meant: (asked) => eventMeant(held, asked),
+  };
   const connectionActions = new ConnectionActions(connections);
   actionRegistry.provide(connectionActions);
   // Whether a turn reaches the devices: the team's, as on the Devices page.
@@ -1532,7 +1547,10 @@ async function main() {
   // each event is kept once and handed to listeners, such as event-bus
   // routines, at most once.
   const events = new Events(db);
-  routineEngine.registerProvider("event-bus", new EventBusTriggerProvider(events, routinesRepo));
+  routineEngine.registerProvider(
+    "event-bus",
+    new EventBusTriggerProvider(events, routinesRepo, serviceEvents),
+  );
 
   // Manual triggers never fire on their own — they only run via runNow(). The
   // provider exists so the trigger type has a registered home (passes the API's
@@ -1543,24 +1561,16 @@ async function main() {
   // action depends on. The same instances back both the in-process action path
   // (injected into appActionDeps) and the WorkerRPC handlers, so a worker's
   // proxy and a main-process call resolve to identical behavior.
-  // Where `defer` subscribes: core's own events, and those apps declare in app.yaml
-  // (`eventSources`).
+  // Where `defer` finds an event it names: the source of a service of Rome's own, or an app
+  // that declares it in app.yaml (`eventSources`) and subscribes to it.
   const eventSources = new EventSources({
-    listSources: () => [
-      ...MAILBOXES.map((mailbox) => ({
-        appId: EVENT_PUBLISHER,
-        events: mailbox.topic,
-        keys: [],
-        ensure: ({ account }: { account?: string }) =>
-          newMail.ensure(mailbox, { account, dryRun: false }),
-      })),
-      githubEvents.source(),
-      ...appCatalog
+    listSources: () =>
+      appCatalog
         .listResolved()
         .flatMap((app) =>
           (app.manifest.eventSources ?? []).map((source) => ({ ...source, appId: app.appId })),
         ),
-    ],
+    meant: serviceEvents.meant,
     eventAccountFor: accountOfEvents,
   });
   const mailSubscriptions = new MailSubscriptions(events);
@@ -2422,6 +2432,7 @@ async function main() {
         resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
       hasTriggerType: (type) => routineEngine.hasProvider(type),
       eventAccountFor: accountOfEvents,
+      serviceEvents,
       isTaskChat: async (chatId) => isTaskChat(await webchatRepo.getSession(chatId)),
     },
     devices: deviceToolDeps,
@@ -2651,6 +2662,7 @@ async function main() {
       resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
     hasTriggerType: (type) => routineEngine.hasProvider(type),
     eventAccountFor: accountOfEvents,
+    serviceEvents,
     isTaskChat: isTaskChatId,
   });
   const appActionDeps = {
@@ -3708,6 +3720,7 @@ async function main() {
       backendTurnRunner,
       routineEngine,
       eventAccountFor: accountOfEvents,
+      serviceEvents,
       routinesRepo,
       routineRunsRepo,
       appCatalog,
@@ -3866,6 +3879,15 @@ async function main() {
         `device-choice:${row.id}`,
       );
     },
+  });
+  const storedSources = await nameStoredSources(routinesRepo, serviceEvents.meant);
+  if (storedSources.named > 0)
+    log.info("event routines from before sources now name theirs", { named: storedSources.named });
+  await githubEvents.endFormerWaits(storedSources.byName, () => {
+    // Saved again, a state from an older Rome has its earlier events subscribed to.
+    for (const { service, connectionId } of held.all())
+      if (service === "github")
+        eventSubscriptions.putSyncState(connectionId, eventSubscriptions.syncStateOf(connectionId));
   });
   await routineEngine.start();
   followDevices = (list) =>
