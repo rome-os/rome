@@ -2,13 +2,13 @@ import { describe, expect, it } from "@rstest/core";
 import { getUsageTone, shouldShowAiToolUsage } from "@/components/ai-tools-panel";
 
 describe("AI tool usage visibility", () => {
-  it("stays hidden when the setting is turned off", () => {
+  it("stays hidden in a panel without usage", () => {
     expect(
       shouldShowAiToolUsage(false, { loggedIn: true, usage: { checkedAt: "", source: "" } }, true),
     ).toBe(false);
   });
 
-  it("shows only for available signed-in tools when enabled", () => {
+  it("shows only for available signed-in tools", () => {
     expect(shouldShowAiToolUsage(true, { loggedIn: true }, true)).toBe(true);
     expect(shouldShowAiToolUsage(true, { loggedIn: false }, true)).toBe(false);
     expect(shouldShowAiToolUsage(true, { loggedIn: true }, false)).toBe(false);

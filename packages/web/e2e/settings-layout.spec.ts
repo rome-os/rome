@@ -35,10 +35,8 @@ for (const width of [390, 1440]) {
           .first(),
       ).toBeVisible();
       if (tab === "advanced") {
-        // Developer settings is always open, so its switches show without a click.
-        await expect(
-          page.getByRole("switch", { name: "Show Claude and ChatGPT usage" }),
-        ).toBeVisible();
+        // Developer settings is always open, so its rows show without a click.
+        await expect(page.getByText("Model ID mappings", { exact: true })).toBeVisible();
       }
       await page.evaluate(() => document.fonts.ready);
       const x = (await heading.boundingBox())!.x;

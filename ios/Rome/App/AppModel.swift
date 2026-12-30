@@ -699,12 +699,10 @@ final class Workspace {
         Task { try? await release.refresh() }
     }
 
-    /// The Concierge's name and the AI usage setting, in one read. A read
-    /// that fails keeps what is shown.
+    /// The Concierge's name. A read that fails keeps what is shown.
     private func readSettings() async {
         guard let settings = await backend.instanceSettings() else { return }
         agentName = settings.agentName
-        aiModel.showsUsage = settings.showsAIToolUsage
     }
 
     #if DEBUG

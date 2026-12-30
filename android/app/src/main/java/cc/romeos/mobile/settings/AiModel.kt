@@ -52,9 +52,9 @@ data class AiUsageBar(val window: Window, val usedPercent: Double, val elapsedPe
          * The bars of an account: one for each window it reports, so a plan with only a weekly
          * limit has one. None for an API key, or a login that ended.
          */
-        fun of(provider: AiToolsStatus.Provider?, showsUsage: Boolean, now: Instant): List<AiUsageBar> {
+        fun of(provider: AiToolsStatus.Provider?, now: Instant): List<AiUsageBar> {
             val usage = provider?.usage ?: return emptyList()
-            if (!showsUsage || provider.loggedIn != true || provider.needsReauth == true || !provider.hasWindows || usage.error != null) return emptyList()
+            if (provider.loggedIn != true || provider.needsReauth == true || !provider.hasWindows || usage.error != null) return emptyList()
             return listOf(Window.FiveHour to usage.fiveHour, Window.SevenDay to usage.sevenDay).mapNotNull { (window, read) ->
                 val used = read?.usedPercent ?: return@mapNotNull null
                 val left = instantOf(read.resetsAt)?.let { Duration.between(now, it) }
@@ -119,7 +119,7 @@ sealed interface AiSummary {
 
     companion object {
         /** Reads the row from the status. A server that has set no default yet runs a logged-in account, Claude first. */
-        fun of(status: AiToolsStatus?, showsUsage: Boolean, credits: Double?): AiSummary {
+        fun of(status: AiToolsStatus?, credits: Double?): AiSummary {
             status ?: return Loading
             val loggedIn = listOf(AiAccount.Claude, AiAccount.ChatGpt).filter { status.provider(it)?.loggedIn == true }
             val provider = status.defaultProvider?.provider ?: loggedIn.firstOrNull()?.wire ?: return NotSetUp
@@ -132,7 +132,7 @@ sealed interface AiSummary {
                 account.needsReauth == true -> NeedsLogin(provider, expired = true)
                 account.loggedIn == false -> NeedsLogin(provider, expired = false)
                 account.quotaExhausted == true -> Paused(provider, account.quotaExhaustedUntil)
-                else -> Ready(provider, if (showsUsage && account.hasWindows) AiUsed.of(account.usage) else null)
+                else -> Ready(provider, if (account.hasWindows) AiUsed.of(account.usage) else null)
             }
         }
     }

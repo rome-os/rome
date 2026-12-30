@@ -90,8 +90,8 @@ struct AIUsageBar: Equatable, Identifiable {
 
     /// The bars of an account: one for each window it reports, so a plan with
     /// only a weekly limit has one. None for an API key, or a login that ended.
-    static func of(_ provider: AIToolsStatus.Provider?, showsUsage: Bool, now: Date = .now) -> [AIUsageBar] {
-        guard showsUsage, let provider, provider.loggedIn == true, provider.needsReauth != true, provider.hasWindows,
+    static func of(_ provider: AIToolsStatus.Provider?, now: Date = .now) -> [AIUsageBar] {
+        guard let provider, provider.loggedIn == true, provider.needsReauth != true, provider.hasWindows,
               let usage = provider.usage, usage.error == nil else { return [] }
         return [(Window.fiveHour, usage.fiveHour), (.sevenDay, usage.sevenDay)].compactMap { window, read in
             guard let read, let used = read.usedPercent else { return nil }
@@ -138,7 +138,7 @@ enum AIModelSummary: Equatable {
 
     /// Reads the row from the status. A server that has set no default yet
     /// (the accounts not read) runs a logged-in account, Claude first.
-    static func of(_ status: AIToolsStatus?, showsUsage: Bool, credits: Double?) -> AIModelSummary {
+    static func of(_ status: AIToolsStatus?, credits: Double?) -> AIModelSummary {
         guard let status else { return .loading }
         let loggedIn: [DefaultModelProvider] = [.anthropic, .openai].filter { status.provider($0)?.loggedIn == true }
         guard let provider = status.defaultProvider?.provider ?? loggedIn.first else { return .notSetUp }
@@ -150,7 +150,7 @@ enum AIModelSummary: Equatable {
         if account.needsReauth == true { return .needsLogin(provider, expired: true) }
         if account.loggedIn == false { return .needsLogin(provider, expired: false) }
         if account.quotaExhausted == true { return .paused(provider, until: account.quotaExhaustedUntil) }
-        let usage = showsUsage && account.hasWindows ? AIUsageText.used(account.usage) : nil
+        let usage = account.hasWindows ? AIUsageText.used(account.usage) : nil
         return .ready(provider, usage: usage)
     }
 
@@ -315,9 +315,6 @@ struct AIDefaultDialog: Equatable, Identifiable {
 final class AIModelStore {
     private let backend: RomeBackend
     private(set) var status: AIToolsStatus?
-    /// Whether usage shows beside each account: the instance's setting,
-    /// which the workspace reads with the rest of its settings.
-    var showsUsage = true
     private(set) var credits: RomeCreditsResponse.Credits?
     /// The account a logout is on its way for.
     private(set) var loggingOut: AIAccount?
@@ -329,7 +326,7 @@ final class AIModelStore {
     }
 
     var summary: AIModelSummary {
-        .of(status, showsUsage: showsUsage, credits: credits?.availableDollars)
+        .of(status, credits: credits?.availableDollars)
     }
 
     func line(_ account: AIAccount) -> AIAccountLine {
@@ -337,7 +334,7 @@ final class AIModelStore {
     }
 
     func usageBars(_ account: AIAccount, now: Date) -> [AIUsageBar] {
-        AIUsageBar.of(status?.provider(account.provider), showsUsage: showsUsage, now: now)
+        AIUsageBar.of(status?.provider(account.provider), now: now)
     }
 
     /// Some account is logged in, so a chat can run.

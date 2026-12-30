@@ -633,10 +633,6 @@ class InstanceApi(
     /** The AI accounts and the default model (`GET /ai-tools/status`). */
     suspend fun aiTools(): AiToolsStatus = RomeJson.decodeFromString(call("/ai-tools/status"))
 
-    /** Whether usage shows beside each AI account: the guardian's `showAiToolUsage`, on unless turned off. */
-    suspend fun showsAiToolUsage(): Boolean =
-        ((RomeJson.parseToJsonElement(call("/settings")) as? JsonObject)?.get("showAiToolUsage") as? JsonPrimitive)?.booleanOrNull ?: true
-
     /** The Rome credits of the account; null when the instance has none. */
     suspend fun romeCredits(): RomeCreditsResponse.Credits? = RomeJson.decodeFromString<RomeCreditsResponse>(call("/ai-tools/rome-credits")).credits
 

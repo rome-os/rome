@@ -6,6 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { toast } from "sonner";
 import i18n from "@/i18n";
+import { ThemeProvider } from "@/hooks/use-theme";
 import SettingsPage from "./SettingsTabPage";
 
 rs.mock("sonner", () => ({
@@ -67,11 +68,13 @@ function renderSettings(path = "/settings/advanced") {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={[path]}>
-        <Routes>
-          <Route path="/settings/:tab" element={<SettingsPage />} />
-        </Routes>
-      </MemoryRouter>
+      <ThemeProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <Routes>
+            <Route path="/settings/:tab" element={<SettingsPage />} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>
     </QueryClientProvider>,
   );
 }
@@ -101,12 +104,12 @@ describe("SettingsPage failures", () => {
     const typed = (name as HTMLInputElement).value;
 
     act(() => fail(response(false, 503, { error: "Settings service unavailable" })));
-    // Each of the two switches the settings hold says so in its own row.
-    expect(await screen.findAllByText("Settings service unavailable")).toHaveLength(2);
+    // The switch the settings hold says so in its own row.
+    expect(await screen.findByText("Settings service unavailable")).toBeTruthy();
     expect((screen.getByLabelText("Name apps use") as HTMLInputElement).value).toBe(typed);
     expect(screen.queryByRole("switch", { name: "Allow agent reports", hidden: true })).toBeNull();
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Retry", hidden: true })[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Retry", hidden: true }));
     expect(
       await screen.findByRole("switch", { name: "Allow agent reports", hidden: true }),
     ).toBeTruthy();
@@ -123,7 +126,7 @@ describe("SettingsPage failures", () => {
       return defaultResponse(url);
     }) as typeof fetch);
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    queryClient.setQueryData(["settings"], { showAiToolUsage: false });
+    queryClient.setQueryData(["settings"], { "feedback.agentReportsEnabled": false });
 
     render(
       <QueryClientProvider client={queryClient}>
@@ -135,9 +138,38 @@ describe("SettingsPage failures", () => {
       </QueryClientProvider>,
     );
 
-    const toggle = await screen.findByRole("switch", { name: "Show Claude and ChatGPT usage" });
+    const toggle = await screen.findByRole("switch", { name: "Allow agent reports" });
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(settingsLoads).toBe(0);
+  });
+
+  it.each([
+    ["the removed usage switch was off", true],
+    ["the settings cannot be read", false],
+  ])("shows AI tool usage on General when %s", async (_, readable) => {
+    rs.spyOn(globalThis, "fetch").mockImplementation((async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === "/api/settings") {
+        return readable
+          ? response(true, 200, { showAiToolUsage: false })
+          : response(false, 503, { error: "Settings service unavailable" });
+      }
+      if (url === "/api/ai-tools/status") {
+        const usage = {
+          checkedAt: new Date().toISOString(),
+          source: "test",
+          fiveHour: { usedPercent: 37 },
+        };
+        return response(true, 200, {
+          claude: { loggedIn: true, authMethod: "claude.ai", usage },
+          codex: { loggedIn: false },
+        });
+      }
+      return defaultResponse(url);
+    }) as typeof fetch);
+
+    renderSettings("/settings/general");
+    expect(await screen.findByText(/37%/)).toBeTruthy();
   });
 
   it("keeps the Favors loading and error content within the same measure", async () => {
@@ -175,15 +207,13 @@ describe("SettingsPage failures", () => {
           }
           return response(true, 200, { success: true });
         }
-        return response(true, 200, { showAiToolUsage: true });
+        return response(true, 200, { "feedback.agentReportsEnabled": true });
       }
       return defaultResponse(url);
     }) as typeof fetch);
 
     renderSettings();
-    await userEvent.click(
-      await screen.findByRole("switch", { name: "Show Claude and ChatGPT usage" }),
-    );
+    await userEvent.click(await screen.findByRole("switch", { name: "Allow agent reports" }));
 
     await waitFor(() =>
       expect(rs.mocked(toast.error)).toHaveBeenCalledWith(

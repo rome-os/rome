@@ -997,10 +997,6 @@
       },
       "save": "儲存對應"
     },
-    "aiToolUsage": {
-      "title": "AI 工具用量",
-      "toggleLabel": "顯示 Claude 和 ChatGPT 用量"
-    },
     "relayHealth": {
       "title": "Webhook 中繼",
       "loading": "正在檢查中繼狀態…",

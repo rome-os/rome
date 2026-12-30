@@ -162,40 +162,38 @@ import Testing
     }
 }
 
-/// The instance's settings the app shows, the Concierge's name and whether AI
-/// tool usage shows, read together once, not by each screen.
+/// The instance's settings the app shows, the Concierge's name, read once,
+/// not by each screen.
 @MainActor
 @Suite struct InstanceSettingsTests {
     private func settle() async {
         for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
-    @Test func oneReadGivesTheNameAndTheUsageSetting() {
-        let read = InstanceSettings(json: .object(["agentName": .string("Milo"), "showAiToolUsage": .bool(false)]))
-        #expect(read == InstanceSettings(agentName: "Milo", showsAIToolUsage: false))
-        // Usage shows unless it was turned off.
-        #expect(InstanceSettings(json: .object([:])).showsAIToolUsage)
+    @Test func theReadGivesTheName() {
+        let read = InstanceSettings(json: .object(["agentName": .string("Milo")]))
+        #expect(read == InstanceSettings(agentName: "Milo"))
+        #expect(InstanceSettings(json: .object([:])).agentName == nil)
     }
 
     @Test func theWorkspaceReadsThemOnOpenAndOnEachReconnectOnly() async {
         let backend = FakeBackend()
-        backend.instanceSettingsAnswer = InstanceSettings(agentName: "Milo", showsAIToolUsage: false)
+        backend.instanceSettingsAnswer = InstanceSettings(agentName: "Milo")
         let space = Workspace(backend: backend, instanceName: "Test", host: "test-\(UUID().uuidString)", accountLabel: "Ada", drafts: DraftStore(root: FileManager.default.temporaryDirectory.appending(path: "rome-tests-\(UUID().uuidString)/Drafts"), instance: "test"))
         await space.start()
         await settle()
         #expect(backend.settingsReads == 1)
         #expect(space.agentName == "Milo")
-        #expect(!space.aiModel.showsUsage)
 
         // Settings' AI rows read the accounts, not the settings again.
         await space.aiModel.refresh()
         #expect(backend.settingsReads == 1)
 
-        backend.instanceSettingsAnswer = InstanceSettings(agentName: "Rex", showsAIToolUsage: true)
+        backend.instanceSettingsAnswer = InstanceSettings(agentName: "Rex")
         backend.bus.emit(LiveTopic.chatStatus, .reconnected)
         await settle()
         #expect(backend.settingsReads == 2)
-        #expect(space.agentName == "Rex" && space.aiModel.showsUsage)
+        #expect(space.agentName == "Rex")
 
         // A read that fails keeps what is shown.
         backend.instanceSettingsAnswer = nil
