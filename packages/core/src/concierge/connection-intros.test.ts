@@ -59,7 +59,9 @@ function setup(
       set: async (key: string, value: unknown) => void settings.set(key, value),
     },
     stillConnected: options.connected ?? (() => true),
-    ...(options.reachesNothing ? { reachesNothing: async () => options.reachesNothing!() } : {}),
+    ...(options.reachesNothing
+      ? { reach: { kind: "github", isNothing: async () => options.reachesNothing!() } }
+      : {}),
     ...(options.now ? { now: options.now } : {}),
     sleep: options.waits
       ? (ms: number) =>
@@ -145,6 +147,9 @@ describe("a connected account", () => {
     await s.intros.connected(github({ accountKey: "github:2", fromChat: "visitor-main" }));
     expect(s.told).toHaveLength(1);
     expect(s.intros.tells("visitor-main", "github")).toBe(false);
+    // Nor another kind: a toolkit may share its name, and Rome tells nothing of that.
+    await s.intros.connected(github({ kind: "google", accountKey: "google:1", fromChat: "topic" }));
+    expect(s.intros.tells("topic", "google")).toBe(false);
   });
 
   it("tells a chat once when its account is signed in to again meanwhile", async () => {

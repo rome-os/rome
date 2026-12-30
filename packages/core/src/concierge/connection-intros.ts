@@ -84,10 +84,10 @@ export interface ConnectionIntrosDeps {
   settings: Pick<SettingsRepository, "get" | "set">;
   /** Whether Rome still has the connection, working or not. */
   stillConnected: (connection: { kind: string; connectionId: string }) => boolean;
-  /** Whether the account reaches nothing until the guardian finishes on its
-   *  platform, as Rome's GitHub App with no repository picked; null while the
-   *  platform has not said. */
-  reachesNothing?: (account: { kind: string; connectionId: string }) => Promise<boolean | null>;
+  /** The kind whose account reaches nothing until the guardian finishes on its
+   *  platform, as Rome's GitHub App with no repository picked. `isNothing`
+   *  answers null while the platform has not said. */
+  reach?: { kind: string; isNothing: (connectionId: string) => Promise<boolean | null> };
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   readyWaitMs?: number;
@@ -117,8 +117,8 @@ function introText(label: string, intro: ConnectionIntro, language: string | nul
 export class ConnectionIntros {
   readonly #deps: ConnectionIntrosDeps;
   #writes: Promise<unknown> = Promise.resolve();
-  /** The chats Rome itself tells of a kind: how many waits for it run, and
-   *  until when one that ended counts. */
+  /** The chats Rome itself tells of a kind it waits for: how many waits run,
+   *  and until when one that ended counts. */
   readonly #telling = new Map<string, { waits: number; until: number }>();
   /** The accounts waited for, each with the chat it is for. */
   readonly #waits = new Set<string>();
@@ -195,8 +195,8 @@ export class ConnectionIntros {
     }
   }
 
-  /** Whether Rome itself tells `chatId` of `kind`, or just did, so a client
-   *  that saw it connect has nothing to tell. */
+  /** Whether Rome itself tells `chatId` of `kind` after a wait, or just did, so
+   *  a client that saw it connect has nothing to tell. */
   tells(chatId: string, kind: string): boolean {
     const telling = this.#telling.get(`${chatId} ${kind}`);
     return telling !== undefined && (telling.waits > 0 || this.#now() < telling.until);
@@ -204,17 +204,20 @@ export class ConnectionIntros {
 
   /**
    * Waits until the account reaches something. False once it is disconnected,
-   * or while another wait for it runs: there is nothing to say then. A platform that never answered does not hold
-   * the account back. `fromChat` is the chat Rome tells then.
+   * or while another wait for it runs: there is nothing to say then. A
+   * platform that never answered does not hold the account back. `fromChat` is
+   * the chat Rome tells then.
    */
   async #reaches(account: ConnectedAccount, fromChat: string | null): Promise<boolean> {
-    const { reachesNothing, stillConnected } = this.#deps;
+    const { reach, stillConnected } = this.#deps;
     const { kind, connectionId } = account;
-    if (!reachesNothing || !connectionId) return true;
+    if (!connectionId || kind !== reach?.kind) return true;
     // The first wait introduces the account; a later sign-in to it adds nothing.
     const wait = `${fromChat} ${connectionId}`;
     if (this.#waits.has(wait)) return false;
     this.#waits.add(wait);
+    for (const [key, { waits, until }] of this.#telling)
+      if (waits === 0 && this.#now() >= until) this.#telling.delete(key);
     const key = `${fromChat} ${kind}`;
     const telling = this.#telling.get(key) ?? { waits: 0, until: 0 };
     telling.waits += 1;
@@ -224,7 +227,7 @@ export class ConnectionIntros {
     let reached = false;
     try {
       for (;;) {
-        const nothing = await reachesNothing({ kind, connectionId }).catch(() => null);
+        const nothing = await reach.isNothing(connectionId).catch(() => null);
         if (!stillConnected({ kind, connectionId })) return false;
         answered ||= nothing !== null;
         const late = this.#now() >= soon;
@@ -236,7 +239,6 @@ export class ConnectionIntros {
       this.#waits.delete(wait);
       telling.waits -= 1;
       if (reached) telling.until = this.#now() + TOLD_MS;
-      else if (telling.waits === 0 && this.#now() >= telling.until) this.#telling.delete(key);
     }
   }
 
