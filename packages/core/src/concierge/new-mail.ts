@@ -136,8 +136,8 @@ export class NewMail {
 
   /** The mailbox with this address. After a boot none has said its own yet, and an account's
    *  name can be another's address. So until a mailbox says, it is taken by its name, and one
-   *  that is watched already is kept: a watch ended on a guess loses mail. When that finds
-   *  none, it can be any of them. */
+   *  that is watched already is kept: a watch ended on a guess loses mail. When none has the
+   *  name, it can be any of them. */
   #at(target: string, mailboxes: HeldConnection[]): HeldConnection[] {
     const address = target.toLowerCase();
     const known = mailboxes.filter(
@@ -145,11 +145,9 @@ export class NewMail {
     );
     if (known.length > 0) return known;
     const silent = mailboxes.filter(({ connectionId }) => !this.#addresses.has(connectionId));
-    const likely = silent.filter(
-      ({ connectionId, account }) =>
-        account.toLowerCase() === address || this.deps.watched(connectionId),
-    );
-    return likely.length > 0 ? likely : silent;
+    const isNamed = ({ account }: HeldConnection) => account.toLowerCase() === address;
+    if (!silent.some(isNamed)) return silent;
+    return silent.filter((each) => isNamed(each) || this.deps.watched(each.connectionId));
   }
 
   /** Each connected mailbox, and one that is not connected for a service without any. */

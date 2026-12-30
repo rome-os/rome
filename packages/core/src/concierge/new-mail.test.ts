@@ -114,7 +114,11 @@ describe("the mailboxes it listens to", () => {
   });
 
   it("are all it can be, until each says its address, when no account has the followed one", async () => {
-    const { newMail, heard, addresses } = setup({ source: "google", target: "me@alias.example" });
+    const { newMail, heard, addresses, world } = setup({
+      source: "google",
+      target: "me@alias.example",
+    });
+    world.watched = ["c1"];
     addresses.c2 = "Me@alias.example";
     await newMail.start();
     expect(heard()).toEqual(["me@work.example", "me@home.example"]);
