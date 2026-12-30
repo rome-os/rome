@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { MemoryRouter } from "react-router-dom";
 import type { ConciergeChatSettings } from "@rome/api-types/concierge";
-import type { TaskListGroup, TaskListTaskItem } from "@rome/api-types/task-list";
+import type { TaskListGroup, TaskListItem, TaskListTaskItem } from "@rome/api-types/task-list";
 import { ThemeProvider } from "@/hooks/use-theme";
 import i18n from "@/i18n";
 import { LARGE_MODEL_OPTIONS } from "@/lib/chat-constants";
@@ -13,6 +13,7 @@ import { modelOptionLabel } from "@/lib/model-options";
 import { ChatApiError, createProject, getChatSettings, updateChatSettings } from "@/lib/chat-api";
 import * as chatApiModule from "@/lib/chat-api" with { rstest: "importActual" };
 import * as taskListModule from "../TaskList" with { rstest: "importActual" };
+import { itemKey } from "../TaskList";
 import { isReloadHeld } from "@/lib/reload-holds";
 import { ConciergeQuickBar, type ConciergeQuickBarProps } from "./ConciergeQuickBar";
 import { joinMemory, splitMemory } from "./memory-text";
@@ -132,38 +133,37 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+const reminder: TaskListItem = {
+  kind: "check",
+  check: { id: "remind", name: "remind", at: 1, waitingFor: null, taskId: null, taskTitle: null },
+};
+const briefs: TaskListItem = { kind: "brief", times: ["09:00"], enabled: true, nextAt: null };
+
 describe("quickTasks", () => {
-  it("lists what needs you, runs, checks back later, then is scheduled, and no ended task or other row", () => {
+  it("lists every row but the ended ones, in the task list's order", () => {
     const listed = quickTasks([
       {
         key: "later",
-        items: [
-          {
-            kind: "check",
-            check: {
-              id: "remind",
-              name: "remind",
-              at: 1,
-              waitingFor: null,
-              taskId: null,
-              taskTitle: null,
-            },
-          },
-          task("ci", "later"),
-        ],
+        items: [reminder, task("ci", "later")],
       },
       { key: "active", items: [task("run", "active")] },
       { key: "needs_you", items: [task("ask", "needs_you")] },
       {
         key: "scheduled",
-        items: [
-          { kind: "brief", times: ["09:00"], enabled: true, nextAt: null },
-          { ...task("daily", "later"), schedule: { at: "10:00", days: null } },
-        ],
+        items: [briefs, { ...task("daily", "later"), schedule: { at: "10:00", days: null } }],
       },
       { key: "ended", items: ["a", "b", "c", "d"].map((id) => task(id, "ended")) },
     ]);
-    expect(listed.map((item) => item.task.id)).toEqual(["ask", "run", "ci", "daily"]);
+    expect(listed.map(itemKey)).toEqual(
+      [
+        task("ask", "needs_you"),
+        task("run", "active"),
+        reminder,
+        task("ci", "later"),
+        briefs,
+        task("daily", "later"),
+      ].map(itemKey),
+    );
   });
 
   it("stops at six, the scheduled ones first to go", () => {
@@ -175,7 +175,7 @@ describe("quickTasks", () => {
       { key: "later", items: many("later", "later", 1) },
       { key: "scheduled", items: many("daily", "later", 3) },
     ]);
-    expect(listed.map((item) => item.task.id)).toEqual([
+    expect(listed.map((item) => item.kind === "task" && item.task.id)).toEqual([
       "ask0",
       "ask1",
       "run0",
@@ -437,6 +437,35 @@ describe("ConciergeQuickBar", () => {
     await user.click(screen.getByRole("button", { name: "Tasks" }));
     await user.click(await screen.findByRole("button", { name: "All tasks" }));
     expect(props.onOpenTasks).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows daily briefs and a followed mailbox as the task list does, opening nothing", async () => {
+    groups = [
+      {
+        key: "scheduled",
+        items: [
+          briefs,
+          {
+            kind: "follow",
+            source: "google",
+            label: "Gmail",
+            target: "ada@example.com",
+            state: "active",
+            digestTimes: [],
+            nextAt: null,
+          },
+        ],
+      },
+    ];
+    const user = userEvent.setup();
+    show();
+    await user.click(screen.getByRole("button", { name: "Tasks" }));
+    const layer = within(await screen.findByRole("dialog", { name: "Tasks" }));
+    expect(layer.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+      expect.stringMatching(/^Daily briefsDaily at 9:00/),
+      "ada@example.comGmail",
+    ]);
+    expect(layer.queryByRole("link")).toBeNull();
   });
 
   it("names the first working folder and counts the others, by the last part of a path", async () => {

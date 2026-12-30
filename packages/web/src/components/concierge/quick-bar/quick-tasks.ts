@@ -1,22 +1,15 @@
-import type { TaskListGroup, TaskListTaskItem } from "@rome/api-types/task-list";
+import type { TaskListGroup, TaskListItem } from "@rome/api-types/task-list";
 
-const TASKS_SHOWN = 6;
+const ROWS_SHOWN = 6;
+const GROUPS_SHOWN = ["needs_you", "active", "later", "scheduled"] as const;
 
 /**
- * The task chats worth a glance, in the task list's own order: the first six
- * of those that need their owner, those under way, those that check back later
- * and the scheduled ones between their runs. An ended task is not one.
+ * The rows of the task list worth a glance, in its own order: the first six of
+ * what needs the owner, what is under way, what comes later and what is
+ * scheduled. Ended tasks are left out.
  */
-export function quickTasks(groups: readonly TaskListGroup[]): TaskListTaskItem[] {
-  const tasksIn = (key: TaskListGroup["key"]) =>
-    groups
-      .filter((group) => group.key === key)
-      .flatMap((group) => group.items)
-      .filter((item): item is TaskListTaskItem => item.kind === "task");
-  return [
-    ...tasksIn("needs_you"),
-    ...tasksIn("active"),
-    ...tasksIn("later"),
-    ...tasksIn("scheduled"),
-  ].slice(0, TASKS_SHOWN);
+export function quickTasks(groups: readonly TaskListGroup[]): TaskListItem[] {
+  return GROUPS_SHOWN.flatMap((key) =>
+    groups.filter((group) => group.key === key).flatMap((group) => group.items),
+  ).slice(0, ROWS_SHOWN);
 }
