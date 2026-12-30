@@ -29,9 +29,10 @@ export interface RoutineActivationGate {
    * can name, or why the place it names one in is wrong. Null when the draft may
    * stay as it is. */
   accountToName(actionName: string, args: Record<string, unknown>, account?: string): string | null;
-  /** Why an event routine cannot be about `account`, or must name one. Null when it can
-   * fire as drafted. */
-  eventAccountError(eventName: string, account?: string): string | null;
+  /** Why an event routine cannot fire as drafted: no service has its event or takes its
+   * args, or it is about no account or must name one. Null when it can. Whether the service
+   * would send the event is for the guardian's click to find out. */
+  eventError(trigger: EventBusTriggerT): string | null;
   /** The key to create this tool call's routine with — derived from the
    * current Rome turn, the same way the webchat drain derives the card's key.
    * Undefined when no turn is running. */
@@ -272,10 +273,6 @@ function buildEventTriggerFromInput(
   }
 
   const trigger: EventBusTriggerT = { type: "event-bus", eventName, ...source };
-  // Sessions from before `source` were told to name the account here.
-  if (!trigger.account && typeof o.eventAccount === "string" && o.eventAccount.trim()) {
-    trigger.account = o.eventAccount.trim();
-  }
   if (filter.length > 0) trigger.filter = filter;
   return { ok: true, trigger };
 }
@@ -507,16 +504,13 @@ export function proposeRoutineTools(input: {
           };
         }
         const { trigger } = result.draft;
-        const wrongAccount =
-          trigger.type === "event-bus"
-            ? gate.eventAccountError(trigger.eventName, trigger.account)
-            : null;
-        if (wrongAccount) {
+        const wrongEvent = trigger.type === "event-bus" ? gate.eventError(trigger) : null;
+        if (wrongEvent) {
           return {
             content: [
               {
                 type: "text",
-                text: `No card was shown and no routine was created: ${wrongAccount} Call propose_routine again with the event in source, and its account in source.account.`,
+                text: `No card was shown and no routine was created: ${wrongEvent} Call propose_routine again with that corrected. An event of system:search_event_catalog goes in source, and its account in source.account.`,
               },
             ],
             isError: true,

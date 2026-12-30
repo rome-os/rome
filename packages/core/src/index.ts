@@ -1977,6 +1977,7 @@ async function main() {
         webchatRepo,
         eventSources,
         eventAccountFor: accountOfEvents,
+        eventMeant: serviceEvents.meant,
         sessionTools: (context) => buildConciergeTools(concierge, context),
         commitCreditTools: (context) => commitCreditWired.tools(context),
         taskOwner: async (taskId) =>

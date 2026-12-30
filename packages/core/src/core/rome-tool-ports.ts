@@ -27,6 +27,7 @@ import type { EventSources } from "../events/event-sources.js";
 import { chatRoutineKeyForToolUse } from "../routines/chat-routine-key.js";
 import type { CreateRoutineDeps } from "../routines/create.js";
 import { runDefer } from "../routines/defer.js";
+import type { ServiceEvents } from "../routines/event-source.js";
 import {
   proposeRoutineTools,
   type RoutineActivationGate,
@@ -67,6 +68,8 @@ export interface RomeToolPortsDeps {
    *  When absent, an event wait is created without any check. */
   eventSources?: EventSources;
   eventAccountFor?: CreateRoutineDeps["eventAccountFor"];
+  /** Which event of a service a routine's trigger means. */
+  eventMeant?: ServiceEvents["meant"];
   /** Whose a dashboard chat is, for a wake scheduled in one. */
   webchatRepo?: Pick<WebChatRepository, "getSession">;
   /** The tools Rome adds for an agent. When absent, a session carries none. */
@@ -293,8 +296,11 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
     },
     accountToName: (actionName, args, account) =>
       actionRegistry.accountToName?.(actionName, args, account) ?? null,
-    eventAccountError: (eventName, account) =>
-      deps.eventAccountFor?.(eventName, account).error ?? null,
+    eventError: (trigger) => {
+      const event = deps.eventMeant?.(trigger);
+      if (event && "error" in event) return event.error;
+      return deps.eventAccountFor?.(trigger.eventName, trigger.account).error ?? null;
+    },
     // The live turn's id is the one the webchat drain sees on its handle.
     routineKeyFor: (toolUseId) => {
       const turnId = turn.turnId();

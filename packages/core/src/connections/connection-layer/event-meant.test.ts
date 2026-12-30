@@ -45,6 +45,16 @@ describe("the event a routine means", () => {
   });
 
   it.each([
+    ["an event its service does not have", { event: "pushed", args: { repo: "acme/web" } }],
+    ["every event at once", { event: "*", args: { repo: "acme/web" } }],
+    ["no place", { event: "push" }],
+    ["args that the event does not take", { event: "push", args: { repository: "acme/web" } }],
+    ["a service that Rome does not have", { service: "gitlab", event: "push" }],
+  ])("is none when it names %s", (_what, asked) => {
+    expect(eventMeant(held, { service: "github", ...asked })).toHaveProperty("error");
+  });
+
+  it.each([
     ["a repository", [repo, main], { repo: "Acme/Web" }, [main]],
     ["an organization", [main, on("organization.login", "Acme")], { org: "Acme" }, [main]],
     [

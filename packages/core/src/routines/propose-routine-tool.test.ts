@@ -255,7 +255,7 @@ describe("normalizeRoutineDraftForCard", () => {
     canCallAction: () => "permitted",
     validateArgs: () => null,
     accountToName: () => null,
-    eventAccountError: () => null,
+    eventError: () => null,
     routineKeyFor: () => undefined,
   };
   const runAction = async (): Promise<ActionResult> => ({ status: "ok" });
@@ -314,17 +314,18 @@ describe("normalizeRoutineDraftForCard", () => {
   });
 
   it("refuses an event draft whose account is wrong or missing, and keeps the one it names", async () => {
-    const event = { ...validInput, kind: "event", eventName: "mail" };
+    const { eventName: _name, ...withoutEvent } = validInput;
+    const source = { service: "gmail", event: "new_message" };
     const [tool] = proposeRoutineTools({
       widgets: "card",
       hasSpeaker: true,
-      gate: { ...gate, eventAccountError: (_event, account) => (account ? null : "Say whose.") },
+      gate: { ...gate, eventError: ({ account }) => (account ? null : "Say whose.") },
       runAction,
     });
-    const refused = await tool.handler(event);
+    const refused = await tool.handler({ ...withoutEvent, source });
     expect(refused.isError).toBe(true);
     expect(refused.content[0].text).toContain("Say whose.");
-    const named = { ...event, eventAccount: "yu@acme.com" };
+    const named = { ...withoutEvent, source: { ...source, account: "yu@acme.com" } };
     expect((await tool.handler(named)).isError).toBeUndefined();
     expect(normalizeRoutineDraftForCard(named)).toMatchObject({
       draft: { trigger: { account: "yu@acme.com" } },
@@ -352,7 +353,7 @@ describe("normalizeRoutineDraftForCard", () => {
           canCallAction: (name) => permissions[name] ?? "permitted",
           validateArgs: () => opts.argsError ?? null,
           accountToName: () => null,
-          eventAccountError: () => null,
+          eventError: () => null,
           routineKeyFor: (toolUseId) => `chat-routine:turn-1:${toolUseId}`,
         },
         runAction: async (name, input) => {
@@ -509,7 +510,7 @@ describe("propose_routine's input schema", () => {
       canCallAction: () => "permitted",
       validateArgs: () => null,
       accountToName: () => null,
-      eventAccountError: () => null,
+      eventError: () => null,
       routineKeyFor: () => undefined,
     },
     runAction: async (): Promise<ActionResult> => ({ status: "ok" }),
