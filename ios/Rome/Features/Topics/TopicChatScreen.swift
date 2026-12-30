@@ -111,7 +111,7 @@ struct TopicChatScreen: View {
             )
         }
         .overlay(alignment: .top) {
-            TopicBannerColumn(workspace: workspace, chatId: chatId) {
+            TopicBannerColumn(workspace: workspace, chatId: chatId, draftKey: draftKey, share: store?.share) {
                 VStack(spacing: 8) {
                     VoiceConversationReturnSlot(workspace: workspace, chat: chatId ?? draftKey)
                     if archived {
@@ -194,6 +194,8 @@ struct TopicChatScreen: View {
             guard chatId == nil, !archived else { return }
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled, chatId == nil, draft.isEmpty, attachments.images.isEmpty, !attachments.isPreparing else { return }
+            // Nor for a call just started here: the keyboard would fold its card.
+            guard workspace.voiceConversation(in: draftKey) == nil else { return }
             composerFocused = true
         }
         // A chat on a connection hears nothing live: its people speak on
@@ -434,6 +436,7 @@ private struct TopicChatHeader: View {
         let chat = chatId.flatMap(workspace.topicChat)
         let title = TopicChatsStore.title(chat)
         let activity = workspace.topics.activity(for: chatId)
+        let cardOpen = VoiceConversationCard.shows(in: workspace, chat: chatId ?? draftKey, share: share)
         // An app chat goes by its app, its icon inside the avatar.
         let app = workspace.chatApp(chatId)
         let menu = TopicHeaderMenu(
@@ -468,15 +471,16 @@ private struct TopicChatHeader: View {
             onUnarchive: menu.has(.unarchive) ? onUnarchive : nil,
             onDelete: menu.has(.delete) ? { onDelete(title) } : nil,
             onCall: VoiceConversationOffer.shows(in: workspace, store: chatId.map(workspace.topicStore)) ? onCall : nil,
+            call: workspace.voiceConversation(in: chatId ?? draftKey),
             blank: chatId == nil,
-            tile: app.map { AnyView(AppIcon(app: $0, backend: workspace.backend, size: ChatIdentity.tileSize)) },
+            tile: app.map { app in { size in AnyView(AppIcon(app: app, backend: workspace.backend, size: size)) } },
             onOpenApp: workspace.headerApp(chatId).map { app in { onOpenApp(app) } }
         )
         .shareModeHeader(share)
         // Rows blur under the header as in the main Chat, past the status
         // capsule while one hangs below the row.
         .background(alignment: .top) {
-            ChatHeaderBlur(reach: ChatHeaderBlur.reach(statusShows: activity?.statusLine != nil, dynamicTypeSize))
+            ChatHeaderBlur(reach: ChatHeaderBlur.reach(statusShows: activity?.statusLine != nil && !cardOpen, dynamicTypeSize))
         }
     }
 }
@@ -512,18 +516,26 @@ struct TopicHeaderMenu: Equatable {
 }
 
 /// A topic chat's banners, below its header row and, while the chat works,
-/// the status capsule that hangs under it, as in the main Chat
-/// (`ChatBanners`). It reads the status itself, so a status change moves
+/// the status capsule that hangs under it, or a voice conversation's open
+/// card, as in the main Chat (`ChatBanners`). It reads the status itself, so a status change moves
 /// the banners and never redraws the transcript.
 private struct TopicBannerColumn<Content: View>: View {
     let workspace: Workspace
     let chatId: String?
+    let draftKey: String
+    let share: ChatShareFlow?
     @ViewBuilder var content: () -> Content
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        let status = workspace.topics.activity(for: chatId)?.statusLine != nil
-        content().padding(.top, 70 + (status ? ChatIdentity.statusHeight(for: dynamicTypeSize) : 0))
+        content().padding(.top, 70 + below)
+    }
+
+    private var below: CGFloat {
+        if VoiceConversationCard.shows(in: workspace, chat: chatId ?? draftKey, share: share) {
+            return VoiceConversationCard.room(for: dynamicTypeSize)
+        }
+        return workspace.topics.activity(for: chatId)?.statusLine == nil ? 0 : ChatIdentity.statusHeight(for: dynamicTypeSize)
     }
 }
 

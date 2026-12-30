@@ -8,7 +8,7 @@ const mailbox = (status: WatchSource["status"], statusReason?: string): WatchSou
   label: "Gmail",
   status,
   ...(statusReason ? { statusReason } : {}),
-  ensure: async () => ({ ok: true, subscription: "active" }),
+  listen: async () => ({ ok: true, release: async () => {} }),
 });
 
 describe("watchCapabilityStatus", () => {

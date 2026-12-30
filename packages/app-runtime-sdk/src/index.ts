@@ -3170,7 +3170,17 @@ export interface EventFilterCondition {
 
 export interface EventBusTrigger {
   type: "event-bus";
+  /** What the event is published as. It is also set for an event of a service, as
+   * `provider:event:<service>.<event>`. */
   eventName: string;
+  /** With `event` and `args`: where a service's event is to happen, as a `CatalogEvent`
+   * describes it. Rome has the service send its events for as long as the routine is on.
+   * All three are absent for any other event. */
+  service?: string;
+  /** The `name` of the `CatalogEvent`. */
+  event?: string;
+  /** What the event's `inputSchema` asks for, such as `{ repo: "acme/web" }`. */
+  args?: Record<string, unknown>;
   /** Whose events, for an event of a connected service. May be left out while the
    * service has one account. */
   account?: string;
@@ -3183,7 +3193,8 @@ export interface EventBusTrigger {
 }
 
 /** An event that Rome's services have, as `system:search_event_catalog` answers it.
- * A routine waits for it as `provider:event:<service>.<name>`. */
+ * A routine waits for it with its `service`, its `name` as `event`, `args` that fit its
+ * `inputSchema`, and one of its `accounts`. */
 export interface CatalogEvent {
   /** Who has it, such as `github`. */
   service: string;
@@ -3193,6 +3204,9 @@ export interface CatalogEvent {
   description: string;
   /** Of the arguments that getting it takes, as JSON Schema. */
   inputSchema: Record<string, unknown>;
+  /** The service's connected accounts, as the `account` of a call or a trigger names them.
+   * Empty while the service is not connected. */
+  accounts: string[];
 }
 
 export interface PollTrigger {

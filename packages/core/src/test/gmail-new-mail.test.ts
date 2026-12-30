@@ -2,7 +2,6 @@
 
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { eq, sql } from "drizzle-orm";
-import { newMailOf } from "../concierge/new-mail.js";
 import { type OldMailWatch, takeOverMailWatch } from "../db/repositories/old-mail-watches.js";
 import { events as eventsTable, settings, watchState } from "../db/schema.js";
 import { mailWorld, ME, pass, RELAY, settle } from "./mail-world.js";
@@ -112,7 +111,7 @@ async function started() {
 }
 
 describe("a connected mailbox", () => {
-  it("is announced with nobody asking, from now on, and each mail is told once", async () => {
+  it("that someone follows is announced from now on, and each mail is told once", async () => {
     const s = rome();
     s.arrive("before");
     const booted = await s.boot();
@@ -152,20 +151,19 @@ describe("a connected mailbox", () => {
     expect(ids()).toEqual([]);
   });
 
-  it("is subscribed to again until that works", async () => {
+  it("is asked for again until that works", async () => {
     const s = rome();
     s.world.relay = null;
     const booted = await s.boot();
     await booted.start();
     await booted.connect();
-    expect(s.store.subscriptionsTo("gmail")).toEqual([]);
     s.google.gateway = () => Response.json({ error: "gateway_unconfigured" }, { status: 503 });
     s.world.relay = RELAY;
     await pass(60_000);
-    expect(s.store.subscriptionsTo("gmail")).toEqual([]);
+    expect(s.google.hook).toBeNull();
     s.google.gateway = undefined;
-    await pass(2 * 60_000);
-    expect(s.store.subscriptionsTo("gmail")).toMatchObject([{ account: ME, event: "new_message" }]);
+    // What the gateway refused is asked for again with the next renewal.
+    await pass(6 * HOUR);
     expect(s.google.hook).not.toBeNull();
   });
 
@@ -292,47 +290,70 @@ describe("a connected mailbox", () => {
   });
 });
 
-describe("a follow or an event wait", () => {
-  it("shares the one subscription", async () => {
-    const s = await started();
-    s.asked();
-    expect(await s.source.ensure(true)).toEqual({ ok: true, subscription: "active" });
-    expect(await s.source.ensure(false)).toEqual({ ok: true, subscription: "existing" });
-    expect(s.store.subscriptionsTo("gmail")).toHaveLength(1);
+describe("a follow", () => {
+  it("of nobody asks nothing, and the first one has the mailbox announced", async () => {
+    const s = rome();
+    s.world.followed = [];
+    const booted = await s.boot();
+    await booted.start();
+    await booted.connect();
     expect(s.asked()).toEqual([]);
-    expect(await s.source.status()).toEqual({ status: "ready", account: ME });
-    s.world.relay = null;
-    expect(await s.source.status()).toMatchObject({ status: "no_relay" });
+    await booted.follow({ source: "google", target: ME });
+    expect(s.asked()).toEqual(RENEW);
+    await booted.follow();
+    expect(s.asked()).toEqual(["DELETE google.gateway.test/v1/watch"]);
+    expect(s.google.hook).toBeNull();
   });
 
-  it("that fails while the mailbox is tried again does not end the tries", async () => {
+  it("goes on over a restart, with nothing asked of the service", async () => {
+    const s = await started();
+    await pass(60_000);
+    s.asked();
+    await s.stop();
+    s.arrive("while down");
+    const again = await s.boot();
+    await again.start();
+    expect(s.asked()).toEqual([]);
+    await again.post(
+      { emailAddress: ME },
+      { ...s.google.hook!, header: "x-rome-google-signature" },
+    );
+    expect(s.ids()).toEqual(["while down"]);
+  });
+
+  it("that is being stored keeps the mailbox announced, and one given up does not", async () => {
     const s = rome();
-    s.google.gateway = () => Response.json({}, { status: 502 });
-    const { source, start, connect } = await s.boot();
-    await start();
-    await connect();
-    // The first try ends after 30 seconds, and the next one is due a minute later.
-    await pass(70_000);
-    const answer = source.ensure(false);
-    await pass(30_000);
-    expect(await answer).toMatchObject({ ok: false });
-    s.google.gateway = undefined;
-    await pass(2 * 60_000);
-    expect(s.store.subscriptionsTo("gmail")).toHaveLength(1);
+    s.world.followed = [];
+    const booted = await s.boot();
+    await booted.start();
+    await booted.connect();
+    const first = await booted.source.listen();
+    expect(s.asked()).toEqual(RENEW);
+    if (!first.ok) throw new Error(first.error);
+    await first.release();
+    await settle();
+    expect(s.asked()).toEqual(["DELETE google.gateway.test/v1/watch"]);
+    const second = await booted.source.listen();
+    if (!second.ok) throw new Error(second.error);
+    s.asked();
+    s.world.followed = [{ source: "google", target: ME }];
+    await second.release();
+    await settle();
+    expect(s.asked()).toEqual([]);
     expect(s.google.hook).not.toBeNull();
   });
 
   it("is told what is missing", async () => {
     const s = rome();
+    s.world.followed = [];
     const booted = await s.boot();
     const { source: none, start, connect } = booted;
     await start();
-    expect(await none.ensure(true)).toEqual({
+    expect(await none.listen()).toEqual({
       ok: false,
-      error: "gmail_not_connected: Gmail is not connected.",
+      error: "Gmail is not connected. Connect it in Settings → Connections.",
     });
     expect(await none.status()).toMatchObject({ status: "not_connected" });
-    s.google.gateway = () => Response.json({ error: "no_gmail_access" }, { status: 403 });
     await connect({ scopes: ["openid"] });
     const { source } = booted;
     expect(await source.status()).toMatchObject({ status: "not_connected" });
@@ -343,7 +364,7 @@ describe("a follow or an event wait", () => {
       [{ error: "invalid_deposit_url" }, 400, /answered 400 \(invalid_deposit_url\)/],
     ] as const) {
       s.google.gateway = () => Response.json(body, { status });
-      expect(await source.ensure(false)).toEqual({
+      expect(await source.listen()).toEqual({
         ok: false,
         error: expect.stringMatching(error) as string,
       });
@@ -351,12 +372,15 @@ describe("a follow or an event wait", () => {
     }
     s.google.gateway = undefined;
     s.google.watch = () => Response.json({}, { status: 403 });
-    expect(await source.ensure(false)).toEqual({
+    expect(await source.listen()).toEqual({
       ok: false,
       error: expect.stringMatching(/Google refused to announce this mailbox \(403\)/) as string,
     });
-    await settle();
-    expect(s.store.subscriptionsTo("gmail")).toEqual([]);
+    s.world.relay = null;
+    expect(await source.listen()).toEqual({
+      ok: false,
+      error: expect.stringMatching(/no relay mailbox/) as string,
+    });
   });
 });
 
@@ -377,11 +401,7 @@ describe("a Rome that watched Gmail before", () => {
     const upgrade = async () => {
       const booted = await s.boot();
       const [gmail] = booted.held.all();
-      takeOverMailWatch(
-        s.db,
-        "google",
-        gmail && { connectionId: gmail.connectionId, subscription: newMailOf(gmail) },
-      );
+      takeOverMailWatch(s.db, "google", gmail);
       await booted.start();
       return booted;
     };
@@ -474,6 +494,17 @@ describe("a Rome that watched Gmail before", () => {
     s.asked();
     await s.upgrade();
     expect(s.asked()).toEqual([]);
+  });
+
+  it("ends the watch at the gateway when nobody follows the mailbox", async () => {
+    const s = await before((id) => kept(id, "100"));
+    s.world.followed = [];
+    s.arrive("m1");
+    await s.upgrade();
+    expect(s.asked()).toEqual(["DELETE google.gateway.test/v1/watch"]);
+    expect(s.ids()).toEqual([]);
+    expect(s.kept()).toEqual([]);
+    expect(s.store.syncStateOf(s.id)).toBeNull();
   });
 
   it("starts from now for another connection than the one watched", async () => {

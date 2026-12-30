@@ -30,6 +30,9 @@ export interface ServiceAdapter {
   readonly pulls?: { granted(scopes: readonly unknown[]): boolean };
   /** What can happen at the service. */
   events(): readonly ServiceEventType[];
+  /** Whether an event with this `data` comes from the part of the account that `args` names,
+   *  such as from that repository. Absent where the events take no arguments. */
+  isOf?(data: Readonly<Record<string, unknown>>, args: EventSource["args"]): boolean;
   /** A client that uses `credential` until it is closed. `connectionId` tells the
    *  connections of one service apart where the service itself has to, such as in
    *  the URL it posts events to. */
@@ -133,7 +136,7 @@ export interface Progress {
   /** The client's own, as JSON. It may hold a secret, so it is kept as closely as
    *  a credential. It never passes an event that was not handed over. */
   syncState: unknown;
-  /** What the service does not accept, and why. The others go on. */
+  /** All that the service does not accept now, and why. The others go on. */
   refused: readonly { source: EventSource; message: string }[];
 }
 

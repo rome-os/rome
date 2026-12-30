@@ -143,7 +143,7 @@ export const GITHUB_EVENTS: readonly ServiceEventType[] = [
 export type GithubTarget = { repo: string } | { org: string };
 
 /** Where a source's events come from. Its `args` fit the events' schema. */
-export const targetOf = ({ args }: EventSource) => args as GithubTarget;
+export const targetOf = ({ args }: Pick<EventSource, "args">) => args as GithubTarget;
 
 /** As whoever asked spells it. */
 export const nameOf = (target: GithubTarget) => ("repo" in target ? target.repo : target.org);
@@ -157,6 +157,19 @@ export const targetOfKey = (key: string): GithubTarget => {
   const name = key.slice(key.indexOf(":") + 1);
   return key.startsWith("repo:") ? { repo: name } : { org: name };
 };
+
+/** Whether a delivery with this body is about the target that `args` names. */
+export function isOfTarget(
+  { repository, organization }: Readonly<Record<string, unknown>>,
+  args: EventSource["args"],
+): boolean {
+  const { full_name } = (repository ?? {}) as { full_name?: unknown };
+  const { login } = (organization ?? {}) as { login?: unknown };
+  const target = targetOf({ args });
+  if ("repo" in target)
+    return typeof full_name === "string" && keyOf(target) === keyOf({ repo: full_name });
+  return typeof login === "string" && keyOf(target) === keyOf({ org: login });
+}
 
 /** The event a delivery tells of. `"ping"` for GitHub's test of a new webhook, and null
  *  when it was not signed with `secret` or names no event. */

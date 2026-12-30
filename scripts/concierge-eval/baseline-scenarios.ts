@@ -17,6 +17,7 @@ import {
   tool,
 } from "./baseline-checks.js";
 import { thanksWithoutEyes } from "./baseline-rules.js";
+import { AFTER_EVENT_SCENARIOS } from "./baseline-scenarios-after-event.js";
 import { CARD_SCENARIOS } from "./baseline-scenarios-cards.js";
 import { CHECK_SCENARIOS } from "./baseline-scenarios-checks.js";
 import { CONNECT_SCENARIOS } from "./baseline-scenarios-connect.js";
@@ -281,5 +282,6 @@ export const BASELINE_SCENARIOS: BaselineScenario[] = [
   ...LONG_SCENARIOS,
   ...CARD_SCENARIOS,
   ...CHECK_SCENARIOS,
+  ...AFTER_EVENT_SCENARIOS,
   ...CONNECT_SCENARIOS,
 ];

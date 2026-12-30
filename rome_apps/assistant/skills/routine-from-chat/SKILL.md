@@ -46,7 +46,7 @@ subagent. Return any event-source permission still needed with the draft too.
 2. **Resolve the trigger.**
    - *Manual:* nothing to resolve — there is no trigger to watch or time to
      compute. Skip straight to choosing the Then (the action it runs) and
-     propose with `kind: "manual"`. No `eventName`, `tzid`, `rrule`, or `date`.
+     propose with `kind: "manual"`. No `source`, `eventName`, `tzid`, `rrule`, or `date`.
    - *Event from a third-party app* (Stripe, Linear, Google Calendar, …): go through
      the connector chain — `connector:connector_event_search` → `connector:connector_event_schema` →
      *confirm with the guardian* → `connector:connector_event_subscribe`. It finds the
@@ -114,9 +114,12 @@ to bypass a card error or rejection.
      `tzMode` is required: use `"floating"` for a recurring reminder that follows
      the guardian's current timezone, or `"fixed"` for a zone-anchored event.
      Use `"fixed"` for a dated one-off. Confirm the chosen behavior in the summary.
-   - Event: `trigger: { type: "event-bus", eventName, account, filter }`, using the
-     discovered event name and schema-backed filters. Omit `filter` if absent, and
-     `account` unless the service has several accounts.
+   - Event of a service Rome itself connects to: `trigger: { type: "event-bus",
+     service, event, args, account, filter }`, with the fields of the `source` found
+     in "Events of Rome's own connections". Omit `filter` if absent, and `account`
+     unless the service has several accounts.
+   - Any other event: `trigger: { type: "event-bus", eventName, filter }`, using the
+     discovered event name and schema-backed filters. Omit `filter` if absent.
    - Manual: `trigger: { type: "manual" }`, with no schedule or event fields.
 4. Check the action result. Only report the routine as created after success.
    If a timeout or unclear result leaves creation uncertain, discover and read
@@ -211,20 +214,27 @@ matches.
 
 `system:search_event_catalog({ query })` finds them, connected or not. The query is
 a regular expression, such as `pull.?request|merge`. Each result is
-`{ service, name, description, inputSchema }`. Check its `service`: `linear|issue`
-finds GitHub's issue events, not Linear's.
+`{ service, name, description, inputSchema, accounts }`. Check its `service`:
+`linear|issue` finds GitHub's issue events, not Linear's.
 
-- `eventName` is `provider:event:<service>.<name>`, such as
-  `provider:event:github.pull_request`.
-- `inputSchema` says what to name when you wait. For GitHub it is a repository or an
-  organization: put it in `filter` as `repository.full_name` (`owner/name`) or
-  `organization.login`, spelled as GitHub spells it: `acme/web` does not match
-  `Acme/Web`, so read the name from GitHub first. Mail needs nothing.
-- The other `filter` paths read the event's data. GitHub's is its webhook payload.
-- A GitHub routine only fires while Rome is subscribed to the event. After the
-  guardian agrees, call `core:github_subscribe` for that repository or
-  organization and event.
-- When the service is not connected, say that it has to be connected first.
+Pass the event to `propose_routine` as its `source`, made from the result:
+
+```
+source: { service: "github", event: "pull_request", args: { repo: "acme/web" } }
+```
+
+- `event` is the result's `name`.
+- `args` is what its `inputSchema` asks for. For GitHub it is one repository
+  (`repo`, as `owner/name`) or one organization (`org`). Mail asks for nothing.
+- `accounts` lists the service's connected accounts. When it is empty, say that the
+  service has to be connected first. When it has several, put the one that the
+  guardian means in `source` as `account`.
+- `filter`, beside `source`, narrows it to some of its events, by paths into the
+  event's data. GitHub's is its webhook payload:
+  `filter: [{ field: "action", equals: "opened" }]`.
+
+There is no other step: Rome has the service send the event for as long as the
+routine is on. When the service cannot, turning the routine on fails and says why.
 
 ## Schedule routines — translating natural language
 
@@ -317,15 +327,14 @@ propose_routine({
 ## New mail in Gmail
 
 Gmail is Rome's own connection, not a connector toolkit: there is no Gmail
-trigger to search or subscribe. For "tell me when I get an important email from
+trigger to look for in the connector. For "tell me when I get an important email from
 my landlord", have the Concierge follow Gmail (`core:concierge_following_list`
 names it as the `google` service, labelled Gmail) with the guardian's wish as
 the follow's preference: it reads each new message and tells the guardian what
-matters. Its raw event is `provider:event:gmail.new_message`, which names
-only the mailbox and the message (`account`, `messageId`, `threadId`); a `defer`
-can wait on it, and the routine that runs on it reads the message with
-`gmail:read` (and that `account`). Rome receives it for as long as
-Gmail is connected, with nothing to subscribe.
+matters. Its raw event is `new_message` of the service `gmail`, which names
+only the mailbox and the message (`account`, `messageId`, `threadId`). A routine
+on `source: { service: "gmail", event: "new_message" }`, or a `defer` with the same
+as its `event`, reads the message with `gmail:read` (and that `account`).
 
 ## Example — schedule
 

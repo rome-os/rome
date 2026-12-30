@@ -1,5 +1,6 @@
 // The events that can be waited for, read at each search from what the services declare.
-// Nothing is stored, so no event that arrives and no connection changes the answer.
+// Nothing is stored, so no event that arrives changes the answer. A connection changes only
+// the accounts it lists.
 
 import type { CatalogEvent } from "@rome-os/app-runtime";
 import { searchCatalog } from "../agent/index.js";
@@ -9,12 +10,15 @@ export interface EventCatalog {
   search(query: string, limit?: number): Promise<CatalogEvent[]>;
 }
 
+/** An event as the connection layer lists it. */
+type DeclaredEvent = Omit<CatalogEvent, "accounts"> & { accounts: readonly string[] };
+
 /** Declared to subscribe to all of a service's events at once. It is no event itself. */
 const EVERY_EVENT = "*";
 
 /** The declared events that match a regular expression, by the rules of `search_actions`. */
 export function searchEventCatalog(
-  declared: readonly CatalogEvent[],
+  declared: readonly DeclaredEvent[],
   queryText: string,
   limit?: number,
 ): CatalogEvent[] {
@@ -38,10 +42,11 @@ export function searchEventCatalog(
         `${service}.${name} ${description}`,
       ],
     }),
-  ).map(({ service, name, description, inputSchema }) => ({
+  ).map(({ service, name, description, inputSchema, accounts }) => ({
     service,
     name,
     description,
     inputSchema,
+    accounts: [...accounts],
   }));
 }

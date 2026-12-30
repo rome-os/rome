@@ -275,7 +275,8 @@
     "close": "关闭",
     "cancel": "取消",
     "openApp": "打开 {{name}}",
-    "openFile": "打开 {{name}}"
+    "openFile": "打开 {{name}}",
+    "pictureUnreadable": "Rome 无法读取这张图片。"
   },
   "senderParticipant": "某人",
   "senderGuardian": "守护者",

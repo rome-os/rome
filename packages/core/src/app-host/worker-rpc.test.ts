@@ -1187,7 +1187,13 @@ describe("system:search_event_catalog in an app's worker", () => {
     });
     const { data } = first as { data: { events: object[] } };
     for (const event of data.events)
-      expect(Object.keys(event)).toEqual(["service", "name", "description", "inputSchema"]);
+      expect(Object.keys(event)).toEqual([
+        "service",
+        "name",
+        "description",
+        "inputSchema",
+        "accounts",
+      ]);
     const said = JSON.stringify(data);
     expect(JSON.stringify(((await askMain(query)) as { data: unknown }).data)).toBe(said);
 

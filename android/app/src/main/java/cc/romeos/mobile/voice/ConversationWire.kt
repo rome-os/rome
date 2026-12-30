@@ -86,6 +86,15 @@ object ConversationWire {
 /** What Rome is doing: waiting for the guardian, working on their turn, or playing the reply. */
 enum class ConversationState { Listening, Thinking, Speaking }
 
+/** How a voice conversation's call to Rome stands, as its card says it. */
+enum class ConversationConnection {
+    /** Rome has not answered yet. */
+    Connecting,
+    Connected,
+    /** The connection dropped, and the phone calls Rome again. */
+    Reconnecting,
+}
+
 /** Why a voice conversation ended without the guardian's End: the instance's reasons, then the phone's own. */
 enum class ConversationStop {
     Unavailable, ListeningFailed, SpeakingFailed, ChatRefused, TimeLimit, BadRequest,

@@ -75,7 +75,7 @@ flowchart TD
     class Bus,Mail,Services,Others,Inbox,Triage,Important,Store,Ignore,Turn core
 ```
 
-Solid lines carry an event. Dashed lines are calls: the Concierge changes a follow, and core reads one mail or checks and starts a mailbox's watch.
+Solid lines carry an event. Dashed lines are calls: the Concierge changes a follow, and core reads one mail or starts a mailbox's watch.
 
 Gmail and Outlook are the sources a person can follow. Core delivers GitHub's events to the bus and the Connector app Composio's, for `defer`, Code Review and routines, and no follow listens to them.
 
@@ -96,7 +96,7 @@ Gmail and Outlook are the sources a person can follow. Core delivers GitHub's ev
 
 ### Only a mailbox can be followed, and its connection owns what is special about it
 
-- **A mailbox's kind says how it is watched.** Service follows ask each mailbox's [watch](mail-watch.md) whether it is ready, which address it reads and whether its watch can start, and never branch on the service. [ADR](../adrs/watch-specifics-in-the-connection.md), [amended](../adrs/act-and-watch-live-in-core.md)
+- **A mailbox's kind says how it is watched.** Service follows ask each mailbox's [watch](mail-watch.md) whether it is ready and which address it reads, and have it start, and never branch on the service. [ADR](../adrs/watch-specifics-in-the-connection.md), [amended](../adrs/act-and-watch-live-in-core.md)
 - **No app adds something to follow.** The manifest has no field for it.
 - **A follow of anything else ends, and its owner is told.** A minute after boot and every six hours, core ends each stored follow of a service that is no mailbox, such as GitHub, Notion or one an app provided. Its owner gets one notice per chat the follows reported to, written by Rome in the guardian's language. `service-follows.ts` holds the names these services go by. What such a follow already had in the inbox is still delivered.
 - **Follows of Composio's Gmail (`gmail`) move to Rome's Gmail (`google`).** They wait until Gmail reads its only mailbox, then follow it with their chat, owner and preference, and the chosen options become words. An owner who already follows Gmail keeps that follow alone. Routines and `defer` waits on the old source's events are not rewritten.
@@ -135,8 +135,8 @@ Gmail and Outlook are the sources a person can follow. Core delivers GitHub's ev
 
 ### Subscriptions at the source are shared
 
-- **Unfollowing leaves the mailbox's watch on.** Its events also serve routines, `defer` and apps, so nothing releases it ([#1658](https://github.com/rome-os/rome/issues/1658)).
-- **A mailbox's watch keeps itself.** It starts with the connection and renews itself, whether or not anyone follows the mailbox. Service follows read the mailboxes after boot, at a fixed interval and when a mailbox's connection changes.
+- **A followed mailbox is watched for as long as someone follows it.** Unfollowing ends the Concierge's part only: a routine, `defer` or another person who still wants the mailbox's mail keeps its [watch](mail-watch.md).
+- **A follow is stored once the mailbox is watched.** A refusal stores nothing and is what the person is told. From then on the watch renews itself. Service follows read the mailboxes after boot, at a fixed interval and when a mailbox's connection changes.
 - **Each Rome gets only its own Composio events.** Every Rome reaches Composio through Rome Cloud's Composio gateway, which takes the one webhook of Rome's Composio project and passes each event on to the Rome whose trigger it is, signed with the secret that Rome gave it. Arming a `defer` wait for a Composio event gives the gateway this Rome's mailbox and secret again, so a changed mailbox is repaired.
 - **A follow whose mailbox is not ready says so.** It reads as unavailable, and the following list gives the mailbox's reason. Reading this never starts a watch.
 

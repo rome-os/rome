@@ -18,10 +18,6 @@ protocol VoiceConversationAudio: AnyObject {
     /// Starts the microphone and the speaker again after a call or Siri
     /// stopped them. What Rome said meanwhile is dropped, not played late.
     func resume() throws
-    /// How loud the microphone is now, 0 to 1.
-    var microphoneLevel: Float { get }
-    /// How loud the reply playing now is, 0 to 1.
-    var replyLevel: Float { get }
     /// Releases the microphone and the speaker. Safe to call more than once.
     func close()
 }
@@ -37,31 +33,6 @@ enum VoiceConversationAudios {
     }
 }
 
-/// The last loudness read, from the audio thread, for the capsule on main. A
-/// reading older than `stale` is silence: a tap that stops calling leaves 0.
-final class LevelReading: @unchecked Sendable {
-    static let stale: TimeInterval = 0.25
-
-    private let lock = NSLock()
-    private var value: Float = 0
-    private var at: TimeInterval = 0
-
-    func set(_ value: Float) {
-        let now = ProcessInfo.processInfo.systemUptime
-        lock.withLock {
-            self.value = value
-            at = now
-        }
-    }
-
-    func reset() { lock.withLock { value = 0 } }
-
-    var current: Float {
-        let now = ProcessInfo.processInfo.systemUptime
-        return lock.withLock { now - at > Self.stale ? 0 : value }
-    }
-}
-
 /// The microphone and the reply on one `AVAudioEngine`, with the system's
 /// voice processing on, so iOS cancels Rome's own voice out of what the
 /// microphone hears, as it does in a call. Audio is never written anywhere.
@@ -73,8 +44,6 @@ final class SpeakerphoneAudio: VoiceConversationAudio {
     private var playerFormat: AVAudioFormat?
     private var capture: PCMChunker?
     private var running = false
-    private let microphone = LevelReading()
-    private let reply = LevelReading()
     private var routeChanges: NSObjectProtocol?
     private var configurationChanges: NSObjectProtocol?
     /// Where the microphone's chunks go, kept to start it again.
@@ -133,27 +102,21 @@ final class SpeakerphoneAudio: VoiceConversationAudio {
     private static let defaultReplyRate = 24_000
 
     /// Connects the player to the mixer at `sampleRate`, the mixer converting
-    /// to the speaker's own rate, and reads its loudness on the way out.
+    /// to the speaker's own rate.
     private func connectPlayer(sampleRate: Int) {
         guard let format = AVAudioFormat(standardFormatWithSampleRate: Double(sampleRate), channels: 1) else { return }
         if playerFormat != nil {
-            player.removeTap(onBus: 0)
             engine.disconnectNodeOutput(player)
         }
         engine.connect(player, to: engine.mainMixerNode, format: format)
         playerFormat = format
-        player.installTap(onBus: 0, bufferSize: 1024, format: format, block: Self.measure(into: reply))
     }
 
     /// Taps the input in the format it has now, voice processing applied.
     private func tapInput(onChunk: @escaping @Sendable (Data) -> Void) throws {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        let microphone = microphone
-        guard let chunker = PCMChunker(from: format, onChunk: { chunk in
-            onChunk(chunk)
-            microphone.set(SpeakerphoneAudio.loudness(of: chunk))
-        }) else { throw VoiceAudioError.noInput }
+        guard let chunker = PCMChunker(from: format, onChunk: onChunk) else { throw VoiceAudioError.noInput }
         capture = chunker
         input.installTap(onBus: 0, bufferSize: 4096, format: format, block: Self.tap(chunker))
     }
@@ -199,7 +162,6 @@ final class SpeakerphoneAudio: VoiceConversationAudio {
         // any step after: only an engine that runs again is no longer paused.
         try AVAudioSession.sharedInstance().setActive(true)
         player.stop()
-        reply.reset()
         capture?.flush()
         engine.inputNode.removeTap(onBus: 0)
         engine.stop()
@@ -214,11 +176,7 @@ final class SpeakerphoneAudio: VoiceConversationAudio {
         guard running else { return }
         // Stopping drops every buffer scheduled; the next chunk starts it again.
         player.stop()
-        reply.reset()
     }
-
-    var microphoneLevel: Float { microphone.current }
-    var replyLevel: Float { player.isPlaying ? reply.current : 0 }
 
     func close() {
         guard running else { return }
@@ -231,7 +189,6 @@ final class SpeakerphoneAudio: VoiceConversationAudio {
         interruptions = nil
         onChunk = nil
         engine.inputNode.removeTap(onBus: 0)
-        player.removeTap(onBus: 0)
         player.stop()
         engine.stop()
         capture = nil
@@ -242,11 +199,6 @@ final class SpeakerphoneAudio: VoiceConversationAudio {
     /// Built outside the main actor: the audio thread calls it.
     nonisolated private static func tap(_ chunker: PCMChunker) -> AVAudioNodeTapBlock {
         { buffer, _ in chunker.take(buffer) }
-    }
-
-    /// Built outside the main actor: the audio thread calls it.
-    nonisolated private static func measure(into reading: LevelReading) -> AVAudioNodeTapBlock {
-        { buffer, _ in reading.set(loudness(buffer)) }
     }
 
     /// 16-bit samples as a float buffer in `format`, for the player.
@@ -263,32 +215,13 @@ final class SpeakerphoneAudio: VoiceConversationAudio {
         buffer.frameLength = AVAudioFrameCount(count)
         return buffer
     }
-
-    /// The loudness of 16-bit samples on the waveform's scale.
-    nonisolated static func loudness(of chunk: Data) -> Float {
-        chunk.withUnsafeBytes { raw in VoiceLoudness.of(raw.bindMemory(to: Int16.self)) }
-    }
-
-    /// The loudness of a float buffer on the same scale.
-    nonisolated static func loudness(_ buffer: AVAudioPCMBuffer) -> Float {
-        guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return 0 }
-        let count = Int(buffer.frameLength)
-        var sum: Float = 0
-        for index in 0..<count { sum += channel[index] * channel[index] }
-        let rms = (sum / Float(count)).squareRoot()
-        let db = 20 * log10(max(rms, 1e-8))
-        return min(1, max(0, (db - VoiceLoudness.quietDB) / (VoiceLoudness.loudDB - VoiceLoudness.quietDB)))
-    }
 }
 
 #if DEBUG
-/// A recording played as the microphone, for UI tests; the reply is not
-/// played, only measured, so the capsule still moves while Rome speaks.
+/// A recording played as the microphone, for UI tests; the reply is not played.
 @MainActor
 final class RecordedConversationAudio: VoiceConversationAudio {
     private let source: RecordingAudioSource
-    private let microphone = LevelReading()
-    private let reply = LevelReading()
 
     init(_ source: RecordingAudioSource) {
         self.source = source
@@ -297,18 +230,12 @@ final class RecordedConversationAudio: VoiceConversationAudio {
     func requestAccess() async -> Bool { await source.requestAccess() }
 
     func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws {
-        let microphone = microphone
-        try source.start(onChunk: { chunk in
-            onChunk(chunk)
-            microphone.set(SpeakerphoneAudio.loudness(of: chunk))
-        }, onLost: onLost)
+        try source.start(onChunk: onChunk, onLost: onLost)
     }
 
-    func play(_ chunk: Data, sampleRate: Int) { reply.set(SpeakerphoneAudio.loudness(of: chunk)) }
-    func clear() { reply.reset() }
-    func resume() throws { reply.reset() }
-    var microphoneLevel: Float { microphone.current }
-    var replyLevel: Float { reply.current }
+    func play(_ chunk: Data, sampleRate: Int) {}
+    func clear() {}
+    func resume() throws {}
     func close() { source.close() }
 }
 #endif

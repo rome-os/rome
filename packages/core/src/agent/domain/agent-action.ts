@@ -36,7 +36,8 @@ export interface AgentAction {
 
 /** Port. What an agent may call, for the turn that calls it. */
 export interface AgentActions {
-  /** Read on every call, so an action installed mid-session shows at once. */
+  /** Read on every call, so an action installed mid-session shows at once. It leaves out the
+   *  older actions, which only a caller that knows their names finds and runs. */
   list(turn: TurnFacts): readonly AgentAction[] | Promise<readonly AgentAction[]>;
   /** Whether the turn's agent may call action `name`, under any of its names. */
   permits(turn: TurnFacts, name: string): boolean;

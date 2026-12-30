@@ -372,6 +372,9 @@ extension View {
             .environment(\.chatShare, share)
             .opacity(selecting ? 0 : 1)
             .allowsHitTesting(!selecting)
+            // A container of its own: `false` would otherwise undo the header's
+            // own `accessibilityHidden`, of the avatar behind an open call card.
+            .accessibilityElement(children: .contain)
             .accessibilityHidden(selecting)
             .overlay {
                 if selecting, let share { ShareModeBar(share: share) }

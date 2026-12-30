@@ -4,6 +4,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -40,6 +41,7 @@ class ConversationControllerTest {
     private fun TestScope.controller() = ConversationController(
         backgroundScope, phone, front,
         words = { chat -> Words(chat).takeIf { chat in shown } },
+        clock = { currentTime },
         connect = { listener -> FakeSocket(listener).also { sockets += it } },
     )
 
@@ -72,13 +74,41 @@ class ConversationControllerTest {
         calls.toggleMute()
         calls.setMuted(true)
         assertTrue(calls.call.value.muted)
-        assertEquals(0f, calls.level())
         calls.setMuted(false)
         assertEquals(listOf("show", "muted true", "muted false"), phone.log)
-        assertEquals(0.25f, calls.level())
-        sockets.last().state("speaking")
+    }
+
+    @Test fun itCountsFromRomesFirstAnswerThroughALostConnection() = runTest {
+        val calls = controller()
+        calls.start("a")
         runCurrent()
-        assertEquals(0.75f, calls.level())
+        assertEquals(ConversationConnection.Connecting, calls.call.value.connection)
+        assertNull(calls.call.value.startedAt)
+        advanceTimeBy(1_000)
+        sockets.last().ready()
+        runCurrent()
+        assertEquals(ConversationConnection.Connected, calls.call.value.connection)
+        assertEquals(1_000L, calls.call.value.startedAt)
+        sockets.last().drop()
+        runCurrent()
+        assertEquals(ConversationConnection.Reconnecting, calls.call.value.connection)
+        advanceTimeBy(ConversationWire.RECONNECT_EVERY_MS + 1)
+        sockets.last().ready()
+        runCurrent()
+        assertEquals(ConversationConnection.Connected, calls.call.value.connection)
+        assertEquals(1_000L, calls.call.value.startedAt)
+    }
+
+    @Test fun aNewOneStartsWithItsCardOpen() = runTest {
+        val calls = started()
+        calls.setFolded(true)
+        assertTrue(calls.call.value.folded)
+        calls.end()
+        // Nothing to fold.
+        calls.setFolded(true)
+        assertFalse(calls.call.value.folded)
+        calls.start("a")
+        assertFalse(calls.call.value.folded)
     }
 
     @Test fun wordsShowInItsChatButNotWhileRomeSpeaks() = runTest {

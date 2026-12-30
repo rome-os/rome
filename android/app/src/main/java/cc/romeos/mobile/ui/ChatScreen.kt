@@ -152,6 +152,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
     val apps by workspace.apps.collectAsStateWithLifecycle()
     val appsPage = Screen.Apps in pages
     val notices = remember { SnackbarHostState() }
+    val callMotion = remember { CallCardMotion() }
     val links = rememberChatLinks(workspace.api, notices, workspace::openTask, workspace::openLinkedApp, workspace::openConnections, workspace::openPage)
     // The web views of the pages open full screen; a page's view outlives its screen while its app's chat covers it.
     val context = LocalContext.current
@@ -305,6 +306,8 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                     // A chat on a connection is shared on its platform, not from here.
                                                     onShare = onShare.takeIf { connection == null },
                                                     onCall = onCall,
+                                                    call = workspace.headerCall(current),
+                                                    callMotion = callMotion,
                                                     opening = opening,
                                                     tile = shownApp?.let { { size -> AppIcon(workspace, it.id, it.name, size) } },
                                                     // A blank page's app has no chat with it yet: the Agent page.
@@ -392,6 +395,7 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                     onSettings = if (isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(chat.sessionId, appMain = true)) } },
                                                     onShare = onShare,
                                                     onCall = onCall,
+                                                    call = workspace.headerCall(chat),
                                                     tile = { size -> AppIcon(workspace, shownApp.id, shownApp.name, size) },
                                                     onOpenApp = if (ChatApps.opens(shownApp, apps)) { { openApp(shownApp) } } else null,
                                                     backs = true,
@@ -524,7 +528,7 @@ fun ChatScreen(
     val focusManager = LocalFocusManager.current
     val density = LocalDensity.current
     // On a landscape cover screen the keyboard can push the editor under the header.
-    val compact = LocalWindowInfo.current.containerDpSize.height < WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND.dp
+    val compact = compactHeight()
     val compactEditing = compact && WindowInsets.isImeVisible
     // Share mode: from a message's Share with its turn picked, from the header's with none yet.
     val onShare: (String?) -> Unit = { turn ->
@@ -790,6 +794,10 @@ fun ChatScreen(
         }
     }
 }
+
+/** The window is a phone on its side, or as low as one. */
+@Composable
+internal fun compactHeight(): Boolean = LocalWindowInfo.current.containerDpSize.height < WindowSizeClass.HEIGHT_DP_MEDIUM_LOWER_BOUND.dp
 
 /** Scrolls the list (newest at the bottom, laid out upward) to a message's first row. */
 private suspend fun scrollTo(list: LazyListState, state: ChatState, messageId: String) {

@@ -323,17 +323,19 @@ import { ConnectionActions } from "./connections/connection-actions.js";
 import { RomeAddedServices } from "./connections/added-services.js";
 import { RomeConnections } from "./connections/connection-layer/connections.js";
 import { eventAccountFor } from "./connections/connection-layer/event-account.js";
+import { eventMeant } from "./connections/connection-layer/event-meant.js";
 import { remoteMcp } from "./connections/mcp/adapter.js";
 import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
 import { hashArgs } from "./apps/actions/replay.js";
 import { heldConnections } from "./connections/held-connections.js";
-import { EVENT_PUBLISHER, wantedOf } from "./connections/connection-layer/following.js";
+import { EVENT_PUBLISHER } from "./connections/connection-layer/following.js";
 import { currentCallOf } from "./connections/connection-layer/old-calls.js";
 import { EventSubscriptionsRepository } from "./db/repositories/event-subscriptions.js";
 import { cloudSecretOf } from "./db/repositories/cloud-secret.js";
 import { takeOverMailWatch } from "./db/repositories/old-mail-watches.js";
 import { registerGithubWatchActions } from "./connections/github/watch-actions.js";
 import { GITHUB_EVENT_HEADER } from "./connections/github/events.js";
+import { keepEarlierEvents } from "./connections/github/earlier-events.js";
 import { githubFormerUrls, githubReceiver } from "./connections/github/former-urls.js";
 import { githubSubscriptions } from "./connections/github/subscriptions.js";
 import { adoptGithubAppWatches } from "./db/repositories/github-app-watches.js";
@@ -379,8 +381,9 @@ import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startFollowing } from "./concierge/following.js";
 import { createComposioServices } from "./concierge/composio-services.js";
 import { timezoneOfOwner } from "./concierge/follow-settings.js";
+import { createMailDefaults } from "./concierge/mail-defaults.js";
 import { startServiceFollows } from "./concierge/service-follows.js";
-import { MAILBOXES, NewMail, newMailOf } from "./concierge/new-mail.js";
+import { MAILBOXES, NewMail } from "./concierge/new-mail.js";
 import { createWatchSources } from "./concierge/watch-sources.js";
 import { ConnectionIntros } from "./concierge/connection-intros.js";
 import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
@@ -452,6 +455,7 @@ import {
 import type { Routine, Trigger } from "./routines/types.js";
 import { resolveGuardianTimezone } from "./instance/timezone.js";
 import { EventBusTriggerProvider } from "./routines/event-bus-trigger-provider.js";
+import { nameStoredSources, type ServiceEvents } from "./routines/event-source.js";
 import { RESUME_SESSION_ACTION } from "./routines/defer.js";
 import { ManualTriggerProvider } from "./routines/manual-trigger-provider.js";
 import type { EmailInboundResult } from "./connections/kinds/email/email-control.js";
@@ -1296,7 +1300,15 @@ async function main() {
     instanceMemoryMB: instanceMemory === null ? null : Math.round(instanceMemory / 1_048_576),
   });
   const held = heldConnections(connectionRegistry);
-  const eventSubscriptions = new EventSubscriptionsRepository(db);
+  const eventSubscriptions: EventSubscriptionsRepository = new EventSubscriptionsRepository(
+    db,
+    (id, state, before): unknown => {
+      const connection = held.all().find(({ connectionId }) => connectionId === id);
+      return connection?.service === "github"
+        ? keepEarlierEvents(eventSubscriptions, connection.account, state, before)
+        : state;
+    },
+  );
   const connections = new RomeConnections({
     held,
     claimApproval: (id, { service, account, tool, args }, card) =>
@@ -1311,10 +1323,15 @@ async function main() {
       clients: connectionRegistry,
       transaction: (write) => db.transaction(write),
       publish: (event) => eventService.publishNow(event),
+      listen: (topic, listener) => events.listen(topic, listener),
     },
   });
   const accountOfEvents = (eventName: string, account?: string) =>
     eventAccountFor(connections, eventName, account);
+  const serviceEvents: ServiceEvents = {
+    listen: (source, on) => connections.listen(source, on),
+    meant: (asked) => eventMeant(held, asked),
+  };
   const connectionActions = new ConnectionActions(connections);
   actionRegistry.provide(connectionActions);
   // Whether a turn reaches the devices: the team's, as on the Devices page.
@@ -1530,7 +1547,10 @@ async function main() {
   // each event is kept once and handed to listeners, such as event-bus
   // routines, at most once.
   const events = new Events(db);
-  routineEngine.registerProvider("event-bus", new EventBusTriggerProvider(events, routinesRepo));
+  routineEngine.registerProvider(
+    "event-bus",
+    new EventBusTriggerProvider(events, routinesRepo, serviceEvents),
+  );
 
   // Manual triggers never fire on their own — they only run via runNow(). The
   // provider exists so the trigger type has a registered home (passes the API's
@@ -1541,24 +1561,16 @@ async function main() {
   // action depends on. The same instances back both the in-process action path
   // (injected into appActionDeps) and the WorkerRPC handlers, so a worker's
   // proxy and a main-process call resolve to identical behavior.
-  // Where `defer` subscribes: core's own events, and those apps declare in app.yaml
-  // (`eventSources`).
+  // Where `defer` finds an event it names: the source of a service of Rome's own, or an app
+  // that declares it in app.yaml (`eventSources`) and subscribes to it.
   const eventSources = new EventSources({
-    listSources: () => [
-      ...MAILBOXES.map((mailbox) => ({
-        appId: EVENT_PUBLISHER,
-        events: mailbox.topic,
-        keys: [],
-        ensure: ({ account }: { account?: string }) =>
-          newMail.ensure(mailbox, { account, dryRun: false }),
-      })),
-      githubEvents.source(),
-      ...appCatalog
+    listSources: () =>
+      appCatalog
         .listResolved()
         .flatMap((app) =>
           (app.manifest.eventSources ?? []).map((source) => ({ ...source, appId: app.appId })),
         ),
-    ],
+    meant: serviceEvents.meant,
     eventAccountFor: accountOfEvents,
   });
   const mailSubscriptions = new MailSubscriptions(events);
@@ -1965,6 +1977,7 @@ async function main() {
         webchatRepo,
         eventSources,
         eventAccountFor: accountOfEvents,
+        eventMeant: serviceEvents.meant,
         sessionTools: (context) => buildConciergeTools(concierge, context),
         commitCreditTools: (context) => commitCreditWired.tools(context),
         taskOwner: async (taskId) =>
@@ -2367,9 +2380,10 @@ async function main() {
 
   const newMail = new NewMail({
     connections,
-    subscribed: (id) => eventSubscriptions.subscription(id) !== undefined,
+    followed: () => following.followedNow(),
     mailboxes: connectionRegistry,
     held,
+    watched: (id) => eventSubscriptions.syncStateOf(id) !== null,
     relayUrl: () => relayDepositUrl(),
   });
   connectionRegistry.onClientChange(() => newMail.changed());
@@ -2420,6 +2434,7 @@ async function main() {
         resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
       hasTriggerType: (type) => routineEngine.hasProvider(type),
       eventAccountFor: accountOfEvents,
+      serviceEvents,
       isTaskChat: async (chatId) => isTaskChat(await webchatRepo.getSession(chatId)),
     },
     devices: deviceToolDeps,
@@ -2531,10 +2546,26 @@ async function main() {
     agentRunner,
     triageRecord: webchatRepo,
   });
+  following.store.onChange(
+    () =>
+      void newMail
+        .followsChanged()
+        .catch((error: unknown) => log.warn("change of follows not taken up", { error })),
+  );
   const collecting = { connections: connectionRegistry, following };
   mailSubscriptions.register((event) => collectMail(collecting, event));
+  const watchSources = createWatchSources(() => newMail.sources());
   const serviceFollows = startServiceFollows(concierge, following, {
-    sources: createWatchSources(() => newMail.sources()),
+    sources: watchSources,
+    refreshed: createMailDefaults({
+      settings: settingsRepo,
+      sources: watchSources,
+      briefs: briefs.schedules,
+      service: concierge,
+      executions: actionExecutionsRepo,
+      connectedAt: (connectionId) =>
+        connectionRegistry.all().find(({ id }) => id === connectionId)?.createdAt,
+    }),
     composio: createComposioServices({
       services: COMPOSIO_SERVICES,
       accounts: () => composioConnections.accounts(),
@@ -2639,6 +2670,7 @@ async function main() {
       resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
     hasTriggerType: (type) => routineEngine.hasProvider(type),
     eventAccountFor: accountOfEvents,
+    serviceEvents,
     isTaskChat: isTaskChatId,
   });
   const appActionDeps = {
@@ -3008,7 +3040,7 @@ async function main() {
       held
         .all()
         .filter((each) => each.kind === kind && each.connectionId !== id)
-        .flatMap((each) => wantedOf(eventSubscriptions, each)),
+        .flatMap((each) => connections.wantedOf(each)),
     cloudSecret: () => cloudSecretOf(db),
   });
   for (const { service } of MAILBOXES)
@@ -3696,6 +3728,7 @@ async function main() {
       backendTurnRunner,
       routineEngine,
       eventAccountFor: accountOfEvents,
+      serviceEvents,
       routinesRepo,
       routineRunsRepo,
       appCatalog,
@@ -3855,6 +3888,15 @@ async function main() {
       );
     },
   });
+  const storedSources = await nameStoredSources(routinesRepo, serviceEvents.meant);
+  if (storedSources.named > 0)
+    log.info("event routines from before sources now name theirs", { named: storedSources.named });
+  await githubEvents.endFormerWaits(storedSources.byName, () => {
+    // Saved again, a state from an older Rome has its earlier events subscribed to.
+    for (const { service, connectionId } of held.all())
+      if (service === "github")
+        eventSubscriptions.putSyncState(connectionId, eventSubscriptions.syncStateOf(connectionId));
+  });
   await routineEngine.start();
   followDevices = (list) =>
     void moveSavedDeviceCalls({ routines: routinesRepo, engine: routineEngine }, list);
@@ -3863,11 +3905,10 @@ async function main() {
   formerGithubUrls.start();
   for (const { kind, label } of MAILBOXES)
     try {
-      const mailbox = held.all().find((each) => each.kind === kind);
       takeOverMailWatch(
         db,
         kind,
-        mailbox && { connectionId: mailbox.connectionId, subscription: newMailOf(mailbox) },
+        held.all().find((each) => each.kind === kind),
       );
     } catch (error) {
       log.error("mail watch not taken over; new mail starts again from now", { label, error });
@@ -3878,8 +3919,8 @@ async function main() {
   } catch (error) {
     log.error("repositories followed through the GitHub App not taken over", { error });
   }
+  await newMail.start();
   connections.start();
-  newMail.start();
 
   favorDispatchRunner.start();
 
@@ -4185,7 +4226,7 @@ async function main() {
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
     formerGithubUrls.stop();
-    const followingStopped = Promise.all([newMail.stop(), connections.stop()]);
+    const followingStopped = connections.stop();
     const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();
     routineEngine.stop();

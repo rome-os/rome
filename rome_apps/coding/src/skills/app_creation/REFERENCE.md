@@ -582,19 +582,14 @@ export function createApiHandler(ctx: RomeAppContext): RomeAppApiHandler {
   The host already enforces the app's access mode **before** dispatch: on a
   private app only the guardian reaches the handler, on a shared app the
   guardian and the allow-listed visitors, on a public app anyone. A request
-  that reaches the handler is already authorized to use the app, so most
-  handlers need no caller check at all. Read `caller.kind` only when the app
-  differentiates between the guardian and visitors — an owner-privileged
-  route (settings writes, agent dispatch, destructive operations) gated with
-  `if (request.caller.kind !== "guardian") return Response.json({ error: "forbidden" }, { status: 403 })`,
-  or per-visitor data keyed on `caller.email`. Never gate the whole handler
-  this way — that rejects every visitor and public caller, so sharing the
-  app stops working.
+  that reaches the handler is already allowed to open the app, so do
+  not check that again. If the request is for an app that people outside will
+  use, also follow `SHARING.md` in the `system:app-lifecycle` skill. In the
+  web UI, `useCaller()` / `getCaller()` from `@rome-os/app-web-sdk` return
+  the same identity.
   Never derive identity from headers yourself — the host strips identity
   headers (`X-Rome-User-Id`, `x-rome-visitor-*`) before dispatch, and on a
-  public app any surviving header is attacker-controlled. In the web UI,
-  `useCaller()` / `getCaller()` from `@rome-os/app-web-sdk` return the same
-  identity for UI gating only; enforcement belongs in the API handler.
+  public app any surviving header is attacker-controlled.
   For per-visitor private data, quotas, or favor charges
   (`favorRequirement` + `ctx.favors.requestAction`), follow
   [`PAID_APPS.md`](./PAID_APPS.md).
@@ -686,8 +681,11 @@ authoritative reference):
 | `trigger.localTime` | `"HH:mm"` | schedule | Local wall-clock time in the timezone `tzMode` picks. |
 | `trigger.rrule` | string | recurring | iCal RRULE, e.g. `FREQ=DAILY`, `FREQ=WEEKLY;BYDAY=MO,WE,FR`. Mutually exclusive with `date`. `FREQ=MONTHLY` must pin `BYMONTHDAY=N`. |
 | `trigger.date` | `"YYYY-MM-DD"` | one-off | Mutually exclusive with `rrule`. Omit both to fire once at the next `localTime`; the routine stores that date. |
-| `trigger.eventName` | string | event-bus | The event to watch: `provider:event:<service>.<name>` of a result of `system:search_event_catalog`, or the name an app publishes its own event under. |
-| `trigger.account` | string | no | The account whose events fire it, when `eventName` is an event of a connected service such as new mail. With one account you may leave it out. |
+| `trigger.service`, `trigger.event` | string | event of a service | The `service` and `name` of a result of `system:search_event_catalog`, such as `"github"` and `"pull_request"`. Rome has the service send the event for as long as the routine is on. When it cannot, no routine is created and the error says why. |
+| `trigger.args` | object | when the event asks | What that result's `inputSchema` asks for, such as `{ repo: "acme/web" }`. |
+| `trigger.account` | string | no | One of that result's `accounts`: whose events fire it. With one account you may leave it out. |
+| `trigger.eventName` | string | any other event | Instead of the four above: the name an app publishes its own event under, or the `eventName` of a Composio trigger. |
+| `trigger.filter` | `{ field, equals }[]` | no | Conditions on the event's data, all of which must hold. `field` is a dot-path into it. |
 | `actionName` | string | yes | Canonical `<app-id>:<local-name>` action id to invoke at trigger time. |
 | `account` | string | no | The account it runs on, when `actionName` is a connected service's tool such as `shopify:call`. With one account you may leave it out. |
 | `args` | `Record<string, unknown>` | no | A single arg object (not an array); defaults to `{}`. To fan out, create one routine per arg set. |

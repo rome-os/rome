@@ -1,6 +1,6 @@
 # Mail watch
 
-How Rome hears of new mail in a connected Gmail or Outlook mailbox, and why it misses none and tells none twice. New mail is the event `new_message` of a mailbox's connection. [`new-mail.ts`](../../packages/core/src/concierge/new-mail.ts) subscribes to it for each connected mailbox, and [`mail-events.ts`](../../packages/core/src/connections/mail-events.ts) receives it. What only Gmail or Outlook does is in [`gmail/events.ts`](../../packages/core/src/connections/gmail/events.ts) and [`outlook/events.ts`](../../packages/core/src/connections/outlook/events.ts).
+How Rome hears of new mail in a connected Gmail or Outlook mailbox, and why it misses none and tells none twice. New mail is the event `new_message` of a mailbox's connection. [`new-mail.ts`](../../packages/core/src/concierge/new-mail.ts) listens to it for each mailbox that someone follows, a routine or an event wait listens for itself, and Connections asks the service for what is listened to. [`mail-events.ts`](../../packages/core/src/connections/mail-events.ts) receives it. What only Gmail or Outlook does is in [`gmail/events.ts`](../../packages/core/src/connections/gmail/events.ts) and [`outlook/events.ts`](../../packages/core/src/connections/outlook/events.ts).
 
 ```mermaid
 flowchart LR
@@ -38,12 +38,15 @@ The topics were `provider:event:google.gmail_new_message` and `provider:event:mi
 
 ## A check renews and catches up
 
-A check renews the watch and then reads, so it also finds mail that no request told of. It runs every six hours, and when a connection is made. A connection that is fixed goes on from the last check, and what the gateway announced meanwhile causes a read. A check that fell due while Rome was off runs when it starts. The service and the gateway keep a watch for at least a day, so one failed check ends nothing.
+A check renews the watch and then reads, so it also finds mail that no request told of. It runs every six hours, and when someone begins to listen to a mailbox. A connection that is fixed goes on from the last check, and what the gateway announced meanwhile causes a read. A check that fell due while Rome was off runs when it starts. The service and the gateway keep a watch for at least a day, so one failed check ends nothing.
 
-- Every connected mailbox is subscribed to, whether or not anyone follows it. One that could not be is tried again after a minute, then after twice as long each time, up to an hour.
+- Only a mailbox that someone listens to is watched: a person who follows it, a routine or an event wait. When the last of them stops, its watch is removed and its gateway is told to stop.
+- A follow names the mailbox's own address, which can differ from the account it is connected under. After a start, a mailbox that was watched stays so until it has said its address, and a follow that matches no account has all of them watched until then.
+- The Concierge listens before Connections starts, and does not stop when Rome shuts down. So a restart asks the service nothing, and ends no watch.
+- A watch that could not begin because no answer came is tried again every minute. One that was refused is tried again with the next check, or when its connection changes.
 - Each renewal sends the address that the relay mailbox has now, and the one signing secret.
 - While the watch cannot be renewed, the mail is read every ten minutes.
-- A mailbox that is connected again, or another one, starts from now. A watch never reads mail from before it began.
+- A mailbox that is connected again, followed again after nobody listened to it, or another one, starts from now. A watch never reads mail from before it began.
 - A broken connection keeps its watch and its place, and stores what the gateway announces. The mail is read after the reconnect. The watch of a disconnected mailbox is removed, and its gateway is told to stop.
 - When the service has lost the place, Gmail goes on from now, because it keeps no older history. Outlook reads again from an hour before the last whole read, at most a day back.
 

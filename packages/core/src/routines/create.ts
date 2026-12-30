@@ -13,9 +13,10 @@ import { TASK_CHAT_SEND_REFUSAL, webchatMessageTarget } from "./task-chat-sends.
 import { retiredEventError, retiredEventService } from "../events/retired-events.js";
 import { createLogger } from "../logger.js";
 import type { RoutineEngine } from "./engine.js";
+import { onceHeard, type ServiceEvents } from "./event-source.js";
 import { parseDateAndLocalTime } from "./schedule-trigger-provider.js";
 import { systemRoutineOf } from "./system-routine.js";
-import type { Routine, Trigger } from "./types.js";
+import type { EventBusTrigger, Routine, Trigger } from "./types.js";
 
 const log = createLogger("create-routine");
 
@@ -73,11 +74,27 @@ const scheduleTriggerSchema = z.object({
 
 const eventBusTriggerSchema = z.object({
   type: z.literal("event-bus"),
+  service: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "The service of a result of system:search_event_catalog. With event and args it says which event fires the routine, and where; Rome then has the service send it for as long as the routine is on",
+    ),
+  event: z.string().trim().min(1).optional().describe("The name of that result"),
+  args: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe(
+      'What that result\'s inputSchema asks for, such as { "repo": "acme/web" }. Omit when it asks for nothing',
+    ),
   eventName: z
     .string()
     .min(1)
+    .optional()
     .describe(
-      "The event's name: provider:event:<service>.<name> of a result of system:search_event_catalog, the eventName that connector:connector_event_subscribe returned, or an app's own event",
+      "Instead of service, event and args, for an event that is not in that catalog: the eventName that connector:connector_event_subscribe returned, or an app's own event",
     ),
   account: z
     .string()
@@ -85,7 +102,7 @@ const eventBusTriggerSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      "Only for an event of a connected account, such as new mail: the account whose events fire it. May be left out while the service has one account",
+      "One of that result's accounts: whose events fire it. May be left out while there is one",
     ),
   sourcePattern: z.string().optional(),
   filter: z
@@ -164,6 +181,8 @@ export interface CreateRoutineDeps {
     eventName: string,
     account?: string,
   ) => { account?: string; error?: string; accounts?: readonly string[] };
+  /** The events that services send. Absent, a trigger waits for an event by its name alone. */
+  serviceEvents?: ServiceEvents;
   /** Whether this server fires triggers of a type. Absent, every type the
    * schema allows is taken. */
   hasTriggerType?: (type: string) => boolean;
@@ -240,7 +259,9 @@ const HONORED_CLAUSES: Record<string, Set<string>> = {
  * matched by EventBusTriggerProvider's exact comparison. `equals` is left
  * untouched — it's matched against payload values that may legitimately contain
  * whitespace. Schedule triggers pass through unchanged. */
-function canonicalizeTrigger(trigger: CreateRoutineInput["trigger"]): Trigger {
+function canonicalizeTrigger(
+  trigger: Exclude<CreateRoutineInput["trigger"], { type: "event-bus" }> | EventBusTrigger,
+): Trigger {
   if (trigger.type === "schedule") {
     // A dated one-off is an absolute instant: pin it to a `fixed` zone at
     // creation. `floating` would make the scheduler resolve the fire
@@ -270,7 +291,7 @@ function canonicalizeTrigger(trigger: CreateRoutineInput["trigger"]): Trigger {
 /** Why a trigger cannot start a new routine, or null when it can. A routine's
  * draft card checks it before it shows the draft, so "Turn it on" cannot fail on
  * a rule the agent could still have fixed. */
-export function newTriggerError(trigger: CreateRoutineInput["trigger"]): string | null {
+export function newTriggerError(trigger: Trigger): string | null {
   return validateTrigger(canonicalizeTrigger(trigger));
 }
 
@@ -526,37 +547,40 @@ export async function createRoutine(
   const enabled = input.enabled ?? true;
   const origin = creator.kind === "action" ? creator.origin : undefined;
   const madeIn = creator.kind === "person" ? creator.madeIn : origin?.chatId;
-  const routineId = await deps.routinesRepo.create({
-    name,
-    key,
-    managedBy,
-    trigger,
-    actionName,
-    account,
-    args,
-    enabled,
-    ...(madeIn ? { madeIn } : {}),
-    // An app's routine acts for the guardian, as the repository decides.
-    ...(origin && !managedBy ? { createdBy: origin.actor ?? { kind: "anonymous" } } : {}),
-  });
-
-  if (enabled) {
-    const routine: Routine = {
-      id: routineId,
+  const saved = await onceHeard(deps.serviceEvents?.listen, trigger, async () => {
+    const routineId = await deps.routinesRepo.create({
       name,
       key,
       managedBy,
-      enabled: true,
       trigger,
       actionName,
       account,
       args,
-      createdAt: new Date(),
-    };
-    await activateRoutine(routine, deps.routineEngine);
-  }
+      enabled,
+      ...(madeIn ? { madeIn } : {}),
+      // An app's routine acts for the guardian, as the repository decides.
+      ...(origin && !managedBy ? { createdBy: origin.actor ?? { kind: "anonymous" } } : {}),
+    });
 
-  return { status: "ok", data: { routineId } };
+    if (enabled) {
+      const routine: Routine = {
+        id: routineId,
+        name,
+        key,
+        managedBy,
+        enabled: true,
+        trigger,
+        actionName,
+        account,
+        args,
+        createdAt: new Date(),
+      };
+      await activateRoutine(routine, deps.routineEngine);
+    }
+    return routineId;
+  });
+  if (!saved.ok) return { status: "error", error: saved.error };
+  return { status: "ok", data: { routineId: saved.value } };
 }
 
 /** A check's outcome: the value to store, or why it is refused. */
@@ -654,10 +678,20 @@ export function checkRoutineName(rawName: string): Checked<string> {
   return { ok: true, value: name };
 }
 
+/** What `ServiceEvents.meant` answers where no service sends events. */
+const namedOnly: ServiceEvents["meant"] = ({ service, eventName }) =>
+  service === undefined && eventName !== undefined
+    ? { eventName }
+    : { error: "trigger.eventName is required: no service sends events here" };
+
 /** Whether a trigger can fire as asked, by the rules a new routine meets.
- * Answers the trigger to store, with "once at the next localTime" dated. */
+ * Answers the trigger to store, with "once at the next localTime" dated. Whether a
+ * service sends its events is for `onceHeard` to find out. */
 export async function checkRoutineTrigger(
-  deps: Pick<CreateRoutineDeps, "resolveOneOffDate" | "hasTriggerType" | "eventAccountFor">,
+  deps: Pick<
+    CreateRoutineDeps,
+    "resolveOneOffDate" | "hasTriggerType" | "eventAccountFor" | "serviceEvents"
+  >,
   rawTrigger: CreateRoutineInput["trigger"],
 ): Promise<
   { ok: true; value: Trigger } | { ok: false; error: string; eventAccounts?: readonly string[] }
@@ -668,7 +702,15 @@ export async function checkRoutineTrigger(
       error: `trigger type "${rawTrigger.type}" is not supported on this server`,
     };
   }
-  const canonical = canonicalizeTrigger(rawTrigger);
+  let asked: Trigger;
+  if (rawTrigger.type === "event-bus") {
+    const filter = rawTrigger.filter?.map((each) => ({ ...each, field: each.field.trim() }));
+    const event = (deps.serviceEvents?.meant ?? namedOnly)({ ...rawTrigger, filter });
+    if ("error" in event) return { ok: false, error: event.error };
+    // The filter stays whole: whoever made the routine may read it back.
+    asked = { ...rawTrigger, eventName: event.eventName, ...event.source };
+  } else asked = rawTrigger;
+  const canonical = canonicalizeTrigger(asked);
   const triggerError = validateTrigger(canonical);
   if (triggerError) return { ok: false, error: triggerError };
   if (canonical.type === "event-bus" && deps.eventAccountFor) {

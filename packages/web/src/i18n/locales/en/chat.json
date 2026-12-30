@@ -275,7 +275,8 @@
     "close": "Close",
     "cancel": "Cancel",
     "openApp": "Open {{name}}",
-    "openFile": "Open {{name}}"
+    "openFile": "Open {{name}}",
+    "pictureUnreadable": "Rome couldn't load this picture."
   },
   "senderParticipant": "Someone",
   "senderGuardian": "Guardian",

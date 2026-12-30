@@ -18,6 +18,7 @@ import {
 } from "./create.js";
 import { retiredEventError, retiredEventService } from "../events/retired-events.js";
 import type { RoutineEngine } from "./engine.js";
+import { onceHeard } from "./event-source.js";
 import { isSyncedRoutineKey } from "./synced-routine-key.js";
 import { systemRoutineRefusal } from "./system-routine.js";
 import { parseDateAndLocalTime } from "./schedule-trigger-provider.js";
@@ -100,6 +101,7 @@ export async function changeRoutine(
       | "resolveOneOffDate"
       | "hasTriggerType"
       | "eventAccountFor"
+      | "serviceEvents"
       | "isTaskChat"
     >,
   id: string,
@@ -174,7 +176,10 @@ export async function changeRoutine(
     if (!trigger.ok) return { status: "refused", error: trigger.error };
     changes.trigger = trigger.value;
   }
-  return updateRoutine(deps, id, changes);
+  const changed = await onceHeard(deps.serviceEvents?.listen, changes.trigger, () =>
+    updateRoutine(deps, id, changes),
+  );
+  return changed.ok ? changed.value : { status: "refused", error: changed.error };
 }
 
 /** Why a routine cannot be turned back on, or null when it can. */

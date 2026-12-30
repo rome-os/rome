@@ -16,7 +16,9 @@ Events carries word that something happened from the part of Rome that saw it to
 
 **How does a part get every event, even across restarts?** It makes a **subscription** on one topic, under a **subscription name** that is unique in Rome. From then on each event of the topic is **owed** to the subscription. The part **attaches** a **handler**, which gets each owed event and gives an **answer**: **taken** (done with it), **rejected** (it can never be taken), or **not yet** (give it again later). An owed event waits while no handler is attached, also while Rome is stopped.
 
-**How does a part get events when missing one is fine?** It **listens** on a topic. Its **listener** is called once with each event published while it listens, and nothing is kept for it. Case: a routine that fires on a received mail listens, because firing it twice could send a message twice.
+**How does a part get events when missing one is fine?** It **listens** on a topic. Its **listener** is called once with each event published while it listens, and nothing is kept for it. Case: a routine that fires on a received mail listens, because firing it twice could send a message twice. So a routine runs at most once for an event. The Concierge must miss no mail of a mailbox that someone follows, so it has a subscription, the only one in Rome (`lint/owed-events.ts`).
+
+**Who asks an outside service to send its events?** Not Events, which knows no service. A part that wants a service's event [listens to its source](connections.md#concepts) through Connections, which subscribes at the service meanwhile and publishes here. The Concierge does so too, beside its subscription here. Only an event that no service of Rome's has, such as an app's own, is listened to on its topic alone.
 
 | Word | What it is |
 | --- | --- |

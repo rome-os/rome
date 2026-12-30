@@ -34,11 +34,27 @@ const scheduleTriggerSchema = z.object({
 
 const eventBusTriggerSchema = z.object({
   type: z.literal("event-bus"),
+  service: z
+    .string()
+    .trim()
+    .min(1)
+    .optional()
+    .describe(
+      "The service of a result of system:search_event_catalog. With event and args it says which event fires the routine, and where; Rome then has the service send it for as long as the routine is on",
+    ),
+  event: z.string().trim().min(1).optional().describe("The name of that result"),
+  args: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe(
+      'What that result\'s inputSchema asks for, such as { "repo": "acme/web" }. Omit when it asks for nothing',
+    ),
   eventName: z
     .string()
     .min(1)
+    .optional()
     .describe(
-      "The event's name: provider:event:<service>.<name> of a result of system:search_event_catalog, the eventName that connector:connector_event_subscribe returned, or an app's own event",
+      "Instead of service, event and args, for an event that is not in that catalog: the eventName that connector:connector_event_subscribe returned, or an app's own event",
     ),
   account: z
     .string()
@@ -46,7 +62,7 @@ const eventBusTriggerSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      "Only for an event of a connected account, such as new mail: the account whose events fire it. May be left out while the service has one account",
+      "One of that result's accounts: whose events fire it. May be left out while there is one",
     ),
   sourcePattern: z.string().optional(),
   filter: z

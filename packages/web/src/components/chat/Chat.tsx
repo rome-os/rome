@@ -1,4 +1,5 @@
 import { openCodeCandidate } from "@rome/api-types/models";
+import { MAX_MESSAGE_UPLOAD_BYTES } from "@rome/api-types/uploads";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ConciergeChatConnection } from "@rome/api-types/concierge";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
@@ -126,6 +127,8 @@ import {
 } from "@/components/chat/reply/reply-draft";
 import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
+import { uploadsTooLarge } from "@/components/chat/composer/use-pending-attachments";
+import { attachPictures } from "@/components/chat/reply/picture-quote";
 import { FileAskRomeContext, type FileAskRomeTarget } from "@/components/file-ask-rome";
 import {
   ASK_ROME_COMMENT_EVENT,
@@ -1008,6 +1011,9 @@ export function Chat({
     !sessionLoading &&
     (!isForkChat || onConnection) &&
     !openCodeCandidate(storedModelSelection);
+
+  // Until the chat loads, it may be one on OpenCode, which takes no files.
+  const textOnlyChat = sessionLoading || !!openCodeCandidate(storedModelSelection);
 
   // Ordered, unique turn ids of the main session — the selectable share unit.
   const mainTurnIds = useMemo(() => {
@@ -2606,12 +2612,43 @@ export function Chat({
       const omitSources =
         !!openCodeCandidate(snapshot.largeModelSelection ?? storedModelSelection) ||
         (!concierge && !!mainSessionId && (sessionLoading || !sessionKind));
+      // Concierge hands work to task chats, which see their own workspace.
+      // An app chat sends only its app's tab, whose page its header links.
+      // Read before the pictures load: another chat may be open after.
+      const ws = concierge
+        ? appChatId
+          ? appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
+          : null
+        : snapshotWorkspaceForSend(workspaceContextRegistry);
+      let pictures: Awaited<ReturnType<typeof attachPictures>>;
+      try {
+        pictures = await attachPictures(
+          snapshot.comments ?? [],
+          snapshot.uploads.map((upload) => upload.file.name),
+          controls.signal,
+        );
+      } catch (error) {
+        if (!controls.signal?.aborted && mainSessionIdRef.current === sendingSessionId)
+          setStreamError(t("comment.pictureUnreadable"));
+        throw error;
+      }
+      const files = [...snapshot.uploads.map((upload) => upload.file), ...pictures.files];
+      // The composer checked its attachments before the pictures joined them.
+      if (pictures.files.length > 0 && uploadsTooLarge(files.map((file) => ({ file })))) {
+        const limit = Math.round(MAX_MESSAGE_UPLOAD_BYTES / (1024 * 1024));
+        if (mainSessionIdRef.current === sendingSessionId)
+          setStreamError(t("composer.uploadsTooLarge", { limit }));
+        throw new Error("Too large to send");
+      }
       const { text: sentText, comments } = foldSourcedComments(
         snapshot.text,
-        snapshot.comments ?? [],
+        pictures.comments,
         omitSources,
       );
-      const baseOptimisticText = buildOptimisticUserText(sentText, snapshot.uploads);
+      const baseOptimisticText = buildOptimisticUserText(
+        sentText,
+        files.map((file) => ({ file })),
+      );
       // Mirror the server's persisted form for a structured skill turn
       // (`/<name> task`) so the optimistic row matches what the reload shows.
       const optimisticText = snapshot.skillName
@@ -2656,16 +2693,7 @@ export function Chat({
             }
           }
           if (comments.length > 0) formData.set("comments", commentFormField(comments));
-          for (const upload of snapshot.uploads) {
-            formData.append("files", upload.file);
-          }
-          // Concierge hands work to task chats, which see their own workspace.
-          // An app chat sends only its app's tab, whose page its header links.
-          const ws = concierge
-            ? appChatId
-              ? appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
-              : null
-            : snapshotWorkspaceForSend(workspaceContextRegistry);
+          for (const file of files) formData.append("files", file);
           if (ws) formData.set("workspace", JSON.stringify(ws));
           // The turn reads the chat's working folders, so one just changed is
           // stored first, and a change that failed holds the message back.
@@ -2675,7 +2703,7 @@ export function Chat({
           // POST returns JSON `{ turnId }`. SSE lives on a
           // separate GET keyed by turnId.
           const accepted = await postSessionTurn(sendingSessionId, formData, {
-            onUploadProgress: snapshot.uploads.length ? controls.onUploadProgress : undefined,
+            onUploadProgress: files.length ? controls.onUploadProgress : undefined,
             signal: controls.signal,
           });
           return accepted;
@@ -2683,7 +2711,7 @@ export function Chat({
         optimisticContent,
         // A text-only send shows its bubble at once. An upload keeps its text
         // in the composer until the server accepts it, so its bubble waits too.
-        snapshot.uploads.length === 0 ? snapshot.inputId : undefined,
+        files.length === 0 ? snapshot.inputId : undefined,
       );
     },
     [
@@ -2906,8 +2934,11 @@ export function Chat({
   // file's sheet, puts its comment in this chat's own composer, a task chat's
   // in the side pane too. A chat not made yet takes none.
   const ownFileAskRome = useMemo<FileAskRomeTarget | null>(
-    () => (mainSessionId && addComment ? { add: (comment) => addComment(comment) } : null),
-    [mainSessionId, addComment],
+    () =>
+      mainSessionId && addComment
+        ? { add: (comment) => addComment(comment), textOnly: textOnlyChat }
+        : null,
+    [mainSessionId, addComment, textOnlyChat],
   );
   const setPaneCollapsed = toolTrace.setPaneCollapsed;
   useEffect(() => {
@@ -3701,7 +3732,10 @@ export function Chat({
                       />
                     </ScrollArea>
                     {/* The chat under a reply chain in focus takes no comments. */}
-                    <AskRomeSelection root={chain.focus ? null : scrollerEl} />
+                    <AskRomeSelection
+                      root={chain.focus ? null : scrollerEl}
+                      pictures={!textOnlyChat}
+                    />
                     {chain.focus ? (
                       <ChainFocusLayer
                         focus={chain.focus}

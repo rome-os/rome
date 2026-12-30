@@ -164,8 +164,17 @@ export class RoutineEngine {
   takeAccounts(named: readonly Routine[]): void {
     for (const { id, account, trigger, args } of named) {
       const routine = this.active.get(id);
-      if (routine) Object.assign(routine, { account, trigger, args });
+      if (!routine) continue;
+      Object.assign(routine, { account, trigger, args });
+      this.providers.get(trigger.type)?.accountNamed?.(id);
     }
+  }
+
+  /** Why nothing may fire the routine now though it is on, such as a service that sends its
+   * event no more. It is known from this run of Rome alone. */
+  brokenReason(routineId: string): string | undefined {
+    const routine = this.active.get(routineId);
+    return routine && this.providers.get(routine.trigger.type)?.brokenReason?.(routineId);
   }
 
   /** Re-activate every enabled floating schedule so it picks up a new guardian

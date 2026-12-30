@@ -32,7 +32,7 @@ import {
   TEXTAREA_MAX_HEIGHT,
 } from "./composer-field";
 import { ReplyBar } from "../reply/ReplyBar";
-import { commentFormField, useReplyDraft } from "../reply/reply-draft";
+import { carriesFiles, useReplyDraft } from "../reply/reply-draft";
 import { PendingUploadsList } from "./PendingUploadsList";
 import { uploadsTooLarge, usePendingAttachments } from "./use-pending-attachments";
 import { useFittedPlaceholder } from "./use-fitted-placeholder";
@@ -216,7 +216,11 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
 
     const invokeOnSend = useCallback(
       (snapshot: ChatComposerSnapshot) =>
-        trackUpload(snapshot.uploads, (controls) => onSend(snapshot, controls)),
+        trackUpload(
+          snapshot.uploads,
+          (controls) => onSend(snapshot, controls),
+          carriesFiles(snapshot.uploads, snapshot.comments),
+        ),
       [onSend, trackUpload],
     );
 
@@ -256,7 +260,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       if (uploadsTooLarge(uploads)) return;
       const failed = failedSendRef.current;
       // An edited comment is a new message, so it takes a new input id.
-      const sentComments = commentFormField(comments);
+      const sentComments = JSON.stringify(comments);
       const inputId =
         failed &&
         failed.text === text &&
@@ -269,7 +273,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       // the text on screen until the server accepts the upload.
       voice.dismissNotice();
       conversation.dismissStopped();
-      const clearsOptimistically = uploads.length === 0;
+      const clearsOptimistically = !carriesFiles(uploads, comments);
       const replyTo = replyDraft?.target ?? undefined;
       // The draft's change count once this send cleared it: a failed send
       // puts its reply back only if the guardian changed nothing since.

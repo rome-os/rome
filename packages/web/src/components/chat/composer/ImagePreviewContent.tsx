@@ -7,7 +7,16 @@ import {
   type ImgHTMLAttributes,
   type ReactElement,
 } from "react";
-import { ChevronLeft, ChevronRight, Download, RotateCcw, X, ZoomIn, ZoomOut } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  MessageCirclePlus,
+  RotateCcw,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { ControlledProps } from "react-medium-image-zoom";
 import { Button } from "@rome-os/ui/button";
@@ -74,6 +83,11 @@ export type ImagePreviewContentProps = PreviewContentProps & {
    * thumbnail the picture grew from, so every picture comes from `pictures`.
    */
   standalone?: boolean;
+  /**
+   * Asks Rome about the picture at `src`, the one shown, once the viewer has
+   * closed. Absent, or null when read, the viewer offers no Ask Rome.
+   */
+  askRome?: () => ((src: string) => void) | null;
 };
 
 /** The file name at the end of `src`, or nothing for an address that does not parse. */
@@ -115,6 +129,7 @@ export function ImagePreviewContent({
   downloadSrc,
   pictures: readPictures,
   standalone = false,
+  askRome,
 }: ImagePreviewContentProps) {
   const { t } = useTranslation("chat");
   const desktop = useDesktop();
@@ -307,6 +322,19 @@ export function ImagePreviewContent({
 
   const active = modalState === "LOADED";
 
+  // The card opens over the chat, which the open viewer keeps from focus.
+  const asking = useRef<string | null>(null);
+  const ask = viewerOpen ? askRome?.() : null;
+  const askRef = useRef(askRome);
+  askRef.current = askRome;
+  useEffect(() => {
+    const src = asking.current;
+    if (modalState !== "UNLOADED" || !src) return;
+    asking.current = null;
+    const frame = requestAnimationFrame(() => askRef.current?.()?.(src));
+    return () => cancelAnimationFrame(frame);
+  }, [modalState]);
+
   // Keys go through the document, as the library's Escape does. A focused button
   // that turns disabled at the end of the pictures hands its focus to the page,
   // and a key handler on the viewer would then hear nothing.
@@ -492,6 +520,21 @@ export function ImagePreviewContent({
             disabled={modalState === "UNLOADING"}
             className="rounded-full border-border bg-surface shadow-sm"
           />
+        )}
+        {ask && currentOriginal && (
+          <Button
+            data-preview-controls
+            variant="outline"
+            disabled={!active}
+            onClick={(event) => {
+              asking.current = currentOriginal;
+              onUnzoom(event.nativeEvent);
+            }}
+            className="rounded-full bg-surface shadow-sm"
+          >
+            <MessageCirclePlus aria-hidden />
+            {t("comment.askRome")}
+          </Button>
         )}
         {inReply && saveSrc && (
           <IconButton

@@ -382,7 +382,7 @@ The page runs sandboxed with no preload, the same as an app on the Desktop, and 
 
 Deprecated: events of a connection come from Connections, and no app shipped with Rome declares `eventSources` ([ADR](../adrs/act-and-watch-live-in-core.md)). An app made outside Rome may still declare it. Not yet true: the connector app still declares the events of the services through Composio, each until Rome has its own connection to that service.
 
-An event source is an app's declaration, under `eventSources` in its manifest, that it delivers a family of event-bus events and can subscribe to them at the provider. Each entry names the event-name glob (`events`, one `*`), the event `types` that fill the `*`, the filter fields that pick the subscription target (`keys`), and the action that checks or creates the subscription (`ensureAction`). Connections answers for GitHub's events and for new mail in the same way: `provider:event:github.*` is keyed by `repository.full_name` or `organization.login`.
+An event source is an app's declaration, under `eventSources` in its manifest, that it delivers a family of event-bus events and can subscribe to them at the provider. Each entry names the event-name glob (`events`, one `*`), the event `types` that fill the `*`, the filter fields that pick the subscription target (`keys`), and the action that checks or creates the subscription (`ensureAction`). A connected service's own events, such as GitHub's and new mail, need no such entry: Connections has the service send them while someone waits.
 
 **Contracts:**
 
@@ -390,7 +390,7 @@ An event source is an app's declaration, under `eventSources` in its manifest, t
 - A `defer` on an event that neither Connections nor an app declares always creates the wait. When the name starts with `provider:event:`, as the events of services do, the result carries a warning that the name may be wrong. Any other name is an app's own event.
 - Rome runs one subscribing call per event source at a time, because a provider subscription can be shared state that two concurrent calls would overwrite.
 - Rome never removes a subscription that a wait created, because other routines may depend on it.
-- `system:search_event_catalog` does not list the events of an event source, nor those an app publishes. It lists what the services Rome itself connects to declare, whether or not one is connected.
+- `system:search_event_catalog` does not list the events of an event source, nor those an app publishes. It lists what the services Rome itself connects to declare, whether or not one is connected, each with the connected accounts of its service.
 - The `ensureAction` takes `{ eventName, filter, dryRun }` and returns `subscription`: `existing` or `created`. Rome always passes `dryRun` as `false`.
 
 **Not to be confused with:**
