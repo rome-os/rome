@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -252,10 +253,10 @@ private suspend fun draw(context: Context, graphics: GraphicsContext, page: Grap
     }
 }
 
-/** The image's page: the messages as the chat shows them, over a small Rome mark. */
+/** The image's page: the messages as the chat shows them, over one line with Rome's mark and its site. */
 @Composable
 private fun ChatImagePage(rows: List<TranscriptRow>) {
-    Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 16.dp)) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 24.dp)) {
         for ((index, row) in rows.withIndex()) {
             Box(Modifier.padding(top = if (index == 0) 0.dp else rowGap(row))) {
                 when (row) {
@@ -265,14 +266,17 @@ private fun ChatImagePage(rows: List<TranscriptRow>) {
                 }
             }
         }
-        val faint = MaterialTheme.colorScheme.outline
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-            modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 16.dp),
-        ) {
-            Mascot(Modifier.height(14.dp), ink = faint)
-            Text("Rome", color = faint, fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium)
+        val ink = MaterialTheme.colorScheme.onBackground
+        // In line with the text of a full-width bubble.
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.alignByBaseline(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Mascot(Modifier.height(24.dp), ink = ink)
+                Text("Rome", color = ink, fontSize = 18.sp, lineHeight = 24.sp, letterSpacing = 0.sp, fontWeight = FontWeight.SemiBold)
+            }
+            Text(
+                "romeos.cc", Modifier.alignByBaseline(), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 15.sp, lineHeight = 24.sp, letterSpacing = 0.sp, fontWeight = FontWeight.Medium,
+            )
         }
     }
 }
