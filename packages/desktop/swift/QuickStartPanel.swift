@@ -17,8 +17,9 @@ struct Chat {
   let main: Bool
 }
 
-/// Rome's brand orange, the Ember theme's primary (#D86F4C), kept for the send button.
-let romeOrange = NSColor(srgbRed: 0xD8 / 255, green: 0x6F / 255, blue: 0x4C / 255, alpha: 1)
+/// Rome's brand orange, the Ember theme's primary (#DF5F1A, `primary` in
+/// design/colors.json), kept for the send button and the pick outlines.
+let romeOrange = NSColor(srgbRed: 0xDF / 255, green: 0x5F / 255, blue: 0x1A / 255, alpha: 1)
 
 struct Strings {
   var placeholder = "Ask Rome anything"

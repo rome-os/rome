@@ -89,9 +89,9 @@
       "failed": "出錯停止了",
       "done": "已完成 · 有新回覆"
     },
-    "delete": "刪除對話",
+    "delete": "刪除",
     "deleteConfirm": "永久刪除該對話？此操作無法撤銷。",
-    "archive": "封存對話",
+    "archive": "封存",
     "unarchive": "取消封存",
     "rename": "重新命名",
     "pin": "置頂",

@@ -722,6 +722,7 @@ export function appsRoutes(deps: ApiDeps): Hono {
         spec: { source: parsedSource, enabled: parsedEnabled ?? view?.enabled ?? true },
         phase: result.state,
         ...(result.error ? { error: result.error.message } : {}),
+        ...(result.warnings ? { warnings: result.warnings } : {}),
       };
       return c.json(response);
     } catch (err) {

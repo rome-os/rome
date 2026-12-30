@@ -87,9 +87,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -143,7 +141,9 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -176,6 +176,8 @@ internal fun Composer(
     hold: HoldPress,
     /** The chat is high enough for that arc. Where it is not, the microphone only takes taps. */
     holdFits: Boolean,
+    /** Taps on the header's phone: each starts a voice conversation in this chat. */
+    callTaps: Flow<Unit> = emptyFlow(),
     onSent: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -317,8 +319,6 @@ internal fun Composer(
 
     val takePhoto = {
         notice = null
-        // The camera covers the field: listening ends, and the words heard stay.
-        dictation?.stop()
         val file = newCameraFile(context)
         shot = file.absolutePath
         try {
@@ -336,6 +336,8 @@ internal fun Composer(
     LaunchedEffect(store, canEdit) {
         if (!store.blank || !canEdit) return@LaunchedEffect
         delay(350)
+        // Nor for a call just started here: the keyboard would fold its card.
+        if (workspace.calls?.call?.value?.runsIn(store.sessionId) == true) return@LaunchedEffect
         runCatching { focus.requestFocus() }
     }
     // A text put in from outside (an app idea, Ask Rome) is for finishing: the field takes the keyboard.
@@ -362,15 +364,11 @@ internal fun Composer(
     val density = LocalDensity.current
     var fieldWidth by remember { mutableIntStateOf(0) }
     val voiceAvailable by workspace.voiceInput.collectAsStateWithLifecycle()
-    val conversationAvailable by workspace.voiceConversation.collectAsStateWithLifecycle()
     val calls = workspace.calls
     val call = workspace.voiceCall()
-    // The voice conversation talks in this chat: its capsule, Mute and End show here.
+    // The voice conversation talks in this chat, whose header has its controls.
     val callHere = call.runsIn(store.sessionId)
     val callNotice = call.notice.takeIf { !call.active && call.chatId == store.sessionId }
-    // Chat and topic chats offer one, a new one's blank page too, but not in a reply or its chain:
-    // the turns go to the chat itself. One at a time: none while one runs anywhere.
-    val offersConversation = calls != null && conversationAvailable && store.concierge && canEdit && !inThread && replyTo == null && !call.active
     // The guardian's own edit: why a voice conversation ended goes.
     LaunchedEffect(store) {
         snapshotFlow { field.text.toString() }.drop(1).collect {
@@ -396,8 +394,24 @@ internal fun Composer(
     val startConversation = {
         focusManager.clearFocus()
         notice = null
+        hint = null
         if (context.allows(Manifest.permission.RECORD_AUDIO)) converse() else conversationMicrophone.launch(Manifest.permission.RECORD_AUDIO)
     }
+    // Voice input and the conversation would share the microphone: listening ends first, and the
+    // conversation starts once its last words are in the field, which keeps them.
+    val requestConversation by rememberUpdatedState {
+        val active = dictation
+        when {
+            // The finger, or the send it already asked for, decides what happens to the words.
+            holding || active?.acts == true -> Unit
+            active == null -> startConversation()
+            else -> {
+                tapDictated = false
+                active.stop(needsWords = false) { startConversation() }
+            }
+        }
+    }
+    LaunchedEffect(callTaps) { callTaps.collect { requestConversation() } }
     // A picture still being read counts: Send shows, and waits for it.
     val hasDraft = text.isNotBlank() || picked.isNotEmpty() || files.preparing
     val listening = dictation != null
@@ -405,7 +419,7 @@ internal fun Composer(
     val finishing = dictation?.finishing == true
     // Voice input would take a running conversation's microphone.
     val voiceInput = (voiceAvailable && !call.active) || listening
-    val holds = SendPlace.holds(hasDraft, running, listening, offersConversation, callHere)
+    val holds = SendPlace.holds(hasDraft, running, listening, callHere)
     val placeRoom = SendPlace.takesRoom(holds, listening, roomAtListen, awaitingStop = sentAt != null)
     LaunchedEffect(running) { if (running) sentAt = null }
     LaunchedEffect(sentAt) {
@@ -414,9 +428,8 @@ internal fun Composer(
         if (sentAt == sent) sentAt = null
     }
     // 44 dp for each control on the text's line: Send's place while it takes room, and voice
-    // input; during a voice conversation Mute, and its end before it with a draft. With none, the
-    // text runs to the edge, as on the left.
-    val controls = (if (placeRoom) 1 else 0) + (if (voiceInput || callHere) 1 else 0) + (if (callHere && hasDraft) 1 else 0)
+    // input. With none, the text runs to the edge, as on the left.
+    val controls = (if (placeRoom) 1 else 0) + (if (voiceInput) 1 else 0)
     val compactTrailing = if (controls == 0) 18.dp else 7.dp + 44.dp * controls
     val compactInsets = 51.dp + compactTrailing
     val multiline = remember(shownText, fieldWidth, compactInsets, textStyle) {
@@ -431,10 +444,10 @@ internal fun Composer(
         text.isNotEmpty() && width > 0 && measurer.measure(shownText, textStyle, constraints = Constraints(maxWidth = width)).lineCount > FOLDED_LINES
     }
     LaunchedEffect(overflows) { if (!overflows) expanded = false }
-    val showsExpansion = (overflows || expanded) && !listening && !compactEditing && !callHere
+    val showsExpansion = (overflows || expanded) && !listening && !compactEditing
     // As on iOS: one line with + and Send beside the text while it rests; once it has focus,
     // more lines, photos or dictation, the text takes the full width and the controls a row below.
-    val rows = !compactEditing && (focused || multiline || '\n' in text || picked.isNotEmpty() || files.preparing || dictation != null || callHere || hold.aloft)
+    val rows = !compactEditing && (focused || multiline || '\n' in text || picked.isNotEmpty() || files.preparing || dictation != null || hold.aloft)
     val send = send@{
         if (dictation != null || !composer.send()) return@send
         sentAt = SystemClock.uptimeMillis()
@@ -464,6 +477,23 @@ internal fun Composer(
     // the second tap of a double tap on it lands here.
     val tapVoice by rememberUpdatedState { if (placeRoom) toggleVoice() else tapPlace(SendPlace.Control.Listen, toggleVoice) }
     val imeVisible = WindowInsets.isImeVisible
+    // The keyboard and a call's card never share the screen, as on iOS: together they would leave no
+    // room for the chat. The keyboard may be up for a question's field in the chat too.
+    val callOpen = callHere && !call.folded
+    val foldCall = { if (callHere) calls?.setFolded(true) }
+    LaunchedEffect(focused) { if (focused) foldCall() }
+    // Only as it comes up: one still closing from the page before leaves the card open.
+    var imeWasVisible by remember { mutableStateOf(imeVisible) }
+    LaunchedEffect(imeVisible) {
+        if (imeVisible && !imeWasVisible) foldCall()
+        imeWasVisible = imeVisible
+    }
+    LaunchedEffect(expanded) { if (expanded) foldCall() }
+    LaunchedEffect(callOpen) {
+        if (!callOpen) return@LaunchedEffect
+        focusManager.clearFocus()
+        expanded = false
+    }
     val keyboard = LocalSoftwareKeyboardController.current
     // On the microphone, listening starts as the finger goes down, so a hold keeps its first words;
     // what the touch was shows once it ends. On the field it starts with the hold: until then the
@@ -546,18 +576,6 @@ internal fun Composer(
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 8.dp).navigationBarsPadding().holdRoom(hold),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        val grow = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-        val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-        // As it last was, while it leaves.
-        var lastCall by remember { mutableStateOf(call) }
-        if (callHere) lastCall = call
-        AnimatedVisibility(
-            // On a landscape phone the keyboard leaves room for the field only.
-            visible = callHere && !compactEditing,
-            enter = scaleIn(grow, initialScale = 0.9f, transformOrigin = TransformOrigin(0.5f, 1f)) + fadeIn(fade),
-            exit = scaleOut(grow, targetScale = 0.9f, transformOrigin = TransformOrigin(0.5f, 1f)) + fadeOut(fade),
-            modifier = Modifier.align(Alignment.CenterHorizontally),
-        ) { VoiceCapsule(lastCall, level = { calls?.level() ?: 0f }) }
         if (replyTo != null) QuoteBar(replyTo) { composer.replyTo = null }
         // Glass over the chat, which scrolls on under it (Backdrop.kt).
         val lifted by animateDpAsState(if (holding) 10.dp else 2.dp, label = "lifted")
@@ -690,11 +708,12 @@ internal fun Composer(
                     // The arc takes the place of every control during a hold.
                     val hidden = Modifier.alpha(if (holding) 0f else 1f)
                     Box(hidden.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 7.dp)) {
-                        ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment), enabled = canEdit && !callHere && !holding) {
+                        // Off while voice input listens, as on iOS. A voice conversation goes on under the camera and the pickers.
+                        ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment), enabled = canEdit && !listening && !holding) {
                             Icon(RomeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                         }
                         RomeMenu(
-                            expanded = canEdit && menu && !callHere,
+                            expanded = canEdit && menu && !listening,
                             // Keep the composer as the keyboard's target while the menu handles Back.
                             properties = PopupProperties(flags = FLAG_WATCH_OUTSIDE_TOUCH or FLAG_ALT_FOCUSABLE_IM),
                             onDismiss = { menu = false },
@@ -726,37 +745,6 @@ internal fun Composer(
                             }
                         }
                         if (showsModel) ComposerModelButton(model, store, workspace, Modifier.weight(1f, fill = false))
-                        if (callHere) {
-                            // Before Mute, so the first typed letter leaves Mute where it was.
-                            AnimatedVisibility(
-                                visible = hasDraft,
-                                enter = expandHorizontally(spatial, expandFrom = Alignment.End) + fadeIn(effects),
-                                exit = shrinkHorizontally(spatial, shrinkTowards = Alignment.End) + fadeOut(effects),
-                            ) {
-                                ComposerButton(
-                                    onClick = { tapPlace(SendPlace.Control.End) { calls?.end() } },
-                                    label = stringResource(R.string.voice_conversation_end),
-                                    modifier = Modifier.padding(end = 8.dp),
-                                ) {
-                                    Icon(RomeIcons.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
-                                }
-                            }
-                            // Muted, it fills and squares off, as Expressive's toggles do.
-                            val corner by animateDpAsState(if (call.muted) 11.dp else 18.dp, MaterialTheme.motionScheme.fastSpatialSpec(), label = "mute")
-                            ComposerButton(
-                                onClick = { calls?.toggleMute() },
-                                label = stringResource(if (call.muted) R.string.unmute else R.string.mute),
-                                fill = if (call.muted) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                shape = RoundedCornerShape(corner.coerceAtLeast(0.dp)),
-                            ) {
-                                Icon(
-                                    if (call.muted) RomeIcons.MicOff else RomeIcons.Mic,
-                                    contentDescription = null,
-                                    tint = if (call.muted) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        }
                         if (voiceInput) {
                             val interactions = remember { MutableInteractionSource() }
                             ComposerButton(
@@ -788,9 +776,9 @@ internal fun Composer(
                                 }
                             }
                         }
-                        // Send's place: Send once there is something to send, else a voice conversation's
-                        // end, Stop while a turn runs, or a voice conversation to start. It slides in and out on Expressive's spatial
-                        // spring, and while it leaves it draws what it last held.
+                        // Send's place: Send once there is something to send, else Stop while a turn runs. It
+                        // slides in and out on Expressive's spatial spring, and while it leaves it draws what
+                        // it last held.
                         var leaving by remember { mutableStateOf<SendPlace.Control?>(null) }
                         SideEffect { if (placeRoom) leaving = holds }
                         AnimatedVisibility(
@@ -798,7 +786,7 @@ internal fun Composer(
                             enter = expandHorizontally(spatial, expandFrom = Alignment.Start) + scaleIn(scale, initialScale = 0.6f) + fadeIn(effects),
                             exit = shrinkHorizontally(spatial, shrinkTowards = Alignment.Start) + scaleOut(scale, targetScale = 0.6f) + fadeOut(effects),
                         ) {
-                            Box(Modifier.padding(start = if (voiceInput || callHere) 8.dp else 0.dp)) {
+                            Box(Modifier.padding(start = if (voiceInput) 8.dp else 0.dp)) {
                                 when (if (placeRoom) holds else leaving) {
                                     SendPlace.Control.Stop -> ComposerButton(
                                         onClick = { tapPlace(SendPlace.Control.Stop, store::stopTurn) },
@@ -822,21 +810,6 @@ internal fun Composer(
                                     ) {
                                         Icon(RomeIcons.ArrowUp, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
                                     }
-                                    // Filled as Send is, so it never reads as voice input's microphone beside it.
-                                    SendPlace.Control.Voice -> ComposerButton(
-                                        onClick = { tapPlace(SendPlace.Control.Voice, startConversation) },
-                                        label = stringResource(R.string.voice_conversation),
-                                        fill = MaterialTheme.colorScheme.primary,
-                                    ) {
-                                        Icon(RomeIcons.Voice, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
-                                    }
-                                    SendPlace.Control.End -> ComposerButton(
-                                        onClick = { tapPlace(SendPlace.Control.End) { calls?.end() } },
-                                        label = stringResource(R.string.voice_conversation_end),
-                                        fill = MaterialTheme.colorScheme.primary,
-                                    ) {
-                                        Icon(RomeIcons.Close, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
-                                    }
                                     // Listening, or a send waiting for its Stop, keeps the room empty.
                                     else -> Spacer(Modifier.size(36.dp))
                                 }
@@ -856,7 +829,7 @@ internal fun Composer(
  */
 internal object SendPlace {
     /** What the place holds, and `Listen` for voice input's taps while the place is folded. */
-    enum class Control { Send, Stop, Voice, End, Listen }
+    enum class Control { Send, Stop, Listen }
 
     class Tap(val control: Control, val atMs: Long)
 
@@ -868,16 +841,14 @@ internal object SendPlace {
 
     /**
      * Send shows with a draft, during a voice conversation too, and waits for dictation to
-     * finish. Otherwise the conversation's end while one talks in this chat: talking over Rome
-     * stops its turn. Else Stop while a turn runs, or a voice conversation where one is offered.
+     * finish. Otherwise Stop while a turn runs, but not while a voice conversation talks in this
+     * chat: talking over Rome stops its turn.
      * While listening, the field's stop is voice input's, so an empty field holds nothing.
      */
-    fun holds(hasDraft: Boolean, running: Boolean, listening: Boolean, offersConversation: Boolean = false, inConversation: Boolean = false): Control? = when {
+    fun holds(hasDraft: Boolean, running: Boolean, listening: Boolean, inConversation: Boolean = false): Control? = when {
         hasDraft -> Control.Send
-        inConversation -> Control.End
-        listening -> null
+        inConversation || listening -> null
         running -> Control.Stop
-        offersConversation -> Control.Voice
         else -> null
     }
 
@@ -912,7 +883,6 @@ private fun ComposerButton(
     modifier: Modifier = Modifier,
     fill: Color = Color.Transparent,
     enabled: Boolean = true,
-    shape: Shape = CircleShape,
     interactions: MutableInteractionSource? = null,
     /** Takes some touches before the click does. */
     touches: Modifier = Modifier,
@@ -923,7 +893,7 @@ private fun ComposerButton(
         modifier = modifier
             .size(36.dp)
             .alpha(if (enabled) 1f else 0.5f)
-            .clip(shape)
+            .clip(CircleShape)
             .background(fill)
             .clickable(interactions, LocalIndication.current, enabled = enabled, onClick = onClick)
             .then(touches)

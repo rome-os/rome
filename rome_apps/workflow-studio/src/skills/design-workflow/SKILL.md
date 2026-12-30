@@ -70,8 +70,8 @@ faithfully — don't redesign the automation while coding it.
 Two cautions specific to building from an approved spec, beyond what
 `coding:workflow_creation` already covers:
 
-- **Build first, connect after.** The toolkits you can use are listed in your
-  context, so don't probe to discover them and don't gate the build on whether an
+- **Build first, connect after.** The description of the
+  `connector:connector_connect` action lists the toolkits you can use, so don't probe to discover them and don't gate the build on whether an
   account is connected yet. Build and install the workflow, then name the toolkits
   it needs and ask the guardian to connect any that aren't — it's ready to run once
   they do. Never fake a connection or swap in fixture data to dodge a missing one.

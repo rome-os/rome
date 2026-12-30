@@ -99,8 +99,9 @@ export interface SupportedConnector {
 
 /**
  * Curated connectable toolkits, not the guardian's active connections. Slugs
- * must stay in sync with `rome_apps/connector/app.yaml`; `apiHost` supplies the
- * proxy default, so callers must pass a host when it is absent.
+ * must stay in sync with the connector app's `connector_connect` description,
+ * and names with its `app.yaml` description; `apiHost` supplies the proxy
+ * default, so callers must pass a host when it is absent.
  */
 export const SUPPORTED_CONNECTORS: readonly SupportedConnector[] = [
   { toolkit: "gmail", displayName: "Gmail", apiHost: "gmail.googleapis.com" },
@@ -3169,7 +3170,17 @@ export interface EventFilterCondition {
 
 export interface EventBusTrigger {
   type: "event-bus";
+  /** What the event is published as. It is also set for an event of a service, as
+   * `provider:event:<service>.<event>`. */
   eventName: string;
+  /** With `event` and `args`: where a service's event is to happen, as a `CatalogEvent`
+   * describes it. Rome has the service send its events for as long as the routine is on.
+   * All three are absent for any other event. */
+  service?: string;
+  /** The `name` of the `CatalogEvent`. */
+  event?: string;
+  /** What the event's `inputSchema` asks for, such as `{ repo: "acme/web" }`. */
+  args?: Record<string, unknown>;
   /** Whose events, for an event of a connected service. May be left out while the
    * service has one account. */
   account?: string;
@@ -3181,61 +3192,21 @@ export interface EventBusTrigger {
   once?: boolean;
 }
 
-/** A producer app's declaration that it can currently emit `eventType`.
- * `eventType` is the same value a routine binds to as
- * `EventBusTrigger.eventName`; `appId` is the producer that owns it. Surfaced to
- * apps discovering which events are watchable (e.g. `system:search_event_catalog`). */
-export interface EventCatalogEntry {
-  eventType: string;
-  appId: string;
-  /** JSON Schema for the event's payload — the same vocabulary action input
-   * schemas use. With `schemaOrigin: "observed"` it is inferred from the most
-   * recent non-empty emission, so it is a discovery aid for a consumer writing
-   * a routine `trigger.filter` (whose dot-paths read payload fields), **not** a
-   * contract: it reflects one observed payload, may omit optional keys, and
-   * deliberately carries no `required` (one sample can't establish
-   * requiredness). Absent until the type has been emitted with a non-empty
-   * payload. */
-  payloadSchema?: JSONSchema.ObjectSchema;
-  /** Where `payloadSchema` came from. `"observed"` = inferred from a real
-   * emission. `"declared"` is reserved for producer-authored schemas
-   * (pre-registration); a declared schema is authoritative and is never
-   * overwritten by an observed one. */
-  schemaOrigin?: "observed" | "declared";
-  /** True when an installed app declares this type under `eventSources` in
-   * its app.yaml, so waiting on it can subscribe at the provider (`defer`
-   * does that). Absent for types that only show up by being emitted. */
-  subscribable?: boolean;
-  /** For a subscribable type: the equality-filter fields that pick where to
-   * subscribe. A wait must filter on every field of at least one inner list
-   * (e.g. `[["repository.full_name"], ["organization.login"]]`). Empty when
-   * the subscription follows the connected account. */
-  keys?: string[][];
-  /** Only present when the search was given `match`: whether the producer
-   * already delivers this type for that target. */
-  active?: boolean;
-}
-
-/** Result of {@link EventCatalogReader.search}. */
-export interface EventCatalogSearchResult {
-  entries: EventCatalogEntry[];
-  /** Full match count before `limit`. */
-  total: number;
-  /** Why `active` is missing on a subscribable entry when `match` was given,
-   * e.g. the provider is not connected or `match` names no target field. */
-  matchError?: string;
-}
-
-/** Options for {@link EventCatalogReader.search}. */
-export interface EventCatalogSearchOptions {
-  /** Payload field values that name a subscription target, e.g.
-   * `{ "repository.full_name": "acme/widgets" }`. When given, each
-   * subscribable match reports `active`; this asks the producer, so it costs
-   * one provider API call per returned type. */
-  match?: Record<string, string>;
-  /** With `match`: the connected account whose events are meant. It may be left out while the
-   * service has one account. */
-  account?: string;
+/** An event that Rome's services have, as `system:search_event_catalog` answers it.
+ * A routine waits for it with its `service`, its `name` as `event`, `args` that fit its
+ * `inputSchema`, and one of its `accounts`. */
+export interface CatalogEvent {
+  /** Who has it, such as `github`. */
+  service: string;
+  /** Its name in the service, such as `pull_request`. */
+  name: string;
+  /** When it happens and what its data holds. */
+  description: string;
+  /** Of the arguments that getting it takes, as JSON Schema. */
+  inputSchema: Record<string, unknown>;
+  /** The service's connected accounts, as the `account` of a call or a trigger names them.
+   * Empty while the service is not connected. */
+  accounts: string[];
 }
 
 export interface PollTrigger {
@@ -3336,14 +3307,6 @@ export interface EventPublisher {
      * one, each publish is a new event. */
     id?: string;
   }): Promise<{ accepted: true }>;
-}
-
-export interface EventCatalogReader {
-  search(
-    query: string,
-    limit: number,
-    options?: EventCatalogSearchOptions,
-  ): Promise<EventCatalogSearchResult>;
 }
 
 /** A system-initiated turn re-enters an established session rather than

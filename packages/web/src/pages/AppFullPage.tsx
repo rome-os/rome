@@ -9,6 +9,7 @@ import { AppChatButton } from "@/components/app-chat-button";
 import { RomeAppHost } from "@/components/rome-app-host";
 import { VisitorChatPage } from "@/components/visitor-chat/VisitorChat";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { inIosAppWebView } from "@/hooks/use-dashboard-activity";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useRecordAppOpened } from "@/hooks/use-recent-apps";
 import { useTheme } from "@/hooks/use-theme";
@@ -116,12 +117,15 @@ export default function AppFullPage() {
   const isGuardian = manifest?.bootstrap.caller?.kind === "guardian";
   useRecordAppOpened(appId, isGuardian && isTopLevel);
 
+  // The iOS app shows the app alone, with no chat over it, whoever asks.
+  const inIosApp = inIosAppWebView(window.navigator.userAgent);
   // The guardian or a member on a shared app's page chats with it in their own
   // app main chat, as from the app's dashboard page, never in a visitor chat.
   // Not inside a chat's side pane, which is that chat already.
   const member =
     manifest?.visitorChat === true &&
     isTopLevel &&
+    !inIosApp &&
     (isGuardian || manifest.dashboardAccessAllowed === true);
   const openAppChat = useOpenAppChat();
   // Signed in from a visitor chat's sign-in, which comes back with `?chat`, as
@@ -196,6 +200,7 @@ export default function AppFullPage() {
   const caller = manifest.bootstrap.caller;
   const visitorChat =
     manifest.visitorChat === true &&
+    !inIosApp &&
     caller?.kind !== "guardian" &&
     manifest.dashboardAccessAllowed !== true &&
     (caller?.kind === "visitor" ? manifest.callerAccessAllowed === true : true);

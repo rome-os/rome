@@ -244,6 +244,16 @@ describe("TaskEventCoalescer", () => {
     expect(s.flushes).toMatchObject([{ ids: ["a"] }]);
   });
 
+  it("flushes a change that is due soon after 2 s, with the quiet ones, and as no report awaited", async () => {
+    const s = setup();
+    s.coalescer.mark(quiet("a", "milestone:plan_set"));
+    await rs.advanceTimersByTimeAsync(1_000);
+    s.coalescer.mark({ ...quiet("a", "milestone:phase_done"), soon: true });
+    expect(s.coalescer.awaitingReport).toEqual([]);
+    await rs.advanceTimersByTimeAsync(URGENT_DELAY_MS);
+    expect(s.rendered).toEqual([["milestone:plan_set", "milestone:phase_done"]]);
+  });
+
   it("lets a quiet change ride along with the next urgent flush", async () => {
     const s = setup();
     s.coalescer.mark(quiet("a"));
@@ -333,13 +343,18 @@ describe("TaskEventCoalescer", () => {
     expect(s.gaveUp).toEqual([]);
   });
 
-  for (const arrival of ["during", "after"] as const) {
-    it(`tells an urgent change that comes ${arrival} a failed quiet turn without the retry wait`, async () => {
+  for (const [arrival, soon] of [
+    ["during", false],
+    ["after", false],
+    ["during", true],
+    ["after", true],
+  ] as const) {
+    it(`tells an urgent change that comes ${arrival} a failed ${soon ? "soon" : "quiet"} turn without the retry wait`, async () => {
       const s = setup();
       s.holdTurns();
       s.turnsRun(false);
-      s.coalescer.mark(quiet("a", "milestone:plan_set"));
-      await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS);
+      s.coalescer.mark({ ...quiet("a", "milestone:plan_set"), soon });
+      await rs.advanceTimersByTimeAsync(soon ? URGENT_DELAY_MS : QUIET_DELAY_MS);
       expect(s.flushes).toHaveLength(1);
       if (arrival === "during") s.coalescer.mark(urgent("a", "approval"));
       await s.endTurn();

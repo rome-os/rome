@@ -116,7 +116,7 @@ class ChatFixture(unittest.TestCase):
     def setUp(self):
         adb("shell", "am", "start", "-S", "-W", "-n", "cc.romeos.mobile.dev/cc.romeos.mobile.MainActivity",
             "--es", "localOrigin", self.origin, "--es", "localUser", "test", "--es", "localPassword", "mock")
-        self.chat = screen("Tasks", QUOTE, "Message")
+        self.chat = screen("More options", QUOTE, "Message")
 
 
 class ChatNavigationTest(ChatFixture):
@@ -142,7 +142,7 @@ class ChatNavigationTest(ChatFixture):
         adb("shell", "input", "keyevent", "BACK")
         results = self.search(screen("Close reply chain", "Open menu"))
         tap(results["Lisbon flights"][0])
-        self.assertNotIn("Close reply chain", screen("Tasks", QUOTE, "Message"))
+        self.assertNotIn("Close reply chain", screen("More options", QUOTE, "Message"))
 
     def test_search_opens_a_task_archived_after_the_search_and_keeps_the_query(self):
         results = self.search(self.chat)
@@ -160,7 +160,7 @@ class ChatNavigationTest(ChatFixture):
         adb("shell", "input", "keyevent", "BACK")
         self.assertNotIn("Close navigation menu", screen("Close reply chain"))
         adb("shell", "input", "keyevent", "BACK")
-        self.assertNotIn("Close reply chain", screen("Tasks", "Message"))
+        self.assertNotIn("Close reply chain", screen("More options", "Message"))
 
     def test_attachment_menu_keeps_the_keyboard_open(self):
         closed = self.chat["Attachment"][0]
@@ -187,6 +187,7 @@ class ChatNavigationTest(ChatFixture):
 
     def test_task_and_chat_composers_align_with_and_without_keyboard(self):
         main = self.composer_bottoms(self.chat)
+        tap(screen("More options")["More options"][0])
         tap(screen("Tasks")["Tasks"][0])
         tap(screen(TASK["name"])[TASK["name"]][0])
         task = self.composer_bottoms(screen("Back", "Message", "Attachment"))

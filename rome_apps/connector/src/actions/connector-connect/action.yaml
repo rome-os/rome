@@ -1,13 +1,24 @@
 name: connector_connect
 type: custom
 description: |
-  Connect a third-party toolkit (e.g. linear, googlecalendar, supabase, neon) so
-  its tools become usable in workflows and agent steps. GitHub, Slack, Gmail,
+  Connect a third-party toolkit so its tools become usable in workflows and agent
+  steps. The toolkits, by slug: googlecalendar (Calendar), googledrive (Drive),
+  googlesheets (Sheets), googledocs (Docs), googleslides (Slides), googleads
+  (Google Ads), dropbox (Dropbox), linear (Linear), discord (Discord), linkedin
+  (LinkedIn), metaads (Meta Ads), supabase (Supabase), neon (Neon), hubspot
+  (HubSpot), stripe (Stripe), freshdesk (Freshdesk), otter_ai_mcp (Otter.ai).
+  Once connected, call one with connector:connector_proxy. Otter.ai, and Freshdesk
+  wherever its tools cover the endpoint, go through connector:connector_search and
+  connector:connector_tool_execute instead. GitHub, Slack, Gmail,
   Outlook, Notion and Shopify are connected by Rome itself: for those, call the
   connect_service tool instead, never this action.
   For Composio toolkits, call connector:connector_connect per toolkit. If already
   connected, this reports so. Otherwise it shows the authorization card for the
   guardian to complete in the browser. Pass the toolkit slug.
+  The `<connections>` header shows what was connected as the turn started, but
+  what a call answers counts. A `connection_required {…}` error names the
+  service's `kind`, its `state` and how to `connect` it: the connect_service tool,
+  this action, or `settings`, the guardian's step in Settings → Connections.
 entry: ./index.ts
 complexity: simple
 speed: moderate

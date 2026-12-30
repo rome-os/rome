@@ -201,6 +201,27 @@ describe("a shared app's page", () => {
     expect(calls.filter((call) => call === "POST /api/concierge/chats")).toHaveLength(1);
   });
 
+  it.each([
+    ["a member", true],
+    ["a visitor", false],
+  ])("shows %s the app alone in the iOS app", async (_who, signedInMember) => {
+    member = signedInMember;
+    const agent = rs
+      .spyOn(navigator, "userAgent", "get")
+      .mockReturnValue("Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 RomeiOS/1.0.0");
+    try {
+      renderAt("/full/apps/notes?chat");
+      await screen.findByTestId("app-host");
+
+      expect(screen.queryByRole("button", { name: "Chat with Notes" })).toBeNull();
+      expect(where()).not.toContain("/chat/concierge-app-1");
+      expect(calls).not.toContain("POST /api/concierge/chats");
+      expect(calls.some((call) => call.includes("/api/visitor-chat/"))).toBe(false);
+    } finally {
+      agent.mockRestore();
+    }
+  });
+
   it("gives a visitor the visitor chat, which `?chat` opens", async () => {
     member = false;
     renderAt("/full/apps/notes");

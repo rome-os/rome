@@ -91,13 +91,13 @@ class HoldToTalkTest {
         val press = HoldPress(backgroundScope)
         press.begin(0) { true }
         press.move(Offset(5f, -8f))
-        assertEquals(Release.Tap, press.end(399))
+        assertEquals(Release.Tap, press.end(249))
         // A swipe that starts on the microphone takes the words back.
         press.begin(0) { true }
         press.move(Offset(0f, -90f))
         assertEquals(Release.Hold(Cancel), press.end(100))
         press.begin(0) { true }
-        advanceTimeBy(401)
+        advanceTimeBy(251)
         assertEquals(Send, press.target)
         press.move(Offset(-200f, -110f))
         assertEquals(Cancel, press.target)
@@ -112,7 +112,7 @@ class HoldToTalkTest {
         press.begin(0) { true }
         assertEquals(Release.Hold(Send), press.end(500))
         press.begin(0) { true }
-        advanceTimeBy(401)
+        advanceTimeBy(251)
         assertEquals(Release.Tap, press.end(100))
     }
 

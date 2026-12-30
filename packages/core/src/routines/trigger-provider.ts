@@ -20,6 +20,12 @@ export interface TriggerProvider {
   /** Stop watching for a specific routine. */
   deactivate(routineId: string): void;
 
-  /** Cleanup all watchers. */
+  /** The account that an active routine's trigger names was put in it just now. */
+  accountNamed?(routineId: string): void;
+
+  /** Why nothing may fire an active routine now, in words for an agent. Absent while it can. */
+  brokenReason?(routineId: string): string | undefined;
+
+  /** Cleanup all watchers, as Rome shuts down. */
   stop(): void;
 }

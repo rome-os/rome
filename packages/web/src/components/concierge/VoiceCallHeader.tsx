@@ -9,7 +9,7 @@ import {
   setCallMuted,
   useVoiceCallSelect,
 } from "@/lib/voice-conversation/call";
-import { callTime } from "@/lib/voice-conversation/call-time";
+import { callTime } from "@rome/api-types/call-time";
 import { HangUpIcon } from "./HangUpIcon";
 import { RomeMascot } from "./RomeMascot";
 

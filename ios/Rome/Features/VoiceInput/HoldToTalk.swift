@@ -112,7 +112,7 @@ final class HoldPress {
         case hold(ReleaseTarget)
     }
 
-    static let delay: Duration = .milliseconds(400)
+    static let delay: Duration = .milliseconds(250)
 
     /// Where letting go now would take the words; nil unless a hold is on.
     private(set) var target: ReleaseTarget?
@@ -148,8 +148,10 @@ final class HoldPress {
         self.hold = hold
         guard hold != nil else { return }
         if stayed { return startHold() }
-        timer = Task { [weak self, delay] in
-            try? await Task.sleep(for: delay)
+        // From the finger, not from when this task gets to run.
+        let due = ContinuousClock.now + max(.zero, delay - .seconds(Date.now.timeIntervalSince(time)))
+        timer = Task { [weak self] in
+            try? await Task.sleep(until: due, clock: .continuous)
             guard !Task.isCancelled else { return }
             self?.startHold()
         }
@@ -172,9 +174,8 @@ final class HoldPress {
     }
 
     /// The finger lifted, or the system took the touch: what it came to, nil
-    /// when it was dropped. Starting the microphone can hold up the main
-    /// thread for longer than the delay, and then the timer and the lift arrive
-    /// in either order, so the touch's own times decide. A finger that slides
+    /// when it was dropped. A busy main thread runs the timer and the lift in
+    /// either order, so the touch's own times decide. A finger that slides
     /// off before the delay takes the touch back, which drops the words.
     func end(at time: Date = .now) -> Release? {
         defer { finish(.up) }

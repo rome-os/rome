@@ -198,6 +198,8 @@ export interface AppDetailResponse {
 
 export interface AppInstallResponse extends AppDetailResponse {
   appId: string;
+  /** What the author of a `source` install should improve. None of it stops the install. */
+  warnings?: string[];
 }
 
 /**

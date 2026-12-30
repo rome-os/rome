@@ -9,12 +9,13 @@
 // that wakes the chat at each run until it is deleted.
 //
 // This module shapes the `system:create_routine` args from the parsed wake-up. The side
-// effects (reading the live thread context, subscribing to the event's source,
+// effects (reading the live thread context, subscribing to an app's event,
 // calling create_routine through the action engine) are injected by the
 // caller (`agent-session.ts`) so this stays testable without a running engine.
 
 import type { WakeUp } from "../agent/index.js";
 import type { ThreadContext } from "../core/types.js";
+import type { EventSource } from "./event-source.js";
 import type { Trigger } from "./types.js";
 
 /** The action the one-off routine fires: `system:resume_session` continues this
@@ -58,16 +59,22 @@ export interface DeferDeps {
    *  names none, and whether it follows the owner when their zone changes.
    *  Absent, UTC, fixed. */
   zoneOf?: (ownerKey: string | undefined) => Promise<{ tzid: string; floating: boolean }>;
-  /** Make sure an event wait can fire: subscribe through the app that
-   * declares the event, or confirm an undeclared event is known. Called
-   * before the routine is created; on `ok: false` no routine is created.
-   * Absent = no check. */
+  /** What to wait for, when the wait names its event by `eventName`. The source
+   * of an event of Rome's own services, which the routine then listens to; for any
+   * other, whether whoever declares it could subscribe, or a warning when no one
+   * declares a service's event. Called before the routine is created; on `ok: false`
+   * no routine is created. Absent = no check. */
   prepareEventWait?: (
     eventName: string,
     filter: { field: string; equals: string }[],
     account?: string,
   ) => Promise<
-    | { ok: true; subscription?: "existing" | "created"; warning?: string }
+    | {
+        ok: true;
+        source?: Omit<EventSource, "account">;
+        subscription?: "existing" | "created";
+        warning?: string;
+      }
     | { ok: false; error: string }
   >;
 }
@@ -95,11 +102,11 @@ export type DeferResult =
       waitingFor: string;
       /** When the wait ends without the event (ISO 8601), when it has a deadline. */
       deadline?: string;
-      /** For an app-declared event: whether the provider subscription was
+      /** For an event an app declares: whether the provider subscription was
        * already there or was created for this wait. */
       subscription?: "existing" | "created";
-      /** Set when the wait was created but may never fire, e.g. nothing has
-       * emitted the event since boot. */
+      /** Set when the wait was created but may never fire, as no one declares
+       * the event. */
       warning?: string;
       routineId?: string;
     };
@@ -182,17 +189,21 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
   }
 
   if (parsed.kind === "event") {
-    const { eventName, account, sourcePattern, filter } = parsed.event;
-    // Subscribe first: a routine on an event nothing delivers would wait forever.
-    const prepared = deps.prepareEventWait
-      ? await deps.prepareEventWait(eventName, filter ?? [], account)
-      : { ok: true as const };
+    const { eventName, service, event, args, account, sourcePattern, filter } = parsed.event;
+    // First: a routine on an event nothing delivers would wait forever.
+    const prepared =
+      deps.prepareEventWait && eventName !== undefined
+        ? await deps.prepareEventWait(eventName, filter ?? [], account)
+        : { ok: true as const };
     if (!prepared.ok) throw new Error(prepared.error);
     const data = await deps.createRoutine({
       name: parsed.name,
       trigger: {
         type: "event-bus" as const,
-        eventName,
+        ...(prepared.source ??
+          (eventName === undefined
+            ? { service, event, ...(args ? { args } : {}) }
+            : { eventName })),
         ...(account ? { account } : {}),
         ...(sourcePattern ? { sourcePattern } : {}),
         ...(filter?.length ? { filter } : {}),
@@ -221,7 +232,7 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
     return {
       ok: true,
       name: parsed.name,
-      waitingFor: eventName,
+      waitingFor: eventName ?? `${service}.${event}`,
       ...(parsed.deadlineMs !== undefined
         ? { deadline: new Date(parsed.deadlineMs).toISOString() }
         : {}),

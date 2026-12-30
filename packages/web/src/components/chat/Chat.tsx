@@ -1,10 +1,15 @@
 import { openCodeCandidate } from "@rome/api-types/models";
+import { MAX_MESSAGE_UPLOAD_BYTES } from "@rome/api-types/uploads";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ConciergeChatConnection } from "@rome/api-types/concierge";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
 import { ConnectionChatContext, platformName } from "@/lib/connection-chat";
 import { markChatSessionReadInCache } from "@/hooks/use-chat-sessions";
-import { CONCIERGE_CHAT_ID, markConciergeChatReadInCache } from "@/hooks/use-concierge";
+import {
+  CONCIERGE_CHAT_ID,
+  markConciergeChatReadInCache,
+  refreshTopicChats,
+} from "@/hooks/use-concierge";
 import {
   cardKey,
   chatCardSettledSchema,
@@ -35,8 +40,9 @@ import {
   ArrowDown,
   ArrowLeft,
   Cpu,
-  FileOutput,
+  Files,
   FolderOpen,
+  ListChecks,
   MessagesSquare,
   PanelRightOpen,
   Pencil,
@@ -121,6 +127,8 @@ import {
 } from "@/components/chat/reply/reply-draft";
 import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
+import { uploadsTooLarge } from "@/components/chat/composer/use-pending-attachments";
+import { attachPictures } from "@/components/chat/reply/picture-quote";
 import { FileAskRomeContext, type FileAskRomeTarget } from "@/components/file-ask-rome";
 import {
   ASK_ROME_COMMENT_EVENT,
@@ -205,7 +213,7 @@ import {
 } from "./outputs/chat-outputs";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
-import { foldersStored } from "@/components/concierge/chat-settings-saves";
+import { foldersStored, queueSave } from "@/components/concierge/chat-settings-saves";
 import { ConciergeQuickBar } from "@/components/concierge/quick-bar/ConciergeQuickBar";
 import { refreshChatSettings } from "@/components/concierge/quick-bar/use-working-folders";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
@@ -253,6 +261,7 @@ import {
   type PostTurnResult,
   pinSession,
   renameSession,
+  updateChatSettings,
   updateSessionModel,
 } from "@/lib/chat-api";
 import { emitChatReconnected, emitSessionsChanged, useArchiveSession } from "@/lib/session-events";
@@ -539,7 +548,7 @@ export interface ChatProps {
   /**
    * Whether this app chat is its app's app main chat
    * (docs/domains/chats.md#app-main-chat): its header shows the app, and it
-   * is never archived or deleted.
+   * is never deleted.
    */
   appMainChat?: boolean;
   /**
@@ -1003,6 +1012,9 @@ export function Chat({
     (!isForkChat || onConnection) &&
     !openCodeCandidate(storedModelSelection);
 
+  // Until the chat loads, it may be one on OpenCode, which takes no files.
+  const textOnlyChat = sessionLoading || !!openCodeCandidate(storedModelSelection);
+
   // Ordered, unique turn ids of the main session — the selectable share unit.
   const mainTurnIds = useMemo(() => {
     const ids: string[] = [];
@@ -1317,7 +1329,7 @@ export function Chat({
     focusComposer: () => composerRef.current?.focus(),
   });
 
-  // Share chat picks every turn in a common chat. A Concierge chat holds its
+  // Share picks every turn in a common chat. A Concierge chat holds its
   // owner's private history, so there it starts with none picked. Turns are
   // picked on the chat itself, so a reply chain in focus closes first.
   // Then to the newest message, where the guardian's words grow.
@@ -2600,12 +2612,43 @@ export function Chat({
       const omitSources =
         !!openCodeCandidate(snapshot.largeModelSelection ?? storedModelSelection) ||
         (!concierge && !!mainSessionId && (sessionLoading || !sessionKind));
+      // Concierge hands work to task chats, which see their own workspace.
+      // An app chat sends only its app's tab, whose page its header links.
+      // Read before the pictures load: another chat may be open after.
+      const ws = concierge
+        ? appChatId
+          ? appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
+          : null
+        : snapshotWorkspaceForSend(workspaceContextRegistry);
+      let pictures: Awaited<ReturnType<typeof attachPictures>>;
+      try {
+        pictures = await attachPictures(
+          snapshot.comments ?? [],
+          snapshot.uploads.map((upload) => upload.file.name),
+          controls.signal,
+        );
+      } catch (error) {
+        if (!controls.signal?.aborted && mainSessionIdRef.current === sendingSessionId)
+          setStreamError(t("comment.pictureUnreadable"));
+        throw error;
+      }
+      const files = [...snapshot.uploads.map((upload) => upload.file), ...pictures.files];
+      // The composer checked its attachments before the pictures joined them.
+      if (pictures.files.length > 0 && uploadsTooLarge(files.map((file) => ({ file })))) {
+        const limit = Math.round(MAX_MESSAGE_UPLOAD_BYTES / (1024 * 1024));
+        if (mainSessionIdRef.current === sendingSessionId)
+          setStreamError(t("composer.uploadsTooLarge", { limit }));
+        throw new Error("Too large to send");
+      }
       const { text: sentText, comments } = foldSourcedComments(
         snapshot.text,
-        snapshot.comments ?? [],
+        pictures.comments,
         omitSources,
       );
-      const baseOptimisticText = buildOptimisticUserText(sentText, snapshot.uploads);
+      const baseOptimisticText = buildOptimisticUserText(
+        sentText,
+        files.map((file) => ({ file })),
+      );
       // Mirror the server's persisted form for a structured skill turn
       // (`/<name> task`) so the optimistic row matches what the reload shows.
       const optimisticText = snapshot.skillName
@@ -2650,16 +2693,7 @@ export function Chat({
             }
           }
           if (comments.length > 0) formData.set("comments", commentFormField(comments));
-          for (const upload of snapshot.uploads) {
-            formData.append("files", upload.file);
-          }
-          // Concierge hands work to task chats, which see their own workspace.
-          // An app chat sends only its app's tab, whose page its header links.
-          const ws = concierge
-            ? appChatId
-              ? appTabOnly(snapshotWorkspaceForSend(workspaceContextRegistry), appChatId)
-              : null
-            : snapshotWorkspaceForSend(workspaceContextRegistry);
+          for (const file of files) formData.append("files", file);
           if (ws) formData.set("workspace", JSON.stringify(ws));
           // The turn reads the chat's working folders, so one just changed is
           // stored first, and a change that failed holds the message back.
@@ -2669,7 +2703,7 @@ export function Chat({
           // POST returns JSON `{ turnId }`. SSE lives on a
           // separate GET keyed by turnId.
           const accepted = await postSessionTurn(sendingSessionId, formData, {
-            onUploadProgress: snapshot.uploads.length ? controls.onUploadProgress : undefined,
+            onUploadProgress: files.length ? controls.onUploadProgress : undefined,
             signal: controls.signal,
           });
           return accepted;
@@ -2677,7 +2711,7 @@ export function Chat({
         optimisticContent,
         // A text-only send shows its bubble at once. An upload keeps its text
         // in the composer until the server accepts it, so its bubble waits too.
-        snapshot.uploads.length === 0 ? snapshot.inputId : undefined,
+        files.length === 0 ? snapshot.inputId : undefined,
       );
     },
     [
@@ -2900,8 +2934,11 @@ export function Chat({
   // file's sheet, puts its comment in this chat's own composer, a task chat's
   // in the side pane too. A chat not made yet takes none.
   const ownFileAskRome = useMemo<FileAskRomeTarget | null>(
-    () => (mainSessionId && addComment ? { add: (comment) => addComment(comment) } : null),
-    [mainSessionId, addComment],
+    () =>
+      mainSessionId && addComment
+        ? { add: (comment) => addComment(comment), textOnly: textOnlyChat }
+        : null,
+    [mainSessionId, addComment, textOnlyChat],
   );
   const setPaneCollapsed = toolTrace.setPaneCollapsed;
   useEffect(() => {
@@ -3076,9 +3113,9 @@ export function Chat({
   const workspaceStore = useContext(WorkspaceStoreContext);
 
   const conciergeActivity = useConciergeActivity(concierge ? (mainSessionId ?? null) : null);
-  // The header's Tasks button opens the chat's task list: what runs for it.
+  // The header's ⋯ menu opens the chat's task list: what runs for it.
   const taskList = useTaskList(concierge ? (mainSessionId ?? null) : null);
-  // A dot on the header's Tasks button says a task chat needs its owner.
+  // A dot on the quick bar's Tasks says a task chat needs its owner.
   const { needsYou: tasksNeedYou } = useChatTaskList(concierge ? (mainSessionId ?? null) : null);
   // On a narrow screen the task list's sheet covers the composer.
   useEffect(() => {
@@ -3171,15 +3208,26 @@ export function Chat({
     workspaceEventBus?.emit("projects:opened", { paths: [logical], force: true });
     workspaceStore?.set("followTargetPath", logical);
   };
-  // The header's ⋯ menu, in three parts: what opens in the side pane (Outputs,
-  // the chosen project), what is done to the
+  // The header's ⋯ menu, in three parts: what opens in the side pane (Tasks,
+  // Outputs, the chosen project), what is done to the
   // chat (the main chat is only shared), and the model its next turn runs,
   // where no quick bar names it.
-  // Its Tasks have a button of their own beside it.
   const opens: HeaderMenuItem[] = [
+    // A Concierge chat's tasks; an ordinary chat, or any Concierge chat
+    // before its first message, has none.
+    ...(concierge && !conciergeEmpty
+      ? [
+          {
+            key: "tasks",
+            icon: <ListChecks />,
+            label: t("concierge.menu.tasks"),
+            run: () => taskList.open(),
+          },
+        ]
+      : []),
     {
       key: "outputs",
-      icon: <FileOutput />,
+      icon: <Files />,
       label: t("concierge.menu.outputs"),
       run: () => outputsPane.open(),
     },
@@ -3210,27 +3258,28 @@ export function Chat({
   const actions: HeaderMenuItem[] = connection
     ? connectionActions
     : [
-        // A Concierge chat is renamed in the chat list.
-        ...(concierge
-          ? []
-          : [
+        // Only a topic chat is pinned, and an archived one shows no pin.
+        ...(isTopicChat && mainSessionId && !isArchived ? [pinItem] : []),
+        // As in the chat list: the main chat, an app main chat and an archived
+        // topic chat keep their names.
+        ...(!concierge || (isTopicChat && mainSessionId && !isArchived && !appMainChat)
+          ? [
               {
                 key: "rename",
                 icon: <Pencil />,
                 label: t("recentChats.rename", { ns: "common" }),
                 run: () => setRenameOpen(true),
               },
-            ]),
-        // Only a topic chat is pinned, and an archived one shows no pin.
-        ...(isTopicChat && mainSessionId && !isArchived ? [pinItem] : []),
+            ]
+          : []),
         {
           key: "share",
           icon: <Share2 />,
-          label: t("share.title", "Share chat"),
+          label: t("chatHeader.share"),
           run: () => enterShareMode(),
         },
-        // The main chat and an app main chat stay.
-        ...(isMainChat || appMainChat
+        // The main chat stays. An app main chat is archived, and never deleted.
+        ...(isMainChat
           ? []
           : [
               isArchived
@@ -3246,13 +3295,17 @@ export function Chat({
                     label: t("navbar.archive"),
                     run: () => void topicArchive.archive(),
                   },
-              {
-                key: "delete",
-                icon: <Trash2 />,
-                label: t("navbar.delete"),
-                destructive: true,
-                run: () => setDeleteConfirmOpen(true),
-              },
+              ...(appMainChat
+                ? []
+                : [
+                    {
+                      key: "delete",
+                      icon: <Trash2 />,
+                      label: t("navbar.delete"),
+                      destructive: true,
+                      run: () => setDeleteConfirmOpen(true),
+                    },
+                  ]),
             ]),
       ];
   const headerMenu: HeaderMenu = {
@@ -3380,13 +3433,6 @@ export function Chat({
               : callOffered
                 ? { start: () => composerRef.current?.startVoiceConversation?.() }
                 : undefined
-          }
-          // A Concierge chat's tasks; an ordinary chat, or any Concierge chat
-          // before its first message, has none.
-          tasks={
-            concierge && !conciergeEmpty
-              ? { needsYou: tasksNeedYou, open: () => taskList.open() }
-              : undefined
           }
           menu={mainSessionId ? headerMenu : undefined}
         />
@@ -3686,7 +3732,10 @@ export function Chat({
                       />
                     </ScrollArea>
                     {/* The chat under a reply chain in focus takes no comments. */}
-                    <AskRomeSelection root={chain.focus ? null : scrollerEl} />
+                    <AskRomeSelection
+                      root={chain.focus ? null : scrollerEl}
+                      pictures={!textOnlyChat}
+                    />
                     {chain.focus ? (
                       <ChainFocusLayer
                         focus={chain.focus}
@@ -3974,10 +4023,22 @@ export function Chat({
                 setRenameOpen(false);
                 const name = value.trim();
                 if (!name || name === sessionName?.trim()) return;
-                // The chat list and this header read the name again.
-                void renameSession(mainSessionId, name)
-                  .catch(() => undefined)
-                  .then(emitSessionsChanged);
+                // After a name still being saved, so the later one stays.
+                queueSave(mainSessionId, "name", async () => {
+                  const save = concierge
+                    ? updateChatSettings(mainSessionId, { name })
+                    : renameSession(mainSessionId, name);
+                  const stored = await save.then(
+                    () => true,
+                    () => false,
+                  );
+                  if (!stored) toast.error(t("recentChats.renameFailed", { ns: "common" }));
+                  // The chat list and this header read the name again. The list
+                  // hears the event only while it is open.
+                  if (concierge) void refreshTopicChats(queryClient);
+                  emitSessionsChanged();
+                  return stored;
+                });
               }}
             />
           ) : null}

@@ -27,6 +27,14 @@ const READY_WAIT_MS = 2 * 60_000;
 const READY_POLL_MS = 5_000;
 /** How long the Concierge of the chat Connect was pressed in waits to hear what Rome posted. */
 const TELL_WAIT_MS = 10_000;
+/** How long the guardian is likely still on the platform's page, such as
+ *  picking repositories on GitHub right after signing in. Rome looks less often
+ *  after it, and goes on without a platform that never answered in it. */
+const REACH_SOON_MS = 10 * 60_000;
+const REACH_LATER_POLL_MS = 60_000;
+/** How long a chat Rome told of an account still counts as told, for a client
+ *  that sees the same account connect a little later. */
+const TOLD_MS = 60_000;
 /** The most introduced accounts kept; the oldest go first. */
 const MAX_INTRODUCED = 500;
 
@@ -76,6 +84,10 @@ export interface ConnectionIntrosDeps {
   settings: Pick<SettingsRepository, "get" | "set">;
   /** Whether Rome still has the connection, working or not. */
   stillConnected: (connection: { kind: string; connectionId: string }) => boolean;
+  /** The kind whose account reaches nothing until the guardian finishes on its
+   *  platform, as Rome's GitHub App with no repository picked. `isNothing`
+   *  answers null while the platform has not said. */
+  reach?: { kind: string; isNothing: (connectionId: string) => Promise<boolean | null> };
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   readyWaitMs?: number;
@@ -105,6 +117,9 @@ function introText(label: string, intro: ConnectionIntro, language: string | nul
 export class ConnectionIntros {
   readonly #deps: ConnectionIntrosDeps;
   #writes: Promise<unknown> = Promise.resolve();
+  /** The chats Rome itself tells of a kind it waits for: the connections it
+   *  waits for now, and until when one that is done counts. */
+  readonly #telling = new Map<string, { waits: Set<string>; until: number }>();
 
   constructor(deps: ConnectionIntrosDeps) {
     this.#deps = deps;
@@ -148,10 +163,13 @@ export class ConnectionIntros {
     const { service } = this.#deps;
     // A device's capability is the guardian's, whoever's phone reported it.
     const owner = account.device ? GUARDIAN_OWNER : (account.owner ?? GUARDIAN_OWNER);
-    const fromChat =
+    const liveChat = async () =>
       account.fromChat && (await service.ownerOfLiveChat(account.fromChat)) === owner
         ? account.fromChat
         : null;
+    if (!(await this.#reaches(account, await liveChat()))) return "none";
+    // The wait can take long: the chat may be gone since.
+    const fromChat = await liveChat();
     // The Concierge there goes on as soon as Rome knows what it posted, and
     // without `shown` once that takes longer, such as while a follow's source
     // gets ready, or when posting failed.
@@ -173,6 +191,59 @@ export class ConnectionIntros {
     } finally {
       clearTimeout(timer);
     }
+  }
+
+  /** Whether Rome itself tells `chatId` of `kind` after a wait, or just did, so
+   *  a client that saw it connect has nothing to tell. */
+  tells(chatId: string, kind: string): boolean {
+    const telling = this.#telling.get(`${chatId} ${kind}`);
+    if (!telling) return false;
+    const { stillConnected } = this.#deps;
+    return (
+      this.#now() < telling.until ||
+      [...telling.waits].some((connectionId) => stillConnected({ kind, connectionId }))
+    );
+  }
+
+  /**
+   * Waits until the account reaches something. False once it is disconnected,
+   * or while another wait for it runs: there is nothing to say then. A
+   * platform that never answered does not hold the account back. `fromChat` is
+   * the chat Rome tells then.
+   */
+  async #reaches(account: ConnectedAccount, fromChat: string | null): Promise<boolean> {
+    const { reach, stillConnected } = this.#deps;
+    const { kind, connectionId } = account;
+    if (!connectionId || kind !== reach?.kind) return true;
+    for (const [key, { waits, until }] of this.#telling)
+      if (waits.size === 0 && this.#now() >= until) this.#telling.delete(key);
+    const key = `${fromChat} ${kind}`;
+    const telling = this.#telling.get(key) ?? { waits: new Set(), until: 0 };
+    // The first wait introduces the account; a later sign-in to it adds nothing.
+    if (telling.waits.has(connectionId)) return false;
+    telling.waits.add(connectionId);
+    this.#telling.set(key, telling);
+    const soon = this.#now() + REACH_SOON_MS;
+    let answered = false;
+    let reached = false;
+    try {
+      for (;;) {
+        const nothing = await reach.isNothing(connectionId).catch(() => null);
+        if (!stillConnected({ kind, connectionId })) return false;
+        answered ||= nothing !== null;
+        const late = this.#now() >= soon;
+        reached = nothing === false || (late && !answered);
+        if (reached) return true;
+        await this.#sleep(late ? REACH_LATER_POLL_MS : READY_POLL_MS);
+      }
+    } finally {
+      telling.waits.delete(connectionId);
+      if (reached) telling.until = this.#now() + TOLD_MS;
+    }
+  }
+
+  #sleep(ms: number): Promise<void> {
+    return this.#deps.sleep?.(ms) ?? new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   async #introduce(
@@ -263,7 +334,6 @@ export class ConnectionIntros {
 
   /** Waits until the mailbox can be followed, and answers its address; null when it cannot be in time. */
   async #mailboxReady(source: string, connectionId: string): Promise<string | null> {
-    const sleep = this.#deps.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
     const deadline = this.#now() + (this.#deps.readyWaitMs ?? READY_WAIT_MS);
     for (;;) {
       const following = this.#deps.following();
@@ -271,7 +341,7 @@ export class ConnectionIntros {
       if (now?.status === "ready") return now.target;
       // A provider that failed to answer lists no source, so "none" can pass too.
       if (this.#now() >= deadline) return null;
-      await sleep(READY_POLL_MS);
+      await this.#sleep(READY_POLL_MS);
     }
   }
 }

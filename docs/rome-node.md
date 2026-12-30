@@ -1061,6 +1061,53 @@ Signing out, and a sign-in to Rome Cloud, empty the log, turn every switch off
 again and leave every connection not connected, Sync with Rome included, so
 nothing of one account carries over to the next. The Health data already on the Rome stays there until Delete uploaded data.
 
+## Android phone
+
+The Android app (`android/`) connects the phone the same way as the
+[iPhone](#iphone): the same sign-in, Gateway connection, limits, errors, Live access
+switches, audit log and report, with `platform: "android"`. Its settings say
+**This phone**, or **This tablet** on a tablet. It has two capabilities, Calendar and Device.
+
+Unlike the iPhone, it stays online in the background and with the screen locked while a Live
+access is on, and a notification says so where the app may show one. It goes offline when
+the last Live access is turned off, on sign-out, or when the user swipes the app out of
+Recents or force stops it, and comes back when the app is opened. Rome does not keep the
+phone from sleeping, so a sleeping phone may answer late, and after a drop it may be offline
+until it next wakes. Replaced by another connection (4002), it waits and connects again as
+the desktop does.
+
+`device.status` answers with the iPhone's fields. Android differs in three values:
+
+- `batteryState` can also be `not_charging`: plugged in, but held at a charge limit.
+- `constrained` means that Data Saver holds back a metered network.
+- `thermalState` is left out before Android 10, which does not tell it.
+
+Calendar is not the iPhone's. It gives the Agent Android's own calendar API,
+[`CalendarContract`](https://developer.android.com/reference/android/provider/CalendarContract),
+with its URIs, columns and constants, and adds no meaning of its own:
+
+- `calendar.query` is `ContentResolver.query`: `uri`, `projection`, `selection`,
+  `selectionArgs`, `sortOrder`, and `limit` (200 rows by default, 1,000 at most). It answers
+  with `rows`, without the columns that are null, `more` when there are others, and the
+  phone's `timeZone`.
+- `calendar.apply_batch` is `ContentResolver.applyBatch`: `operations`, each an `insert`,
+  `update` or `delete` with its `uri`, `values`, `selection`, `selectionArgs`,
+  `expectedCount` and `valueBackReferences`. All of them are done or none. It answers with
+  `results`, a `uri` or a `count` for each.
+
+A URI outside `content://com.android.calendar` is refused with `invalid_args`. What the
+calendar store refuses comes back as `calendar_failed` with Android's own words. Times are
+Android's milliseconds in UTC. The description of `apply_batch` tells the Agent how one
+occurrence, this and later ones, and a move to another calendar are done, since Android's
+reference does not. An event's `_id` belongs to one phone.
+
+Connecting asks for Android's calendar permission. Without it the calendar stays unconnected,
+and taking it away later disconnects it.
+
+The calendar syncs with the Rome as the iPhone's does, when the app is opened or comes to the
+front and after an Agent changes an event: Android has no background sync of its own yet. A synced event's `id` is its `_id` on the phone that sent it, and
+`occurrence` its `begin` there, so the actions can name the same one on that phone.
+
 ## Binary frames
 
 Gateway also relays binary WebSocket messages. One binary message is one frame,

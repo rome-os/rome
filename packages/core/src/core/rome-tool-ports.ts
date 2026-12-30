@@ -14,6 +14,7 @@ import {
 } from "../agent/index.js";
 import type { ToolTurn } from "../apps/actions/agent-tool.js";
 import type { ActionEngine } from "../apps/actions/engine.js";
+import { OLDER_ACTIONS } from "../apps/actions/older-actions.js";
 import {
   type Action,
   type ActionRegistry,
@@ -27,6 +28,7 @@ import type { EventSources } from "../events/event-sources.js";
 import { chatRoutineKeyForToolUse } from "../routines/chat-routine-key.js";
 import type { CreateRoutineDeps } from "../routines/create.js";
 import { runDefer } from "../routines/defer.js";
+import type { ServiceEvents } from "../routines/event-source.js";
 import {
   proposeRoutineTools,
   type RoutineActivationGate,
@@ -67,6 +69,8 @@ export interface RomeToolPortsDeps {
    *  When absent, an event wait is created without any check. */
   eventSources?: EventSources;
   eventAccountFor?: CreateRoutineDeps["eventAccountFor"];
+  /** Which event of a service a routine's trigger means. */
+  eventMeant?: ServiceEvents["meant"];
   /** Whose a dashboard chat is, for a wake scheduled in one. */
   webchatRepo?: Pick<WebChatRepository, "getSession">;
   /** The tools Rome adds for an agent. When absent, a session carries none. */
@@ -160,23 +164,25 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
 
   const canonicalOf = (name: string) => actionRegistry.getCanonicalName?.(name) ?? name;
 
+  const described = async (turn: TurnFacts): Promise<AgentAction[]> => {
+    const thread = turn.threadContext();
+    const caller = { actor: turn.actor() as SessionActor | undefined, channelContext: thread };
+    const offered = await Promise.all(
+      permittedActions(turn).map(async (action) => {
+        const { name } = action.config;
+        if (deps.offeredTo && !deps.offeredTo(name, caller)) return [];
+        const connectedService = deps.connectedServiceOf?.(name, thread);
+        return [{ ...toAgentAction(action), ...(connectedService ? { connectedService } : {}) }];
+      }),
+    );
+    return offered.flat();
+  };
+
   const actions: AgentActions = {
-    list: async (turn) => {
-      const thread = turn.threadContext();
-      const caller = { actor: turn.actor() as SessionActor | undefined, channelContext: thread };
-      const offered = await Promise.all(
-        permittedActions(turn).map(async (action) => {
-          const { name } = action.config;
-          if (deps.offeredTo && !deps.offeredTo(name, caller)) return [];
-          const connectedService = deps.connectedServiceOf?.(name, thread);
-          return [{ ...toAgentAction(action), ...(connectedService ? { connectedService } : {}) }];
-        }),
-      );
-      return offered.flat();
-    },
+    list: async (turn) => (await described(turn)).filter(({ name }) => !OLDER_ACTIONS.has(name)),
     find: async (turn, name) => {
       const canonical = canonicalOf(name);
-      return (await actions.list(turn)).find((action) => action.name === canonical);
+      return (await described(turn)).find((action) => action.name === canonical);
     },
     appOf: (name) => {
       const metadata = actionRegistry.getMetadata?.(name);
@@ -293,8 +299,11 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
     },
     accountToName: (actionName, args, account) =>
       actionRegistry.accountToName?.(actionName, args, account) ?? null,
-    eventAccountError: (eventName, account) =>
-      deps.eventAccountFor?.(eventName, account).error ?? null,
+    eventError: (trigger) => {
+      const event = deps.eventMeant?.(trigger);
+      if (event && "error" in event) return event.error;
+      return deps.eventAccountFor?.(trigger.eventName, trigger.account).error ?? null;
+    },
     // The live turn's id is the one the webchat drain sees on its handle.
     routineKeyFor: (toolUseId) => {
       const turnId = turn.turnId();

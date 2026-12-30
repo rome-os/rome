@@ -6,11 +6,7 @@ import { afterEach, beforeAll, describe, expect, it, rs } from "@rstest/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { toast } from "sonner";
 import i18n from "@/i18n";
-import {
-  INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS,
-  type ApiConnection,
-  type ConnectHint,
-} from "@/lib/connections-api";
+import { type ApiConnection, type ConnectHint } from "@/lib/connections-api";
 import { kindsOf } from "@/test/kinds";
 import { connectionOf, named, renderService } from "@/test/service-page";
 
@@ -403,99 +399,6 @@ describe("a service the guardian signs in to", () => {
     expect(screen.getByText("Not configured on this host.")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Reconnect Gmail" })).toBeNull();
     expect(screen.getByRole("button", { name: "Disconnect Gmail" })).toBeTruthy();
-  });
-});
-
-describe("Rome's GitHub App in the desktop shell", () => {
-  const INSTALL = "https://github.com/apps/rome-os/installations/new";
-  const app = (connected: boolean, installations: number | null, setup?: string): ApiConnection =>
-    connectionOf("github_app", {
-      state: connected ? "working" : null,
-      grant: "user",
-      setup,
-      install: { url: INSTALL, installations },
-    });
-  /** The callback runs in the system browser, so this page hears the setup end. */
-  const finishes = () =>
-    stubFetch(() => state({ status: "done", grant: { connectionId: "conn-1" } }));
-  /** The page, open while the setup it showed connects the account. */
-  async function connects(installations: number | null) {
-    const open = stubOpen();
-    finishes();
-    const onRefresh = rs.fn();
-    const { show } = renderService("github_app", [app(false, null, "setup")], { onRefresh });
-    await waitFor(() => expect(onRefresh).toHaveBeenCalled());
-    show([app(true, installations)]);
-    return { open, show };
-  }
-  const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 50))));
-
-  it("goes on to GitHub's install page once the app connects and reaches nothing", async () => {
-    inDesktopShell();
-    const { open } = await connects(0);
-    await waitFor(() => expect(open).toHaveBeenCalledWith(INSTALL));
-    expect(open).toHaveBeenCalledTimes(1);
-  });
-
-  it("goes on when the count arrives later, but not after the quick reads of it end", async () => {
-    inDesktopShell();
-    const soon = await connects(null);
-    expect(soon.open).not.toHaveBeenCalled();
-    soon.show([app(true, 0)]);
-    await waitFor(() => expect(soon.open).toHaveBeenCalledWith(INSTALL));
-    cleanup();
-
-    rs.useFakeTimers();
-    try {
-      const open = stubOpen();
-      const { show } = renderService("github_app", [app(false, null, "setup")]);
-      await act(async () => void (await rs.advanceTimersByTimeAsync(0)));
-      show([app(true, null)]);
-      await act(
-        async () => void (await rs.advanceTimersByTimeAsync(INSTALLATIONS_UNKNOWN_RETRY_WINDOW_MS)),
-      );
-      show([app(true, 0)]);
-      expect(open).not.toHaveBeenCalled();
-    } finally {
-      rs.useRealTimers();
-    }
-  });
-
-  it("stays once the app is installed, also when it is uninstalled later", async () => {
-    inDesktopShell();
-    const { open, show } = await connects(1);
-    show([app(true, 0)]);
-    await settle();
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it("goes on when the list has the account before the setup's last poll", async () => {
-    inDesktopShell();
-    const open = stubOpen();
-    parkedAt("app");
-    const { show } = renderService("github_app", [app(false, null)]);
-    fireEvent.click(screen.getByRole("button", { name: /^Connect GitHub/ }));
-    await waitFor(() => expect(open).toHaveBeenCalledWith("https://broker/authorize?state=app"));
-    show([app(true, 0)]);
-    await waitFor(() => expect(open).toHaveBeenCalledWith(INSTALL));
-  });
-
-  it("stays when another browser connected the account, or none did just now", async () => {
-    inDesktopShell();
-    const open = stubOpen();
-    const { show } = renderService("github_app", [app(false, null)]);
-    show([app(true, 0)]);
-    await settle();
-    cleanup();
-    renderService("github_app", [app(true, 0)]);
-    await settle();
-    expect(open).not.toHaveBeenCalled();
-  });
-
-  it("leaves the step to the callback tab in a browser", async () => {
-    const { open } = await connects(0);
-    await settle();
-    expect(open).not.toHaveBeenCalled();
   });
 });
 

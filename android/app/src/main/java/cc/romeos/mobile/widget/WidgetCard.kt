@@ -22,9 +22,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,7 +75,8 @@ import kotlinx.serialization.json.doubleOrNull
  * event through `onEvent`, which goes to core; the card locks once core says the press
  * answered the agent, opens a link core returns, and shows a refusal under the card.
  * `bind` fills the data model from the app's API (`read`) each time the card shows and
- * after each press on a card the agent does not wait on.
+ * after each press on a card the agent does not wait on. `progress` says under the card what
+ * a press is waiting for.
  */
 @Composable
 fun WidgetCard(
@@ -83,6 +87,7 @@ fun WidgetCard(
     read: suspend (path: String) -> JsonElement?,
     modifier: Modifier = Modifier,
     answer: JsonElement? = null,
+    progress: String? = null,
 ) {
     val model = remember(ui) { WidgetModel(ui) }
     // Saved, not only remembered: the list drops a row that scrolls far off screen, and the
@@ -100,6 +105,7 @@ fun WidgetCard(
     }
     val scope = rememberCoroutineScope()
     val open = openLink()
+    val connectDevice = LocalDeviceConnect.current
     val failed = stringResource(R.string.card_press_failed)
     val context = Draw(
         model = model,
@@ -111,8 +117,17 @@ fun WidgetCard(
             busy = true
             error = null
             scope.launch {
-                val reply = onEvent(name, eventContext)
+                var reply = onEvent(name, eventContext)
                 busy = false
+                // A device connection's link is this app's own sheet, not a page. Its card stays
+                // usable meanwhile, and once connected checks: core reads the phone's report.
+                val connected = reply.open?.let { connectDevice(it) }
+                if (connected != null) {
+                    if (!connected || busy || locked) return@launch
+                    busy = true
+                    reply = onEvent("check", eventContext)
+                    busy = false
+                }
                 when {
                     !reply.ok -> error = reply.error ?: failed
                     // Only an answer ends the card: a link (Connect) leaves it open for its next press.
@@ -135,11 +150,19 @@ fun WidgetCard(
                 else -> R.string.answered
             }
             Text(stringResource(label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (progress != null) {
+            Text(progress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         }
     }
 }
+
+/**
+ * Connects this phone for a card whose link names one of its connections (`/connections/device/…`):
+ * whether the guardian did. Null for any other link, which opens as a page. The app sets it.
+ */
+val LocalDeviceConnect = staticCompositionLocalOf<suspend (link: String) -> Boolean?> { { null } }
 
 /** What drawing one card needs: its components, its data, and what a press does. */
 private class Draw(
@@ -205,7 +228,8 @@ private class Draw(
             "caption" -> MaterialTheme.typography.bodySmall
             else -> MaterialTheme.typography.bodyMedium
         }
-        val color = if (c.s("variant") == "caption") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+        // The card's own color, or, for a button's label, the button's.
+        val color = if (c.s("variant") == "caption") MaterialTheme.colorScheme.onSurfaceVariant else LocalContentColor.current
         val href = c.s("href")?.takeIf(WidgetModel::isHref)
         val open = openLink()
         val line = @Composable {
@@ -397,10 +421,11 @@ private class Draw(
         val ok = enabled && WidgetModel.passes(c["checks"], data, scope)
         val press = { fire(name, WidgetModel.context(event["context"], data, scope)) }
         val label = @Composable { c.s("child")?.let { Component(it, scope) } }
+        val quiet = MaterialTheme.colorScheme.onSurface
         when (c.s("variant")) {
             "primary" -> Button(onClick = press, enabled = ok) { label() }
-            "borderless" -> TextButton(onClick = press, enabled = ok) { label() }
-            else -> OutlinedButton(onClick = press, enabled = ok) { label() }
+            "borderless" -> TextButton(onClick = press, enabled = ok, colors = ButtonDefaults.textButtonColors(contentColor = quiet)) { label() }
+            else -> OutlinedButton(onClick = press, enabled = ok, colors = ButtonDefaults.outlinedButtonColors(contentColor = quiet)) { label() }
         }
     }
 

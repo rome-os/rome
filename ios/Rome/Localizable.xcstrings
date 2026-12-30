@@ -419,6 +419,16 @@
         }
       }
     },
+    "Allow the microphone to talk with Rome" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许使用麦克风，就能和 Rome 语音对话"
+          }
+        }
+      }
+    },
     "Incorrect PIN. Attempts left: %lld" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1903,16 +1913,6 @@
         }
       }
     },
-    "An app that…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "一个能……的应用"
-          }
-        }
-      }
-    },
     "Answered" : {
       "localizations" : {
         "zh-Hans" : {
@@ -1939,16 +1939,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "应用"
-          }
-        }
-      }
-    },
-    "App not found" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "找不到这个应用"
           }
         }
       }
@@ -2039,16 +2029,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已批准，但%@没有完成"
-          }
-        }
-      }
-    },
-    "Apps" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "应用"
           }
         }
       }
@@ -2283,16 +2263,6 @@
         }
       }
     },
-    "Books, pages and notes" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "读过的书、页数和笔记"
-          }
-        }
-      }
-    },
     "Build Rome" : {
       "localizations" : {
         "zh-Hans" : {
@@ -2499,16 +2469,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "检查模型权限，或换一个模型"
-          }
-        }
-      }
-    },
-    "Check off habits every day" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "每天打卡，养成好习惯"
           }
         }
       }
@@ -2973,6 +2933,16 @@
         }
       }
     },
+    "Connecting" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在接通"
+          }
+        }
+      }
+    },
     "Connecting…" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3059,16 +3029,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "找不到这张卡片"
-          }
-        }
-      }
-    },
-    "Could not load apps" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法加载应用"
           }
         }
       }
@@ -3473,16 +3433,6 @@
         }
       }
     },
-    "Describe your own" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "描述你自己的想法"
-          }
-        }
-      }
-    },
     "Device" : {
       "localizations" : {
         "zh-Hans" : {
@@ -3843,6 +3793,16 @@
         }
       }
     },
+    "Fold the call" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "收起"
+          }
+        }
+      }
+    },
     "Folder name" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4039,16 +3999,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "复杂的事我会开成任务去做，做完告诉你。"
-          }
-        }
-      }
-    },
-    "Ideas" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "灵感"
           }
         }
       }
@@ -4601,56 +4551,6 @@
         }
       }
     },
-    "Make an app: " : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帮我做一个 App："
-          }
-        }
-      }
-    },
-    "Make me an app: a habit tracker" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帮我做一个应用：习惯打卡"
-          }
-        }
-      }
-    },
-    "Make me an app: a reading log" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帮我做一个应用：读书记录"
-          }
-        }
-      }
-    },
-    "Make me an app: a trip packing list" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "帮我做一个应用：旅行打包清单"
-          }
-        }
-      }
-    },
-    "Make your own app" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "做一个你自己的应用"
-          }
-        }
-      }
-    },
     "Manual routine" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4861,16 +4761,6 @@
         }
       }
     },
-    "My apps" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "我的应用"
-          }
-        }
-      }
-    },
     "Name" : {
       "localizations" : {
         "zh-Hans" : {
@@ -4907,26 +4797,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "等你处理"
-          }
-        }
-      }
-    },
-    "Never forget the charger again" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "再也不会忘带充电器"
-          }
-        }
-      }
-    },
-    "New app" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新建应用"
           }
         }
       }
@@ -5287,6 +5157,226 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未连接"
+          }
+        }
+      }
+    },
+    "Sign-in expired" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录已过期"
+          }
+        }
+      }
+    },
+    "Rome can't tell which account this is" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rome 无法确认这是哪个账号"
+          }
+        }
+      }
+    },
+    "Some permissions weren't allowed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有权限没有允许"
+          }
+        }
+      }
+    },
+    "Pick repositories on GitHub to finish" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还差一步：在 GitHub 上选择仓库"
+          }
+        }
+      }
+    },
+    "Another account was connected" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接的是另一个账号"
+          }
+        }
+      }
+    },
+    "Connected to another account instead. The one you chose was not reconnected." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接的是另一个账号，你选的账号没有重新连接。"
+          }
+        }
+      }
+    },
+    "Connected to %@ instead. %@ was not reconnected." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接的是 %@，%@ 没有重新连接。"
+          }
+        }
+      }
+    },
+    "Add account" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加账号"
+          }
+        }
+      }
+    },
+    "Repositories" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仓库"
+          }
+        }
+      }
+    },
+    "Pages" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "页面"
+          }
+        }
+      }
+    },
+    "Choose repositories" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择仓库"
+          }
+        }
+      }
+    },
+    "Rome can't work in any repository until you do." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选好之前，Rome 不能处理任何仓库。"
+          }
+        }
+      }
+    },
+    "All repositories" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有仓库"
+          }
+        }
+      }
+    },
+    "Selected repositories" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选定的仓库"
+          }
+        }
+      }
+    },
+    "Selected pages" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选定的页面"
+          }
+        }
+      }
+    },
+    "No pages shared with Rome" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有共享给 Rome 的页面"
+          }
+        }
+      }
+    },
+    "Untitled page" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无标题"
+          }
+        }
+      }
+    },
+    ", " : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "、"
+          }
+        }
+      }
+    },
+    "%@ and more" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 等"
+          }
+        }
+      }
+    },
+    "%@ and %lld more" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@，另有 %lld 个"
+          }
+        }
+      }
+    },
+    "What your agent can do" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent 能做什么"
+          }
+        }
+      }
+    },
+    "Choose where Rome answers in %@ on the web: open Settings → Connections in a browser." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在网页上选择 Rome 在 %@ 的哪些地方回复：用浏览器打开「设置 → 连接」。"
           }
         }
       }
@@ -6151,16 +6241,6 @@
         }
       }
     },
-    "Recent" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "最近使用"
-          }
-        }
-      }
-    },
     "Recent reads" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7011,6 +7091,16 @@
         }
       }
     },
+    "Show the call" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "展开"
+          }
+        }
+      }
+    },
     "Shown" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7267,16 +7357,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "这里已有同名的文件或文件夹。"
-          }
-        }
-      }
-    },
-    "Speaking" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在说"
           }
         }
       }
@@ -7721,26 +7801,6 @@
         }
       }
     },
-    "Tell Chat what you need. Rome builds it as an app you can open here." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Chat 里说说你想要什么，Rome 会把它做成应用，做好后在这里打开"
-          }
-        }
-      }
-    },
-    "Tell Chat what you need. Rome builds it as an app." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在 Chat 里说说你想要什么，Rome 会把它做成应用。"
-          }
-        }
-      }
-    },
     "Terms of service" : {
       "localizations" : {
         "zh-Hans" : {
@@ -7897,16 +7957,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "然后"
-          }
-        }
-      }
-    },
-    "Thinking" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在想"
           }
         }
       }
@@ -9069,16 +9119,6 @@
         }
       }
     },
-    "This connection lets your agent" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这个连接让你的 agent 能"
-          }
-        }
-      }
-    },
     "This connection will let your agent" : {
       "localizations" : {
         "zh-Hans" : {
@@ -9385,16 +9425,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "过去两周你的深度睡眠减少了，心率变异性也随之下降。"
-          }
-        }
-      }
-    },
-    "Your own idea…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "自己的想法…"
           }
         }
       }
@@ -10291,52 +10321,12 @@
         }
       }
     },
-    "Choose app" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选择应用"
-          }
-        }
-      }
-    },
-    "Search apps" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜索应用"
-          }
-        }
-      }
-    },
-    "No apps with a page" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "没有带页面的应用"
-          }
-        }
-      }
-    },
     "What should we do with %@?" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "和 %@ 一起做点什么？"
-          }
-        }
-      }
-    },
-    "Chat with %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "和 %@ 聊天"
           }
         }
       }
@@ -10371,26 +10361,6 @@
         }
       }
     },
-    "Change on the platform" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在平台上更改"
-          }
-        }
-      }
-    },
-    "Install Rome's GitHub App on a repository" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在一个仓库上安装 Rome 的 GitHub App"
-          }
-        }
-      }
-    },
     "Approve the new permissions for %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10417,16 +10387,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请在电脑上打开网页版的「设置 → 连接」完成连接。"
-          }
-        }
-      }
-    },
-    "Add another account" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "添加另一个账户"
           }
         }
       }
@@ -10537,246 +10497,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "区域 %@"
-          }
-        }
-      }
-    },
-    "Remix…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "复刻…"
-          }
-        }
-      }
-    },
-    "Upgrade to v%@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "升级到 v%@"
-          }
-        }
-      }
-    },
-    "Upgrading…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在升级…"
-          }
-        }
-      }
-    },
-    "View details" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "查看详情"
-          }
-        }
-      }
-    },
-    "Pin to sidebar" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "固定到侧边栏"
-          }
-        }
-      }
-    },
-    "Unpin from sidebar" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "从侧边栏取消固定"
-          }
-        }
-      }
-    },
-    "Access" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "访问权限"
-          }
-        }
-      }
-    },
-    "Publish" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "发布"
-          }
-        }
-      }
-    },
-    "Disable" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停用"
-          }
-        }
-      }
-    },
-    "Enable" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "启用"
-          }
-        }
-      }
-    },
-    "Disabling…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在停用…"
-          }
-        }
-      }
-    },
-    "Enabling…" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在启用…"
-          }
-        }
-      }
-    },
-    "Uninstall" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "卸载"
-          }
-        }
-      }
-    },
-    "Uninstall and erase data" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "卸载并清除数据"
-          }
-        }
-      }
-    },
-    "Uninstall %@?" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "卸载 %@？"
-          }
-        }
-      }
-    },
-    "Its data is deleted permanently and cannot be recovered." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "它的数据会被永久删除，无法恢复。"
-          }
-        }
-      }
-    },
-    "Its data is kept for a later reinstall. The routines it manages are deleted." : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "它的数据会保留，以便日后重新安装。它管理的例程会被删除。"
-          }
-        }
-      }
-    },
-    "Failed to upgrade %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 升级失败"
-          }
-        }
-      }
-    },
-    "Failed to enable %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 启用失败"
-          }
-        }
-      }
-    },
-    "Failed to disable %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 停用失败"
-          }
-        }
-      }
-    },
-    "Failed to uninstall %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 卸载失败"
-          }
-        }
-      }
-    },
-    "Failed to pin %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 固定失败"
-          }
-        }
-      }
-    },
-    "Failed to unpin %@" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%@ 取消固定失败"
-          }
-        }
-      }
-    },
-    "Not running" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "未运行"
           }
         }
       }
@@ -10927,6 +10647,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请在网页上重新连接：在电脑上用浏览器打开「设置 → 连接」。"
+          }
+        }
+      }
+    },
+    "Reconnecting" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重连中"
           }
         }
       }

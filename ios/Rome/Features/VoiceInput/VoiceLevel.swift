@@ -88,14 +88,14 @@ final class MeteredAudioSource: VoiceAudioSource {
 
     func requestAccess() async -> Bool { await source.requestAccess() }
 
-    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) throws {
+    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) async throws -> MicrophoneStart? {
         let meter = meter
-        try source.start(onChunk: { chunk in
+        return try await source.start(onChunk: { chunk in
             onChunk(chunk)
             meter.take(chunk)
         }, onLost: onLost)
     }
 
-    func finish() { source.finish() }
-    func close() { source.close() }
+    func finish(released: @escaping @MainActor () -> Void) { source.finish(released: released) }
+    func close(released: @escaping @MainActor () -> Void) { source.close(released: released) }
 }

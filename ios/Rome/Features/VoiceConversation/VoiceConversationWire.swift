@@ -50,6 +50,17 @@ enum VoiceConversationState: String, Sendable, Equatable {
     case speaking
 }
 
+/// How a voice conversation's call to Rome stands, as its card says it.
+enum VoiceConversationConnection: Sendable, Equatable {
+    /// The system asks the guardian for the microphone.
+    case asking
+    /// Rome has not answered yet.
+    case connecting
+    case connected
+    /// The connection dropped, and the phone calls Rome again.
+    case reconnecting
+}
+
 /// Why a voice conversation ended without the guardian's End. The raw values
 /// are the instance's reasons on `/ws/voice-conversation`, plus the phone's own.
 enum VoiceConversationStopReason: String, Sendable, Equatable {

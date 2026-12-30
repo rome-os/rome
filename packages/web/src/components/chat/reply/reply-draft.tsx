@@ -53,6 +53,11 @@ export interface FileQuoteSource {
   code?: boolean;
 }
 
+/** The picture a comment is about, by the address it loads from, its original's where one is known. */
+export interface PictureQuoteSource {
+  src: string;
+}
+
 /**
  * A comment the composer holds until the message sends
  * (docs/domains/chats.md#comment): what the guardian selected, one quote per
@@ -70,6 +75,12 @@ export interface DraftComment {
   app?: AppQuoteSource;
   /** Set, in place of `app`, when the text was selected in a file's preview beside the chat. */
   file?: FileQuoteSource;
+  /**
+   * Set when the comment is on a picture, wherever it was: its one quote is
+   * the picture's name. It is sent as part of the message's text, with the
+   * picture attached.
+   */
+  picture?: PictureQuoteSource;
 }
 
 /**
@@ -152,6 +163,11 @@ export function commentParts(comments: DraftComment[]): CommentPart[] {
     note: comment.note,
     quotes: comment.quotes.map(({ quote, ...rest }) => ({ ...rest, text: quote })),
   }));
+}
+
+/** Whether a send carries files: its attachments, or the pictures its comments are about. */
+export function carriesFiles(uploads: readonly unknown[], comments: DraftComment[] = []): boolean {
+  return uploads.length > 0 || comments.some((comment) => comment.picture);
 }
 
 const NO_COMMENTS: DraftComment[] = [];

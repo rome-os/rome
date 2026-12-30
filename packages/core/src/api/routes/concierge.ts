@@ -72,7 +72,8 @@ export function streamEvents(
 }
 
 export function conciergeRoutes(
-  deps: Pick<ApiDeps, "concierge" | "webchatRepo"> & Partial<Pick<ApiDeps, "appCatalog">>,
+  deps: Pick<ApiDeps, "concierge" | "webchatRepo"> &
+    Partial<Pick<ApiDeps, "appCatalog" | "connectionIntros">>,
 ): Hono {
   const app = new Hono();
 
@@ -216,7 +217,7 @@ export function conciergeRoutes(
   // Starts a topic chat for the caller that follows the default provider, with
   // the working folders it names, an app chat when the body names an app. With
   // `main: true` and an app it opens the caller's app main chat instead: 200
-  // with the one they have, 201 with a new one. 404 without the Concierge
+  // with the one they have, unarchived if it was archived, 201 with a new one. 404 without the Concierge
   // service; 400 with the reason for a folder that fails its check or an app
   // it cannot open beside the chat.
   app.post("/concierge/chats", async (c) => {
@@ -437,6 +438,8 @@ export function conciergeRoutes(
       .json<{ service?: unknown }>()
       .catch(() => ({}) as { service?: unknown });
     const service = typeof body.service === "string" ? body.service : "";
+    // Read before the list, which can take as long as Rome's own look at GitHub.
+    const romeTells = deps.connectionIntros?.tells(chatId, service) ?? false;
     try {
       const { connectors } = await following.list(owner);
       if (!connectors.some((entry) => entry.service === service && entry.state === "working")) {
@@ -445,7 +448,9 @@ export function conciergeRoutes(
     } catch (err) {
       return c.json({ error: messageOf(err) }, 502);
     }
-    concierge.serviceConnected(chatId, service);
+    if (!romeTells && !deps.connectionIntros?.tells(chatId, service)) {
+      concierge.serviceConnected(chatId, service);
+    }
     return c.body(null, 202);
   });
 

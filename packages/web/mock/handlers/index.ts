@@ -1325,6 +1325,9 @@ function mockAssetPicture(name: string): string | null {
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><rect width="${width}" height="${height}" fill="${fill}"/><rect x="${width * 0.08}" y="${height * 0.12}" width="${width * 0.5}" height="${height * 0.1}" rx="${height * 0.02}" fill="#ffffff" opacity="0.8"/><rect x="${width * 0.08}" y="${height * 0.3}" width="${width * 0.8}" height="${height * 0.05}" rx="${height * 0.01}" fill="#ffffff" opacity="0.6"/><rect x="${width * 0.08}" y="${height * 0.4}" width="${width * 0.65}" height="${height * 0.05}" rx="${height * 0.01}" fill="#ffffff" opacity="0.6"/></svg>`;
 }
 
+/** Files sent with a message in this page, served as the asset store would. */
+const sentFiles = new Map<string, File>();
+
 /** The lines the server appends for files sent with a message, and nothing else. */
 const uploadLines = (names: string[]): string =>
   names.map((name, index) => `- File ${index + 1}: [${name}](</api/assets/${name}>)`).join("\n");
@@ -2088,6 +2091,8 @@ export const handlers = [
   // The fixture pictures, at any thumbnail width. Any other asset falls through
   // to the proxy, or to strict E2E mode's catch-all.
   http.get("/api/assets/:name", ({ params }) => {
+    const sent = sentFiles.get(String(params.name));
+    if (sent) return new HttpResponse(sent, { headers: { "Content-Type": sent.type } });
     const picture = mockAssetPicture(String(params.name));
     if (!picture) return undefined;
     return new HttpResponse(picture, { headers: { "Content-Type": "image/svg+xml" } });
@@ -2366,6 +2371,13 @@ export const handlers = [
     const messages = transcripts[sessionId];
     if (!messages) return HttpResponse.json({ error: "Unknown session" }, { status: 404 });
     const form = await request.formData();
+    const files = form.getAll("files").flatMap((file, index) => {
+      if (!(file instanceof File)) return [];
+      const extension = /\.([a-z0-9]{1,8})$/i.exec(file.name)?.[1]?.toLowerCase() ?? "bin";
+      const name = `${crypto.randomUUID().replaceAll("-", "")}.${extension}`;
+      sentFiles.set(name, file);
+      return [`- File ${index + 1}: [${file.name}](</api/assets/${name}>)`];
+    });
     const picked = form.get("replyToMessageId");
     const repliesTo = picked ? messages.find((message) => message.id === picked) : undefined;
     const sentAt = new Date().toISOString();
@@ -2401,7 +2413,7 @@ export const handlers = [
           };
         }),
       })),
-      text(String(form.get("text") ?? "")),
+      text([String(form.get("text") ?? ""), files.join("\n")].filter(Boolean).join("\n\n")),
     ]);
     messages.push({
       id: String(form.get("inputId")),

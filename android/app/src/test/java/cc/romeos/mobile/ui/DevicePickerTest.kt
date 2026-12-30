@@ -186,6 +186,16 @@ class DevicePickerTest {
             // An undo writes back what the keyboard saw: the device again, not the signs that show it.
             type { commitText(seen, 1) }
             assertEquals("on $device after", text())
+            // Two devices with one name show the same: the undo brings back the names, not one device twice.
+            compose.runOnIdle { store.composer.text = "[@Pixel](#rome-device=a) to [@Pixel](#rome-device=b)" }
+            type {
+                setSelection(100, 100)
+                seen = getTextBeforeCursor(100, 0)
+                deleteSurroundingText(100, 0)
+            }
+            assertEquals("", text())
+            type { commitText(seen, 1) }
+            assertEquals("@Pixel to @Pixel", text())
         }
     }
 

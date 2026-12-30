@@ -6,7 +6,7 @@ import {
   FileAudio,
   FileCode,
   FileImage,
-  FileOutput,
+  Files,
   FileText,
   FileVideo,
   Pencil,
@@ -437,7 +437,7 @@ export function OutputsPanel({
     return (
       <EmptyState className="h-full" role="region">
         <EmptyStateIcon>
-          <FileOutput />
+          <Files />
         </EmptyStateIcon>
         <EmptyStateTitle>{t("outputs.emptyTitle")}</EmptyStateTitle>
         <EmptyStateDescription>{t("outputs.emptyDescription")}</EmptyStateDescription>

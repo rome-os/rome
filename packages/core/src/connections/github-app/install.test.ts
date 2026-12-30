@@ -236,6 +236,18 @@ describe("githubAppInstall", () => {
     expect(calls(INSTALLATIONS)).toHaveLength(3);
   });
 
+  it("keeps a count of none 2 seconds, so an install just made shows", async () => {
+    const { read, tick, setInstallations } = setup({
+      installations: { status: 200, body: { total_count: 0, installations: [] } },
+    });
+    expect((await read("c1")).installations).toBe(0);
+    setInstallations(TWO_INSTALLATIONS);
+    tick(1_000);
+    expect((await read("c1")).installations).toBe(0);
+    tick(1_000);
+    expect((await read("c1")).installations).toBe(2);
+  });
+
   it("asks for each connection as its own account, and keeps both answers", async () => {
     const { read, askedAs } = setup({ installations: { status: 200, body: TWO_INSTALLATIONS } });
     for (const connection of ["c1", "c2", "c1", "c2"]) await read(connection);

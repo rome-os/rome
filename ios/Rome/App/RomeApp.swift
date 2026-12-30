@@ -18,8 +18,8 @@ struct RomeApp: App {
                 .onAppear { model.appearance.apply() }
                 .task { await model.launch() }
                 .onOpenURL { url in
-                    guard let link = WidgetLink(url: url) else { return }
-                    Task { await model.openFromWidget(link) }
+                    guard ShareInbox.isLink(url) else { return }
+                    Task { await model.openShare() }
                 }
         }
     }
@@ -37,6 +37,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Copies of attached files that a kill left behind.
         try? FileManager.default.removeItem(at: AttachedFile.folder)
+        RetiredWidget.removeData()
         // Before launch ends, so the tap that launched the app is delivered.
         UNUserNotificationCenter.current().delegate = self
         observeForeground()

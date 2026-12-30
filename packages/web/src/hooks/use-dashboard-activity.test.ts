@@ -1,6 +1,10 @@
 // @rstest-environment jsdom
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { inPhoneAppWebView, watchDashboardActivity } from "./use-dashboard-activity";
+import {
+  dashboardRenders,
+  inPhoneAppWebView,
+  watchDashboardActivity,
+} from "./use-dashboard-activity";
 
 describe("watchDashboardActivity", () => {
   const stops: Array<() => void> = [];
@@ -193,5 +197,16 @@ describe("inPhoneAppWebView", () => {
     ]) {
       expect(inPhoneAppWebView(userAgent)).toBe(false);
     }
+  });
+});
+
+describe("dashboardRenders", () => {
+  const ios = "Mozilla/5.0 (iPhone) AppleWebKit/605.1.15 Mobile/15E148 RomeiOS/1.0.0";
+
+  it("keeps the dashboard out of a frame in the iOS app, and nowhere else", () => {
+    expect(dashboardRenders(ios, true)).toBe(false);
+    expect(dashboardRenders(ios, false)).toBe(true);
+    // A chat's side panel in a browser.
+    expect(dashboardRenders("Mozilla/5.0 (Macintosh) Safari/605.1.15", true)).toBe(true);
   });
 });

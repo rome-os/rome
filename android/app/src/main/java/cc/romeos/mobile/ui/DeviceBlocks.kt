@@ -55,7 +55,7 @@ internal val ShowDevices = OutputTransformation {
 
 /** Keeps the devices in the field whole and to those picked, and tells of each edit, with the place of an `@` it typed. */
 internal class DeviceEdits(private val onEdit: (typedAt: Int?) -> Unit) : InputTransformation {
-    /** The links the field held, by what it showed for them. */
+    /** The links the field held, by what it showed for them; a name that stood for two devices is its text. */
     private val links = mutableMapOf<String, String>()
 
     /** The edit comes from the keyboard on the screen, whose deletes take just what they name. */
@@ -72,7 +72,10 @@ internal class DeviceEdits(private val onEdit: (typedAt: Int?) -> Unit) : InputT
 
     override fun TextFieldBuffer.transformInput() {
         if (changes.changeCount == 0) return
-        for (link in DeviceLinks.link.findAll(originalText)) links[shown(link.groupValues[1])] = link.value
+        for (link in DeviceLinks.link.findAll(originalText)) {
+            // Two devices with one name show the same, so an undo cannot tell which one it brings back: it brings back the name.
+            links.merge(shown(link.groupValues[1]), link.value) { held, new -> if (held == new) held else DeviceLinks.plain(new) }
+        }
         flattenAdded()
         keepBeside()
         onEdit(typedAt())

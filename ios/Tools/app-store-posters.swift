@@ -15,9 +15,8 @@ let copy = (
     chat: ("Ask, then get on with your day", "Chat by text, voice or photo"),
     tasks: ("Watch the work as it runs", "Done, waiting or failed, at a glance"),
     approval: ("You approve, it acts", "Answer its questions from anywhere"),
-    outputs: ("Everything it made, in one place", "Files, pictures and pages"),
-    connections: ("Works with the tools you use", "Connect accounts and AI tools"),
-    apps: ("Apps your agent built for you", "Open them right from Rome")
+    outputs: ("Everything it made, in one place", "Files and pictures"),
+    connections: ("Works with the tools you use", "Connect accounts and AI tools")
 )
 
 let posters: [Poster] = [
@@ -31,7 +30,7 @@ let posters: [Poster] = [
     Poster(name: "ipad-2-approval", headline: copy.approval.0, subline: copy.approval.1),
     Poster(name: "ipad-3-tasks", headline: copy.tasks.0, subline: copy.tasks.1),
     Poster(name: "ipad-4-outputs", headline: copy.outputs.0, subline: copy.outputs.1),
-    Poster(name: "ipad-5-apps", headline: copy.apps.0, subline: copy.apps.1),
+    Poster(name: "ipad-5-connections", headline: copy.connections.0, subline: copy.connections.1),
 ]
 
 func color(_ hex: UInt32) -> NSColor {

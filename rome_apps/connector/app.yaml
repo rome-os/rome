@@ -3,15 +3,15 @@ id: connector
 name: Connector
 icon: assets/icon.svg
 version: 0.14.0
-# NOTE: the connectable-toolkit slugs below are those of SUPPORTED_CONNECTORS that
-# Composio connects. A service Rome connects itself is described by its connection in
-# core (`agentSummary` and its tools), never here. SUPPORTED_CONNECTORS is in
-# packages/app-runtime-sdk/src/index.ts (the source of truth for this app's UI,
-# server-side gates, and connector:connector_proxy default-host map). Keep the slug list in
-# sync when adding/removing a toolkit; the per-toolkit host is NOT duplicated here
-# — connector:connector_proxy fills it in from the catalog's apiHost.
-description: |
-  Connect and orchestrate third-party APIs (Calendar, Linear, Supabase, Neon, and more) via Composio. Once a toolkit is connected, call its native provider REST/GraphQL API with the `connector:connector_proxy` action: pass the toolkit slug, a relative `path` (e.g. `/calendar/v3/users/me/calendarList`), and the method — Connector prepends the toolkit's API host and injects the connection's credential, so you handle neither the host nor the token. `connector:connector_proxy` requires the toolkit connected (`connector:connector_connect`) first, and fails closed (not-connected or a non-2xx provider response returns an action error). Connectable toolkits (slug): Calendar (`googlecalendar`), Drive (`googledrive`), Sheets (`googlesheets`), Docs (`googledocs`), Slides (`googleslides`), Google Ads (`googleads`), Dropbox (`dropbox`), Linear (`linear`), Discord (`discord`), LinkedIn (`linkedin`), Meta Ads (`metaads`), Supabase (`supabase`), Neon (`neon`), HubSpot (`hubspot`), Stripe (`stripe`), Freshdesk (`freshdesk`), Otter.ai (`otter_ai_mcp`). Gmail, Outlook, Slack, Notion, GitHub and Shopify are no toolkits here: Rome connects them itself, and each has actions of its own. This is the set of toolkits that are connectable; the `<connections>` header lists the ones connected as the turn starts. An error that carries `connection_required {…}` names the service's `kind`, its `state` and how to `connect` it: the `connect_service` tool, `connector:connector_connect`, or `settings`, the guardian's step in Settings → Connections. Follow it: what a call answers counts over the header. Rome fills in each toolkit's API host, so pass only `path` and omit `host` — except where there is no deterministic host: supply `host` for Supabase (the per-project `<project-ref>.supabase.co`) and Freshdesk (the account's `<domain>.freshdesk.com`), or to reach a provider's non-default host (Dropbox content `content.dropboxapi.com`). Rome doesn't know a Freshdesk account's domain, so prefer its Composio tools (`connector:connector_search`, then `connector:connector_tool_execute`), which call the connected account's domain themselves. Proxy Freshdesk only for an endpoint those tools don't cover, and ask the guardian for the domain once rather than guessing it. Otter.ai has no REST API to proxy: find its tools with `connector:connector_search` and run them with `connector:connector_tool_execute`.
+# Names each toolkit of SUPPORTED_CONNECTORS (packages/app-runtime-sdk/src/index.ts)
+# that Composio connects, since an agent learns here that a service can be
+# connected at all. Their slugs are in actions/connector-connect/action.yaml, and
+# how to call them is in the actions' descriptions. shared.test.ts checks both lists.
+description: >-
+  Connects outside services and works in them through their APIs: Google
+  Calendar, Drive, Sheets, Docs and Slides, Google Ads, Dropbox, Linear, Discord,
+  LinkedIn, Meta Ads, Supabase, Neon, HubSpot, Stripe, Freshdesk, Otter.ai. Gmail,
+  Outlook, Slack, Notion, GitHub and Shopify have their own actions.
 tagline: "Give your agent Gmail, Slack, GitHub, Notion, and 19 more, in one click."
 hideInLauncher: true
 appRoot: dist

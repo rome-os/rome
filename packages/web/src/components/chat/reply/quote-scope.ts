@@ -51,6 +51,19 @@ function mark(element: Element, scope: Scope | null) {
   }
 }
 
+/** The message `element` is part of, as a comment's quote names it; empty when it is in none. */
+export function quotedMessageOf(element: Element): Partial<DraftQuote> {
+  const scoped = element.closest(`[${SCOPE_ATTR}]`);
+  const source = scoped && scopes.get(scoped)?.source;
+  if (source) {
+    const { messageId, author, name } = source;
+    return { messageId, author, ...(name ? { name } : {}) };
+  }
+  // A message's files are outside its text.
+  const anchor = element.closest<HTMLElement>("[data-timeline-anchor]")?.dataset.timelineAnchor;
+  return anchor ? { messageId: anchor.split(" ")[0] } : {};
+}
+
 // What a quote leaves out: controls, icons, and what a bubble shows that is
 // not its message's text, such as the quote it carries (`data-quote-skip`),
 // its toolbar with the time, and its reaction.

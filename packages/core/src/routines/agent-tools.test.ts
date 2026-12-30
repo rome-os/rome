@@ -26,7 +26,11 @@ let routines: RoutinesRepository;
 let routineRuns: RoutineRunsRepository;
 let actionExecutions: ActionExecutionsRepository;
 let deps: RoutineToolDeps;
-const engine = { activate: rs.fn(async () => {}), deactivate: rs.fn(async () => {}) };
+const engine = {
+  activate: rs.fn(async () => {}),
+  deactivate: rs.fn(async () => {}),
+  brokenReason: (): string | undefined => undefined,
+};
 
 beforeEach(async () => {
   testDb = createTestDb();

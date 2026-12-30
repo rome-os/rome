@@ -1252,7 +1252,7 @@ describe("ToolWorkspace Tasks tab", () => {
     expect(shows("Task chat task-9")).toBe(true);
     expect(setCollapsed).not.toHaveBeenCalled();
 
-    // The header's Tasks button opens the list; the Chat tab stays.
+    // Tasks opens the list; the Chat tab stays.
     await user.click(screen.getByRole("button", { name: "Show tasks" }));
     expect(selected("Tasks")).toBe(true);
     expect(tabNames()).toEqual(["desktop", "projects", "Book flights", "Tasks"]);
@@ -1437,7 +1437,7 @@ describe("ToolWorkspace tab icons", () => {
         ?.getAttribute("class");
     expect(iconOf("Tasks")).toContain("lucide-list-checks");
     expect(iconOf("Trace")).toContain("lucide-list-tree");
-    expect(iconOf("Outputs")).toContain("lucide-file-output");
+    expect(iconOf("Outputs")).toContain("lucide-files");
 
     await user.click(screen.getByRole("button", { name: "All tabs" }));
     const items = screen.getAllByRole("menuitem");

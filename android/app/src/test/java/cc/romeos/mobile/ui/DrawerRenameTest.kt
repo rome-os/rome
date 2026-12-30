@@ -41,18 +41,16 @@ class DrawerRenameTest {
     private val server = MockWebServer()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
 
+    @Volatile private var chats = """{"chats":[{"id":"concierge","main":true},{"id":"trips","name":"Trips"},
+        {"id":"habits","name":"Habits","appId":"habits","appMain":true},
+        {"id":"plans","name":"plans","connection":{"platform":"discord","reachable":true}},
+        {"id":"old","name":"Old notes","archived":true}]}"""
+
     @Before fun start() {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 val path = request.url.encodedPath
-                val body = if (path == "/api/concierge/chats") {
-                    """{"chats":[{"id":"concierge","main":true},{"id":"trips","name":"Trips"},
-                        {"id":"habits","name":"Habits","appId":"habits","appMain":true},
-                        {"id":"plans","name":"plans","connection":{"platform":"discord","reachable":true}},
-                        {"id":"old","name":"Old notes","archived":true}]}"""
-                } else {
-                    "{}"
-                }
+                val body = if (path == "/api/concierge/chats") chats else "{}"
                 return MockResponse.Builder().code(200).body(body).build()
             }
         }
@@ -79,6 +77,9 @@ class DrawerRenameTest {
                 hold(row)
                 item("Pin").assertExists()
                 item("Rename").assertDoesNotExist()
+                item("Delete").assertDoesNotExist()
+                // An app's main chat is archived, and a chat on a connection stays.
+                if (row == "Habits") item("Archive").assertExists() else item("Archive").assertDoesNotExist()
                 // A chat's Settings are in its header's menu only.
                 item("Settings").assertDoesNotExist()
                 item("Pin").performClick()
@@ -91,7 +92,29 @@ class DrawerRenameTest {
             compose.onNodeWithText("Archived · 1").performClick()
             hold("Old notes")
             item("Unarchive").assertExists()
+            item("Delete").assertExists()
             item("Rename").assertDoesNotExist()
+        }
+        space.close()
+    }
+
+    @Test fun anArchivedAppsMainChatOffersNoDelete() {
+        chats = """{"chats":[{"id":"concierge","main":true},
+            {"id":"sleep","name":"Sleep","appId":"sleep","appMain":true,"archived":true}]}"""
+        val session = InstanceSession("http://127.0.0.1:${server.port}", "tok", renew = { null })
+        val space = Workspace("Mine", InstanceApi(session), scope, front = MutableStateFlow(true))
+        runBlocking { space.refreshChats().join() }
+        val actions = TopicActions(space, scope) { error("Nothing is written") }
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            host.get().setContent {
+                RomeTheme {
+                    ChatDrawer(space, actions, currentId = null, onOpen = {}, onNewChat = {}, onSearch = {}, onAppSettings = {})
+                }
+            }
+            compose.onNodeWithText("Archived · 1").performClick()
+            hold("Sleep")
+            item("Unarchive").assertExists()
+            item("Delete").assertDoesNotExist()
         }
         space.close()
     }

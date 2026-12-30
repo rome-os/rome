@@ -383,6 +383,20 @@ class CloudAuthTest {
         assertEquals(1, expirations)
     }
 
+    @Test fun theGatewaysAddressEndsTheSignInOnlyWhenRomeCloudSaysTheDeviceIsOver() = runTest {
+        signedIn()
+        var expirations = 0
+        val auth = auth { expirations++ }
+        cloud.enqueue(MockResponse.Builder().code(401).build())
+        assertEquals(AuthError.SessionRejected, (runCatching { auth.gatewayUrl() }.exceptionOrNull() as AuthException).error)
+        assertTrue(auth.hasCredential)
+        assertEquals(0, expirations)
+        cloud.enqueue(MockResponse.Builder().code(401).body("""{"error":"invalid_device_session"}""").build())
+        assertEquals(AuthError.CloudUnauthorized, (runCatching { auth.gatewayUrl() }.exceptionOrNull() as AuthException).error)
+        assertFalse(auth.hasCredential)
+        assertEquals(1, expirations)
+    }
+
     @Test fun tokenAnswerNeedsABearerAndADeviceSession() {
         assertEquals(
             CloudCredential("t", "d"),

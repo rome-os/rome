@@ -256,6 +256,22 @@ class DictationTest {
         }
     }
 
+    /** The header's phone starts its conversation after listening, words or none, but not over an error. */
+    @Test fun aCallWaitsForListeningToEndButNotForWords() = runTest {
+        for (failed in listOf(false, true)) {
+            val session = Session(backgroundScope)
+            var acted = false
+            session.dictation.start()
+            session.open()
+            assertTrue(!session.dictation.acts)
+            session.dictation.stop(needsWords = false) { acted = true }
+            assertTrue(session.dictation.acts)
+            session.message(if (failed) """{"type":"error","reason":"time-limit"}""" else """{"type":"ended"}""")
+            runCurrent()
+            assertEquals(!failed, acted)
+        }
+    }
+
     @Test fun soundComesInEvenStepsAndNeverLagsBehind() {
         val sound = SoundSteps()
         val loud = ByteArray(1600) { if (it % 2 == 1) 0x40 else 0 }

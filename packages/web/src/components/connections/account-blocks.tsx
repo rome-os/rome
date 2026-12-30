@@ -17,7 +17,8 @@ import {
   ListRowDescription,
   ListRowTitle,
 } from "@/components/ui/list-row";
-import { accountParts, type AccountParts, type Reach } from "@/lib/account-parts";
+import type { AccountReach } from "@rome/api-types/connection-kinds";
+import { accountParts, type AccountParts } from "@/lib/account-parts";
 import {
   type Account,
   type ApiConnection,
@@ -119,7 +120,7 @@ function ReachRow({
   onFlash,
 }: {
   kind: Kind;
-  reach: Reach;
+  reach: AccountReach;
   /** A sign-in still under way, such as from before a reload. */
   resume?: string;
   onRefresh: () => void;
@@ -161,8 +162,8 @@ function ReachRow({
 }
 
 function chosenLine(
-  of: Reach["of"],
-  chosen: Reach["parts"][number]["chosen"],
+  of: AccountReach["of"],
+  chosen: AccountReach["parts"][number]["chosen"],
   t: TFunction<"settings">,
 ): string {
   if (chosen === "all") return t("connections.reach.repositories.all");

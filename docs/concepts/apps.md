@@ -8,13 +8,21 @@ Apps are the extension system. An app bundles related [agents](agents.md), [acti
 - Disabling an app removes its artifacts (agents, actions, skills, hooks) from the running registries. Enabling it puts them back.
 - First-party apps (shipped with Rome) are required and immutable to users: they cannot be uninstalled or replaced, and enable/disable is the only user control — except the system app, which cannot be disabled either ([boot convergence](../architecture/app-lifecycle.md#boot-convergence)).
 - `app.yaml#hideInLauncher: true` keeps an app off the launcher surfaces: the Apps page, the sidebar, search, and the app picker. So does being `user-skills`, the app the import-skill skill installs skills into. The app still loads, and its pages still open by URL or from a chat link.
-- Core answers whether an app shows on the launcher, whether its menu offers Remix, and whether it offers Pin, as `isInLauncher`, `canRemix` and `canPin` on the app card, next to `canToggle`, `canUninstall` and `canPublish`. The dashboard and the iOS app draw those answers and repeat none of the rules.
+- Core answers whether an app shows on the launcher, whether its menu offers Remix, and whether it offers Pin, as `isInLauncher`, `canRemix` and `canPin` on the app card, next to `canToggle`, `canUninstall` and `canPublish`. The dashboard draws those answers and repeats none of the rules.
 - Core holds the dashboard sidebar's pins in order. `GET /api/sidebar` lists them. Pinning an app or a dashboard page, or unpinning it, is one write, `PUT` or `DELETE /api/sidebar/pins/:type/:id`, that keeps every other pin in its place and answers the new list. Core refuses to pin an app the sidebar cannot hold: one off the launcher, without a page, or not running.
 
 **Not to be confused with:**
 
 - **[Action](actions.md) / [Skill](skills.md)** — these are artifacts an app owns, not apps themselves.
 - **[Listing](#app-store)** — the store identity of a published app. The app is the installed package.
+
+## What an app says about itself
+
+Each text about an app has one reader:
+
+- **`tagline`** in `app.yaml` is for people. It is the line on the app's share card.
+- **`description`** in `app.yaml` is for agents. It says only what the app does and when to use it, in at most 300 characters. The Concierge and the main agent, in a task chat and in a run that an app or a routine starts, read the same [list of enabled apps](../architecture/concierge.md) with each description cut at that length. A longer one still installs, and an install from source answers with a warning for the author.
+- **The descriptions of its actions and skills** are for the agent that found the app and searches it. How to use the app goes there: what each one does, what it needs and what it answers.
 
 ## App ids
 
@@ -374,16 +382,16 @@ The page runs sandboxed with no preload, the same as an app on the Desktop, and 
 
 Deprecated: events of a connection come from Connections, and no app shipped with Rome declares `eventSources` ([ADR](../adrs/act-and-watch-live-in-core.md)). An app made outside Rome may still declare it. Not yet true: the connector app still declares the events of the services through Composio, each until Rome has its own connection to that service.
 
-An event source is an app's declaration, under `eventSources` in its manifest, that it delivers a family of event-bus events and can subscribe to them at the provider. Each entry names the event-name glob (`events`, one `*`), the event `types` that fill the `*`, the filter fields that pick the subscription target (`keys`), and the action that checks or creates the subscription (`ensureAction`). Connections answers for GitHub's events and for new mail in the same way: `provider:event:github.*` is keyed by `repository.full_name` or `organization.login`.
+An event source is an app's declaration, under `eventSources` in its manifest, that it delivers a family of event-bus events and can subscribe to them at the provider. Each entry names the event-name glob (`events`, one `*`), the event `types` that fill the `*`, the filter fields that pick the subscription target (`keys`), and the action that checks or creates the subscription (`ensureAction`). A connected service's own events, such as GitHub's and new mail, need no such entry: Connections has the service send them while someone waits.
 
 **Contracts:**
 
 - A `defer` on a declared event calls the `ensureAction` before it creates the wait, and fails with the action's reason when the subscription cannot be made. The filter must cover every field of one `keys` entry.
-- A `defer` on an event that neither Connections nor an app declares always creates the wait. When nothing has emitted the event since Rome started, the result carries a warning, because the event catalog starts empty on every start and cannot tell a misspelled name from an event that has not happened yet.
+- A `defer` on an event that neither Connections nor an app declares always creates the wait. When the name starts with `provider:event:`, as the events of services do, the result carries a warning that the name may be wrong. Any other name is an app's own event.
 - Rome runs one subscribing call per event source at a time, because a provider subscription can be shared state that two concurrent calls would overwrite.
 - Rome never removes a subscription that a wait created, because other routines may depend on it.
-- `search_event_catalog` lists every declared type, even one not yet emitted, with `subscribable` and `keys`. Its `match` input calls the `ensureAction` in check-only mode (`dryRun`) and reports `active` per type. Without `match` it makes no provider calls.
-- The `ensureAction` takes `{ eventName, filter, dryRun }` and returns `subscription`: `existing` or `created`, or with `dryRun`, `active` or `inactive`.
+- `system:search_event_catalog` does not list the events of an event source, nor those an app publishes. It lists what the services Rome itself connects to declare, whether or not one is connected, each with the connected accounts of its service.
+- The `ensureAction` takes `{ eventName, filter, dryRun }` and returns `subscription`: `existing` or `created`. Rome always passes `dryRun` as `false`.
 
 **Not to be confused with:**
 

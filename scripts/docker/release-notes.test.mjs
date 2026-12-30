@@ -32,6 +32,7 @@ test("a commit changes the image when it touches a file the image is built from"
   assert.equal(changesImage(["packages/core/src/index.ts"]), true);
   assert.equal(changesImage(["ios/Rome/App.swift", "packages/web/src/main.tsx"]), true);
   assert.equal(changesImage(["Dockerfile"]), true);
+  assert.equal(changesImage(["design/colors.json"]), true);
   assert.equal(changesImage(["pnpm-workspace.yaml"]), true);
   assert.equal(changesImage(["rome_apps/notes/README.md"]), true);
   assert.equal(changesImage(["infra/chrome/policy.json"]), true);

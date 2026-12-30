@@ -1,5 +1,5 @@
 import { type ComponentProps, type ReactNode, useState } from "react";
-import { Brain, Cpu, FileOutput, Folder, ListChecks } from "lucide-react";
+import { Brain, Cpu, Files, Folder, ListChecks } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { WorkingFolder } from "@rome/api-types/concierge";
 import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu";
@@ -136,7 +136,7 @@ export function ConciergeQuickBar({
           {onOpenOutputs ? (
             <QuickLayer
               {...layer("outputs")}
-              icon={<FileOutput aria-hidden />}
+              icon={<Files aria-hidden />}
               text={outputs}
               label={outputs}
               align="end"

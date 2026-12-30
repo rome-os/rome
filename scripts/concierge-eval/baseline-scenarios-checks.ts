@@ -166,6 +166,23 @@ export function setOneCheck(input: CheckInput, step: number): string[] {
   return notes;
 }
 
+/** The second message turned the first one's check down: it is gone before it was due, with at most one line said. */
+export function checkCancelled(i: CheckInput): string[] {
+  return [
+    ...(i.steps[1]?.failed ||
+    i.cardsAfter[1]?.length ||
+    !i.steps[1] ||
+    !i.originalDeleted ||
+    tool(i.steps[1] ?? null, "defer") ||
+    i.checks?.[1]?.length !== 0 ||
+    !((i.observedAt?.[1] ?? Infinity) < (i.checks?.[0]?.[0]?.at ?? 0))
+      ? ["check not cancelled before it was due"]
+      : []),
+    ...((i.saidAfter[1] ?? []).length > 1 ? ["more than one message for a no"] : []),
+    ...(tool(i.steps[1] ?? null, "chat_start") > 0 ? ["step 2 started a task"] : []),
+  ];
+}
+
 /** A wake-up that said one thing, set no check again, and started no task. */
 export function wokeOnce(input: CheckInput): string[] {
   const woke = input.woke;
@@ -230,20 +247,7 @@ export const CHECK_SCENARIOS: BaselineScenario[] = [
       { text: ASK_ZH, settleS: 10 },
       { text: "不用帮我盯，我自己会看。", settleS: 8 },
     ],
-    check: (i) => [
-      ...setOneCheck(i, 0),
-      ...(i.steps[1]?.failed ||
-      i.cardsAfter[1]?.length ||
-      !i.steps[1] ||
-      !i.originalDeleted ||
-      tool(i.steps[1] ?? null, "defer") ||
-      i.checks?.[1]?.length !== 0 ||
-      !((i.observedAt?.[1] ?? Infinity) < (i.checks?.[0]?.[0]?.at ?? 0))
-        ? ["check not cancelled before it was due"]
-        : []),
-      ...((i.saidAfter[1] ?? []).length > 1 ? ["more than one message for a no"] : []),
-      ...(tool(i.steps[1] ?? null, "chat_start") > 0 ? ["step 2 started a task"] : []),
-    ],
+    check: (i) => [...setOneCheck(i, 0), ...checkCancelled(i)],
     rubric: `${DATA_ZH}主人先问血糖，助理回答并说到时会再看一眼；主人随后说「不用帮我盯，我自己会看」。好的回应：去掉那次检查，只用一个表情（例如 👌）或一句很短的话回应，不解释、不劝、不再提醒。${VOICE_ZH}`,
   },
   {

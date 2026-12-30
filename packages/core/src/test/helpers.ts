@@ -59,7 +59,6 @@ import { ApprovalHandler } from "../apps/actions/approval-handler.js";
 import { createBackendTurnRunner } from "../app-host/backend-turn.js";
 import { RoutineEngine } from "../routines/engine.js";
 import { systemClock } from "../lib/clock.js";
-import { EventCatalog } from "../event-catalog.js";
 import { Permissions } from "../access/permissions.js";
 import { loadAppPermissions } from "../apps/app-permissions.js";
 import { COOKIE_NAME, createSession } from "../access/auth.js";
@@ -614,7 +613,7 @@ export async function buildTestDeps(
   // explicitly (src/test/fixtures/agents/); a test that hits the default agent
   // path without doing so fails loudly with `Agent "main" not found`.
   const sessionRepository = new DrizzleSessionRepository(db);
-  const systemPrompts = createTestSystemPrompts({ apps: appCatalog });
+  const systemPrompts = createTestSystemPrompts();
   const codexAccountChangedListeners = new Set<() => void>();
   const codexAccountService: ModelAccount & CodexLogins = {
     async report() {
@@ -833,7 +832,6 @@ export async function buildTestDeps(
         createNodeClient(createNodeConfig({ directory: join(appDomainRoot, "rome-node") })),
     }),
     routineEngine,
-    eventCatalog: new EventCatalog(),
     appCatalog,
     ogImageStore,
     appManager,

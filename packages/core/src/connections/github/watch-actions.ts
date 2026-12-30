@@ -1,4 +1,5 @@
-// Subscribing to GitHub's events, as core actions. The Connector app's
+// Subscribing to GitHub's events, as core actions, for apps installed from outside Rome.
+// Agents are not shown them (apps/actions/older-actions.ts). The Connector app's
 // `connector_github_subscribe` and `connector_github_unsubscribe` forward here.
 
 import { z } from "zod";

@@ -35,6 +35,7 @@ export type {
   ModelLoginKind,
 } from "./domain/model-login.js";
 export { codexLoginKind } from "./domain/model-login.js";
+export { SEARCH_QUERY_FORM, searchCatalog } from "./domain/catalog-search.js";
 export { providerAvailability } from "./domain/provider-availability.js";
 export {
   codexModelAllowed,
@@ -342,3 +343,4 @@ export {
   type FailoverReason,
   type ProviderFailureReason,
 } from "./domain/failover-reason.js";
+export { publicAddressesOf } from "./application/limited-builtins.js";

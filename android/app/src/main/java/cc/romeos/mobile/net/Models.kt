@@ -53,7 +53,7 @@ data class ConciergeChat(
     val appId: String? = null,
     /** What the Concierge does in this chat now; absent when idle or on an older instance. */
     val activity: kotlinx.serialization.json.JsonObject? = null,
-    /** Its owner's main chat with app [appId], which is never archived or deleted. */
+    /** Its owner's main chat with app [appId], which is never deleted. */
     val appMain: Boolean = false,
     /** In the drawer's Older group, as the instance decides it. */
     val older: Boolean = false,

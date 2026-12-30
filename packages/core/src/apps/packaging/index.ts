@@ -37,6 +37,7 @@ export {
   ArtifactEntrySchema,
   TABLE_PREFIX_PATTERN,
   appMigrationsTableName,
+  descriptionWarning,
   formatZodIssues,
   parseAppManifest,
   parseManifestObject,

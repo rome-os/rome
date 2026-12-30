@@ -17,6 +17,11 @@ describe("host-only parts", () => {
     );
   });
 
+  it("strips a status line, which only Rome says", () => {
+    const line = { type: "status_line", text: { en: "Done", "zh-CN": "完成", "zh-TW": "完成" } };
+    expect(withoutHostOnlyParts([line])).toEqual([]);
+  });
+
   it("leaves content with no host-only part, and content that is not parts, unchanged", () => {
     const content = JSON.stringify([{ type: "task_chat", chatId: "c1", title: "T" }]);
     expect(stripHostOnlyPartsFromContent(content)).toBe(content);

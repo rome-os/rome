@@ -14,6 +14,10 @@ interface OAuthRedeemPayload {
  *  service it belongs to (nothing matched, or an ambiguous delivery). */
 const SETTINGS_CONNECTIONS_PATH = "/settings/connections";
 
+/** This page as the ending it is once a leg was delivered. It needs no
+ *  session, so Back from GitHub can land on it in any browser. */
+const DELIVERED_PATH = "/callback?delivered=1";
+
 /** A connection kind's page in Settings, or the list when the kind is
  *  unknown. */
 function connectionPath(connectionKind: string | undefined): string {
@@ -33,9 +37,8 @@ function connectionPath(connectionKind: string | undefined): string {
 type ReturnOutcome =
   | { redirect: string }
   /** A connect of Rome's GitHub App that reaches no installation: GitHub's
-   *  page that installs it. `redirect` is the connection's page, where Back
-   *  from GitHub returns. */
-  | { install: string; redirect: string }
+   *  page that installs it. */
+  | { install: string }
   | { error: string }
   | { delivered: true }
   | { cancelled: true }
@@ -44,34 +47,6 @@ type ReturnOutcome =
    *  for. An ambiguous return cannot tell the two apart and keeps the
    *  generic error. */
   | { connectionFailed: string };
-
-/**
- * Whether this browser holds a dashboard session.
- *
- * Deliberately a bare fetch and NOT the `useAuthState` query. That key is owned
- * by the auth gate — it is the sole fetcher — and is cached with `staleTime:
- * Infinity`, invalidated only by the login and onboard mutations. Seeding it
- * from here would let the SIGN-IN leg, which by definition runs before its own
- * cookie exists, park `needs-signin` in the cache; the gate would then reuse
- * that stale answer after the redeem and bounce the user back to /login on a
- * successful sign-in.
- *
- * The question is only ever "is this browser anonymous". A `visitor` is as much
- * a dashboard session as a `guardian`, so this reads as a negative rather than
- * an enumeration of the kinds that count.
- */
-async function hasDashboardSession(): Promise<boolean> {
-  try {
-    const response = await fetch("/api/auth/me", { credentials: "same-origin" });
-    if (!response.ok) return true;
-    const identity = (await response.json()) as { kind?: string };
-    return identity.kind !== "anonymous";
-  } catch {
-    // Can't tell: keep the navigation this flow has always done rather than
-    // stranding a dashboard user on a page that tells them to go back to Rome.
-    return true;
-  }
-}
 
 // Dedup by the whole leg so React's double-invoked effects deliver each
 // single-use return leg ONCE. An entry is pruned only on
@@ -118,10 +93,9 @@ function handleOAuthReturnOnce(leg: ReturnLeg, fallbackError: string): Promise<R
       }
       // Rome's GitHub App reaches only the repositories it is installed on. A
       // connect that reaches none goes on to install it from this tab.
-      if (returned.connectionKind === "github_app" && (await hasDashboardSession())) {
-        const next = await installPageAfterConnect(returned.cid, returned.state);
-        const redirect = connectionPath(returned.connectionKind);
-        if (next && "install" in next) return { install: next.install, redirect };
+      if (returned.connectionKind === "github_app") {
+        const next = await installPageAfterConnect(leg, returned);
+        if (next && "install" in next) return next;
         // The card lists only setups still running, so a redeem that failed
         // while this page waited is shown here, like one that failed at once.
         if (next && "failed" in next) return { connectionFailed: next.failed || fallbackError };
@@ -192,9 +166,11 @@ export default function CallbackPage() {
   // Why a connect failed, shown with no login link under it.
   const [connectionFailed, setConnectionFailed] = useState<string | null>(null);
   // The leg reached its setup: the Rome tab that started it shows the rest.
-  const [delivered, setDelivered] = useState(false);
+  const ended = searchParams.get("delivered") === "1";
+  const [delivered, setDelivered] = useState(ended);
 
   useEffect(() => {
+    if (ended) return;
     // The `state` is the return-leg correlation for BOTH features (connect-setup
     // resume and sign-in redeem); a broker error with no state has nothing to
     // correlate.
@@ -240,11 +216,11 @@ export default function CallbackPage() {
           return;
         }
         if ("install" in outcome) {
-          // Back from GitHub lands on the connection's page, not on this
-          // callback, whose single-use return leg is spent.
-          window.history.replaceState(window.history.state, "", outcome.redirect);
+          // Back from GitHub lands on the ending, not on this leg, which would
+          // go straight to GitHub again.
+          window.history.replaceState(window.history.state, "", DELIVERED_PATH);
           // A browser can restore this page from its back/forward cache, still
-          // showing the callback at the card's address; load the card instead.
+          // waiting at the ending's address; load the ending instead.
           window.addEventListener(
             "pageshow",
             (event) => {
@@ -267,7 +243,7 @@ export default function CallbackPage() {
     return () => {
       cancelled = true;
     };
-  }, [handoff, code, iss, state, providerError, navigate, t]);
+  }, [ended, handoff, code, iss, state, providerError, navigate, t]);
 
   // An up-to-date broker attaches a readable error_description that core
   // relays as-is; a bare RFC 6749 code (deploy skew, older broker) would

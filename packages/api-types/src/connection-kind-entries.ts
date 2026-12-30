@@ -9,6 +9,7 @@
 import { serviceIconUrls } from "./service-icons.js";
 import type {
   AccountEntry,
+  AccountReach,
   ChatLink,
   Community,
   ConnectionStatus,
@@ -49,6 +50,21 @@ export interface KindSource {
   chatLink?: ChatLink;
   /** The communities the account is in, such as Discord servers. */
   communities?: Community[];
+  /** Where Rome's GitHub App is installed, on a connection of it. */
+  install?: {
+    url: string | null;
+    installations: number | null;
+    accounts?:
+      | readonly {
+          login: string;
+          allRepositories: boolean;
+          repositories: string[] | null;
+          repositoryCount: number | null;
+        }[]
+      | null;
+  };
+  /** The pages shared with a Notion connection, once Notion listed them. */
+  notionPages?: { titles: string[]; count: number; more: boolean };
 }
 
 /** A service Composio connects, as Rome lists it. */
@@ -169,8 +185,58 @@ function startOf(view: KindSource, target: string): ConnectStart {
   return { start: startPath(target) };
 }
 
+function reachOf(view: KindSource & { id: string; status: ConnectionStatus }): AccountReach | null {
+  if (view.status.state === "broken") return null;
+  if (view.connectionKind === "github_app") return githubReach(view.install);
+  if (view.connectionKind === "notion") return notionReach(view.id, view.notionPages);
+  return null;
+}
+
+function githubReach(install: KindSource["install"]): AccountReach | null {
+  // With no installation the account's status says what to do instead.
+  if (!install || install.installations === 0) return null;
+  const accounts = install.accounts ?? [];
+  if (!install.url && accounts.length === 0) return null;
+  return {
+    of: "repositories",
+    parts: accounts.map(({ login, allRepositories, repositories, repositoryCount }) => ({
+      owner: accounts.length > 1 ? login : null,
+      chosen: allRepositories
+        ? "all"
+        : repositories?.length
+          ? {
+              names: repositories,
+              more: (repositoryCount ?? repositories.length) - repositories.length,
+            }
+          : { names: null, more: null },
+    })),
+    change: install.url ? { url: install.url } : null,
+  };
+}
+
+function notionReach(id: string, pages: KindSource["notionPages"]): AccountReach {
+  // Notion that lists no title but more pages has said nothing to show.
+  const said = pages && (pages.titles.length > 0 || !pages.more);
+  return {
+    of: "pages",
+    parts: said
+      ? [
+          {
+            owner: null,
+            chosen: {
+              names: pages.titles,
+              more: pages.more ? null : pages.count - pages.titles.length,
+            },
+          },
+        ]
+      : [],
+    change: { start: startPath(id) },
+  };
+}
+
 function accountOf(view: KindSource & { id: string; status: ConnectionStatus }): AccountEntry {
   const display = Object.values(view.display).find((entry) => entry !== null) ?? null;
+  const reach = reachOf(view);
   return {
     id: view.id,
     name: display?.displayName ?? null,
@@ -185,6 +251,7 @@ function accountOf(view: KindSource & { id: string; status: ConnectionStatus }):
     ...(view.checking ? { checking: true as const } : {}),
     ...(view.settingsToCheck?.length ? { settingsToCheck: view.settingsToCheck } : {}),
     ...(view.chatLink ? { chatLink: view.chatLink } : {}),
+    ...(reach ? { reach } : {}),
     ...(view.communities?.length ? { communities: view.communities } : {}),
   };
 }
