@@ -62,7 +62,7 @@ const eventBusTriggerSchema = z.object({
     .min(1)
     .optional()
     .describe(
-      "Only for an event of a connected account, such as new mail: the account whose events fire it. May be left out while the service has one account",
+      "One of that result's accounts: whose events fire it. May be left out while there is one",
     ),
   sourcePattern: z.string().optional(),
   filter: z

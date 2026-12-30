@@ -1,6 +1,6 @@
 # GitHub watch
 
-How Rome hears of a push, a review or a finished CI run on GitHub, and how a consumer asks for it. The code is in [`connections/github/`](../../packages/core/src/connections/github/), and the gateway's client in [`github-app/gateway.ts`](../../packages/core/src/connections/github-app/gateway.ts).
+How Rome hears of a push, a review or a finished CI run on GitHub, and how a consumer gets it. The code is in [`connections/github/`](../../packages/core/src/connections/github/), and the gateway's client in [`github-app/gateway.ts`](../../packages/core/src/connections/github-app/gateway.ts).
 
 ```mermaid
 flowchart LR
@@ -11,7 +11,7 @@ flowchart LR
     Client -- "one event per delivery" --> Connections["Connections"]
     Connections --> Events["Events"]
     Events --> Consumers["Code Review, routines<br/>and event waits"]
-    Consumers -. "subscribe" .-> Connections
+    Consumers -. "listen to a source" .-> Connections
     Connections -. "what is wanted" .-> Client
 ```
 
@@ -47,6 +47,8 @@ The relay is told `taken` once Events has the event, and for GitHub's test of a 
 Rome publishes the events that someone is subscribed to now. While the account is subscribed to anything, the rest is `taken` without being published: the GitHub App sends every event of a repository, and a webhook goes on after its last subscription while the sign-in is broken. The events that a webhook had before Rome recorded them are published too, for as long as someone is subscribed on its target.
 
 ## Subscribing
+
+A consumer names a source, which is the event and a repository or an organization, and listens. Agents do so with `system:create_routine`, `propose_routine` and `defer`, and are shown no action for subscribing. `core:github_subscribe` is for apps installed from outside Rome.
 
 | Who | Subscription ids | Ends |
 | --- | --- | --- |
@@ -85,6 +87,6 @@ What comes to `…/h/abc/github` and is not signed with the older secret goes to
 
 At start Rome publishes the GitHub events that the Connector app had stored and not published yet, under their own ids. The app may still publish the same ones, and Events drops the repeat.
 
-The first round after the upgrade records GitHub's id of each repository followed through the GitHub App. One that was renamed in the day before has none, as the gateway knows no older names. When another repository is followed too, its events are rejected until the gateway stops posting them within the day. Subscribe to the new name, as after any rename.
+The first round after the upgrade records GitHub's id of each repository followed through the GitHub App. One that was renamed in the day before has none, as the gateway knows no older names. When another repository is followed too, its events are rejected until the gateway stops posting them within the day. Name the new one in whatever listens there, as after any rename.
 
 An older version does not know the new URL and rejects what is posted there. Its `core:github_unsubscribe` finds no subscription made since, as the ids then had no account. After a downgrade, subscribe again for each repository and organization, those followed through the GitHub App too. The next upgrade joins the webhooks into one when someone subscribes on their target.

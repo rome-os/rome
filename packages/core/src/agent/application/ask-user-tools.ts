@@ -30,16 +30,15 @@ const DEFER_DESCRIPTION =
   "merged, a reply): it wakes as soon as a matching event-bus event is published, once, on the first match. ";
 
 const DEFER_EVENT_CATALOG =
-  "Look up the event name with the system:search_event_catalog action first. An event of a third-party app " +
-  "connected through Composio is not in it: find it with connector:connector_event_search and read its event name " +
+  "Find the event with the system:search_event_catalog action first, and give its service, event and args. Rome " +
+  "then has the service send it for as long as you wait, and defer fails with the reason if it can't. An event of a " +
+  "third-party app connected through Composio is not in it: find it with connector:connector_event_search and read its event name " +
   "with connector:connector_event_schema. Subscribe with connector:connector_event_subscribe only when defer " +
   "warns that nothing declares the event. ";
 
 const DEFER_EVENTS =
-  "For a GitHub event, filter on repository.full_name or organization.login; defer then subscribes " +
-  "at the provider and fails with the reason if it can't. Events are not replayed and a new subscription " +
-  "only sees future events: after an event defer, check the current state once more, and if what you're " +
-  "waiting for already happened, handle it now. ";
+  "Events are not replayed, and a wait only sees what happens after it began: after an event defer, check " +
+  "the current state once more, and if what you're waiting for already happened, handle it now. ";
 
 const DEFER_WAKE =
   "When you wake you're pinged back in this thread with the whole conversation still in context, so " +
@@ -153,7 +152,7 @@ function deferTool(defer: DeferTool, turn: TurnFacts, run: RomeToolRunner): Rome
             account: {
               type: "string",
               description:
-                "Only for an event of a connected account, such as new mail: the account to wait on. May be left out while the service has one account.",
+                "One of that result's accounts: whose event to wait for. May be left out while there is one.",
             },
             sourcePattern: {
               type: "string",

@@ -14,6 +14,7 @@ import {
 } from "../agent/index.js";
 import type { ToolTurn } from "../apps/actions/agent-tool.js";
 import type { ActionEngine } from "../apps/actions/engine.js";
+import { OLDER_ACTIONS } from "../apps/actions/older-actions.js";
 import {
   type Action,
   type ActionRegistry,
@@ -163,23 +164,25 @@ export function romeToolPorts(deps: RomeToolPortsDeps): RomeToolPorts {
 
   const canonicalOf = (name: string) => actionRegistry.getCanonicalName?.(name) ?? name;
 
+  const described = async (turn: TurnFacts): Promise<AgentAction[]> => {
+    const thread = turn.threadContext();
+    const caller = { actor: turn.actor() as SessionActor | undefined, channelContext: thread };
+    const offered = await Promise.all(
+      permittedActions(turn).map(async (action) => {
+        const { name } = action.config;
+        if (deps.offeredTo && !deps.offeredTo(name, caller)) return [];
+        const connectedService = deps.connectedServiceOf?.(name, thread);
+        return [{ ...toAgentAction(action), ...(connectedService ? { connectedService } : {}) }];
+      }),
+    );
+    return offered.flat();
+  };
+
   const actions: AgentActions = {
-    list: async (turn) => {
-      const thread = turn.threadContext();
-      const caller = { actor: turn.actor() as SessionActor | undefined, channelContext: thread };
-      const offered = await Promise.all(
-        permittedActions(turn).map(async (action) => {
-          const { name } = action.config;
-          if (deps.offeredTo && !deps.offeredTo(name, caller)) return [];
-          const connectedService = deps.connectedServiceOf?.(name, thread);
-          return [{ ...toAgentAction(action), ...(connectedService ? { connectedService } : {}) }];
-        }),
-      );
-      return offered.flat();
-    },
+    list: async (turn) => (await described(turn)).filter(({ name }) => !OLDER_ACTIONS.has(name)),
     find: async (turn, name) => {
       const canonical = canonicalOf(name);
-      return (await actions.list(turn)).find((action) => action.name === canonical);
+      return (await described(turn)).find((action) => action.name === canonical);
     },
     appOf: (name) => {
       const metadata = actionRegistry.getMetadata?.(name);

@@ -100,9 +100,9 @@ describe("how core gets a service's events", () => {
   });
 
   it("has a file that names no event any more taken off the list", () => {
-    write("connections/gmail/tools.ts", "");
+    write("concierge/new-mail.ts", "");
     expect(checkConnectionEvents(root)).toEqual([
-      expect.stringMatching(/^connections\/gmail\/tools\.ts writes provider:event: no more/),
+      expect.stringMatching(/^concierge\/new-mail\.ts writes provider:event: no more/),
     ]);
   });
 

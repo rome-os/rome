@@ -104,7 +104,7 @@ const WHEN_REFUSED = [
 
 const call = defineTool({
   name: "call",
-  description: `Call GitHub's REST or GraphQL API as this account, for what gh and git cannot do. path is the endpoint, such as /user/repos. host defaults to api.github.com, and may be another GitHub host, such as uploads.github.com. Answers with GitHub's status, data and headers, also when GitHub refuses the call, so check the status. To have a repository's events reach Rome, use core:github_subscribe. ${WHEN_REFUSED}`,
+  description: `Call GitHub's REST or GraphQL API as this account, for what gh and git cannot do. path is the endpoint, such as /user/repos. host defaults to api.github.com, and may be another GitHub host, such as uploads.github.com. Answers with GitHub's status, data and headers, also when GitHub refuses the call, so check the status. To act on or wait for what happens in a repository or an organization, find its event with system:search_event_catalog. ${WHEN_REFUSED}`,
   annotations: { readOnlyHint: false },
   // A webhook's body carries its signing secret, and headers may carry a token.
   rome: { secretArgs: ["body", "headers"] },
