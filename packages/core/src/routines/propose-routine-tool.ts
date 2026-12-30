@@ -2,6 +2,7 @@
 // the draft rules behind it. A session carries it where the place draws cards.
 
 import type { ActionResult, RoutineDraftSpec } from "@rome-os/app-runtime";
+import { z } from "zod";
 import {
   ROUTINE_PROPOSAL_TOOL,
   type RomeTool,
@@ -221,14 +222,34 @@ function buildManualTriggerFromInput(): { ok: true; trigger: ManualTriggerT } {
   return { ok: true, trigger: { type: "manual" } };
 }
 
+const sourceSchema = z.strictObject({
+  service: z.string().trim().min(1),
+  event: z.string().trim().min(1),
+  args: z.record(z.string(), z.unknown()).default({}),
+  account: z.string().trim().min(1).optional(),
+});
+
 function buildEventTriggerFromInput(
   o: Record<string, unknown>,
 ): { ok: true; trigger: EventBusTriggerT } | { ok: false; error: string } {
-  const eventName = typeof o.eventName === "string" && o.eventName ? o.eventName : null;
+  let eventName = typeof o.eventName === "string" && o.eventName ? o.eventName : null;
+  let source: z.infer<typeof sourceSchema> | undefined;
+  if (o.source !== undefined) {
+    const parsed = sourceSchema.safeParse(o.source);
+    if (!parsed.success) {
+      return { ok: false, error: `propose_routine.source: ${z.prettifyError(parsed.error)}` };
+    }
+    if (eventName) {
+      return { ok: false, error: "propose_routine: set either source or eventName, not both" };
+    }
+    source = parsed.data;
+    eventName = `provider:event:${source.service}.${source.event}`;
+  }
   if (!eventName) {
     return {
       ok: false,
-      error: "propose_routine.eventName is required for an event routine (kind: event)",
+      error:
+        "propose_routine.source, or eventName for an event outside system:search_event_catalog, is required for an event routine (kind: event)",
     };
   }
 
@@ -250,8 +271,9 @@ function buildEventTriggerFromInput(
     }
   }
 
-  const trigger: EventBusTriggerT = { type: "event-bus", eventName };
-  if (typeof o.eventAccount === "string" && o.eventAccount.trim()) {
+  const trigger: EventBusTriggerT = { type: "event-bus", eventName, ...source };
+  // Sessions from before `source` were told to name the account here.
+  if (!trigger.account && typeof o.eventAccount === "string" && o.eventAccount.trim()) {
     trigger.account = o.eventAccount.trim();
   }
   if (filter.length > 0) trigger.filter = filter;
@@ -361,22 +383,38 @@ export function proposeRoutineTools(input: {
             type: "string",
             enum: ["event", "schedule", "manual"],
             description:
-              '"event" when the routine should fire on something happening (an email arrives, a payment lands); "schedule" when it should fire at a time or on a recurring cadence ("every Friday at 9am", "tomorrow at noon"); "manual" when it should never fire on its own — a saved playbook the guardian keeps and runs when they ask, from the Routines page or through an agent ("save this as something I can run whenever I want"). Manual routines need no eventName/tzid/schedule fields.',
+              '"event" when the routine should fire on something happening (an email arrives, a payment lands); "schedule" when it should fire at a time or on a recurring cadence ("every Friday at 9am", "tomorrow at noon"); "manual" when it should never fire on its own — a saved playbook the guardian keeps and runs when they ask, from the Routines page or through an agent ("save this as something I can run whenever I want"). Manual routines need no source/eventName/tzid/schedule fields.',
+          },
+          source: {
+            type: "object",
+            description:
+              "Event routines (kind: event) only: which event fires it, and where, from a result of system:search_event_catalog. Rome has the service send that event for as long as the routine is on. Set this or eventName.",
+            required: ["service", "event"],
+            properties: {
+              service: { type: "string", description: "The service of that result, e.g. github." },
+              event: { type: "string", description: "The name of that result, e.g. pull_request." },
+              args: {
+                type: "object",
+                additionalProperties: true,
+                description:
+                  'What that result\'s inputSchema asks for, e.g. {"repo": "acme/web"}. Omit when it asks for nothing.',
+              },
+              account: {
+                type: "string",
+                description:
+                  "One of that result's accounts: whose events fire it. May be left out while there is one.",
+              },
+            },
           },
           eventName: {
             type: "string",
             description:
-              'Event routines (kind: event) only — required there. The exact bus event type to watch: provider:event:<service>.<name> of a result of system:search_event_catalog, the eventName that connector:connector_event_subscribe returned, or an app\'s own event, e.g. "provider:event:gmail.new_message".',
-          },
-          eventAccount: {
-            type: "string",
-            description:
-              "Event routines only, for an event of a connected account, such as new mail: the account whose events fire it. May be left out while the service has one account.",
+              "Event routines only, instead of source, for an event that is not in that catalog: the eventName that connector:connector_event_subscribe returned, or an app's own event.",
           },
           filter: {
             type: "array",
             description:
-              "Event routines only: optional payload conditions, AND-ed together. Omit to fire on every event of this type.",
+              "Event routines only: optional payload conditions, AND-ed together. Omit to fire on every event of the source, or of this eventName.",
             items: {
               type: "object",
               required: ["field", "equals"],
@@ -478,7 +516,7 @@ export function proposeRoutineTools(input: {
             content: [
               {
                 type: "text",
-                text: `No card was shown and no routine was created: ${wrongAccount} Call propose_routine again with eventAccount corrected.`,
+                text: `No card was shown and no routine was created: ${wrongAccount} Call propose_routine again with the event in source, and its account in source.account.`,
               },
             ],
             isError: true,

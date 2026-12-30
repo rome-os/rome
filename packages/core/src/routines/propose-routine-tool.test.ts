@@ -47,6 +47,45 @@ describe("normalizeRoutineDraftForCard", () => {
     expect(result.draft.filterSummary).toBe("sender is dana@example.com");
   });
 
+  const github = { service: "github", event: "pull_request", args: { repo: "acme/web" } };
+  const { eventName: _name, ...withoutEvent } = validInput;
+
+  it("shapes a source into the trigger that create_routine takes", () => {
+    const result = normalizeRoutineDraftForCard({
+      ...withoutEvent,
+      source: { ...github, account: " octocat " },
+      filter: [{ field: "action", equals: "opened" }],
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      draft: {
+        trigger: {
+          type: "event-bus",
+          eventName: "provider:event:github.pull_request",
+          ...github,
+          account: "octocat",
+          filter: [{ field: "action", equals: "opened" }],
+        },
+      },
+    });
+  });
+
+  it.each([
+    ["no event", { service: "github" }],
+    ["args that are no object", { ...github, args: ["acme/web"] }],
+    ["a field that no source has", { ...github, repo: "acme/web" }],
+  ])("refuses a source with %s", (_what, source) => {
+    const result = normalizeRoutineDraftForCard({ ...withoutEvent, source });
+    expect(result).toEqual({
+      ok: false,
+      error: expect.stringContaining("propose_routine.source"),
+    });
+  });
+
+  it("refuses a source beside an eventName", () => {
+    expect(normalizeRoutineDraftForCard({ ...validInput, source: github }).ok).toBe(false);
+  });
+
   it("omits the filter when none is given so the routine watches every event of the type", () => {
     const noFilter = { ...validInput, filter: undefined, filterSummary: undefined };
     const result = normalizeRoutineDraftForCard(noFilter);

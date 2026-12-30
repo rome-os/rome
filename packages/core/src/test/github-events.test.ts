@@ -35,6 +35,7 @@ import { RoutineEngine } from "../routines/engine.js";
 import { EventBusTriggerProvider } from "../routines/event-bus-trigger-provider.js";
 import { nameStoredSources, type ServiceEvents } from "../routines/event-source.js";
 import type { EventBusTrigger, Trigger } from "../routines/types.js";
+import { normalizeRoutineDraftForCard } from "../routines/propose-routine-tool.js";
 import { createTestDb } from "./db.js";
 
 const HOUR = 60 * 60_000;
@@ -1348,6 +1349,25 @@ describe.each(TWO_WAYS)("a routine on an event of %s", (kind) => {
 
     await endRoutine(id);
     expect(github.happens("Acme/Web", "push", "g3")).toEqual([]);
+  });
+
+  it("has GitHub send it for a routine turned on from its card", async () => {
+    const { routine, happens, ran } = await rome({ kind });
+    const { service, event, args } = PUSH;
+    const drafted = normalizeRoutineDraftForCard({
+      kind: "event",
+      sentence: "When someone pushes, Rome deploys.",
+      name: "deploy",
+      watchLabel: "GitHub · push",
+      thenSummary: "deploy",
+      source: { service, event, args },
+      actionName: "noop",
+      args: {},
+    });
+    if (!drafted.ok || drafted.draft.trigger.type !== "event-bus") throw new Error("no draft");
+    expect(await routine("deploy", drafted.draft.trigger)).toMatchObject({ status: "ok" });
+    await happens("Acme/Web", "push", "g1");
+    expect(ran).toEqual(["deploy"]);
   });
 
   it("goes on for the others when one of two ends", async () => {
