@@ -171,17 +171,22 @@ struct SetupRunner {
             } else if await browser.closed(within: ConnectTiming.interval, sleep: sleep) {
                 let last = await lastStep(cid)
                 if let last, let end = await outcome(of: last, kind: kind) { return end }
-                // Left before signing in. A setup started for a chat ends too:
-                // one that Settings took up later would tell that chat.
-                if chatId != nil, case .openPage = last {
-                    _ = try? await backend.connectCall(method: "POST", apiPath: "\(Self.path(cid))/cancel", body: nil)
-                }
+                await drop(cid, at: last, chatId: chatId)
                 return .closed
             }
             if Task.isCancelled { return .closed }
             if let read = try? await read(cid) { step = read }
         }
-        return Task.isCancelled ? .closed : .failed(nil)
+        if Task.isCancelled { return .closed }
+        await drop(cid, at: step, chatId: chatId)
+        return .failed(nil)
+    }
+
+    /// Ends a chat's setup left before signing in: one that Settings took up
+    /// later would tell that chat.
+    private func drop(_ cid: String, at step: SetupStep?, chatId: String?) async {
+        guard chatId != nil, case .openPage = step else { return }
+        _ = try? await backend.connectCall(method: "POST", apiPath: "\(Self.path(cid))/cancel", body: nil)
     }
 
     private static func path(_ cid: String) -> String { "/api/setups/\(ServiceConnectionsStore.segment(cid))" }
