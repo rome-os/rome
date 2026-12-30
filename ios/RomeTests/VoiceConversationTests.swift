@@ -721,13 +721,14 @@ import Testing
         #expect(VoiceConversationLine.words(.connected, muted: true, inCard: false) == "Muted")
     }
 
-    /// End ended the folded call and the phone took its place back: the
-    /// second tap of a double tap starts no new call.
-    @Test func aDoubleTapOnEndStartsNoNewCall() {
+    /// End ended the folded call and the phone took its place back, or the
+    /// card folded and End took the fold button's place: the second tap of a
+    /// double tap starts no new call and ends none.
+    @Test func aDoubleTapInTheHeaderCountsOnce() {
         let ended = Date(timeIntervalSince1970: 1_000)
-        #expect(!VoiceConversationOffer.takesTap(at: ended.addingTimeInterval(0.2), hungUpAt: ended))
-        #expect(VoiceConversationOffer.takesTap(at: ended.addingTimeInterval(Composer.slotDoubleTap), hungUpAt: ended))
-        #expect(VoiceConversationOffer.takesTap(at: ended, hungUpAt: nil))
+        #expect(!VoiceConversationOffer.takesTap(at: ended.addingTimeInterval(0.2), after: ended))
+        #expect(VoiceConversationOffer.takesTap(at: ended.addingTimeInterval(Composer.slotDoubleTap), after: ended))
+        #expect(VoiceConversationOffer.takesTap(at: ended, after: nil))
     }
 
     /// The card grows with the text up to a size that still leaves the

@@ -196,6 +196,8 @@ struct Composer: View {
         .onChange(of: callCardOpen) { _, open in
             guard open, onScreen else { return }
             focused = false
+            // Nor do the card and an expanded field.
+            expanded = false
             Keyboard.dismiss()
         }
         .modifier(HoldLift(room: holding ? press.motion.arc.room : 0))
@@ -457,6 +459,7 @@ struct Composer: View {
         HStack(spacing: 0) {
             Button {
                 expanded.toggle()
+                if expanded { foldCall() }
             } label: {
                 Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .romeFont(15, .medium)

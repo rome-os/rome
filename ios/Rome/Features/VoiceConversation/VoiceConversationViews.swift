@@ -6,12 +6,12 @@ import UIKit
 /// (`replying`), since spoken turns go to the chat itself, where neither would
 /// show them. One at a time: none while one runs, in any chat.
 enum VoiceConversationOffer {
-    /// Whether a tap on the phone starts one: not the second tap of a double
-    /// tap on End, whose place in the header the phone takes back.
+    /// Whether a tap on the phone or End counts: not the second tap of a double
+    /// tap on what stood in its place until `last`, End or the fold button.
     @MainActor
-    static func takesTap(at now: Date, hungUpAt: Date?) -> Bool {
-        guard let hungUpAt else { return true }
-        return now.timeIntervalSince(hungUpAt) >= Composer.slotDoubleTap
+    static func takesTap(at now: Date, after last: Date?) -> Bool {
+        guard let last else { return true }
+        return now.timeIntervalSince(last) >= Composer.slotDoubleTap
     }
 
     static func shows(available: Bool, replying: Bool, running: Bool) -> Bool {

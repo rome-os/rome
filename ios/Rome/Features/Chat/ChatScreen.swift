@@ -525,6 +525,8 @@ struct ChatHeader: View {
 
     /// When End was last tapped here: see `VoiceConversationOffer.takesTap`.
     @State private var hungUpAt: Date?
+    /// When the card last folded here: End may take the fold button's place.
+    @State private var foldedAt: Date?
     @Environment(\.chatShare) private var share
     @Environment(\.offScreen) private var offScreen
     @Environment(\.pageBackground) private var page
@@ -555,13 +557,14 @@ struct ChatHeader: View {
     private var phone: HeaderPhone? {
         if let foldedCall {
             return HeaderPhone(hangsUp: true) {
+                guard VoiceConversationOffer.takesTap(at: .now, after: foldedAt) else { return }
                 hungUpAt = .now
                 foldedCall.end()
             }
         }
         return onCall.map { start in
             HeaderPhone(hangsUp: false) {
-                if VoiceConversationOffer.takesTap(at: .now, hungUpAt: hungUpAt) { start() }
+                if VoiceConversationOffer.takesTap(at: .now, after: hungUpAt) { start() }
             }
         }
     }
@@ -599,6 +602,7 @@ struct ChatHeader: View {
             }
         }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.42, extraBounce: 0), value: openCall != nil)
+        .onChange(of: foldedCall != nil) { _, folded in if folded { foldedAt = .now } }
     }
 
     /// The card grows out of the avatar and folds back into it.
