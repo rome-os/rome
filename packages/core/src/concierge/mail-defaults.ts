@@ -1,7 +1,7 @@
 // Turns on what a new mailbox gets by itself, once, for the mailboxes connected
 // before Rome did that. Contract: docs/architecture/concierge-briefs.md#mailboxes-connected-before-alerts-started-by-themselves.
 
-import { type SessionActor, sessionOwnerKey } from "../access/session-actor.js";
+import { v7 as uuidv7 } from "uuid";
 import type { ActionExecutionsRepository } from "../apps/repositories/action-executions.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
 import { createLogger } from "../logger.js";
@@ -21,6 +21,8 @@ interface Settled {
   briefs: boolean;
   /** By connection. One that is broken now is settled once it works again. */
   mailboxes: string[];
+  /** What the guardian has yet to read of it. */
+  notice?: { id: string; chatId: string; content: string };
 }
 
 /** A mailbox connected before connecting one turned on its alerts. */
@@ -66,40 +68,35 @@ export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> 
   const { settings, briefs, service, executions } = deps;
 
   /**
-   * Whether the guardian chose about this mailbox before, as far as Rome kept
-   * it. One they followed once and do not follow now is one they stopped,
-   * since a stop from Tasks leaves no record of its own.
+   * Whether anyone has a say on this mailbox already, as far as Rome kept it.
+   * One followed once and not now is one they stopped, since a stop from Tasks
+   * leaves no record of its own. One a member has a record of may be theirs,
+   * and its mail is not for the guardian's chat.
    */
   const chosen = async ({ id, mailbox }: Older, state: BriefScheduleState): Promise<boolean> => {
     const { follows } = await readFollowing(settings);
-    const legacy = settingsOfLegacyFollows(state.legacyFollowing, null);
-    const kept = [follows, legacy].flatMap((each) =>
-      Object.entries(each[GUARDIAN_OWNER] ?? {}).map(([key, { target }]) => ({
-        source: key.split(":", 1)[0],
-        target,
-      })),
-    );
+    const kept = [follows, settingsOfLegacyFollows(state.legacyFollowing, null)]
+      .flatMap((each) => Object.values(each))
+      .flatMap((settingsOfOne) => Object.entries(settingsOfOne))
+      .map(([key, { target }]) => ({ source: key.split(":", 1)[0], target }));
     const { follow, unfollow } = CONCIERGE_FOLLOWING_ACTIONS;
     const asked = (
       await Promise.all([follow, unfollow].map((name) => executions.findByAction(name, 10_000)))
     )
       .flat()
-      .filter(
-        ({ status, actor }) =>
-          status === "success" &&
-          (sessionOwnerKey(actor as SessionActor | undefined) ?? GUARDIAN_OWNER) === GUARDIAN_OWNER,
-      )
+      .filter(({ status }) => status === "success")
       .map(({ args }) => (args ?? {}) as { source?: string; target?: string });
     const about = ({ source, target }: { source?: string; target?: string }) =>
-      (source === COMPOSIO_GMAIL ? "google" : source) === mailbox.source &&
-      (!target || target.toLowerCase() === mailbox.account?.toLowerCase());
+      (source?.trim() === COMPOSIO_GMAIL ? "google" : source?.trim()) === mailbox.source &&
+      (!target?.trim() || target.trim().toLowerCase() === mailbox.account?.toLowerCase());
     // The card that offered alerts on connecting, before they started by themselves.
     const { offers } = (state.legacySuggestions ?? {}) as {
-      offers?: { connectionId?: string; outcome?: string }[];
+      offers?: { connectionId?: string; owner?: string; outcome?: string }[];
     };
     const answered = offers?.some(
-      ({ connectionId, outcome }) =>
-        connectionId === id && (outcome === "skipped" || outcome === "accepted"),
+      ({ connectionId, owner = GUARDIAN_OWNER, outcome }) =>
+        connectionId === id &&
+        (owner !== GUARDIAN_OWNER || outcome === "skipped" || outcome === "accepted"),
     );
     return answered === true || [...kept, ...asked].some(about);
   };
@@ -112,6 +109,7 @@ export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> 
       briefs: false,
       mailboxes: [],
     };
+    await tell(settled);
     // A mailbox connected after `cutoff` had its alerts turned on by connecting it.
     const older = ready.flatMap((mailbox): Older[] => {
       const id = mailbox.connectionId;
@@ -147,17 +145,26 @@ export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> 
         });
       }
     }
-    await settings.set(MAIL_DEFAULTS_KEY, { briefs: true, mailboxes } satisfies Settled);
-    if (!briefTimes && followed.length === 0) return;
-    log.info("mail defaults turned on", {
-      briefs: briefTimes !== null,
-      mailboxes: followed.length,
-    });
-    const language = await service.language().catch(() => null);
-    await service.sayAsRome(chatId, {
-      type: "text",
-      content: turnedOn(language, briefTimes, followed),
-    });
+    const next: Settled = { briefs: true, mailboxes };
+    if (briefTimes || followed.length > 0) {
+      const language = await service.language().catch(() => null);
+      const content = turnedOn(language, briefTimes, [...new Set(followed)]);
+      next.notice = { id: `mail-defaults:${uuidv7()}`, chatId, content };
+      log.info("mail defaults turned on", {
+        briefs: briefTimes !== null,
+        mailboxes: followed.length,
+      });
+    }
+    await settings.set(MAIL_DEFAULTS_KEY, next);
+    await tell(next);
+  };
+
+  /** Says what is owed. The same id and words again post nothing new. */
+  const tell = async ({ notice, ...settled }: Settled): Promise<void> => {
+    if (!notice) return;
+    const { id, chatId, content } = notice;
+    await service.sayAsRome(chatId, { type: "text", content }, id);
+    await settings.set(MAIL_DEFAULTS_KEY, settled);
   };
 
   let tail: Promise<void> = Promise.resolve();

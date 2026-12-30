@@ -105,6 +105,7 @@ async function setup(
     })),
   );
   const said: string[] = [];
+  const saying = { fails: false };
   const service = {
     attachFollowing(following: ConciergeFollowing) {
       this.following = following;
@@ -115,6 +116,7 @@ async function setup(
     ownerOfChat: async () => "guardian",
     language: async () => options.language ?? null,
     sayAsRome: async (_chat: string, part: { content: string }) => {
+      if (saying.fails) throw new Error("the chat did not answer");
       said.push(part.content);
       return "id";
     },
@@ -160,6 +162,7 @@ async function setup(
     connectedAt,
     watch,
     said,
+    saying,
     executions,
     routineRuns,
     routineId,
@@ -231,6 +234,20 @@ describe("a mailbox connected before alerts started by themselves", () => {
     expect(await s.followed()).toEqual([GMAIL]);
     expect(s.said[1]).toContain("Mail alerts are now on for Gmail");
   });
+
+  it("says a notice that failed again, and turns nothing on twice", async () => {
+    const s = await setup();
+    s.saying.fails = true;
+    await s.refresh();
+    expect(await s.followed()).toEqual([GMAIL]);
+    await s.briefs.configure("guardian", false);
+    s.saying.fails = false;
+    await s.refresh();
+    await s.refresh();
+    expect(s.said).toHaveLength(1);
+    expect(s.said[0]).toContain("Mail alerts are now on for Gmail");
+    expect(await s.briefsOn()).toBe(false);
+  });
 });
 
 describe("what the guardian turned off", () => {
@@ -244,6 +261,15 @@ describe("what the guardian turned off", () => {
       expect(await s.briefsOn()).toBe(false);
       expect(s.said[0]).not.toContain("Daily briefs");
     }
+  });
+
+  it("keeps a pause that comes while briefs start", async () => {
+    const s = await setup();
+    await Promise.all([
+      s.briefs.startUnlessPaused("guardian"),
+      s.briefs.configure("guardian", false),
+    ]);
+    expect(await s.briefsOn()).toBe(false);
   });
 
   it("keeps briefs paused once one ever ran", async () => {
@@ -266,7 +292,7 @@ describe("what the guardian turned off", () => {
     await asked.executions.create({
       actionName: "core:concierge_unfollow",
       status: "success",
-      args: { source: "gmail" },
+      args: { source: "gmail", target: ` ${ME} ` },
     });
     const gone = await setup({
       legacyFollows: [{ source: "google", target: ME, account: ME, kinds: ["new_mail"] }],
@@ -310,25 +336,38 @@ describe("what the guardian turned off", () => {
       legacyFollows: [{ source: "google", target: other, account: other, kinds: ["new_mail"] }],
     });
     s.settings.set("conciergeFollowSettings", {
-      guardian: { google: { now: false, digest: true, off: true, target: other, chat: "topic" } },
+      guardian: {
+        google: { now: false, digest: true, off: true, target: other, chat: "topic", createdAt: 1 },
+      },
     });
     await s.refresh();
     expect(await s.followed()).toEqual([GMAIL]);
     const { follows } = await readFollowing(s.store);
     expect(follows.guardian?.google?.chat).toBeNull();
+    expect(follows.guardian?.google?.createdAt).toBeGreaterThan(1);
   });
 
-  it("starts alerts when only another member stopped theirs, or the stop failed", async () => {
+  it("starts alerts when the stop failed", async () => {
     const s = await setup();
-    const stop = { actionName: "core:concierge_unfollow", args: { source: "google" } };
-    await s.executions.create({ ...stop, status: "error" });
     await s.executions.create({
-      ...stop,
-      status: "success",
-      actor: { kind: "visitor", accountId: "dan" } as never,
+      actionName: "core:concierge_unfollow",
+      status: "error",
+      args: { source: "google" },
     });
     await s.refresh();
     expect(await s.followed()).toEqual([GMAIL]);
+  });
+
+  it("leaves a mailbox that a member follows, or was offered, out of the guardian's chat", async () => {
+    const follows = await setup();
+    await follows.following().follow({ source: "google" }, "visitor:dan");
+    const offered = await setup({
+      offers: [{ connectionId: "c-google", owner: "visitor:dan", outcome: "open" }],
+    });
+    for (const s of [follows, offered]) {
+      await s.refresh();
+      expect(await s.followed()).toEqual([]);
+    }
   });
 
   it("leaves a mailbox connected later to what connecting it turned on", async () => {

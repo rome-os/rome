@@ -694,6 +694,8 @@ export function startServiceFollows(
       const next = keepMovedFrom(base, {
         ...applyChange(source.source, base, change),
         target,
+        // Another mailbox's follow says nothing of when this one's mail counts from.
+        ...(existing && !own ? { createdAt: Date.now() } : {}),
         // One that exists moves only when the change names a chat.
         ...(existing && change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
       });

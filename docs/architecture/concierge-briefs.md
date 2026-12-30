@@ -74,7 +74,7 @@ Turning mail alerts off survives authorization refresh, restart and upgrade, bec
 Such a mailbox, and briefs that an upgrade left paused, get the same defaults as a new one, once. Rome looks after each read of the mailboxes, and `conciergeMailDefaults` keeps what it has settled, so nothing the guardian turns off later comes back on. A mailbox that is broken is settled once it works again.
 
 - **Briefs** start for the guardian once a mailbox works. They stay paused when the guardian paused them, when the digest they replaced was paused, or when a brief ever ran.
-- **Mail alerts** start for the guardian, with alerts and briefs both on, for each mailbox connected before `cutoff` in `conciergeBriefs`. That is when this Rome first ran a version that turns alerts on for new connections. They stay off when a record says that the guardian chose already: a setting for the mailbox, an answer to the card that offered alerts, or alerts asked for once and off now.
+- **Mail alerts** start for the guardian, with alerts and briefs both on, for each mailbox connected before `cutoff` in `conciergeBriefs`. That is when this Rome first ran a version that turns alerts on for new connections. They stay off when a record says that someone chose already: a setting for the mailbox, an answer to the card that offered alerts, or alerts asked for once and off now. A record of a member's counts too, because the mailbox may be theirs.
 - **Unknown reasons count as no choice.** A pause or a stop that left no record starts again.
 - **The guardian is told** in their main chat what is on and how to turn it off. Rome does not go back for mail from before.
 

@@ -369,44 +369,50 @@ export class ConciergeBriefSchedules {
       return { enabled: false, times: [] };
     }
     await this.ensure(owner);
-    return this.serial(async () => {
-      const state = (await this.state())!;
-      const migration = state.owners[owner]!;
-      let row = await this.deps.routines.findByKey(briefRoutineKey(owner));
-      if (!row) {
-        migration.phase = "planned";
-        migration.enabled = false;
-        await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
-        await this.applyState(state);
-        row = await this.deps.routines.findByKey(briefRoutineKey(owner));
-      }
-      if (!row || row.actionName !== BRIEF_ACTION) throw new Error("No matching brief routine");
-      const trigger = row.trigger as ScheduleTrigger;
-      const nextEnabled = enabled ?? row.enabled ?? false;
-      const savedTimes = dailyClockTimes(trigger.rrule!, trigger.localTime)!;
-      // An earlier build could leave a paused brief at times that no brief runs at.
-      const nextTimes = times ?? (nextEnabled ? fitBriefTimes(savedTimes) : savedTimes);
-      await this.deps.engine.deactivate(row.id);
-      await this.deps.routines.update(row.id, {
-        enabled: nextEnabled,
-        ...(nextTimes.join() === savedTimes.join()
-          ? {}
-          : { trigger: { ...trigger, ...dailyRuleForTimes(nextTimes) } }),
-      });
-      const updated = (await this.deps.routines.findById(row.id))!;
-      if (updated.enabled) await this.deps.engine.activate(toRoutine(updated));
-      migration.times = nextTimes;
-      migration.enabled = nextEnabled;
-      if (enabled !== undefined) migration.pausedByOwner = !enabled;
+    return this.serial(() => this.save(owner, enabled, times));
+  }
+  /** Call it inside `serial`, after `ensure`. */
+  private async save(
+    owner: string,
+    enabled: boolean | undefined,
+    times?: string[],
+  ): Promise<{ enabled: boolean; times: string[] }> {
+    const state = (await this.state())!;
+    const migration = state.owners[owner]!;
+    let row = await this.deps.routines.findByKey(briefRoutineKey(owner));
+    if (!row) {
+      migration.phase = "planned";
+      migration.enabled = false;
       await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
-      return {
-        enabled: nextEnabled,
-        times: dailyClockTimes(
-          (updated.trigger as ScheduleTrigger).rrule!,
-          (updated.trigger as ScheduleTrigger).localTime,
-        )!,
-      };
+      await this.applyState(state);
+      row = await this.deps.routines.findByKey(briefRoutineKey(owner));
+    }
+    if (!row || row.actionName !== BRIEF_ACTION) throw new Error("No matching brief routine");
+    const trigger = row.trigger as ScheduleTrigger;
+    const nextEnabled = enabled ?? row.enabled ?? false;
+    const savedTimes = dailyClockTimes(trigger.rrule!, trigger.localTime)!;
+    // An earlier build could leave a paused brief at times that no brief runs at.
+    const nextTimes = times ?? (nextEnabled ? fitBriefTimes(savedTimes) : savedTimes);
+    await this.deps.engine.deactivate(row.id);
+    await this.deps.routines.update(row.id, {
+      enabled: nextEnabled,
+      ...(nextTimes.join() === savedTimes.join()
+        ? {}
+        : { trigger: { ...trigger, ...dailyRuleForTimes(nextTimes) } }),
     });
+    const updated = (await this.deps.routines.findById(row.id))!;
+    if (updated.enabled) await this.deps.engine.activate(toRoutine(updated));
+    migration.times = nextTimes;
+    migration.enabled = nextEnabled;
+    if (enabled !== undefined) migration.pausedByOwner = !enabled;
+    await this.deps.settings.set(BRIEF_SETTINGS_KEY, state);
+    return {
+      enabled: nextEnabled,
+      times: dailyClockTimes(
+        (updated.trigger as ScheduleTrigger).rrule!,
+        (updated.trigger as ScheduleTrigger).localTime,
+      )!,
+    };
   }
   /**
    * Turns on the briefs of an owner who has a routine that is off for no
@@ -415,12 +421,14 @@ export class ConciergeBriefSchedules {
    */
   async startUnlessPaused(owner: string): Promise<string[] | null> {
     await this.ensure(owner);
-    const migration = (await this.state())?.owners[owner];
-    const row = await this.deps.routines.findByKey(briefRoutineKey(owner));
-    if (!migration || !row || row.enabled || migration.pausedByOwner || migration.old.length)
-      return null;
-    if ((await this.deps.routineRuns.findByRoutineId(row.id, { limit: 1 })).length) return null;
-    return (await this.configure(owner, true)).times;
+    return this.serial(async () => {
+      const migration = (await this.state())?.owners[owner];
+      const row = await this.deps.routines.findByKey(briefRoutineKey(owner));
+      if (!migration || !row || row.enabled || migration.pausedByOwner || migration.old.length)
+        return null;
+      const runs = await this.deps.routineRuns.findByRoutineId(row.id, { limit: 1 });
+      return runs.length ? null : (await this.save(owner, true)).times;
+    });
   }
   async rezone(owner: string, zone: string): Promise<void> {
     return this.serial(async () => {
