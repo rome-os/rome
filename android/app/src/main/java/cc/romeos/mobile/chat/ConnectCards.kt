@@ -3,6 +3,12 @@ package cc.romeos.mobile.chat
 import cc.romeos.mobile.net.ConnectReply
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.settings.ConnectBrowser
+import cc.romeos.mobile.settings.ConnectPage
+import cc.romeos.mobile.settings.ConnectPhase
+import cc.romeos.mobile.settings.OtherAccount
+import cc.romeos.mobile.settings.SetupRunner
+import cc.romeos.mobile.settings.SetupRunner.Companion.apiPath
+import cc.romeos.mobile.settings.SetupRunner.Companion.webUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -25,9 +31,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 // ConnectFlow.swift, InteractionRow.swift's AIToolsCard): the Concierge's card to connect a
 // service (`connect_card`), and Chat's card to connect Claude or ChatGPT (`ai-tools-card`).
 // A connect card runs as the web dashboard's `lib/connect-card.ts`: read the Concierge's
-// connector list again, start the service's connection from the entry it gives now, send the
-// guardian where they connect it, then watch the list until the service works. Every service
-// difference comes from the entry.
+// connector list again, then start the service's connection from the entry it gives now. An entry
+// that names a setup runs it as Settings › Connections does (`SetupRunner`); any other sends the
+// guardian where they connect it and watches the list until the service works.
 
 /** `connect_card`: a service to connect, and how a client starts it. */
 data class ConnectCardPart(
@@ -54,8 +60,8 @@ data class ConnectCardPart(
 
 /** How a client starts connecting a service (`ConciergeConnectEntry`). */
 sealed interface ConnectEntry {
-    /** Rome Cloud's sign-in for the service, at `url`. */
-    data class RomeOAuth(val url: String?, val available: Boolean, val unavailableReason: String?) : ConnectEntry
+    /** Rome Cloud's sign-in for the service: the setup to POST at [start], or only the sign-in's [url] from an instance that names none. */
+    data class RomeOAuth(val url: String?, val available: Boolean, val unavailableReason: String?, val start: String? = null) : ConnectEntry
 
     /** One call on this Rome that answers a link. A card saved with the old Composio sign-in's fields connects the same way. */
     data class Composio(val method: String, val path: String, val body: JsonElement) : ConnectEntry
@@ -66,7 +72,7 @@ sealed interface ConnectEntry {
     companion object {
         /** Reads an entry; an unknown kind is the dashboard's, the way in that always works. */
         fun of(value: JsonObject?): ConnectEntry = when (value?.str("kind")) {
-            "rome_oauth" -> RomeOAuth(value.str("url"), value.bool("available"), value.str("unavailableReason"))
+            "rome_oauth" -> RomeOAuth(value.str("url"), value.bool("available"), value.str("unavailableReason"), value.str("start"))
             "composio" -> Composio(
                 method = value.str("method") ?: "POST",
                 path = value.str("path").orEmpty(),
@@ -86,8 +92,11 @@ data class ConnectorState(
     val connect: ConnectEntry? = null,
     /** `connection` for Rome's own, `composio` for a Composio toolkit. A toolkit and a connection may share a service name. */
     val origin: String? = null,
+    /** The Rome connection's id, for one that exists. */
+    val connectionId: String? = null,
 ) {
     val working: Boolean get() = state == "working"
+    val broken: Boolean get() = state == "broken"
 
     companion object {
         fun of(value: JsonObject): ConnectorState? = ConnectorState(
@@ -96,6 +105,7 @@ data class ConnectorState(
             account = value.str("account"),
             connect = value.obj("connect")?.let(ConnectEntry::of),
             origin = value.str("origin"),
+            connectionId = value.str("connectionId"),
         )
 
         /** The list's `connectors`. */
@@ -112,10 +122,16 @@ sealed interface CardConnect {
 
     data class Connected(val account: String?) : CardConnect
 
+    /** GitHub is signed in, with no repository picked: the button goes on to GitHub's page for the account [connectionId]. */
+    data class PickRepositories(val connectionId: String) : CardConnect
+
+    /** A reconnect signed in to another account than the card's. */
+    data class ReachedOther(val other: OtherAccount) : CardConnect
+
     /** [reason] is the server's; without one, [why] picks the words. */
     data class Failed(val reason: String? = null, val why: Why = Why.NotYet) : CardConnect
 
-    enum class Why { NotYet, CheckFailed, Unavailable, DidNotStart, CannotStartHere }
+    enum class Why { NotYet, CheckFailed, Unavailable, DidNotStart, CannotStartHere, OnTheWeb }
 }
 
 /**
@@ -150,111 +166,87 @@ class ChatCards(
     var browser: ConnectBrowser? = null
 
     private val runs = mutableMapOf<String, Job>()
-    /** A run opened a page in the browser and waits on the guardian there. */
-    private var pageOpen = false
+    /** Each run's page in the browser, by row key. */
+    private val pages = mutableMapOf<String, ConnectPage>()
 
-    private fun set(key: String, phase: CardConnect?) =
-        _state.update { it.copy(connects = if (phase == null) it.connects - key else it.connects + (key to phase)) }
+    private fun set(key: String, phase: CardConnect) =
+        _state.update { it.copy(connects = if (phase == CardConnect.Idle) it.connects - key else it.connects + (key to phase)) }
 
     /**
      * A card for a service that already works shows Connected when it opens, and tells nobody:
-     * an old card must not wake Chat again.
+     * an old card must not wake Chat again. GitHub with no repository picked asks for that step.
      */
     fun checkConnected(part: ConnectCardPart, key: String) {
-        if (_state.value.connects[key].let { it != null && it != CardConnect.Idle }) return
+        fun settled() = _state.value.connects[key].let { it != null && it !is CardConnect.PickRepositories }
+        if (settled()) return
         scope.launch {
-            val entry = readConnector(part.service) ?: return@launch
-            if (!entry.working || _state.value.connects[key].let { it != null && it != CardConnect.Idle }) return@launch
-            set(key, CardConnect.Connected(entry.account))
+            val entry = entryFor(part.service, unfinished(key))?.takeIf { it.working } ?: return@launch
+            val id = entry.connectionId.takeIf { entry.service == SetupRunner.GITHUB_APP }
+            val phase = when (if (id == null) SetupRunner.Install.Done else setups(ConnectPage { null }).install(id)) {
+                SetupRunner.Install.Done -> CardConnect.Connected(entry.account)
+                is SetupRunner.Install.Needed -> CardConnect.PickRepositories(id!!)
+                else -> return@launch
+            }
+            if (!settled()) set(key, phase)
         }
     }
 
-    /** The card's button: connects the service on this phone, then tells Chat in `chatId`, so it goes on without the guardian typing. */
+    /** The card's button: connects the service on this phone, so Chat in `chatId` goes on without the guardian typing. */
     fun connect(part: ConnectCardPart, key: String, chatId: String) {
         runs.remove(key)?.cancel()
+        val unfinished = unfinished(key)
         set(key, CardConnect.Connecting)
+        val page = ConnectPage { browser }
+        pages[key] = page
         runs[key] = scope.launch {
             val phase = try {
-                run(part.service, chatId, key)
+                run(part.service, chatId, page, unfinished)
             } finally {
-                closePage()
+                page.close()
             }
-            // Cancelled since, by the guardian's return or a new tap: the card is theirs now.
+            // Cancelled since, by a new tap: the card is that run's now.
             ensureActive()
             runs.remove(key)
-            waits.remove(key)
+            pages.remove(key)
             set(key, phase)
         }
     }
 
-    /**
-     * The guardian came back to the app while a card waited on its page: stop waiting, and read
-     * the list once, in case they finished just before. As Settings › Connections does.
-     */
-    fun returned() {
-        if (!pageOpen) return
-        pageOpen = false
-        val waiting = runs.keys.mapNotNull { waits[it]?.let { wait -> it to wait } }
-        runs.values.forEach { it.cancel() }
-        for (key in runs.keys) set(key, null)
-        runs.clear()
-        waits.clear()
-        scope.launch {
-            val list = readConnectors() ?: return@launch
-            for ((key, wait) in waiting) {
-                val now = list.firstOrNull { it.service == wait.service }
-                if (now?.working != true || _state.value.connects[key] != null) continue
-                set(key, CardConnect.Connected(now.account))
-                if (!wait.told) tell(wait.chatId, wait.service)
-            }
-        }
+    /** The guardian came back to the app: each card that waits on its page reads once more, in case they finished just before, and stops. */
+    fun returned() = pages.values.forEach(ConnectPage::returned)
+
+    private fun setups(page: ConnectPage) = SetupRunner(api, origin, page, pause)
+
+    /** The GitHub account a card left with no repository picked. */
+    private fun unfinished(key: String): String? = (_state.value.connects[key] as? CardConnect.PickRepositories)?.connectionId
+
+    /** The list's entry a card is about: its `unfinished` account while the list holds it, as the list may name another first. */
+    private suspend fun entryFor(service: String, unfinished: String?): ConnectorState? {
+        val entries = readConnectors()?.filter { it.service == service }.orEmpty()
+        return entries.firstOrNull { unfinished != null && it.connectionId == unfinished } ?: entries.firstOrNull()
     }
 
-    /**
-     * A run that sent the guardian to a page: what [returned] reads once they come back. [told]
-     * once the chat is told, or being told, by the Rome or the run: [returned] then tells it no more.
-     */
-    private data class Wait(val service: String, val chatId: String, val told: Boolean = false)
-
-    /** Each waiting run's [Wait], by row key. */
-    private val waits = mutableMapOf<String, Wait>()
-
-    private suspend fun run(service: String, chatId: String, key: String): CardConnect {
-        var wait = Wait(service, chatId)
-        // Nothing suspends between a check of the wait and its change: [returned] cannot come in between.
-        fun told() {
-            if (waits[key] !== wait) return
-            wait = wait.copy(told = true)
-            waits[key] = wait
-        }
+    private suspend fun run(service: String, chatId: String, page: ConnectPage, unfinished: String?): CardConnect {
         try {
-            val fresh = readConnector(service) ?: return CardConnect.Failed(why = CardConnect.Why.CheckFailed)
+            val fresh = entryFor(service, unfinished) ?: return CardConnect.Failed(why = CardConnect.Why.CheckFailed)
             if (fresh.working) {
+                val id = fresh.connectionId
+                if (service == SetupRunner.GITHUB_APP && id != null) {
+                    left(setups(page).waitForInstall(id, opensPage = true), id)?.let { return it }
+                }
                 tell(chatId, service)
                 return CardConnect.Connected(fresh.account)
             }
-            waits[key] = wait
             // The saved entry only draws the card: a sign-in done since must not be undone.
-            val started = start(fresh.connect ?: ConnectEntry.Dashboard, chatId)
-            if (started.romeTells) told()
+            val entry = fresh.connect ?: ConnectEntry.Dashboard
+            if (entry is ConnectEntry.RomeOAuth && entry.available && entry.start != null) return runSetup(entry.start, fresh, chatId, page)
+            val started = start(entry, chatId, page)
             if (started.connected) {
-                told()
                 tell(chatId, service)
                 return CardConnect.Connected(readConnector(service)?.account)
             }
-            repeat(ATTEMPTS) {
-                pause(INTERVAL)
-                val now = readConnector(service)
-                if (now?.working == true) {
-                    // The Rome tells the chat of a connect its own start carried the chat on.
-                    if (!started.romeTells) {
-                        told()
-                        tell(chatId, service)
-                    }
-                    return CardConnect.Connected(now.account)
-                }
-            }
-            return CardConnect.Failed()
+            // The Rome tells the chat of a connect its own start carried the chat on.
+            return watch(service, page, chatId.takeIf { !started.romeTells })
         } catch (e: CancellationException) {
             throw e
         } catch (e: Refused) {
@@ -264,6 +256,59 @@ class ChatCards(
         }
     }
 
+    /** What a card shows while the repositories of the account `id` are not picked; null once they are. */
+    private fun left(install: SetupRunner.Install, id: String): CardConnect? = when (install) {
+        SetupRunner.Install.Done -> null
+        SetupRunner.Install.Lost -> CardConnect.Failed()
+        is SetupRunner.Install.Needed -> CardConnect.PickRepositories(id)
+        SetupRunner.Install.Checking, SetupRunner.Install.Unread -> CardConnect.Failed(why = CardConnect.Why.CheckFailed)
+    }
+
+    /** Runs the entry's setup, as Settings does. The instance tells the chat its start named, of GitHub once repositories are picked. */
+    private suspend fun runSetup(path: String, entry: ConnectorState, chatId: String, page: ConnectPage): CardConnect {
+        val setups = setups(page)
+        return when (val run = setups.run(path, entry.service, chatId)) {
+            is SetupRunner.Outcome.Connected -> {
+                // Its page may be on the other account's repositories already.
+                page.close()
+                setups.otherAccount(run.grant)?.let { return CardConnect.ReachedOther(it) }
+                val id = run.grant.connectionId
+                if (id != null) left(run.install, id)?.let { return it }
+                CardConnect.Connected(readConnector(entry.service, entry.origin, id)?.account)
+            }
+            is SetupRunner.Outcome.Page -> watch(entry.service, page, chatId, entry.origin, entry.connectionId.takeIf { entry.broken })
+            is SetupRunner.Outcome.Failed -> CardConnect.Failed(
+                run.phase.reason,
+                when (run.phase.why) {
+                    ConnectPhase.Why.NotYet -> CardConnect.Why.NotYet
+                    ConnectPhase.Why.DidNotStart -> CardConnect.Why.DidNotStart
+                    ConnectPhase.Why.CannotStartHere -> CardConnect.Why.CannotStartHere
+                },
+            )
+            SetupRunner.Outcome.Closed -> CardConnect.Idle
+            SetupRunner.Outcome.OnTheWeb -> CardConnect.Failed(why = CardConnect.Why.OnTheWeb)
+        }
+    }
+
+    /**
+     * Reads the list until the service works, then tells `chatId`, null when the Rome does.
+     * Stops soon after the guardian comes back from the page.
+     */
+    private suspend fun watch(service: String, page: ConnectPage, chatId: String?, origin: String? = null, connectionId: String? = null): CardConnect {
+        var closed = false
+        var readsLeft = SetupRunner.READS_AFTER_CLOSING
+        repeat(SetupRunner.ATTEMPTS) {
+            if (closed) pause(SetupRunner.INTERVAL) else closed = page.closedWithin(SetupRunner.INTERVAL, pause)
+            val now = readConnector(service, origin, connectionId)
+            if (now?.working == true) {
+                chatId?.let { tell(it, service) }
+                return CardConnect.Connected(now.account)
+            }
+            if (closed && readsLeft-- == 0) return CardConnect.Idle
+        }
+        return CardConnect.Failed()
+    }
+
     private class Refused(val phase: CardConnect.Failed) : Exception()
 
     private fun refused(why: CardConnect.Why, reason: String? = null) = Refused(CardConnect.Failed(reason, why))
@@ -271,7 +316,7 @@ class ChatCards(
     private data class Started(val connected: Boolean = false, val romeTells: Boolean = false)
 
     /** Sends the guardian where they connect. */
-    private suspend fun start(entry: ConnectEntry, chatId: String): Started = when (entry) {
+    private suspend fun start(entry: ConnectEntry, chatId: String, page: ConnectPage): Started = when (entry) {
         is ConnectEntry.RomeOAuth -> {
             val link = webUrl(entry.url, origin)?.takeIf { entry.available }
                 ?: throw refused(CardConnect.Why.Unavailable, entry.unavailableReason)
@@ -286,10 +331,10 @@ class ChatCards(
                 } catch (_: Exception) {
                     throw refused(CardConnect.Why.DidNotStart)
                 }
-                openBrowser(webUrl(redirect, origin) ?: throw refused(CardConnect.Why.DidNotStart))
+                page.open(webUrl(redirect, origin) ?: throw refused(CardConnect.Why.DidNotStart))
                 Started(romeTells = true)
             } else {
-                openBrowser(link)
+                page.open(link)
                 Started()
             }
         }
@@ -300,17 +345,17 @@ class ChatCards(
                 Started(connected = true)
             } else {
                 val link = linkOf(started, origin)?.takeIf { started.ok } ?: throw refused(CardConnect.Why.DidNotStart, errorOf(started))
-                openBrowser(link)
+                page.open(link)
                 Started()
             }
         }
         ConnectEntry.Dashboard -> {
-            openBrowser(origin.trimEnd('/') + SETTINGS_CONNECTIONS)
+            page.open(origin.trimEnd('/') + SETTINGS_CONNECTIONS)
             Started()
         }
     }
 
-    /** Tells the chat. A tell that started ends, even when the guardian comes back meanwhile: [returned] leaves it to this one. */
+    /** Tells the chat. A tell that started ends, even when a new tap ends its run. */
     private suspend fun tell(chatId: String, service: String) {
         withContext(NonCancellable) { runCatching { api.serviceConnected(chatId, service) } }
     }
@@ -323,19 +368,14 @@ class ChatCards(
         null
     }
 
-    /** The connector list's entry for `service` now, or null when the list cannot be read or has none. */
-    private suspend fun readConnector(service: String): ConnectorState? = readConnectors()?.firstOrNull { it.service == service }
-
-    private fun openBrowser(url: String) {
-        pageOpen = true
-        browser?.open(url)
-    }
-
-    private fun closePage() {
-        if (!pageOpen) return
-        pageOpen = false
-        browser?.close()
-    }
+    /**
+     * The connector list's entry for `service` now, from `origin` and for the account
+     * `connectionId` when they are named, or null when the list cannot be read or has none.
+     */
+    private suspend fun readConnector(service: String, origin: String? = null, connectionId: String? = null): ConnectorState? =
+        readConnectors()?.firstOrNull {
+            it.service == service && (origin == null || it.origin == origin) && (connectionId == null || it.connectionId == connectionId)
+        }
 
     /**
      * Answers an AI card the turn waits on, once an account is logged in; `then` reads the chat
@@ -365,10 +405,6 @@ class ChatCards(
     }
 
     companion object {
-        /** The web's timings: a check every 2.5 seconds, about two minutes in all. */
-        const val INTERVAL = 2_500L
-        const val ATTEMPTS = 48
-
         /** Where an entry that needs the guardian's own page sends them. */
         const val SETTINGS_CONNECTIONS = "/settings/connections"
 
@@ -378,14 +414,6 @@ class ChatCards(
                 put("connected", JsonPrimitive(true))
                 if (credits) put("credits", JsonPrimitive(true))
             })
-
-        /** A link the card may open: a web address on http or https with a host, never a script. A relative one is on the instance. */
-        fun webUrl(value: String?, origin: String): String? {
-            if (value.isNullOrEmpty()) return null
-            val url = value.toHttpUrlOrNull()
-                ?: if ("://" in value || value.startsWith("//") || ':' in value.substringBefore('/')) null else origin.toHttpUrlOrNull()?.resolve(value)
-            return url?.takeIf { it.host.isNotEmpty() }?.toString()
-        }
 
         /**
          * The instance's own OAuth start (`/api/oauth/<provider>/start`), with whether it
@@ -401,10 +429,6 @@ class ChatCards(
             if (provider.isEmpty() || !provider.all { it.isLetterOrDigit() || it == '_' || it == '-' }) return null
             return provider to (url.queryParameter("reconnect") == "1")
         }
-
-        /** A path on this Rome's own API, the only place a card calls. */
-        fun apiPath(value: String?): String? =
-            value?.takeIf { it.startsWith("/api/") && ".." !in it && "//" !in it && "\\" !in it }
 
         /** The link a start call answers: the connector app says `authorizationUrl`, the entry's contract `redirectUrl`. */
         fun linkOf(reply: ConnectReply, origin: String): String? =

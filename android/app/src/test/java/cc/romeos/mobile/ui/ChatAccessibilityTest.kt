@@ -109,7 +109,10 @@ class ChatAccessibilityTest {
             null to "Not connected",
             ConnectionStatus.Working to "Connected",
             ConnectionStatus.NeedsSetup(emptyList()) to "Needs setup",
-            ConnectionStatus.Broken to "Needs reconnecting",
+            ConnectionStatus.Broken() to "Needs reconnecting",
+            ConnectionStatus.Broken(ConnectionStatus.BrokenReason.AccessRefused) to "Sign-in expired",
+            ConnectionStatus.Broken(ConnectionStatus.BrokenReason.AccountUnknown) to "Rome can't tell which account this is",
+            ConnectionStatus.Broken(ConnectionStatus.BrokenReason.PermissionMissing) to "Some permissions weren't allowed",
             ConnectionStatus.Unknown to "Needs attention",
         )
         show {

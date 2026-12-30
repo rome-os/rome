@@ -60,10 +60,12 @@ import cc.romeos.mobile.net.ConnectionAccount
 import cc.romeos.mobile.net.ConnectionAbout
 import cc.romeos.mobile.net.ConnectionKind
 import cc.romeos.mobile.net.ConnectionStatus
+import cc.romeos.mobile.net.ConnectionStatus.BrokenReason
 import cc.romeos.mobile.node.DeviceConnections
 import cc.romeos.mobile.node.NodeHost
 import cc.romeos.mobile.personaldata.CalendarSync
 import cc.romeos.mobile.settings.ConnectPhase
+import cc.romeos.mobile.settings.OtherAccount
 import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
 import coil3.compose.AsyncImage
@@ -142,7 +144,7 @@ private fun KindRow(workspace: Workspace, kind: ConnectionKind, onOpen: () -> Un
     ) { ConnectorMark(workspace, kind, size = 30.dp) }
 }
 
-/** One row of Connections, a kind's or an account's: its 30 dp mark, its name, its state's dot, and a chevron. `off`: it is set up, with everything it does turned off. */
+/** One row of Connections, a kind's or an account's: its 30 dp mark, its name, with what is wrong under a broken one's, its state's dot, and a chevron. `off`: it is set up, with everything it does turned off. */
 @Composable
 internal fun ConnectionRow(name: String, status: ConnectionStatus?, faded: Boolean = false, off: Boolean = false, onClick: () -> Unit, mark: @Composable () -> Unit) {
     val words = if (off && status != null) stringResource(R.string.off) else statusWords(status)
@@ -157,14 +159,19 @@ internal fun ConnectionRow(name: String, status: ConnectionStatus?, faded: Boole
             .padding(horizontal = 14.dp),
     ) {
         Box(Modifier.alpha(if (faded) 0.5f else 1f)) { mark() }
-        Text(
-            name,
-            style = MaterialTheme.typography.bodyLarge,
-            color = if (faded) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
+        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
+            Text(
+                name,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (faded) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f) else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            // The row's state already reads these words out.
+            if (status is ConnectionStatus.Broken && !off) {
+                Text(words, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.clearAndSetSemantics {})
+            }
+        }
         status?.let { Box(Modifier.size(8.dp).clip(CircleShape).background(if (off) MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f) else dotColor(it))) }
         if (!faded) Icon(RomeIcons.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
     }
@@ -181,7 +188,12 @@ private fun statusWords(status: ConnectionStatus?): String = stringResource(
         null -> R.string.connection_not_connected
         ConnectionStatus.Working -> R.string.connection_connected
         is ConnectionStatus.NeedsSetup -> R.string.connection_needs_setup
-        ConnectionStatus.Broken -> R.string.connection_needs_reconnecting
+        is ConnectionStatus.Broken -> when (status.reason) {
+            BrokenReason.AccessRefused -> R.string.connection_sign_in_expired
+            BrokenReason.AccountUnknown -> R.string.connection_account_unknown
+            BrokenReason.PermissionMissing -> R.string.connection_permission_missing
+            BrokenReason.Other -> R.string.connection_needs_reconnecting
+        }
         ConnectionStatus.Unknown -> R.string.connection_needs_attention
     },
 )
@@ -284,6 +296,14 @@ internal fun ServicePage(workspace: Workspace, key: String) {
         }
         Spacer(Modifier.height(32.dp))
     }
+    state.otherAccounts[kindId]?.let { other ->
+        AlertDialog(
+            onDismissRequest = { store.dismissOtherAccount(kindId) },
+            title = { Text(stringResource(R.string.connection_other_account)) },
+            text = { Text(otherAccountWords(other)) },
+            confirmButton = { TextButton(onClick = { store.dismissOtherAccount(kindId) }) { Text(stringResource(android.R.string.ok)) } },
+        )
+    }
     confirming?.let { account ->
         AlertDialog(
             onDismissRequest = { confirming = null },
@@ -301,6 +321,15 @@ internal fun ServicePage(workspace: Workspace, key: String) {
         )
     }
 }
+
+/** What a reconnect that signed in to another account says, in Settings and on a chat's card. */
+@Composable
+internal fun otherAccountWords(other: OtherAccount): String =
+    if (other.connected != null && other.asked != null) {
+        stringResource(R.string.connection_other_account_named, other.connected, other.asked)
+    } else {
+        stringResource(R.string.connection_other_account_unnamed)
+    }
 
 /** The page's head: the 72 dp mark, the name, and how the account stands. */
 @Composable
@@ -321,7 +350,7 @@ private fun ServiceHeader(workspace: Workspace, kind: ConnectionKind, account: C
                     when (account.status) {
                         ConnectionStatus.Working -> if (account.label == null) Text(stringResource(R.string.connection_connected), style = line, color = sub)
                         is ConnectionStatus.NeedsSetup -> Text(stringResource(R.string.connection_needs_setup), style = line, color = LocalStatusColors.current.warningText)
-                        ConnectionStatus.Broken -> Text(stringResource(R.string.connection_needs_reconnecting), style = line, color = MaterialTheme.colorScheme.error)
+                        is ConnectionStatus.Broken -> Text(statusWords(account.status), style = line, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
                         ConnectionStatus.Unknown -> Text(stringResource(R.string.connection_needs_attention), style = line, color = LocalStatusColors.current.warningText)
                     }
                 }
@@ -344,7 +373,7 @@ private fun AccountActions(workspace: Workspace, state: ServiceConnections.State
     val status = account.status
     when {
         status is ConnectionStatus.NeedsSetup && status.settings.isNotEmpty() -> NeededSettings(status.settings)
-        status == ConnectionStatus.Broken -> {
+        status is ConnectionStatus.Broken -> {
             Spacer(Modifier.height(16.dp))
             ActionBlock(workspace.connections, state, account.reconnect, stringResource(R.string.connection_reconnect), phaseKey)
         }
