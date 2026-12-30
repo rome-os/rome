@@ -15,7 +15,7 @@ let copy = (
     chat: ("Ask, then get on with your day", "Chat by text, voice or photo"),
     tasks: ("Watch the work as it runs", "Done, waiting or failed, at a glance"),
     approval: ("You approve, it acts", "Answer its questions from anywhere"),
-    outputs: ("Everything it made, in one place", "Files, pictures and pages"),
+    outputs: ("Everything it made, in one place", "Files and pictures"),
     connections: ("Works with the tools you use", "Connect accounts and AI tools")
 )
 
