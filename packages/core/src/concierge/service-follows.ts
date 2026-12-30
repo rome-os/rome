@@ -165,6 +165,11 @@ export interface ConciergeFollowing
   list(owner?: ConciergeOwner): Promise<ConciergeConnectorsResponse>;
   /** Follows a target, or changes a follow that exists. Throws with what the source needs. */
   follow(change: ConciergeFollowChange, owner?: ConciergeOwner): Promise<ConciergeFollowDto>;
+  /**
+   * Follows a target for the guardian unless `chosen` answers true. No follow
+   * changes between its answer and the follow. Answers whether it followed.
+   */
+  followUnless(change: ConciergeFollowChange, chosen: () => Promise<boolean>): Promise<boolean>;
   /** Changes a follow that exists. Null when it does not. */
   configure(
     change: ConciergeFollowChange,
@@ -470,6 +475,7 @@ export function startServiceFollows(
                   ...rest,
                   ...wordsOfMailOptions(setting.preference, kept?.options ?? {}),
                   target: account,
+                  ...(sameAddress(setting.target, account) ? {} : { createdAt: Date.now() }),
                 },
               },
             ]),
@@ -825,6 +831,12 @@ export function startServiceFollows(
     connectedServices: composio.connected,
     list: unserialized.list,
     follow: (change, owner) => store.exclusive(() => unserialized.follow(change, owner)),
+    followUnless: (change, chosen) =>
+      store.exclusive(async () => {
+        if (await chosen()) return false;
+        await unserialized.follow(change);
+        return true;
+      }),
     configure: (change, owner) => store.exclusive(() => unserialized.configure(change, owner)),
     unfollow: (source, target, owner) =>
       store.exclusive(() => unserialized.unfollow(source, target, owner)),

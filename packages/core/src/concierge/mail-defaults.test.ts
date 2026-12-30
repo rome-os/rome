@@ -242,6 +242,7 @@ describe("a mailbox connected before alerts started by themselves", () => {
     expect(await s.followed()).toEqual([GMAIL]);
     await s.briefs.configure("guardian", false);
     s.saying.fails = false;
+    s.mailboxes.set("c-google", { status: "not_connected", reason: "Reconnect it." });
     await s.refresh();
     await s.refresh();
     expect(s.said).toHaveLength(1);
@@ -368,6 +369,12 @@ describe("what the guardian turned off", () => {
       await s.refresh();
       expect(await s.followed()).toEqual([]);
     }
+  });
+
+  it("leaves out a mailbox that a member follows meanwhile", async () => {
+    const s = await setup();
+    await Promise.all([s.refresh(), s.following().follow({ source: "google" }, "visitor:dan")]);
+    expect(await s.followed()).toEqual([]);
   });
 
   it("leaves a mailbox connected later to what connecting it turned on", async () => {

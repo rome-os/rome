@@ -102,14 +102,14 @@ export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> 
   };
 
   const run = async (): Promise<void> => {
-    const state = await briefs.state();
-    const ready = (await deps.sources.read()).filter(({ status }) => status === "ready");
-    if (!state || ready.length === 0) return;
     const settled = (await settings.get<Settled>(MAIL_DEFAULTS_KEY)) ?? {
       briefs: false,
       mailboxes: [],
     };
     await tell(settled);
+    const state = await briefs.state();
+    const ready = (await deps.sources.read()).filter(({ status }) => status === "ready");
+    if (!state || ready.length === 0) return;
     // A mailbox connected after `cutoff` had its alerts turned on by connecting it.
     const older = ready.flatMap((mailbox): Older[] => {
       const id = mailbox.connectionId;
@@ -121,22 +121,22 @@ export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> 
     if (settled.briefs && older.length === 0) return;
 
     const chatId = await service.ensureChatId(GUARDIAN_OWNER);
-    const briefTimes = settled.briefs ? null : await briefs.startUnlessPaused(GUARDIAN_OWNER);
     const mailboxes = [...settled.mailboxes];
     const followed: string[] = [];
     for (const { id, mailbox } of older) {
       try {
-        if (!(await chosen({ id, mailbox }, state))) {
+        const on = await service.following.followUnless(
           // As connecting it does, whatever a mailbox it takes over was set to.
-          await service.following.follow({
+          {
             source: mailbox.source,
             target: mailbox.account,
             kinds: { new_mail: true },
             delivery: { now: true, digest: true },
             chatId,
-          });
-          followed.push(mailbox.label);
-        }
+          },
+          () => chosen({ id, mailbox }, state),
+        );
+        if (on) followed.push(mailbox.label);
         mailboxes.push(id);
       } catch (error) {
         log.warn("mail alerts not turned on, tried again later", {
@@ -145,6 +145,7 @@ export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> 
         });
       }
     }
+    const briefTimes = settled.briefs ? null : await briefs.startUnlessPaused(GUARDIAN_OWNER);
     const next: Settled = { briefs: true, mailboxes };
     if (briefTimes || followed.length > 0) {
       const language = await service.language().catch(() => null);

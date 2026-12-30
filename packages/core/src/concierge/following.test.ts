@@ -1331,6 +1331,8 @@ describe("the follows of an older version", () => {
         digest: true,
         preference: "Only my landlord.\nMail sent to: Me directly",
         chat: "calendar",
+        // From the move on: the old address's follow says nothing of this one's mail.
+        createdAt: expect.any(Number),
       },
     ]);
     expect(s.said).toEqual([]);
