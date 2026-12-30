@@ -211,10 +211,15 @@ final class ServiceConnectionsStore {
     private func follow(_ path: String, for key: String) async -> Outcome {
         defer { browser.close() }
         let setups = SetupRunner(backend: backend, browser: browser, sleep: sleep)
-        switch await setups.run(path) {
+        switch await setups.run(path, kind: String(key.prefix { $0 != "#" })) {
         case .connected(let grant, _):
             if let id = grant.connectionId, let ended = grant.ended, id != ended { replaced[ended] = id }
-            otherAccount[key] = await setups.otherAccountNotice(grant)
+            // The alert shows only once the sheet is gone.
+            browser.close()
+            if let notice = await setups.otherAccountNotice(grant) {
+                await sleep(.milliseconds(700))
+                otherAccount[key] = notice
+            }
             return .ended(.connected(account: nil))
         case .page(let kind):
             guard let kind else { return .ended(.failed(String(localized: "Connection did not start"))) }

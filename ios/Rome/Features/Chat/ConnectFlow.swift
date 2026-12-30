@@ -103,6 +103,9 @@ enum ConnectTiming {
     static let attempts = 48
     /// About ten minutes to pick repositories on GitHub.
     static let installAttempts = 240
+    /// Reads after the guardian closes GitHub's page: the instance keeps a
+    /// count of no repositories for two seconds.
+    static let readsAfterClosing = 2
     /// About half a minute for GitHub to answer while no page shows.
     static let checkingAttempts = 12
 }
@@ -129,9 +132,9 @@ struct SetupRunner {
         case onTheWeb
     }
 
-    /// Starts the setup at `path`. With `chatId`, the instance tells that
-    /// chat once the sign-in is done.
-    func run(_ path: String, chatId: String? = nil) async -> Outcome {
+    /// Starts the setup at `path`, of a connection of `kind`. With `chatId`,
+    /// the instance tells that chat once it is connected.
+    func run(_ path: String, kind: String, chatId: String? = nil) async -> Outcome {
         let notStarted = Outcome.failed(String(localized: "Connection did not start"))
         guard let apiPath = ConnectRunner.apiPath(path) else { return .failed(String(localized: "This connection cannot start here")) }
         var body: [String: JSONValue] = ["returnOrigin": backend.origin.map { .string($0.absoluteString) } ?? .null]
@@ -155,7 +158,7 @@ struct SetupRunner {
         for _ in 0..<ConnectTiming.attempts {
             switch step {
             case .done(let grant):
-                guard let id = grant.connectionId else { return .connected(grant, finished: true) }
+                guard kind == ConnectRunner.gitHubApp, let id = grant.connectionId else { return .connected(grant, finished: true) }
                 return .connected(grant, finished: await waitForInstall(id))
             case .failed(let reason): return .failed(reason)
             case .cancelled: return .closed
@@ -180,13 +183,13 @@ struct SetupRunner {
         return .failed(nil)
     }
 
-    /// Waits until the account needs no install on GitHub, and answers
-    /// whether it needs none. An account of any other kind needs none at the
-    /// first read. The sign-in page goes on to GitHub's by itself; with
+    /// Waits until the account of Rome's GitHub App has repositories, and
+    /// answers whether it does. The sign-in page goes on to GitHub's by itself; with
     /// `opensPage`, no page shows yet and this opens GitHub's.
     func waitForInstall(_ id: String, opensPage: Bool = false) async -> Bool {
         var shows = !opensPage
         var closed = shows && !browser.isOpen
+        var readsLeft = ConnectTiming.readsAfterClosing
         for attempt in 0..<ConnectTiming.installAttempts {
             switch await install(of: id) {
             case .done: return true
@@ -195,8 +198,12 @@ struct SetupRunner {
                 shows = true
             case .needed, .checking, .unread: break
             }
-            if closed || Task.isCancelled { return false }
-            if shows {
+            if Task.isCancelled { return false }
+            if closed {
+                guard readsLeft > 0 else { return false }
+                readsLeft -= 1
+                await sleep(ConnectTiming.interval)
+            } else if shows {
                 closed = await browser.closed(within: ConnectTiming.interval, sleep: sleep)
             } else {
                 guard attempt < ConnectTiming.checkingAttempts else { return false }
@@ -308,13 +315,10 @@ struct ConnectRunner {
     private static var repositoriesLeft: String { String(localized: "Pick repositories on GitHub to finish") }
 
     /// Runs the entry's setup, as Settings does. The instance tells the chat
-    /// once the sign-in is done, but of GitHub's this card tells it, once
-    /// repositories are picked.
+    /// its start named, of GitHub once repositories are picked.
     private func runSetup(_ path: String, for entry: ConnectorState, chatId: String?) async -> ConnectPhase {
-        let tellsHere = entry.service == Self.gitHubApp
-        switch await setups.run(path, chatId: tellsHere ? nil : chatId) {
+        switch await setups.run(path, kind: entry.service, chatId: chatId) {
         case .connected(let grant, let finished):
-            if tellsHere, finished { await tell(chatId, entry.service) }
             if let notice = await setups.otherAccountNotice(grant) { return .failed(notice) }
             guard finished else { return .failed(Self.repositoriesLeft) }
             return .connected(account: await readConnector(entry.service, origin: entry.origin, connectionId: grant.connectionId)?.account)

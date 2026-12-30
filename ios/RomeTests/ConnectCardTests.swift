@@ -266,9 +266,9 @@ private let composio = MessagePart.ConnectEntry.composio(
         #expect(backend.oauthStarts.isEmpty && backend.notified.isEmpty)
     }
 
-    /// GitHub counts as connected, and Chat hears of it, only once
-    /// repositories are picked.
-    @Test func gitHubTellsChatOnceRepositoriesArePicked() async {
+    /// GitHub counts as connected only once repositories are picked, when the
+    /// instance tells the chat.
+    @Test func gitHubConnectsOnceRepositoriesArePicked() async {
         let backend = FakeBackend()
         backend.connectorReads = [[entry("github_app")], [entry("github_app", state: "working", id: "g-1", account: "lin-dev")]]
         signIn("/api/connections/github_app/start", done: ["connectionId": .string("g-1")], on: backend)
@@ -277,8 +277,9 @@ private let composio = MessagePart.ConnectEntry.composio(
         ]
         let browser = FakeBrowser()
         #expect(await runner(backend, browser).run(service: "github_app", chatId: "c") == .connected(account: "lin-dev"))
-        #expect(startBody(backend)?["chatId"] == nil)
-        #expect(backend.notified.map(\.service) == ["github_app"])
+        #expect(startBody(backend)?["chatId"]?.string == "c")
+        #expect(backend.connectCalls.filter { $0.path == "/api/connections" }.count == 2)
+        #expect(backend.notified.isEmpty)
         #expect(browser.opened.count == 1)
     }
 
@@ -302,6 +303,31 @@ private let composio = MessagePart.ConnectEntry.composio(
         #expect(browser.opened.last?.host() == "github.com")
         #expect(backend.notified.count == 1)
         #expect(backend.connectCalls.filter { $0.method == "POST" }.count == 1)
+    }
+
+    /// The instance may still answer the count from before the guardian picked
+    /// repositories and closed the page.
+    @Test func gitHubClosedRightAfterPickingStillConnects() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("github_app")], [entry("github_app", state: "working", id: "g-1", account: "lin-dev")]]
+        signIn("/api/connections/github_app/start", done: ["connectionId": .string("g-1")], on: backend)
+        backend.replies["/api/connections"] = [
+            accounts("github_app", ("g-1", "lin-dev", false)), accounts("github_app", ("g-1", "lin-dev", true)),
+        ]
+        let browser = FakeBrowser()
+        var card = runner(backend, browser)
+        card.sleep = { _ in await browser.dismiss() }
+        #expect(await card.run(service: "github_app", chatId: "c") == .connected(account: "lin-dev"))
+    }
+
+    /// Only GitHub has repositories to wait for: a list that cannot be read
+    /// holds no other service back.
+    @Test func anotherServiceConnectsWithNoListToRead() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("google")], [entry("google", state: "working", id: "c-1", account: "lin@example.com")]]
+        signIn("/api/connections/google/start", done: ["connectionId": .string("c-1")], on: backend)
+        #expect(await runner(backend, FakeBrowser()).run(service: "google", chatId: "c") == .connected(account: "lin@example.com"))
+        #expect(!backend.connectCalls.contains { $0.path == "/api/connections" })
     }
 
     /// An opened chat's card does not say Connected with no repository picked.
