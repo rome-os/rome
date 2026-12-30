@@ -131,11 +131,10 @@ export class Listening {
   #say(listener: Listener, status: Status): void {
     if (isDeepStrictEqual(listener.told, status)) return;
     listener.told = status;
-    try {
-      listener.on.status(status);
-    } catch (error) {
-      log.error("a listener failed to take its status", { ...listener.source, error });
-    }
+    // Async, so that a callback which rejects is caught as one that throws is.
+    void (async () => listener.on.status(status))().catch((error: unknown) =>
+      log.error("a listener failed to take its status", { ...listener.source, error }),
+    );
   }
 
   #hear(source: Source, heard: (event: Event) => void): (() => void) | undefined {

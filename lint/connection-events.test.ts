@@ -30,6 +30,7 @@ describe("how core gets a service's events", () => {
     "deps.connections?.subscribe(id, to);",
     "function wait(rome: RomeConnections) {}",
     'function wait(rome: Pick<RomeConnections, "subscribe">) {}',
+    'function end(rome: Pick<RomeConnections, "list" | "unsubscribe">) {}',
     'import type { StoredSubscriptions } from "../connections/connection-layer/connections.js";',
     'export * from "./connection-layer/stored-subscriptions.js";',
   ])("refuses %s outside the connection layer", (text) => {

@@ -243,9 +243,10 @@ export class RomeConnections implements Connections, StoredSubscriptions {
           this.#following.askAgain(asked.success.connectionId, eventSourceOf(source));
       },
       hear: (source, heard) =>
-        deps.events.listen(`provider:event:${source.service}.${source.event}`, (event) => {
-          if (this.#isOf(source, event)) heard(event);
-        }),
+        // What `heard` returns goes back: Events logs a promise that rejects.
+        deps.events.listen(`provider:event:${source.service}.${source.event}`, (event) =>
+          this.#isOf(source, event) ? heard(event) : undefined,
+        ),
       sourcesChanged: () => this.#following.wantedChanged(),
     });
     this.#following = new Following(deps.held, deps.events, this.#listening);
@@ -415,16 +416,13 @@ export class RomeConnections implements Connections, StoredSubscriptions {
   }
 
   /** Whether an event on the topic of `source` is of its account and its `args`. */
-  #isOf({ service, account, args }: Source, { data }: Event): boolean {
-    const from = data.account;
-    if (typeof from !== "string") return false;
-    const meant =
-      account === undefined
-        ? this.deps.held.all().flatMap((each) => (each.service === service ? each.account : []))
-        : [account];
-    if (!meant.every((each) => sameAccount(each, from))) return false;
-    const isOf = this.deps.held.services().find(({ id }) => id === service)?.isOf;
-    return isOf?.(data, args) ?? true;
+  #isOf(source: Source, { data }: Event): boolean {
+    const asked = this.#asked(source);
+    if (Result.isFailure(asked) || typeof data.account !== "string") return false;
+    const { kind, account } = asked.success;
+    if (!sameAccount(account, data.account)) return false;
+    const isOf = this.deps.held.services().find((each) => each.kind === kind)?.isOf;
+    return isOf?.(data, source.args) ?? true;
   }
 
   /** Fails when the account's service has no such event, or not with these `args`. */

@@ -656,6 +656,28 @@ it("gives a listener only the events of its own source and account", async () =>
   expect(other.got).toEqual([]);
 });
 
+it("gives nothing to a listener whose source cannot be had", async () => {
+  const { hear, tell, descriptor } = await started();
+  descriptor.adapter!.isOf = undefined;
+  await hear(push("a/b"));
+  const { told, got } = await hear({ ...push("a/b"), args: {} });
+  expect(told).toMatchObject([{ state: "broken" }]);
+  await tell("a/b", "d1");
+  expect(got).toEqual([]);
+});
+
+it("goes on for the others when a listener fails, also when it is async", async () => {
+  const { hear, tell, connections } = await started();
+  const fails = async () => {
+    throw new Error("a fault in the listener");
+  };
+  connections.listen(push("a/b"), { event: fails, status: fails });
+  const { told, got } = await hear(push("a/b"));
+  await tell("a/b", "d1");
+  expect(told).toEqual([working]);
+  expect(got).toEqual(["forge:yu:d1"]);
+});
+
 it("says at once why a source cannot be had, and asks the service nothing", async () => {
   const { hear, ask, connect, runs } = await started();
   /** What `subscribe` fails with is what the listener is told. */

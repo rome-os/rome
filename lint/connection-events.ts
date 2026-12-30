@@ -26,7 +26,7 @@ const OFFERS = ["accountFor", "callTool", "events", "list", "listen", "services"
 
 const SUBSCRIBES = /\bStoredSubscriptions\b|\bstored-subscriptions\b/g;
 /** The class of the connection layer can subscribe too, so others name the methods they use. */
-const WHOLE_CLASS = /[:|&]\s*RomeConnections\b|\bRomeConnections\s*,[^>;]*\bsubscribe\b/g;
+const WHOLE_CLASS = /[:|&]\s*RomeConnections\b|\bRomeConnections\s*,[^>;]*\b(?:un)?subscribe\b/g;
 const CALLS = /\bconnections\s*[?!]?\s*\.\s*(?:un)?subscribe\b/gi;
 
 /** Each place in `srcDir` that goes past `Connections.listen`. */
