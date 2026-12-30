@@ -193,6 +193,31 @@ class TranscriptTest {
         }
     }
 
+    /** Codex uses `item_0` again in each turn, and a typed reply dismisses a card by that id alone. */
+    @Test fun anAnswerIsForTheCardBeforeItNeverALaterOne() {
+        fun card(component: String, props: String) = """[{"type":"pending_interaction","toolUseId":"item_0","appId":"core","render":{"componentId":"$component",
+            "props":$props,"ui":{"components":[{"id":"root","component":"Column","children":[]}]}}}]"""
+        val location = card("location-card", """{"reason":"To find coffee near you"}""")
+        val question = card("question-card", """{"questions":[{"id":"q","question":"Tea or coffee?","type":"single"}]}""")
+        val ai = """[{"type":"pending_interaction","toolUseId":"item_0","appId":"core","render":{"componentId":"ai-tools-card"}}]"""
+        fun typed(id: String) = msg(id, "user", """[{"type":"text","content":"never mind"},{"type":"interaction_result","toolUseId":"item_0","output":{"dismissed":true}}]""")
+        for (later in listOf(location, question, ai)) {
+            val rows = rows(listOf(msg("a1", "assistant", question), typed("u1"), msg("a2", "assistant", later)))
+            assertEquals(Row.Settled("a1:0", "Tea or coffee?", Outcome.Dismissed), rows.first())
+            val open = rows.last()
+            assertTrue(open.toString(), (open is Row.Widget && open.answer == null) || (open is Row.AiTools && !open.done))
+        }
+        // The later card takes its own answer.
+        val both = rows(listOf(msg("a1", "assistant", question), typed("u1"), msg("a2", "assistant", location), typed("u2")))
+        assertEquals(listOf("Tea or coffee?" to Outcome.Dismissed, "To find coffee near you" to Outcome.LocationNotShared), both.filterIsInstance<Row.Settled>().map { it.title to it.outcome })
+        // A named card is answered wherever its answer stands; an app's card the web draws takes its own.
+        val named = msg("u3", "user", """[{"type":"interaction_result","toolUseId":"item_0","messageId":"a1","output":{"dismissed":true}}]""")
+        val late = rows(listOf(msg("a1", "assistant", question), msg("a2", "assistant", location), named))
+        assertTrue(late[0] is Row.Settled && late[1] is Row.Widget)
+        val app = """[{"type":"pending_interaction","toolUseId":"item_0","appId":"some-app","render":{"componentId":"own"}}]"""
+        assertTrue(rows(listOf(msg("a1", "assistant", question), msg("a2", "assistant", app), typed("u1"))).first() is Row.Widget)
+    }
+
     @Test fun aConnectCardDescribedAsDataIsDrawn() {
         val connect = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"connect-card",
             "ui":{"components":[{"id":"root","component":"Column","children":[]}]}}}]"""
@@ -356,6 +381,21 @@ class TranscriptTest {
             zone = ZoneOffset.UTC,
         )
         assertEquals(listOf("time-a", "a:0", "b:0", "time-c", "c:0"), out.map { it.key })
+    }
+
+    /** A message that draws nothing gets no time line, and the next one's still counts from what was drawn. */
+    @Test fun aMessageThatDrawsNothingGetsNoTimeLine() {
+        val hidden = """[{"type":"turn_recap"}]"""
+        val history = listOf(
+            msg("a", "user", text("a"), at = "2026-12-15T10:00:00Z"),
+            msg("h", "assistant", hidden, at = "2026-12-15T12:00:00Z"),
+            msg("b", "assistant", text("b"), at = "2026-12-15T12:30:00Z"),
+            msg("end", "assistant", hidden, at = "2026-12-16T12:00:00Z"),
+        )
+        fun keys(unread: String?) = Transcript.rows(history, emptyList(), zone = ZoneOffset.UTC, unreadFrom = unread).map { it.key }
+        assertEquals(listOf("time-a", "a:0", "time-b", "b:0"), keys(null))
+        assertEquals(listOf("time-a", "a:0", "time-b", "unread-divider", "b:0"), keys("h"))
+        assertEquals(listOf("time-a", "a:0", "time-b", "b:0"), keys("end"))
     }
 
     @Test fun newestPageReplacesFromItsFirstHeldMessage() {

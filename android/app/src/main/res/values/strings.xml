@@ -107,6 +107,7 @@
     <string name="location_not_shared">Not shared</string>
     <string name="location_refused">Location access is off for Rome. Turn it on in Settings, or tap Not now.</string>
     <string name="location_off">Location is off on this device. Turn it on in Settings, or tap Not now.</string>
+    <string name="location_finding">Finding your location…</string>
     <string name="location_not_found">Couldn\'t find your location. Try again, or tap Not now.</string>
     <string name="stat_low">Low</string>
     <string name="stat_high">High</string>

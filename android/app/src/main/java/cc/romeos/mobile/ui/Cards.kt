@@ -22,6 +22,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -277,7 +280,8 @@ private fun Resolved(title: String, outcome: String, mark: Mark) {
 @Composable
 fun WidgetRow(row: TranscriptRow.Widget, store: ChatStore) {
     val send: suspend (String, JsonObject?) -> CardReply = { name, context -> store.cardEvent(row.messageId, name, context) }
-    val onEvent = if (row.part.asksLocation) sharingLocation(send) else send
+    var locating by remember { mutableStateOf(false) }
+    val onEvent = if (row.part.asksLocation) sharingLocation(send) { locating = it } else send
     CardFrame {
         WidgetCard(
             ui = row.part.ui,
@@ -285,6 +289,7 @@ fun WidgetRow(row: TranscriptRow.Widget, store: ChatStore) {
             waits = row.part.waits,
             answer = row.answer,
             onEvent = onEvent,
+            progress = if (locating) stringResource(R.string.location_finding) else null,
             read = { path -> store.appRead(row.part.appId, path) },
         )
     }

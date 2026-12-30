@@ -11,9 +11,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -55,6 +57,29 @@ class LocationShareTest {
         val found = read(fix()) as PositionRead.Found
         assertEquals(30.25, found.location.latitude, 0.0)
         assertEquals(120.125, found.location.longitude, 0.0)
+    }
+
+    /** Every provider looks at once: a silent one holds nobody up. */
+    @Test fun theFirstProviderToFindThePhoneWins() {
+        shadowOf(app).grantPermissions(Manifest.permission.ACCESS_FINE_LOCATION)
+        manager.setProviderEnabled(LocationManager.FUSED_PROVIDER, true)
+        manager.setProviderEnabled(LocationManager.GPS_PROVIDER, true)
+        val fromGps = fix().apply { provider = LocationManager.GPS_PROVIDER }
+        assertEquals(LocationManager.GPS_PROVIDER, (read(fromGps) as PositionRead.Found).location.provider)
+    }
+
+    /** Android 9 and 10 throw when GPS is asked with an approximate permission only. */
+    @Test fun aProviderThatRefusesThePermissionLeavesTheOthersLooking() {
+        val found = runBlocking {
+            firstFix(listOf("gps", "network")) { provider ->
+                if (provider == "gps") throw SecurityException("requires ACCESS_FINE_LOCATION")
+                yield()
+                fix()
+            }
+        }
+        assertEquals(LocationManager.NETWORK_PROVIDER, found?.provider)
+        // None can: it ends without a position, and does not crash.
+        assertNull(runBlocking { firstFix(listOf("gps")) { throw SecurityException("requires ACCESS_FINE_LOCATION") } })
     }
 
     @Test fun withoutAPositionItSaysWhy() {

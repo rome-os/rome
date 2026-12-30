@@ -20,6 +20,9 @@ import cc.romeos.mobile.R
 import cc.romeos.mobile.chat.CardReply
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
@@ -34,8 +37,8 @@ private const val SHARE_LOCATION = "share-location"
 
 private val LOCATION_PERMISSIONS = arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
 
-/** How long one provider may take to find the phone. */
-private const val FIX_MILLIS = 10_000L
+/** How long the phone may take to find itself: GPS alone, from cold, often needs most of it. */
+private const val FIX_MILLIS = 30_000L
 
 /** What a read of the phone's position gave. */
 internal sealed interface PositionRead {
@@ -50,9 +53,10 @@ internal sealed interface PositionRead {
 /**
  * `send` for the share-location card: Share asks Android for the permission if it must, and
  * carries the position. Without one nothing is sent, and the card says why and stays open.
+ * `onLocating` tells while the phone looks for its position.
  */
 @Composable
-internal fun sharingLocation(send: suspend (String, JsonObject?) -> CardReply): suspend (String, JsonObject?) -> CardReply {
+internal fun sharingLocation(send: suspend (String, JsonObject?) -> CardReply, onLocating: (Boolean) -> Unit): suspend (String, JsonObject?) -> CardReply {
     val context = LocalContext.current
     val permission = remember { PermissionWait() }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permission.answered?.complete(Unit) }
@@ -69,7 +73,13 @@ internal fun sharingLocation(send: suspend (String, JsonObject?) -> CardReply): 
                 ask.launch(LOCATION_PERMISSIONS)
                 answered.await()
             }
-            when (val read = readPosition(context)) {
+            onLocating(true)
+            val read = try {
+                readPosition(context)
+            } finally {
+                onLocating(false)
+            }
+            when (read) {
                 is PositionRead.Found -> send(name, withPosition(eventContext, read.location))
                 PositionRead.Refused -> CardReply(ok = false, error = refused)
                 PositionRead.Off -> CardReply(ok = false, error = off)
@@ -100,7 +110,8 @@ internal fun withPosition(context: JsonObject?, location: Location) = JsonObject
 
 /**
  * Where the phone is now, from Android's own providers, so a phone without Google's services
- * answers too: the fused one where there is one, else the network, else GPS.
+ * answers too. All of them look at the same time and the first to find the phone wins, so one
+ * that never answers holds nobody up.
  */
 internal suspend fun readPosition(context: Context): PositionRead {
     if (!mayLocate(context)) return PositionRead.Refused
@@ -111,14 +122,25 @@ internal suspend fun readPosition(context: Context): PositionRead {
         LocationManager.NETWORK_PROVIDER,
         LocationManager.GPS_PROVIDER,
     )
-    for (provider in providers) {
-        if (!manager.isProviderEnabled(provider)) continue
-        // Without its accuracy a position would read as exact.
-        val fix = withTimeoutOrNull(FIX_MILLIS) { currentLocation(context, manager, provider) }?.takeIf { it.hasAccuracy() }
-        if (fix != null) return PositionRead.Found(fix)
+    val fix = withTimeoutOrNull(FIX_MILLIS) {
+        firstFix(providers.filter(manager::isProviderEnabled)) { currentLocation(context, manager, it) }
     }
-    return PositionRead.NotFound
+    return fix?.let(PositionRead::Found) ?: PositionRead.NotFound
 }
+
+/** Reads every provider at once, for the first position that comes; null once none of them has one. */
+internal suspend fun firstFix(providers: List<String>, read: suspend (provider: String) -> Location?): Location? =
+    providers.map { provider ->
+        flow {
+            val fix = try {
+                read(provider)
+            } catch (_: SecurityException) {
+                // Android 9 and 10 refuse GPS to an approximate permission: the other providers go on.
+                null
+            }
+            emit(fix)
+        }
+    }.merge().firstOrNull { it?.hasAccuracy() == true } // Without its accuracy a position would read as exact.
 
 @SuppressLint("MissingPermission") // readPosition checks it.
 private suspend fun currentLocation(context: Context, manager: LocationManager, provider: String): Location? =

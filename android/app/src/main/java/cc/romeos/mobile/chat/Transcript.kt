@@ -168,6 +168,8 @@ object Transcript {
         var lastAt: Instant? = null
         // Who said the last message on the platform, so a run of theirs is named once.
         var speaker: String? = null
+        // The first unread message was reached, and nothing was drawn from there on yet.
+        var unread = false
         for ((index, message) in messages.withIndex()) {
             // A Chat holds no automated messages; what answers them still shows.
             if (concierge && message.isAutomated) continue
@@ -189,9 +191,11 @@ object Transcript {
                 }
                 continue
             }
+            val start = rows.size
             if (at != null && (lastAt == null || newStretch(lastAt, at, zone))) rows += Row.Time("time-${message.id}", at)
-            if (at != null) lastAt = at
-            if (message.id == unreadFrom) rows += Row.UnreadDivider
+            if (message.id == unreadFrom) unread = true
+            if (unread) rows += Row.UnreadDivider
+            val top = rows.size
             val quote = parsed[index].firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
             // A provider failure card takes the place of the error written beside it.
             val carded = parsed[index].any { it is Part.ProviderFailure }
@@ -246,7 +250,7 @@ object Transcript {
                     is Part.Approval -> rows += Row.Approval(key, part.part)
                     is Part.Widget -> {
                         val widget = part.part
-                        val answer = if (widget.waits) answers[message.id] ?: answers[widget.toolUseId] else null
+                        val answer = if (widget.waits) answers[message.id] else null
                         rows += if (answer != null && widget.componentId != "connect-card") {
                             Row.Settled(key, widget.question ?: widget.text, if (widget.asksLocation) locationOutcome(answer) else outcome(answer))
                         } else {
@@ -254,13 +258,20 @@ object Transcript {
                         }
                     }
                     is Part.RoutineDraft -> rows += Row.RoutineDraft(key, part.part)
-                    Part.WebOnly -> if (rows.lastOrNull() !is Row.WebOnly) rows += Row.WebOnly(key)
+                    is Part.WebOnly -> if (rows.lastOrNull() !is Row.WebOnly) rows += Row.WebOnly(key)
                     is Part.Connect -> rows += Row.Connect(key, part.part, message.sessionId)
                     is Part.AiTools -> if (!message.isUser) {
-                        rows += Row.AiTools(key, part.toolUseId, message.sessionId, done = (answers[message.id] ?: answers[part.toolUseId]) != null)
+                        rows += Row.AiTools(key, part.toolUseId, message.sessionId, done = answers[message.id] != null)
                     }
                     is Part.Answer, is Part.ReplyTo, Part.Hidden -> Unit
                 }
+            }
+            // A message that draws nothing puts no line above it, and the next one's time counts from the last drawn.
+            if (rows.size == top) {
+                rows.subList(start, top).clear()
+            } else {
+                if (at != null) lastAt = at
+                unread = false
             }
         }
         val stored = messages.map { it.id }.toSet()
@@ -276,7 +287,7 @@ object Transcript {
         !message.isUser && !message.isTrace && parts.any {
             when (it) {
                 is Part.Text -> it.text.isNotBlank()
-                is Part.TaskChat, is Part.Approval, is Part.Widget, is Part.RoutineDraft, Part.WebOnly, is Part.Connect, is Part.AiTools -> true
+                is Part.TaskChat, is Part.Approval, is Part.Widget, is Part.RoutineDraft, is Part.WebOnly, is Part.Connect, is Part.AiTools -> true
                 is Part.Error, is Part.Notice, is Part.StatusLine, is Part.Answer, is Part.ReplyTo, Part.Hidden, is Part.ProviderFailure, is Part.ProviderOutage -> false
             }
         }
@@ -330,12 +341,32 @@ object Transcript {
         return out
     }
 
-    /** The answers to cards: by the message that holds the card, or by the card's tool use for an older answer. */
+    /**
+     * The answers to cards, by the message that holds the card. A provider uses its tool-use ids
+     * (`item_0`) again in later turns, so an answer that does not name its card's message is for
+     * the newest open card before it, never a later one.
+     */
     private fun answers(messages: List<ChatMessage>, parsed: List<List<Part>>): Map<String, JsonElement> {
         val out = mutableMapOf<String, JsonElement>()
+        // The message of the newest open card with each tool-use id.
+        val open = mutableMapOf<String, String>()
         for ((index, message) in messages.withIndex()) {
-            if (!message.isUser) continue
-            for (part in parsed[index]) if (part is Part.Answer) out[part.messageId ?: part.toolUseId] = part.output
+            for (part in parsed[index]) {
+                if (message.isUser) {
+                    if (part !is Part.Answer) continue
+                    val card = part.messageId ?: open[part.toolUseId] ?: continue
+                    out[card] = part.output
+                    open.remove(part.toolUseId, card)
+                } else {
+                    val waitsOn = when (part) {
+                        is Part.Widget -> part.part.toolUseId.takeIf { part.part.waits }
+                        is Part.AiTools -> part.toolUseId
+                        is Part.WebOnly -> part.toolUseId
+                        else -> null
+                    }
+                    if (waitsOn != null) open[waitsOn] = message.id
+                }
+            }
         }
         return out
     }

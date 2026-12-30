@@ -73,7 +73,8 @@ import kotlinx.serialization.json.doubleOrNull
  * event through `onEvent`, which goes to core; the card locks once core says the press
  * answered the agent, opens a link core returns, and shows a refusal under the card.
  * `bind` fills the data model from the app's API (`read`) each time the card shows and
- * after each press on a card the agent does not wait on.
+ * after each press on a card the agent does not wait on. `progress` says under the card what
+ * a press is waiting for.
  */
 @Composable
 fun WidgetCard(
@@ -84,6 +85,7 @@ fun WidgetCard(
     read: suspend (path: String) -> JsonElement?,
     modifier: Modifier = Modifier,
     answer: JsonElement? = null,
+    progress: String? = null,
 ) {
     val model = remember(ui) { WidgetModel(ui) }
     // Saved, not only remembered: the list drops a row that scrolls far off screen, and the
@@ -146,6 +148,8 @@ fun WidgetCard(
                 else -> R.string.answered
             }
             Text(stringResource(label), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (progress != null) {
+            Text(progress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
         }

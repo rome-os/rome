@@ -96,8 +96,11 @@ sealed interface Part {
     data class Connect(val part: ConnectCardPart) : Part
     /** Chat's card to connect Claude or ChatGPT (`ai-tools-card`), which the turn waits on. */
     data class AiTools(val toolUseId: String) : Part
-    /** A part only the web draws: an app's own web component, or a kind newer than this version. */
-    data object WebOnly : Part
+    /**
+     * A part only the web draws: an app's own web component, or a kind newer than this version.
+     * `toolUseId` is set when the turn waits on it.
+     */
+    data class WebOnly(val toolUseId: String? = null) : Part
     /** A part that draws nothing in the transcript. */
     data object Hidden : Part
 
@@ -113,7 +116,7 @@ sealed interface Part {
             null -> null
             "text" -> Text(value.str("content") ?: value.str("text") ?: "")
             "error" -> Error(TurnError(value.str("error").orEmpty(), value.str("code"), value.str("provider"), value.str("reason")))
-            "quota_switch" -> ModelSwitch.of(value)?.let(::Notice) ?: WebOnly
+            "quota_switch" -> ModelSwitch.of(value)?.let(::Notice) ?: WebOnly()
             // One without its words or its length draws nothing, as on the web.
             "status_line" -> statusLine(value.obj("text")) ?: Hidden
             "voice_call" -> (value["seconds"] as? JsonPrimitive)?.doubleOrNull
@@ -121,17 +124,17 @@ sealed interface Part {
             "task_chat" -> value.str("chatId")?.let { TaskChat(it, value.str("title").orEmpty(), value.str("show"), value.obj("card")) }
             "approval_card" -> value.str("approvalId")?.let { Approval(approval(value, it)) }
             "pending_interaction" -> widget(value, value.obj("render")?.obj("ui"), value.obj("render")?.obj("bind"), waits = true)
-                ?.let(::Widget) ?: aiTools(value) ?: WebOnly
+                ?.let(::Widget) ?: aiTools(value) ?: WebOnly(value.str("toolUseId"))
             "connect_card" -> ConnectCardPart.of(value)?.let(::Connect)
-            "widget" -> widget(value, value.obj("ui"), value.obj("bind"), waits = false)?.let(::Widget) ?: WebOnly
-            "routine_draft_card" -> RoutineDraftPart.of(value)?.let(::RoutineDraft) ?: WebOnly
+            "widget" -> widget(value, value.obj("ui"), value.obj("bind"), waits = false)?.let(::Widget) ?: WebOnly()
+            "routine_draft_card" -> RoutineDraftPart.of(value)?.let(::RoutineDraft) ?: WebOnly()
             "interaction_result" -> value.str("toolUseId")?.let { Answer(it, value.str("messageId"), value["output"] ?: JsonObject(emptyMap())) }
             "reply_to" -> value.str("messageId")?.let { ReplyTo(Quote(it, value.str("author"), value.str("name"), value.str("text").orEmpty())) }
-            "provider_failure" -> ProviderFailurePart.of(value)?.let(::ProviderFailure) ?: WebOnly
-            "provider_outage" -> ProviderOutagePart.of(value)?.let(::ProviderOutage) ?: WebOnly
+            "provider_failure" -> ProviderFailurePart.of(value)?.let(::ProviderFailure) ?: WebOnly()
+            "provider_outage" -> ProviderOutagePart.of(value)?.let(::ProviderOutage) ?: WebOnly()
             "comment", "turn_recap" -> Hidden
             in UNDRAWN -> Hidden
-            else -> WebOnly
+            else -> WebOnly()
         }
 
         /**
