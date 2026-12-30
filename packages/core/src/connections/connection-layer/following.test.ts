@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { EventSubscriptionsRepository } from "../../db/repositories/event-subscriptions.js";
+import { searchEventCatalog } from "../../events/event-search.js";
 import { Events } from "../../events/events.js";
 import { createTestDb } from "../../test/db.js";
 import { CredentialRejected } from "../errors.js";
@@ -212,6 +213,28 @@ it("lists what can happen at a service, with the accounts, connected or not", as
   await connect("yu");
   await connect("li");
   expect(connections.events()).toMatchObject([{ name: "push", accounts: ["yu", "li"] }]);
+});
+
+it("gives the event catalog one answer, in which only the accounts follow what is connected", async () => {
+  const { boot, tell, heard } = rome();
+  const { connections, connect, ask, stop } = await boot();
+  const search = (from = connections) => searchEventCatalog(from.events(), "push");
+  const [unconnected] = search();
+  expect(unconnected).toMatchObject({ service: "forge", name: "push", accounts: [] });
+
+  connections.start();
+  await connect("yu");
+  const connected = [{ ...unconnected, accounts: ["yu"] }];
+  expect(search()).toEqual(connected);
+
+  await ask("a", push("rome"));
+  await tell("rome", "1");
+  expect(heard).toHaveLength(1);
+  expect(search()).toEqual(connected);
+
+  await stop();
+  const next = await boot();
+  expect(search(next.connections)).toEqual(connected);
 });
 
 it("follows once for a connection, and what two asked for once", async () => {

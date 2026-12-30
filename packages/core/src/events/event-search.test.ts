@@ -44,6 +44,7 @@ const event = (service: string, name: string, description = "It happened."): Cat
   name,
   description,
   inputSchema: { type: "object" },
+  accounts: [],
 });
 
 describe("searching what the services declare", () => {
@@ -88,11 +89,16 @@ describe("searching what the services declare", () => {
 });
 
 describe("the event catalog's answer", () => {
-  it("is the same whoever is connected, in one shape", () => {
-    const push = event("forge", "push");
-    const connected = { ...push, accounts: ["yu", "li"] };
-    expect(searchEventCatalog([connected], "push")).toEqual([push]);
-    expect(searchEventCatalog([push], "push")).toEqual([push]);
+  it("has one shape, and names the accounts without searching them", () => {
+    const push = { ...event("forge", "push"), accounts: ["yu", "li"] };
+    const declaredPush = { ...push, scopes: ["repo"] };
+    expect(searchEventCatalog([declaredPush], "push")).toEqual([push]);
+    expect(searchEventCatalog([declaredPush], "yu")).toEqual([]);
+  });
+
+  it("ranks an event alike whoever is connected", () => {
+    const events = [event("forge", "a"), { ...event("forge", "b"), accounts: ["forge"] }];
+    expect(searchEventCatalog(events, "forge").map(idOf)).toEqual(["forge.a", "forge.b"]);
   });
 
   it("holds an event as soon as a service declares it", () => {
