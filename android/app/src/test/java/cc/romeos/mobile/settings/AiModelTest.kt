@@ -93,14 +93,18 @@ class AiModelTest {
         fun bar(used: Double) = bars(Usage(sevenDay = Window(used, now.plus(Duration.ofHours(84)).toString()))).single()
         assertEquals(50.0, bar(20.0).elapsedPercent!!, 0.001)
         assertEquals(Duration.ofHours(84), bar(20.0).resetsIn)
-        assertEquals(AiUsageBar.Tone.Success, bar(9.0).tone)
         assertEquals(AiUsageBar.Tone.Success, bar(40.0).tone)
-        assertEquals(AiUsageBar.Tone.Warning, bar(50.0).tone)
-        assertEquals(AiUsageBar.Tone.Destructive, bar(60.0).tone)
+        assertEquals(AiUsageBar.Tone.Success, bar(59.0).tone)
+        assertEquals(AiUsageBar.Tone.Warning, bar(60.0).tone)
+        assertEquals(AiUsageBar.Tone.Warning, bar(89.0).tone)
+        assertEquals(AiUsageBar.Tone.Destructive, bar(90.0).tone)
         assertEquals(100.0, bar(130.0).usedPercent, 0.0)
-        // No reset time: nothing to compare with, until it is used up.
-        assertEquals(AiUsageBar.Tone.Muted, bars(Usage(sevenDay = Window(50.0))).single().tone)
-        assertEquals(AiUsageBar.Tone.Destructive, bars(Usage(sevenDay = Window(99.0))).single().tone)
+        // Early in the window, slightly ahead is not a warning: 20 of 168 hours have passed.
+        val early = bars(Usage(sevenDay = Window(14.0, now.plus(Duration.ofHours(148)).toString()))).single()
+        assertEquals(AiUsageBar.Tone.Success, early.tone)
+        // No reset time: only the 90% counts.
+        assertEquals(AiUsageBar.Tone.Success, bars(Usage(sevenDay = Window(89.0))).single().tone)
+        assertEquals(AiUsageBar.Tone.Destructive, bars(Usage(sevenDay = Window(90.0))).single().tone)
         // A reset that has passed says no time left.
         val past = bars(Usage(sevenDay = Window(50.0, now.minusSeconds(60).toString()))).single()
         assertEquals(null, past.resetsIn)

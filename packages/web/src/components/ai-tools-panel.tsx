@@ -562,21 +562,18 @@ function getTimeElapsedPercent(
   return ((durationMs - remainingMs) / durationMs) * 100;
 }
 
-function getUsageTone(
+/**
+ * Red once 90% is used, amber once the usage is 10 points ahead of the window's
+ * time, green otherwise. With no time known, only the 90% counts.
+ */
+export function getUsageTone(
   usagePercent: number | undefined,
   timePercent: number | undefined,
 ): UsageTone {
   if (usagePercent === undefined || !Number.isFinite(usagePercent)) return "muted";
-  if (usagePercent < 10) return "success";
-  if (timePercent === undefined || !Number.isFinite(timePercent) || timePercent <= 0) {
-    return usagePercent > 98 ? "destructive" : "muted";
-  }
-  const ratio = usagePercent / timePercent;
-  if (ratio < 0.85) return "success";
-  if (ratio > 1.15 || usagePercent > 98 || usagePercent - timePercent > 10) {
-    return "destructive";
-  }
-  return "warning";
+  if (usagePercent >= 90) return "destructive";
+  if (timePercent !== undefined && usagePercent - timePercent >= 10) return "warning";
+  return "success";
 }
 
 const USAGE_TONE_CLASSES: Record<UsageTone, { bar: string; text: string }> = {
@@ -605,8 +602,8 @@ function UsageWindowTile({
   const usageWidth = hasUsage ? Math.min(100, Math.max(0, usagePercent)) : 0;
   const resetText = formatResetIn(window?.resetsAt);
   const hasMarker = timePercent !== undefined && Number.isFinite(timePercent);
-  // The marker is the share of the window's time that has passed. The tone
-  // compares the usage with it, so the marker is what explains the color.
+  // The marker is the share of the window's time that has passed. It
+  // explains an amber bar, whose usage is well ahead of it.
   const markerLeft = hasMarker ? Math.min(98, Math.max(2, timePercent)) : null;
 
   return (

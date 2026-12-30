@@ -291,7 +291,8 @@ private fun AccountRow(
 
 /**
  * A usage window: its name, when it resets and its share used, over a bar with a mark at the
- * share of its time that has passed. The bar's color compares the two, so the mark explains it.
+ * share of its time that has passed. The mark explains an amber bar, whose
+ * usage is well ahead of it.
  */
 @Composable
 private fun UsageBar(bar: AiUsageBar) {
@@ -301,12 +302,11 @@ private fun UsageBar(bar: AiUsageBar) {
         AiUsageBar.Tone.Success -> status.success
         AiUsageBar.Tone.Warning -> status.warning
         AiUsageBar.Tone.Destructive -> scheme.error
-        AiUsageBar.Tone.Muted -> scheme.outline
     }
     val percentColor = when (bar.tone) {
         AiUsageBar.Tone.Warning -> status.warningText
         AiUsageBar.Tone.Destructive -> scheme.error
-        AiUsageBar.Tone.Success, AiUsageBar.Tone.Muted -> scheme.onSurface
+        AiUsageBar.Tone.Success -> scheme.onSurface
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.semantics(mergeDescendants = true) {}) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

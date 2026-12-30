@@ -76,14 +76,18 @@ import Testing
         }
         #expect(try bar(20).elapsedPercent == 50)
         #expect(try bar(20).resetsIn == 3.5 * 86_400)
-        #expect(try bar(9).tone == .success)
         #expect(try bar(40).tone == .success)
-        #expect(try bar(50).tone == .warning)
-        #expect(try bar(60).tone == .destructive)
+        #expect(try bar(59).tone == .success)
+        #expect(try bar(60).tone == .warning)
+        #expect(try bar(89).tone == .warning)
+        #expect(try bar(90).tone == .destructive)
         #expect(try bar(130).usedPercent == 100)
-        // No reset time: nothing to compare with, until it is used up.
-        #expect(bars(.init(sevenDay: .init(usedPercent: 50))).first?.tone == .muted)
-        #expect(bars(.init(sevenDay: .init(usedPercent: 99))).first?.tone == .destructive)
+        // Early in the window, slightly ahead is not a warning.
+        let early = bars(.init(sevenDay: .init(usedPercent: 14, resetsAt: RomeDate.string(now.addingTimeInterval(0.88 * 7 * 86_400)))), now: now).first
+        #expect(early?.tone == .success)
+        // No reset time: only the 90% counts.
+        #expect(bars(.init(sevenDay: .init(usedPercent: 89))).first?.tone == .success)
+        #expect(bars(.init(sevenDay: .init(usedPercent: 90))).first?.tone == .destructive)
         // A reset that has passed says no time left.
         let past = bars(.init(sevenDay: .init(usedPercent: 50, resetsAt: RomeDate.string(now.addingTimeInterval(-60)))), now: now).first
         #expect(past?.resetsIn == nil)

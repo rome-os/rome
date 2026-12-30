@@ -37,19 +37,14 @@ data class AiUsageBar(val window: Window, val usedPercent: Double, val elapsedPe
     enum class Window(val length: Duration) { FiveHour(Duration.ofHours(5)), SevenDay(Duration.ofDays(7)) }
 
     /** How the usage compares with the time that has passed. */
-    enum class Tone { Success, Warning, Destructive, Muted }
+    enum class Tone { Success, Warning, Destructive }
 
     /** The web's rule (`getUsageTone` in ai-tools-panel.tsx). */
     val tone: Tone
-        get() {
-            if (usedPercent < 10) return Tone.Success
-            if (elapsedPercent == null || elapsedPercent <= 0) return if (usedPercent > 98) Tone.Destructive else Tone.Muted
-            val ratio = usedPercent / elapsedPercent
-            return when {
-                ratio < 0.85 -> Tone.Success
-                ratio > 1.15 || usedPercent > 98 || usedPercent - elapsedPercent > 10 -> Tone.Destructive
-                else -> Tone.Warning
-            }
+        get() = when {
+            usedPercent >= 90 -> Tone.Destructive
+            elapsedPercent != null && usedPercent - elapsedPercent >= 10 -> Tone.Warning
+            else -> Tone.Success
         }
 
     companion object {

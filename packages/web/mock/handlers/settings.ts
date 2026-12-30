@@ -135,10 +135,10 @@ const AI_TOOLS_MOCK_STATES: Record<string, AiToolsMockState> = {
   claude: { claude: claudeMax(), codex: { loggedIn: false }, defaultProvider: "anthropic" },
   // Both signed in, ChatGPT the default: Claude offers "Set as default".
   both: { claude: claudeMax(), codex: chatgptPlus, defaultProvider: "openai" },
-  // Use ahead of the window's time: amber on the 5-hour window, red on the week.
+  // Amber on the 5-hour window, ahead of its time; red on the week, nearly used up.
   pace: {
     claude: claudeMax(
-      claudeUsage(usageWindow(40, 3 * HOUR + 10 * MINUTE), usageWindow(83, 2 * DAY)),
+      claudeUsage(usageWindow(50, 3 * HOUR + 10 * MINUTE), usageWindow(92, 2 * DAY)),
     ),
     codex: { loggedIn: false },
     defaultProvider: "anthropic",
