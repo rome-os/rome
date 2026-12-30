@@ -53,7 +53,7 @@ export const CONCIERGE_FOLLOWING_ACTIONS = {
   configure: "core:concierge_following_configure",
 } as const;
 /** The Gmail source older versions had through Composio, which Rome's own Gmail replaced. */
-const COMPOSIO_GMAIL = "gmail";
+export const COMPOSIO_GMAIL = "gmail";
 
 /**
  * The services older versions could follow, by the name their follows have,
@@ -121,6 +121,8 @@ export interface ServiceFollowsDeps {
    * action's own context unless a test gives it.
    */
   callingChat?: () => string | null;
+  /** Called after each {@link ServiceFollows.refresh} settled the follows of older versions. */
+  refreshed?: () => Promise<void>;
 }
 
 /** What only the wiring reaches of the follows. */
@@ -163,6 +165,11 @@ export interface ConciergeFollowing
   list(owner?: ConciergeOwner): Promise<ConciergeConnectorsResponse>;
   /** Follows a target, or changes a follow that exists. Throws with what the source needs. */
   follow(change: ConciergeFollowChange, owner?: ConciergeOwner): Promise<ConciergeFollowDto>;
+  /**
+   * Follows a target for the guardian unless `chosen` answers true. No follow
+   * changes between its answer and the follow. Answers whether it followed.
+   */
+  followUnless(change: ConciergeFollowChange, chosen: () => Promise<boolean>): Promise<boolean>;
   /** Changes a follow that exists. Null when it does not. */
   configure(
     change: ConciergeFollowChange,
@@ -468,6 +475,7 @@ export function startServiceFollows(
                   ...rest,
                   ...wordsOfMailOptions(setting.preference, kept?.options ?? {}),
                   target: account,
+                  ...(sameAddress(setting.target, account) ? {} : { createdAt: Date.now() }),
                 },
               },
             ]),
@@ -692,6 +700,8 @@ export function startServiceFollows(
       const next = keepMovedFrom(base, {
         ...applyChange(source.source, base, change),
         target,
+        // Another mailbox's follow says nothing of when this one's mail counts from.
+        ...(existing && !own ? { createdAt: Date.now() } : {}),
         // One that exists moves only when the change names a chat.
         ...(existing && change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
       });
@@ -806,6 +816,7 @@ export function startServiceFollows(
           log.warn("follows of an older version not taken up", { error: messageOf(error) }),
         );
     }
+    await deps.refreshed?.();
   };
 
   const following: ConciergeFollowing = {
@@ -820,6 +831,12 @@ export function startServiceFollows(
     connectedServices: composio.connected,
     list: unserialized.list,
     follow: (change, owner) => store.exclusive(() => unserialized.follow(change, owner)),
+    followUnless: (change, chosen) =>
+      store.exclusive(async () => {
+        if (await chosen()) return false;
+        await unserialized.follow(change);
+        return true;
+      }),
     configure: (change, owner) => store.exclusive(() => unserialized.configure(change, owner)),
     unfollow: (source, target, owner) =>
       store.exclusive(() => unserialized.unfollow(source, target, owner)),

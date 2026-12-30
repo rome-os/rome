@@ -79,7 +79,11 @@ function briefsReplacedDigest(
 export async function prepareConciergeBriefs(
   service: ConciergeService,
   deps: BriefInstallDeps,
-): Promise<{ apply(): Promise<void>; rezone(owner: string, zone: string): Promise<void> }> {
+): Promise<{
+  schedules: ConciergeBriefSchedules;
+  apply(): Promise<void>;
+  rezone(owner: string, zone: string): Promise<void>;
+}> {
   const outsideAction = AsyncLocalStorage.snapshot();
   const schedules = new ConciergeBriefSchedules({
     settings: deps.settings,
@@ -305,6 +309,7 @@ export async function prepareConciergeBriefs(
     },
   });
   return {
+    schedules,
     rezone: (owner, zone) => schedules.rezone(owner, zone),
     apply: async () => {
       await schedules.apply();

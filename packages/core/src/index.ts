@@ -379,6 +379,7 @@ import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startFollowing } from "./concierge/following.js";
 import { createComposioServices } from "./concierge/composio-services.js";
 import { timezoneOfOwner } from "./concierge/follow-settings.js";
+import { createMailDefaults } from "./concierge/mail-defaults.js";
 import { startServiceFollows } from "./concierge/service-follows.js";
 import { MAILBOXES, NewMail, newMailOf } from "./concierge/new-mail.js";
 import { createWatchSources } from "./concierge/watch-sources.js";
@@ -2534,8 +2535,18 @@ async function main() {
   });
   const collecting = { connections: connectionRegistry, following };
   mailSubscriptions.register((event) => collectMail(collecting, event));
+  const watchSources = createWatchSources(() => newMail.sources());
   const serviceFollows = startServiceFollows(concierge, following, {
-    sources: createWatchSources(() => newMail.sources()),
+    sources: watchSources,
+    refreshed: createMailDefaults({
+      settings: settingsRepo,
+      sources: watchSources,
+      briefs: briefs.schedules,
+      service: concierge,
+      executions: actionExecutionsRepo,
+      connectedAt: (connectionId) =>
+        connectionRegistry.all().find(({ id }) => id === connectionId)?.createdAt,
+    }),
     composio: createComposioServices({
       services: COMPOSIO_SERVICES,
       accounts: () => composioConnections.accounts(),
