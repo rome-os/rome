@@ -352,9 +352,15 @@ private let composio = MessagePart.ConnectEntry.composio(
         backend.connectorReads = [[entry("github_app", state: "broken", id: "g-1", account: "lin-dev")]]
         signIn("/api/connections/g-1/start", done: ["connectionId": .string("g-2"), "insteadOf": .string("g-1")], on: backend)
         backend.replies["/api/connections"] = [accounts("github_app", ("g-1", "lin-dev", true), ("g-2", "work", false))]
-        #expect(await runner(backend, FakeBrowser()).run(service: "github_app", chatId: nil)
+        let browser = FakeBrowser()
+        var openAtList: Bool?
+        backend.beforeConnectReply = { _ in
+            if backend.connectCalls.last?.path == "/api/connections" { openAtList = browser.isOpen }
+        }
+        #expect(await runner(backend, browser).run(service: "github_app", chatId: nil)
             == .failed(String(localized: "Connected to \("work") instead. \("lin-dev") was not reconnected.")))
         #expect(backend.connectCalls.filter { $0.path == "/api/connections" }.count == 1)
+        #expect(openAtList == false)
     }
 
     @Test func aReconnectToAnotherAccountSaysSo() async {

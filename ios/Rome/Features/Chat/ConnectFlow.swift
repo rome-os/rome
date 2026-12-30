@@ -380,6 +380,8 @@ struct ConnectRunner {
     private func runSetup(_ path: String, for entry: ConnectorState, chatId: String?) async -> ConnectPhase {
         switch await setups.run(path, kind: entry.service, chatId: chatId) {
         case .connected(let grant, let install):
+            // Its page may be on the other account's repositories already.
+            browser.close()
             if let notice = await setups.otherAccountNotice(grant) { return .failed(notice) }
             if let left = Self.left(install) { return left }
             return .connected(account: await readConnector(entry.service, origin: entry.origin, connectionId: grant.connectionId)?.account)
