@@ -58,7 +58,7 @@ export interface EventsDeps {
   store: EventStore;
   /** Tells of the clients connections act through. */
   clients: {
-    /** Hears of a connection each time its client is replaced or ends. */
+    /** Hears of a connection each time its client is replaced or ends, and once it is gone. */
     onClientChange(heard: (connectionId: string) => void): void;
     /** Runs `end` in each disconnect while the service can still be asked, and
      *  interrupts it when it takes too long. */
@@ -311,6 +311,11 @@ export class Following {
         );
         if (Exit.isSuccess(exit)) continue;
         const why = Cause.squash(exit.cause);
+        if (!Cause.hasInterruptsOnly(exit.cause)) {
+          // Nothing follows what the service had accepted until it answers again.
+          this.#followerOf(connectionId).answer = NO_ANSWER;
+          this.listened.look();
+        }
         if (why instanceof CredentialRejected) {
           // The connection renews its credential now, or breaks, and either changes the
           // client. Until then this one is refused again. A service that refuses the

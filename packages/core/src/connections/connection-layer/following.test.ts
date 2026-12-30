@@ -741,6 +741,38 @@ it("says that a source without an account is unclear once there are two, and sto
   expect(now()).toMatchObject([{ token: "yu", wanted: [source("a/b")] }]);
 });
 
+it("asks for a source once an account that made it unclear is gone, also a broken one", async () => {
+  const { hear, connect, service, registry, now, ask } = await started();
+  const { id } = await connect("li");
+  const { follow, renew } = service;
+  service.follow = () => Effect.fail(new CredentialRejected());
+  service.renew = () => Effect.fail(new CredentialRejected());
+  await ask("one", { ...push("a/c"), account: "li" });
+  expect(registry.get(id).state()).toBe("broken");
+  Object.assign(service, { follow, renew });
+  const { told } = await hear(push("a/b"));
+  expect(told).toMatchObject([{ state: "broken" }]);
+  await registry.disconnect(id);
+  await settle();
+  expect(told.slice(1)).toEqual([working]);
+  expect(now()).toMatchObject([{ token: "yu", wanted: [source("a/b")] }]);
+});
+
+it("says that a source which worked is not followed once its client keeps failing", async () => {
+  const { hear, service } = await started();
+  const { told } = await hear(push("a/b"));
+  const { follow } = service;
+  service.follow = () => Effect.die(new Error("a fault in the client"));
+  await hear(push("a/c"));
+  expect(told).toEqual([working]);
+  await rs.advanceTimersByTimeAsync(31_000);
+  expect(told.slice(1)).toMatchObject([{ state: "broken" }]);
+  service.follow = follow;
+  await rs.advanceTimersByTimeAsync(31_000);
+  await settle();
+  expect(told.slice(2)).toEqual([working]);
+});
+
 it("tells a listener of a broken sign-in, gives it what still comes, and goes on after", async () => {
   const { hear, tell, service, connect, id, now } = await started();
   const { told, got } = await hear(push("a/b"));

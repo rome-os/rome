@@ -484,6 +484,7 @@ export class ConnectionRegistry {
     });
     current.end();
     this.connections.delete(id);
+    this.clientChanged(id);
   }
 
   /** End a connection, whatever its kind: it stops its capabilities and runs
@@ -620,7 +621,10 @@ export class ConnectionRegistry {
 
   /** Forget `conn` once its delete is saved. */
   forget(conn: ConnectionImpl): void {
-    if (this.connections.get(conn.id) === conn) this.connections.delete(conn.id);
+    if (this.connections.get(conn.id) !== conn) return;
+    this.connections.delete(conn.id);
+    // One whose sign-in was broken had no client to end.
+    this.clientChanged(conn.id);
   }
 
   /** The connection that keeps `connectionKind` from taking a new one: any
