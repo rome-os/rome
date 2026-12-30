@@ -17,6 +17,8 @@ final class VoiceConversation {
         var onHeard: (String) -> Void = { _ in }
         /// Rome sent the guardian's turn to the chat as the message `inputId`.
         var onTurn: (_ text: String, _ inputId: String) -> Void = { _, _ in }
+        /// How the call to Rome stands changed.
+        var onConnection: (VoiceConversationConnection) -> Void = { _ in }
     }
 
     private let request: URLRequest
@@ -55,9 +57,12 @@ final class VoiceConversation {
 
     func start() {
         Task {
+            let asks = VoiceAudioSources.asksFirst
+            if asks { handlers.onConnection(.asking) }
             guard await audio.requestAccess() else { return finish(.microphoneBlocked) }
             // Ended while the system asked.
             guard !done else { return }
+            if asks { handlers.onConnection(.connecting) }
             // Only now, so a refused microphone leaves no empty chat. One
             // that cannot be made ends the conversation; its page says why.
             if let makeChat {
@@ -108,6 +113,7 @@ final class VoiceConversation {
         task = nil
         audio.clear()
         handlers.onState(.thinking)
+        handlers.onConnection(.reconnecting)
         retry?.cancel()
         retry = Task { [weak self] in
             try? await Task.sleep(for: VoiceConversationWire.reconnectEvery)
@@ -277,6 +283,7 @@ final class VoiceConversation {
             window.recovered()
             deadline?.cancel()
             deadline = nil
+            handlers.onConnection(.connected)
         case .state(let state): handlers.onState(state)
         case .heard(let words): handlers.onHeard(words)
         case .turn(let text, let inputId):

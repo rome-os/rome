@@ -49,7 +49,7 @@ final class ConnectionLinkTests: XCTestCase {
         let gmail = app.links["Gmail needs reconnecting"].firstMatch
 
         // A service: its state and the fix, and no sign-in until asked.
-        follow("Gmail needs reconnecting", in: app, to: "Needs reconnecting")
+        follow("Gmail needs reconnecting", in: app, to: "Sign-in expired")
         XCTAssertTrue(app.staticTexts["lin@example.com"].exists)
         XCTAssertTrue(app.buttons["Reconnect"].isHittable)
         keep("link-service")

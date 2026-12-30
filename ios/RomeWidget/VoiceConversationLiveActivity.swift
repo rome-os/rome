@@ -92,7 +92,7 @@ struct ActivityMascot: View {
 }
 
 /// Mutes or unmutes the microphone: the microphone, struck through on a white
-/// circle while muted, as the button beside the message field shows it.
+/// circle while muted, as the button on the call's card shows it.
 struct ActivityMuteButton: View {
     var muted: Bool
     var size: CGFloat
@@ -113,7 +113,7 @@ struct ActivityMuteButton: View {
     }
 }
 
-/// Ends the conversation, in ember as the End beside the message field.
+/// Ends the conversation, in ember.
 struct ActivityEndButton: View {
     var size: CGFloat
 
