@@ -47,6 +47,45 @@ describe("normalizeRoutineDraftForCard", () => {
     expect(result.draft.filterSummary).toBe("sender is dana@example.com");
   });
 
+  const github = { service: "github", event: "pull_request", args: { repo: "acme/web" } };
+  const { eventName: _name, ...withoutEvent } = validInput;
+
+  it("shapes a source into the trigger that create_routine takes", () => {
+    const result = normalizeRoutineDraftForCard({
+      ...withoutEvent,
+      source: { ...github, account: " octocat " },
+      filter: [{ field: "action", equals: "opened" }],
+    });
+    expect(result).toMatchObject({
+      ok: true,
+      draft: {
+        trigger: {
+          type: "event-bus",
+          eventName: "provider:event:github.pull_request",
+          ...github,
+          account: "octocat",
+          filter: [{ field: "action", equals: "opened" }],
+        },
+      },
+    });
+  });
+
+  it.each([
+    ["no event", { service: "github" }],
+    ["args that are no object", { ...github, args: ["acme/web"] }],
+    ["a field that no source has", { ...github, repo: "acme/web" }],
+  ])("refuses a source with %s", (_what, source) => {
+    const result = normalizeRoutineDraftForCard({ ...withoutEvent, source });
+    expect(result).toEqual({
+      ok: false,
+      error: expect.stringContaining("propose_routine.source"),
+    });
+  });
+
+  it("refuses a source beside an eventName", () => {
+    expect(normalizeRoutineDraftForCard({ ...validInput, source: github }).ok).toBe(false);
+  });
+
   it("omits the filter when none is given so the routine watches every event of the type", () => {
     const noFilter = { ...validInput, filter: undefined, filterSummary: undefined };
     const result = normalizeRoutineDraftForCard(noFilter);
@@ -216,7 +255,7 @@ describe("normalizeRoutineDraftForCard", () => {
     canCallAction: () => "permitted",
     validateArgs: () => null,
     accountToName: () => null,
-    eventAccountError: () => null,
+    eventError: () => null,
     routineKeyFor: () => undefined,
   };
   const runAction = async (): Promise<ActionResult> => ({ status: "ok" });
@@ -275,17 +314,18 @@ describe("normalizeRoutineDraftForCard", () => {
   });
 
   it("refuses an event draft whose account is wrong or missing, and keeps the one it names", async () => {
-    const event = { ...validInput, kind: "event", eventName: "mail" };
+    const { eventName: _name, ...withoutEvent } = validInput;
+    const source = { service: "gmail", event: "new_message" };
     const [tool] = proposeRoutineTools({
       widgets: "card",
       hasSpeaker: true,
-      gate: { ...gate, eventAccountError: (_event, account) => (account ? null : "Say whose.") },
+      gate: { ...gate, eventError: ({ account }) => (account ? null : "Say whose.") },
       runAction,
     });
-    const refused = await tool.handler(event);
+    const refused = await tool.handler({ ...withoutEvent, source });
     expect(refused.isError).toBe(true);
     expect(refused.content[0].text).toContain("Say whose.");
-    const named = { ...event, eventAccount: "yu@acme.com" };
+    const named = { ...withoutEvent, source: { ...source, account: "yu@acme.com" } };
     expect((await tool.handler(named)).isError).toBeUndefined();
     expect(normalizeRoutineDraftForCard(named)).toMatchObject({
       draft: { trigger: { account: "yu@acme.com" } },
@@ -313,7 +353,7 @@ describe("normalizeRoutineDraftForCard", () => {
           canCallAction: (name) => permissions[name] ?? "permitted",
           validateArgs: () => opts.argsError ?? null,
           accountToName: () => null,
-          eventAccountError: () => null,
+          eventError: () => null,
           routineKeyFor: (toolUseId) => `chat-routine:turn-1:${toolUseId}`,
         },
         runAction: async (name, input) => {
@@ -470,7 +510,7 @@ describe("propose_routine's input schema", () => {
       canCallAction: () => "permitted",
       validateArgs: () => null,
       accountToName: () => null,
-      eventAccountError: () => null,
+      eventError: () => null,
       routineKeyFor: () => undefined,
     },
     runAction: async (): Promise<ActionResult> => ({ status: "ok" }),

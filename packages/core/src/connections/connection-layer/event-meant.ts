@@ -65,9 +65,15 @@ export function eventMeant(
       };
     const given = args ?? {};
     const known = services.find(({ id }) => id === service);
-    const type = known?.events.find(({ name }) => name === event);
+    const type = known?.events.find(({ name }) => name === event && name !== EVERY_EVENT);
+    if (!type)
+      return {
+        error: `${known?.label ?? service} has no event "${event}". Find one with system:search_event_catalog.`,
+      };
+    const invalid = validateActionArgs(`${service}.${event}`, given, type.inputSchema);
+    if (invalid) return { error: invalid };
     for (const each of filter) {
-      const other = type && targetIn([each], type, known?.isOf);
+      const other = targetIn([each], type, known?.isOf);
       const clash = Object.keys(other ?? {}).some((key) => key in given);
       if (clash && !known?.isOf?.(dataWith([each]), given))
         return {

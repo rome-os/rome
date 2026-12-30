@@ -42,7 +42,8 @@ export const NAMING: Readonly<Record<string, string>> = {
   "db/repositories/routines.ts": "gives an older routine the only account its service has",
   "events/event-sources.ts": "warns that nobody declares an event which is named as a service's",
   "events/retired-events.ts": "names events that no service sends any more",
-  "routines/propose-routine-tool.ts": "a tool's text says how the older form names an event",
+  "routines/propose-routine-tool.ts":
+    "a draft of a routine on a source also says what its event is published as",
 };
 
 /** What `Connections` offers. Of events, it lists them and lets others listen. A change here
