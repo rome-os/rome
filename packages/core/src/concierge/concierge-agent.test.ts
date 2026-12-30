@@ -235,6 +235,17 @@ describe("the Concierge agent", () => {
     );
   });
 
+  it("asks once, in a private chat, how something big in their life went", () => {
+    const rule = line("- In a private chat, when something big in their life is ahead");
+    for (const text of [
+      "only they will know how it went",
+      "say you will ask, and set one check for after it",
+      "Ask once, lightly, with nothing private in it or in the check's name",
+      "no answer, let it go",
+    ])
+      expect(rule).toContain(text);
+  });
+
   it("alerts to a mail, and reminds of it, with what the mail asks and by when", () => {
     const rule = line(
       "- Alert or remind the guardian about a mail, or tell an important one in a brief",
