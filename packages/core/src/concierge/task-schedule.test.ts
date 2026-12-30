@@ -316,6 +316,40 @@ describe("TaskSchedules", () => {
     expect(await schedules.takeSkip("task-1", at(12, 16))).toBe(true);
   });
 
+  it("keeps a skip saved with the later time a clock change once gave its run", async () => {
+    // 02:30 does not exist in Los Angeles on 14 March 2027. The run was once
+    // timed 03:30, 10:30 UTC, and is now timed 03:00.
+    zone = "America/Los_Angeles";
+    rs.setSystemTime(new Date("2027-03-14T04:00:00Z"));
+    await schedules.set(task, { at: "02:30", report: "every_run", brief: "b" });
+    const routine = (await routines.findByKey(taskScheduleKey("task-1")))!;
+    expect(routine.nextRunAt?.toISOString()).toBe("2027-03-14T10:00:00.000Z");
+    await routines.update(routine.id, {
+      args: { ...(routine.args as object), skips: ["2027-03-14T10:30:00.000Z"] },
+    });
+
+    expect(await schedules.of("task-1")).toMatchObject({
+      nextRunAt: Date.parse("2027-03-15T09:30:00Z"),
+    });
+    expect(await schedules.takeSkip("task-1", Date.parse("2027-03-14T10:00:00Z"))).toBe(true);
+    expect((await routines.findByKey(taskScheduleKey("task-1")))?.args).not.toHaveProperty("skips");
+  });
+
+  it("keeps a skip when the zone moves by an hour and the next run is cancelled too", async () => {
+    zone = "Europe/Paris";
+    await schedules.set(task, { at: "12:25", report: "every_run", brief: "b" });
+    const cancelNext = async () => {
+      const [check] = await checks.inChat("concierge");
+      expect(await checks.cancel("concierge", check!.id)).toBe(true);
+    };
+    await cancelNext();
+    await moveTo("Europe/London");
+    await cancelNext();
+
+    expect(await checks.inChat("concierge")).toMatchObject([{ at: at(14, 12, 25) }]);
+    expect(await schedules.takeSkip("task-1", at(12, 12, 25))).toBe(true);
+  });
+
   it("skips every run cancelled before the first of them fires", async () => {
     await schedules.set(task, { at: "12:25", report: "every_run", brief: "b" });
     const cancelNext = async () => {
