@@ -37,6 +37,7 @@ import { registerPictureScheme, setupPictureWindow } from "./picture-window";
 import { setupTray } from "./tray";
 import type { TrayChat } from "./tray-chats";
 import { openPath, showDesktopNotification } from "./notifications";
+import { setupContextMenu } from "./context-menu";
 import { setupApplicationMenu } from "./menu";
 import { createRomeMenu } from "./rome-menu";
 import { showAppDialog } from "./app-dialog";
@@ -123,6 +124,7 @@ async function bootstrap() {
       process.env[DEV_DASHBOARD_URL_ENV],
     );
     const locale = createDesktopLocale(app);
+    setupContextMenu(locale.resolve);
     const openAuditWindow = () => createAuditWindow(locale);
     let savedTarget = readRuntimeTarget();
     const controller = new RuntimeController({
