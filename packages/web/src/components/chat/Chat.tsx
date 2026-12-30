@@ -4,7 +4,11 @@ import type { ConciergeChatConnection } from "@rome/api-types/concierge";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
 import { ConnectionChatContext, platformName } from "@/lib/connection-chat";
 import { markChatSessionReadInCache } from "@/hooks/use-chat-sessions";
-import { CONCIERGE_CHAT_ID, markConciergeChatReadInCache } from "@/hooks/use-concierge";
+import {
+  CONCIERGE_CHAT_ID,
+  markConciergeChatReadInCache,
+  refreshTopicChats,
+} from "@/hooks/use-concierge";
 import {
   cardKey,
   chatCardSettledSchema,
@@ -3995,7 +3999,9 @@ export function Chat({
                     () => false,
                   );
                   if (!stored) toast.error(t("recentChats.renameFailed", { ns: "common" }));
-                  // The chat list and this header read the name again.
+                  // The chat list and this header read the name again. The list
+                  // hears the event only while it is open.
+                  if (concierge) void refreshTopicChats(queryClient);
                   emitSessionsChanged();
                   return stored;
                 });

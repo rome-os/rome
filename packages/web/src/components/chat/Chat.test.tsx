@@ -15,6 +15,7 @@ import * as streamingSessionsModule from "@/hooks/use-streaming-sessions" with {
 import { queueSave } from "@/components/concierge/chat-settings-saves";
 import { requestConciergeJump } from "@/components/concierge/concierge-jump";
 import { searchJumpState } from "@/lib/chat-search-jump";
+import { CONCIERGE_CHATS_QUERY_KEY } from "@/hooks/use-concierge";
 import { HOLD_STICK_EVENT } from "@/hooks/use-stick-to-bottom";
 import { useReplyDraft } from "@/components/chat/reply/reply-draft";
 import { MessageSharingContext, ShareMessageButton } from "@/components/chat/ShareMessageButton";
@@ -3902,23 +3903,35 @@ describe("Chat Concierge empty state", () => {
     );
   });
 
-  it("renames a topic chat through its settings, and says when it fails", async () => {
+  it("renames a topic chat, refreshes a closed chat list, and says when it fails", async () => {
     const user = userEvent.setup();
     toast.error.mockClear();
-    rs.mocked(updateChatSettings).mockRejectedValueOnce(new Error("offline"));
+    const invalidate = rs.spyOn(QueryClient.prototype, "invalidateQueries");
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "Trips",
       pinnedAgentMention: null,
       archivedAt: null,
     });
     renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
-    await user.click(await screen.findByRole("button", { name: "navbar.more" }));
-    await user.click(screen.getByRole("menuitem", { name: "recentChats.rename" }));
-    const field = await screen.findByRole("textbox", { name: "recentChats.renameLabel" });
-    await user.clear(field);
-    await user.type(field, "Trip plans{Enter}");
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("recentChats.renameFailed"));
+    const renameTo = async (name: string) => {
+      await user.click(await screen.findByRole("button", { name: "navbar.more" }));
+      await user.click(screen.getByRole("menuitem", { name: "recentChats.rename" }));
+      const field = await screen.findByRole("textbox", { name: "recentChats.renameLabel" });
+      await user.clear(field);
+      await user.type(field, `${name}{Enter}`);
+    };
+    invalidate.mockClear();
+    await renameTo("Trip plans");
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: CONCIERGE_CHATS_QUERY_KEY }),
+    );
     expect(rs.mocked(updateChatSettings)).toHaveBeenCalledWith("topic-1", { name: "Trip plans" });
+    expect(toast.error).not.toHaveBeenCalled();
+    invalidate.mockRestore();
+
+    rs.mocked(updateChatSettings).mockRejectedValueOnce(new Error("offline"));
+    await renameTo("Kyoto");
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("recentChats.renameFailed"));
   });
 
   it("names a Concierge chat's model in its quick bar alone, off the default too", async () => {
