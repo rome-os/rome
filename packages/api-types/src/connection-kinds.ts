@@ -92,6 +92,26 @@ export interface KindAbout {
   note?: string;
 }
 
+/** The part of an account Rome reaches, where the guardian can limit it: the
+ *  repositories of Rome's GitHub App, the pages shared on Notion. */
+export interface AccountReach {
+  of: "repositories" | "pages";
+  /** One for each owner that limits it alone, such as a GitHub organization.
+   *  Empty while the service has not said. */
+  parts: ReachPart[];
+  /** Where it is changed: a page of the service, or a setup to POST, which
+   *  signs in again. Null while Rome Cloud does not name the page. */
+  change: { url: string } | { start: string } | null;
+}
+
+export interface ReachPart {
+  /** Named only when there are several. */
+  owner: string | null;
+  /** Everything, or the first few names and how many more. `more` is null when
+   *  there are more but not counted, and `names` when the service named none. */
+  chosen: "all" | { names: string[] | null; more: number | null };
+}
+
 export interface AccountEntry {
   id: string;
   /** The account as the platform names it, such as "Rome". */
@@ -119,6 +139,10 @@ export interface AccountEntry {
   settingsToCheck?: NeededSetting[];
   /** How to open a chat with the account, where its platform has a link. */
   chatLink?: ChatLink;
+  /** What Rome reaches of the account, for a kind whose guardian limits it.
+   *  Absent on a broken account, and while nothing is reached, which `status`
+   *  says. */
+  reach?: AccountReach;
   /** What the account lets the agent do, for a kind whose lines name the
    *  account, as "Reply when people message @rome_bot". A client that
    *  lists the lines shows these on the account's page instead of the kind's. */
