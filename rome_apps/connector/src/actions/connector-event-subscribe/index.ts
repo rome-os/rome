@@ -34,14 +34,13 @@ export function createAction(config: ActionConfig, deps: AppActionRuntimeDeps): 
     config,
     schema: inputSchema,
     execute: async ({ toolkit, slug, config: triggerConfig }) => {
-      // GitHub events don't run through Composio — Rome registers its own webhook.
-      // Redirect to the dedicated action rather than attempting a Composio trigger
-      // that has no connected account to arm.
+      // GitHub events don't run through Composio: Rome's own connection receives them, and a
+      // Composio trigger would have no connected account to arm.
       if (toolkit.toLowerCase() === "github") {
         return {
           status: "error",
           error:
-            "GitHub events don't run through Composio. Find the event with system:search_event_catalog and give it to system:create_routine or defer.",
+            "GitHub events don't run through Composio. Find the event with system:search_event_catalog and give it to propose_routine, system:create_routine or defer.",
         };
       }
       try {

@@ -43,11 +43,14 @@ export function placesInAgentText(
   return [
     ...codeFiles(root)
       .filter(looked)
-      .flatMap((file) =>
-        stringsOf(file, read(file))
+      .flatMap((file) => {
+        const code = read(file);
+        // Parsing every file is slow, and few hold what is looked for.
+        if (!has(code)) return [];
+        return stringsOf(file, code)
           .filter(({ text }) => /\s/.test(text) && has(text))
-          .map(({ line }) => `${file}:${line}`),
-      ),
+          .map(({ line }) => `${file}:${line}`);
+      }),
     ...found(root, PROMPTS)
       .filter(looked)
       .flatMap((file) =>
