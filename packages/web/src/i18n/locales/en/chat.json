@@ -1045,6 +1045,7 @@
   },
   "chatHeader": {
     "menu": "Chat menu",
+    "share": "Share",
     "project": "Project · {{name}}",
     "nextModel": "Answers next on {{model}}"
   },

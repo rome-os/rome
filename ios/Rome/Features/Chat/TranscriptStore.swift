@@ -1328,6 +1328,9 @@ final class TranscriptStore {
         // Kept as the chat's draft until the server takes it.
         // Kept with the reply it was for, so a lost send comes back there.
         if keepsDraft, let drafts { drafts.store.sending(chat: drafts.chat, inputId: inputId, text: text, photos: images, fromComposer: fromComposer, reply: reply, comments: comments) }
+        // During a voice conversation it joins the turn Rome is answering,
+        // rather than cutting off what it says.
+        let priority: InputPriority = kind == .concierge && !voiceTalks ? .now : .next
         waiting.append(.send { [self] refused in
             do {
                 if let refused { throw refused }
@@ -1336,7 +1339,7 @@ final class TranscriptStore {
                     text: text,
                     files: OutgoingFile.media(images),
                     inputId: inputId,
-                    priority: kind == .concierge ? .now : .next,
+                    priority: priority,
                     reply: reply,
                     comments: comments
                 )
@@ -1460,6 +1463,7 @@ final class TranscriptStore {
     static let heardID = "voice-heard"
     /// The turns a voice conversation sent here, until the chat has them.
     @ObservationIgnored private var voiceSent: Set<String> = []
+    @ObservationIgnored var voiceTalks = false
 
     /// Routine cards turning their routine on, by tool use id.
     private(set) var turningOn: Set<String> = []

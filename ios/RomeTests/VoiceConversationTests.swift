@@ -70,6 +70,24 @@ import Testing
         #expect(store.pending.isEmpty)
     }
 
+    /// A photo or words sent during a conversation join the turn Rome is
+    /// answering; before and after it, a send ends the running turn.
+    @Test func aSendDuringAConversationDoesNotCutRomeOff() async {
+        let backend = FakeBackend()
+        backend.sendSucceeds = true
+        let store = TranscriptStore(sessionId: "chat", kind: .concierge, backend: backend)
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: true) })
+        #expect(store.send("before"))
+        await waitUntil { backend.sentPriorities.count == 1 }
+        controller.start(request: Self.request, chat: "chat", words: store)
+        #expect(store.send("", images: [ComposerImage(data: Data([0xFF, 0xD8]))]))
+        await waitUntil { backend.sentPriorities.count == 2 }
+        controller.end()
+        #expect(store.send("after"))
+        await waitUntil { backend.sentPriorities.count == 3 }
+        #expect(backend.sentPriorities == [.now, .next, .now])
+    }
+
     /// A chat that refused the turn stored nothing: the row that showed it sent goes.
     @Test func aRefusedTurnLeavesNoMessage() {
         let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: FakeBackend())
@@ -867,6 +885,7 @@ private final class MadeChatGate {
 /// Records what a voice conversation hands its chat.
 @MainActor
 private final class WordsSink: VoiceConversationWords {
+    var voiceTalks = false
     var heard: [String] = []
     var sent: [(text: String, inputId: String)] = []
     var refused = 0

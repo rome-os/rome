@@ -499,6 +499,9 @@ struct ChatHeader: View {
     var pinned = false
     /// Pin (true) or unpin (false) a topic chat.
     var onPin: ((Bool) -> Void)? = nil
+    var onRename: (() -> Void)? = nil
+    /// A new name is being saved: Rename is off until it is.
+    var savingName = false
     var onArchive: (() -> Void)? = nil
     /// An archived topic chat's Unarchive, in place of Archive.
     var onUnarchive: (() -> Void)? = nil
@@ -642,7 +645,7 @@ struct ChatHeader: View {
                     Color.clear.frame(width: sideWidth, height: 44)
                 }
             } else {
-            ChatHeaderButtons(title: menuTitle ?? "", phone: phone, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
+            ChatHeaderButtons(title: menuTitle ?? "", phone: phone, onAgent: onAgent, onSettings: onSettings, pinned: pinned, onPin: onPin, onRename: onRename, savingName: savingName, onArchive: onArchive, onUnarchive: onUnarchive, onDelete: onDelete)
             }
         }
         .padding(.horizontal, 12)
@@ -946,12 +949,13 @@ enum MenuTitle {
 /// The right of a chat's header: one glass capsule holding the phone and
 /// "…". The phone starts a voice conversation in the chat, and shows where one
 /// can start (`VoiceConversationOffer`), and End takes its place while one is
-/// folded; a blank topic chat has it alone (`ChatHeader.blank`). "…" holds the Agent page's tabs (Tasks and Outputs),
-/// then what is done to the chat: a topic chat's Settings and Pin
-/// or Unpin, then Share, then Archive and Delete. An archived topic chat has
-/// Share, Unarchive and Delete. The main Chat is only shared. Every link is
-/// listed in Settings, never here. Each button keeps a 44 pt target; the targets overlap so the
-/// icons sit as close as iOS's own paired toolbar buttons.
+/// folded; a blank topic chat has it alone (`ChatHeader.blank`). "…" holds the
+/// Agent page's tabs (Tasks and Outputs), then what is done to the chat: a
+/// topic chat's Settings, Pin or Unpin and Rename, then Share, then Archive
+/// and Delete. An archived topic chat has Share, Unarchive and Delete. The
+/// main Chat is only shared. Every link is listed in Settings, never here.
+/// Each button keeps a 44 pt target; the targets overlap so the icons sit as
+/// close as iOS's own paired toolbar buttons.
 struct ChatHeaderButtons: View {
     /// 44 pt targets overlapping by 10: "…", after the phone where it shows.
     static func width(phone: Bool) -> CGFloat { phone ? 78 : 44 }
@@ -964,6 +968,8 @@ struct ChatHeaderButtons: View {
     var onSettings: (() -> Void)? = nil
     var pinned = false
     var onPin: ((Bool) -> Void)? = nil
+    var onRename: (() -> Void)? = nil
+    var savingName = false
     var onArchive: (() -> Void)? = nil
     var onUnarchive: (() -> Void)? = nil
     var onDelete: (() -> Void)? = nil
@@ -995,6 +1001,9 @@ struct ChatHeaderButtons: View {
                     }
                     if let onPin {
                         TopicPinButton(pinned: pinned) { onPin(!pinned) }
+                    }
+                    if let onRename {
+                        TopicRenameButton(action: onRename).disabled(savingName)
                     }
                     if let share {
                         // Share mode with nothing picked yet, as the web's Share chat.

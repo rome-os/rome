@@ -825,7 +825,7 @@ struct Composer: View {
                 .contentShape(Circle())
         }
         // The camera would cover the voice controls while they listen.
-        .disabled(voice.active || callHere)
+        .disabled(voice.active)
         .accessibilityLabel("Add photos or files")
     }
 

@@ -121,6 +121,75 @@ private struct TopicRestoreModifier: ViewModifier {
     }
 }
 
+/// Rename asked for a topic chat, from its header's "…" or from its row in the
+/// drawer.
+struct TopicRenameRequest: Equatable {
+    let chatId: String
+    /// The chat's name now, which the alert's field starts with.
+    let name: String
+}
+
+extension View {
+    /// Asks for a topic chat's new name once `request` is set, and saves it.
+    /// An empty or unchanged name changes nothing. `saving` is true while a
+    /// name asked for here is on its way: Rename is off here then, so an older
+    /// answer never lands over a newer name.
+    func topicRename(_ request: Binding<TopicRenameRequest?>, saving: Binding<Bool>, workspace: Workspace) -> some View {
+        modifier(TopicRenameModifier(request: request, saving: saving, workspace: workspace))
+    }
+}
+
+private struct TopicRenameModifier: ViewModifier {
+    @Binding var request: TopicRenameRequest?
+    @Binding var saving: Bool
+    let workspace: Workspace
+    /// The chat the alert asks about, and what its field holds.
+    @State private var asking: TopicRenameRequest?
+    @State private var newName = ""
+    @State private var failed = false
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: request) { _, asked in
+                guard let asked else { return }
+                request = nil
+                newName = asked.name
+                asking = asked
+            }
+            .alert(
+                "Rename chat",
+                isPresented: Binding(get: { asking != nil }, set: { if !$0 { asking = nil } }),
+                presenting: asking
+            ) { asked in
+                TextField("Name", text: $newName)
+                Button("Cancel", role: .cancel) {}
+                Button("Rename") { rename(asked) }
+            }
+            .alert("Could not rename chat", isPresented: $failed) {
+                Button("OK", role: .cancel) {}
+            }
+    }
+
+    private func rename(_ asked: TopicRenameRequest) {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != asked.name else { return }
+        saving = true
+        Task {
+            defer { saving = false }
+            failed = !(await workspace.renameTopic(asked.chatId, to: name))
+        }
+    }
+}
+
+/// Rename, as the header's "…" and a drawer row's menu show it.
+struct TopicRenameButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { Label("Rename", systemImage: "pencil") }
+    }
+}
+
 /// Pin or Unpin, as the header's "…" and a drawer row's menu show it.
 struct TopicPinButton: View {
     let pinned: Bool

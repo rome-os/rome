@@ -378,7 +378,7 @@ struct ActiveTurn: Codable, Hashable, Sendable {
 enum InputPriority: String, Sendable {
     /// End the running turn and start a new one with this input (Concierge).
     case now
-    /// Join the running turn or wait for it (task chats).
+    /// Join the running turn or wait for it (task chats, and Concierge during a voice conversation).
     case next
 }
 

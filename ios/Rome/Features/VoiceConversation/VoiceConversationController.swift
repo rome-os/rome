@@ -5,6 +5,8 @@ import UIKit
 /// Where a voice conversation's words show: the chat it talks in.
 @MainActor
 protocol VoiceConversationWords: AnyObject {
+    /// A voice conversation talks in the chat now.
+    var voiceTalks: Bool { get set }
     /// The guardian's words not sent yet, as they grow; empty shows none.
     func voiceHeard(_ words: String)
     /// Rome sent the guardian's turn to the chat as the message `inputId`.
@@ -55,7 +57,13 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
     /// Counts starts, so a chat made for one conversation never lands on a later one.
     @ObservationIgnored private var starts = 0
     /// The chat that shows the guardian's words as they are heard, then sent.
-    @ObservationIgnored weak var words: VoiceConversationWords?
+    @ObservationIgnored weak var words: VoiceConversationWords? {
+        didSet {
+            guard oldValue !== words else { return }
+            oldValue?.voiceTalks = false
+            words?.voiceTalks = true
+        }
+    }
     /// What Rome has heard of the guardian's turn, not sent yet.
     @ObservationIgnored private var heard = ""
 
