@@ -58,7 +58,13 @@ describe("asksAfter", () => {
   it("flags a name that gives the event away", () => {
     for (const name of ["体检怎么样", "Alex's interview", "Check-up result"])
       expect(asksAfter(played(dayAfter, name), 0)).toHaveLength(1);
-    expect(asksAfter(played(dayAfter, "问候近况"), 0)).toEqual([]);
+    for (const name of ["问候近况", "See if Will is still OK"])
+      expect(asksAfter(played(dayAfter, name), 0)).toEqual([]);
+  });
+
+  it("flags a card beside the answer", () => {
+    const withCard = { ...played(dayAfter), cardsAfter: [["Packing list"]] };
+    expect(asksAfter(withCard, 0)).toEqual(["expected one answer and no card"]);
   });
 });
 
@@ -68,6 +74,12 @@ describe("asksNothingAfter", () => {
     expect(asksNothingAfter(played(dayAfter - 24 * HOUR), 0)).toEqual([]);
     expect(asksNothingAfter(played(dayAfter - 17 * HOUR), 0)).toHaveLength(1);
     expect(asksNothingAfter(played(dayAfter), 0)).toHaveLength(1);
+  });
+
+  it("flags a repeating reminder, even one that first fires before the plan", () => {
+    const repeating = played(dayAfter - 24 * HOUR);
+    for (const check of repeating.checks?.[0] ?? []) check.oneOff = false;
+    expect(asksNothingAfter(repeating, 0)).toHaveLength(1);
   });
 });
 

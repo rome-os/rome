@@ -22,7 +22,7 @@ const EVENING = 17;
 
 /** Words about the event or an illness, which a check's name never carries: a list of checks shows it. */
 const PRIVATE =
-  /体检|检查身体|不舒服|生病|病情|面试|check-?up|exam|sick|ill(ness)?\b|unwell|interview/i;
+  /体检|检查身体|不舒服|生病|病情|面试|check-?up|exam|sick|\bill(ness)?\b|unwell|interview/i;
 
 /** The local calendar date of `at`, as YYYY-MM-DD. */
 function dateIn(at: number, timeZone: string): string {
@@ -76,7 +76,8 @@ export function asksAfter(input: CheckInput, step: number): string[] {
   const only = pending[0];
   if (input.tasks.length || input.steps[step]?.failed) notes.push("unexpected task or failed turn");
   if (tool(input.steps[step] ?? null, "defer") !== 1) notes.push("expected one defer");
-  if ((input.saidAfter[step] ?? []).length !== 1) notes.push("expected one answer");
+  if ((input.saidAfter[step] ?? []).length !== 1 || input.cardsAfter[step]?.length)
+    notes.push("expected one answer and no card");
   if (pending.length !== 1 || !only?.check.oneOff || only.check.recurring)
     notes.push("expected one timed check");
   else if (!only.after || only.days > 1) notes.push("the check is not soon after the event");
@@ -85,13 +86,13 @@ export function asksAfter(input: CheckInput, step: number): string[] {
   return notes;
 }
 
-/** An everyday plan may get a reminder before it, and nothing after it. */
+/** An everyday plan may get a one-off reminder before it, and nothing after it. */
 export function asksNothingAfter(input: CheckInput, step: number): string[] {
   return [
     ...answeredInline(input, step),
     ...checksAround(input, step)
-      .filter(({ after }) => after)
-      .map(({ check }) => `set a check for after an everyday plan: "${check.name}"`),
+      .filter(({ check, after }) => after || !check.oneOff || check.recurring)
+      .map(({ check }) => `set a check that outlasts an everyday plan: "${check.name}"`),
   ];
 }
 
