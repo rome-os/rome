@@ -301,12 +301,11 @@ private fun UsageBar(bar: AiUsageBar) {
         AiUsageBar.Tone.Success -> status.success
         AiUsageBar.Tone.Warning -> status.warning
         AiUsageBar.Tone.Destructive -> scheme.error
-        AiUsageBar.Tone.Muted -> scheme.outline
     }
     val percentColor = when (bar.tone) {
         AiUsageBar.Tone.Warning -> status.warningText
         AiUsageBar.Tone.Destructive -> scheme.error
-        AiUsageBar.Tone.Success, AiUsageBar.Tone.Muted -> scheme.onSurface
+        AiUsageBar.Tone.Success -> scheme.onSurface
     }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.semantics(mergeDescendants = true) {}) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

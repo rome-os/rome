@@ -59,14 +59,13 @@ struct AIUsageBar: Equatable, Identifiable {
 
     /// How the usage compares with the time that has passed.
     enum Tone: Equatable {
-        case success, warning, destructive, muted
+        case success, warning, destructive
 
         var bar: Color {
             switch self {
             case .success: return Palette.success
             case .warning: return Palette.warning
             case .destructive: return Palette.destructive
-            case .muted: return Palette.faint
             }
         }
 
@@ -74,7 +73,7 @@ struct AIUsageBar: Equatable, Identifiable {
             switch self {
             case .warning: return Palette.warningText
             case .destructive: return Palette.destructive
-            case .success, .muted: return Palette.fg
+            case .success: return Palette.fg
             }
         }
     }
@@ -108,12 +107,9 @@ struct AIUsageBar: Equatable, Identifiable {
 
     /// The web's rule (`getUsageTone` in ai-tools-panel.tsx).
     var tone: Tone {
-        if usedPercent < 10 { return .success }
-        guard let elapsedPercent, elapsedPercent > 0 else { return usedPercent > 98 ? .destructive : .muted }
-        let ratio = usedPercent / elapsedPercent
-        if ratio < 0.85 { return .success }
-        if ratio > 1.15 || usedPercent > 98 || usedPercent - elapsedPercent > 10 { return .destructive }
-        return .warning
+        if usedPercent >= 90 { return .destructive }
+        if let elapsedPercent, usedPercent - elapsedPercent >= 10 { return .warning }
+        return .success
     }
 
     /// "4d 6h", "2h 10m" or "5m": the two largest units, rounded down.
