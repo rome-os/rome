@@ -3170,7 +3170,17 @@ export interface EventFilterCondition {
 
 export interface EventBusTrigger {
   type: "event-bus";
+  /** What the event is published as. It is also set for an event of a service, as
+   * `provider:event:<service>.<event>`. */
   eventName: string;
+  /** With `event` and `args`: where a service's event is to happen, as a `CatalogEvent`
+   * describes it. Rome has the service send its events for as long as the routine is on.
+   * All three are absent for any other event. */
+  service?: string;
+  /** The `name` of the `CatalogEvent`. */
+  event?: string;
+  /** What the event's `inputSchema` asks for, such as `{ repo: "acme/web" }`. */
+  args?: Record<string, unknown>;
   /** Whose events, for an event of a connected service. May be left out while the
    * service has one account. */
   account?: string;

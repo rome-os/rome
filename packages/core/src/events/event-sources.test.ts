@@ -40,26 +40,32 @@ describe("EventSources", () => {
   });
 
   describe("prepareWait", () => {
-    it("hands its account to the source, and subscribes to nothing without one it needs", async () => {
-      const waits: unknown[] = [];
-      const mail: DeclaredEventSource = {
-        appId: "connector",
-        events: "mail",
-        keys: [],
-        ensure: async (wait) => {
-          waits.push(wait);
-          return { ok: true, subscription: "created" };
-        },
-      };
-      const two = new EventSources({
-        listSources: () => [mail],
-        eventAccountFor: (_event, account) => (account ? { account } : { error: "Which one?" }),
-      });
+    it("answers the source of a service's own event, and asks no app about it", async () => {
       const run = rs.fn<RunEnsureAction>();
-      expect(await two.prepareWait("mail", [], run)).toEqual({ ok: false, error: "Which one?" });
-      expect(waits).toEqual([]);
-      expect(await two.prepareWait("mail", [], run, "yu@acme.com")).toMatchObject({ ok: true });
-      expect(waits).toEqual([{ eventName: "mail", filter: [], account: "yu@acme.com" }]);
+      const source = { service: "github", event: "push", args: { repo: "acme/widgets" } };
+      const known = new EventSources({
+        listSources: () => [github],
+        eventAccountFor: (_event, account) => (account ? { account } : { error: "Which one?" }),
+        meant: ({ eventName = "", filter }) =>
+          filter?.length
+            ? { eventName, source, filter: [] }
+            : { eventName, lacks: "Say which repository." },
+      });
+      const push = "provider:event:github.push";
+      expect(await known.prepareWait(push, REPO_FILTER, run)).toEqual({
+        ok: false,
+        error: "Which one?",
+      });
+      expect(await known.prepareWait(push, REPO_FILTER, run, "mona")).toEqual({
+        ok: true,
+        source,
+        filter: [],
+      });
+      expect(await known.prepareWait(push, [], run, "mona")).toEqual({
+        ok: false,
+        error: "Say which repository.",
+      });
+      expect(run).not.toHaveBeenCalled();
     });
 
     it("calls the ensure action and returns its subscription", async () => {

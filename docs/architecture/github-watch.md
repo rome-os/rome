@@ -51,11 +51,11 @@ Rome publishes the events that someone is subscribed to now. While the account i
 | Who | Subscription ids | Ends |
 | --- | --- | --- |
 | `core:github_subscribe`, also reached through the Connector app's `connector_github_subscribe` | `github_subscribe:<account>:<target>:<event>` | with `core:github_unsubscribe`, which ends no one else's |
-| a `defer` on a GitHub event | `wait:<account>:<target>:<event>` | never by itself, so the next wait finds it |
+| a routine or a `defer` that names the event's repository or organization | none, as it only listens through `connections.listen` | when the routine is turned off or deleted, or the wait is over |
 
 A subscription from before the ids named the account keeps its id, and `core:github_unsubscribe` ends it too.
 
-- **The account may be left out while GitHub has one.** With several, a subscribe, an unsubscribe or a wait that names none is refused with their names. An unsubscribe ends only what that account subscribed to. With no account connected, it ends what all that are gone left.
+- **The account may be left out while GitHub has one.** With several, a subscribe or an unsubscribe that names none is refused with their names. An unsubscribe ends only what that account subscribed to. With no account connected, it ends what all that are gone left.
 - **One webhook for each target and account.** It delivers all that the account is subscribed to there. Rome tells its webhooks by their URLs. It touches no other, and none of another connected account. Those an older version made belong to the account connected first, of those there are.
 - **A webhook changes before another is deleted.** When GitHub refuses the change, nothing is deleted, and what was subscribed to before goes on.
 - **A target GitHub refuses holds back no other.** Its subscription is refused with GitHub's reason, and a webhook of an older version there stays as it is.

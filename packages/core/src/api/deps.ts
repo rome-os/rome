@@ -188,6 +188,7 @@ export interface ApiDeps {
   backendTurnRunner: MainBackendTurnRunner;
   routineEngine: RoutineEngine;
   eventAccountFor?: CreateRoutineDeps["eventAccountFor"];
+  serviceEvents?: CreateRoutineDeps["serviceEvents"];
   routinesRepo: RoutinesRepository;
   routineRunsRepo: RoutineRunsRepository;
   /** The personal-data store the guardian's devices push to. */

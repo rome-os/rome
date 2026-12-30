@@ -4,7 +4,10 @@
 
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
+import type { ActionEngine } from "../apps/actions/engine.js";
 import { RomeConnections } from "../connections/connection-layer/connections.js";
+import { eventAccountFor } from "../connections/connection-layer/event-account.js";
+import { eventMeant } from "../connections/connection-layer/event-meant.js";
 import { fakeGithub, GATEWAY, type Post } from "../connections/github/fake-github.js";
 import { githubFormerUrls, githubReceiver } from "../connections/github/former-urls.js";
 import { githubSubscriptions } from "../connections/github/subscriptions.js";
@@ -17,10 +20,20 @@ import { cloudSecretOf } from "../db/repositories/cloud-secret.js";
 import { EventSubscriptionsRepository } from "../db/repositories/event-subscriptions.js";
 import { adoptGithubAppWatches } from "../db/repositories/github-app-watches.js";
 import { GithubWebhooks } from "../db/repositories/github-webhooks.js";
+import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
+import { RoutinesRepository } from "../db/repositories/routines.js";
 import { watchState } from "../db/schema.js";
+import { EventSources } from "../events/event-sources.js";
 import { Events } from "../events/events.js";
 import { hydrateInstanceToken } from "../instance/instance-identity.js";
+import { systemClock } from "../lib/clock.js";
 import { type Receiver, routeByUrl } from "../relay/router.js";
+import { createRoutine } from "../routines/create.js";
+import { runDefer } from "../routines/defer.js";
+import { RoutineEngine } from "../routines/engine.js";
+import { EventBusTriggerProvider } from "../routines/event-bus-trigger-provider.js";
+import { nameStoredSources, type ServiceEvents } from "../routines/event-source.js";
+import type { EventBusTrigger, Trigger } from "../routines/types.js";
 import { createTestDb } from "./db.js";
 
 const HOUR = 60 * 60_000;
@@ -92,6 +105,16 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
     id: string;
     payload: Record<string, unknown>;
   }) => void events.publish(event.name, { ...event, publisher: event.source, data: event.payload });
+
+  const routinesRepo = new RoutinesRepository(db);
+  /** The names of the routines that ran. */
+  const ran: string[] = [];
+  const actionEngine = {
+    run: async (_action: string, args: { name: string }) => {
+      ran.push(args.name);
+      return { status: "success", result: null };
+    },
+  } as unknown as ActionEngine;
 
   const boot = async () => {
     const registry = new ConnectionRegistry({
@@ -165,10 +188,57 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
       subscriptions: () => store.subscriptionsTo("github"),
       mailboxUrl: async () => mailbox.url,
     });
-    return { registry, connections, github, deliver, start, stop: () => connections.stop() };
+    const serviceEvents: ServiceEvents = {
+      listen: (source, on) => connections.listen(source, on),
+      meant: (asked) => eventMeant(held, asked),
+    };
+    const engine = new RoutineEngine(
+      routinesRepo,
+      new RoutineRunsRepository(db),
+      actionEngine,
+      0,
+      systemClock,
+    );
+    const triggers = new EventBusTriggerProvider(events, routinesRepo, serviceEvents.listen);
+    engine.registerProvider("event-bus", triggers);
+    const startRoutines = async () => {
+      const { byName } = await nameStoredSources(routinesRepo, serviceEvents.meant);
+      await github.endFormerWaits(byName);
+      await engine.start();
+    };
+    const stop = async () => {
+      triggers.stop();
+      await connections.stop();
+    };
+    return {
+      registry,
+      connections,
+      github,
+      deliver,
+      serviceEvents,
+      engine,
+      startRoutines,
+      start,
+      stop,
+    };
   };
 
   let now = await boot();
+  const routineOn = (name: string, trigger: Omit<Partial<EventBusTrigger>, "type">) => ({
+    name,
+    trigger: { ...trigger, type: "event-bus" as const },
+    actionName: "noop",
+    args: { name },
+  });
+  const routineDeps = () => ({
+    routinesRepo,
+    routineEngine: now.engine,
+    actionRegistry: { has: () => true, isExplicit: () => false, validateArgs: () => null },
+    resolveOneOffDate: async (trigger: Trigger) => trigger,
+    eventAccountFor: (name: string, account?: string) =>
+      eventAccountFor(now.connections, name, account),
+    serviceEvents: now.serviceEvents,
+  });
   const connect = (login = "octocat") =>
     now.registry.giveGrant(
       kind,
@@ -220,11 +290,54 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
       ask(now.github.subscribe(WEB, events, account)),
     unsubscribe: (target: { repo: string } | { org: string }, account?: string) =>
       ask(now.github.unsubscribe(target, account)),
-    wait: ({
-      eventName = RUN,
-      filter = onRepo("Acme/Web"),
-      account = undefined as string | undefined,
-    } = {}) => ask(now.github.source().ensure({ eventName, filter, account })),
+    ran,
+    routines: routinesRepo,
+    /** Has a routine run on an event, as an agent or an app asks for one. */
+    routine: (name: string, trigger: Omit<Partial<EventBusTrigger>, "type">) =>
+      ask(createRoutine(routineOn(name, trigger), routineDeps())),
+    /** Has the agent woken by one event. */
+    defer: (event: {
+      service?: string;
+      event?: string;
+      args?: Record<string, unknown>;
+      eventName?: string;
+      filter?: { field: string; equals: string }[];
+      account?: string;
+    }) => {
+      const accountFor = (name: string, account?: string) =>
+        eventAccountFor(now.connections, name, account);
+      const sources = new EventSources({
+        listSources: () => [],
+        meant: now.serviceEvents.meant,
+        eventAccountFor: accountFor,
+      });
+      return ask(
+        runDefer(
+          { kind: "event", event, name: "wake", note: "", waitingFor: "CI" },
+          {
+            context: {
+              agentName: "main",
+              sessionId: "s",
+              scheduledAt: new Date(),
+              channelContext: { channel: "webchat", threadId: "t", channelUserId: "u" },
+            },
+            prepareEventWait: (name, filter, account) =>
+              sources.prepareWait(name, filter, async () => ({ status: "ok" }), account),
+            createRoutine: async (input) => {
+              const { trigger } = input as { trigger: Partial<EventBusTrigger> };
+              const made = await createRoutine(routineOn("wake", trigger), routineDeps());
+              if (made.status !== "ok") throw new Error(made.error);
+              return made.data as { routineId: string };
+            },
+          },
+        ).catch((error: Error) => ({ ok: false as const, error: error.message })),
+      );
+    },
+    endRoutine: async (id: string) => {
+      await now.engine.deactivate(id);
+      await routinesRepo.deleteIfNoActiveRuns(id);
+      await settle();
+    },
     /** Someone else in Rome. */
     other: (id: string, event: string, repo: string) =>
       ask(
@@ -247,6 +360,7 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
       await now.stop();
       meanwhile();
       now = await boot();
+      await now.startRoutines();
       now.start();
       await settle();
     },
@@ -1103,13 +1217,16 @@ describe("two accounts on one repository", () => {
   });
 
   it("are asked which one is meant when none is named", async () => {
-    const { connect, subscribe, subscribeAs, unsubscribe, wait, store } = await rome();
+    const { connect, subscribe, subscribeAs, unsubscribe, routine, store } = await rome();
     await connect("mona");
     await subscribeAs("mona", "push");
     const which = expect.stringContaining("octocat, mona");
     expect(await subscribe(WEB, "push")).toEqual({ status: "error", error: which });
     expect(await unsubscribe(WEB)).toEqual({ status: "error", error: which });
-    expect(await wait()).toEqual({ ok: false, error: which });
+    expect(await routine("push", { service: "github", event: "push", args: WEB })).toMatchObject({
+      status: "error",
+      error: which,
+    });
     expect(store.subscriptionsTo("github")).toHaveLength(1);
   });
 
@@ -1131,66 +1248,174 @@ describe("two accounts on one repository", () => {
     expect(await unsubscribe(WEB)).toMatchObject({ status: "ok", data: { deleted: 1 } });
   });
 
-  it("wait apart from each other", async () => {
-    const { connect, wait } = await rome();
+  it("have a routine run on the events of the one it names", async () => {
+    const { connect, routine, happens, ran } = await rome();
     await connect("mona");
-    expect(await wait({ account: "octocat" })).toEqual({ ok: true, subscription: "created" });
-    expect(await wait({ account: "mona" })).toEqual({ ok: true, subscription: "created" });
-    expect(await wait({ account: "octocat" })).toEqual({ ok: true, subscription: "existing" });
+    for (const account of ["octocat", "mona"])
+      await routine(account, { service: "github", event: "push", args: WEB, account });
+    await happens("Acme/Web", "push", "g1");
+    expect(ran.sort()).toEqual(["mona", "octocat"]);
   });
 });
 
-describe("a wait", () => {
-  it("subscribes once", async () => {
-    const { wait, github, unsubscribe } = await rome();
-    expect(await wait()).toEqual({ ok: true, subscription: "created" });
-    expect(await wait()).toEqual({ ok: true, subscription: "existing" });
-    await unsubscribe(WEB);
-    await settle();
-    expect(github.hooksOf(HOOKS).map(({ events }) => events)).toEqual([["workflow_run"]]);
+describe.each(TWO_WAYS)("a routine on an event of %s", (kind) => {
+  const PUSH = { service: "github", event: "push", args: WEB };
+
+  it("has GitHub send it while the routine is on, a restart included", async () => {
+    const { routine, happens, github, reboot, endRoutine, ran, routines } = await rome({ kind });
+    expect(github.happens("Acme/Web", "push", "g0")).toEqual([]);
+    const made = await routine("deploy", PUSH);
+    expect(made).toMatchObject({ status: "ok" });
+    const [{ id, trigger }] = await routines.findAll();
+    expect(trigger).toEqual({
+      type: "event-bus",
+      eventName: "provider:event:github.push",
+      ...PUSH,
+    });
+    await happens("Acme/Web", "push", "g1");
+    const calls = github.calls.length;
+    await reboot();
+    expect(github.calls.slice(calls).filter((call) => !call.startsWith("GET "))).toEqual([]);
+    await happens("Acme/Web", "push", "g2");
+    expect(ran).toEqual(["deploy", "deploy"]);
+
+    await endRoutine(id);
+    expect(github.happens("Acme/Web", "push", "g3")).toEqual([]);
   });
 
-  it("refuses a name GitHub spells otherwise, which its filter would never match", async () => {
-    const { wait, store } = await rome();
-    expect(await wait({ filter: onRepo("acme/web") })).toEqual({
-      ok: false,
-      error: expect.stringContaining('Filter repository.full_name on "Acme/Web"'),
+  it("goes on for the others when one of two ends", async () => {
+    const { routine, happens, endRoutine, ran, routines } = await rome({ kind });
+    await routine("one", PUSH);
+    await routine("two", { ...PUSH, args: { repo: "acme/web" } });
+    const one = (await routines.findAll()).find(({ name }) => name === "one");
+    await endRoutine(one!.id);
+    await happens("Acme/Web", "push", "g1");
+    expect(ran).toEqual(["two"]);
+  });
+
+  it("holds the event to the filter too", async () => {
+    const { routine, happens, ran } = await rome({ kind });
+    const onRef = (equals: string) => [{ field: "repository.name", equals }];
+    await routine("no", { ...PUSH, filter: onRef("Api") });
+    await routine("yes", { ...PUSH, filter: onRepo("Acme/Web") });
+    await happens("Acme/Web", "push", "g1");
+    expect(ran).toEqual(["yes"]);
+  });
+
+  it("is not made when GitHub does not send it, and says why", async () => {
+    const { routine, defer, github, routines, store, disconnect } = await rome({ kind });
+    const other = { service: "github", event: "push", args: { repo: "other/repo" } };
+    github.instead = (call) =>
+      call.includes("other/repo")
+        ? Response.json({ message: "Not Found" }, { status: 404 })
+        : undefined;
+    const refused = await routine("deploy", other);
+    expect(refused).toMatchObject({
+      status: "error",
+      error: expect.stringMatching(kind === "github" ? /Not Found/ : /github_app_not_installed/),
     });
-    expect(await wait({ filter: [{ field: "organization.login", equals: "acme" }] })).toEqual({
-      ok: false,
-      error: expect.stringContaining('Filter organization.login on "Acme"'),
+    expect(await defer(other)).toMatchObject({ ok: false });
+    expect(await routine("star", { ...PUSH, event: "*" })).toMatchObject({ status: "error" });
+    await disconnect();
+    expect(await routine("deploy", PUSH)).toMatchObject({
+      status: "error",
+      error: expect.stringContaining("github_not_connected"),
     });
+    expect(await routines.findAll()).toEqual([]);
     expect(store.subscriptionsTo("github")).toEqual([]);
   });
 
-  it("says where to install Rome's GitHub App when it cannot read the repository", async () => {
-    const { wait, github } = await rome({ kind: "github_app" });
-    github.instead = (call) =>
-      call === "GET /repos/other/repo"
-        ? Response.json({ message: "Not Found" }, { status: 404 })
-        : undefined;
-    expect(await wait({ filter: onRepo("other/repo") })).toEqual({
+  it("takes the older form, which names the repository in the filter", async () => {
+    const { routine, happens, ran, routines } = await rome({ kind });
+    const older = { eventName: RUN, filter: onRepo("Acme/Web") };
+    expect(await routine("ci", older)).toMatchObject({ status: "ok" });
+    const [{ trigger }] = await routines.findAll();
+    expect(trigger).toEqual({
+      type: "event-bus",
+      ...older,
+      service: "github",
+      event: "workflow_run",
+      args: WEB,
+    });
+    await happens("Acme/Web", "workflow_run", "g1");
+    await happens("Acme/Web", "push", "g2");
+    expect(ran).toEqual(["ci"]);
+  });
+
+  it("wakes the agent once, by the source or in the older form, and is then over", async () => {
+    for (const event of [
+      { service: "github", event: "workflow_run", args: WEB },
+      // GitHub takes a name in any case.
+      { eventName: RUN, filter: onRepo("acme/web") },
+    ]) {
+      const { defer, happens, github, ran } = await rome({ kind });
+      expect(await defer(event)).toMatchObject({ ok: true });
+      await happens("Acme/Web", "workflow_run", "g1");
+      await settle();
+      expect(ran).toEqual(["wake"]);
+      expect(github.happens("Acme/Web", "workflow_run", "g2")).toEqual([]);
+    }
+  });
+
+  it("asks an agent where, when the older form does not say", async () => {
+    const { defer, routines } = await rome({ kind });
+    expect(await defer({ eventName: RUN })).toEqual({
       ok: false,
-      error: expect.stringContaining("github_app_not_installed"),
+      error: expect.stringContaining('service "github", event "workflow_run"'),
+    });
+    expect(await routines.findAll()).toEqual([]);
+  });
+});
+
+describe("the routines of an older Rome", () => {
+  const stored = { type: "event-bus", eventName: "provider:event:github.push" } as const;
+  const save = { actionName: "noop", enabled: true };
+
+  it("have GitHub send what they name, and what a defer once subscribed to ends", async () => {
+    const { routines, store, github, happens, reboot, ran } = await rome();
+    const wait = { service: "github", account: "octocat", event: "issues", args: WEB };
+    store.putSubscription({ ...wait, id: "wait:octocat:repo:acme/web:issues" });
+    await routines.create({
+      ...save,
+      name: "deploy",
+      trigger: { ...stored, filter: onRepo("Acme/Web") },
+      args: { name: "deploy" },
+    });
+    await reboot();
+    expect(github.happens("Acme/Web", "issues", "g0")).toEqual([]);
+    await happens("Acme/Web", "push", "g1");
+    expect(ran).toEqual(["deploy"]);
+    expect((await routines.findAll())[0].trigger).toEqual({
+      ...stored,
+      filter: onRepo("Acme/Web"),
+      service: "github",
+      event: "push",
+      args: WEB,
     });
   });
 
-  it("needs a repository or an organization in its filter", async () => {
-    const { wait } = await rome();
-    for (const filter of [[], [{ field: "action", equals: "completed" }], onRepo("web")])
-      expect(await wait({ filter })).toEqual({
-        ok: false,
-        error: `${RUN} needs a filter on repository.full_name (owner/name) or organization.login`,
-      });
+  it("wait by name alone when they do not say where, for whatever others subscribe to", async () => {
+    const { routines, store, happens, reboot, ran } = await rome();
+    store.putSubscription({
+      id: "wait:octocat:repo:acme/web:push",
+      service: "github",
+      account: "octocat",
+      event: "push",
+      args: WEB,
+    });
+    await routines.create({ ...save, name: "any", trigger: stored, args: { name: "any" } });
+    await reboot();
+    await happens("Acme/Web", "push", "g1");
+    expect(ran).toEqual(["any"]);
+    expect((await routines.findAll())[0].trigger).toMatchObject(stored);
+    expect((await routines.findAll())[0].trigger).not.toHaveProperty("service");
   });
+});
 
+describe("a subscription", () => {
   it("says what is missing: a connection, or a mailbox", async () => {
-    const { wait, disconnect, subscribe } = await rome();
+    const { disconnect, subscribe } = await rome();
     await disconnect();
-    expect(await wait()).toEqual({
-      ok: false,
-      error: expect.stringContaining("github_not_connected"),
-    });
     expect(await subscribe(WEB, "push")).toMatchObject({
       error: expect.stringContaining("github_not_connected"),
     });

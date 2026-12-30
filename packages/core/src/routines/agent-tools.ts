@@ -25,6 +25,7 @@ export interface RoutineToolDeps
     | "resolveOneOffDate"
     | "hasTriggerType"
     | "eventAccountFor"
+    | "serviceEvents"
     | "isTaskChat"
   > {
   routines: Pick<RoutinesRepository, "findAll" | "findById" | "update">;

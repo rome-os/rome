@@ -4,12 +4,13 @@
  * Agent- and app-callable, write. Persists an enabled routine and activates its
  * trigger immediately, so it starts firing without a confirm card. The trigger
  * is either a `schedule` (recurring `rrule` or one-off `date`, in an IANA
- * `tzid` at `localTime`) or an `event-bus` watch (`eventName`, optional
- * `filter`). `args` is a single object passed to the action — not an array;
+ * `tzid` at `localTime`) or an `event-bus` watch (`service`, `event` and `args`
+ * of an event in the catalog, or the `eventName` of any other, with an optional
+ * `filter`). The routine's own `args` is a single object passed to the action — not an array;
  * fan out by creating one routine per argument set.
  *
  * Returns `status: "error"` (not a thrown error) for caller-fixable problems the
- * agent can relay: a malformed schedule, a `date`/`rrule` conflict, an array
+ * agent can relay: a service that cannot send the event, a malformed schedule, a `date`/`rrule` conflict, an array
  * `args`, or the reserved `__triggerPayload` key.
  *
  * For guardian-initiated "set this up automatically" requests, prefer the
