@@ -1292,7 +1292,7 @@ final class DemoBackend: RomeBackend {
             let state = brokenServices.contains(entry.service) ? "broken" : connected[entry.service] == nil ? nil : "working"
             let connect: MessagePart.ConnectEntry? = switch (state, entry.kind) {
             case ("working", _): nil
-            case (_, "oauth"): .romeOAuth(url: "/api/oauth/\(entry.service)/start\(state == "broken" ? "?reconnect=1" : "")", available: true, unavailableReason: nil)
+            case (_, "oauth"): .romeOAuth(url: nil, available: true, unavailableReason: nil, start: "/api/connections/\(entry.service)/start")
             case (_, "unavailable"): .romeOAuth(url: nil, available: false, unavailableReason: demoText("Rome Cloud 还不能连接 \(entry.label)", "Rome Cloud can't connect \(entry.label) yet"))
             case (_, "composio"): .composio(method: "POST", path: "/api/apps/connector/connectors", body: .object(["provider": .string(entry.service)]))
             default: .dashboard
@@ -1395,7 +1395,7 @@ final class DemoBackend: RomeBackend {
             }
             if service == "github", case .noRepositories = Self.connectionsPreview {
                 return .object(["state": .string("needs-setup"), "settings": .array([.object([
-                    "id": .string("github-app.install"), "text": .string("Install Rome's GitHub App on a repository"), "url": .string("https://github.com/apps/rome-os/installations/new"),
+                    "id": .string("github-app.install"), "text": .string("Install Rome's GitHub App on a repository"), "url": .string("https://example.com/github/repositories"),
                 ])])])
             }
             if let settings = Self.setupServices[service] { return .object(["state": .string("needs-setup"), "settings": settings]) }
@@ -1410,7 +1410,7 @@ final class DemoBackend: RomeBackend {
                 account["reach"] = .object([
                     "of": .string("repositories"),
                     "parts": .array([.object(["owner": .null, "chosen": .object(["names": .array([.string("rome"), .string("habits")]), "more": .number(2)])])]),
-                    "change": .object(["url": .string("https://github.com/apps/rome-os/installations/new")]),
+                    "change": .object(["url": .string("https://example.com/github/repositories")]),
                 ])
             }
             // Rome's Discord bot is named by the servers it is in.

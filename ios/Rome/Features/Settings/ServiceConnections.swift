@@ -197,10 +197,7 @@ final class ServiceConnectionsStore {
             switch outcome {
             case .ended(let phase):
                 if case .failed = phase { self.phases[key] = phase } else { self.phases[key] = nil }
-                if case .connected = phase, let account {
-                    self.pageWatch?.cancel()
-                    self.pageWatch = Task { [weak self] in await self?.readUntilChanged(account) }
-                }
+                if case .connected = phase, let account { await self.readUntilChanged(account) }
             case .onTheWeb:
                 self.phases[key] = nil
                 self.onTheWeb.insert(key)
