@@ -30,6 +30,7 @@ import {
   type RunningTurn,
   connectionOf,
   isAppMainChat,
+  isConciergeAgent,
   isConciergeChat,
   privateOwnerOf,
   isMainConciergeChat,
@@ -158,6 +159,7 @@ import { buildSlashSkillPrompt, parseSlashSkillInvocation } from "../../agent/in
 import { buildConciergeSkillPrompt } from "../../concierge/skill-command.js";
 import {
   CONVERSATION_TITLE_MAX_LENGTH,
+  clipConversationTitle,
   conversationTitleLength,
   normalizeConversationTitle,
 } from "../../core/conversation-title.js";
@@ -442,6 +444,11 @@ export interface NewChatBody {
 
 function isStoredWebchatSession(session: StoredWebchatSession): boolean {
   return session.type === "webchat";
+}
+
+/** Whether a chat is a topic chat still waiting for a message to name it. */
+function isUnnamedTopic(session: StoredWebchatSession): boolean {
+  return isConciergeChat(session) && !isMainConciergeChat(session) && session.name === "";
 }
 
 function formatFeedback(row: StoredTurnFeedback | null): TurnFeedback | null {
@@ -3025,6 +3032,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     currentName: string,
     firstMessage: string | undefined,
     localOnly = false,
+    fallback = firstMessage,
   ): Promise<void> => {
     if (!firstMessage) return;
 
@@ -3036,12 +3044,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
           await deps.conversationTitleGenerator.generate(firstMessage),
         );
     } catch (err) {
-      log.warn("conversation title generation failed; using first-message fallback", {
+      log.warn("conversation title generation failed; using the fallback title", {
         sessionId,
         error: err instanceof Error ? err.message : String(err),
       });
     }
-    title ??= normalizeConversationTitle(firstMessage);
+    title ??= normalizeConversationTitle(fallback ?? firstMessage);
     if (!title) return;
 
     // The model runs in parallel with the main turn. Do not overwrite a title
@@ -3468,7 +3476,6 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
     }
     // Time-ordered, so new chats sit together in the id index (RFC 9562).
     const id = uuidv7();
-    const name = body.name || "New chat";
     let project;
     try {
       project = await ensureStoredProjectSelection(
@@ -3496,6 +3503,12 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
       return answer({ error: `Agent "${requestedAgentName}" not found` }, 400);
     }
     const storedAgentName = requestedAgent?.name ?? null;
+    // A Concierge chat keeps the name it starts with, and one started with none
+    // is untitled until its first message names it
+    // (docs/domains/chats.md#topic-chat).
+    const name = isConciergeAgent(storedAgentName)
+      ? clipConversationTitle(body.name?.trim() ?? "")
+      : body.name || "New chat";
 
     if (pilot && !pilot.admit(id, body.geminiRevision))
       return answer(
@@ -4939,6 +4952,16 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
             error: error instanceof Error ? error.message : String(error),
           }),
         );
+      if (isUnnamedTopic(session)) {
+        // The chat never shows this text, so its name falls back to the sender.
+        void generateAndPersistConversationTitle(
+          sessionId,
+          session.name,
+          text,
+          !!saved,
+          automatedInputLabel(source),
+        );
+      }
       return answer({ inputId, sessionId, turnId: null, disposition: "system_turn" }, 202);
     }
 
@@ -5223,8 +5246,7 @@ export function createWebchatRuntime(deps: ApiDeps): { routes: Hono; runtime: We
 
     // Rome may speak in a topic chat before the guardian does, as when a voice
     // conversation starts it: it is named by the message that finds it unnamed.
-    const unnamedTopic =
-      isConciergeChat(session) && !isMainConciergeChat(session) && session.name === "";
+    const unnamedTopic = isUnnamedTopic(session);
     const firstMessageForTitle =
       messageCount === 0 || unnamedTopic
         ? body.text?.trim() || (savedUploads[0] ? `Upload: ${savedUploads[0].name}` : displayText)
