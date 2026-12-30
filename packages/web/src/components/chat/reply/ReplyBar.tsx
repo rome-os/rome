@@ -72,7 +72,8 @@ function CommentChip({ comment }: { comment: DraftComment }) {
   // Where the quote came from, named ahead of the note.
   const source = app ? app.name : file ? fileQuoteLabel(file) : null;
   // A quote from an app's page goes to the app, one from a project file to the
-  // file, and one from the chat to its message. A memory file's stays text.
+  // file, and one from the chat to its message. A memory file's stays text,
+  // as does a picture's that is in none of them.
   const onQuote = app
     ? draft?.showApp
       ? () => {
@@ -87,7 +88,7 @@ function CommentChip({ comment }: { comment: DraftComment }) {
             setOpen(false);
           }
         : undefined
-      : draft?.show
+      : draft?.show && comment.quotes[0]?.messageId
         ? (messageId: string) => {
             draft.show?.(messageId);
             setOpen(false);

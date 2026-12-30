@@ -208,6 +208,32 @@ describe("Ask Rome on an app's page in the side panel", () => {
     expect(await screen.findByRole("button", { name: "Ask Rome" })).toBeTruthy();
   });
 
+  it("offers itself on a picture the pointer reaches from inside the app, and goes after", async () => {
+    const { answer } = inFrame();
+    render(
+      <App>
+        <AppAskRome appId="mirror" />
+      </App>,
+    );
+    answer({ type: APP_ASK_ROME_ON });
+    const root = document.querySelector("[data-app-id]")!.shadowRoot!;
+    const text = root.querySelector("p")!;
+    const image = document.createElement("img");
+    image.src = "/trail.jpg";
+    image.getBoundingClientRect = () => new DOMRect(0, 0, 200, 200);
+    root.append(image);
+    // As a browser moves between two elements of one shadow root.
+    const move = (to: Element, from: Element) => {
+      fireEvent.pointerOver(to, { relatedTarget: from });
+      fireEvent.pointerMove(to);
+    };
+    const button = () => document.querySelector("[data-ask-rome] button");
+    move(image, text);
+    await waitFor(() => expect(button()).toBeTruthy());
+    move(text, image);
+    await waitFor(() => expect(button()).toBeNull());
+  });
+
   it("hands the selected text and the note to the tab", async () => {
     const { posted, answer } = inFrame();
     render(

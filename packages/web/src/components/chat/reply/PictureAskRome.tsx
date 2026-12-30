@@ -102,10 +102,12 @@ export function PictureAskRome({
       clearTimeout(timer);
       if (latest.current.picked && !latest.current.writing) after(HIDE_MS, close);
     };
+    let under: EventTarget | undefined;
     const onOver = (event: PointerEvent) => {
       if (latest.current.writing) return;
+      under = event.composedPath()[0];
       // A shadow root's own target, for a picture in an app.
-      const target = event.composedPath()[0] as Element | undefined;
+      const target = under as Element | undefined;
       const shown = latest.current.picked;
       const button = target?.closest?.("[data-ask-rome]");
       if (button) {
@@ -129,6 +131,11 @@ export function PictureAskRome({
         if (!image.isConnected || !pick(image)) setPicked(null);
       });
     };
+    // A shadow root keeps `pointerover` between two of its own elements to
+    // itself, but not `pointermove`.
+    const onMove = (event: PointerEvent) => {
+      if (event.composedPath()[0] !== under) onOver(event);
+    };
     const onLeave = (event: PointerEvent) => {
       if (event.pointerType !== "touch") leave();
     };
@@ -140,11 +147,13 @@ export function PictureAskRome({
       setWriting(true);
     };
     document.addEventListener("pointerover", onOver, true);
+    document.addEventListener("pointermove", onMove, true);
     document.documentElement.addEventListener("pointerleave", onLeave);
     document.addEventListener(ASK_PICTURE_EVENT, onAsk);
     return () => {
       clearTimeout(timer);
       document.removeEventListener("pointerover", onOver, true);
+      document.removeEventListener("pointermove", onMove, true);
       document.documentElement.removeEventListener("pointerleave", onLeave);
       document.removeEventListener(ASK_PICTURE_EVENT, onAsk);
     };

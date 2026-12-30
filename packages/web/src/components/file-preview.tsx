@@ -220,7 +220,8 @@ function FilePreviewContent({
       <div className="flex h-full items-center justify-center overflow-auto bg-surface-muted p-6">
         <img
           src={file.url}
-          alt={quoted?.name ?? title}
+          alt={title}
+          data-viewer-alt={quoted?.name}
           {...{ [FILE_PICTURE_ATTR]: "" }}
           className="max-h-full max-w-full rounded-12 border border-border bg-surface object-contain shadow-1"
         />

@@ -186,7 +186,7 @@ const pictureFile = (target: FileAskRomeTarget) =>
 
 it("a picture file beside a chat that takes no files offers none", async () => {
   pictureFile({ add: rs.fn(), textOnly: true });
-  fireEvent.pointerOver(screen.getByAltText("chart.png"));
+  fireEvent.pointerOver(screen.getByAltText("projects/a/chart.png"));
   await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
   expect(document.querySelector("[data-ask-rome]")).toBeNull();
 });
@@ -194,7 +194,7 @@ it("a picture file beside a chat that takes no files offers none", async () => {
 it("a picture file beside the chat takes a comment that names the file", async () => {
   const add = rs.fn();
   pictureFile({ add });
-  fireEvent.pointerOver(screen.getByAltText("chart.png"));
+  fireEvent.pointerOver(screen.getByAltText("projects/a/chart.png"));
   fireEvent.click(await screen.findByRole("button", askRome));
   fireEvent.click(document.querySelector("[data-ask-rome] [type=submit]")!);
   await waitFor(() => expect(add).toHaveBeenCalledTimes(1));

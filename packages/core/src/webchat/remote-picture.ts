@@ -48,7 +48,10 @@ export async function getAt(
         },
       },
       resolve,
-    ).on("error", reject);
+    )
+      .on("error", reject)
+      // An answer that switches protocols ends with no error.
+      .on("close", () => reject(new Error("Closed without an answer")));
   });
   const { location } = message.headers;
   return new Response(Readable.toWeb(message) as ReadableStream<Uint8Array>, {

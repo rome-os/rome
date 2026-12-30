@@ -1,4 +1,5 @@
 import { openCodeCandidate } from "@rome/api-types/models";
+import { MAX_MESSAGE_UPLOAD_BYTES } from "@rome/api-types/uploads";
 import { useQueryClient } from "@tanstack/react-query";
 import type { ConciergeChatConnection } from "@rome/api-types/concierge";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
@@ -126,6 +127,7 @@ import {
 } from "@/components/chat/reply/reply-draft";
 import { ChainFocusLayer } from "@/components/chat/reply/ChainFocusLayer";
 import { AskRomeSelection } from "@/components/chat/reply/AskRomeSelection";
+import { uploadsTooLarge } from "@/components/chat/composer/use-pending-attachments";
 import { attachPictures } from "@/components/chat/reply/picture-quote";
 import { FileAskRomeContext, type FileAskRomeTarget } from "@/components/file-ask-rome";
 import {
@@ -2631,6 +2633,13 @@ export function Chat({
         throw error;
       }
       const files = [...snapshot.uploads.map((upload) => upload.file), ...pictures.files];
+      // The composer checked its attachments before the pictures joined them.
+      if (pictures.files.length > 0 && uploadsTooLarge(files.map((file) => ({ file })))) {
+        const limit = Math.round(MAX_MESSAGE_UPLOAD_BYTES / (1024 * 1024));
+        if (mainSessionIdRef.current === sendingSessionId)
+          setStreamError(t("composer.uploadsTooLarge", { limit }));
+        throw new Error("Too large to send");
+      }
       const { text: sentText, comments } = foldSourcedComments(
         snapshot.text,
         pictures.comments,

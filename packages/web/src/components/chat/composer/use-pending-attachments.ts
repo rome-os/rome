@@ -8,7 +8,7 @@ import type { PendingUpload } from "@/lib/chat-types";
 const NO_UPLOADS: PendingUpload[] = [];
 
 /** Whether `uploads` add up to more than one message carries; such a tray does not send. */
-export function uploadsTooLarge(uploads: PendingUpload[]): boolean {
+export function uploadsTooLarge(uploads: Pick<PendingUpload, "file">[]): boolean {
   return uploads.reduce((sum, upload) => sum + upload.file.size, 0) > MAX_MESSAGE_UPLOAD_BYTES;
 }
 
