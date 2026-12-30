@@ -1082,7 +1082,7 @@ function RoutineCard({
   const isStoppable = routine.lastRun?.status === "running";
   // A Done card never fires again, so it would carry the mark for good (#345).
   const failed = !done && lastRunFailed(routine);
-  // It cannot fire at all now, which matters more than how it last went.
+  // It may not fire at all now, which matters more than how it last went.
   const broken = !done && routine.broken !== undefined;
   // A paused routine that is in the list is drawn faded and marked.
   const paused = !done && isPaused(routine);

@@ -170,7 +170,7 @@ export class RoutineEngine {
     }
   }
 
-  /** Why nothing can fire the routine now though it is on, such as a service that sends its
+  /** Why nothing may fire the routine now though it is on, such as a service that sends its
    * event no more. It is known from this run of Rome alone. */
   brokenReason(routineId: string): string | undefined {
     const routine = this.active.get(routineId);

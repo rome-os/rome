@@ -8,7 +8,7 @@ import type { RoutineEngine } from "./engine.js";
 
 type RoutineRow = Awaited<ReturnType<RoutinesRepository["findAll"]>>[number];
 
-/** Every routine with its latest run, or null for one that never ran, and why nothing can
+/** Every routine with its latest run, or null for one that never ran, and why nothing may
  * fire it now, if so. */
 export async function listRoutinesWithLastRun(deps: {
   routines: Pick<RoutinesRepository, "findAll">;

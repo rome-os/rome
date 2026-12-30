@@ -59,7 +59,7 @@ A subscription from before the ids named the account keeps its id, and `core:git
 - **One webhook for each target and account.** It delivers all that the account is subscribed to there. Rome tells its webhooks by their URLs. It touches no other, and none of another connected account. Those an older version made belong to the account connected first, of those there are.
 - **A webhook changes before another is deleted.** When GitHub refuses the change, nothing is deleted, and what was subscribed to before goes on.
 - **A target GitHub refuses holds back no other.** Its subscription is refused with GitHub's reason, and a webhook of an older version there stays as it is.
-- **Each target is compared with GitHub every six hours.** A webhook is written only when it is not as it should be. A follow is sent again, as the gateway keeps one for a day.
+- **Each target is compared with GitHub every six hours**, and one that GitHub refused every five minutes, as nobody tells Rome that the person has put it right there. A webhook is written only when it is not as it should be. A follow is sent again, as the gateway keeps one for a day.
 - **A lost answer is settled in a minute.** Rome notes that GitHub may have taken the call, and compares again.
 
 `syncState` of the connection holds the secret of its webhooks, the URL and what GitHub was told of each target. A restart asks GitHub nothing until the next comparison.

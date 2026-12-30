@@ -475,6 +475,29 @@ describe.each(TWO_WAYS)("a repository, connected as %s", (kind) => {
     expect(github.happens("Acme/Web", "push", "g1")).toEqual([]);
   });
 
+  it("tells a listener by itself once GitHub no longer refuses its source", async () => {
+    const { connections, happens, github } = await rome({ kind });
+    const installed = github.app.installed.splice(0);
+    github.instead = (call) =>
+      call.includes("/hooks")
+        ? Response.json({ message: "Not Found" }, { status: 404 })
+        : undefined;
+    const states: string[] = [];
+    const got: string[] = [];
+    connections().listen(
+      { service: "github", event: "push", args: WEB },
+      { event: ({ id }) => void got.push(id), status: ({ state }) => void states.push(state) },
+    );
+    await settle();
+    expect(states).toEqual(["broken"]);
+    github.app.installed.push(...installed);
+    github.instead = () => undefined;
+    await pass(5 * 60_000);
+    expect(states).toEqual(["broken", "working"]);
+    await happens("Acme/Web", "push", "g1");
+    expect(got).toEqual(["github:octocat:g1"]);
+  });
+
   it("tells of every event with *", async () => {
     const { subscribe, happens, ids } = await rome({ kind });
     expect(await subscribe(WEB, "*")).toMatchObject({ status: "ok", data: { topics: null } });
