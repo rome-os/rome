@@ -351,6 +351,90 @@ export function taskState(
   }
 }
 
+/** How a row reads, whichever list shows it. */
+interface RowView {
+  glyph: ReactNode;
+  title: string;
+  state: string;
+  tone?: "destructive";
+  dimmed?: boolean;
+}
+
+const rowGlyph = "size-4 shrink-0 text-subtle-foreground";
+
+/** How a reminder, a follow, a routine and the daily briefs read. */
+export function rowView(
+  item: Exclude<TaskListItem, TaskListTaskItem>,
+  t: Translate,
+  now: number,
+  locale: string,
+): RowView {
+  const at = (value: number | null) => (value === null ? null : formatTaskTime(value, now, locale));
+  switch (item.kind) {
+    case "check": {
+      const { check } = item;
+      const when = at(check.at);
+      return {
+        glyph: <Clock className={rowGlyph} aria-hidden />,
+        title: check.name,
+        state: check.waitingFor
+          ? stateLine(t("concierge.taskList.check.waiting", { what: check.waitingFor }), when)
+          : when
+            ? t("concierge.taskList.task.checksIn", { when })
+            : "",
+      };
+    }
+    case "follow":
+      return {
+        glyph: <Radio className={rowGlyph} aria-hidden />,
+        title: followTitle(item),
+        // Core says whether the follow's service delivers it now.
+        state: stateLine(
+          item.target && item.label,
+          item.state === "unavailable"
+            ? t("concierge.taskList.follow.unavailable")
+            : item.state === "off" && t("concierge.taskList.follow.off"),
+        ),
+        dimmed: item.state !== "active",
+      };
+    case "routine": {
+      const failed = item.lastRun?.status === "error";
+      return {
+        glyph: <Workflow className={rowGlyph} aria-hidden />,
+        title: item.name,
+        state: stateLine(
+          describeRoutineTrigger(item.trigger, t, locale),
+          !item.enabled && t("concierge.taskList.routine.paused"),
+          at(item.nextRunAt),
+          failed && t("concierge.taskList.routine.lastFailed"),
+          item.fromTask && t("concierge.taskList.routine.fromTask", { title: item.fromTask.title }),
+        ),
+        tone: failed ? "destructive" : undefined,
+        dimmed: !item.enabled,
+      };
+    }
+    case "brief": {
+      const times = new Intl.ListFormat(locale, { style: "short", type: "unit" }).format(
+        item.times.map((time) => formatClock(time, locale)),
+      );
+      return {
+        glyph: <Newspaper className={rowGlyph} aria-hidden />,
+        title: t("concierge.taskList.brief.title"),
+        state: stateLine(
+          t("concierge.taskList.schedule.daily", { time: times }),
+          !item.enabled && t("concierge.taskList.routine.paused"),
+          at(item.nextAt),
+        ),
+        dimmed: !item.enabled,
+      };
+    }
+  }
+}
+
+/** `view` while the row's action is under way: its line says that instead. */
+const withPending = (view: RowView, t: Translate, pending: Pending | undefined): RowView =>
+  pending ? { ...view, state: t(`concierge.taskList.pending.${pending}`), tone: undefined } : view;
+
 const actionIcon = "size-3.5 shrink-0";
 
 /**
@@ -495,21 +579,9 @@ function CheckRow({
   onCancel: () => void;
 }) {
   const { t, i18n } = useTranslation("chat");
-  const { check } = item;
-  const when = check.at === null ? null : formatTaskTime(check.at, now, i18n.language);
   return (
     <Row
-      glyph={<Clock className="size-4 shrink-0 text-subtle-foreground" aria-hidden />}
-      title={check.name}
-      state={
-        pending
-          ? t(`concierge.taskList.pending.${pending}`)
-          : check.waitingFor
-            ? stateLine(t("concierge.taskList.check.waiting", { what: check.waitingFor }), when)
-            : when
-              ? t("concierge.taskList.task.checksIn", { when })
-              : ""
-      }
+      {...withPending(rowView(item, t, now, i18n.language), t, pending)}
       actions={[
         {
           text: t("concierge.taskList.actions.cancel"),
@@ -527,31 +599,19 @@ const followTitle = (item: TaskListFollowItem) => item.target || item.label;
 
 function FollowRow({
   item,
+  now,
   pending,
   onUnfollow,
 }: {
   item: TaskListFollowItem;
+  now: number;
   pending: Pending | undefined;
   onUnfollow: () => void;
 }) {
-  const { t } = useTranslation("chat");
-  // Core says whether the follow's service delivers it now.
-  const { state } = item;
+  const { t, i18n } = useTranslation("chat");
   return (
     <Row
-      glyph={<Radio className="size-4 shrink-0 text-subtle-foreground" aria-hidden />}
-      title={followTitle(item)}
-      state={
-        pending
-          ? t(`concierge.taskList.pending.${pending}`)
-          : stateLine(
-              item.target && item.label,
-              state === "unavailable"
-                ? t("concierge.taskList.follow.unavailable")
-                : state === "off" && t("concierge.taskList.follow.off"),
-            )
-      }
-      dimmed={state !== "active"}
+      {...withPending(rowView(item, t, now, i18n.language), t, pending)}
       actions={[
         {
           text: t("concierge.taskList.actions.unfollow"),
@@ -578,25 +638,9 @@ function RoutineRow({
   onDelete: () => void;
 }) {
   const { t, i18n } = useTranslation("chat");
-  const failed = item.lastRun?.status === "error";
   return (
     <Row
-      glyph={<Workflow className="size-4 shrink-0 text-subtle-foreground" aria-hidden />}
-      title={item.name}
-      state={
-        pending
-          ? t(`concierge.taskList.pending.${pending}`)
-          : stateLine(
-              describeRoutineTrigger(item.trigger, t, i18n.language),
-              !item.enabled && t("concierge.taskList.routine.paused"),
-              item.nextRunAt !== null && formatTaskTime(item.nextRunAt, now, i18n.language),
-              failed && t("concierge.taskList.routine.lastFailed"),
-              item.fromTask &&
-                t("concierge.taskList.routine.fromTask", { title: item.fromTask.title }),
-            )
-      }
-      tone={failed && !pending ? "destructive" : undefined}
-      dimmed={!item.enabled}
+      {...withPending(rowView(item, t, now, i18n.language), t, pending)}
       actions={[
         item.enabled
           ? {
@@ -638,23 +682,9 @@ function BriefRow({
   onToggle: () => void;
 }) {
   const { t, i18n } = useTranslation("chat");
-  const times = new Intl.ListFormat(i18n.language, { style: "short", type: "unit" }).format(
-    item.times.map((time) => formatClock(time, i18n.language)),
-  );
   return (
     <Row
-      glyph={<Newspaper className="size-4 shrink-0 text-subtle-foreground" aria-hidden />}
-      title={t("concierge.taskList.brief.title")}
-      state={
-        pending
-          ? t(`concierge.taskList.pending.${pending}`)
-          : stateLine(
-              t("concierge.taskList.schedule.daily", { time: times }),
-              !item.enabled && t("concierge.taskList.routine.paused"),
-              item.nextAt !== null && formatTaskTime(item.nextAt, now, i18n.language),
-            )
-      }
-      dimmed={!item.enabled}
+      {...withPending(rowView(item, t, now, i18n.language), t, pending)}
       actions={[
         item.enabled
           ? {
@@ -714,7 +744,7 @@ function confirmWords(
   }
 }
 
-const itemKey = (item: TaskListItem) =>
+export const itemKey = (item: TaskListItem) =>
   item.kind === "task"
     ? `task:${item.task.id}`
     : item.kind === "check"
@@ -969,6 +999,7 @@ export function TaskList({
           <FollowRow
             key={key}
             item={item}
+            now={now}
             pending={pending.get(key)}
             onUnfollow={() => setConfirming({ kind: "unfollow", item })}
           />

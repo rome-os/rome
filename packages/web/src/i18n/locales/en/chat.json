@@ -236,7 +236,7 @@
       "modelNotDefault": "Model: {{model}}, not your default",
       "openTasks": "All tasks",
       "openOutputs": "All outputs",
-      "noTasks": "Nothing waiting for you, running or due later.",
+      "noTasks": "Nothing waiting for you, running, due later or scheduled.",
       "otherOutputs": "Only working files so far. See them in All outputs.",
       "saving": "Saving…",
       "saved": "Saved"

@@ -236,7 +236,7 @@
       "modelNotDefault": "模型：{{model}}，不是預設",
       "openTasks": "全部任務",
       "openOutputs": "全部產出",
-      "noTasks": "沒有等你、進行中或稍後繼續的任務。",
+      "noTasks": "沒有等你、進行中、稍後繼續或已排程的任務。",
       "otherOutputs": "目前只有過程檔案，可以在「全部產出」裡檢視。",
       "saving": "正在儲存…",
       "saved": "已儲存"

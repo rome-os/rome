@@ -83,6 +83,10 @@
     "zhCN": "这个问题或审批已无法显示",
     "zhTW": "這個問題或核准請求已無法顯示"
   },
+  "chat:concierge.quickBar.noTasks": {
+    "zhCN": "没有等你、进行中、稍后继续或定时的任务。",
+    "zhTW": "沒有等你、進行中、稍後繼續或已排程的任務。"
+  },
   "chat:concierge.taskList.groups.scheduled": {
     "zhCN": "定时",
     "zhTW": "已排程"
