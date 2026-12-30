@@ -132,13 +132,17 @@ export class EventBusTriggerProvider implements TriggerProvider {
    */
   private listen(routine: Routine, trigger: EventBusTrigger): () => void {
     const source = sourceOf(trigger);
+    // An event may have been published just before the routine was given another source.
+    const isStillThere = () => {
+      const now = this.registrations.get(routine.id)?.routine.trigger;
+      const place = now && sourceOf(now);
+      return place && source ? isSamePlace(place, source) : place === source;
+    };
     if (source) {
       if (!this.serviceEvents) throw new Error("no service sends events here");
       return this.serviceEvents.listen(source, {
         event: (event) => {
-          // It may have been published just before the routine was given another source.
-          const now = this.registrations.get(routine.id)?.routine.trigger;
-          if (now && isSamePlace(sourceOf(now), source)) this.onEvent(routine.id, event);
+          if (isStillThere()) this.onEvent(routine.id, event);
         },
         status: (status) => {
           if (status.state === "working") return;
@@ -152,7 +156,9 @@ export class EventBusTriggerProvider implements TriggerProvider {
     }
     const { eventName } = trigger;
     try {
-      return this.events.listen(eventName, (event) => this.onEvent(routine.id, event));
+      return this.events.listen(eventName, (event) => {
+        if (isStillThere()) this.onEvent(routine.id, event);
+      });
     } catch (error) {
       if (!(error instanceof EventsError) || error.code !== "invalid_name") throw error;
       // Routine creation lets such a name through, and no event can have it,
@@ -249,8 +255,7 @@ export class EventBusTriggerProvider implements TriggerProvider {
 }
 
 /** Whether the two are the same but for the account, which each event is compared with. */
-const isSamePlace = (one: EventSource | undefined, other: EventSource): boolean =>
-  one !== undefined &&
+const isSamePlace = (one: EventSource, other: EventSource): boolean =>
   isDeepStrictEqual({ ...one, account: undefined }, { ...other, account: undefined });
 
 /** Whether the event happened in `account`. Connections adds the account to the data of

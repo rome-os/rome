@@ -5,30 +5,34 @@
 
 import type { EventStore } from "../connection-layer/following.js";
 import type { PostedSyncState } from "../posted-events.js";
-import { targetOfKey } from "./events.js";
+import { EVERY_EVENT, targetOfKey } from "./events.js";
 import type { GithubKept } from "./follow.js";
 import { actionSubscriptionId } from "./subscriptions.js";
+import { unionEvents } from "./webhooks.js";
 
-/** By target, the events of its webhook that Rome did not ask for. */
-const earlierIn = (state: unknown): Record<string, readonly string[]> =>
-  Object.fromEntries(
-    Object.entries((state as PostedSyncState<GithubKept> | null)?.data.targets ?? {}).map(
-      ([key, { hook }]) => [key, hook?.earlier ?? []],
-    ),
-  );
+type State = PostedSyncState<GithubKept>;
 
-/** Subscribes to the earlier events in `state` that `before` did not have. `github_unsubscribe`
- *  ends them, and they are not found new again then. */
+/** Subscribes to the earlier events in `next`, and answers it with them as events that Rome
+ *  asked for, so that `github_unsubscribe` ends them. `before` is what is stored. An event it
+ *  has like that already is not subscribed to again, as someone may just have ended it. */
 export function keepEarlierEvents(
   store: Pick<EventStore, "putSubscription">,
   account: string,
-  state: unknown,
-  before: unknown = null,
-): void {
-  const known = earlierIn(before);
-  for (const [key, events] of Object.entries(earlierIn(state)))
-    for (const event of events) {
-      if (known[key]?.includes(event)) continue;
+  next: unknown,
+  before: unknown,
+): unknown {
+  const state = next as State;
+  const targets = { ...state.data.targets };
+  for (const [key, followed] of Object.entries(targets)) {
+    const { hook } = followed;
+    if (!hook || hook.earlier.length === 0) continue;
+    const known = (before as State | null)?.data.targets[key];
+    const isKept = (event: string) =>
+      known?.hook !== undefined &&
+      !known.hook.earlier.includes(event) &&
+      (known.events.includes(event) || known.events.includes(EVERY_EVENT));
+    for (const event of hook.earlier) {
+      if (isKept(event)) continue;
       const args = targetOfKey(key);
       store.putSubscription({
         id: actionSubscriptionId(account, args, event),
@@ -38,4 +42,11 @@ export function keepEarlierEvents(
         args,
       });
     }
+    targets[key] = {
+      ...followed,
+      events: unionEvents(followed.events, hook.earlier),
+      hook: { ...hook, earlier: [] },
+    };
+  }
+  return { ...state, data: { ...state.data, targets } };
 }

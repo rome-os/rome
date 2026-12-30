@@ -1299,11 +1299,15 @@ async function main() {
     instanceMemoryMB: instanceMemory === null ? null : Math.round(instanceMemory / 1_048_576),
   });
   const held = heldConnections(connectionRegistry);
-  const eventSubscriptions = new EventSubscriptionsRepository(db, (id, state, before) => {
-    const connection = held.all().find(({ connectionId }) => connectionId === id);
-    if (connection?.service === "github")
-      keepEarlierEvents(eventSubscriptions, connection.account, state, before);
-  });
+  const eventSubscriptions: EventSubscriptionsRepository = new EventSubscriptionsRepository(
+    db,
+    (id, state, before): unknown => {
+      const connection = held.all().find(({ connectionId }) => connectionId === id);
+      return connection?.service === "github"
+        ? keepEarlierEvents(eventSubscriptions, connection.account, state, before)
+        : state;
+    },
+  );
   const connections = new RomeConnections({
     held,
     claimApproval: (id, { service, account, tool, args }, card) =>
@@ -3869,13 +3873,10 @@ async function main() {
   if (storedSources.named > 0)
     log.info("event routines from before sources now name theirs", { named: storedSources.named });
   await githubEvents.endFormerWaits(storedSources.byName, () => {
-    for (const { service, connectionId, account } of held.all())
+    // Saved again, a state from an older Rome has its earlier events subscribed to.
+    for (const { service, connectionId } of held.all())
       if (service === "github")
-        keepEarlierEvents(
-          eventSubscriptions,
-          account,
-          eventSubscriptions.syncStateOf(connectionId),
-        );
+        eventSubscriptions.putSyncState(connectionId, eventSubscriptions.syncStateOf(connectionId));
   });
   await routineEngine.start();
   followDevices = (list) =>

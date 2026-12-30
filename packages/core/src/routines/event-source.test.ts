@@ -214,9 +214,12 @@ describe("a routine on a source", () => {
     expect(ran).toEqual([{ account: "Yu@acme.com" }]);
   });
 
-  it("runs on no event of its former place that was still on its way", async () => {
+  it.each([
+    ["a place", { ...MAIL, args: { box: "a" } }],
+    ["its name alone", { eventName: "provider:event:mail.new" }],
+  ])("runs on no event still on its way from when it listened by %s", async (_, former) => {
     const { create, tell, routines, sources, publish, ran, deps } = rome();
-    const made = create({ ...MAIL, args: { box: "a" } });
+    const made = create(former);
     await settle();
     await tell();
     await made;

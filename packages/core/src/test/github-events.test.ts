@@ -94,10 +94,13 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
       .run();
 
   let heldNow: ReturnType<typeof heldConnections> | undefined;
-  const store = new EventSubscriptionsRepository(db, (id, state, before) => {
-    const connection = heldNow?.all().find(({ connectionId }) => connectionId === id);
-    if (connection) keepEarlierEvents(store, connection.account, state, before);
-  });
+  const store: EventSubscriptionsRepository = new EventSubscriptionsRepository(
+    db,
+    (id, state, before): unknown => {
+      const connection = heldNow?.all().find(({ connectionId }) => connectionId === id);
+      return connection ? keepEarlierEvents(store, connection.account, state, before) : state;
+    },
+  );
   const events = new Events(db);
   const heard: { topic: string; id: string; data: Record<string, unknown> }[] = [];
   for (const name of ["push", "issues", "workflow_run", "star"])
@@ -210,8 +213,8 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
     const startRoutines = async () => {
       const { byName } = await nameStoredSources(routinesRepo, serviceEvents.meant);
       await github.endFormerWaits(byName, () => {
-        for (const { connectionId, account } of held.all())
-          keepEarlierEvents(store, account, store.syncStateOf(connectionId));
+        for (const { connectionId } of held.all())
+          store.putSyncState(connectionId, store.syncStateOf(connectionId));
       });
       await engine.start();
     };
@@ -854,6 +857,18 @@ describe("an older Rome's webhook", () => {
     await unsubscribe(WEB);
     await settle();
     expect(github.hooksOf(HOOKS)).toEqual([]);
+  });
+
+  it("delivers its earlier events no more after an unsubscribe, also while a wait goes on there", async () => {
+    const { github, defer, unsubscribe, happens, ids } = await rome({ older: true });
+    github.addHook(HOOKS, MAILBOX, ["push"], OLD_SECRET);
+    await defer({ service: "github", event: "workflow_run", args: WEB });
+    expect(github.hooksOf(HOOKS)[0].events).toEqual(["push", "workflow_run"]);
+    await unsubscribe(WEB);
+    await settle();
+    expect(github.hooksOf(HOOKS).map(({ events }) => events)).toEqual([["workflow_run"]]);
+    await happens("Acme/Web", "push", "g1");
+    expect(ids()).toEqual([]);
   });
 
   it("stays the first account's when a second one subscribes and unsubscribes there", async () => {
