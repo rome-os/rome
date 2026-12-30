@@ -38,6 +38,9 @@ const CHECK_EVERY_MS = 6 * 60 * 60_000;
 const TOGETHER_MS = 60_000;
 /** How long until it asks again about a target GitHub did not answer about. */
 const AGAIN_MS = 60_000;
+/** How long until it asks again about what GitHub refused. Nobody tells Rome that the person
+ *  has put it right there, and they may be waiting for it. */
+const REFUSED_AGAIN_MS = 5 * 60_000;
 const AT_ONCE = 4;
 
 /** The header a webhook names itself in. */
@@ -335,13 +338,17 @@ export function followGithub(
         // Told that everything has ended, Rome would forget what is left.
         if (wanted.length === 0 && unanswered) return yield* new NoAnswer({});
         const checked = Object.values(kept.targets).map(({ checkedAt }) => checkedAt);
+        const refused = settled.flatMap((each) => each.refused);
+        const checkAgain = Math.min(Date.now(), ...checked) + CHECK_EVERY_MS;
         return {
           events: [],
-          refused: settled.flatMap(({ refused }) => refused),
+          refused,
           data: kept,
           syncBy: unanswered
             ? Date.now() + AGAIN_MS
-            : Math.min(Date.now(), ...checked) + CHECK_EVERY_MS,
+            : refused.length > 0
+              ? Math.min(Date.now() + REFUSED_AGAIN_MS, checkAgain)
+              : checkAgain,
         };
       }),
   };

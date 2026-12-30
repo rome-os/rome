@@ -501,6 +501,36 @@ describe("RoutinesPage", () => {
     expect(screen.queryByRole("button", { name: /Stop Needs approval/ })).toBeNull();
   });
 
+  it("marks a routine whose event cannot reach Rome, over how its last run went", async () => {
+    mockBackend({
+      routines: [
+        scheduleRoutine({
+          id: "s1",
+          name: "Deploy watch",
+          lastRun: { status: "error", firedAt: new Date().toISOString() },
+          broken: { service: "GitHub", state: "broken" },
+        }),
+      ],
+    });
+    renderPage();
+    const link = await screen.findByRole("link", {
+      name: "Deploy watch, may not receive its event",
+    });
+    expect(link.textContent).toContain("Needs attention");
+    expect(link.textContent).not.toContain("Failed");
+  });
+
+  it("drops that mark by itself once the event reaches Rome again", async () => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "setInterval"], shouldAdvanceTime: true });
+    const routine = scheduleRoutine({ id: "s1", name: "Deploy watch" });
+    mockBackend({ routines: [{ ...routine, broken: { service: "GitHub", state: "broken" } }] });
+    renderPage();
+    await screen.findByText("Needs attention");
+    mockBackend({ routines: [routine] });
+    await rs.advanceTimersByTimeAsync(5_000);
+    await waitFor(() => expect(screen.queryByText("Needs attention")).toBeNull());
+  });
+
   it("filters failed routines through the list menu without a page-level failure badge", async () => {
     mockBackend({
       routines: [

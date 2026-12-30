@@ -20,6 +20,8 @@ interface Registration {
   /** Removes the routine's own listener. For an event of a service, it also says that the
    * routine wants no more of them, which a shutdown does not mean. */
   stopListening: () => void;
+  /** Why the service does not send the events now. */
+  brokenReason?: string;
   /** Ends a `once` wait with a deadline when no event came by then. */
   deadline?: Cron;
   /** When that wait ends: an event published later does not settle it. */
@@ -145,6 +147,10 @@ export class EventBusTriggerProvider implements TriggerProvider {
           if (isStillThere()) this.onEvent(routine.id, event);
         },
         status: (status) => {
+          const registration = this.registrations.get(routine.id);
+          // One that this routine had before it was activated again may still be told.
+          if (registration?.routine === routine)
+            registration.brokenReason = status.state === "broken" ? status.reason : undefined;
           if (status.state === "working") return;
           log.warn("the events a routine waits for do not reach Rome", {
             routineId: routine.id,
@@ -194,6 +200,10 @@ export class EventBusTriggerProvider implements TriggerProvider {
     const { routine, stopListening } = registration;
     registration.stopListening = this.listen(routine, routine.trigger as EventBusTrigger);
     stopListening();
+  }
+
+  brokenReason(routineId: string): string | undefined {
+    return this.registrations.get(routineId)?.brokenReason;
   }
 
   isActive(routineId: string): boolean {

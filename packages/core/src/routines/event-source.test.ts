@@ -214,6 +214,23 @@ describe("a routine on a source", () => {
     expect(ran).toEqual([{ account: "Yu@acme.com" }]);
   });
 
+  it("says why its events reach Rome no more, until they do again or it is turned off", async () => {
+    const { create, tell, routines, engine, deps } = rome();
+    const made = create();
+    await settle();
+    await tell();
+    await made;
+    const [{ id }] = await routines.findAll();
+    expect(engine.brokenReason(id)).toBeUndefined();
+    await tell("Sign in to Mail again.");
+    expect(engine.brokenReason(id)).toBe("Sign in to Mail again.");
+    await tell();
+    expect(engine.brokenReason(id)).toBeUndefined();
+    await tell("Sign in to Mail again.");
+    await updateRoutine(deps, id, { enabled: false });
+    expect(engine.brokenReason(id)).toBeUndefined();
+  });
+
   it.each([
     ["a place", { ...MAIL, args: { box: "a" } }],
     ["its name alone", { eventName: "provider:event:mail.new" }],

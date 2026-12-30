@@ -16,6 +16,7 @@ import { CHAT_ROUTINE_KEY_PREFIX } from "../../routines/chat-routine-key.js";
 import type { Trigger } from "../../routines/types.js";
 import { serviceOfAction } from "../../connections/connection-actions.js";
 import { createRoutine } from "../../routines/create.js";
+import { parseConnectionRequired } from "../../connections/connection-required.js";
 import { listRoutinesWithLastRun } from "../../routines/list.js";
 import { type ActionTraceNode, listRoutineRuns, readRoutineRun } from "../../routines/runs.js";
 import { updateRoutine } from "../../routines/update.js";
@@ -73,6 +74,14 @@ function draftCard(
   return undefined;
 }
 
+/** `reason` without what is for an agent: which connection needs the person when it is that,
+ *  or else the words after their error codes. */
+function brokenForPeople(reason: string) {
+  const required = parseConnectionRequired(reason);
+  if (required) return { service: required.service, state: required.state };
+  return { reason: reason.replace(/\b[a-z]+(?:_[a-z]+)+: /g, "") };
+}
+
 export function routinesRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
   const serviceOf = (actionName: string) =>
@@ -88,9 +97,10 @@ export function routinesRoutes(deps: ApiDeps): Hono {
     const listed = await listRoutinesWithLastRun({
       routines: deps.routinesRepo,
       routineRuns: deps.routineRunsRepo,
+      engine: deps.routineEngine,
     });
     return c.json(
-      listed.flatMap(({ row, lastRun }) => {
+      listed.flatMap(({ row, lastRun, brokenReason }) => {
         const system = systemRoutineOf(row.key);
         // Each person sees only their own briefs. A routine kept with no
         // creator is the guardian's.
@@ -101,6 +111,7 @@ export function routinesRoutes(deps: ApiDeps): Hono {
             ...publicRoutineRow(row),
             ...(system ? { system } : {}),
             ...(service ? { service } : {}),
+            ...(brokenReason ? { broken: brokenForPeople(brokenReason) } : {}),
             lastRun: lastRun ? { status: lastRun.status, firedAt: lastRun.firedAt } : null,
           },
         ];

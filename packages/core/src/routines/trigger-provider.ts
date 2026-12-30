@@ -23,6 +23,9 @@ export interface TriggerProvider {
   /** The account that an active routine's trigger names was put in it just now. */
   accountNamed?(routineId: string): void;
 
+  /** Why nothing may fire an active routine now, in words for an agent. Absent while it can. */
+  brokenReason?(routineId: string): string | undefined;
+
   /** Cleanup all watchers, as Rome shuts down. */
   stop(): void;
 }

@@ -191,7 +191,7 @@ export function newMail<Place>(own: MailService<Place>): PostingService<MailKept
       case "no_gmail_access":
       case "no_mail_access":
         return new MailRefused({
-          message: `This ${company} account has no mailbox this connection can read. Ask the guardian to reconnect ${label} to grant it.`,
+          message: `This ${company} account has no mailbox this connection can read. Reconnect ${label} to grant it.`,
           unreadable: true,
         });
       case "invalid_token":

@@ -1082,6 +1082,8 @@ function RoutineCard({
   const isStoppable = routine.lastRun?.status === "running";
   // A Done card never fires again, so it would carry the mark for good (#345).
   const failed = !done && lastRunFailed(routine);
+  // It may not fire at all now, which matters more than how it last went.
+  const broken = !done && routine.broken !== undefined;
   // A paused routine that is in the list is drawn faded and marked.
   const paused = !done && isPaused(routine);
 
@@ -1134,12 +1136,22 @@ function RoutineCard({
           interactive elements live inside the link. */}
       <Link
         to={`/routines/${routine.id}`}
-        aria-label={failed ? t("status.failedAriaLabel", { name: accessibleName }) : accessibleName}
+        aria-label={
+          broken
+            ? t("broken.ariaLabel", { name: accessibleName })
+            : failed
+              ? t("status.failedAriaLabel", { name: accessibleName })
+              : accessibleName
+        }
         className="group flex min-w-0 flex-1 items-center gap-3 rounded-8 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring min-h-[var(--control-min-h)]"
       >
         <span
           className={`h-2 w-2 flex-none rounded-full ${
-            failed ? "bg-destructive" : routine.enabled ? "bg-success" : "bg-muted-foreground"
+            failed || broken
+              ? "bg-destructive"
+              : routine.enabled
+                ? "bg-success"
+                : "bg-muted-foreground"
           }`}
           aria-hidden
         />
@@ -1157,7 +1169,12 @@ function RoutineCard({
                 {t("done.badge")}
               </Badge>
             )}
-            {failed && (
+            {broken && (
+              <Badge variant="destructive" className="shrink-0">
+                {t("broken.badge")}
+              </Badge>
+            )}
+            {failed && !broken && (
               <Badge variant="destructive" className="shrink-0">
                 <X aria-hidden />
                 {t("status.failed")}
