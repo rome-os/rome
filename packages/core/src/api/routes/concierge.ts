@@ -72,7 +72,8 @@ export function streamEvents(
 }
 
 export function conciergeRoutes(
-  deps: Pick<ApiDeps, "concierge" | "webchatRepo"> & Partial<Pick<ApiDeps, "appCatalog">>,
+  deps: Pick<ApiDeps, "concierge" | "webchatRepo"> &
+    Partial<Pick<ApiDeps, "appCatalog" | "connectionIntros">>,
 ): Hono {
   const app = new Hono();
 
@@ -437,6 +438,8 @@ export function conciergeRoutes(
       .json<{ service?: unknown }>()
       .catch(() => ({}) as { service?: unknown });
     const service = typeof body.service === "string" ? body.service : "";
+    // Read before the list, which can take as long as Rome's own look at GitHub.
+    const romeTells = deps.connectionIntros?.tells(chatId, service) ?? false;
     try {
       const { connectors } = await following.list(owner);
       if (!connectors.some((entry) => entry.service === service && entry.state === "working")) {
@@ -445,7 +448,9 @@ export function conciergeRoutes(
     } catch (err) {
       return c.json({ error: messageOf(err) }, 502);
     }
-    concierge.serviceConnected(chatId, service);
+    if (!romeTells && !deps.connectionIntros?.tells(chatId, service)) {
+      concierge.serviceConnected(chatId, service);
+    }
     return c.body(null, 202);
   });
 
