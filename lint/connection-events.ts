@@ -2,7 +2,7 @@
 // (`Connections.listen`), and the connection layer subscribes for whoever listens.
 // Outside packages/core/src/connections/connection-layer/ and tests, only the files in
 // ALLOWED still subscribe by an id of their own, and what `Connections` offers is
-// exactly OFFERS.
+// exactly OFFERS. The public index of connections shows nothing of that layer.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -10,6 +10,8 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const LAYER = "connections/connection-layer/";
+/** What the rest of core and apps import. */
+const PUBLIC = "connections/index.ts";
 const CONTRACT = `${LAYER}connections.ts`;
 
 /** The files that subscribe, and why each still does. This list only gets shorter: a new
@@ -45,6 +47,10 @@ export function checkConnectionEvents(srcDir: string): string[] {
     .sort();
   for (const file of files) {
     const text = readFileSync(join(srcDir, file), "utf8");
+    if (file === PUBLIC && text.includes("connection-layer/"))
+      findings.push(
+        `${PUBLIC} shows a part of the connection layer. Its callers are given Connections by index.ts.`,
+      );
     const found = [SUBSCRIBES, CALLS, WHOLE_CLASS]
       .flatMap((pattern) => [...text.matchAll(pattern)])
       .sort((one, other) => one.index - other.index);

@@ -486,6 +486,20 @@ it("says why nothing can arrive without a mailbox, and starts once there is one"
   expect(known()?.data.secret).toBe(forge.hook?.secret);
 });
 
+it("says it again when the mailbox is gone a second time", async () => {
+  const { follow, forge, world, saves } = rome();
+  world.mailbox = null;
+  await follow(push("a/b"));
+  world.mailbox = "https://relay.example/h/box.sig";
+  await pass(60_000);
+  expect(saves.at(-1)?.refused).toEqual([]);
+  world.mailbox = null;
+  await pass(forge.every);
+  expect(saves.at(-1)?.refused).toEqual([
+    { source: push("a/b"), message: expect.stringContaining("no relay mailbox") as string },
+  ]);
+});
+
 it("does not let Connections take a posted request for the service's answer", async () => {
   const { followEvents, forge, post } = rome();
   const subscriptions = new Map<string, Subscription>();

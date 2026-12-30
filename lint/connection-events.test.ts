@@ -50,6 +50,16 @@ describe("how core gets a service's events", () => {
     expect(checkConnectionEvents(root)).toEqual([]);
   });
 
+  it("refuses the connection layer in the public index of connections", () => {
+    write(
+      "connections/index.ts",
+      'export { RomeConnections } from "./connection-layer/connections.js";',
+    );
+    expect(checkConnectionEvents(root)).toEqual([
+      expect.stringMatching(/^connections\/index\.ts shows a part of the connection layer/),
+    ]);
+  });
+
   it("has a file that subscribes no more taken off the list", () => {
     write("concierge/new-mail.ts", "connections.listen(source, on);");
     expect(checkConnectionEvents(root)).toEqual([

@@ -231,6 +231,7 @@ export class PostedEvents {
             due = Date.now() + AGAIN_MS;
             return;
           }
+          saidNoRelay = false;
           this.#unsure.add(connectionId);
           const { events, refused, data, ...told } = yield* sync({
             wanted,
