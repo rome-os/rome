@@ -115,6 +115,9 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
     /// bot was added to, in the instance's order; empty for a kind that has
     /// none, and from an instance that predates them.
     let communities: [Community]
+    /// What Rome reaches of the account, for a kind whose guardian limits it;
+    /// nil for every other, and from an instance that predates it.
+    let reach: AccountReach?
 
     /// A Discord server or the like, as its platform names it now.
     struct Community: Identifiable, Equatable, Sendable {
@@ -122,7 +125,7 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
         let name: String
     }
 
-    init(id: String, name: String? = nil, handle: String? = nil, status: ConnectionStatus = .working, reconnect: ConnectAction? = nil, checking: Bool = false, about: ConnectionAbout? = nil, communities: [Community] = []) {
+    init(id: String, name: String? = nil, handle: String? = nil, status: ConnectionStatus = .working, reconnect: ConnectAction? = nil, checking: Bool = false, about: ConnectionAbout? = nil, communities: [Community] = [], reach: AccountReach? = nil) {
         self.id = id
         self.name = name
         self.handle = handle
@@ -131,6 +134,7 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
         self.checking = checking
         self.about = about
         self.communities = communities
+        self.reach = reach
     }
 
     init?(json value: JSONValue) {
@@ -146,6 +150,7 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
             guard let id = community["id"]?.string, let name = community["name"]?.string, !name.isEmpty else { return nil }
             return Community(id: id, name: name)
         }
+        reach = value["reach"].flatMap(AccountReach.init(json:))
     }
 
     /// The step left once GitHub's sign-in is done: picking the repositories
@@ -161,6 +166,59 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
     var label: String? {
         if !communities.isEmpty { return communities.map(\.name).joined(separator: ", ") }
         return handle ?? name
+    }
+}
+
+/// The part of an account Rome reaches: GitHub's repositories, Notion's pages.
+struct AccountReach: Equatable, Sendable {
+    enum Of: String, Sendable { case repositories, pages }
+
+    /// What one owner, such as a GitHub organization, lets Rome reach.
+    struct Part: Equatable, Sendable {
+        /// Named only when there are several.
+        var owner: String?
+        var all = false
+        /// The first few names; nil when the service named none.
+        var names: [String]?
+        /// How many more; nil when there are more but not counted.
+        var more: Int?
+    }
+
+    enum Change: Equatable, Sendable {
+        /// The service's own page.
+        case page(URL)
+        /// Signing in again, by the setup at this path.
+        case signIn(String)
+    }
+
+    let of: Of
+    let parts: [Part]
+    let change: Change?
+
+    init(of: Of, parts: [Part] = [], change: Change? = nil) {
+        self.of = of
+        self.parts = parts
+        self.change = change
+    }
+
+    /// Nil for a reach this app does not know.
+    init?(json value: JSONValue) {
+        guard let of = value["of"]?.string.flatMap(Of.init(rawValue:)) else { return nil }
+        self.of = of
+        parts = (value["parts"]?.array ?? []).map { part in
+            let chosen = part["chosen"]
+            return Part(
+                owner: part["owner"]?.string,
+                all: chosen?.string == "all",
+                names: chosen?["names"]?.array?.compactMap(\.string),
+                more: chosen?["more"]?.number.map(Int.init)
+            )
+        }
+        if let url = ConnectRunner.webURL(value["change"]?["url"]?.string, origin: nil) {
+            change = .page(url)
+        } else {
+            change = value["change"]?["start"]?.string.map(Change.signIn)
+        }
     }
 }
 

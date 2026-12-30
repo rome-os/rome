@@ -575,11 +575,26 @@ enum SnapshotRunner {
             try? await Task.sleep(for: .seconds(0.6))
             // Accounts and services: one working, one to reconnect, a kind
             // with two accounts, and one waiting on a setting on its platform.
-            for (name, key) in [("13k-service-working", "github"), ("13l-service-broken", "google"), ("13m-service-accounts", "telegram"), ("13n-service-needs-setup", "line"), ("13p-service-connect-on-the-web", "whatsapp"), ("13q-service-managed-on-the-web", "line"), ("13r-service-discord-servers", "discord_app"), ("13s-service-not-connected-on-the-web", "linkedin")] {
+            for (name, key) in [("13k-service-working", "github"), ("13l-service-broken", "google"), ("13m-service-accounts", "telegram"), ("13n-service-needs-setup", "line"), ("13p-service-connect-on-the-web", "whatsapp"), ("13q-service-managed-on-the-web", "line"), ("13r-service-discord-servers", "discord_app"), ("13s-service-not-connected-on-the-web", "linkedin"), ("13t-service-not-connected", "microsoft"), ("13u-service-slack", "slack_app")] {
                 await capture(name, style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([.connections, .service(key)]) }
                 model.debugCommand = .settings(nil)
                 try? await Task.sleep(for: .seconds(0.6))
             }
+            let previews: [(String, String, DemoBackend.ConnectionsPreview)] = [
+                ("13v-service-no-repositories", "github", .noRepositories),
+                ("13v2-service-notion-pages", "notion", .notionPages),
+                ("13w-service-two-accounts", "google", .twoMailboxes),
+                ("13x-service-one-of-two", "google#c-google", .twoMailboxes),
+                ("13y-service-permission-missing", "google", .broken("permission-missing")),
+                ("13z-service-account-unknown", "google", .broken("account-unknown")),
+            ]
+            for (name, key, preview) in previews {
+                DemoBackend.connectionsPreview = preview
+                await capture(name, style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([.connections, .service(key)]) }
+                model.debugCommand = .settings(nil)
+                try? await Task.sleep(for: .seconds(0.6))
+            }
+            DemoBackend.connectionsPreview = .standard
             // The Health page is longer than a screen: its top and its end.
             model.debugHealthScroll = nil
             await capture("14-connection-health", style: styleName, in: directory, wait: 1.5) { model.debugCommand = .settings([.connections, .connection(health)]) }

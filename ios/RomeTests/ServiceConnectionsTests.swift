@@ -653,6 +653,83 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         #expect(store.otherAccount.isEmpty)
     }
 
+    /// What Rome reaches comes from the instance, each owner's part in words.
+    @Test func readsWhatRomeReaches() {
+        let part = { (owner: String?, chosen: JSONValue) -> JSONValue in
+            .object(["owner": owner.map(JSONValue.string) ?? .null, "chosen": chosen])
+        }
+        let named = { (names: [String], more: JSONValue) -> JSONValue in
+            .object(["names": .array(names.map(JSONValue.string)), "more": more])
+        }
+        let reach = AccountReach(json: .object([
+            "of": .string("repositories"),
+            "parts": .array([
+                part("ada", named(["site", "api"], .number(3))), part("acme", .string("all")),
+                part("rome", .object(["names": .null, "more": .null])), part("lin", named(["notes"], .number(0))),
+            ]),
+            "change": .object(["url": .string("https://github.com/apps/rome-os/installations/new")]),
+        ]))
+        #expect(reach?.parts.map(\.owner) == ["ada", "acme", "rome", "lin"])
+        #expect(reach?.parts.map { reach!.words($0) } == ["site, api and 3 more", "All repositories", "Selected repositories", "notes"])
+        #expect(reach?.change == .page(URL(string: "https://github.com/apps/rome-os/installations/new")!))
+
+        let pages = AccountReach(json: .object([
+            "of": .string("pages"),
+            "parts": .array([part(nil, named(["Roadmap", ""], .null)), part(nil, named([], .number(0)))]),
+            "change": .object(["start": .string("/api/connections/n-1/start")]),
+        ]))
+        #expect(pages?.parts.map { pages!.words($0) } == ["Roadmap, Untitled page and more", "No pages shared with Rome"])
+        #expect(pages?.change == .signIn("/api/connections/n-1/start"))
+        #expect(AccountReach(json: .object(["of": .string("calendars")])) == nil)
+    }
+
+    /// A page opened for a setting closes itself once the instance says it is
+    /// done, however often the account is still being checked before.
+    @Test func aSettingsPageClosesOnceItIsDone() async throws {
+        let backend = FakeBackend()
+        let checking: JSONValue = .object(["id": .string("g-1"), "status": working, "checking": .bool(true)])
+        backend.replies["/api/connections"] = [
+            list(kind("github_app", "GitHub", status: noRepositories, accounts: [account("g-1", "lin-dev", noRepositories)])),
+            list(kind("github_app", "GitHub", status: working, accounts: [checking])),
+            list(kind("github_app", "GitHub", status: working, accounts: [account("g-1", "lin-dev")])),
+        ]
+        let browser = SilentBrowser()
+        let store = store(backend, browser)
+        await store.load()
+        let before = try #require(store.kind("github_app")?.accounts.first)
+        let page = try #require(before.pendingInstall?.url)
+        store.openPage(page, for: before)
+        #expect(browser.opened == [page])
+        for _ in 0..<400 where browser.isOpen { await Task.yield() }
+        #expect(!browser.isOpen)
+        #expect(backend.connectCalls.count == 3)
+    }
+
+    /// A page of choices is the guardian's to close, and the list is read
+    /// until it shows what they chose.
+    @Test func aPageOfChoicesStaysUntilClosed() async throws {
+        let backend = FakeBackend()
+        let reaching = { (names: [String]) -> JSONValue in
+            guard case .object(var fields) = account("g-1", "lin-dev") else { return .null }
+            fields["reach"] = .object(["of": .string("repositories"), "parts": .array([.object(["chosen": .object(["names": .array(names.map(JSONValue.string)), "more": .number(0)])])])])
+            return list(kind("github_app", "GitHub", status: working, accounts: [.object(fields)])).body
+        }
+        let old = ConnectReply(ok: true, body: reaching(["rome"])), new = ConnectReply(ok: true, body: reaching(["rome", "habits"]))
+        backend.replies["/api/connections"] = [old, old, new]
+        let browser = SilentBrowser()
+        let store = store(backend, browser)
+        await store.load()
+        let before = try #require(store.kind("github_app")?.accounts.first)
+        store.sleep = { _ in await Task.yield() }
+        store.openPage(URL(string: "https://github.com/x")!, for: before)
+        for _ in 0..<50 { await Task.yield() }
+        #expect(browser.isOpen)
+        #expect(backend.connectCalls.count == 1)
+        browser.dismiss()
+        for _ in 0..<400 where store.kind("github_app")?.accounts.first?.reach == before.reach { await Task.yield() }
+        #expect(store.kind("github_app")?.accounts.first?.reach?.parts.first?.names == ["rome", "habits"])
+    }
+
     /// A broken account says why, and an unknown reason or none still says
     /// it needs reconnecting.
     @Test func aBrokenAccountSaysWhy() {
