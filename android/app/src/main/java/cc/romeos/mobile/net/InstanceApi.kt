@@ -261,8 +261,9 @@ class InstanceApi(
 
     /**
      * Sends a message. `inputId` becomes the stored message's id. `priority` is `now` in a
-     * Chat (ending a running turn) and `next` in a task chat (joining it). Files go as a
-     * multipart form, as the dashboard sends them.
+     * Chat (ending a running turn), and `next` in a task chat or during a voice conversation
+     * (joining it, or waiting for it to end). Files go as a multipart form, as the dashboard
+     * sends them.
      */
     suspend fun send(
         sessionId: String,

@@ -436,8 +436,8 @@ class Workspace(
             leaving.remove(held)?.cancel()
             return held
         }
-        return if (concierge) ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead)
-        else ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts)
+        if (!concierge) return ChatStore(chatId, api, live, scope, concierge = false, drafts = drafts)
+        return ChatStore(chatId, api, live, scope, drafts = drafts, cache = transcripts, onRead = ::onRead, voiceTalks = { calls?.call?.value?.runsIn(chatId) == true })
     }
 
     private fun begin(store: ChatStore, empty: Boolean = false) {

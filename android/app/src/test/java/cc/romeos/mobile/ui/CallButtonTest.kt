@@ -5,6 +5,8 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -178,6 +180,18 @@ class CallButtonTest {
         assertTrue(VoiceWire.STOP in sent(VOICE_INPUT))
         assertEquals("last words", space.current.value!!.composer.text)
         assertTrue(space.calls!!.call.value.active)
+    }
+
+    @Test fun photosAndFilesCanBeAddedWhileItRunsButNotDuringVoiceInput() = inChat { space ->
+        tap("Start voice input")
+        waitFor { sent(VOICE_INPUT).isNotEmpty() }
+        item("Attachment").assertIsNotEnabled()
+        tap("Voice conversation")
+        waitFor { sent(CONVERSATION).isNotEmpty() }
+        assertTrue(space.calls!!.call.value.active)
+        item("Attachment").assertIsEnabled()
+        tap("Attachment")
+        item("Files").assertExists()
     }
 
     /** During a hold the finger decides what happens to the words. */

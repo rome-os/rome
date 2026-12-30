@@ -312,8 +312,6 @@ internal fun Composer(
 
     val takePhoto = {
         notice = null
-        // The camera covers the field: listening ends, and the words heard stay.
-        dictation?.stop()
         val file = newCameraFile(context)
         shot = file.absolutePath
         try {
@@ -676,11 +674,12 @@ internal fun Composer(
                     // The arc takes the place of every control during a hold.
                     val hidden = Modifier.alpha(if (holding) 0f else 1f)
                     Box(hidden.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 7.dp)) {
-                        ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment), enabled = canEdit && !callHere && !holding) {
+                        // Off while voice input listens, as on iOS. A voice conversation goes on under the camera and the pickers.
+                        ComposerButton(onClick = { menu = true }, label = stringResource(R.string.attachment), enabled = canEdit && !listening && !holding) {
                             Icon(RomeIcons.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
                         }
                         RomeMenu(
-                            expanded = canEdit && menu && !callHere,
+                            expanded = canEdit && menu && !listening,
                             // Keep the composer as the keyboard's target while the menu handles Back.
                             properties = PopupProperties(flags = FLAG_WATCH_OUTSIDE_TOUCH or FLAG_ALT_FOCUSABLE_IM),
                             onDismiss = { menu = false },

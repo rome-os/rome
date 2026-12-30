@@ -131,6 +131,9 @@ private const val AUTO_RETRY_MOST = 30_000L
  *
  * `cache`: where the chat's newest messages are kept across launches (the main Chat and topic
  * chats). They show at once when the store starts, and its first read replaces them.
+ *
+ * `voiceTalks`: whether a voice conversation talks in the chat now. A message sent meanwhile joins
+ * the turn Rome is answering or waits for it, rather than cutting off what Rome says.
  */
 class ChatStore(
     val sessionId: String,
@@ -143,6 +146,7 @@ class ChatStore(
     private val make: (suspend (ChatStore) -> ChatStore)? = null,
     private val cache: TranscriptCache? = null,
     private val onRead: (String) -> Unit = {},
+    private val voiceTalks: () -> Boolean = { false },
 ) : ConversationWords {
     /** A new topic chat's blank page: no chat on the server yet. */
     val blank: Boolean get() = make != null
@@ -726,6 +730,7 @@ class ChatStore(
         // It takes its place in the line now, and reads its files there, so a model picked meanwhile
         // goes after it. The original shows until they are read, and stays when they cannot be.
         resending += messageId
+        val priority = priority()
         waiting += Outgoing.Send { refused ->
             val files = try {
                 if (refused) null else readBack(uploads)
@@ -736,7 +741,7 @@ class ChatStore(
                 resent += messageId
                 hold(copy, files)
                 publish { it }
-                post(copy, files, refused = false)
+                post(copy, files, priority, refused = false)
             }
         }
         advance()
@@ -788,12 +793,16 @@ class ChatStore(
             return
         }
         publish { it }
-        waiting += Outgoing.Send { refused -> post(send, files, refused) }
+        val priority = priority()
+        waiting += Outgoing.Send { refused -> post(send, files, priority, refused) }
         advance()
     }
 
+    /** What a message does to a running turn, by how things stand as the guardian sends it. */
+    private fun priority(): String = if (concierge && !voiceTalks()) "now" else "next"
+
     /** A pending send's POST. `refused`: the model picked before it was not set, so it fails here and offers Send again. */
-    private suspend fun post(send: PendingSend, files: List<PickedFile>, refused: Boolean) {
+    private suspend fun post(send: PendingSend, files: List<PickedFile>, priority: String, refused: Boolean) {
         val receipt = if (refused) {
             null
         } else {
@@ -802,7 +811,7 @@ class ChatStore(
                     sessionId,
                     send.text,
                     send.id,
-                    priority = if (concierge) "now" else "next",
+                    priority = priority,
                     replyTo = send.replyTo?.messageId,
                     files = files.map { it.file },
                 )

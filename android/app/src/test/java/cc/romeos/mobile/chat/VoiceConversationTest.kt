@@ -2,6 +2,7 @@ package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.net.upload
 import cc.romeos.mobile.settings.SettingsPage
 import cc.romeos.mobile.ui.Picked
 import cc.romeos.mobile.voice.AudioInterruptions
@@ -149,6 +150,35 @@ class VoiceConversationTest {
         stored = listOf("i1" to "What is next?")
         waitFor { chat.state.value.rows.any { it is Row.UserText && it.messageId == "i1" } }
         assertEquals(1, bubbles(chat).size)
+        tap { space.close() }
+    }
+
+    /** What the sends to the main Chat do to a running turn, in order. */
+    private fun priorities() = requests.filter { it.method == "POST" && it.url.encodedPath == "/api/chat/sessions/main/turns" }
+        .map { Regex("priority\"[\\s\\S]*?(now|next)").find(it.body!!.utf8())!!.groupValues[1] }
+
+    @Test fun aSendDuringItDoesNotCutRomeOff() {
+        val space = workspace()
+        val chat = space.current.value!!
+        tap { chat.send("before") }
+        waitFor { priorities().size == 1 }
+        space.talk()
+        tap { chat.send("", listOf(PickedFile(dir.upload("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1"))) }
+        waitFor { priorities().size == 2 }
+        // Another chat's running turn is not the conversation's.
+        tap { space.open("t2") }
+        val other = space.current.value!!
+        tap { other.send("elsewhere") }
+        waitFor { requests.any { it.method == "POST" && it.url.encodedPath == "/api/chat/sessions/t2/turns" && "\"now\"" in it.body!!.utf8() } }
+        // Its chat opened again has a store of its own.
+        tap { space.open("main") }
+        val again = space.current.value!!
+        tap { again.send("typed") }
+        waitFor { priorities().size == 3 }
+        tap { space.calls!!.end() }
+        tap { again.send("after") }
+        waitFor { priorities().size == 4 }
+        assertEquals(listOf("now", "next", "next", "now"), priorities())
         tap { space.close() }
     }
 
