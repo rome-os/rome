@@ -27,9 +27,14 @@ const READY_WAIT_MS = 2 * 60_000;
 const READY_POLL_MS = 5_000;
 /** How long the Concierge of the chat Connect was pressed in waits to hear what Rome posted. */
 const TELL_WAIT_MS = 10_000;
-/** How long an account waits for the guardian to finish on its platform, such
- *  as to pick repositories on GitHub right after signing in. */
-const REACH_WAIT_MS = 10 * 60_000;
+/** How long the guardian is likely still on the platform's page, such as
+ *  picking repositories on GitHub right after signing in. Rome looks less often
+ *  after it, and goes on without a platform that never answered in it. */
+const REACH_SOON_MS = 10 * 60_000;
+const REACH_LATER_POLL_MS = 60_000;
+/** How long a chat Rome told of an account still counts as told, for a client
+ *  that sees the same account connect a little later. */
+const TOLD_MS = 60_000;
 /** The most introduced accounts kept; the oldest go first. */
 const MAX_INTRODUCED = 500;
 
@@ -112,8 +117,9 @@ function introText(label: string, intro: ConnectionIntro, language: string | nul
 export class ConnectionIntros {
   readonly #deps: ConnectionIntrosDeps;
   #writes: Promise<unknown> = Promise.resolve();
-  /** The chats to be told of a kind once its account reaches something. */
-  readonly #waiting = new Set<string>();
+  /** The chats Rome itself tells of a kind that had to reach something first:
+   *  how many waits run, and until when one that ended counts. */
+  readonly #telling = new Map<string, { waits: number; until: number }>();
 
   constructor(deps: ConnectionIntrosDeps) {
     this.#deps = deps;
@@ -157,11 +163,11 @@ export class ConnectionIntros {
     const { service } = this.#deps;
     // A device's capability is the guardian's, whoever's phone reported it.
     const owner = account.device ? GUARDIAN_OWNER : (account.owner ?? GUARDIAN_OWNER);
+    if (!(await this.#reaches(account))) return "none";
     const fromChat =
       account.fromChat && (await service.ownerOfLiveChat(account.fromChat)) === owner
         ? account.fromChat
         : null;
-    if (!(await this.#reaches(account, fromChat))) return "none";
     // The Concierge there goes on as soon as Rome knows what it posted, and
     // without `shown` once that takes longer, such as while a follow's source
     // gets ready, or when posting failed.
@@ -185,34 +191,45 @@ export class ConnectionIntros {
     }
   }
 
-  /** Whether `chatId` is told of `kind` by itself, once its account reaches
-   *  something: a client that saw it connect then has nothing to tell. */
+  /** Whether Rome itself tells `chatId` of `kind`, or just did, so a client
+   *  that saw it connect has nothing to tell. */
   tells(chatId: string, kind: string): boolean {
-    return this.#waiting.has(`${chatId} ${kind}`);
+    const telling = this.#telling.get(`${chatId} ${kind}`);
+    return telling !== undefined && (telling.waits > 0 || this.#now() < telling.until);
   }
 
   /**
-   * Waits until the account reaches something. False when it still reaches
-   * nothing at the end, or was disconnected: there is nothing to say. A
-   * platform that never answers does not hold the account back.
+   * Waits until the account reaches something. False once it is disconnected:
+   * there is nothing to say then. A platform that never answered does not hold
+   * the account back.
    */
-  async #reaches(account: ConnectedAccount, fromChat: string | null): Promise<boolean> {
+  async #reaches(account: ConnectedAccount): Promise<boolean> {
     const { reachesNothing, stillConnected } = this.#deps;
-    const { kind, connectionId } = account;
+    const { kind, connectionId, fromChat } = account;
     if (!reachesNothing || !connectionId) return true;
-    const waiting = `${fromChat} ${kind}`;
-    const deadline = this.#now() + REACH_WAIT_MS;
-    this.#waiting.add(waiting);
+    const key = `${fromChat} ${kind}`;
+    const telling = this.#telling.get(key) ?? { waits: 0, until: 0 };
+    telling.waits += 1;
+    this.#telling.set(key, telling);
+    const soon = this.#now() + REACH_SOON_MS;
+    let answered = false;
+    let reached = false;
+    let waited = false;
     try {
       for (;;) {
         const nothing = await reachesNothing({ kind, connectionId }).catch(() => null);
-        if (nothing === false) return true;
         if (!stillConnected({ kind, connectionId })) return false;
-        if (this.#now() >= deadline) return nothing === null;
-        await this.#sleep(READY_POLL_MS);
+        answered ||= nothing !== null;
+        const late = this.#now() >= soon;
+        reached = nothing === false || (late && !answered);
+        if (reached) return true;
+        waited = true;
+        await this.#sleep(late ? REACH_LATER_POLL_MS : READY_POLL_MS);
       }
     } finally {
-      this.#waiting.delete(waiting);
+      telling.waits -= 1;
+      if (reached && waited) telling.until = this.#now() + TOLD_MS;
+      else if (telling.waits === 0 && this.#now() >= telling.until) this.#telling.delete(key);
     }
   }
 
