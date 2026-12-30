@@ -58,18 +58,22 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -223,11 +227,6 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         },
     )
 
-    init {
-        // A change the Agent made on the phone reaches what the Rome keeps now, not at the next open.
-        node.onWritten = { if (it.syncSource != null) calendarSync.syncNow() }
-    }
-
     /** This phone's device connections, reported to the open Rome. */
     val connections = DeviceConnections(
         context = application,
@@ -248,8 +247,14 @@ class AppModel(application: Application) : AndroidViewModel(application) {
             launch { Connectivity.arrivals(application).collect { node.retry() } }
             launch { connections.serve(credential.deviceSessionId.lowercase()) { api.lands(it) } }
             launch { calendarSync.serve(romeId, InstancePersonalData(api)) }
+            launch { calendarSync.follow(calendarChanges()) }
         }
     }
+
+    /** Android lets the calendar be watched only with its permission, which a connected one has. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun calendarChanges(): Flow<Unit> = connections.connected.map { CalendarCapability.ID in it }.distinctUntilChanged()
+        .flatMapLatest { if (it) PhoneEvents.changes(getApplication<Application>().contentResolver) else emptyFlow() }
 
     /** The account is over: its connections stop and are forgotten, then its Rome is told that this phone has none. */
     private fun endPhoneSession(): Job {

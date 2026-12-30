@@ -979,6 +979,7 @@
     <string name="synced_ago">%1$s同步</string>
     <string name="sync_now">立即同步</string>
     <string name="sync_opened_rome">打开 Rome 时</string>
+    <string name="sync_calendar_changed">日历有变化</string>
     <string name="sync_deleted">已删除上传的数据</string>
     <string name="sync_up_to_date">已是最新</string>
     <string name="sync_no_network">无法连接你的 Rome</string>
