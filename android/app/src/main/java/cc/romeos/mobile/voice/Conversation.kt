@@ -25,10 +25,6 @@ interface ConversationAudio {
     fun pause()
     /** Starts both again. What Rome said meanwhile is dropped. Throws while they cannot start. */
     fun resume()
-    /** How loud the microphone is now, 0 to 1. */
-    val microphoneLevel: Float
-    /** How loud the reply playing now is, 0 to 1. */
-    val replyLevel: Float
     /** Releases both. Safe to call more than once. */
     fun close()
 }
@@ -49,6 +45,8 @@ internal class Conversation(
     /** Tells whether the phone has a network, now and as it changes, until the answer is called. */
     private val watchNetwork: ((Boolean) -> Unit) -> () -> Unit = { {} },
     private val onState: (ConversationState) -> Unit,
+    /** How the call to Rome stands changed. It starts as [ConversationConnection.Connecting]. */
+    private val onConnection: (ConversationConnection) -> Unit = {},
     /** What Rome has heard of the guardian's turn so far; empty once sent. */
     private val onHeard: (String) -> Unit = {},
     private val onTurn: (text: String, inputId: String) -> Unit = { _, _ -> },
@@ -141,6 +139,7 @@ internal class Conversation(
                 uplink = socket
                 window.recovered()
                 deadline?.cancel()
+                onConnection(ConversationConnection.Connected)
             }
             is ConversationWire.Frame.State -> onState(frame.state)
             is ConversationWire.Frame.Heard -> onHeard(frame.words)
@@ -173,6 +172,7 @@ internal class Conversation(
         hangUp(null)
         audio.clear()
         onState(ConversationState.Thinking)
+        onConnection(ConversationConnection.Reconnecting)
         retry?.cancel()
         retry = scope.launch {
             delay(ConversationWire.RECONNECT_EVERY_MS)

@@ -1,26 +1,35 @@
 package cc.romeos.mobile.ui
 
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.agent.AgentTab
@@ -30,6 +39,7 @@ import cc.romeos.mobile.net.ChatConnection
 import cc.romeos.mobile.net.ConciergeChat
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.voice.Call
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -42,6 +52,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -101,12 +112,113 @@ class ChatHeaderTest {
         }
     }
 
+    /**
+     * The avatar opens an app chat's app, but a folded call's card while there is one, by a real
+     * touch at every step: before, folded, as the card leaves it, and after the call.
+     */
+    @Test fun anAppChatsAvatarTakesTapsAroundACall() {
+        val done = mutableListOf<String>()
+        var now by mutableStateOf<Call?>(null)
+        compose.mainClock.autoAdvance = false
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            host.get().setContent {
+                RomeTheme {
+                    FloatingChatHeader(
+                        name = "Habits",
+                        line = null,
+                        topic = "Habits",
+                        onMenu = { done += "back" },
+                        onAgent = { done += "agent" },
+                        tile = { size -> Box(Modifier.size(size).testTag("icon")) },
+                        onOpenApp = { done += "app" },
+                        backs = true,
+                        call = now?.let { call -> HeaderCall(call, { now = call.copy(folded = it) }, { done += "mute" }, { now = null }) },
+                    )
+                }
+            }
+            val avatar = compose.onAllNodesWithTag("icon", useUnmergedTree = true)[0]
+            fun frames(ms: Long) {
+                Snapshot.sendApplyNotifications()
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.mainClock.advanceTimeBy(ms)
+            }
+            // The avatar's place, whatever is over it.
+            fun tapAvatar() {
+                compose.onRoot().performTouchInput { click(at) }
+                frames(32)
+            }
+            frames(32)
+            at = avatar.fetchSemanticsNode().boundsInRoot.center
+            tapAvatar()
+            assertEquals(listOf("app"), done)
+            now = Call(chatId = "habits", active = true)
+            frames(1_000)
+            // The open card is no way to the app.
+            compose.onNodeWithContentDescription("Fold the call").assertIsDisplayed()
+            tapAvatar()
+            assertEquals(listOf("app"), done)
+            compose.onNodeWithContentDescription("Fold the call").performTouchInput { click() }
+            // Still shrinking.
+            frames(48)
+            tapAvatar()
+            assertEquals(false, now?.folded)
+            now = null
+            frames(48)
+            tapAvatar()
+            frames(1_000)
+            tapAvatar()
+            compose.onNodeWithContentDescription("Back").performTouchInput { click() }
+            assertEquals(listOf("app", "app", "app", "back"), done)
+        }
+    }
+
+    /** A row hidden beside the open card, such as an approval, is never tapped unseen. */
+    @Test fun whatTheOpenCardHidesTakesNoTaps() {
+        var taps = 0
+        var now by mutableStateOf<Call?>(Call(chatId = "a", active = true))
+        Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
+            host.get().setContent {
+                RomeTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.fillMaxSize().clickable { taps += 1 })
+                        FloatingChatHeader("Rome", null, null, onMenu = {}, onAgent = {}, call = now?.let { HeaderCall(it, {}, {}, { now = null }) })
+                    }
+                }
+            }
+            val hidden = Offset(4f, compose.onNodeWithContentDescription("Mute").fetchSemanticsNode().boundsInRoot.center.y)
+            compose.onRoot().performTouchInput { click(hidden) }
+            compose.runOnIdle { assertEquals(0, taps) }
+            // Nor to the second tap of a double tap on End, as the card shrinks.
+            val end = compose.onNodeWithContentDescription("End the voice conversation").fetchSemanticsNode().boundsInRoot.center
+            compose.mainClock.autoAdvance = false
+            for (tap in 1..2) {
+                compose.onRoot().performTouchInput { click(end) }
+                Snapshot.sendApplyNotifications()
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.mainClock.advanceTimeBy(100)
+            }
+            assertEquals(null, now)
+            assertEquals(0, taps)
+            compose.mainClock.autoAdvance = true
+            compose.waitForIdle()
+            compose.onRoot().performTouchInput { click(hidden) }
+            compose.runOnIdle { assertEquals(1, taps) }
+        }
+    }
+
+    private var at = Offset.Zero
+
+    @Test fun aCallsTimeHasMinutesAndSeconds() {
+        assertEquals("00:09", callTime(9_999))
+        assertEquals("29:59", callTime(1_799_000))
+    }
+
     @Test fun theRightHoldsThePhoneAndAMenuThatStartsWithTasks() {
         val taps = mutableListOf<Any>()
         var offered by mutableStateOf(true)
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
             host.get().setContent {
-                RomeTheme { ChatHeaderActions("Trip", onAgent = { taps += it }, onCall = if (offered) { { taps += "call" } } else null) }
+                RomeTheme { ChatHeaderActions("Trip", onAgent = { taps += it }, phone = if (offered) HeaderPhone(hangsUp = false) { taps += "call" } else null) }
             }
             compose.onNodeWithContentDescription("Tasks").assertDoesNotExist()
             compose.onNodeWithContentDescription("Voice conversation").performClick()
