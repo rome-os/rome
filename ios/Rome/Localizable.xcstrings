@@ -5161,6 +5161,76 @@
         }
       }
     },
+    "Sign-in expired" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "登录已过期"
+          }
+        }
+      }
+    },
+    "Rome can't tell which account this is" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rome 无法确认这是哪个账号"
+          }
+        }
+      }
+    },
+    "Some permissions weren't allowed" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "有权限没有允许"
+          }
+        }
+      }
+    },
+    "Pick repositories on GitHub to finish" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "还差一步：在 GitHub 上选择仓库"
+          }
+        }
+      }
+    },
+    "Another account was connected" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接的是另一个账号"
+          }
+        }
+      }
+    },
+    "Connected to another account instead. The one you chose was not reconnected." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接的是另一个账号，你选的账号没有重新连接。"
+          }
+        }
+      }
+    },
+    "Connected to %@ instead. %@ was not reconnected." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接的是 %@，%@ 没有重新连接。"
+          }
+        }
+      }
+    },
     "Not connected yet" : {
       "localizations" : {
         "zh-Hans" : {

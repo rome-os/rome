@@ -42,10 +42,11 @@ function mount(
   concierge: ConciergeService | undefined,
   webchatRepo: ApiDeps["webchatRepo"],
   appCatalog?: ApiDeps["appCatalog"],
+  connectionIntros?: ApiDeps["connectionIntros"],
 ): Hono {
   return new Hono()
     .use("*", sessionActorMiddleware(testDb.db), entryStep(["ann@example.com"]))
-    .route("/", conciergeRoutes({ concierge, webchatRepo, appCatalog }));
+    .route("/", conciergeRoutes({ concierge, webchatRepo, appCatalog, connectionIntros }));
 }
 
 describe("GET /concierge/session", () => {
@@ -1321,6 +1322,7 @@ describe("without the Concierge service", () => {
 describe("POST /concierge/chats/:chatId/service-connected", () => {
   let testDb: TestDb;
   const serviceConnected = rs.fn();
+  const tells = rs.fn();
   const chatOwners: Record<string, string> = { concierge: "guardian", "topic-1": "guardian" };
 
   const app = () => {
@@ -1338,7 +1340,9 @@ describe("POST /concierge/chats/:chatId/service-connected", () => {
       ownerOfLiveChat: async (id: string) => chatOwners[id] ?? null,
       serviceConnected,
     } as unknown as ConciergeService;
-    return mount(testDb, concierge, {} as ApiDeps["webchatRepo"]);
+    return mount(testDb, concierge, {} as ApiDeps["webchatRepo"], undefined, {
+      tells,
+    } as unknown as ApiDeps["connectionIntros"]);
   };
 
   const post = (chatId: string, body: unknown, who: object = guardian) =>
@@ -1351,6 +1355,7 @@ describe("POST /concierge/chats/:chatId/service-connected", () => {
   beforeEach(() => {
     testDb = createTestDb();
     serviceConnected.mockClear();
+    tells.mockReset().mockReturnValue(false);
   });
 
   afterEach(() => testDb.close());
@@ -1360,6 +1365,16 @@ describe("POST /concierge/chats/:chatId/service-connected", () => {
 
     expect(res.status).toBe(202);
     expect(serviceConnected).toHaveBeenCalledWith("topic-1", "mail");
+  });
+
+  it.each([
+    ["before", [true, false]],
+    ["after", [false, true]],
+  ])("tells nothing twice when Rome told the chat itself %s the look", async (_when, answers) => {
+    for (const answer of answers) tells.mockReturnValueOnce(answer);
+
+    expect((await post("topic-1", { service: "mail" })).status).toBe(202);
+    expect(serviceConnected).not.toHaveBeenCalled();
   });
 
   it.each(["code", "chat", "fax", ""])("refuses %j, which is not working", async (service) => {

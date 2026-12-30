@@ -5984,6 +5984,30 @@ describe("Concierge events", () => {
     );
   });
 
+  it.each([
+    ["a Markdown link to a path", "Being drawn: [Button](/apps/design/button)"],
+    ["a web address", "The PR is open: https://github.com/rome-os/rome/pull/1"],
+  ])("tells the Concierge of a milestone with %s within seconds", async (_, text) => {
+    const s = setup();
+    const { chatId } = await startTask(s);
+    s.fakeTimers();
+    await s.service.reportMilestone(chatId, "phase_done", text);
+    await rs.advanceTimersByTimeAsync(2_100);
+    expect(s.backendTurns).toHaveLength(1);
+    expect(s.backendTurns[0].prompt).toContain(`milestone phase_done: ${text}`);
+  });
+
+  it("holds a milestone with no link for the minute", async () => {
+    const s = setup();
+    const { chatId } = await startTask(s);
+    s.fakeTimers();
+    await s.service.reportMilestone(chatId, "phase_done", "Tests pass (3/7), docs next.");
+    await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS - 1_000);
+    expect(s.backendTurns).toEqual([]);
+    await rs.advanceTimersByTimeAsync(1_100);
+    expect(s.backendTurns).toHaveLength(1);
+  });
+
   it("reads the reply from the chat when it builds, so a reply written after the turn ended is in", async () => {
     const s = setup();
     const { chatId } = await startTask(s, "first answer");

@@ -6,8 +6,11 @@ import Testing
 private final class FakeBrowser: ConnectBrowser {
     var opened: [URL] = []
     var closed = 0
-    func open(_ url: URL) { opened.append(url) }
-    func close() { closed += 1 }
+    private(set) var isOpen = false
+    func open(_ url: URL) { opened.append(url); isOpen = true }
+    func close() { closed += 1; isOpen = false }
+    /// The guardian closes the page.
+    func dismiss() { isOpen = false }
 }
 
 @MainActor
@@ -218,6 +221,196 @@ private let composio = MessagePart.ConnectEntry.composio(
         await store.checkConnected(part, rowId: "m:0")
         #expect(store.connectPhases["m:0"] == .connected(account: "lin-dev"))
         #expect(backend.notified.isEmpty)
+    }
+}
+
+/// A card whose entry names a setup runs it, as Settings does.
+@Suite @MainActor struct ConnectCardSetupTests {
+    private let page = "https://accounts.example.com/authorize?state=s"
+
+    private func entry(_ service: String, state: String? = nil, id: String? = nil, account: String? = nil) -> ConnectorState {
+        let start = "/api/connections/\(id ?? service)/start"
+        let connect = MessagePart.ConnectEntry.romeOAuth(url: "/api/oauth/\(service)/start", available: true, unavailableReason: nil, start: start)
+        return ConnectorState(service: service, state: state, account: account, connect: state == "working" ? nil : connect, connectionId: id)
+    }
+
+    private func signIn(_ start: String, done grant: [String: JSONValue], on backend: FakeBackend) {
+        backend.replies[start] = [ConnectReply(ok: true, body: .object([
+            "cid": .string("s-1"), "state": .object(["status": .string("awaiting-redirect"), "url": .string(page)]),
+        ]))]
+        backend.replies["/api/setups/s-1"] = [ConnectReply(ok: true, body: .object(["state": .object(["status": .string("done"), "grant": .object(grant)])]))]
+    }
+
+    private func accounts(_ kind: String, _ accounts: (id: String, handle: String, picked: Bool)...) -> ConnectReply {
+        let entries = accounts.map { each -> JSONValue in
+            let needs: JSONValue = .object(["state": .string("needs-setup"), "settings": .array([.object([
+                "id": .string("github-app.install"), "text": .string("Install"), "url": .string("https://github.com/apps/rome/installations/new"),
+            ])])])
+            return .object(["id": .string(each.id), "handle": .string(each.handle), "status": each.picked ? .object(["state": .string("working")]) : needs])
+        }
+        return ConnectReply(ok: true, body: .object(["kinds": .array([.object(["kind": .string(kind), "name": .string(kind), "accounts": .array(entries)])])]))
+    }
+
+    private func startBody(_ backend: FakeBackend) -> JSONValue? { backend.connectCalls.first { $0.method == "POST" }?.body }
+
+    /// The instance tells the chat its start named, so the card does not.
+    @Test func runsTheSetupAndLeavesTheTellingToTheRome() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("google")], [entry("google", state: "working", id: "c-1", account: "lin@example.com")]]
+        signIn("/api/connections/google/start", done: ["connectionId": .string("c-1")], on: backend)
+        backend.replies["/api/connections"] = [accounts("google", ("c-1", "lin@example.com", true))]
+        let browser = FakeBrowser()
+        #expect(await runner(backend, browser).run(service: "google", chatId: "c") == .connected(account: "lin@example.com"))
+        #expect(browser.opened.map(\.absoluteString) == [page])
+        #expect(startBody(backend)?["chatId"]?.string == "c")
+        #expect(startBody(backend)?["force"]?.bool == true, "a setup started elsewhere would tell another chat")
+        #expect(backend.oauthStarts.isEmpty && backend.notified.isEmpty)
+    }
+
+    /// GitHub counts as connected only once repositories are picked, when the
+    /// instance tells the chat.
+    @Test func gitHubConnectsOnceRepositoriesArePicked() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("github_app")], [entry("github_app", state: "working", id: "g-1", account: "lin-dev")]]
+        signIn("/api/connections/github_app/start", done: ["connectionId": .string("g-1")], on: backend)
+        backend.replies["/api/connections"] = [
+            accounts("github_app", ("g-1", "lin-dev", false)), accounts("github_app", ("g-1", "lin-dev", true)),
+        ]
+        let browser = FakeBrowser()
+        #expect(await runner(backend, browser).run(service: "github_app", chatId: "c") == .connected(account: "lin-dev"))
+        #expect(startBody(backend)?["chatId"]?.string == "c")
+        #expect(backend.connectCalls.filter { $0.path == "/api/connections" }.count == 2)
+        #expect(backend.notified.isEmpty)
+        #expect(browser.opened.count == 1)
+    }
+
+    /// Closed with no repository picked: not connected, and Chat is not told.
+    /// The next tap opens GitHub's page, with no second sign-in.
+    @Test func gitHubLeftHalfwayGoesOnFromItsPage() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("github_app")], [entry("github_app", state: "working", id: "g-1", account: "lin-dev")]]
+        signIn("/api/connections/github_app/start", done: ["connectionId": .string("g-1")], on: backend)
+        backend.replies["/api/connections"] = [accounts("github_app", ("g-1", "lin-dev", false))]
+        let browser = FakeBrowser()
+        var card = runner(backend, browser)
+        card.sleep = { _ in await browser.dismiss() }
+        #expect(await card.run(service: "github_app", chatId: "c") == .failed(String(localized: "Pick repositories on GitHub to finish")))
+        #expect(backend.notified.isEmpty)
+
+        backend.replies["/api/connections"] = [
+            accounts("github_app", ("g-1", "lin-dev", false)), accounts("github_app", ("g-1", "lin-dev", true)),
+        ]
+        #expect(await runner(backend, browser).run(service: "github_app", chatId: "c") == .connected(account: "lin-dev"))
+        #expect(browser.opened.last?.host() == "github.com")
+        #expect(backend.notified.count == 1)
+        #expect(backend.connectCalls.filter { $0.method == "POST" }.count == 1)
+    }
+
+    /// The instance may still answer the count from before the guardian picked
+    /// repositories and closed the page.
+    @Test func gitHubClosedRightAfterPickingStillConnects() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("github_app")], [entry("github_app", state: "working", id: "g-1", account: "lin-dev")]]
+        signIn("/api/connections/github_app/start", done: ["connectionId": .string("g-1")], on: backend)
+        backend.replies["/api/connections"] = [
+            accounts("github_app", ("g-1", "lin-dev", false)), accounts("github_app", ("g-1", "lin-dev", true)),
+        ]
+        let browser = FakeBrowser()
+        var card = runner(backend, browser)
+        card.sleep = { _ in await browser.dismiss() }
+        #expect(await card.run(service: "github_app", chatId: "c") == .connected(account: "lin-dev"))
+    }
+
+    /// Only GitHub has repositories to wait for: a list that cannot be read
+    /// holds no other service back.
+    @Test func anotherServiceConnectsWithNoListToRead() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("google")], [entry("google", state: "working", id: "c-1", account: "lin@example.com")]]
+        signIn("/api/connections/google/start", done: ["connectionId": .string("c-1")], on: backend)
+        #expect(await runner(backend, FakeBrowser()).run(service: "google", chatId: "c") == .connected(account: "lin@example.com"))
+        #expect(!backend.connectCalls.contains { $0.path == "/api/connections" })
+    }
+
+    /// An opened chat's card does not say Connected with no repository picked.
+    @Test func gitHubWithNoRepositoriesKeepsItsButton() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("github_app", state: "working", id: "g-1")]]
+        backend.replies["/api/connections"] = [
+            accounts("github_app", ("g-1", "lin-dev", false)), accounts("github_app", ("g-1", "lin-dev", true)),
+        ]
+        let store = TranscriptStore(sessionId: "c-1", kind: .concierge, backend: backend)
+        let part = MessagePart.ConnectCardPart(service: "github_app", label: "GitHub", connect: .dashboard)
+        await store.checkConnected(part, rowId: "m:0")
+        #expect(store.connectPhases["m:0"] == nil)
+        await store.checkConnected(part, rowId: "m:0")
+        #expect(store.connectPhases["m:0"] == .connected(account: nil))
+    }
+
+    /// Said before that account's repositories are picked.
+    @Test func gitHubReconnectedToAnotherAccountSaysSoFirst() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("github_app", state: "broken", id: "g-1", account: "lin-dev")]]
+        signIn("/api/connections/g-1/start", done: ["connectionId": .string("g-2"), "insteadOf": .string("g-1")], on: backend)
+        backend.replies["/api/connections"] = [accounts("github_app", ("g-1", "lin-dev", true), ("g-2", "work", false))]
+        let browser = FakeBrowser()
+        var openAtList: Bool?
+        backend.beforeConnectReply = { _ in
+            if backend.connectCalls.last?.path == "/api/connections" { openAtList = browser.isOpen }
+        }
+        #expect(await runner(backend, browser).run(service: "github_app", chatId: nil)
+            == .failed(String(localized: "Connected to \("work") instead. \("lin-dev") was not reconnected.")))
+        #expect(backend.connectCalls.filter { $0.path == "/api/connections" }.count == 1)
+        #expect(openAtList == false)
+    }
+
+    @Test func aReconnectToAnotherAccountSaysSo() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("microsoft", state: "broken", id: "m-1", account: "lin@example.com")]]
+        signIn("/api/connections/m-1/start", done: ["connectionId": .string("m-2"), "insteadOf": .string("m-1")], on: backend)
+        backend.replies["/api/connections"] = [accounts("microsoft", ("m-1", "lin@example.com", true), ("m-2", "work@example.com", true))]
+        #expect(await runner(backend, FakeBrowser()).run(service: "microsoft", chatId: nil)
+            == .failed(String(localized: "Connected to \("work@example.com") instead. \("lin@example.com") was not reconnected.")))
+    }
+
+    /// Closing the sign-in stops the card at once, for the next tap.
+    @Test func closingTheSignInStopsTheCard() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("google")]]
+        signIn("/api/connections/google/start", done: [:], on: backend)
+        backend.replies["/api/setups/s-1"] = [ConnectReply(ok: true, body: .object(["state": .object(["status": .string("awaiting-redirect"), "url": .string(page)])]))]
+        let browser = FakeBrowser()
+        var card = runner(backend, browser)
+        card.sleep = { _ in await browser.dismiss() }
+        #expect(await card.run(service: "google", chatId: "c") == .idle)
+        #expect(backend.connectCalls.filter { $0.path == "/api/setups/s-1" }.count == 1)
+        #expect(backend.connectCalls.last?.path == "/api/setups/s-1/cancel", "Settings would take it up, and wake this chat")
+    }
+
+    /// Closed right after signing in, while the instance still finishes.
+    @Test func closingWhileTheInstanceFinishesStillConnects() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("google")], [entry("google", state: "working", id: "c-1", account: "lin@example.com")]]
+        signIn("/api/connections/google/start", done: ["connectionId": .string("c-1")], on: backend)
+        let finishing = ConnectReply(ok: true, body: .object(["state": .object(["status": .string("presenting"), "view": .object(["progress": .bool(true)])])]))
+        backend.replies["/api/setups/s-1"] = [finishing, finishing] + (backend.replies["/api/setups/s-1"] ?? [])
+        let browser = FakeBrowser()
+        var card = runner(backend, browser)
+        card.sleep = { _ in await browser.dismiss() }
+        #expect(await card.run(service: "google", chatId: "c") == .connected(account: "lin@example.com"))
+    }
+
+    /// An account that went away meanwhile is not connected.
+    @Test func gitHubDisconnectedMeanwhileIsNotConnected() async {
+        let backend = FakeBackend()
+        backend.connectorReads = [[entry("github_app")]]
+        signIn("/api/connections/github_app/start", done: ["connectionId": .string("g-1")], on: backend)
+        backend.replies["/api/connections"] = [accounts("github_app", ("g-1", "lin-dev", false)), accounts("github_app")]
+        #expect(await runner(backend, FakeBrowser()).run(service: "github_app", chatId: "c") == .failed(nil))
+    }
+
+    @Test func readsTheSetupFromTheEntry() {
+        let read = MessagePart.ConnectEntry(json: .object(["kind": .string("rome_oauth"), "available": .bool(true), "start": .string("/api/connections/google/start")]))
+        #expect(read == .romeOAuth(url: nil, available: true, unavailableReason: nil, start: "/api/connections/google/start"))
     }
 }
 

@@ -209,6 +209,43 @@ describe("kindEntries", () => {
     expect(bare!.accounts[0]).not.toHaveProperty("communities");
   });
 
+  it("says what Rome reaches of an account, where the guardian limits it", () => {
+    const url = "https://github.com/apps/rome-os/installations/new";
+    const ada = {
+      login: "ada",
+      allRepositories: false,
+      repositories: ["site"],
+      repositoryCount: 4,
+    } as NonNullable<NonNullable<ConnectionView["install"]>["accounts"]>[number];
+    const reach = (
+      install: Partial<ConnectionView["install"]>,
+      status: ConnectionStatus = working,
+    ) =>
+      kindEntries(
+        [
+          account("github_app", "a1", status, {
+            install: { url, installations: 1, accounts: [ada], ...install },
+          }),
+        ],
+        offered,
+      )[0]!.accounts[0]!.reach;
+    expect(reach({})).toEqual({
+      of: "repositories",
+      parts: [{ owner: null, chosen: { names: ["site"], more: 3 } }],
+      change: { url },
+    });
+    // With none picked the status asks for it, and a broken account reaches nothing.
+    expect(reach({ installations: 0, accounts: [] })).toBeUndefined();
+    expect(reach({}, broken)).toBeUndefined();
+
+    const [notion] = kindEntries([account("notion", "n1", working)], offered);
+    expect(notion?.accounts[0]?.reach).toEqual({
+      of: "pages",
+      parts: [],
+      change: { start: "/api/connections/n1/start" },
+    });
+  });
+
   describe("a kind this Rome does not offer, such as a deprecated one", () => {
     const notOffered = { offers: (kind: string) => kind !== "discord" };
 

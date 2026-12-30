@@ -94,7 +94,7 @@ const confirm = Effect.fnUntraced(function* (address: string, credential: Creden
  *  the refusal. `gh` and `git` run in a shell, where Rome adds nothing to their errors. */
 const WHEN_REFUSED = [
   "When gh, git or this action gets one of these two refusals, do not retry.",
-  'On the kind github_app, a repository not found (404, `Could not resolve to a Repository`) most likely does not have Rome\'s GitHub App installed: ask the guardian to add it in [Settings → Connections → GitHub](/settings/connections/github) → "Pick repositories on GitHub".',
+  'On the kind github_app, a repository not found (404, `Could not resolve to a Repository`) most likely does not have Rome\'s GitHub App installed: ask the guardian to add it in [Settings → Connections → GitHub](/settings/connections/github_app) → "Change repositories".',
   "`Resource not accessible by integration` (403) means that the app lacks a permission. system:read_connections says why under githubApp:",
   "(1) needsApproval names the repository's owner: the owner, or an owner of the organization, approves the new permissions at its approveAt page, so give the guardian that link.",
   "(2) The call acts on the guardian's own account, such as creating a gist, and accountPermissions lists that permission: ask the guardian to reconnect GitHub (by repository) in Settings → Connections.",
