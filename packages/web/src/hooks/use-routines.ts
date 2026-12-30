@@ -12,9 +12,11 @@ const LIST_QUERY_KEY = ["routines", "list"] as const;
 // server fields, so the cards always reflect server truth.
 export function useRoutines() {
   const { t } = useTranslation("routines");
-  const query = useQuery({
+  const query = useQuery<Routine[]>({
     queryKey: LIST_QUERY_KEY,
     staleTime: 0,
+    // Settings opens over the page, so a repair there would leave the mark of a broken one.
+    refetchInterval: ({ state }) => (state.data?.some(({ broken }) => broken) ? 5_000 : false),
     queryFn: ({ signal }) =>
       fetchJson<Routine[]>("/api/routines", {
         signal,

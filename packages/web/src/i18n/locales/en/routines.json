@@ -244,8 +244,8 @@
   },
   "broken": {
     "badge": "Needs attention",
-    "ariaLabel": "{{name}}, can't receive its event",
-    "title": "This routine can't receive its event",
+    "ariaLabel": "{{name}}, may not receive its event",
+    "title": "This routine may not receive its event",
     "not_connected": "{{service}} is not connected.",
     "broken": "{{service}} needs reconnecting.",
     "missing_scope": "{{service}} is connected without a permission this needs.",

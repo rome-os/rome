@@ -191,7 +191,7 @@ function RoutineHeader({ routine, t }: { routine: Routine; t: TFunction }) {
   );
 }
 
-// Why the event the routine waits for cannot reach Rome, and where to put it right.
+// Why the event the routine waits for may not reach Rome, and where to put it right.
 function BrokenEventsAlert({ broken, t }: { broken: BrokenEvents; t: TFunction }) {
   return (
     <Alert variant="destructive">

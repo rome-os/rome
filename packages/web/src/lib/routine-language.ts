@@ -61,7 +61,7 @@ export interface Routine {
   // The most recent run, attached by GET /routines so the card can show its
   // status badge (Active / Running / Failed) without a per-card request.
   lastRun?: { status: RoutineRun["status"]; firedAt: string } | null;
-  // Why the event it waits for cannot reach Rome now, while the routine is on: a
+  // Why the event it waits for may not reach Rome now, while the routine is on: a
   // connection that needs the guardian, or what the service said.
   broken?: BrokenEvents;
 }
