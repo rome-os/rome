@@ -408,6 +408,20 @@ export class ConciergeBriefSchedules {
       };
     });
   }
+  /**
+   * Turns on the briefs of an owner who has a routine that is off for no
+   * reason of theirs that Rome kept: no pause, no digest they had paused, no
+   * brief that ever ran. Answers the times they run at, or null when nothing changed.
+   */
+  async startUnlessPaused(owner: string): Promise<string[] | null> {
+    await this.ensure(owner);
+    const migration = (await this.state())?.owners[owner];
+    const row = await this.deps.routines.findByKey(briefRoutineKey(owner));
+    if (!migration || !row || row.enabled || migration.pausedByOwner || migration.old.length)
+      return null;
+    if ((await this.deps.routineRuns.findByRoutineId(row.id, { limit: 1 })).length) return null;
+    return (await this.configure(owner, true)).times;
+  }
   async rezone(owner: string, zone: string): Promise<void> {
     return this.serial(async () => {
       const state = await this.state();

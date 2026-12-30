@@ -63,11 +63,20 @@ A failed source logs its name and contributes no candidates. It does not suppres
 
 ## Connection lifecycle
 
-Rome turns on mail alerts by itself only when a new Gmail or Outlook connection is made. It waits up to two minutes for the mailbox to be ready, turns the alerts on, and says in one line whether that worked. A failure line does not say that alerts are off, because a follow from an earlier connection of the same mailbox outlives a disconnect. It does not try again by itself. When Rome restarts during the wait, alerts stay off and Rome says nothing.
+Rome turns on mail alerts by itself when a new Gmail or Outlook connection is made, and [once for each mailbox connected before that](#mailboxes-connected-before-alerts-started-by-themselves). It waits up to two minutes for the mailbox to be ready, turns the alerts on, and says in one line whether that worked. A failure line does not say that alerts are off, because a follow from an earlier connection of the same mailbox outlives a disconnect. It does not try again by itself. When Rome restarts during the wait, alerts stay off and Rome says nothing.
 
 Retirement keeps an explicit snapshot of queued items' delivery permission; it never revives event subscriptions. An owner's unfollow revokes that snapshot too. Unverifiable historical permissions remain closed.
 
 Turning mail alerts off survives authorization refresh, restart and upgrade, because none of them makes a new connection. Explicit disconnect removes the connection, and connecting again makes a new one and turns alerts on again, even for the same mailbox.
+
+### Mailboxes connected before alerts started by themselves
+
+Such a mailbox, and briefs that an upgrade left paused, get the same defaults as a new one, once. Rome looks after each read of the mailboxes, and `conciergeMailDefaults` keeps what it has settled, so nothing the guardian turns off later comes back on. A mailbox that is broken is settled once it works again.
+
+- **Briefs** start for the guardian once a mailbox works. They stay paused when the guardian paused them, when the digest they replaced was paused, or when a brief ever ran.
+- **Mail alerts** start for the guardian, with alerts and briefs both on, for each mailbox connected before `cutoff` in `conciergeBriefs`. That is when this Rome first ran a version that turns alerts on for new connections. They stay off when the setting is off, when the guardian asked the Concierge to stop them, or when the mailbox was followed at `cutoff` and is not now.
+- **Unknown reasons count as no choice.** An alert turned off from Tasks before `cutoff` left no record, so it starts again.
+- **The guardian is told** in their main chat what is on and how to turn it off. Mail from before the alerts started is not told.
 
 ## Migration and recovery
 
@@ -78,7 +87,7 @@ Briefs replaced the digest, which ran one routine per time of day. The first boo
 - **Paused stays paused.** One paused time beside others that are on is dropped. When every time is paused, briefs are off until the owner turns them on.
 - **The owner is told once,** in their main chat: their briefs' times, and whether those changed.
 
-The new routine is made paused, the old ones are turned off, and only then does the saved choice take effect. An old routine goes once it has no active run, and so does a digest whose owner Rome cannot find. A restart never turns a paused brief on.
+The new routine is made paused, the old ones are turned off, and only then does the saved choice take effect. An old routine goes once it has no active run, and so does a digest whose owner Rome cannot find. A restart never turns a paused brief on, except [once for a pause that nobody chose](#mailboxes-connected-before-alerts-started-by-themselves).
 
 Earlier builds made a paused routine at boot for every owner with a chat, and one for each owner who followed a mailbox. The first boot after that removes each such routine of someone other than the guardian when it is paused, has never run, has no digest behind it and keeps the default times, so turning briefs on later makes the same routine again.
 

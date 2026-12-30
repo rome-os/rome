@@ -53,7 +53,7 @@ export const CONCIERGE_FOLLOWING_ACTIONS = {
   configure: "core:concierge_following_configure",
 } as const;
 /** The Gmail source older versions had through Composio, which Rome's own Gmail replaced. */
-const COMPOSIO_GMAIL = "gmail";
+export const COMPOSIO_GMAIL = "gmail";
 
 /**
  * The services older versions could follow, by the name their follows have,
@@ -121,6 +121,8 @@ export interface ServiceFollowsDeps {
    * action's own context unless a test gives it.
    */
   callingChat?: () => string | null;
+  /** Called after each {@link ServiceFollows.refresh} settled the follows of older versions. */
+  refreshed?: () => Promise<void>;
 }
 
 /** What only the wiring reaches of the follows. */
@@ -806,6 +808,7 @@ export function startServiceFollows(
           log.warn("follows of an older version not taken up", { error: messageOf(error) }),
         );
     }
+    await deps.refreshed?.();
   };
 
   const following: ConciergeFollowing = {
