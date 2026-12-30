@@ -582,9 +582,11 @@ export function createApiHandler(ctx: RomeAppContext): RomeAppApiHandler {
   The host already enforces the app's access mode **before** dispatch: on a
   private app only the guardian reaches the handler, on a shared app the
   guardian and the allow-listed visitors, on a public app anyone. A request
-  that reaches the handler is already authorized to use the app, so the
-  handler needs no access check of its own. In the web UI, `useCaller()` /
-  `getCaller()` from `@rome-os/app-web-sdk` return the same identity.
+  that reaches the handler is already allowed to open the app, so do
+  not check that again. If the request is for an app that people outside will
+  use, also follow `SHARING.md` in the `system:app-lifecycle` skill. In the
+  web UI, `useCaller()` / `getCaller()` from `@rome-os/app-web-sdk` return
+  the same identity.
   Never derive identity from headers yourself — the host strips identity
   headers (`X-Rome-User-Id`, `x-rome-visitor-*`) before dispatch, and on a
   public app any surviving header is attacker-controlled.
