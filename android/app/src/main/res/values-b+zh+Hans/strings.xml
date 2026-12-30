@@ -879,9 +879,11 @@
     <string name="voice_conversation_end">结束语音对话</string>
     <string name="voice_conversation_return">回到语音对话</string>
     <string name="voice_conversation_in_progress">语音对话进行中</string>
-    <string name="voice_conversation_listening">在听</string>
-    <string name="voice_conversation_thinking">在想</string>
-    <string name="voice_conversation_speaking">在说</string>
+    <string name="voice_conversation_connecting">正在接通</string>
+    <string name="voice_conversation_reconnecting">重连中</string>
+    <string name="voice_conversation_hang_up">结束</string>
+    <string name="voice_conversation_fold">收起</string>
+    <string name="voice_conversation_show">展开</string>
     <string name="voice_conversation_muted">已静音</string>
     <string name="voice_conversation_unavailable">现在用不了语音对话</string>
     <string name="voice_conversation_listening_failed">Rome 听不到，语音对话已结束</string>

@@ -17,12 +17,10 @@ class SendPlaceTest {
         assertNull(SendPlace.holds(hasDraft = false, running = true, listening = true))
     }
 
-    @Test fun holdsAVoiceConversationsEnd() {
-        // Talking over Rome stops its turn: the end, not Stop. Typed words still send.
-        assertEquals(Control.End, SendPlace.holds(hasDraft = false, running = true, listening = false, inConversation = true))
+    @Test fun holdsNoStopDuringAVoiceConversation() {
+        // Talking over Rome stops its turn. Typed words still send.
+        assertNull(SendPlace.holds(hasDraft = false, running = true, listening = false, inConversation = true))
         assertEquals(Control.Send, SendPlace.holds(hasDraft = true, running = true, listening = false, inConversation = true))
-        // A double tap on the end does not start voice input, which slides under the finger.
-        assertTrue(SendPlace.dropsTap(Control.Listen, 1_200, SendPlace.Tap(Control.End, atMs = 1_000)))
     }
 
     /** An empty place folds away, so voice input sits at the edge, as on the web and iOS. */

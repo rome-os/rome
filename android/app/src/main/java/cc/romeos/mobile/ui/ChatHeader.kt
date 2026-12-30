@@ -1,10 +1,17 @@
 package cc.romeos.mobile.ui
 
+import android.os.SystemClock
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,11 +36,14 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,9 +52,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -53,9 +67,11 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import cc.romeos.mobile.R
 import cc.romeos.mobile.agent.ActivityLine
@@ -64,6 +80,7 @@ import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.runsOn
 import cc.romeos.mobile.net.ChatSession
 import cc.romeos.mobile.net.ConciergeChat
+import cc.romeos.mobile.voice.Call
 
 /** The Concierge's name, or "Rome" when the guardian named it nothing. */
 @Composable
@@ -145,7 +162,9 @@ private val ROW = 66.dp
  * A Concierge chat's header, floating over the transcript as iOS has it: the drawer button,
  * the mascot in the middle with the Concierge's name on a tag over its lower edge and what it
  * does now in a capsule below, and one capsule with the phone and the overflow menu. The page
- * shows through a fade from the top, so the transcript scrolls under it.
+ * shows through a fade from the top, so the transcript scrolls under it. While a voice
+ * conversation talks in the chat, the avatar grows into its card ([VoiceCallCard]); folded, the
+ * avatar opens the card again, the time takes the name's place, and End the phone's.
  */
 @Composable
 internal fun FloatingChatHeader(
@@ -173,6 +192,10 @@ internal fun FloatingChatHeader(
     onShare: (() -> Unit)? = null,
     /** Starts a voice conversation in the chat; null where none is offered. */
     onCall: (() -> Unit)? = null,
+    /** The voice conversation while it talks in this chat. */
+    call: HeaderCall? = null,
+    /** Shared with the header this one takes the place of; null for its own. */
+    callMotion: CallCardMotion? = null,
     /** The Rome is still opening (what shows is what this phone kept): the drawer button turns. */
     opening: Boolean = false,
     /** An app chat's app icon, drawn at the size given, in place of the mascot; [name] is then the app's. */
@@ -183,8 +206,40 @@ internal fun FloatingChatHeader(
     backs: Boolean = false,
 ) {
     val page = MaterialTheme.colorScheme.background
+    val open = call != null && !call.now.folded
+    val folded = call?.takeIf { it.now.folded }
+    // As it last was, while its card leaves.
+    var lastCall by remember { mutableStateOf(call) }
+    if (call != null) lastCall = call
+    val motion = remember(callMotion) { (callMotion ?: CallCardMotion()).also { it.shown(open) } }
+    LaunchedEffect(motion, open) { motion.move(open) }
+    // End can take the fold button's place, and the phone takes End's: the second tap of a double tap does nothing there.
+    val gaveWay = remember { longArrayOf(-SendPlace.DOUBLE_TAP_MS) }
+    val takesTap = { SystemClock.uptimeMillis() - gaveWay[0] >= SendPlace.DOUBLE_TAP_MS }
+    val phone = when {
+        folded != null -> HeaderPhone(hangsUp = true) {
+            if (takesTap()) {
+                gaveWay[0] = SystemClock.uptimeMillis()
+                folded.end()
+            }
+        }
+        onCall != null -> HeaderPhone(hangsUp = false) { if (takesTap()) onCall() }
+        else -> null
+    }
+    var cardHeight by remember { mutableIntStateOf(0) }
+    val cardShown by remember(motion) { derivedStateOf { motion.growth > 0f } }
+    Box(modifier.fillMaxWidth()) {
+    // Rows fade out before the card: beside it they would show in strips.
+    Spacer(
+        Modifier.matchParentSize().drawBehind {
+            if (motion.growth == 0f) return@drawBehind
+            val foot = cardHeight.toFloat()
+            val fade = Brush.verticalGradient(listOf(page, page.copy(alpha = 0f)), startY = foot - CallCard.GAP.toPx(), endY = foot)
+            drawRect(fade, size = Size(size.width, foot), alpha = motion.growth)
+        },
+    )
     Box(
-        modifier
+        Modifier
             .fillMaxWidth()
             .background(
                 // Nearly the page behind the buttons, then easing out to clear under the
@@ -219,8 +274,18 @@ internal fun FloatingChatHeader(
                     }
                 }
             }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
-                ChatIdentity(name, line, zoomSource = zoomSource, tile = tile, onOpen = onOpenApp ?: { onAgent(AgentTab.Tasks) })
+            // The open card shows both, over the avatar.
+            Box(if (open) Modifier.weight(1f).clearAndSetSemantics { } else Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                ChatIdentity(
+                    name,
+                    line,
+                    zoomSource = zoomSource,
+                    tile = tile,
+                    call = folded?.now,
+                    covered = open,
+                    grown = { motion.growth },
+                    onOpen = if (folded != null) ({ folded.setFolded(false) }) else onOpenApp ?: { onAgent(AgentTab.Tasks) },
+                )
             }
             Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterEnd) {
                 if (onCloseThread != null) {
@@ -228,16 +293,56 @@ internal fun FloatingChatHeader(
                         Icon(RomeIcons.Close, contentDescription = null)
                     }
                 } else if (blank) {
-                    if (onCall != null) {
-                        GlassCircleButton(onClick = onCall, label = stringResource(R.string.voice_conversation)) {
-                            Icon(RomeIcons.Call, contentDescription = null, modifier = Modifier.size(22.dp))
-                        }
-                    }
+                    if (phone != null) GlassCircleButton(onClick = phone.onTap, label = phone.label()) { phone.Glyph() }
                 } else {
-                    ChatHeaderActions(topic, onAgent, chat, actions, onSettings, onShare, onCall)
+                    ChatHeaderActions(topic, onAgent, chat, actions, onSettings, onShare, phone)
                 }
             }
         }
+    }
+    // Over the avatar as it shrinks back too, but only open does the header reach down to its foot.
+    lastCall?.takeIf { open || cardShown }?.let { shown ->
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .layout { measurable, constraints ->
+                    val card = measurable.measure(constraints)
+                    layout(card.width, if (open) card.height else 0) { card.place(0, 0) }
+                }
+                .onSizeChanged { if (it.height > 0) cardHeight = it.height }
+                .statusBarsPadding()
+                .padding(start = CallCard.SIDE_ROOM, end = CallCard.SIDE_ROOM, top = 4.dp, bottom = CallCard.GAP),
+            contentAlignment = Alignment.TopCenter,
+        ) {
+            VoiceCallCard(
+                shown,
+                name,
+                open,
+                motion,
+                onFold = {
+                    gaveWay[0] = SystemClock.uptimeMillis()
+                    shown.setFolded(true)
+                },
+                tile = tile,
+            )
+        }
+    }
+    }
+}
+
+/** What the header's phone does now: starts a voice conversation, or ends the one folded into the avatar. */
+internal class HeaderPhone(val hangsUp: Boolean, val onTap: () -> Unit) {
+    @Composable
+    fun label(): String = stringResource(if (hangsUp) R.string.voice_conversation_end else R.string.voice_conversation)
+
+    @Composable
+    fun Glyph() {
+        Icon(
+            if (hangsUp) RomeIcons.CallEnd else RomeIcons.Call,
+            contentDescription = null,
+            tint = if (hangsUp) MaterialTheme.colorScheme.error else LocalContentColor.current,
+            modifier = Modifier.size(22.dp),
+        )
     }
 }
 
@@ -260,24 +365,40 @@ fun GlassCircleButton(onClick: () -> Unit, label: String, content: @Composable (
  * The Concierge's identity in the middle of the header: a round avatar with the mascot, a
  * small name tag over its lower edge, and while it does something, the status in a capsule
  * of its own below. A tap opens the Agent page. An app chat shows its app's icon ([tile]), and
- * a tap opens the app.
+ * a tap opens the app. A voice conversation folded into it ([call]) shows its time in the name's
+ * place, and a tap opens its card.
  */
 @Composable
-fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = null, tile: (@Composable (Dp) -> Unit)? = null, onOpen: () -> Unit) {
+internal fun ChatIdentity(
+    name: String,
+    line: ActivityLine?,
+    zoomSource: ChatStore? = null,
+    tile: (@Composable (Dp) -> Unit)? = null,
+    call: Call? = null,
+    /** Its card is open over the avatar, where nothing moves meanwhile. */
+    covered: Boolean = false,
+    /** How far a call's card has grown over the avatar: the capsules, wider than the avatar, leave as it starts. */
+    grown: () -> Float = { 0f },
+    onOpen: () -> Unit,
+) {
     val title = line?.let { activityTitle(it) }
     val count = if (line is ActivityLine.Tasks && line.more > 0) " +${line.more}" else ""
     // Each tap pokes the mascot as the Agent page opens, as on iOS.
     var pokes by remember { mutableIntStateOf(0) }
+    val callWords = call?.let { callWords(it, inCard = false) }
+    val showCall = stringResource(R.string.voice_conversation_show)
+    val capsules = Modifier.graphicsLayer { alpha = (1f - grown() * 12f).coerceAtLeast(0f) }
     // One element for TalkBack, as on iOS: "name, status", a button.
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clickable(role = Role.Button, interactionSource = null, indication = null) {
-                pokes += 1
+                if (call == null) pokes += 1
                 onOpen()
             }
             .clearAndSetSemantics {
-                contentDescription = if (title == null) name else "$name, $title$count"
+                contentDescription = if (call != null) showCall else if (title == null) name else "$name, $title$count"
+                if (callWords != null) stateDescription = callWords
                 role = Role.Button
                 heading()
                 onClick { onOpen(); true }
@@ -289,17 +410,16 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
             if (tile != null) {
                 AppAvatar(AgentZoom.avatarSize, avatar, tile)
             } else {
-                MascotAvatar(AgentZoom.avatarSize, busy = line?.busy == true, modifier = avatar, pokes = pokes)
+                MascotAvatar(AgentZoom.avatarSize, busy = line?.busy == true && call == null && !covered, modifier = avatar, pokes = pokes)
             }
         }
-        Capsule(Modifier.offset(y = (-6).dp)) {
-            Text(
-                name,
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 120.dp).padding(horizontal = 8.dp, vertical = 2.dp),
-            )
+        Capsule(capsules.offset(y = (-6).dp)) {
+            val tag = Modifier.widthIn(max = 120.dp).padding(horizontal = 8.dp, vertical = 2.dp)
+            if (call != null) {
+                CallLine(call, inCard = false, MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.tertiary), tag)
+            } else {
+                Text(name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = tag)
+            }
         }
         if (line != null && title != null) {
             val busy = line.busy
@@ -308,7 +428,7 @@ fun ChatIdentity(name: String, line: ActivityLine?, zoomSource: ChatStore? = nul
             } else {
                 1f
             }
-            Capsule(Modifier.offset(y = (-2).dp)) {
+            Capsule(capsules.offset(y = (-2).dp)) {
                 val style = MaterialTheme.typography.labelMedium.copy(color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = pulse))
                 Row(Modifier.widthIn(max = 260.dp).padding(horizontal = 10.dp, vertical = 4.dp)) {
                     Text(
@@ -340,7 +460,8 @@ private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Un
 }
 
 /**
- * The header's right: one glass capsule with a phone, where a voice conversation can start, and
+ * The header's right: one glass capsule with a phone, where a voice conversation can start or its
+ * folded card can end, and
  * ⋮, one menu under the topic chat's name: Tasks and Outputs, then apart what is done to the chat,
  * its Settings, Share and what its row in the drawer offers ([rowActions]).
  */
@@ -352,9 +473,12 @@ internal fun ChatHeaderActions(
     actions: TopicActions? = null,
     onSettings: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
-    onCall: (() -> Unit)? = null,
+    phone: HeaderPhone? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
+    // As it last was, while it leaves.
+    var lastPhone by remember { mutableStateOf(phone) }
+    if (phone != null) lastPhone = phone
     Surface(
         shape = RoundedCornerShape(50),
         color = surfaceColors().glass,
@@ -362,10 +486,16 @@ internal fun ChatHeaderActions(
         border = BorderStroke(0.5.dp, surfaceColors().hair),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (onCall != null) {
-                IconButton(onClick = onCall, modifier = Modifier.size(44.dp)) {
-                    Icon(RomeIcons.Call, contentDescription = stringResource(R.string.voice_conversation), modifier = Modifier.size(22.dp))
-                }
+            // It makes room for the call's card, and takes its place again, along with the card.
+            AnimatedVisibility(
+                visible = phone != null,
+                enter = expandHorizontally(CallCardMotion.spec(IntSize.VisibilityThreshold)) + fadeIn(CallCardMotion.spec()),
+                exit = shrinkHorizontally(CallCardMotion.spec(IntSize.VisibilityThreshold)) + fadeOut(CallCardMotion.spec()),
+            ) {
+                val shown = lastPhone ?: return@AnimatedVisibility
+                val label = shown.label()
+                val spoken = if (phone != null) Modifier.semantics { contentDescription = label } else Modifier.clearAndSetSemantics { }
+                IconButton(onClick = { phone?.onTap?.invoke() }, modifier = spoken.size(44.dp)) { shown.Glyph() }
             }
             Box {
                 IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {

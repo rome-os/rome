@@ -52,8 +52,6 @@ internal class FakeAudio : ConversationAudio {
         if (refuses) throw IOException("in a phone call")
         log += "resume"
     }
-    override val microphoneLevel = 0.25f
-    override val replyLevel = 0.75f
     override fun close() { log += "close" }
 }
 

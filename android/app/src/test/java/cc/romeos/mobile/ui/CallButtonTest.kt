@@ -5,12 +5,18 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
@@ -19,10 +25,12 @@ import cc.romeos.mobile.chat.Workspace
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
 import cc.romeos.mobile.voice.AudioInterruptions
+import cc.romeos.mobile.voice.ConversationConnection
 import cc.romeos.mobile.voice.ConversationControl
 import cc.romeos.mobile.voice.ConversationPhone
 import cc.romeos.mobile.voice.FakeAudio
 import cc.romeos.mobile.voice.VoiceWire
+import java.time.Duration
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,8 +57,9 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowSystemClock
 
-/** The phone in a chat's header, which the message field answers. */
+/** The phone in a chat's header, which the message field answers, and the card it opens. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w411dp-h891dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -62,6 +71,15 @@ class CallButtonTest {
     @Volatile private var heard = "last words"
     /** What each socket was told, by its path. */
     private val told = CopyOnWriteArrayList<Pair<String, String>>()
+
+    @Volatile private var conversation: WebSocket? = null
+    @Volatile private var answers = true
+
+    /** Rome goes away, and does not answer again. */
+    private fun lose() {
+        answers = false
+        conversation!!.close(1011, null)
+    }
 
     private fun socket(path: String, onText: (WebSocket, String) -> Unit) = MockResponse.Builder().webSocketUpgrade(object : WebSocketListener() {
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -82,7 +100,10 @@ class CallButtonTest {
                             rome.send("""{"type":"ended"}""")
                         }
                     }
-                    CONVERSATION -> return socket(path) { rome, text -> if ("start" in text) rome.send("""{"type":"ready","sampleRate":24000}""") }
+                    CONVERSATION -> return socket(path) { rome, text ->
+                        conversation = rome
+                        if ("start" in text && answers) rome.send("""{"type":"ready","sampleRate":24000}""")
+                    }
                     "/api/voice-conversation", "/api/voice-input" -> """{"available":true}"""
                     "/api/concierge/chats" -> """{"chats":[{"id":"main","main":true}]}"""
                     "/api/chat/sessions" -> "[]"
@@ -112,7 +133,7 @@ class CallButtonTest {
         override fun hide() = Unit
     }
 
-    /** Moves the clock by hand: the waveform and the conversation's capsule never rest. */
+    /** Moves the clock by hand: the waveform never rests. */
     private fun frames(ms: Long = 500) {
         shadowOf(Looper.getMainLooper()).idle()
         compose.mainClock.advanceTimeBy(ms)
@@ -147,7 +168,7 @@ class CallButtonTest {
             host.get().setContent {
                 RomeTheme {
                     ChatScreen(store, space, header = { modifier, onCloseThread, onShare, onCall ->
-                        FloatingChatHeader("Rome", null, null, onMenu = {}, onAgent = {}, modifier = modifier, onCloseThread = onCloseThread, onShare = onShare, onCall = onCall)
+                        FloatingChatHeader("Rome", null, null, onMenu = {}, onAgent = {}, modifier = modifier, onCloseThread = onCloseThread, onShare = onShare, onCall = onCall, call = space.headerCall(store))
                     })
                 }
             }
@@ -192,6 +213,70 @@ class CallButtonTest {
         item("Attachment").assertIsEnabled()
         tap("Attachment")
         item("Files").assertExists()
+    }
+
+    /** Starts a voice conversation that Rome answered. */
+    private fun call(space: Workspace) {
+        tap("Voice conversation")
+        waitFor { space.calls!!.call.value.startedAt != null }
+    }
+
+    @Test fun theHeaderHoldsTheCallAndTheFieldNone() = inChat { space ->
+        call(space)
+        item("End the voice conversation").assertIsDisplayed()
+        compose.onNodeWithText("00:00", useUnmergedTree = true).assertIsDisplayed()
+        // The header's buttons stay in use beside the card.
+        item("Open menu").assertIsDisplayed()
+        item("More options").assertIsDisplayed()
+        tap("Mute")
+        assertTrue(space.calls!!.call.value.muted)
+        item("Unmute").assertIsDisplayed()
+        tap("Fold the call")
+        compose.onNodeWithText("Muted", useUnmergedTree = true).assertIsDisplayed()
+        item("Unmute").assertDoesNotExist()
+        tap("Show the call")
+        assertFalse(space.calls.call.value.folded)
+        tap("Unmute")
+        tap("End the voice conversation")
+        assertFalse(space.calls.call.value.active)
+        item("Voice conversation").assertExists()
+        item("Show the call").assertDoesNotExist()
+        item("Rome").assertIsDisplayed()
+    }
+
+    @Test fun aLostConnectionSaysSoOpenAndFolded() = inChat { space ->
+        call(space)
+        lose()
+        waitFor { space.calls!!.call.value.connection == ConversationConnection.Reconnecting }
+        compose.onNodeWithText("Reconnecting", useUnmergedTree = true).assertIsDisplayed()
+        tap("Fold the call")
+        compose.onNodeWithText("Reconnecting", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun typingFoldsTheCardAndOpeningItLeavesTheField() = inChat { space ->
+        call(space)
+        val field = compose.onNode(hasSetTextAction())
+        field.performClick()
+        frames()
+        assertTrue(space.calls!!.call.value.folded)
+        field.assertIsFocused()
+        item("Show the call").performTouchInput { click() }
+        frames()
+        assertFalse(space.calls.call.value.folded)
+        field.assertIsNotFocused()
+    }
+
+    @Test fun aDoubleTapOnTheFoldButtonDoesNotHangUp() = inChat { space ->
+        call(space)
+        tap("Fold the call")
+        tap("End the voice conversation")
+        assertTrue(space.calls!!.call.value.active)
+        ShadowSystemClock.advanceBy(Duration.ofSeconds(1))
+        tap("End the voice conversation")
+        assertFalse(space.calls.call.value.active)
+        // Nor does one on End start another.
+        tap("Voice conversation")
+        assertFalse(space.calls.call.value.active)
     }
 
     /** During a hold the finger decides what happens to the words. */

@@ -894,9 +894,12 @@
     <string name="voice_conversation_end">End the voice conversation</string>
     <string name="voice_conversation_return">Back to the voice conversation</string>
     <string name="voice_conversation_in_progress">Voice conversation in progress</string>
-    <string name="voice_conversation_listening">Listening</string>
-    <string name="voice_conversation_thinking">Thinking</string>
-    <string name="voice_conversation_speaking">Speaking</string>
+    <string name="voice_conversation_connecting">Connecting</string>
+    <string name="voice_conversation_reconnecting">Reconnecting</string>
+    <!-- Under the call card's red button. -->
+    <string name="voice_conversation_hang_up">End</string>
+    <string name="voice_conversation_fold">Fold the call</string>
+    <string name="voice_conversation_show">Show the call</string>
     <string name="voice_conversation_muted">Muted</string>
     <string name="voice_conversation_unavailable">Voice conversation is not available right now</string>
     <string name="voice_conversation_listening_failed">Rome could not listen. The voice conversation ended</string>
