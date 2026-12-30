@@ -1437,7 +1437,7 @@ describe("ToolWorkspace tab icons", () => {
         ?.getAttribute("class");
     expect(iconOf("Tasks")).toContain("lucide-list-checks");
     expect(iconOf("Trace")).toContain("lucide-list-tree");
-    expect(iconOf("Outputs")).toContain("lucide-file-output");
+    expect(iconOf("Outputs")).toContain("lucide-files");
 
     await user.click(screen.getByRole("button", { name: "All tabs" }));
     const items = screen.getAllByRole("menuitem");

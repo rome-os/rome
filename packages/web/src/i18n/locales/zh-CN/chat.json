@@ -299,9 +299,9 @@
     "sessionModel": "会话模型：{{model}}",
     "sessionModelWithEffort": "会话模型：{{model}}，推理强度：{{effort}}",
     "more": "更多操作",
-    "archive": "归档对话",
+    "archive": "归档",
     "unarchive": "取消归档",
-    "delete": "删除对话",
+    "delete": "删除",
     "deleteConfirm": "永久删除该对话？此操作无法撤销。"
   },
   "archived": {
@@ -1045,6 +1045,7 @@
   },
   "chatHeader": {
     "menu": "聊天菜单",
+    "share": "分享",
     "project": "项目 · {{name}}",
     "nextModel": "下次回答：{{model}}"
   },
