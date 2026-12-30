@@ -133,7 +133,7 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe("quickTasks", () => {
-  it("lists what needs you, runs or checks back later, and no ended task or other row", () => {
+  it("lists what needs you, runs, checks back later, then is scheduled, and no ended task or other row", () => {
     const listed = quickTasks([
       {
         key: "later",
@@ -156,28 +156,32 @@ describe("quickTasks", () => {
       { key: "needs_you", items: [task("ask", "needs_you")] },
       {
         key: "scheduled",
-        items: [{ kind: "brief", times: ["09:00"], enabled: true, nextAt: null }],
+        items: [
+          { kind: "brief", times: ["09:00"], enabled: true, nextAt: null },
+          { ...task("daily", "later"), schedule: { at: "10:00", days: null } },
+        ],
       },
       { key: "ended", items: ["a", "b", "c", "d"].map((id) => task(id, "ended")) },
     ]);
-    expect(listed.map((item) => item.task.id)).toEqual(["ask", "run", "ci"]);
+    expect(listed.map((item) => item.task.id)).toEqual(["ask", "run", "ci", "daily"]);
   });
 
-  it("stops at six, the later ones first to go", () => {
+  it("stops at six, the scheduled ones first to go", () => {
     const many = (prefix: string, status: "needs_you" | "active" | "later", count: number) =>
       Array.from({ length: count }, (_, i) => task(`${prefix}${i}`, status));
     const listed = quickTasks([
       { key: "needs_you", items: many("ask", "needs_you", 2) },
-      { key: "active", items: many("run", "active", 3) },
-      { key: "later", items: many("later", "later", 5) },
+      { key: "active", items: many("run", "active", 2) },
+      { key: "later", items: many("later", "later", 1) },
+      { key: "scheduled", items: many("daily", "later", 3) },
     ]);
     expect(listed.map((item) => item.task.id)).toEqual([
       "ask0",
       "ask1",
       "run0",
       "run1",
-      "run2",
       "later0",
+      "daily0",
     ]);
   });
 });

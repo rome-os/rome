@@ -236,7 +236,7 @@
       "modelNotDefault": "模型：{{model}}，不是默认",
       "openTasks": "全部任务",
       "openOutputs": "全部产出",
-      "noTasks": "没有等你、进行中或稍后继续的任务。",
+      "noTasks": "没有等你、进行中、稍后继续或定时的任务。",
       "otherOutputs": "目前只有过程文件，可以在「全部产出」里查看。",
       "saving": "正在保存…",
       "saved": "已保存"
