@@ -24,7 +24,12 @@ const ME = "me@gmail.com";
 
 /** A Rome whose upgrade left the guardian's briefs paused and an old Gmail not followed. */
 async function setup(
-  options: { plan?: Record<string, unknown>; legacyFollows?: unknown[]; language?: string } = {},
+  options: {
+    plan?: Record<string, unknown>;
+    legacyFollows?: unknown[];
+    offers?: unknown[];
+    language?: string;
+  } = {},
 ) {
   const { db, close } = createTestDb();
   closes.push(close);
@@ -39,6 +44,7 @@ async function setup(
         cutoff: CUTOFF,
         unusedBriefsRemoved: true,
         legacyFollowing: { follows: options.legacyFollows ?? [] },
+        legacySuggestions: { offers: options.offers ?? [] },
         owners: {
           guardian: {
             phase: "active",
@@ -149,6 +155,7 @@ async function setup(
     briefsOn: async () => (await routines.findById(routineId))?.enabled,
     briefs,
     settings,
+    store,
     mailboxes,
     connectedAt,
     watch,
@@ -269,6 +276,46 @@ describe("what the guardian turned off", () => {
       expect(await s.followed()).toEqual([]);
       expect(await s.briefsOn()).toBe(true);
     }
+  });
+
+  it("keeps alerts off after a follow asked for in chat and stopped from Tasks", async () => {
+    const s = await setup();
+    await s.executions.create({
+      actionName: "core:concierge_follow",
+      status: "success",
+      args: { source: "google" },
+      createdAt: OLD,
+    });
+    for (let i = 0; i < 60; i++)
+      await s.executions.create({ actionName: "core:concierge_follow", status: "error" });
+    await s.refresh();
+    expect(await s.followed()).toEqual([]);
+  });
+
+  it("keeps alerts off after an answer to the card that offered them, and not after none", async () => {
+    for (const [outcome, followed] of [
+      ["skipped", []],
+      ["accepted", []],
+      ["open", [GMAIL]],
+    ] as const) {
+      const s = await setup({ offers: [{ connectionId: "c-google", outcome }] });
+      await s.refresh();
+      expect(await s.followed()).toEqual(followed);
+    }
+  });
+
+  it("starts alerts as new ones when the choice was about another mailbox", async () => {
+    const other = "other@gmail.com";
+    const s = await setup({
+      legacyFollows: [{ source: "google", target: other, account: other, kinds: ["new_mail"] }],
+    });
+    s.settings.set("conciergeFollowSettings", {
+      guardian: { google: { now: false, digest: true, off: true, target: other, chat: "topic" } },
+    });
+    await s.refresh();
+    expect(await s.followed()).toEqual([GMAIL]);
+    const { follows } = await readFollowing(s.store);
+    expect(follows.guardian?.google?.chat).toBeNull();
   });
 
   it("starts alerts when only another member stopped theirs, or the stop failed", async () => {

@@ -23,6 +23,12 @@ interface Settled {
   mailboxes: string[];
 }
 
+/** A mailbox connected before connecting one turned on its alerts. */
+interface Older {
+  id: string;
+  mailbox: WatchSource;
+}
+
 export interface MailDefaultsDeps {
   settings: Pick<SettingsRepository, "get" | "set">;
   sources: Pick<WatchSources, "read">;
@@ -57,42 +63,45 @@ function turnedOn(
 
 /** Call the returned function after each read of the mailboxes. Calls take turns, and none throws. */
 export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> {
-  const { settings, briefs, service } = deps;
+  const { settings, briefs, service, executions } = deps;
 
-  /** The services whose mail the guardian followed and then stopped, as far as Rome kept it. */
-  const stoppedSources = async (state: BriefScheduleState): Promise<Set<string>> => {
-    const unfollows = await deps.executions.findByAction(CONCIERGE_FOLLOWING_ACTIONS.unfollow);
-    const before = settingsOfLegacyFollows(state.legacyFollowing, null)[GUARDIAN_OWNER] ?? {};
-    const names = [
-      ...Object.keys(before).map((key) => key.split(":", 1)[0]),
-      ...unfollows
-        .filter(
-          ({ status, actor }) =>
-            status === "success" &&
-            (sessionOwnerKey(actor as SessionActor | undefined) ?? GUARDIAN_OWNER) ===
-              GUARDIAN_OWNER,
-        )
-        .map(({ args }) => (args as { source?: string } | null)?.source),
-    ];
-    return new Set(
-      names.flatMap((name) => (name === COMPOSIO_GMAIL ? "google" : name ? name : [])),
+  /**
+   * Whether the guardian chose about this mailbox before, as far as Rome kept
+   * it. One they followed once and do not follow now is one they stopped,
+   * since a stop from Tasks leaves no record of its own.
+   */
+  const chosen = async ({ id, mailbox }: Older, state: BriefScheduleState): Promise<boolean> => {
+    const { follows } = await readFollowing(settings);
+    const legacy = settingsOfLegacyFollows(state.legacyFollowing, null);
+    const kept = [follows, legacy].flatMap((each) =>
+      Object.entries(each[GUARDIAN_OWNER] ?? {}).map(([key, { target }]) => ({
+        source: key.split(":", 1)[0],
+        target,
+      })),
     );
-  };
-
-  /** Follows the mailbox unless the guardian has a say on it already. Answers whether it did. */
-  const follow = async (
-    { source, account }: WatchSource,
-    stopped: ReadonlySet<string>,
-  ): Promise<boolean> => {
-    const mine = (await readFollowing(settings)).follows[GUARDIAN_OWNER] ?? {};
-    const decided = Object.entries(mine).some(
-      ([key, setting]) =>
-        key.split(":", 1)[0] === source &&
-        (setting.off || setting.target?.toLowerCase() === account?.toLowerCase()),
+    const { follow, unfollow } = CONCIERGE_FOLLOWING_ACTIONS;
+    const asked = (
+      await Promise.all([follow, unfollow].map((name) => executions.findByAction(name, 10_000)))
+    )
+      .flat()
+      .filter(
+        ({ status, actor }) =>
+          status === "success" &&
+          (sessionOwnerKey(actor as SessionActor | undefined) ?? GUARDIAN_OWNER) === GUARDIAN_OWNER,
+      )
+      .map(({ args }) => (args ?? {}) as { source?: string; target?: string });
+    const about = ({ source, target }: { source?: string; target?: string }) =>
+      (source === COMPOSIO_GMAIL ? "google" : source) === mailbox.source &&
+      (!target || target.toLowerCase() === mailbox.account?.toLowerCase());
+    // The card that offered alerts on connecting, before they started by themselves.
+    const { offers } = (state.legacySuggestions ?? {}) as {
+      offers?: { connectionId?: string; outcome?: string }[];
+    };
+    const answered = offers?.some(
+      ({ connectionId, outcome }) =>
+        connectionId === id && (outcome === "skipped" || outcome === "accepted"),
     );
-    if (decided || stopped.has(source)) return false;
-    await service.following.follow({ source, target: account });
-    return true;
+    return answered === true || [...kept, ...asked].some(about);
   };
 
   const run = async (): Promise<void> => {
@@ -104,7 +113,7 @@ export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> 
       mailboxes: [],
     };
     // A mailbox connected after `cutoff` had its alerts turned on by connecting it.
-    const older = ready.flatMap((mailbox) => {
+    const older = ready.flatMap((mailbox): Older[] => {
       const id = mailbox.connectionId;
       const at = id && deps.connectedAt(id);
       return id && at && at.getTime() < state.cutoff && !settled.mailboxes.includes(id)
@@ -113,13 +122,23 @@ export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> 
     });
     if (settled.briefs && older.length === 0) return;
 
+    const chatId = await service.ensureChatId(GUARDIAN_OWNER);
     const briefTimes = settled.briefs ? null : await briefs.startUnlessPaused(GUARDIAN_OWNER);
-    const stopped = await stoppedSources(state);
     const mailboxes = [...settled.mailboxes];
     const followed: string[] = [];
     for (const { id, mailbox } of older) {
       try {
-        if (await follow(mailbox, stopped)) followed.push(mailbox.label);
+        if (!(await chosen({ id, mailbox }, state))) {
+          // As connecting it does, whatever a mailbox it takes over was set to.
+          await service.following.follow({
+            source: mailbox.source,
+            target: mailbox.account,
+            kinds: { new_mail: true },
+            delivery: { now: true, digest: true },
+            chatId,
+          });
+          followed.push(mailbox.label);
+        }
         mailboxes.push(id);
       } catch (error) {
         log.warn("mail alerts not turned on, tried again later", {
@@ -135,7 +154,7 @@ export function createMailDefaults(deps: MailDefaultsDeps): () => Promise<void> 
       mailboxes: followed.length,
     });
     const language = await service.language().catch(() => null);
-    await service.sayAsRome(await service.ensureChatId(GUARDIAN_OWNER), {
+    await service.sayAsRome(chatId, {
       type: "text",
       content: turnedOn(language, briefTimes, followed),
     });
