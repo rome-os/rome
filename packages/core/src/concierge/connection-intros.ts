@@ -117,11 +117,9 @@ function introText(label: string, intro: ConnectionIntro, language: string | nul
 export class ConnectionIntros {
   readonly #deps: ConnectionIntrosDeps;
   #writes: Promise<unknown> = Promise.resolve();
-  /** The chats Rome itself tells of a kind it waits for: how many waits run,
-   *  and until when one that ended counts. */
-  readonly #telling = new Map<string, { waits: number; until: number }>();
-  /** The accounts waited for, each with the chat it is for. */
-  readonly #waits = new Set<string>();
+  /** The chats Rome itself tells of a kind it waits for: the connections it
+   *  waits for now, and until when one that is done counts. */
+  readonly #telling = new Map<string, { waits: Set<string>; until: number }>();
 
   constructor(deps: ConnectionIntrosDeps) {
     this.#deps = deps;
@@ -199,7 +197,12 @@ export class ConnectionIntros {
    *  a client that saw it connect has nothing to tell. */
   tells(chatId: string, kind: string): boolean {
     const telling = this.#telling.get(`${chatId} ${kind}`);
-    return telling !== undefined && (telling.waits > 0 || this.#now() < telling.until);
+    if (!telling) return false;
+    const { stillConnected } = this.#deps;
+    return (
+      this.#now() < telling.until ||
+      [...telling.waits].some((connectionId) => stillConnected({ kind, connectionId }))
+    );
   }
 
   /**
@@ -212,15 +215,13 @@ export class ConnectionIntros {
     const { reach, stillConnected } = this.#deps;
     const { kind, connectionId } = account;
     if (!connectionId || kind !== reach?.kind) return true;
-    // The first wait introduces the account; a later sign-in to it adds nothing.
-    const wait = `${fromChat} ${connectionId}`;
-    if (this.#waits.has(wait)) return false;
-    this.#waits.add(wait);
     for (const [key, { waits, until }] of this.#telling)
-      if (waits === 0 && this.#now() >= until) this.#telling.delete(key);
+      if (waits.size === 0 && this.#now() >= until) this.#telling.delete(key);
     const key = `${fromChat} ${kind}`;
-    const telling = this.#telling.get(key) ?? { waits: 0, until: 0 };
-    telling.waits += 1;
+    const telling = this.#telling.get(key) ?? { waits: new Set(), until: 0 };
+    // The first wait introduces the account; a later sign-in to it adds nothing.
+    if (telling.waits.has(connectionId)) return false;
+    telling.waits.add(connectionId);
     this.#telling.set(key, telling);
     const soon = this.#now() + REACH_SOON_MS;
     let answered = false;
@@ -236,8 +237,7 @@ export class ConnectionIntros {
         await this.#sleep(late ? REACH_LATER_POLL_MS : READY_POLL_MS);
       }
     } finally {
-      this.#waits.delete(wait);
-      telling.waits -= 1;
+      telling.waits.delete(connectionId);
       if (reached) telling.until = this.#now() + TOLD_MS;
     }
   }
