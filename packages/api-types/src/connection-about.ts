@@ -339,7 +339,7 @@ const ABOUT: Readonly<Record<string, Written>> = {
         "React when something happens there, without being a repository admin",
         "Pick those repositories on GitHub right after connecting; access renews by itself every 8 hours",
       ],
-      note: "You approve access on GitHub; you can disconnect here anytime. To remove Rome on GitHub too, open GitHub's Settings → Applications.",
+      note: "You approve access on GitHub; you can disconnect here anytime. To remove Rome on GitHub too, open GitHub's Settings → Applications, or your organization's Settings → GitHub Apps.",
     },
     "zh-CN": {
       summary: "Rome 以你的身份处理仓库、issue 和 pull request，并响应其中的变化。",
@@ -348,7 +348,7 @@ const ABOUT: Readonly<Record<string, Written>> = {
         "这些仓库里发生变化时作出响应，不需要你是仓库管理员",
         "连接后接着在 GitHub 上选好仓库；访问权限每 8 小时自动续期",
       ],
-      note: "你在 GitHub 上授权访问，随时可以在这里断开。要把 Rome 从 GitHub 上也移除，请打开 GitHub 的 Settings → Applications。",
+      note: "你在 GitHub 上授权访问，随时可以在这里断开。要把 Rome 从 GitHub 上也移除，请打开 GitHub 的 Settings → Applications，或组织的 Settings → GitHub Apps。",
     },
     "zh-TW": {
       summary: "Rome 以你的身分處理儲存庫、issue 和 pull request，並回應其中的變化。",
@@ -357,7 +357,7 @@ const ABOUT: Readonly<Record<string, Written>> = {
         "這些儲存庫裡發生變化時做出回應，不需要你是儲存庫管理員",
         "連線後接著在 GitHub 上選好儲存庫；存取權限每 8 小時自動續期",
       ],
-      note: "你在 GitHub 上授權存取，隨時可以在這裡中斷連線。要把 Rome 從 GitHub 上也移除，請開啟 GitHub 的 Settings → Applications。",
+      note: "你在 GitHub 上授權存取，隨時可以在這裡中斷連線。要把 Rome 從 GitHub 上也移除，請開啟 GitHub 的 Settings → Applications，或組織的 Settings → GitHub Apps。",
     },
   },
   google: {

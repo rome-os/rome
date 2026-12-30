@@ -108,7 +108,8 @@ export interface ReachPart {
   /** Named only when there are several. */
   owner: string | null;
   /** Everything, or the first few names and how many more. `more` is null when
-   *  there are more but not counted, and `names` when the service named none. */
+   *  there are more but not counted, and `names` when the service named none.
+   *  `names` is empty when nothing is shared, and holds "" for an untitled page. */
   chosen: "all" | { names: string[] | null; more: number | null };
 }
 
@@ -140,8 +141,8 @@ export interface AccountEntry {
   /** How to open a chat with the account, where its platform has a link. */
   chatLink?: ChatLink;
   /** What Rome reaches of the account, for a kind whose guardian limits it.
-   *  Absent on a broken account, and while nothing is reached, which `status`
-   *  says. */
+   *  Absent on a broken account, and for a GitHub App installed nowhere, which
+   *  `status` says. */
   reach?: AccountReach;
   /** What the account lets the agent do, for a kind whose lines name the
    *  account, as "Reply when people message @rome_bot". A client that
