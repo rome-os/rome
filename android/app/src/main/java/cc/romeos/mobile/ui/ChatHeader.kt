@@ -63,6 +63,7 @@ import cc.romeos.mobile.agent.AgentTab
 import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.runsOn
 import cc.romeos.mobile.net.ChatSession
+import cc.romeos.mobile.net.ConciergeChat
 
 /** The Concierge's name, or "Rome" when the guardian named it nothing. */
 @Composable
@@ -147,7 +148,7 @@ private val ROW = 66.dp
  * shows through a fade from the top, so the transcript scrolls under it.
  */
 @Composable
-fun FloatingChatHeader(
+internal fun FloatingChatHeader(
     name: String,
     line: ActivityLine?,
     /** A topic chat's name, atop the overflow menu; null in the main Chat. */
@@ -161,7 +162,12 @@ fun FloatingChatHeader(
     zoomSource: ChatStore? = null,
     /** A reply waits unread in another chat of the drawer: an orange dot on its button. */
     menuDot: Boolean = false,
-    /** The chat's Settings, in the overflow menu; null while the chat has none to show (a blank new chat). */
+    /** A new topic chat before its first message: there is no chat yet to act on, so the right holds the phone alone. */
+    blank: Boolean = false,
+    /** The chat as the drawer lists it, whose row's choices the overflow menu has too, done by [actions]; null while not listed. */
+    chat: ConciergeChat? = null,
+    actions: TopicActions? = null,
+    /** The chat's Settings, in the overflow menu; null while the chat has none to show (an archived chat). */
     onSettings: (() -> Unit)? = null,
     /** Opens share mode, in the overflow menu; null while the chat has nothing to share. */
     onShare: (() -> Unit)? = null,
@@ -221,8 +227,14 @@ fun FloatingChatHeader(
                     GlassCircleButton(onClick = onCloseThread, label = stringResource(R.string.close_reply_chain)) {
                         Icon(RomeIcons.Close, contentDescription = null)
                     }
+                } else if (blank) {
+                    if (onCall != null) {
+                        GlassCircleButton(onClick = onCall, label = stringResource(R.string.voice_conversation)) {
+                            Icon(RomeIcons.Call, contentDescription = null, modifier = Modifier.size(22.dp))
+                        }
+                    }
                 } else {
-                    ChatHeaderActions(topic, onAgent, onSettings, onShare, onCall)
+                    ChatHeaderActions(topic, onAgent, chat, actions, onSettings, onShare, onCall)
                 }
             }
         }
@@ -329,12 +341,15 @@ private fun Capsule(modifier: Modifier = Modifier, content: @Composable () -> Un
 
 /**
  * The header's right: one glass capsule with a phone, where a voice conversation can start, and
- * ⋮, one menu with Tasks, Outputs, the chat's Settings and Share, under the topic chat's name.
+ * ⋮, one menu under the topic chat's name: Tasks and Outputs, then apart what is done to the chat,
+ * its Settings, Share and what its row in the drawer offers ([rowActions]).
  */
 @Composable
-fun ChatHeaderActions(
+internal fun ChatHeaderActions(
     topic: String?,
     onAgent: (AgentTab) -> Unit,
+    chat: ConciergeChat? = null,
+    actions: TopicActions? = null,
     onSettings: (() -> Unit)? = null,
     onShare: (() -> Unit)? = null,
     onCall: (() -> Unit)? = null,
@@ -356,15 +371,23 @@ fun ChatHeaderActions(
                 IconButton(onClick = { menu = true }, modifier = Modifier.size(44.dp)) {
                     Icon(RomeIcons.MoreVert, contentDescription = stringResource(R.string.more_options))
                 }
+                val share = onShare?.let { MenuAction(stringResource(R.string.share), RomeIcons.Share, onClick = it) }
                 RomeMenu(
                     expanded = menu,
                     onDismiss = { menu = false },
                     label = topic,
-                    actions = listOfNotNull(
-                        MenuAction(stringResource(R.string.tasks), RomeIcons.Checklist) { onAgent(AgentTab.Tasks) },
-                        MenuAction(stringResource(R.string.outputs), RomeIcons.Document) { onAgent(AgentTab.Outputs) },
-                        onSettings?.let { MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = it) },
-                        onShare?.let { MenuAction(stringResource(R.string.share), RomeIcons.Share, onClick = it) },
+                    groups = listOf(
+                        listOf(
+                            MenuAction(stringResource(R.string.tasks), RomeIcons.Checklist) { onAgent(AgentTab.Tasks) },
+                            MenuAction(stringResource(R.string.outputs), RomeIcons.Outputs) { onAgent(AgentTab.Outputs) },
+                        ),
+                        listOfNotNull(onSettings?.let { MenuAction(stringResource(R.string.settings), RomeIcons.Settings, onClick = it) }) +
+                            // The main Chat has no row of its own to act on: it is only shared.
+                            if (chat == null || chat.main || actions == null) {
+                                listOfNotNull(share)
+                            } else {
+                                rowActions(chat, chat.archived, pinned = !chat.archived && chat.pinnedAt != null, actions, share)
+                            },
                     ),
                 )
             }

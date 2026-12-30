@@ -101,7 +101,7 @@ extension ConnectBrowser {
 enum ConnectTiming {
     static let interval: Duration = .milliseconds(2500)
     static let attempts = 48
-    /// About ten minutes to pick repositories on GitHub.
+    /// About ten minutes to pick repositories on GitHub, or pages on Notion.
     static let installAttempts = 240
     /// Reads after the guardian closes GitHub's page: the instance keeps a
     /// count of no repositories for two seconds.
@@ -118,6 +118,8 @@ struct SetupRunner {
     let backend: RomeBackend
     let browser: ConnectBrowser
     var sleep: @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// How often the setup is read before the run gives up.
+    var attempts = ConnectTiming.attempts
 
     enum Outcome: Equatable {
         /// `install` is how GitHub's repositories stand; done for any other kind.
@@ -158,14 +160,14 @@ struct SetupRunner {
             }
         }
         var opened: String?
-        for attempt in 0...ConnectTiming.attempts {
+        for attempt in 0...attempts {
             if let end = await outcome(of: step, kind: kind) { return end }
             if case .openPage(let page) = step, page != opened {
                 guard let url = ConnectRunner.webURL(page, origin: backend.origin) else { return notStarted }
                 browser.open(url)
                 opened = page
             }
-            guard attempt < ConnectTiming.attempts, !Task.isCancelled else { break }
+            guard attempt < attempts, !Task.isCancelled else { break }
             if opened == nil {
                 await sleep(ConnectTiming.interval)
             } else if await browser.closed(within: ConnectTiming.interval, sleep: sleep) {

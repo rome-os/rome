@@ -7,9 +7,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
@@ -32,6 +35,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -94,7 +98,10 @@ fun RomeMenu(
         AnchoredMenuPosition(gap = with(density) { MenuAnchorGap.roundToPx() }, margin = with(density) { MenuWindowMargin.roundToPx() })
     }
     val groups = groups.filter { it.isNotEmpty() }
-    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, popupPositionProvider = position, properties = properties) {
+    // Taller than the window, as a chat's on a phone held sideways, it scrolls: Material's popup does not.
+    val tallest = LocalWindowInfo.current.containerDpSize.height - MenuWindowMargin * 2
+    val scrolling = Modifier.heightIn(max = tallest).verticalScroll(rememberScrollState())
+    DropdownMenuPopup(expanded = expanded, onDismissRequest = onDismiss, modifier = scrolling, popupPositionProvider = position, properties = properties) {
         groups.forEachIndexed { index, group ->
             if (index > 0) Spacer(Modifier.height(MenuAnchorGap))
             DropdownMenuGroup(shapes = MenuDefaults.groupShape(index, groups.size)) {

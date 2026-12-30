@@ -5231,6 +5231,156 @@
         }
       }
     },
+    "Add account" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "添加账号"
+          }
+        }
+      }
+    },
+    "Repositories" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仓库"
+          }
+        }
+      }
+    },
+    "Pages" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "页面"
+          }
+        }
+      }
+    },
+    "Choose repositories" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择仓库"
+          }
+        }
+      }
+    },
+    "Rome can't work in any repository until you do." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选好之前，Rome 不能处理任何仓库。"
+          }
+        }
+      }
+    },
+    "All repositories" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "所有仓库"
+          }
+        }
+      }
+    },
+    "Selected repositories" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选定的仓库"
+          }
+        }
+      }
+    },
+    "Selected pages" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选定的页面"
+          }
+        }
+      }
+    },
+    "No pages shared with Rome" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有共享给 Rome 的页面"
+          }
+        }
+      }
+    },
+    "Untitled page" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无标题"
+          }
+        }
+      }
+    },
+    ", " : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "、"
+          }
+        }
+      }
+    },
+    "%@ and more" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 等"
+          }
+        }
+      }
+    },
+    "%@ and %lld more" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@，另有 %lld 个"
+          }
+        }
+      }
+    },
+    "What your agent can do" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agent 能做什么"
+          }
+        }
+      }
+    },
+    "Choose where Rome answers in %@ on the web: open Settings → Connections in a browser." : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在网页上选择 Rome 在 %@ 的哪些地方回复：用浏览器打开「设置 → 连接」。"
+          }
+        }
+      }
+    },
     "Not connected yet" : {
       "localizations" : {
         "zh-Hans" : {
@@ -8969,16 +9119,6 @@
         }
       }
     },
-    "This connection lets your agent" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "这个连接让你的 agent 能"
-          }
-        }
-      }
-    },
     "This connection will let your agent" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10221,26 +10361,6 @@
         }
       }
     },
-    "Change on the platform" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在平台上更改"
-          }
-        }
-      }
-    },
-    "Install Rome's GitHub App on a repository" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "在一个仓库上安装 Rome 的 GitHub App"
-          }
-        }
-      }
-    },
     "Approve the new permissions for %@" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10267,16 +10387,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请在电脑上打开网页版的「设置 → 连接」完成连接。"
-          }
-        }
-      }
-    },
-    "Add another account" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "添加另一个账户"
           }
         }
       }

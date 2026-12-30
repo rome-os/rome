@@ -74,6 +74,7 @@ object RomeIcons {
     val NewFolder @Composable get() = icon(R.drawable.ic_create_new_folder)
     val Notifications @Composable get() = icon(R.drawable.ic_notifications)
     val OpenOutside @Composable get() = icon(R.drawable.ic_arrow_outward)
+    val Outputs @Composable get() = icon(R.drawable.ic_file_copy)
     val Page @Composable get() = icon(R.drawable.ic_web)
     val Pick @Composable get() = icon(R.drawable.ic_square_mouse_pointer)
     val Paid @Composable get() = icon(R.drawable.ic_paid)

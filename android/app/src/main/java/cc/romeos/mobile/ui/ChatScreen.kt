@@ -288,7 +288,6 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                     name = shownApp?.name ?: agentDisplayName(agentName),
                                                     line = ActivityLine.of(activity[current.sessionId]),
                                                     topic = when {
-                                                        current.blank -> stringResource(R.string.new_chat)
                                                         chat == null -> session?.name?.takeIf { it.isNotBlank() }
                                                         chat.main -> null
                                                         else -> chatTitle(chat)
@@ -299,7 +298,10 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                     onCloseThread = onCloseThread,
                                                     modifier = modifier,
                                                     menuDot = !listOpen && TopicList.hasUnread(chats, besides = current.sessionId),
-                                                    onSettings = if (current.blank || isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
+                                                    blank = current.blank,
+                                                    chat = chat,
+                                                    actions = actions,
+                                                    onSettings = if (isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(current.sessionId, main = chat?.main ?: (current.sessionId == chats.firstOrNull { it.main }?.id), appMain = chat?.appMain == true)) } },
                                                     // A chat on a connection is shared on its platform, not from here.
                                                     onShare = onShare.takeIf { connection == null },
                                                     onCall = onCall,
@@ -365,7 +367,8 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                         val chat = page.store
                                         val shownApp = chatApp(workspace, chat) ?: page.app
                                         // Archived from the list pinned beside it, or elsewhere.
-                                        val isArchived = archived.any { it.id == chat.sessionId }
+                                        val listed = archived.firstOrNull { it.id == chat.sessionId } ?: chats.firstOrNull { it.id == chat.sessionId }
+                                        val isArchived = listed?.archived == true
                                         ChatScreen(
                                             store = chat,
                                             footer = if (isArchived) {
@@ -384,6 +387,8 @@ private fun ChatPanes(workspace: Workspace, app: AppModel, actions: TopicActions
                                                     onCloseThread = onCloseThread,
                                                     modifier = modifier,
                                                     zoomSource = chat,
+                                                    chat = listed,
+                                                    actions = actions,
                                                     onSettings = if (isArchived) null else { { workspace.openChatSettings(ChatSettingsRequest(chat.sessionId, appMain = true)) } },
                                                     onShare = onShare,
                                                     onCall = onCall,
