@@ -52,13 +52,9 @@ function renderCallbackAndTrackLanding(search: string) {
   );
 }
 
-/** Route the fetch mock by URL so the three calls (setup return, legacy redeem,
- *  identity probe) can be stubbed independently. */
-function stubFetch(handlers: {
-  setupReturn?: () => Response;
-  redeem?: () => Response;
-  identity?: () => Response;
-}) {
+/** Route the fetch mock by URL so the two calls (setup return, legacy redeem) can
+ *  be stubbed independently. */
+function stubFetch(handlers: { setupReturn?: () => Response; redeem?: () => Response }) {
   return rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     const url = typeof input === "string" ? input : (input as Request).url;
     if (url.includes("/api/setups/return")) {
@@ -69,15 +65,6 @@ function stubFetch(handlers: {
     }
     if (url.includes("/api/oauth/redeem")) {
       return handlers.redeem?.() ?? new Response("{}", { status: 200 });
-    }
-    if (url.includes("/api/auth/me")) {
-      // Default to a guardian. The probe only decides where a MATCHED setup
-      // lands, and every test written before it existed assumed the dashboard's
-      // own browser — an unspecified shape here would silently take that branch
-      // for the wrong reason.
-      return (
-        handlers.identity?.() ?? new Response(JSON.stringify({ kind: "guardian" }), { status: 200 })
-      );
     }
     return new Response("{}", { status: 200 });
   });
@@ -258,7 +245,6 @@ describe("CallbackPage return-leg routing", () => {
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/oauth/redeem"))).toBe(
       false,
     );
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/auth/me"))).toBe(false);
   });
 
   it("does NOT dead-end on redeem when the return leg fails ambiguously (5xx)", async () => {
@@ -303,12 +289,10 @@ describe("CallbackPage return-leg routing", () => {
   });
 });
 
-// Where a MATCHED setup's return leg lands depends on whether the browser
-// holding it has a dashboard session. The desktop shell hands provider sign-in
-// to the SYSTEM browser, which has none: navigating there would put an
-// AuthGate-protected route in front of a browser that can only answer it with
-// /login — at the end of every successful connect.
-describe("CallbackPage identity routing", () => {
+// A MATCHED setup's return leg ends on this page: the desktop shell and the iOS
+// app sign in with a browser that has no dashboard session, where any other page
+// would answer with /login.
+describe("CallbackPage after a matched setup", () => {
   const matchedGithubSetup = () =>
     new Response(
       JSON.stringify({
@@ -321,10 +305,8 @@ describe("CallbackPage identity routing", () => {
       { status: 200 },
     );
 
-  const identity = (kind: string) => () => new Response(JSON.stringify({ kind }), { status: 200 });
-
   it("ends on the page when the browser has no session, claiming only delivery", async () => {
-    stubFetch({ setupReturn: matchedGithubSetup, identity: identity("anonymous") });
+    stubFetch({ setupReturn: matchedGithubSetup });
     renderCallbackAndTrackLanding("?handoff=h-ext&state=s-ext");
 
     // A matched setup is typically still `presenting` while it redeems, and the
@@ -353,7 +335,6 @@ describe("CallbackPage identity routing", () => {
   it("ends on the page when the connect started on another origin, whose tab is still open", async () => {
     stubFetch({
       setupReturn: matchedFrom("http://127.0.0.1:4141"),
-      identity: identity("anonymous"),
     });
     const replace = rs.fn();
     rs.stubGlobal("location", { ...window.location, replace });
@@ -368,7 +349,6 @@ describe("CallbackPage identity routing", () => {
     // here has nowhere better to go.
     stubFetch({
       setupReturn: matchedFrom(window.location.origin),
-      identity: identity("anonymous"),
     });
     const replace = rs.fn();
     rs.stubGlobal("location", { ...window.location, replace });
@@ -390,12 +370,9 @@ describe("CallbackPage identity routing", () => {
       { status: 200 },
     );
 
-  it.each([
-    "anonymous",
-    "guardian",
-  ])("tells a browser of %s the CONNECTION failed, with no login link", async (kind) => {
-    stubFetch({ setupReturn: failedGithubSetup, identity: identity(kind) });
-    renderCallbackAndTrackLanding(`?handoff=h-denied&state=s-denied-${kind}`);
+  it("says the CONNECTION failed, with no login link", async () => {
+    stubFetch({ setupReturn: failedGithubSetup });
+    renderCallbackAndTrackLanding("?handoff=h-denied&state=s-denied-setup");
 
     // The generic error view offers "Return to login", the wrong instruction for
     // someone who was connecting an account.
@@ -404,97 +381,66 @@ describe("CallbackPage identity routing", () => {
     expect(screen.queryByText("Return to login")).toBeNull();
     expect(screen.queryByTestId("landed-on")).toBeNull();
   });
-
-  it("never probes identity on the sign-in leg", async () => {
-    // Sign-in runs BEFORE its own cookie exists, so the probe would answer
-    // "anonymous" for someone who is about to be signed in. It is also why this
-    // check is a bare fetch rather than the auth gate's query: seeding that
-    // cache here would bounce a successful sign-in straight back to /login.
-    const fetchMock = stubFetch({
-      setupReturn: () => new Response(JSON.stringify({ matched: false }), { status: 404 }),
-      redeem: () => new Response(JSON.stringify({ nextPath: "/dashboard" }), { status: 200 }),
-    });
-    renderCallbackAndTrackLanding("?handoff=h-signin&state=s-signin-identity");
-
-    const landed = await screen.findByTestId("landed-on");
-    expect(landed.textContent).toBe("/dashboard");
-    expect(fetchMock.mock.calls.some(([url]) => String(url).includes("/api/auth/me"))).toBe(false);
-  });
 });
 
 describe("CallbackPage after connecting Rome's GitHub App", () => {
   const INSTALL_URL = "https://github.com/apps/rome-os/installations/new";
 
-  /** A github_app connect still redeeming at the return, done at the first
-   *  poll, then the connections answering `counts` in turn (the last one
-   *  repeats). A count of "fail" is a failed read of the connections. */
-  function stubGithubAppConnect(
-    counts: (number | null | "fail")[],
-    setup: Record<string, unknown> = { status: "done", grant: { connectionId: "conn-app" } },
-  ) {
-    let reads = 0;
+  /** A github_app connect still redeeming at the return; `ended` answers the
+   *  leg delivered again. The browser has no dashboard session. */
+  function stubGithubAppConnect(ended: Record<string, unknown> | "fail") {
+    let deliveries = 0;
     return rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = typeof input === "string" ? input : (input as Request).url;
-      if (url.includes("/api/setups/return")) {
-        return new Response(
-          JSON.stringify({
-            matched: true,
-            cid: "setup-app",
-            connectionKind: "github_app",
-            accepted: true,
-            state: { status: "presenting", view: { progress: true } },
-          }),
-          { status: 200 },
-        );
-      }
-      if (url.includes("/api/setups/setup-app")) {
-        return new Response(JSON.stringify({ state: setup }), { status: 200 });
-      }
-      if (url.includes("/api/auth/me")) {
-        return new Response(JSON.stringify({ kind: "guardian" }), { status: 200 });
-      }
-      if (url.includes("/api/connections")) {
-        const count = counts[Math.min(reads, counts.length - 1)];
-        reads += 1;
-        if (count === "fail") return new Response("{}", { status: 500 });
-        return new Response(
-          JSON.stringify({
-            connections: [
-              {
-                id: "conn-app",
-                connectionKind: "github_app",
-                state: "working",
-                install: { url: INSTALL_URL, installations: count, accounts: null },
-              },
-            ],
-          }),
-          { status: 200 },
-        );
-      }
-      return new Response("{}", { status: 200 });
+      if (!url.includes("/api/setups/return")) return new Response("{}", { status: 401 });
+      deliveries += 1;
+      if (deliveries > 1 && ended === "fail") return new Response("{}", { status: 500 });
+      return new Response(
+        JSON.stringify({
+          matched: true,
+          cid: "setup-app",
+          connectionKind: "github_app",
+          accepted: deliveries === 1,
+          ...(deliveries === 1 || ended === "fail"
+            ? { state: { status: "presenting", view: { progress: true } } }
+            : ended),
+        }),
+        { status: deliveries === 1 ? 200 : 409 },
+      );
     });
   }
+  const connected = (installPage: string | null) => ({
+    state: { status: "done", grant: { connectionId: "conn-app" } },
+    installPage,
+  });
 
   it("goes on to GitHub's install page without showing the card when no installation is reached", async () => {
     const assign = rs.fn();
     rs.stubGlobal("location", { ...window.location, assign });
     const replaceState = rs.spyOn(window.history, "replaceState");
-    // The count is unknown until the connection's token is in place.
-    stubGithubAppConnect([null, 0]);
+    stubGithubAppConnect(connected(INSTALL_URL));
     renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-none");
 
     await waitFor(() => expect(assign).toHaveBeenCalledWith(INSTALL_URL), { timeout: 3000 });
     expect(assign).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("landed-on")).toBeNull();
-    // Back from GitHub lands on the connection's page, not this spent callback.
-    expect(replaceState.mock.calls.at(-1)?.[2]).toBe("/settings/connections/github_app");
+    // Back from GitHub lands on the ending, which needs no session and
+    // delivers no leg.
+    const back = String(replaceState.mock.calls.at(-1)?.[2]);
+    cleanup();
+    rs.restoreAllMocks();
+    const fetchMock = stubFetch({});
+    renderCallbackAndTrackLanding(back.replace("/callback", ""));
+    expect(await screen.findByText("Signed in")).toBeTruthy();
+    expect(screen.queryByTestId("landed-on")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("loads the card when Back restores this page from the back/forward cache", async () => {
+  it("loads the ending when Back restores this page from the back/forward cache", async () => {
     const assign = rs.fn();
     const reload = rs.fn();
     rs.stubGlobal("location", { ...window.location, assign, reload });
-    stubGithubAppConnect([0]);
+    stubGithubAppConnect(connected(INSTALL_URL));
     renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-back");
 
     await waitFor(() => expect(assign).toHaveBeenCalledWith(INSTALL_URL), { timeout: 3000 });
@@ -505,7 +451,7 @@ describe("CallbackPage after connecting Rome's GitHub App", () => {
   it("shows a redeem that fails while it waits, which the card could no longer show", async () => {
     const assign = rs.fn();
     rs.stubGlobal("location", { ...window.location, assign });
-    stubGithubAppConnect([0], { status: "failed", reason: "GitHub refused the grant." });
+    stubGithubAppConnect({ state: { status: "failed", reason: "GitHub refused the grant." } });
     renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-failed");
 
     expect(await screen.findByText("GitHub refused the grant.")).toBeTruthy();
@@ -516,7 +462,7 @@ describe("CallbackPage after connecting Rome's GitHub App", () => {
   it("ends on the page when the account already has the app installed", async () => {
     const assign = rs.fn();
     rs.stubGlobal("location", { ...window.location, assign });
-    stubGithubAppConnect([2]);
+    stubGithubAppConnect(connected(null));
     renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-some");
 
     expect(await screen.findByText("Signed in", {}, { timeout: 3000 })).toBeTruthy();
@@ -524,10 +470,10 @@ describe("CallbackPage after connecting Rome's GitHub App", () => {
     expect(assign).not.toHaveBeenCalled();
   });
 
-  it("ends on the page when the connections cannot be read", async () => {
+  it("ends on the page when core cannot be asked again", async () => {
     const assign = rs.fn();
     rs.stubGlobal("location", { ...window.location, assign });
-    stubGithubAppConnect(["fail"]);
+    stubGithubAppConnect("fail");
     renderCallbackAndTrackLanding("?handoff=h-app&state=s-app-fail");
 
     expect(await screen.findByText("Signed in", {}, { timeout: 3000 })).toBeTruthy();

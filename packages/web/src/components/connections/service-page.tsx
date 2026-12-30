@@ -14,7 +14,6 @@ import { AccountBlocks } from "@/components/connections/account-blocks";
 import { AddedService, byAddress } from "@/components/connections/added-service";
 import { DetailPane } from "@/components/connections/detail-pane";
 import { TileConnect } from "@/components/connections/tile-connect";
-import { type InstallStep, useInstallStep } from "@/components/connections/use-install-step";
 import { Button } from "@/components/ui/button";
 import {
   List,
@@ -203,8 +202,7 @@ function KindPane({
   onOpen: (accountId: string) => void;
   onOpenAccount: (connectionId: string) => void | Promise<void>;
 }) {
-  const { kind, connections } = props;
-  const installStep = useInstallStep(kind, connections);
+  const { kind } = props;
   const connected = kind.accounts.length > 0;
   return (
     <DetailPane
@@ -216,17 +214,10 @@ function KindPane({
           <p className="text-ui text-muted-foreground">{kind.about.summary}</p>
         ) : null
       }
-      action={connected ? null : <ConnectKind {...props} prominent installStep={installStep} />}
+      action={connected ? null : <ConnectKind {...props} prominent />}
     >
       {notice}
-      {connected ? (
-        <Accounts
-          {...props}
-          installStep={installStep}
-          onOpen={onOpen}
-          onOpenAccount={onOpenAccount}
-        />
-      ) : null}
+      {connected ? <Accounts {...props} onOpen={onOpen} onOpenAccount={onOpenAccount} /> : null}
       <OwnShopifyApp {...props} />
       {(kind.otherWays ?? []).map((way) => (
         <OtherWay key={way.kind} {...props} way={way} />
@@ -240,12 +231,10 @@ const addStart = ({ connect }: Kind) => (connect && "start" in connect ? connect
 
 /** A kind's accounts, and "Add account" where it takes another. */
 function Accounts({
-  installStep,
   onOpen,
   onOpenAccount,
   ...props
 }: PageProps & {
-  installStep?: InstallStep;
   onOpen: (accountId: string) => void;
   onOpenAccount: (connectionId: string) => void | Promise<void>;
 }) {
@@ -273,7 +262,7 @@ function Accounts({
       {others.length > 0 ? (
         <AccountRows {...props} onOpen={onOpen} />
       ) : first ? (
-        <OnlyAccount {...props} account={first} installStep={installStep} />
+        <OnlyAccount {...props} account={first} />
       ) : null}
     </section>
   );
@@ -284,10 +273,9 @@ function ConnectKind({
   kind,
   connections,
   prominent = false,
-  installStep,
   onRefresh,
   onFlash,
-}: PageProps & { prominent?: boolean; installStep?: InstallStep }) {
+}: PageProps & { prominent?: boolean }) {
   const { t } = useTranslation("settings");
   const label = t("connections.connectService", { name: kind.name });
   if (!kind.connect) return null;
@@ -302,27 +290,21 @@ function ConnectKind({
     );
   }
   return (
-    <span className="contents" onClickCapture={installStep?.watch}>
-      <TileConnect
-        service={kind.kind}
-        name={kind.name}
-        start={kind.connect.start}
-        label={label}
-        prominent={prominent}
-        resume={
-          // Shopify's running setup is always the one its own-app button started.
-          kind.kind === "shopify"
-            ? undefined
-            : runningSetup(connections.filter((c) => c.connectionKind === kind.kind))
-        }
-        onConnected={() => {
-          installStep?.connected();
-          onRefresh();
-        }}
-        onRefresh={onRefresh}
-        onFlash={onFlash}
-      />
-    </span>
+    <TileConnect
+      service={kind.kind}
+      name={kind.name}
+      start={kind.connect.start}
+      label={label}
+      prominent={prominent}
+      resume={
+        // Shopify's running setup is always the one its own-app button started.
+        kind.kind === "shopify"
+          ? undefined
+          : runningSetup(connections.filter((c) => c.connectionKind === kind.kind))
+      }
+      onRefresh={onRefresh}
+      onFlash={onFlash}
+    />
   );
 }
 
@@ -369,38 +351,31 @@ function Reconnect({
   kind,
   account,
   connections,
-  installStep,
   onRefresh,
   onFlash,
-}: PageProps & { account: Account; installStep?: InstallStep }) {
+}: PageProps & { account: Account }) {
   if (account.status.state !== "broken" || !account.reconnect) return null;
   if ("unavailable" in account.reconnect) return null;
   return (
-    <span className="contents" onClickCapture={installStep?.watch}>
-      <TileConnect
-        service={kind.kind}
-        name={kind.name}
-        start={account.reconnect.start}
-        again
-        prominent
-        size="sm"
-        {...byAddress(kind, account)}
-        resume={
-          // The running setup may be another button's: Shopify's own-app one, or
-          // Change URL's. Neither service takes one up after a reload; pressing
-          // Reconnect starts it again.
-          kind.kind === "shopify" || kind.host !== undefined
-            ? undefined
-            : runningSetup([connectionOf(account, connections)])
-        }
-        onConnected={() => {
-          installStep?.connected();
-          onRefresh();
-        }}
-        onRefresh={onRefresh}
-        onFlash={onFlash}
-      />
-    </span>
+    <TileConnect
+      service={kind.kind}
+      name={kind.name}
+      start={account.reconnect.start}
+      again
+      prominent
+      size="sm"
+      {...byAddress(kind, account)}
+      resume={
+        // The running setup may be another button's: Shopify's own-app one, or
+        // Change URL's. Neither service takes one up after a reload; pressing
+        // Reconnect starts it again.
+        kind.kind === "shopify" || kind.host !== undefined
+          ? undefined
+          : runningSetup([connectionOf(account, connections)])
+      }
+      onRefresh={onRefresh}
+      onFlash={onFlash}
+    />
   );
 }
 
@@ -427,14 +402,12 @@ function ChangeAddress({ kind, account, onRefresh, onFlash }: PageProps & { acco
 function Actions({
   account,
   name,
-  installStep,
   onDisconnected,
   ...props
 }: PageProps & {
   account: Account;
   /** What the confirm says is disconnected. */
   name: string;
-  installStep?: InstallStep;
   onDisconnected?: () => void;
 }) {
   const { kind, connections, onRefresh, onFlash } = props;
@@ -460,7 +433,7 @@ function Actions({
       }
       reconnect={
         <>
-          <Reconnect {...props} account={account} installStep={installStep} />
+          <Reconnect {...props} account={account} />
           <ChangeAddress {...props} account={account} />
         </>
       }
@@ -469,11 +442,7 @@ function Actions({
 }
 
 /** The one account of a kind: a card with all it has, open on the kind's page. */
-function OnlyAccount({
-  account,
-  installStep,
-  ...props
-}: PageProps & { account: Account; installStep?: InstallStep }) {
+function OnlyAccount({ account, ...props }: PageProps & { account: Account }) {
   const { kind, connections, onOpenSpace, onRefresh, onFlash } = props;
   return (
     <List className="overflow-hidden rounded-12 border border-border">
@@ -485,7 +454,7 @@ function OnlyAccount({
           <AttentionStatus account={account} />
         </ListRowContent>
         {/* The only account is the service to the guardian, so the confirm names that. */}
-        <Actions {...props} account={account} name={kind.name} installStep={installStep} />
+        <Actions {...props} account={account} name={kind.name} />
       </ListRow>
       <AccountBlocks
         kind={kind}
