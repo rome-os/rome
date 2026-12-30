@@ -1004,10 +1004,10 @@ describe("Routines API", () => {
       }),
     );
     expect(await broken()).toEqual({ service: "GitHub", state: "broken" });
-    tell("GitHub refused: github_app_not_installed: The app is not installed on Acme/Web.");
-    expect(await broken()).toEqual({
-      reason: "GitHub refused: The app is not installed on Acme/Web.",
-    });
+    const words =
+      "Rome's GitHub App is not installed on acme/web, or this GitHub account can't read it. Install the app on the repository's owner and pick acme/web at https://github.com/apps/rome.";
+    tell(`GitHub refused: github_app_not_installed: ${words}`);
+    expect(await broken()).toEqual({ reason: `GitHub refused: ${words}` });
   });
 
   it("patches an existing routine", async () => {

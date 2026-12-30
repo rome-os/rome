@@ -75,7 +75,7 @@ export function githubGateway(gatewayUrl: string, userToken: string): GithubGate
       if (error === "not_installed")
         return yield* new GithubRefused({
           status,
-          message: `github_app_not_installed: Rome's GitHub App is not installed on ${repo}, or this GitHub account can't read it. Ask the guardian to install the app on the repository's owner and pick ${repo}${typeof installUrl === "string" ? ` at ${installUrl}` : ""}, then subscribe again.`,
+          message: `github_app_not_installed: Rome's GitHub App is not installed on ${repo}, or this GitHub account can't read it. Install the app on the repository's owner and pick ${repo}${typeof installUrl === "string" ? ` at ${installUrl}` : ""}.`,
           passing: false,
         });
       return yield* new GithubRefused({

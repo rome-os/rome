@@ -196,7 +196,7 @@ function BrokenEventsAlert({ broken, t }: { broken: BrokenEvents; t: TFunction }
   return (
     <Alert variant="destructive">
       <AlertTitle>{t("broken.title")}</AlertTitle>
-      <AlertDescription>
+      <AlertDescription className="wrap-anywhere">
         {"reason" in broken
           ? broken.reason
           : t(`broken.${broken.state}`, { service: broken.service })}
