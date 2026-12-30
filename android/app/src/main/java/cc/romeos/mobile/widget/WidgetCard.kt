@@ -22,9 +22,11 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -222,7 +224,8 @@ private class Draw(
             "caption" -> MaterialTheme.typography.bodySmall
             else -> MaterialTheme.typography.bodyMedium
         }
-        val color = if (c.s("variant") == "caption") MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+        // The card's own color, or, for a button's label, the button's.
+        val color = if (c.s("variant") == "caption") MaterialTheme.colorScheme.onSurfaceVariant else LocalContentColor.current
         val href = c.s("href")?.takeIf(WidgetModel::isHref)
         val open = openLink()
         val line = @Composable {
@@ -414,10 +417,11 @@ private class Draw(
         val ok = enabled && WidgetModel.passes(c["checks"], data, scope)
         val press = { fire(name, WidgetModel.context(event["context"], data, scope)) }
         val label = @Composable { c.s("child")?.let { Component(it, scope) } }
+        val quiet = MaterialTheme.colorScheme.onSurface
         when (c.s("variant")) {
             "primary" -> Button(onClick = press, enabled = ok) { label() }
-            "borderless" -> TextButton(onClick = press, enabled = ok) { label() }
-            else -> OutlinedButton(onClick = press, enabled = ok) { label() }
+            "borderless" -> TextButton(onClick = press, enabled = ok, colors = ButtonDefaults.textButtonColors(contentColor = quiet)) { label() }
+            else -> OutlinedButton(onClick = press, enabled = ok, colors = ButtonDefaults.outlinedButtonColors(contentColor = quiet)) { label() }
         }
     }
 
