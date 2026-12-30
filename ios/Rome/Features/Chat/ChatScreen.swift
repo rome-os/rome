@@ -812,8 +812,10 @@ struct ChatIdentity: View {
                 .padding(.horizontal, Self.tagPadding.horizontal)
                     .padding(.vertical, Self.tagPadding.vertical)
                     .modifier(HeaderCapsule())
-                    // The call's time opens its card, as the avatar does.
-                    .onTapGesture { if call != nil { onTap?() } }
+                    // The call's time opens its card, as the avatar does. No
+                    // gesture otherwise: a tap on the whole identity would go
+                    // to it, not to the avatar.
+                    .gesture(call == nil ? nil : TapGesture().onEnded { onTap?() })
                     .zIndex(1)
             }
             if let status {

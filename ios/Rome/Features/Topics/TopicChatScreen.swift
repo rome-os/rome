@@ -184,6 +184,8 @@ struct TopicChatScreen: View {
             guard chatId == nil, !archived else { return }
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled, chatId == nil, draft.isEmpty, attachments.images.isEmpty, !attachments.isPreparing else { return }
+            // Nor for a call just started here: the keyboard would fold its card.
+            guard workspace.voiceConversation(in: draftKey) == nil else { return }
             composerFocused = true
         }
         // A chat on a connection hears nothing live: its people speak on
