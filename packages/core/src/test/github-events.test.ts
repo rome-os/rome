@@ -199,7 +199,7 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
       0,
       systemClock,
     );
-    const triggers = new EventBusTriggerProvider(events, routinesRepo, serviceEvents.listen);
+    const triggers = new EventBusTriggerProvider(events, routinesRepo, serviceEvents);
     engine.registerProvider("event-bus", triggers);
     const startRoutines = async () => {
       const { byName } = await nameStoredSources(routinesRepo, serviceEvents.meant);
@@ -1300,6 +1300,16 @@ describe.each(TWO_WAYS)("a routine on an event of %s", (kind) => {
     await routine("yes", { ...PUSH, filter: onRepo("Acme/Web") });
     await happens("Acme/Web", "push", "g1");
     expect(ran).toEqual(["yes"]);
+  });
+
+  it("runs however the repository is spelled, also where the filter names it again", async () => {
+    const { routine, happens, ran } = await rome({ kind });
+    const filter = onRepo("acme/web");
+    await routine("older", { eventName: "provider:event:github.push", filter });
+    await routine("twice", { ...PUSH, filter });
+    await routine("another", { ...PUSH, filter: onRepo("Acme/Api") });
+    await happens("Acme/Web", "push", "g1");
+    expect(ran.sort()).toEqual(["older", "twice"]);
   });
 
   it("is not made when GitHub does not send it, and says why", async () => {

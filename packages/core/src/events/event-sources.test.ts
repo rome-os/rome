@@ -59,7 +59,6 @@ describe("EventSources", () => {
       expect(await known.prepareWait(push, REPO_FILTER, run, "mona")).toEqual({
         ok: true,
         source,
-        filter: [],
       });
       expect(await known.prepareWait(push, [], run, "mona")).toEqual({
         ok: false,

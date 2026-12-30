@@ -30,8 +30,6 @@ export type EventWaitResult =
       ok: true;
       /** What to listen to, for an event of a service that Rome itself connects to. */
       source?: Omit<EventSource, "account">;
-      /** With `source`: the conditions it does not hold to by itself. */
-      filter?: EventFilterCondition[];
       subscription?: Subscription;
       warning?: string;
     }
@@ -89,7 +87,7 @@ export class EventSources {
     if (error !== undefined) return { ok: false, error };
     const event = this.deps.meant?.({ eventName, filter }) ?? { eventName };
     if ("error" in event) return { ok: false, error: event.error };
-    if (event.source) return { ok: true, source: event.source, filter: event.filter };
+    if (event.source) return { ok: true, source: event.source };
     if (event.lacks) return { ok: false, error: event.lacks };
     const source = this.sourceFor(eventName);
     if (!source) {

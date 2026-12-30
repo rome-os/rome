@@ -16,7 +16,7 @@
 import type { WakeUp } from "../agent/index.js";
 import type { ThreadContext } from "../core/types.js";
 import type { EventSource } from "./event-source.js";
-import type { EventFilterCondition, Trigger } from "./types.js";
+import type { Trigger } from "./types.js";
 
 /** The action the one-off routine fires: `system:resume_session` continues this
  * thread's conversation on any channel. It's a thin shim over the
@@ -72,8 +72,6 @@ export interface DeferDeps {
     | {
         ok: true;
         source?: Omit<EventSource, "account">;
-        /** With `source`: the conditions it does not hold to by itself. */
-        filter?: EventFilterCondition[];
         subscription?: "existing" | "created";
         warning?: string;
       }
@@ -191,14 +189,13 @@ export async function runDefer(parsed: WakeUp, deps: DeferDeps): Promise<DeferRe
   }
 
   if (parsed.kind === "event") {
-    const { eventName, service, event, args, account, sourcePattern } = parsed.event;
+    const { eventName, service, event, args, account, sourcePattern, filter } = parsed.event;
     // First: a routine on an event nothing delivers would wait forever.
     const prepared =
       deps.prepareEventWait && eventName !== undefined
-        ? await deps.prepareEventWait(eventName, parsed.event.filter ?? [], account)
+        ? await deps.prepareEventWait(eventName, filter ?? [], account)
         : { ok: true as const };
     if (!prepared.ok) throw new Error(prepared.error);
-    const filter = prepared.filter ?? parsed.event.filter;
     const data = await deps.createRoutine({
       name: parsed.name,
       trigger: {

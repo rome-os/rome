@@ -32,6 +32,12 @@ export function eventMeant(
   { service, event, args, eventName, filter = [] }: EventAsked,
 ): EventMeant {
   const named = eventName?.trim();
+  const services = held.services();
+  /** The conditions that the service does not already hold an event of `args` to. */
+  const besides = (id: string, given: Record<string, unknown>) => {
+    const isOf = services.find((each) => each.id === id)?.isOf;
+    return filter.filter((each) => !isOf?.(dataWith([each]), given));
+  };
   if (service !== undefined || event !== undefined || args !== undefined) {
     if (!service || !event)
       return { error: "An event of a service is named by its service and its event together." };
@@ -40,10 +46,11 @@ export function eventMeant(
       return {
         error: `eventName "${named}" is another event than "${event}" of ${service}. Leave eventName out.`,
       };
+    const given = args ?? {};
     return {
       eventName: topic,
-      source: { service, event, args: args ?? {} },
-      filter: [...filter],
+      source: { service, event, args: given },
+      filter: besides(service, given),
     };
   }
   if (!named)
@@ -51,7 +58,7 @@ export function eventMeant(
       error:
         "Name the event: service, event and args from a result of system:search_event_catalog, or the eventName of any other event.",
     };
-  for (const { id, events, isOf } of held.services()) {
+  for (const { id, events, isOf } of services) {
     const type = events.find(({ name }) => name !== EVERY_EVENT && topicOf(id, name) === named);
     if (!type) continue;
     const fits = (given: Record<string, unknown>) =>
@@ -68,7 +75,7 @@ export function eventMeant(
         return {
           eventName: named,
           source: { ...source, args: given },
-          filter: filter.filter((each) => !isOf(dataWith([each]), given)),
+          filter: besides(id, given),
         };
       }
     return {

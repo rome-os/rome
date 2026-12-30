@@ -1539,7 +1539,7 @@ async function main() {
   const events = new Events(db);
   routineEngine.registerProvider(
     "event-bus",
-    new EventBusTriggerProvider(events, routinesRepo, serviceEvents.listen),
+    new EventBusTriggerProvider(events, routinesRepo, serviceEvents),
   );
 
   // Manual triggers never fire on their own — they only run via runNow(). The

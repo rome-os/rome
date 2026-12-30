@@ -7,13 +7,15 @@ import { retiredEventError, retiredEventService } from "../events/retired-events
 import { EventsError, type Event, type Events } from "../events/events.js";
 import { createLogger } from "../logger.js";
 import { isDeferWait } from "./defer.js";
-import { type Listen, sourceOf } from "./event-source.js";
+import { type ServiceEvents, sourceOf } from "./event-source.js";
 
 const log = createLogger("event-bus-trigger");
 
 interface Registration {
   routine: Routine;
   fire: (payload: Record<string, unknown>) => Promise<void>;
+  /** What an event must be, besides being of the trigger's source. */
+  filter: EventFilterCondition[];
   /** Removes the routine's own listener. For an event of a service, it also says that the
    * routine wants no more of them, which a shutdown does not mean. */
   stopListening: () => void;
@@ -58,9 +60,7 @@ export class EventBusTriggerProvider implements TriggerProvider {
   constructor(
     private events: Pick<Events, "listen">,
     private routinesRepo: Pick<RoutinesRepository, "update">,
-    private listenToSource: Listen = () => {
-      throw new Error("no service sends events here");
-    },
+    private serviceEvents?: ServiceEvents,
   ) {}
 
   async activate(
@@ -77,6 +77,7 @@ export class EventBusTriggerProvider implements TriggerProvider {
     const registration: Registration = {
       routine,
       fire,
+      filter: this.filterOf(trigger),
       stopListening: this.listen(routine, trigger),
     };
     this.registrations.set(routine.id, registration);
@@ -131,7 +132,8 @@ export class EventBusTriggerProvider implements TriggerProvider {
   private listen(routine: Routine, trigger: EventBusTrigger): () => void {
     const source = sourceOf(trigger);
     if (source) {
-      return this.listenToSource(source, {
+      if (!this.serviceEvents) throw new Error("no service sends events here");
+      return this.serviceEvents.listen(source, {
         event: (event) => this.onEvent(routine.id, event),
         status: (status) => {
           if (status.state === "working") return;
@@ -157,6 +159,13 @@ export class EventBusTriggerProvider implements TriggerProvider {
       });
       return () => {};
     }
+  }
+
+  /** A stored filter may name the source's target once more, as the older form does. The
+   * source alone decides that, as a filter would miss a name spelled in another case. */
+  private filterOf(trigger: EventBusTrigger): EventFilterCondition[] {
+    const event = sourceOf(trigger) && this.serviceEvents?.meant(trigger);
+    return (event && "filter" in event ? event.filter : trigger.filter) ?? [];
   }
 
   deactivate(routineId: string): void {
@@ -191,12 +200,12 @@ export class EventBusTriggerProvider implements TriggerProvider {
   private onEvent(routineId: string, event: Event): void {
     const registration = this.registrations.get(routineId);
     if (!registration) return;
-    const { routine, fire } = registration;
+    const { routine, fire, filter } = registration;
     const trigger = routine.trigger as EventBusTrigger;
     if (trigger.eventName !== event.topic) return;
     if (trigger.account !== undefined && !isOf(event, trigger.account)) return;
     if (trigger.sourcePattern && !matchesSource(trigger.sourcePattern, event.publisher)) return;
-    if (trigger.filter && !matchesFilter(trigger.filter, event.data)) return;
+    if (!matchesFilter(filter, event.data)) return;
     if (trigger.once) {
       if (registration.deadlineAt && event.publishedAt > registration.deadlineAt) return;
       this.fireOnce(routine.id, event.data);

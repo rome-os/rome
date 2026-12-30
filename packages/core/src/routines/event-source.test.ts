@@ -71,7 +71,7 @@ function rome() {
     0,
     systemClock,
   );
-  const provider = new EventBusTriggerProvider(events, routines, listen);
+  const provider = new EventBusTriggerProvider(events, routines, serviceEvents);
   engine.registerProvider("event-bus", provider);
   const deps = {
     routines,
