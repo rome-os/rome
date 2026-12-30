@@ -23,6 +23,7 @@ describe("how agents get a service's event", () => {
     ["packages/core/agents/main.yaml", "prompt: |\n  First call core:github_subscribe.", 2],
     ["rome_apps/a/skills/s/SKILL.md", "Then `connector_github_unsubscribe` ends it.", 1],
     ["rome_apps/a/src/skills/s/SKILL.md", "Call gmail:subscribe first.", 1],
+    ["rome_apps/a/src/skills/s/SKILL.md", "Call core:mail-subscribe first.", 1],
     ["rome_apps/a/src/actions/b/action.yaml", "description: See core:github_subscribe.", 1],
     ["rome_apps/a/src/actions/b/index.ts", 'const e = "Use core:github_subscribe with it.";', 1],
     ["packages/core/src/x.ts", "\nconst d = `Use ${a} or github_subscribe.`;", 2],
@@ -34,6 +35,7 @@ describe("how agents get a service's event", () => {
   it.each([
     ["packages/core/src/x.ts", 'export const X = "core:mail_subscribe";', "core:mail_subscribe"],
     ["packages/core/src/x.ts", 'defineTool({ name: "subscribe" });', "subscribe"],
+    ["packages/core/src/x.ts", 'defineTool({ name: "mail-subscribe" });', "mail-subscribe"],
     ["rome_apps/a/src/actions/b/action.yaml", "name: subscribe", "a:subscribe"],
   ])("refuses a new action for subscribing in %s: %s", (path, text, name) => {
     write(path, text);

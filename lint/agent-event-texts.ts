@@ -32,7 +32,7 @@ const known = new Set([...HIDDEN, THIRD_PARTY]);
 
 /** The actions for subscribing that `text` names, with or without their app. */
 const actionsIn = (text: string) =>
-  [...text.matchAll(/(?:[\w-]+:)?\w*subscribe\w*/gi)]
+  [...text.matchAll(/(?:[\w-]+:)?[\w-]*subscribe[\w-]*/gi)]
     .map(([name]) => name)
     .filter((name) => /[_:]/.test(name));
 
@@ -53,7 +53,8 @@ export function checkAgentEventTexts(root: string, hidden: ReadonlySet<string>):
       return stringsOf(file, code)
         .filter(
           ({ text, named }) =>
-            /^[\w-]+:\w*subscribe\w*$/i.test(text) || (named && /^\w*subscribe\w*$/i.test(text)),
+            /^[\w-]+:[\w-]*subscribe[\w-]*$/i.test(text) ||
+            (named && /^[\w-]*subscribe[\w-]*$/i.test(text)),
         )
         .map(({ text, line }) => ({ name: text, place: `${file}:${line}` }));
     }),
