@@ -185,7 +185,7 @@ class CalendarSyncTest {
         assertEquals(3, sync.history.size)
     }
 
-    @Test fun aLostRomeIsTriedAgainAndASignedOutOneIsNot() = runTest {
+    @Test fun aLostRomeIsTriedAgainAndSoIsASessionThatWasNotRenewed() = runTest {
         val sync = sync()
         turnOn(sync)
         rome.failure = IOException("offline")
@@ -198,9 +198,11 @@ class CalendarSyncTest {
         rome.failure = ApiException(401, "")
         advanceTimeBy(20_000)
         assertEquals(SyncTrigger.Retry, sync.history.first().trigger)
-        assertEquals("signed_out", sync.history.first().errorCode)
-        advanceTimeBy(86_400_000)
-        assertEquals(3, sync.history.size)
+        assertEquals("network", sync.history.first().errorCode)
+        rome.failure = null
+        advanceTimeBy(80_000)
+        assertEquals(CalendarSync.Status.Synced(now), sync.state.value.status)
+        assertEquals(4, sync.history.size)
     }
 
     @Test fun nothingIsTriedOnceTheSessionIsOver() = runTest {
@@ -251,7 +253,7 @@ class CalendarSyncTest {
         assertEquals("calendar_denied", sync.history.single().errorCode)
         assertTrue(rome.batches.isEmpty())
         failure = null
-        sync.setEnabled(true)
+        sync.connected()
         runCurrent()
         assertEquals(CalendarSync.Status.Synced(now), sync.state.value.status)
     }
@@ -267,15 +269,31 @@ class CalendarSyncTest {
         assertEquals(CalendarSync.Status.Off, sync.state.value.status)
     }
 
-    @Test fun deletingTurnsItOffOnlyWhenTheRomeDidIt() = runTest {
+    @Test fun onlyTheFirstConnectTurnsItOn() = runTest {
+        val sync = sync()
+        val session = serve(sync)
+        sync.connected()
+        runCurrent()
+        assertTrue(sync.state.value.enabled)
+        assertEquals(1, rome.batches.size)
+        sync.setEnabled(false)
+        sync.connected()
+        session.cancel()
+        serve(sync)
+        sync.connected()
+        runCurrent()
+        assertFalse(sync.state.value.enabled)
+        assertEquals(1, rome.batches.size)
+    }
+
+    @Test fun deletingTurnsItOffWhetherTheRomeDidItOrNot() = runTest {
         val sync = sync()
         turnOn(sync)
         rome.failure = IOException("offline")
         assertFalse(sync.deleteUploaded())
-        assertTrue(sync.state.value.enabled)
+        assertFalse(sync.state.value.enabled)
         rome.failure = null
         assertTrue(sync.deleteUploaded())
-        assertFalse(sync.state.value.enabled)
         assertEquals("apple_calendar/install-1 delete", rome.calls.last())
         assertEquals(SyncOutcome.Deleted, sync.history.first().outcome)
         // The Rome holds nothing now: the next one goes whole.
@@ -293,18 +311,16 @@ class CalendarSyncTest {
         runCurrent()
         val page = launch { sync.deleteUploaded() }
         runCurrent()
-        assertTrue(sync.state.value.deleting)
+        assertFalse(sync.state.value.enabled)
         page.cancel()
         runCurrent()
         assertEquals("apple_calendar/install-1 active", rome.calls.last())
         gate.complete(Unit)
         runCurrent()
         assertEquals("apple_calendar/install-1 delete", rome.calls.last())
-        assertFalse(sync.state.value.deleting)
-        assertFalse(sync.state.value.enabled)
     }
 
-    @Test fun aDeleteTheSessionEndedBeforeIsNotDone() = runTest {
+    @Test fun aDeleteTheSessionEndedBeforeIsNotDoneAndLeavesItOff() = runTest {
         val sync = sync()
         val session = turnOn(sync)
         rome.gate = CompletableDeferred()
@@ -316,8 +332,10 @@ class CalendarSyncTest {
         session.cancel()
         runCurrent()
         assertEquals(false, done)
-        assertFalse(sync.state.value.deleting)
-        assertTrue(sync.state.value.enabled)
+        rome.gate = null
+        serve(sync)
+        assertFalse(sync.state.value.enabled)
+        assertEquals(2, rome.batches.size)
     }
 
     @Test fun eachRomeHasItsOwnSwitchAndHistory() = runTest {

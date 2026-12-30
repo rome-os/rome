@@ -64,7 +64,7 @@ import kotlinx.coroutines.launch
 internal fun SyncSection(sync: CalendarSync, onHistory: () -> Unit) {
     val state by sync.state.collectAsStateWithLifecycle()
     FormSection(footer = { SyncStatus(state.status, sync::syncNow) }) {
-        SwitchRow(stringResource(R.string.sync_with_rome), state.enabled, enabled = !state.deleting, onChange = sync::setEnabled)
+        SwitchRow(stringResource(R.string.sync_with_rome), state.enabled, onChange = sync::setEnabled)
         FormDivider()
         SyncHistoryRow(onHistory)
     }
@@ -122,6 +122,7 @@ internal fun SyncHistoryPage(workspace: Workspace, kind: DeviceKind, sync: Calen
     val state by sync.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var confirming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val zone = ZoneId.systemDefault()
     SettingsPageScaffold(title = stringResource(R.string.sync_history), onBack = workspace::settingsBack) {
@@ -151,10 +152,10 @@ internal fun SyncHistoryPage(workspace: Workspace, kind: DeviceKind, sync: Calen
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !state.deleting, role = Role.Button) { confirming = true },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !deleting, role = Role.Button) { confirming = true },
             ) {
                 Text(stringResource(R.string.delete_uploaded), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.error)
-                if (state.deleting) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (deleting) CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         Spacer(Modifier.height(32.dp))
@@ -167,7 +168,11 @@ internal fun SyncHistoryPage(workspace: Workspace, kind: DeviceKind, sync: Calen
             confirmButton = {
                 TextButton(onClick = {
                     confirming = false
-                    scope.launch { failed = !sync.deleteUploaded() }
+                    deleting = true
+                    scope.launch {
+                        failed = !sync.deleteUploaded()
+                        deleting = false
+                    }
                 }) { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirming = false }) { Text(stringResource(R.string.action_cancel)) } },
@@ -229,7 +234,6 @@ private fun triggerWords(trigger: SyncTrigger): Int = if (trigger == SyncTrigger
 
 @StringRes
 private fun syncFailureWords(code: String?): Int = when (code) {
-    "signed_out" -> R.string.sync_signed_out
     "network" -> R.string.sync_no_network
     "rate_limited" -> R.string.sync_rate_limited
     "calendar_denied" -> R.string.sync_calendar_denied

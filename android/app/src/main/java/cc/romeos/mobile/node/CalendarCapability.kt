@@ -238,7 +238,9 @@ class CalendarCapability(private val kind: DeviceKind, private val context: Cont
             "insert the changed occurrence as an event of its own, with copies of its reminders. An occurrence that was changed before is a row of its own, with original_id: update that row. " +
             "To change this and later occurrences, in one batch give the old event an rrule with an UNTIL before the first of them, insert a new event from there, with copies " +
             "of its reminders and attendees, and delete the rows with this original_id and a later originalInstanceTime. " +
-            "To move an event to another calendar, insert a copy there, with copies of its reminders and attendees, and delete it: the account it came from does not hear of a changed calendar_id."
+            "To move an event to another calendar, insert a copy there, with copies of its reminders and attendees, and delete it: the account it came from does not hear of a changed calendar_id. " +
+            "The occurrences of a repeating one that were changed or cancelled do not come along: they are rows with its original_id. Read them first, put the originalInstanceTime of each in the copy's exdate, " +
+            "and insert the changed ones there as events of their own."
 
         private val TEXT = type("string")
         private val WHOLE = type("integer")

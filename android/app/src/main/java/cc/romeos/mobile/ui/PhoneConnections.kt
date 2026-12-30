@@ -287,17 +287,17 @@ private fun LiveAccess(node: NodeHost, capability: NodeCapability, onReads: () -
 
 /** A row that is one switch. */
 @Composable
-internal fun SwitchRow(title: String, on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .toggleable(value = on, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = 16.dp),
     ) {
         Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-        Switch(checked = on, enabled = enabled, onCheckedChange = null)
+        Switch(checked = on, onCheckedChange = null)
     }
 }
 

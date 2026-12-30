@@ -980,7 +980,6 @@
     <string name="sync_opened_rome">Opened Rome</string>
     <string name="sync_deleted">Uploaded data deleted</string>
     <string name="sync_up_to_date">Up to date</string>
-    <string name="sync_signed_out">Signed out of your Rome</string>
     <string name="sync_no_network">Couldn\'t reach your Rome</string>
     <string name="sync_rate_limited">Too many syncs, trying later</string>
     <string name="sync_calendar_denied">No access to Calendar</string>

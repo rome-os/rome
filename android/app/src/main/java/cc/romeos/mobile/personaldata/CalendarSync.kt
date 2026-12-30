@@ -19,7 +19,6 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -46,8 +45,12 @@ import kotlinx.serialization.json.putJsonObject
  * Calendar's Sync with Rome, as ios/Rome/PersonalData/CalendarSync.swift: the events around now go
  * to the open Rome's personal data, so its Agent has them while the app is closed. Each Rome has its
  * own switch and history, and only the one [serve] runs for syncs: when it starts and the app
- * comes to the front, after a live change, and on Sync now. What is asked of the Rome goes one after the other, so no batch lands
- * after a delete.
+ * comes to the front, after a live change, and on Sync now.
+ *
+ * The switch is the user's: the first connect turns it on, Delete uploaded data turns it off, and
+ * nothing else moves it.
+ *
+ * What is asked of the Rome goes one after the other, so no batch lands after a delete.
  */
 @MainThread
 class CalendarSync(
@@ -65,8 +68,6 @@ class CalendarSync(
     data class State(
         val enabled: Boolean = false,
         val syncing: Boolean = false,
-        /** Uploaded data is being deleted: sync stays off until that is done. */
-        val deleting: Boolean = false,
         /** Newest first. */
         val history: List<SyncLogEntry> = emptyList(),
     ) {
@@ -119,7 +120,7 @@ class CalendarSync(
             while (true) opened.work.receive().invoke()
         } finally {
             open = null
-            _state.update { it.copy(syncing = false, deleting = false) }
+            _state.update { it.copy(syncing = false) }
         }
     }
 
@@ -144,10 +145,14 @@ class CalendarSync(
         open?.let { sync(it, SyncTrigger.Manual) }
     }
 
-    /** Turning on one that is on syncs again: connecting the calendar after Android took it away. */
+    /** The calendar was connected. The first time turns the switch on; after that it stays as the user left it. */
+    fun connected() {
+        val open = open ?: return
+        if (enabledKey(open.id) in prefs) syncNow() else setEnabled(true)
+    }
+
     fun setEnabled(on: Boolean) {
         val open = open ?: return
-        if (_state.value.deleting) return
         prefs.edit { putBoolean(enabledKey(open.id), on) }
         _state.update { it.copy(enabled = on) }
         if (on) syncNow()
@@ -164,35 +169,33 @@ class CalendarSync(
     }
 
     /**
-     * Deletes everything this phone sent to the open Rome, and turns its sync off. False when the
-     * Rome could not be asked: then nothing changed. It goes on when the page that asked is gone.
+     * Turns the sync off, then deletes everything this phone sent to the open Rome. False when the
+     * Rome did not say that it did: the user may ask again. It goes on when the page that asked is gone.
      */
     suspend fun deleteUploaded(): Boolean {
         val open = open ?: return false
+        setEnabled(false)
         // Over with the session too, should that end first.
         val done = CompletableDeferred<Boolean>(open.scope.coroutineContext.job)
-        _state.update { it.copy(deleting = true) }
-        open.work.trySend { withContext(NonCancellable) { done.complete(delete(open)) } }
+        open.work.trySend { done.complete(delete(open)) }
         done.join()
         return !done.isCancelled && done.await()
     }
 
     private suspend fun delete(open: Open): Boolean {
-        val was = _state.value.enabled
-        // Off and forgotten first: should the answer be lost, the sync does not send it all again.
-        prefs.edit { putBoolean(enabledKey(open.id), false).remove(digestKey(open.id)).remove(sentKey(open.id)) }
-        val done = try {
+        // The Rome may do it and its answer be lost: a sync turned on later sends everything.
+        forgetSent(open)
+        try {
             open.rome.deleteOrigin(SOURCE, originId)
-            true
         } catch (e: IOException) {
             Log.w(TAG, "not deleted: ${e.message}")
-            false
+            return false
         }
-        if (!done) prefs.edit { putBoolean(enabledKey(open.id), was) }
-        _state.update { it.copy(enabled = was && !done, deleting = false) }
-        if (done) record(open, SyncLogEntry(now().toEpochMilli(), SyncTrigger.Manual, SyncOutcome.Deleted))
-        return done
+        record(open, SyncLogEntry(now().toEpochMilli(), SyncTrigger.Manual, SyncOutcome.Deleted))
+        return true
     }
+
+    private fun forgetSent(open: Open) = prefs.edit { remove(digestKey(open.id)).remove(sentKey(open.id)) }
 
     // Running
 
@@ -229,8 +232,8 @@ class CalendarSync(
     private fun failed(open: Open, e: IOException): String {
         val status = (e as? ApiException)?.status
         val code = when {
-            status == null -> "network"
-            status == 401 -> return "signed_out"
+            // A 401 is a session that could not be renewed: a sign-out ends all of this.
+            status == null || status == 401 -> "network"
             status == 429 -> "rate_limited"
             status == 408 || status >= 500 -> "server"
             // The same snapshot would be refused again: the next sync tries.
@@ -272,7 +275,7 @@ class CalendarSync(
             return 0
         }
         // Forgotten first: should the answer be lost, the Rome may hold this one and not the last.
-        prefs.edit { remove(digestKey(open.id)).remove(sentKey(open.id)) }
+        forgetSent(open)
         val id = UUID.randomUUID().toString()
         val batches = batches(snapshot.items)
         var refused = false

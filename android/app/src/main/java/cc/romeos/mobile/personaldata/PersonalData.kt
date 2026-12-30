@@ -41,12 +41,12 @@ class InstancePersonalData(private val api: InstanceApi) : PersonalData {
 
     private fun path(source: String, origin: String) = "/personal-data/sources/$source/origins/$origin"
 
-    /** A phone that never sent anything is unknown to the Rome: there is nothing to mark or delete. */
+    /** A phone that never sent anything is unknown to the Rome: there is nothing to mark or delete. Any other 404 is a failure. */
     private suspend fun knownOrigin(call: suspend () -> Unit) {
         try {
             call()
         } catch (e: ApiException) {
-            if (e.status != 404) throw e
+            if (e.status != 404 || "\"unknown_origin\"" !in e.body) throw e
         }
     }
 }

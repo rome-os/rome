@@ -235,7 +235,7 @@ class AppModel(application: Application) : AndroidViewModel(application) {
         store = store,
         deviceName = deviceName,
         installId = installId(application),
-        onConnected = { if (it.syncSource != null) calendarSync.setEnabled(true) },
+        onConnected = { if (it.syncSource != null) calendarSync.connected() },
     )
 
     /** Who this phone's connections run for: the sign-in, and the Rome open with it. */

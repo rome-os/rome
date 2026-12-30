@@ -224,6 +224,21 @@ class CalendarProviderTest {
         assertEquals(other, query("""{"uri":"$BASE/events/$copy","projection":["calendar_id"]}""").single().number("calendar_id"))
     }
 
+    @Test fun aMovedSeriesTakesItsOwnOccurrencesAlong() {
+        val series = daily(synced = true)
+        apply(change(series, 4, """"title":"Moved","dtstart":${nine(4, 15)},"duration":"P3600S""""), change(series, 6, """"eventStatus":2"""))
+        val own = query("""{"uri":"$BASE/events","selection":"original_id=$series","projection":["originalInstanceTime","eventStatus","dtstart"],"sortOrder":"originalInstanceTime"}""")
+        assertEquals(listOf(nine(4), nine(6)), own.map { it.number("originalInstanceTime") })
+        assertEquals(listOf(nine(4, 15), 2L), listOf(own[0].number("dtstart"), own[1].number("eventStatus")))
+        apply(
+            """{"type":"insert","uri":"$BASE/events","values":{"calendar_id":$other,"title":"Daily","dtstart":${nine(2)},"duration":"P3600S","rrule":"FREQ=DAILY;COUNT=6",
+            "exdate":"20261104T010000Z,20261106T010000Z","eventTimezone":"Asia/Shanghai"}}""",
+            """{"type":"insert","uri":"$BASE/events","values":{"calendar_id":$other,"title":"Moved","dtstart":${nine(4, 15)},"dtend":${nine(4, 16)},"eventTimezone":"Asia/Shanghai"}}""",
+            """{"type":"delete","uri":"$BASE/events/$series"}""",
+        )
+        assertEquals(listOf("2 Daily", "3 Daily", "4 Moved", "5 Daily", "7 Daily"), november())
+    }
+
     private companion object {
         const val BASE = "content://com.android.calendar"
         const val AS_SYNC = "?caller_is_syncadapter=true&account_name=rome-test&account_type=LOCAL"
