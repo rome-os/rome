@@ -801,6 +801,11 @@ struct ChatIdentity: View {
                             .romeFont(12, .medium, monospacedDigits: true)
                             .foregroundStyle(Palette.primaryText)
                             .lineLimit(1)
+                            // Opens the card, as the avatar does. Never on the
+                            // tag itself: it would take taps on the avatar with
+                            // no call too.
+                            .contentShape(Rectangle())
+                            .onTapGesture { onTap?() }
                     } else {
                         Text(verbatim: name)
                             .romeFont(12, .medium)
@@ -812,10 +817,6 @@ struct ChatIdentity: View {
                 .padding(.horizontal, Self.tagPadding.horizontal)
                     .padding(.vertical, Self.tagPadding.vertical)
                     .modifier(HeaderCapsule())
-                    // The call's time opens its card, as the avatar does. No
-                    // gesture otherwise: a tap on the whole identity would go
-                    // to it, not to the avatar.
-                    .gesture(call == nil ? nil : TapGesture().onEnded { onTap?() })
                     .zIndex(1)
             }
             if let status {
