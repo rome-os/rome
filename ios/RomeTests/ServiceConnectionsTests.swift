@@ -741,6 +741,26 @@ private func setup(_ state: [String: JSONValue]) -> ConnectReply {
         browser.dismiss()
     }
 
+    /// Choosing Notion's pages, by signing in again, may take minutes, and
+    /// running out of them leaves the account connected with nothing to say.
+    @Test func choosingPagesTakesItsTime() async throws {
+        let backend = FakeBackend()
+        let path = "/api/connections/n-1/start"
+        backend.replies = [
+            "/api/connections": [list(kind("notion", "Notion", status: working, accounts: [account("n-1", "Lin")]))],
+            path: [signIn("setup-9")],
+            "/api/setups/setup-9": [setup(["status": .string("awaiting-redirect"), "url": .string(signInPage)])],
+        ]
+        let store = store(backend)
+        store.sleep = { _ in await Task.yield() }
+        await store.load()
+        let before = try #require(store.kind("notion")?.accounts.first)
+        store.start(.start(path), for: "notion#n-1", choosingFor: before)
+        for _ in 0..<20_000 where store.phases["notion#n-1"] == .connecting { await Task.yield() }
+        #expect(store.phases["notion#n-1"] == nil)
+        #expect(backend.connectCalls.filter { $0.path == "/api/setups/setup-9" }.count == ConnectTiming.installAttempts)
+    }
+
     /// A page of choices is the guardian's to close, and the list is read
     /// until it shows what they chose.
     @Test func aPageOfChoicesStaysUntilClosed() async throws {

@@ -188,7 +188,7 @@ final class ServiceConnectionsStore {
         phases[key] = .connecting
         runs[key] = Task { [weak self] in
             guard let self else { return }
-            let outcome = await self.follow(path, for: key)
+            let outcome = await self.follow(path, for: key, choosing: account != nil)
             guard !Task.isCancelled else { return }
             self.runs[key] = nil
             await self.load()
@@ -211,10 +211,11 @@ final class ServiceConnectionsStore {
         case onTheWeb
     }
 
-    private func follow(_ path: String, for key: String) async -> Outcome {
+    private func follow(_ path: String, for key: String, choosing: Bool) async -> Outcome {
         let browser = makeBrowser()
         defer { browser.close() }
-        let setups = SetupRunner(backend: backend, browser: browser, sleep: sleep)
+        var setups = SetupRunner(backend: backend, browser: browser, sleep: sleep)
+        if choosing { setups.attempts = ConnectTiming.installAttempts }
         switch await setups.run(path, kind: String(key.prefix { $0 != "#" })) {
         case .connected(let grant, _):
             if let id = grant.connectionId, let ended = grant.ended, id != ended { replaced[ended] = id }
@@ -228,6 +229,8 @@ final class ServiceConnectionsStore {
         case .page(let kind):
             guard let kind else { return .ended(.failed(String(localized: "Connection did not start"))) }
             return await waitForAccount(of: kind, browser)
+        // Out of time while choosing: the account is connected all the same.
+        case .failed(nil) where choosing: return .ended(.idle)
         case .failed(let reason): return .ended(.failed(reason))
         case .closed: return .ended(.idle)
         case .onTheWeb: return .onTheWeb
