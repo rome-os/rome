@@ -229,9 +229,8 @@ final class VoiceConversationController: VoiceConversationRemoteControl {
         makingChat = false
         muted = false
         state = .listening
-        connection = .connecting
-        startedAt = nil
-        folded = false
+        // `connection` and `startedAt` stay until the next start: the card
+        // still shows the time as it shrinks away.
         UIApplication.shared.isIdleTimerDisabled = false
         presence.hide()
         remote.release(self)

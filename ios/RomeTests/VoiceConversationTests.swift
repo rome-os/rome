@@ -706,7 +706,11 @@ import Testing
         controller.connected(.connected)
         #expect(controller.startedAt == startedAt)
         controller.end()
+        // The card shrinks away with the time still on it.
+        #expect(controller.startedAt == startedAt)
+        controller.start(request: Self.request, chat: "chat")
         #expect(controller.startedAt == nil)
+        controller.end()
     }
 
     @Test func theCardSaysWhatTheCallWaitsOnElseTheTime() {
