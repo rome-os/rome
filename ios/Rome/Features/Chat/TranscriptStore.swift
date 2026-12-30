@@ -113,7 +113,6 @@ final class TranscriptStore {
     /// Each connect card's state, by row, kept while the card scrolls away.
     private(set) var connectPhases: [String: ConnectPhase] = [:]
     @ObservationIgnored private var connectRuns: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private lazy var connectBrowser = WebSignInBrowser()
     /// The instance's routines, for routine cards; nil until read, or when
     /// they cannot be read (a visitor, an error), which leaves the status out.
     private(set) var routines: [RoutineRef]?
@@ -942,8 +941,7 @@ final class TranscriptStore {
         guard takesComments else { return }
         let quote = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !quote.isEmpty else { return }
-        // Comments from an app go as text and count toward no limit.
-        guard comments.filter({ $0.app == nil }).count < CommentDraft.maxComments else {
+        guard comments.count < CommentDraft.maxComments else {
             say(String(localized: "A message takes at most \(CommentDraft.maxComments) comments. Send these first."))
             return
         }
@@ -964,7 +962,7 @@ final class TranscriptStore {
         askingRome = nil
         if let index = comments.firstIndex(where: { $0.id == comment.id }) {
             comments[index] = comment
-        } else if comment.app != nil || comments.filter({ $0.app == nil }).count < CommentDraft.maxComments {
+        } else if comments.count < CommentDraft.maxComments {
             comments.append(comment)
         }
     }
@@ -1190,9 +1188,7 @@ final class TranscriptStore {
     /// Sends the guardian's text with any photos and files. They are a
     /// message without text too. `fromComposer`: the composer's content, cleared as it goes.
     func send(_ text: String, images: [ComposerImage] = [], fromComposer: Bool = false, reply: ReplyTarget? = nil, comments: [CommentDraft] = []) -> Bool {
-        // A comment on text selected in an app goes as part of the text.
-        let folded = AppQuote.fold(text: text, comments: comments)
-        return send(folded.text, images: images, fromComposer: fromComposer, keepsDraft: true, reply: reply, comments: folded.comments) != nil
+        send(text, images: images, fromComposer: fromComposer, keepsDraft: true, reply: reply, comments: comments) != nil
     }
 
     /// The send's `inputId`, or nil when there is nothing to send. A resend
@@ -1332,6 +1328,9 @@ final class TranscriptStore {
         // Kept as the chat's draft until the server takes it.
         // Kept with the reply it was for, so a lost send comes back there.
         if keepsDraft, let drafts { drafts.store.sending(chat: drafts.chat, inputId: inputId, text: text, photos: images, fromComposer: fromComposer, reply: reply, comments: comments) }
+        // During a voice conversation it joins the turn Rome is answering,
+        // rather than cutting off what it says.
+        let priority: InputPriority = kind == .concierge && !voiceTalks ? .now : .next
         waiting.append(.send { [self] refused in
             do {
                 if let refused { throw refused }
@@ -1340,7 +1339,7 @@ final class TranscriptStore {
                     text: text,
                     files: OutgoingFile.media(images),
                     inputId: inputId,
-                    priority: kind == .concierge ? .now : .next,
+                    priority: priority,
                     reply: reply,
                     comments: comments
                 )
@@ -1464,6 +1463,7 @@ final class TranscriptStore {
     static let heardID = "voice-heard"
     /// The turns a voice conversation sent here, until the chat has them.
     @ObservationIgnored private var voiceSent: Set<String> = []
+    @ObservationIgnored var voiceTalks = false
 
     /// Routine cards turning their routine on, by tool use id.
     private(set) var turningOn: Set<String> = []
@@ -1863,12 +1863,16 @@ final class TranscriptStore {
     }
 
     /// A card for a service that already works shows Connected when it opens,
-    /// and tells nobody: an old card must not wake Chat again.
+    /// and tells nobody: an old card must not wake Chat again. GitHub with no
+    /// repository picked keeps its button, which goes on to pick some.
     func checkConnected(_ part: MessagePart.ConnectCardPart, rowId: String) async {
         guard connectPhases[rowId] == nil || connectPhases[rowId] == .idle else { return }
         guard let list = try? await backend.connectors(),
-              let entry = list.first(where: { $0.service == part.service }), entry.working,
-              connectPhases[rowId] == nil || connectPhases[rowId] == .idle
+              let entry = list.first(where: { $0.service == part.service }), entry.working
+        else { return }
+        if entry.service == ConnectRunner.gitHubApp, let id = entry.connectionId,
+           await SetupRunner(backend: backend, browser: WebSignInBrowser()).install(of: id) != .done { return }
+        guard connectPhases[rowId] == nil || connectPhases[rowId] == .idle
         else { return }
         connectPhases[rowId] = .connected(account: entry.account)
     }
@@ -1880,7 +1884,7 @@ final class TranscriptStore {
         let backend = backend
         let runner = ConnectRunner(
             backend: backend,
-            browser: connectBrowser,
+            browser: WebSignInBrowser(),
             openDashboard: { url in UIApplication.shared.open(url) },
             origin: backend.origin
         )

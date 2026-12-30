@@ -97,6 +97,7 @@ fun argText(arg: Words.Arg): String {
     val locale = LocalConfiguration.current.locales[0]
     return when (arg) {
         is Words.Arg.Text -> arg.text
+        is Words.Arg.Written -> arg.byLanguage[stringResource(R.string.instance_language)] ?: arg.byLanguage["en"].orEmpty()
         is Words.Arg.Provider -> when (arg.wire) {
             ROME_CREDITS -> stringResource(R.string.ai_rome_credits)
             else -> AiAccount.of(arg.wire)?.brand ?: arg.wire

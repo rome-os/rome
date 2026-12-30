@@ -70,7 +70,6 @@ struct MicrophoneChoice {
 
     /// Sets the audio session to record, as voice input does, so that iOS
     /// lists every input, Bluetooth headsets included. Does not activate it.
-    @MainActor
     static func prepare(_ session: AVAudioSession = .sharedInstance()) throws {
         try session.setCategory(.record, mode: .default, options: [.allowBluetooth])
     }
@@ -78,7 +77,6 @@ struct MicrophoneChoice {
     /// Lets the phone tap back while it records, which iOS holds off by
     /// default. Call it before recording starts, so a hold's first haptic does
     /// not wait on it. `release` puts the default back.
-    @MainActor
     static func allowHaptics(_ session: AVAudioSession = .sharedInstance()) {
         try? session.setAllowHapticsAndSystemSoundsDuringRecording(true)
     }
@@ -87,7 +85,6 @@ struct MicrophoneChoice {
     /// session, so other apps' audio resumes, and puts back the category the
     /// app launches with. A session left on `.record` has no output, so on a
     /// phone a video's play button does nothing.
-    @MainActor
     static func release(_ session: AVAudioSession = .sharedInstance()) {
         try? session.setActive(false, options: .notifyOthersOnDeactivation)
         try? session.setCategory(.soloAmbient, mode: .default, options: [])
@@ -98,8 +95,8 @@ struct MicrophoneChoice {
     /// found it, so that showing the list changes no other audio.
     @MainActor
     static func available(_ session: AVAudioSession = .sharedInstance()) -> MicrophoneList {
-        if MicrophoneSource.capturing {
-            return MicrophoneList(options: inputs(of: session), complete: true)
+        if MicrophoneSource.use != .none {
+            return MicrophoneList(options: inputs(of: session), complete: MicrophoneSource.use == .recording)
         }
         let category = session.category
         let mode = session.mode
@@ -118,7 +115,6 @@ struct MicrophoneChoice {
         return MicrophoneList(options: inputs(of: session), complete: activated)
     }
 
-    @MainActor
     private static func inputs(of session: AVAudioSession) -> [MicrophoneOption] {
         (session.availableInputs ?? []).map { MicrophoneOption(id: $0.uid, name: $0.portName) }
     }
@@ -127,7 +123,6 @@ struct MicrophoneChoice {
     /// default when none is chosen. Call it on an active session: iOS takes a
     /// preferred input only then, and lists every input only then. A chosen
     /// microphone that is unplugged switches the choice to the system default.
-    @MainActor
     func apply(to session: AVAudioSession = .sharedInstance()) {
         let inputs = session.availableInputs ?? []
         settle(connected: inputs.map(\.uid))

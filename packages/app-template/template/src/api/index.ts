@@ -20,20 +20,6 @@ class TemplateApiHandler implements RomeAppApiHandler {
   async handle(request: RomeAppApiRequest): Promise<Response> {
     const route = request.path.join("/");
 
-    // Who is calling? `request.caller` is resolved by the host before this
-    // handler runs (guardian | visitor | anonymous) — never derive identity
-    // from headers. Owner-only route? `if (request.caller.kind !== "guardian")
-    // return json({ error: "forbidden" }, { status: 403 });`
-    //
-    // Visitor-facing route (public app, Rome Cloud sign-in)? Use the standard
-    // gate — it returns the wire-stable 401 the web SDK's <CallerBadge />
-    // understands:
-    //
-    //   import { requireVisitor } from "@rome-os/app-runtime";
-    //   const auth = requireVisitor(request);
-    //   if (!auth.ok) return auth.response;
-    //   // auth.caller is guardian | visitor from here on
-
     if (request.method === "GET" && route === "status") {
       return json({
         appId: this.ctx.app.id,

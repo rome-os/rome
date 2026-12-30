@@ -219,4 +219,67 @@ class DictationTest {
         assertEquals(listOf(VoiceStop.ConnectionLost), offline.ends)
         assertEquals(1, offline.releases)
     }
+
+    @Test fun aHoldActsOnceTheLastWordsAreIn() = runTest {
+        val session = Session(backgroundScope)
+        val order = mutableListOf<String>()
+        val dictation = Dictation(backgroundScope, session, { session.listener = it; session }, { order += it }, { order += "end" })
+        dictation.start()
+        session.open()
+        dictation.stop { order += "act" }
+        session.message("""{"type":"text","settled":"call mom"}""")
+        runCurrent()
+        assertEquals(listOf("call mom"), order)
+        session.message("""{"type":"ended"}""")
+        runCurrent()
+        assertEquals(listOf("call mom", "end", "act"), order)
+    }
+
+    @Test fun aHoldActsOnNothingWhenNothingWasHeardOrListeningEndsAnotherWay() = runTest {
+        val ends = listOf<(Session) -> Unit>(
+            { it.message("""{"type":"ended"}""") },
+            { it.message("""{"type":"text","settled":" "}"""); it.message("""{"type":"ended"}""") },
+            { it.message("""{"type":"text","settled":"call"}"""); it.message("""{"type":"error","reason":"time-limit"}""") },
+            { it.message("""{"type":"text","settled":"call"}"""); it.listener.onFailure(it, IOException(), null) },
+            { it.message("""{"type":"text","settled":"call"}"""); runCurrent(); it.dictation.cancel() },
+        )
+        for (end in ends) {
+            val session = Session(backgroundScope)
+            var acted = false
+            session.dictation.start()
+            session.open()
+            session.dictation.stop { acted = true }
+            end(session)
+            runCurrent()
+            assertEquals(1, session.ends.size)
+            assertTrue(!acted)
+        }
+    }
+
+    /** The header's phone starts its conversation after listening, words or none, but not over an error. */
+    @Test fun aCallWaitsForListeningToEndButNotForWords() = runTest {
+        for (failed in listOf(false, true)) {
+            val session = Session(backgroundScope)
+            var acted = false
+            session.dictation.start()
+            session.open()
+            assertTrue(!session.dictation.acts)
+            session.dictation.stop(needsWords = false) { acted = true }
+            assertTrue(session.dictation.acts)
+            session.message(if (failed) """{"type":"error","reason":"time-limit"}""" else """{"type":"ended"}""")
+            runCurrent()
+            assertEquals(!failed, acted)
+        }
+    }
+
+    @Test fun soundComesInEvenStepsAndNeverLagsBehind() {
+        val sound = SoundSteps()
+        val loud = ByteArray(1600) { if (it % 2 == 1) 0x40 else 0 }
+        sound.take((ByteArray(1600) + loud).toByteString())
+        assertEquals(0f, sound.next())
+        assertTrue(sound.next()!! > 0.5f)
+        assertEquals(null, sound.next())
+        repeat(10) { sound.take(chunk(1)) }
+        assertEquals(8, generateSequence { sound.next() }.count())
+    }
 }

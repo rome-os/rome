@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -89,7 +90,7 @@ internal fun FormFooter(text: String) {
 }
 
 @Composable
-internal fun FormRow(onClick: (() -> Unit)? = null, top: Boolean = false, content: @Composable () -> Unit) {
+internal fun FormRow(onClick: (() -> Unit)? = null, top: Boolean = false, content: @Composable RowScope.() -> Unit) {
     Row(
         verticalAlignment = if (top) Alignment.Top else Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

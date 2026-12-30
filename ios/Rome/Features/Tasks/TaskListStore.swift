@@ -108,13 +108,8 @@ final class TaskListStore {
         Task { await load() }
     }
 
-    /// Whether a task waits on the guardian: the dot on a header's Tasks.
-    var needsYou: Bool {
-        groups.contains { $0.key == .needsYou && !$0.items.isEmpty }
-    }
-
-    /// How many views read the list live: the Agent page and the header of
-    /// the chat on screen. It is listened to while one does.
+    /// How many views read the list live: the Agent page, in each window. It
+    /// is listened to while one does.
     @ObservationIgnored private var holds = 0
 
     /// A view starts reading the list live: it is read now, and listened to.

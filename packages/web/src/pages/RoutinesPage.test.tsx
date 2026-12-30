@@ -375,10 +375,6 @@ describe("RoutinesPage", () => {
       const patch = calls.find((c) => c.url.endsWith("/api/routines/s1") && c.method === "PATCH");
       expect(patch?.body).toEqual({ enabled: false });
     });
-    // Now paused, it leaves the list; the line under the list counts it.
-    expect(await screen.findByText("1 paused routine hidden")).toBeTruthy();
-    expect(screen.queryByRole("switch", { name: /Morning tidy/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Show" }));
     await waitFor(() =>
       expect(
         screen.getByRole("switch", { name: /Morning tidy/ }).getAttribute("aria-checked"),
@@ -503,6 +499,36 @@ describe("RoutinesPage", () => {
 
     expect(await screen.findByRole("button", { name: /Run Needs approval now/ })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Stop Needs approval/ })).toBeNull();
+  });
+
+  it("marks a routine whose event cannot reach Rome, over how its last run went", async () => {
+    mockBackend({
+      routines: [
+        scheduleRoutine({
+          id: "s1",
+          name: "Deploy watch",
+          lastRun: { status: "error", firedAt: new Date().toISOString() },
+          broken: { service: "GitHub", state: "broken" },
+        }),
+      ],
+    });
+    renderPage();
+    const link = await screen.findByRole("link", {
+      name: "Deploy watch, may not receive its event",
+    });
+    expect(link.textContent).toContain("Needs attention");
+    expect(link.textContent).not.toContain("Failed");
+  });
+
+  it("drops that mark by itself once the event reaches Rome again", async () => {
+    rs.useFakeTimers({ toFake: ["setTimeout", "setInterval"], shouldAdvanceTime: true });
+    const routine = scheduleRoutine({ id: "s1", name: "Deploy watch" });
+    mockBackend({ routines: [{ ...routine, broken: { service: "GitHub", state: "broken" } }] });
+    renderPage();
+    await screen.findByText("Needs attention");
+    mockBackend({ routines: [routine] });
+    await rs.advanceTimersByTimeAsync(5_000);
+    await waitFor(() => expect(screen.queryByText("Needs attention")).toBeNull());
   });
 
   it("filters failed routines through the list menu without a page-level failure badge", async () => {
@@ -1166,6 +1192,52 @@ describe("RoutinesPage", () => {
 
       expect(await screen.findByRole("link", { name: /Old orders/ })).toBeTruthy();
       expect(screen.queryByRole("link", { name: "Old report" })).toBeNull();
+      expect(screen.queryByRole("link", { name: "Morning tidy" })).toBeNull();
+    });
+
+    it("keeps a routine paused here in its place until the page is left", async () => {
+      mockBackend({
+        routines: [
+          scheduleRoutine({ id: "s1", name: "Morning tidy" }),
+          scheduleRoutine({ id: "s2", name: "Old report", enabled: false }),
+          scheduleRoutine({ id: "s3", name: "Evening tidy" }),
+        ],
+      });
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const page = renderPage();
+      const cards = () => screen.getAllByRole("link").map((l) => l.getAttribute("aria-label"));
+
+      await user.click(await screen.findByRole("switch", { name: /Morning tidy/ }));
+
+      const card = screen.getByRole("link", { name: "Morning tidy" });
+      expect(await within(card).findByText("Paused")).toBeTruthy();
+      expect(cards()).toEqual(["Morning tidy", "Evening tidy"]);
+      // Only the routine that was already paused is hidden.
+      expect(screen.getByText("1 paused routine hidden")).toBeTruthy();
+
+      // The same switch resumes it.
+      await user.click(screen.getByRole("switch", { name: /Morning tidy/ }));
+      await waitFor(() => expect(within(card).queryByText("Paused")).toBeNull());
+      expect(cards()).toEqual(["Morning tidy", "Evening tidy"]);
+
+      await user.click(screen.getByRole("switch", { name: /Morning tidy/ }));
+      expect(await within(card).findByText("Paused")).toBeTruthy();
+      page.unmount();
+      renderPage();
+      expect(await screen.findByText("2 paused routines hidden")).toBeTruthy();
+      expect(cards()).toEqual(["Evening tidy"]);
+    });
+
+    it("hides a routine paused here once Show paused is turned off", async () => {
+      mockBackend({ routines: [scheduleRoutine({ id: "s1", name: "Morning tidy" })] });
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      renderPage();
+
+      await user.click(await screen.findByRole("switch", { name: /Morning tidy/ }));
+      await showPaused(user);
+      expect(screen.getByRole("link", { name: "Morning tidy" })).toBeTruthy();
+      await showPaused(user);
+      expect(await screen.findByText("1 paused routine hidden")).toBeTruthy();
       expect(screen.queryByRole("link", { name: "Morning tidy" })).toBeNull();
     });
 

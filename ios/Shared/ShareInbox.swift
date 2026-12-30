@@ -26,6 +26,16 @@ struct ShareInbox: Sendable {
 
     static let noteName = "share.json"
 
+    /// `rome` for Release, `rome-dev` for Debug: each build on one phone gets its own links.
+    static let schemes: Set<String> = ["rome", "rome-dev"]
+
+    /// `<scheme>://share`, which the share extension opens the app at. The
+    /// app takes no other link of its own.
+    static func isLink(_ url: URL) -> Bool {
+        guard let scheme = url.scheme?.lowercased(), schemes.contains(scheme) else { return false }
+        return url.host == "share" && url.path.isEmpty
+    }
+
     func clear() { try? FileManager.default.removeItem(at: root) }
 
     /// Keeps a copy of a file the share lends only for now.

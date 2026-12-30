@@ -5055,6 +5055,36 @@ describe("Concierge tools", () => {
     ).rejects.toMatchObject({ code: "invalid" });
   });
 
+  it("unarchives an app main chat when it is opened, and leaves its moved follows in the main chat", async () => {
+    const s = setup();
+    const restores: unknown[][] = [];
+    s.service.attachFollowing({
+      restoreToChat: async (...args: unknown[]) => (restores.push(args), 0),
+    } as unknown as ConciergeFollowing);
+    const id = appMainChatIdOf("guardian", "weather");
+    s.sessions.set(id, {
+      id,
+      name: "Weather",
+      triggerKind: null,
+      agentName: CONCIERGE_AGENT_ID,
+      ownerKey: "guardian",
+      appId: "weather",
+      createdAt: new Date(1),
+      archivedAt: new Date(2),
+    });
+    const open = () => s.service.openAppMainChat("guardian", "weather", "Weather");
+    expect(await open()).toEqual({
+      chat: { id, name: "Weather", main: false, appId: "weather", appMain: true },
+      created: false,
+    });
+    expect(await s.service.conciergeChat(id)).toMatchObject({ id });
+    expect(restores).toEqual([[id, null, "guardian", false]]);
+    // One that is not archived has nothing to restore.
+    await open();
+    expect(restores).toHaveLength(1);
+    expect(s.deps.webchatRepo.createSession).not.toHaveBeenCalled();
+  });
+
   it("tells an app main chat from an app chat with the same app", () => {
     const id = appMainChatIdOf("guardian", "weather");
     const chat = { id, appId: "weather", agentName: CONCIERGE_AGENT_ID, ownerKey: "guardian" };
@@ -5952,6 +5982,30 @@ describe("Concierge events", () => {
     expect(s.backendTurns[0].prompt).toContain(
       "\nmilestone phase_done: 3 steps: read, compare, write.\n",
     );
+  });
+
+  it.each([
+    ["a Markdown link to a path", "Being drawn: [Button](/apps/design/button)"],
+    ["a web address", "The PR is open: https://github.com/rome-os/rome/pull/1"],
+  ])("tells the Concierge of a milestone with %s within seconds", async (_, text) => {
+    const s = setup();
+    const { chatId } = await startTask(s);
+    s.fakeTimers();
+    await s.service.reportMilestone(chatId, "phase_done", text);
+    await rs.advanceTimersByTimeAsync(2_100);
+    expect(s.backendTurns).toHaveLength(1);
+    expect(s.backendTurns[0].prompt).toContain(`milestone phase_done: ${text}`);
+  });
+
+  it("holds a milestone with no link for the minute", async () => {
+    const s = setup();
+    const { chatId } = await startTask(s);
+    s.fakeTimers();
+    await s.service.reportMilestone(chatId, "phase_done", "Tests pass (3/7), docs next.");
+    await rs.advanceTimersByTimeAsync(QUIET_DELAY_MS - 1_000);
+    expect(s.backendTurns).toEqual([]);
+    await rs.advanceTimersByTimeAsync(1_100);
+    expect(s.backendTurns).toHaveLength(1);
   });
 
   it("reads the reply from the chat when it builds, so a reply written after the turn ended is in", async () => {
@@ -10474,7 +10528,7 @@ describe("Concierge tasks started for a guardian message", () => {
       await s.settle();
       expect(await statusOf(s, "g1")).toBe("working");
       // The task asks the guardian: the message no longer works. Its task link and
-      // the Tasks button show that it needs them, whether or not any card was shown.
+      // the dot on Tasks show that it needs them, whether or not any card was shown.
       const repo = s.deps.webchatRepo as unknown as {
         openWaitsOf: (ids: readonly string[]) => Promise<Map<string, unknown>>;
       };

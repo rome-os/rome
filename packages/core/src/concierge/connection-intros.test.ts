@@ -12,6 +12,9 @@ function setup(
     language?: string;
     /** Whether Rome still has the connection. */
     connected?: () => boolean;
+    /** Answers whether the account reaches nothing, at each look. */
+    reachesNothing?: () => boolean | null;
+    now?: () => number;
     /** Real waits, in milliseconds, for a test of what happens while posting takes long. */
     waits?: { tell: number; ready: number; poll: number };
   } = {},
@@ -56,6 +59,10 @@ function setup(
       set: async (key: string, value: unknown) => void settings.set(key, value),
     },
     stillConnected: options.connected ?? (() => true),
+    ...(options.reachesNothing
+      ? { reach: { kind: "github", isNothing: async () => options.reachesNothing!() } }
+      : {}),
+    ...(options.now ? { now: options.now } : {}),
     sleep: options.waits
       ? (ms: number) =>
           new Promise((resolve) => setTimeout(resolve, Math.min(ms, options.waits!.poll)))
@@ -81,6 +88,84 @@ describe("a connected account", () => {
     expect(await s.intros.connected(github({ fromChat: "topic" }))).toBe("intro");
     expect(s.said).toEqual([["topic", "GitHub is connected. Ask me about it."]]);
     expect(s.told).toEqual([["topic", "github", "intro"]]);
+  });
+
+  it("waits for the guardian to pick repositories before anything is said", async () => {
+    let now = 0;
+    let connected = true;
+    const looks: (boolean | null)[] = [null, true, false];
+    const seen: unknown[] = [];
+    const s = setup({
+      now: () => now,
+      connected: () => connected,
+      reachesNothing: () => {
+        const tells = s.intros.tells("topic", "github");
+        connected = false;
+        const tellsOfNone = s.intros.tells("topic", "github");
+        connected = true;
+        seen.push([s.said.length, s.told.length, tells, tellsOfNone]);
+        return looks.shift()!;
+      },
+    });
+    expect(await s.intros.connected(github({ fromChat: "topic" }))).toBe("intro");
+    // Meanwhile a client that sees it connect leaves the telling to Rome, but
+    // not of another account, once this one is disconnected.
+    const quiet = [0, 0, true, false];
+    expect(seen).toEqual([quiet, quiet, quiet]);
+    expect(s.told).toEqual([["topic", "github", "intro"]]);
+    // It still counts a little after, for a client whose look comes later.
+    expect(s.intros.tells("topic", "github")).toBe(true);
+    now += 61_000;
+    expect(s.intros.tells("topic", "github")).toBe(false);
+  });
+
+  it("keeps looking past the first minutes, whatever GitHub fails to answer then", async () => {
+    let now = 0;
+    const looks: (boolean | null)[] = [true, null, null, false];
+    const s = setup({ reachesNothing: () => looks.shift()!, now: () => (now += 6 * 60_000) });
+    expect(await s.intros.connected(github({ fromChat: "topic" }))).toBe("intro");
+    expect(looks).toEqual([]);
+    expect(s.told).toHaveLength(1);
+  });
+
+  it("says nothing of an account disconnected first, and is not held back by a silent platform", async () => {
+    let connected = true;
+    const gone = setup({
+      connected: () => connected,
+      reachesNothing: () => {
+        connected = false;
+        return false;
+      },
+    });
+    expect(await gone.intros.connected(github({ fromChat: "topic" }))).toBe("none");
+    expect([gone.said, gone.told]).toEqual([[], []]);
+    expect(gone.intros.tells("topic", "github")).toBe(false);
+
+    let now = 0;
+    const silent = setup({ reachesNothing: () => null, now: () => (now += 60_000) });
+    expect(await silent.intros.connected(github({ fromChat: "topic" }))).toBe("intro");
+  });
+
+  it("counts the chat as told when the first look finds repositories, and only a chat it tells", async () => {
+    const s = setup({ reachesNothing: () => false, now: () => 0 });
+    await s.intros.connected(github({ fromChat: "topic" }));
+    expect(s.intros.tells("topic", "github")).toBe(true);
+    // Another person's chat, which Rome does not tell.
+    await s.intros.connected(github({ accountKey: "github:2", fromChat: "visitor-main" }));
+    expect(s.told).toHaveLength(1);
+    expect(s.intros.tells("visitor-main", "github")).toBe(false);
+    // Nor another kind: a toolkit may share its name, and Rome tells nothing of that.
+    await s.intros.connected(github({ kind: "google", accountKey: "google:1", fromChat: "topic" }));
+    expect(s.intros.tells("topic", "google")).toBe(false);
+  });
+
+  it("tells a chat once when its account is signed in to again meanwhile", async () => {
+    const looks: (boolean | null)[] = [true, false];
+    const s = setup({ reachesNothing: () => looks.shift()! });
+    const first = s.intros.connected(github({ fromChat: "topic" }));
+    expect(await s.intros.connected(github({ fromChat: "topic", reconnected: true }))).toBe("none");
+    expect(await first).toBe("intro");
+    expect(s.told).toHaveLength(1);
   });
 
   it("reads in the guardian's language", async () => {

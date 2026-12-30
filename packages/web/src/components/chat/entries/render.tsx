@@ -4,6 +4,7 @@ import type { ChatEntry } from "@/lib/chat-types";
 import { normalizeTracePayload } from "@/lib/trace-format";
 import { interactionResultKey } from "@/components/chat/chat-view";
 import { ChatBubble } from "@/components/chat/ChatBubble";
+import { StatusLineNotice } from "@/components/chat/StatusLineNotice";
 import { TranscriptEntry } from "@/components/chat/TranscriptEntry";
 import { ApprovalCard } from "../approval/ApprovalCard";
 import { AgentCallView } from "./AgentCallView";
@@ -205,6 +206,8 @@ export function renderSingleEntry(
           audioDurationMs={block.audioDurationMs}
         />
       );
+    case "status_line":
+      return <StatusLineNotice key={key} text={block.text} />;
     case "routine_draft_card":
       return (
         <RoutineDraftCard

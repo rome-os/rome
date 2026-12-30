@@ -53,7 +53,7 @@ data class ConciergeChat(
     val appId: String? = null,
     /** What the Concierge does in this chat now; absent when idle or on an older instance. */
     val activity: kotlinx.serialization.json.JsonObject? = null,
-    /** Its owner's main chat with app [appId], which is never archived or deleted. */
+    /** Its owner's main chat with app [appId], which is never deleted. */
     val appMain: Boolean = false,
     /** In the drawer's Older group, as the instance decides it. */
     val older: Boolean = false,
@@ -825,6 +825,24 @@ data class ChatShareLink(
     /** A kind this build knows, which it lists; a link of another is left out. */
     val known: Boolean get() = kind == null || kind == "chat" || kind == "file"
 }
+
+/** A file the picked turns link to (`POST /chat/sessions/:id/share/files`), as `packages/api-types/src/shares.ts` has it. */
+@Serializable
+data class ChatShareFile(
+    /** Names the file when the link is made. */
+    val id: String,
+    val name: String,
+    /** The path the messages link it by, which tells files of one name apart. */
+    val link: String? = null,
+    val fileKind: String? = null,
+    /** In bytes; null for a file that cannot go with a link. */
+    val size: Long? = null,
+    /** Why it cannot go with a link; null when it can. */
+    val reason: String? = null,
+)
+
+@Serializable
+data class ChatShareFiles(val files: List<ChatShareFile> = emptyList())
 
 /**
  * One hit of `GET /chat/sessions/search`: a chat and its newest message that holds every word

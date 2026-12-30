@@ -513,7 +513,7 @@ describe("App chats", () => {
     expect(row("plain").querySelector("[data-topic-pinned]")).toBeTruthy();
   });
 
-  it("name an app main chat after its app as it is now, and offer no archive or delete", async () => {
+  it("name an app main chat after its app as it is now, and offer archive but no delete", async () => {
     topic("concierge-app-1", { appId: "weather", appMain: true, name: "Old name" });
     mount();
     const row = document.querySelector('[data-concierge-topic="concierge-app-1"]') as HTMLElement;
@@ -521,8 +521,20 @@ describe("App chats", () => {
     await userEvent.setup().click(within(row).getByRole("button", { name: "Actions for Weather" }));
     const menu = await screen.findByRole("menu");
     expect(within(menu).getByRole("menuitem", { name: "Pin" })).toBeTruthy();
-    expect(within(menu).queryByRole("menuitem", { name: "Archive" })).toBeNull();
+    expect(within(menu).getByRole("menuitem", { name: "Archive" })).toBeTruthy();
     expect(within(menu).queryByRole("menuitem", { name: "Delete" })).toBeNull();
+  });
+
+  it("offer only Unarchive on an archived app main chat", async () => {
+    topic("concierge-app-1", { appId: "weather", appMain: true, archived: true });
+    mount(null, "archived");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Actions for Weather" }));
+    const menu = await screen.findByRole("menu");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Unarchive chat"]);
   });
 });
 
@@ -635,10 +647,13 @@ describe("Whose chat a row is", () => {
   });
 });
 
-it("gives another owner's app main chat no menu, which would hold nothing", () => {
-  topic("concierge-app-1", { appMain: true, owner: "ada@example.com" });
+it("gives another owner's chat on a connection no menu, which would hold nothing", () => {
+  topic("dm", {
+    connection: { platform: "slack", reachable: true } as ConciergeChatDto["connection"],
+    owner: "ada@example.com",
+  });
   mount();
-  const row = document.querySelector('[data-concierge-topic="concierge-app-1"]') as HTMLElement;
+  const row = document.querySelector('[data-concierge-topic="dm"]') as HTMLElement;
   expect(within(row).queryByRole("button")).toBeNull();
 });
 

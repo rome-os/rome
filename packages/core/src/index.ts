@@ -1,3 +1,5 @@
+import { googlePlanCli } from "./core/google-plan-cli.js";
+import { createGeminiPilot } from "./core/gemini-pilot.js";
 import { Effect } from "effect";
 import { prepareConciergeBriefs } from "./concierge/brief-install.js";
 import { collectBriefCalendar } from "./concierge/brief-calendar.js";
@@ -11,6 +13,7 @@ import {
 } from "./core/connections-header.js";
 import { canStartConnecting, offersKind } from "./connections/offered-kinds.js";
 import { kindOffered } from "./api/kinds-on-trial.js";
+import { installedAppsBlock } from "./core/installed-apps.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
 import { conciergeOpenTasks } from "./concierge/open-tasks.js";
 import {
@@ -320,17 +323,19 @@ import { ConnectionActions } from "./connections/connection-actions.js";
 import { RomeAddedServices } from "./connections/added-services.js";
 import { RomeConnections } from "./connections/connection-layer/connections.js";
 import { eventAccountFor } from "./connections/connection-layer/event-account.js";
+import { eventMeant } from "./connections/connection-layer/event-meant.js";
 import { remoteMcp } from "./connections/mcp/adapter.js";
 import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
 import { hashArgs } from "./apps/actions/replay.js";
 import { heldConnections } from "./connections/held-connections.js";
-import { EVENT_PUBLISHER, wantedOf } from "./connections/connection-layer/following.js";
+import { EVENT_PUBLISHER } from "./connections/connection-layer/following.js";
 import { currentCallOf } from "./connections/connection-layer/old-calls.js";
 import { EventSubscriptionsRepository } from "./db/repositories/event-subscriptions.js";
 import { cloudSecretOf } from "./db/repositories/cloud-secret.js";
 import { takeOverMailWatch } from "./db/repositories/old-mail-watches.js";
 import { registerGithubWatchActions } from "./connections/github/watch-actions.js";
 import { GITHUB_EVENT_HEADER } from "./connections/github/events.js";
+import { keepEarlierEvents } from "./connections/github/earlier-events.js";
 import { githubFormerUrls, githubReceiver } from "./connections/github/former-urls.js";
 import { githubSubscriptions } from "./connections/github/subscriptions.js";
 import { adoptGithubAppWatches } from "./db/repositories/github-app-watches.js";
@@ -376,8 +381,9 @@ import { settleMarksAfterRestart } from "./concierge/restart-marks.js";
 import { startFollowing } from "./concierge/following.js";
 import { createComposioServices } from "./concierge/composio-services.js";
 import { timezoneOfOwner } from "./concierge/follow-settings.js";
+import { createMailDefaults } from "./concierge/mail-defaults.js";
 import { startServiceFollows } from "./concierge/service-follows.js";
-import { MAILBOXES, NewMail, newMailOf } from "./concierge/new-mail.js";
+import { MAILBOXES, NewMail } from "./concierge/new-mail.js";
 import { createWatchSources } from "./concierge/watch-sources.js";
 import { ConnectionIntros } from "./concierge/connection-intros.js";
 import { type ConnectOrigin, ConnectOrigins } from "./connections/connect-origins.js";
@@ -414,6 +420,7 @@ import { stopActiveConversationTurn } from "./core/chat-stop.js";
 import { createChatTurns } from "./core/chat-turns.js";
 import { CapabilityDiscovery } from "./core/capability-discovery.js";
 import { Events } from "./events/events.js";
+import { type EventCatalog, searchEventCatalog } from "./events/event-search.js";
 import { EventService } from "./events/event-service.js";
 import { MailSubscriptions } from "./concierge/mail-subscriptions.js";
 import { collectMail } from "./concierge/mail-collector.js";
@@ -441,7 +448,6 @@ import { githubWatchWorkerCalls } from "./app-host/github-watch-calls.js";
 import { composioWorkerCalls } from "./app-host/composio-calls.js";
 import { registerComposioAction } from "./composio/actions.js";
 import { connectionWorkerCalls } from "./app-host/connection-calls.js";
-import { EventCatalog } from "./event-catalog.js";
 import {
   resolveOneOffDate,
   ScheduleTriggerProvider,
@@ -449,6 +455,7 @@ import {
 import type { Routine, Trigger } from "./routines/types.js";
 import { resolveGuardianTimezone } from "./instance/timezone.js";
 import { EventBusTriggerProvider } from "./routines/event-bus-trigger-provider.js";
+import { nameStoredSources, type ServiceEvents } from "./routines/event-source.js";
 import { RESUME_SESSION_ACTION } from "./routines/defer.js";
 import { ManualTriggerProvider } from "./routines/manual-trigger-provider.js";
 import type { EmailInboundResult } from "./connections/kinds/email/email-control.js";
@@ -1269,11 +1276,10 @@ async function main() {
 
   // Set once the email adapter is created (further down). Lets the main-agent
   // runtime context surface Rome's own provisioned inbox address, which is read
-  // live when the prefix is cached on the first turn (after boot/provision).
+  // live each time a system prompt is built.
   let emailAdapterRef: Pick<EmailAdapter, "getAddress"> | null = null;
   const systemPrompts = createSystemPrompts({
     sources: createPromptSources({
-      apps: appCatalog,
       // The provisioned inbox address lives on the live adapter (built from the
       // `inbox` grant); no settings fallback — the row carries pure config only.
       emailAddress: () => emailAdapterRef?.getAddress() || undefined,
@@ -1294,7 +1300,15 @@ async function main() {
     instanceMemoryMB: instanceMemory === null ? null : Math.round(instanceMemory / 1_048_576),
   });
   const held = heldConnections(connectionRegistry);
-  const eventSubscriptions = new EventSubscriptionsRepository(db);
+  const eventSubscriptions: EventSubscriptionsRepository = new EventSubscriptionsRepository(
+    db,
+    (id, state, before): unknown => {
+      const connection = held.all().find(({ connectionId }) => connectionId === id);
+      return connection?.service === "github"
+        ? keepEarlierEvents(eventSubscriptions, connection.account, state, before)
+        : state;
+    },
+  );
   const connections = new RomeConnections({
     held,
     claimApproval: (id, { service, account, tool, args }, card) =>
@@ -1309,10 +1323,15 @@ async function main() {
       clients: connectionRegistry,
       transaction: (write) => db.transaction(write),
       publish: (event) => eventService.publishNow(event),
+      listen: (topic, listener) => events.listen(topic, listener),
     },
   });
   const accountOfEvents = (eventName: string, account?: string) =>
     eventAccountFor(connections, eventName, account);
+  const serviceEvents: ServiceEvents = {
+    listen: (source, on) => connections.listen(source, on),
+    meant: (asked) => eventMeant(held, asked),
+  };
   const connectionActions = new ConnectionActions(connections);
   actionRegistry.provide(connectionActions);
   // Whether a turn reaches the devices: the team's, as on the Devices page.
@@ -1433,9 +1452,28 @@ async function main() {
     },
     loginKind: () => codexLoginKind(codexAccountService.login(), modelAccounts.read().openai),
   });
+  const cliPath = "/usr/local/bin/opencode";
+  const gemini =
+    config.personalGemini && existsSync(cliPath)
+      ? await googlePlanCli(join(getProfileDir(), "google-plan"), cliPath)
+          .then(async (cli) => {
+            const pilot = createGeminiPilot(cli);
+            await pilot
+              .restore()
+              .catch(() =>
+                createLogger("google-plan").warn("OpenCode account check failed; sign in to retry"),
+              );
+            return pilot;
+          })
+          .catch(() => {
+            createLogger("google-plan").warn("OpenCode account check unavailable");
+            return undefined;
+          })
+      : undefined;
   const modelResolver = createModelResolver({
     accounts: modelAccounts,
-    providers: [anthropicProvider, codexProvider],
+    providers: [anthropicProvider, codexProvider, ...(gemini ? [gemini.provider] : [])],
+    openCodeModels: gemini?.models,
     tierModels: createTierModelsSetting(settingsRepo),
     codexLogins: codexAccountService,
     defaults: defaultProviders,
@@ -1501,15 +1539,18 @@ async function main() {
   );
   routineEngine.registerProvider("schedule", scheduleTriggerProvider);
 
-  // Registry of event types producer apps can emit; empty until a producer
-  // registers, read by routine creation.
-  const eventCatalog = new EventCatalog();
+  const eventCatalog: EventCatalog = {
+    search: async (query, limit) => searchEventCatalog(connections.events(), query, limit),
+  };
 
   // Events (data plane): apps publish into it via the `events.publish` RPC;
   // each event is kept once and handed to listeners, such as event-bus
   // routines, at most once.
   const events = new Events(db);
-  routineEngine.registerProvider("event-bus", new EventBusTriggerProvider(events, routinesRepo));
+  routineEngine.registerProvider(
+    "event-bus",
+    new EventBusTriggerProvider(events, routinesRepo, serviceEvents),
+  );
 
   // Manual triggers never fire on their own — they only run via runNow(). The
   // provider exists so the trigger type has a registered home (passes the API's
@@ -1520,33 +1561,20 @@ async function main() {
   // action depends on. The same instances back both the in-process action path
   // (injected into appActionDeps) and the WorkerRPC handlers, so a worker's
   // proxy and a main-process call resolve to identical behavior.
-  // Event types apps declare in app.yaml (`eventSources`). `defer` subscribes
-  // through them; catalog search lists their types before the first emission
-  // and, given `match`, probes them as the system.
+  // Where `defer` finds an event it names: the source of a service of Rome's own, or an app
+  // that declares it in app.yaml (`eventSources`) and subscribes to it.
   const eventSources = new EventSources({
-    listSources: () => [
-      ...MAILBOXES.map((mailbox) => ({
-        appId: EVENT_PUBLISHER,
-        events: mailbox.topic,
-        types: [],
-        keys: [],
-        ensure: (wait: { account?: string; dryRun: boolean }) => newMail.ensure(mailbox, wait),
-      })),
-      githubEvents.source(),
-      ...appCatalog
+    listSources: () =>
+      appCatalog
         .listResolved()
         .flatMap((app) =>
           (app.manifest.eventSources ?? []).map((source) => ({ ...source, appId: app.appId })),
         ),
-    ],
-    isKnownEventType: (eventName) => eventCatalog.get(eventName) !== undefined,
+    meant: serviceEvents.meant,
     eventAccountFor: accountOfEvents,
   });
   const mailSubscriptions = new MailSubscriptions(events);
-  const eventService = new EventService(events, eventCatalog, {
-    sources: eventSources,
-    run: (name, args) => actionEngine.run(name, args, { initiator: "system:event-catalog" }),
-  });
+  const eventService = new EventService(events);
   const chatSettings = new ChatSettingsService({
     repository: new ChatSettingsRepository(db, chatsWired),
     connections: connectionRegistry,
@@ -1949,6 +1977,7 @@ async function main() {
         webchatRepo,
         eventSources,
         eventAccountFor: accountOfEvents,
+        eventMeant: serviceEvents.meant,
         sessionTools: (context) => buildConciergeTools(concierge, context),
         commitCreditTools: (context) => commitCreditWired.tools(context),
         taskOwner: async (taskId) =>
@@ -1981,13 +2010,11 @@ async function main() {
       // Rome is connected to, read from Rome's own records and the
       // Composio services as last read: a hint for planning, read again by
       // the thread only when it changes.
-      turnHeaders: async ({ agentName, romeSessionId, steered, limited }) => {
+      turnHeaders: async ({ agentName, romeSessionId, inConversation, steered, limited }) => {
+        const isConcierge = agentName === CONCIERGE_AGENT_ID || agentName === "concierge";
+        const readsInstance = !steered && !limited && (isConcierge || isCoreMainAgentId(agentName));
         const connections =
-          !steered &&
-          !limited &&
-          (agentName === CONCIERGE_AGENT_ID ||
-            agentName === "concierge" ||
-            isCoreMainAgentId(agentName))
+          readsInstance && inConversation
             ? await readConnectionsHeader({
                 connections: async () => [
                   ...(await registryServices(
@@ -2019,11 +2046,17 @@ async function main() {
                 },
               })
             : null;
+        // Both read the same list of apps, and so does a run no conversation
+        // holds, such as one an app or a routine starts: no system prompt
+        // names an app.
+        const apps = readsInstance ? installedAppsBlock(appCatalog.listResolved()) : null;
         // A Concierge chat's every turn and its tasks' open with the chat's
         // memory, one Rome starts itself, such as a wake-up, included, and so
         // does what is steered into one.
-        const memory = await concierge.memoryHeader(agentName, romeSessionId).catch(() => null);
-        return joinHeaders([connections, memory]);
+        const memory = inConversation
+          ? await concierge.memoryHeader(agentName, romeSessionId).catch(() => null)
+          : null;
+        return joinHeaders([connections, apps, memory]);
       },
       // A renewal whose agent asks for it starts from a handoff (Concierge chats).
       handoffs: createRenewalHandoffs({
@@ -2347,9 +2380,10 @@ async function main() {
 
   const newMail = new NewMail({
     connections,
-    subscribed: (id) => eventSubscriptions.subscription(id) !== undefined,
+    followed: () => following.followedNow(),
     mailboxes: connectionRegistry,
     held,
+    watched: (id) => eventSubscriptions.syncStateOf(id) !== null,
     relayUrl: () => relayDepositUrl(),
   });
   connectionRegistry.onClientChange(() => newMail.changed());
@@ -2400,6 +2434,7 @@ async function main() {
         resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
       hasTriggerType: (type) => routineEngine.hasProvider(type),
       eventAccountFor: accountOfEvents,
+      serviceEvents,
       isTaskChat: async (chatId) => isTaskChat(await webchatRepo.getSession(chatId)),
     },
     devices: deviceToolDeps,
@@ -2459,6 +2494,15 @@ async function main() {
       }
     },
     settings: settingsRepo,
+    reach: {
+      kind: "github_app",
+      isNothing: async (connectionId) => {
+        const conn = connectionRegistry.find("github_app").find(({ id }) => id === connectionId);
+        if (conn?.state() !== "working") return true;
+        const { installations } = await readGithubAppInstall(connectionId);
+        return installations === null ? null : installations === 0;
+      },
+    },
     stillConnected: ({ kind, connectionId }) =>
       // One being disconnected is still listed, with no state.
       connectionRegistry
@@ -2502,10 +2546,26 @@ async function main() {
     agentRunner,
     triageRecord: webchatRepo,
   });
+  following.store.onChange(
+    () =>
+      void newMail
+        .followsChanged()
+        .catch((error: unknown) => log.warn("change of follows not taken up", { error })),
+  );
   const collecting = { connections: connectionRegistry, following };
   mailSubscriptions.register((event) => collectMail(collecting, event));
+  const watchSources = createWatchSources(() => newMail.sources());
   const serviceFollows = startServiceFollows(concierge, following, {
-    sources: createWatchSources(() => newMail.sources()),
+    sources: watchSources,
+    refreshed: createMailDefaults({
+      settings: settingsRepo,
+      sources: watchSources,
+      briefs: briefs.schedules,
+      service: concierge,
+      executions: actionExecutionsRepo,
+      connectedAt: (connectionId) =>
+        connectionRegistry.all().find(({ id }) => id === connectionId)?.createdAt,
+    }),
     composio: createComposioServices({
       services: COMPOSIO_SERVICES,
       accounts: () => composioConnections.accounts(),
@@ -2610,6 +2670,7 @@ async function main() {
       resolveOneOffDate(trigger, () => resolveGuardianTimezone(settingsRepo)),
     hasTriggerType: (type) => routineEngine.hasProvider(type),
     eventAccountFor: accountOfEvents,
+    serviceEvents,
     isTaskChat: isTaskChatId,
   });
   const appActionDeps = {
@@ -2636,7 +2697,7 @@ async function main() {
     // (see worker-runtime.ts) so the event/app-lifecycle actions are
     // process-agnostic — they never branch on where they run.
     eventBus: eventService,
-    eventCatalog: eventService,
+    eventCatalog,
     appStore,
     appManager: appLifecycle,
     // Real service in the main process; the worker injects SystemUpgradeServiceProxy
@@ -2979,7 +3040,7 @@ async function main() {
       held
         .all()
         .filter((each) => each.kind === kind && each.connectionId !== id)
-        .flatMap((each) => wantedOf(eventSubscriptions, each)),
+        .flatMap((each) => connections.wantedOf(each)),
     cloudSecret: () => cloudSecretOf(db),
   });
   for (const { service } of MAILBOXES)
@@ -3471,6 +3532,7 @@ async function main() {
   const workerRpcServer = new WorkerRpcServer(
     {
       eventService,
+      eventCatalog,
       appLifecycle,
       appStore,
       hasRegisteredAction: (name) => actionRegistry.has(name),
@@ -3666,7 +3728,7 @@ async function main() {
       backendTurnRunner,
       routineEngine,
       eventAccountFor: accountOfEvents,
-      eventCatalog,
+      serviceEvents,
       routinesRepo,
       routineRunsRepo,
       appCatalog,
@@ -3699,6 +3761,7 @@ async function main() {
       codexAccountService,
       claudeAccount,
       defaultProviders,
+      geminiPilot: gemini?.connection,
       nextModel: createNextModel({
         preview: (request) => modelResolver.preview(request),
         // The account's own report, read in memory: a chat read touches no credential.
@@ -3825,6 +3888,15 @@ async function main() {
       );
     },
   });
+  const storedSources = await nameStoredSources(routinesRepo, serviceEvents.meant);
+  if (storedSources.named > 0)
+    log.info("event routines from before sources now name theirs", { named: storedSources.named });
+  await githubEvents.endFormerWaits(storedSources.byName, () => {
+    // Saved again, a state from an older Rome has its earlier events subscribed to.
+    for (const { service, connectionId } of held.all())
+      if (service === "github")
+        eventSubscriptions.putSyncState(connectionId, eventSubscriptions.syncStateOf(connectionId));
+  });
   await routineEngine.start();
   followDevices = (list) =>
     void moveSavedDeviceCalls({ routines: routinesRepo, engine: routineEngine }, list);
@@ -3833,11 +3905,10 @@ async function main() {
   formerGithubUrls.start();
   for (const { kind, label } of MAILBOXES)
     try {
-      const mailbox = held.all().find((each) => each.kind === kind);
       takeOverMailWatch(
         db,
         kind,
-        mailbox && { connectionId: mailbox.connectionId, subscription: newMailOf(mailbox) },
+        held.all().find((each) => each.kind === kind),
       );
     } catch (error) {
       log.error("mail watch not taken over; new mail starts again from now", { label, error });
@@ -3848,8 +3919,8 @@ async function main() {
   } catch (error) {
     log.error("repositories followed through the GitHub App not taken over", { error });
   }
+  await newMail.start();
   connections.start();
-  newMail.start();
 
   favorDispatchRunner.start();
 
@@ -4144,6 +4215,7 @@ async function main() {
   async function gracefulShutdown(signal: string) {
     if (shuttingDown) return;
     shuttingDown = true;
+    gemini?.close();
     const shutdownLog = createLogger("shutdown");
     shutdownLog.info("shutting down", { signal });
     // A connect still running ends now, so none grants while the rest drains.
@@ -4154,7 +4226,7 @@ async function main() {
       (error: unknown) => shutdownLog.error("error stopping relay drainer", { error }),
     );
     formerGithubUrls.stop();
-    const followingStopped = Promise.all([newMail.stop(), connections.stop()]);
+    const followingStopped = connections.stop();
     const eventsStopped = events.stop();
     await stopTraceArchiveMaintenance();
     routineEngine.stop();

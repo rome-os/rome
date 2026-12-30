@@ -314,7 +314,7 @@ describe("TaskList", () => {
     expect(requests[0]?.url).toBe("/api/chats/concierge/tasks");
   });
 
-  it("says a task chat needs its owner for the header's Tasks dot, and not otherwise", async () => {
+  it("says a task chat needs its owner for the quick bar's Tasks dot, and not otherwise", async () => {
     const Dot = () => (
       <output aria-label="Needs you">{String(useChatTaskList("concierge").needsYou)}</output>
     );

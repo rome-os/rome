@@ -11,7 +11,7 @@ struct ConnectCardView: View {
 
     /// Rome Cloud cannot connect it from here: say why, and point to Settings → Connections.
     private var unavailable: String? {
-        guard case .romeOAuth(let url, let available, let reason) = part.connect,
+        guard case .romeOAuth(let url, let available, let reason, _) = part.connect,
               !available || (url ?? "").isEmpty
         else { return nil }
         return reason ?? String(localized: "Cannot be connected here")

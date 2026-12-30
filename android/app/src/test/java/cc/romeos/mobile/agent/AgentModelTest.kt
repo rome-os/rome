@@ -35,7 +35,7 @@ class AgentModelTest {
 
     private val task = TaskRow.Task(TaskDto("t1", "Plan"), null, null)
 
-    @Test fun groupsGoInPanelOrderAndTheDotFollowsNeedsYou() {
+    @Test fun groupsGoInPanelOrder() {
         val groups = listOf(
             TaskGroup("ended", listOf(task), 1, null),
             TaskGroup("needs_you", listOf(task), null, null),
@@ -43,8 +43,6 @@ class AgentModelTest {
             TaskGroup("unknown", listOf(task), null, null),
         )
         assertEquals(listOf("needs_you", "ended"), TaskGroups.ordered(groups).map { it.key })
-        assertTrue(TaskGroups.needsYou(groups))
-        assertFalse(TaskGroups.needsYou(groups.filter { it.key != "needs_you" }))
     }
 
     @Test fun rowMenus() {

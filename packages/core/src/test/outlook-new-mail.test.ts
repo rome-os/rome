@@ -3,7 +3,6 @@
 
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
-import { newMailOf } from "../concierge/new-mail.js";
 import { type OldMailWatch, takeOverMailWatch } from "../db/repositories/old-mail-watches.js";
 import { settings, watchState } from "../db/schema.js";
 import { mailWorld, ME, pass, RELAY, settle } from "./mail-world.js";
@@ -182,11 +181,7 @@ async function upgraded(keep: (s: ReturnType<typeof rome>, id: string) => void) 
   s.told.length = 0;
   const booted = await s.boot();
   const [outlook] = booted.held.all();
-  takeOverMailWatch(
-    s.db,
-    "microsoft",
-    outlook && { connectionId: outlook.connectionId, subscription: newMailOf(outlook) },
-  );
+  takeOverMailWatch(s.db, "microsoft", outlook);
   await booted.start();
   return s;
 }

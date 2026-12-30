@@ -14,13 +14,10 @@ function fakeSources() {
   const state = {
     charter: "First charter.",
     memoryIndex: "First memory.",
-    materialReads: 0,
     memoryReads: 0,
-    changed: () => {},
   };
   const sources: PromptSources = {
     material(): PromptMaterial {
-      state.materialReads += 1;
       return {
         charter: state.charter,
         identity: null,
@@ -33,35 +30,27 @@ function fakeSources() {
           internalApiBaseUrl: "http://127.0.0.1:4141",
           docsDir: null,
         },
-        installedApps: [],
       };
     },
     memory(): PromptMemory {
       state.memoryReads += 1;
       return { index: state.memoryIndex, projects: [] };
     },
-    onChanged(listener) {
-      state.changed = listener;
-    },
   };
   return { sources, state };
 }
 
 describe("createSystemPrompts", () => {
-  it("holds an agent's fixed part until the sources change", () => {
+  it("reads the charter on every build", () => {
     const { sources, state } = fakeSources();
     const systemPrompts = createSystemPrompts({ sources });
 
     expect(systemPrompts.build(agent, plainText)).toContain("First charter.");
     state.charter = "Second charter.";
-    expect(systemPrompts.build(agent, plainText)).toContain("First charter.");
-    expect(state.materialReads).toBe(1);
-
-    state.changed();
     expect(systemPrompts.build(agent, plainText)).toContain("Second charter.");
   });
 
-  it("holds a fixed part per agent and per owner", () => {
+  it("builds each agent's own prompt", () => {
     const { sources } = fakeSources();
     const systemPrompts = createSystemPrompts({ sources });
 

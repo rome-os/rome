@@ -1,6 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import type { AppCatalog } from "../apps/catalog.js";
 import { getInternalApiBaseUrl } from "../internal-api-url.js";
 import {
   getCoreRoot,
@@ -16,7 +15,7 @@ import { resolveWebchatProjectPath } from "../webchat/projects.js";
 import { projectSummary, type PromptMemory, type PromptSources } from "../agent/index.js";
 
 /**
- * Reads a system prompt's material from the profile, the repo and the app catalog.
+ * Reads a system prompt's material from the profile and the repo.
  *
  * @param emailAddress Rome's own provisioned inbox address. A getter because the
  * address is provisioned asynchronously at boot, after this is constructed.
@@ -25,7 +24,6 @@ import { projectSummary, type PromptMemory, type PromptSources } from "../agent/
  * instance adopts its tenant identity at runtime.
  */
 export function createPromptSources(options: {
-  apps: Pick<AppCatalog, "listResolved" | "subscribe">;
   emailAddress?: () => string | undefined;
   publicOrigin?: () => string | undefined;
 }): PromptSources {
@@ -94,9 +92,6 @@ export function createPromptSources(options: {
           ...(publicOrigin ? { publicOrigin } : {}),
           ...(emailAddress ? { emailAddress } : {}),
         },
-        installedApps: options.apps
-          .listResolved()
-          .map((app) => ({ appId: app.appId, description: app.manifest.description })),
       };
     },
     memory() {
@@ -104,16 +99,6 @@ export function createPromptSources(options: {
         index: readFileGracefully(join(profileMemoryDir, "MEMORY.md")),
         projects: memoryProjects(),
       };
-    },
-    // The installed-app list in the fixed part is a snapshot, and `listResolved()`
-    // already excludes disabled apps, so a runtime enable, disable, install or
-    // uninstall must reach the next session opened. Boot's refresh storm needs
-    // no signal: the composition root subscribes after it, and nothing is held
-    // before the first turn.
-    onChanged(listener) {
-      options.apps.subscribe(function promptPrefixCacheInvalidator() {
-        listener();
-      });
     },
   };
 }

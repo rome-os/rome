@@ -1,5 +1,5 @@
 import { callerOf } from "../built-in-tool.js";
-import { NEW_MESSAGE, newMail } from "../mail-events.js";
+import { newMail, newMessageOf } from "../mail-events.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import { GMAIL_READ_SCOPE, Mailbox } from "./api.js";
@@ -15,7 +15,7 @@ export const gmail = (
 ): ServiceAdapter => ({
   ...access,
   tools: () => gmailTools,
-  events: () => [NEW_MESSAGE],
+  events: () => [newMessageOf("Gmail")],
   pulls: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
   followWhileBroken: (connectionId) => posted.followWhileBroken(connectionId, readGmailRequest),
   createClient(address, credential, connectionId) {

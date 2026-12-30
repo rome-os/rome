@@ -19,18 +19,15 @@ enum CommentCopy {
     static var placeholder: String { String(localized: "Ask Rome about this…") }
     static var noNote: String { String(localized: "No comment, just the quote") }
 
-    /// What a chip shows: the note, else the first quote's line, after the
-    /// app's name for text selected in an app.
+    /// What a chip shows: the note, else the first quote's line.
     static func chip(_ comment: CommentDraft) -> String {
         let note = comment.note.trimmingCharacters(in: .whitespacesAndNewlines)
-        let text = !note.isEmpty ? note : comment.quotes.first.map { MessagePart.ReplyQuote(messageId: $0.messageId, author: $0.author, name: $0.name, text: $0.text).line } ?? noNote
-        return comment.app.map { "\($0.name) · \(text)" } ?? text
+        return !note.isEmpty ? note : comment.quotes.first.map { MessagePart.ReplyQuote(messageId: $0.messageId, author: $0.author, name: $0.name, text: $0.text).line } ?? noNote
     }
 
-    /// A quote's line, an automation's or an app's named first.
+    /// A quote's line, an automation's named first.
     static func quoteLine(_ quote: MessagePart.ReplyQuote) -> String {
         if quote.author == "automated" { return "\(quote.name ?? String(localized: "Automation")) · \(quote.line)" }
-        if quote.author == CommentDraft.App.author, let name = quote.name { return "\(name) · \(quote.line)" }
         return quote.line
     }
 }
@@ -158,11 +155,11 @@ struct CommentQuotes: View {
                 Text(verbatim: CommentCopy.quoteLine(quote))
                     .romeFont(13)
                     .lineLimit(lines)
-                    .foregroundStyle(tone == .sent ? Color.white.opacity(0.82) : Palette.sub)
+                    .foregroundStyle(tone == .sent ? Color.white.opacity(0.9) : Palette.sub)
                     .padding(.leading, 8)
                     .overlay(alignment: .leading) {
                         Rectangle()
-                            .fill(tone == .sent ? Color.white.opacity(0.4) : Palette.sub.opacity(0.4))
+                            .fill(tone == .sent ? Color.white.opacity(0.45) : Palette.sub.opacity(0.4))
                             .frame(width: 2)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

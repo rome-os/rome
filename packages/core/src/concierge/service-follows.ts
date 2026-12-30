@@ -53,7 +53,7 @@ export const CONCIERGE_FOLLOWING_ACTIONS = {
   configure: "core:concierge_following_configure",
 } as const;
 /** The Gmail source older versions had through Composio, which Rome's own Gmail replaced. */
-const COMPOSIO_GMAIL = "gmail";
+export const COMPOSIO_GMAIL = "gmail";
 
 /**
  * The services older versions could follow, by the name their follows have,
@@ -121,6 +121,8 @@ export interface ServiceFollowsDeps {
    * action's own context unless a test gives it.
    */
   callingChat?: () => string | null;
+  /** Called after each {@link ServiceFollows.refresh} settled the follows of older versions. */
+  refreshed?: () => Promise<void>;
 }
 
 /** What only the wiring reaches of the follows. */
@@ -163,17 +165,23 @@ export interface ConciergeFollowing
   list(owner?: ConciergeOwner): Promise<ConciergeConnectorsResponse>;
   /** Follows a target, or changes a follow that exists. Throws with what the source needs. */
   follow(change: ConciergeFollowChange, owner?: ConciergeOwner): Promise<ConciergeFollowDto>;
+  /**
+   * Follows a target for the guardian unless `chosen` answers true. No follow
+   * changes between its answer and the follow. Answers whether it followed.
+   */
+  followUnless(change: ConciergeFollowChange, chosen: () => Promise<boolean>): Promise<boolean>;
   /** Changes a follow that exists. Null when it does not. */
   configure(
     change: ConciergeFollowChange,
     owner?: ConciergeOwner,
   ): Promise<ConciergeFollowDto | null>;
-  /** Stops following. The mailbox's watch goes on: its new mail serves routines and apps too. */
+  /** Stops following. The service sends the mailbox's new mail on while a routine or another
+   *  person wants it. */
   unfollow(source: string, target: string, owner?: ConciergeOwner): Promise<{ removed: boolean }>;
   /**
    * Whether a connection's mailbox can be followed now, read fresh: `ready` once it
-   * is and its watch could start, with the address a follow names it by; `waiting`
-   * while it is not ready yet; `none` for anything but a mailbox.
+   * is, with the address a follow names it by; `waiting` while it is not ready yet;
+   * `none` for anything but a mailbox.
    */
   sourceStatus(
     source: string,
@@ -468,6 +476,7 @@ export function startServiceFollows(
                   ...rest,
                   ...wordsOfMailOptions(setting.preference, kept?.options ?? {}),
                   target: account,
+                  ...(sameAddress(setting.target, account) ? {} : { createdAt: Date.now() }),
                 },
               },
             ]),
@@ -607,10 +616,16 @@ export function startServiceFollows(
     return (change.kinds?.[NEW_MAIL.kind] ?? !off) ? next : { ...next, off: true };
   };
 
-  /** Starts the mailbox's watch, or with `dryRun` only checks that it could. */
-  const ensure = async (source: WatchSource, dryRun: boolean) => {
-    const answer = await source.ensure(dryRun);
+  /** Stores a follow of the mailbox, once its service sends its new mail. A refusal stores
+   *  nothing. */
+  const writeOnceSent = async (source: WatchSource, stored: StoredFollowing) => {
+    const answer = await source.listen();
     if (!answer.ok) throw new Error(answer.error);
+    try {
+      await writeStored(stored);
+    } finally {
+      await answer.release();
+    }
   };
 
   const unserialized = {
@@ -692,15 +707,15 @@ export function startServiceFollows(
       const next = keepMovedFrom(base, {
         ...applyChange(source.source, base, change),
         target,
+        // Another mailbox's follow says nothing of when this one's mail counts from.
+        ...(existing && !own ? { createdAt: Date.now() } : {}),
         // One that exists moves only when the change names a chat.
         ...(existing && change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
       });
-      if (!next.off) {
-        // Check first, so a refusal leaves nothing behind.
-        await ensure(source, true);
-        await ensure(source, false);
-      }
-      await writeStored(
+      const write = next.off
+        ? writeStored
+        : (after: StoredFollowing) => writeOnceSent(source, after);
+      await write(
         withChanges(stored, [
           // The one the account before left ended, when this goes back to that account.
           { owner, key: `${source.source}:${target}`, setting: null },
@@ -750,8 +765,10 @@ export function startServiceFollows(
         ...applyChange(existing.source, before, change),
         ...(change.chatId ? { chat: await storedChatOf(change.chatId, owner) } : {}),
       });
-      if (before.off && !next.off && source?.status === "ready") await ensure(source, false);
-      await writeStored(withChanges(stored, [{ owner, key: existing.key, setting: next }]));
+      const after = withChanges(stored, [{ owner, key: existing.key, setting: next }]);
+      await (before.off && !next.off && source?.status === "ready"
+        ? writeOnceSent(source, after)
+        : writeStored(after));
       return toDto(source, next, await chatRefOf(next.chat, owner));
     },
 
@@ -806,6 +823,7 @@ export function startServiceFollows(
           log.warn("follows of an older version not taken up", { error: messageOf(error) }),
         );
     }
+    await deps.refreshed?.();
   };
 
   const following: ConciergeFollowing = {
@@ -820,6 +838,12 @@ export function startServiceFollows(
     connectedServices: composio.connected,
     list: unserialized.list,
     follow: (change, owner) => store.exclusive(() => unserialized.follow(change, owner)),
+    followUnless: (change, chosen) =>
+      store.exclusive(async () => {
+        if (await chosen()) return false;
+        await unserialized.follow(change);
+        return true;
+      }),
     configure: (change, owner) => store.exclusive(() => unserialized.configure(change, owner)),
     unfollow: (source, target, owner) =>
       store.exclusive(() => unserialized.unfollow(source, target, owner)),
@@ -828,7 +852,7 @@ export function startServiceFollows(
         (s) => s.source === name && (!s.connectionId || s.connectionId === connectionId),
       );
       if (!source) return { status: "none" };
-      return source.status === "ready" && source.account && (await source.ensure(true)).ok
+      return source.status === "ready" && source.account
         ? { status: "ready", target: source.account }
         : { status: "waiting" };
     },

@@ -10,22 +10,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-
-/** Where the guardian finishes connecting: a browser over the app, which the app can take back. */
-interface ConnectBrowser {
-    fun open(url: String)
-
-    /** Brings the app back over the page, once the connect no longer needs it. */
-    fun close()
-}
 
 /** What a connect came to, on the page that started it. */
 sealed interface ConnectPhase {
@@ -70,6 +60,8 @@ class ServiceConnections(
         val afterDisconnect: Map<String, String> = emptyMap(),
         /** Accounts a reconnect replaced with a new one, old id to new: a page opened on the old account follows. */
         val replaced: Map<String, String> = emptyMap(),
+        /** The other account a reconnect signed in to, by the kind's id, until its page has said so. */
+        val otherAccounts: Map<String, OtherAccount> = emptyMap(),
     ) {
         /** The account id now standing for `id`, after any reconnects. */
         fun current(id: String): String {
@@ -120,10 +112,8 @@ class ServiceConnections(
     var browser: ConnectBrowser? = null
 
     private val runs = mutableMapOf<String, Job>()
-    /** The setup each running connect follows, by page key. */
-    private val setups = mutableMapOf<String, String>()
-    /** A connect opened a page in the browser and waits on the guardian there. */
-    private var pageOpen = false
+    /** Each running connect's page in the browser, by page key. */
+    private val pages = mutableMapOf<String, ConnectPage>()
     private var checkingSince: Long? = null
     private var readsStarted = 0
     private var newestShown = 0
@@ -177,22 +167,37 @@ class ServiceConnections(
     fun start(action: ConnectAction?, key: String) {
         if (action !is ConnectAction.Start) return
         runs.remove(key)?.cancel()
-        _state.update { it.copy(onTheWeb = it.onTheWeb - key, afterDisconnect = it.afterDisconnect - key, phases = it.phases + (key to ConnectPhase.Connecting)) }
+        val kind = key.substringBefore('#')
+        _state.update {
+            it.copy(
+                onTheWeb = it.onTheWeb - key,
+                afterDisconnect = it.afterDisconnect - key,
+                otherAccounts = it.otherAccounts - kind,
+                phases = it.phases + (key to ConnectPhase.Connecting),
+            )
+        }
+        val page = ConnectPage { browser }
+        pages[key] = page
         runs[key] = scope.launch {
             val outcome = try {
-                follow(action.path, key)
+                follow(action.path, kind, page)
             } finally {
-                closePage()
+                page.close()
             }
+            // Cancelled since, by a new tap: the page's state is that run's now.
+            ensureActive()
             runs.remove(key)
-            setups.remove(key)
+            pages.remove(key)
             load()
             // The page reads the account from the list; only a failure or a step on the web stays.
             _state.update { state ->
                 when (outcome) {
                     is Outcome.Failed -> state.copy(phases = state.phases + (key to outcome.phase))
                     Outcome.OnTheWeb -> state.copy(phases = state.phases - key, onTheWeb = state.onTheWeb + key)
-                    Outcome.Ended -> state.copy(phases = state.phases - key)
+                    is Outcome.Ended -> state.copy(
+                        phases = state.phases - key,
+                        otherAccounts = outcome.other?.let { state.otherAccounts + (kind to it) } ?: state.otherAccounts,
+                    )
                 }
             }
         }
@@ -200,8 +205,8 @@ class ServiceConnections(
 
     /** What a followed setup came to. */
     private sealed interface Outcome {
-        /** Connected, or stopped. */
-        data object Ended : Outcome
+        /** Connected, to [other] when it is not the account asked for; or stopped. */
+        data class Ended(val other: OtherAccount? = null) : Outcome
 
         /** It asks for what only the web shows, such as a form. */
         data object OnTheWeb : Outcome
@@ -209,97 +214,45 @@ class ServiceConnections(
         data class Failed(val phase: ConnectPhase.Failed) : Outcome
     }
 
-    private fun failed(reason: String? = null, why: ConnectPhase.Why = ConnectPhase.Why.NotYet) = Outcome.Failed(ConnectPhase.Failed(reason, why))
-
-    private suspend fun follow(path: String, key: String): Outcome {
-        if (!path.startsWith("/api/") || ".." in path || "//" in path || "\\" in path) return failed(why = ConnectPhase.Why.CannotStartHere)
-        val started = try {
-            api.connectCall("POST", path, JsonObject(mapOf("returnOrigin" to JsonPrimitive(origin))))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return failed(why = ConnectPhase.Why.DidNotStart)
-        }
-        if (!started.ok) return failed(started.string("error"), ConnectPhase.Why.DidNotStart)
-        val cid = started.string("cid") ?: return followWithoutSetup(started.body as? JsonObject)
-        setups[key] = cid
-        var step = SetupStep.of((started.body as? JsonObject)?.get("state"))
-        var opened: String? = null
-        repeat(ATTEMPTS) {
-            when (val now = step) {
-                is SetupStep.Done -> {
-                    replace(now)
-                    return Outcome.Ended
-                }
-                is SetupStep.Failed -> return failed(now.reason)
-                SetupStep.Cancelled -> return Outcome.Ended
-                SetupStep.OnTheWeb -> return Outcome.OnTheWeb
-                is SetupStep.OpenPage -> if (now.url != opened) {
-                    val url = webUrl(now.url) ?: return failed(why = ConnectPhase.Why.DidNotStart)
-                    openPage(url)
-                    opened = now.url
-                }
-                SetupStep.Wait -> Unit
+    private suspend fun follow(path: String, kind: String, page: ConnectPage): Outcome {
+        val setups = SetupRunner(api, origin, page, pause)
+        return when (val run = setups.run(path, kind)) {
+            is SetupRunner.Outcome.Connected -> {
+                replace(run.grant)
+                // Its page may be on the other account's repositories already.
+                page.close()
+                Outcome.Ended(setups.otherAccount(run.grant))
             }
-            pause(INTERVAL)
-            readSetup(cid)?.let { step = it }
-        }
-        return failed()
-    }
-
-    /**
-     * A start that answers a page but no setup to read, as Shopify's and Composio's do: open the
-     * page, and read the list until the kind gains an account or its broken one works again.
-     */
-    private suspend fun followWithoutSetup(body: JsonObject?): Outcome {
-        val kindId = (body?.get("connectionKind") as? JsonPrimitive)?.content
-        return when (val step = SetupStep.of(body?.get("state"))) {
-            is SetupStep.Done -> {
-                replace(step)
-                Outcome.Ended
-            }
-            is SetupStep.OpenPage -> {
-                val url = webUrl(step.url)
-                if (kindId == null || url == null) return failed(why = ConnectPhase.Why.DidNotStart)
-                val before = _state.value.kind(kindId)
-                openPage(url)
-                repeat(ATTEMPTS) {
-                    pause(INTERVAL)
-                    load()
-                    val after = _state.value.kind(kindId)
-                    if ((after?.accounts?.size ?: 0) > (before?.accounts?.size ?: 0) ||
-                        (before?.status != ConnectionStatus.Working && after?.status == ConnectionStatus.Working)
-                    ) {
-                        return Outcome.Ended
-                    }
-                }
-                failed()
-            }
-            is SetupStep.Failed -> failed(step.reason)
-            else -> failed(why = ConnectPhase.Why.DidNotStart)
+            is SetupRunner.Outcome.Page ->
+                if (run.kind == null) Outcome.Failed(ConnectPhase.Failed(why = ConnectPhase.Why.DidNotStart)) else waitForAccount(run.kind, page)
+            is SetupRunner.Outcome.Failed -> Outcome.Failed(run.phase)
+            SetupRunner.Outcome.Closed -> Outcome.Ended()
+            SetupRunner.Outcome.OnTheWeb -> Outcome.OnTheWeb
         }
     }
 
     /**
-     * The guardian came back to the app while a connect waited on its page: stop waiting, and read
-     * each setup and the list once, in case they finished just before.
+     * Reads the list until the kind gains an account or its broken one works again, for a page
+     * with no setup to read, as Shopify's and Composio's.
      */
-    fun returned() {
-        if (!pageOpen) return
-        pageOpen = false
-        for ((key, run) in runs) {
-            run.cancel()
-            _state.update { it.copy(phases = it.phases - key) }
-        }
-        runs.clear()
-        val followed = setups.values.toList()
-        setups.clear()
-        scope.launch {
-            // A reconnect may have finished just before: a page on a replaced account follows.
-            for (cid in followed) (readSetup(cid) as? SetupStep.Done)?.let(::replace)
+    private suspend fun waitForAccount(kind: String, page: ConnectPage): Outcome {
+        val before = _state.value.kind(kind)
+        repeat(SetupRunner.ATTEMPTS) {
+            val closed = page.closedWithin(SetupRunner.INTERVAL, pause)
             load()
+            val after = _state.value.kind(kind)
+            val connected = (after?.accounts?.size ?: 0) > (before?.accounts?.size ?: 0) ||
+                (before?.status != ConnectionStatus.Working && after?.status == ConnectionStatus.Working)
+            if (connected || closed) return Outcome.Ended()
         }
+        return Outcome.Failed(ConnectPhase.Failed())
     }
+
+    /** The guardian came back to the app: each connect that waits on its page reads once more, in case they finished just before, and stops. */
+    fun returned() = pages.values.forEach(ConnectPage::returned)
+
+    /** The guardian has read which other account a reconnect of `kind` signed in to. */
+    fun dismissOtherAccount(kind: String) = _state.update { it.copy(otherAccounts = it.otherAccounts - kind) }
 
     /** Ends the account's connection, a Composio service's too. Whether the instance ended it. */
     suspend fun disconnect(account: ConnectionAccount, pageKey: String): Boolean {
@@ -341,38 +294,16 @@ class ServiceConnections(
         runs.clear()
     }
 
-    private suspend fun readSetup(cid: String): SetupStep? =
-        runCatching { api.connectCall("GET", "/api/setups/${InstanceApi.seg(cid)}") }.getOrNull()
-            ?.takeIf { it.ok }?.let { SetupStep.of((it.body as? JsonObject)?.get("state")) }
-
     private fun replace(done: SetupStep.Done) {
         val id = done.connectionId ?: return
         val ended = done.ended ?: return
         if (id != ended) _state.update { it.copy(replaced = it.replaced + (ended to id)) }
     }
 
-    private fun openPage(url: String) {
-        pageOpen = true
-        browser?.open(url)
-    }
-
-    private fun closePage() {
-        if (!pageOpen) return
-        pageOpen = false
-        browser?.close()
-    }
-
-    /** A setup's page, made absolute against the Rome; only http(s) with a host. */
-    fun webUrl(value: String): String? {
-        val url = value.toHttpUrlOrNull() ?: origin.toHttpUrlOrNull()?.resolve(value) ?: return null
-        return url.toString().takeIf { url.host.isNotEmpty() }
-    }
+    /** A page or picture the list names, made absolute against the Rome; only http(s) with a host. */
+    fun webUrl(value: String): String? = SetupRunner.webUrl(value, origin)
 
     companion object {
-        /** The web's timings: a check every 2.5 seconds, about two minutes in all. */
-        const val INTERVAL = 2_500L
-        const val ATTEMPTS = 48
-
         /** How often the list is read while it shows. */
         const val REFRESH_INTERVAL = 30_000L
 

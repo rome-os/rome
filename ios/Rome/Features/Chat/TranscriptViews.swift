@@ -23,6 +23,9 @@ extension EnvironmentValues {
     /// The chat on screen, by its store's id: nil under a sheet, the drawer
     /// or a pushed page. A chat marks what arrives as read only while it is.
     @Entry var visibleChat: String? = nil
+    /// Whether messages offer Share. Off in a chat on a connection, which is
+    /// shared on its platform (docs/domains/chats.md#chat-on-a-connection).
+    @Entry var sharesMessages = true
 }
 
 /// The guardian's bubble: coral, right-aligned, fully round. Photos sent with
@@ -50,6 +53,7 @@ private struct BubbleMenuItems: View {
     /// Puts the message in select mode; nil where its text cannot be selected.
     let onSelect: (() -> Void)?
     @Environment(\.today) private var today
+    @Environment(\.sharesMessages) private var sharesMessages
 
     var body: some View {
         // Read, so the header's "Today" follows the day.
@@ -66,10 +70,12 @@ private struct BubbleMenuItems: View {
             if let onSelect {
                 Button(action: onSelect) { Label("Select", systemImage: "selection.pin.in.out") }
             }
-            if let onShare = menu.onShare {
-                Button(action: onShare) { Label("Share", systemImage: "square.and.arrow.up") }
-            } else {
-                ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
+            if sharesMessages {
+                if let onShare = menu.onShare {
+                    Button(action: onShare) { Label("Share", systemImage: "square.and.arrow.up") }
+                } else {
+                    ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
+                }
             }
         } header: {
             if let date = menu.date { Text(verbatim: RelativeTime.separator(date)) }
@@ -763,6 +769,7 @@ enum TranscriptSpacing {
         if case .separator = previous { return 14 }
         if case .typing = row { return 14 }
         if case .notice = row { return 14 }
+        if case .statusLine = row { return 14 }
         if case .providerOutage = row { return 14 }
         // A faint line stands apart, like a time separator.
         switch (row, previous) {

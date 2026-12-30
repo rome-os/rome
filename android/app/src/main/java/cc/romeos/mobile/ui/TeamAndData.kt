@@ -177,8 +177,7 @@ internal fun AiDataPage(workspace: Workspace) {
  * What the app sends to the AI companies behind Rome, and to whom, as iOS's page says it: the
  * intro, the card, then the terms. The consent page before Chat and Settings › AI and your data
  * both show it. The AI model is the one the Rome runs; speech goes through Rome Cloud to its
- * speech provider. The Android app sends no health, calendar or location data, so that row of
- * iOS's card is not here.
+ * speech provider. The Android app sends no health data, which iOS's last row names too.
  */
 @Composable
 internal fun AiDataSharingBody(workspace: Workspace, voice: Boolean = workspace.voiceInput.collectAsStateWithLifecycle().value) {
@@ -215,6 +214,8 @@ internal fun AiDataSharingBody(workspace: Workspace, voice: Boolean = workspace.
                     sharing.speech?.let { stringResource(R.string.ai_data_voice_line_named, it, models) } ?: stringResource(R.string.ai_data_voice_line, models),
                 )
             }
+            FormDivider(start = 58.dp)
+            DataRow(RomeIcons.CalendarMonth, stringResource(R.string.ai_data_calendar), stringResource(R.string.ai_data_calendar_line, models))
         }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Text(stringResource(R.string.ai_data_terms, anthropic, openai), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

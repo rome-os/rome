@@ -114,6 +114,12 @@ describe("markdownToEmailHtml (outbound Markdown → HTML)", () => {
     expect(html).toMatch(/public-transparent\.png"[^>]*width="16"/);
     expect(html).toMatch(/opacity: 0\.55/);
   });
+
+  it("paints the band in Ember's primary and links in its darker text step", () => {
+    const { html } = markdownToEmailHtml("[docs](https://example.com/)");
+    expect(html).toMatch(/class="rome-band"[^>]*style="[^"]*background: #df5f1a/);
+    expect(html).toMatch(/href="https:\/\/example\.com\/"[^>]*style="[^"]*color: #bb4a01/);
+  });
 });
 
 describe("dashboard links in outbound mail", () => {

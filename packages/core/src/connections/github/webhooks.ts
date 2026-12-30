@@ -56,13 +56,6 @@ const pathOf = (target: GithubTarget) =>
     ? `/repos/${target.repo.split("/").map(encodeURIComponent).join("/")}`
     : `/orgs/${encodeURIComponent(target.org)}`;
 
-/** GitHub's own spelling of the target, which its events carry. */
-export const canonicalName = <E>(ask: AskGithub<E>, target: GithubTarget) =>
-  Effect.map(answerTo(ask, { method: "GET", path: pathOf(target) }), (data) => {
-    const { full_name, login } = data as { full_name: string; login: string };
-    return "repo" in target ? full_name : login;
-  });
-
 export const hooksOf = <E>(ask: AskGithub<E>, target: GithubTarget) =>
   Effect.gen(function* () {
     const hooks: GithubHook[] = [];

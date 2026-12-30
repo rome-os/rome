@@ -1,5 +1,4 @@
-// The mailboxes the Concierge can follow, read and kept for a short while. New mail is
-// announced whether or not anyone follows it (new-mail.ts).
+// The mailboxes the Concierge can follow, read and kept for a short while.
 
 import { createLogger } from "../logger.js";
 
@@ -17,8 +16,8 @@ export interface MailSource {
   /** Its address as far as Rome knows it without asking, also while it cannot be read. */
   address?: string;
   status(): Promise<MailStatus>;
-  /** Checks whether its new mail is subscribed to, or subscribes to it. */
-  ensure(dryRun: boolean): Promise<MailAnswer>;
+  /** Has its service send its new mail, for a follow that is about to be stored. */
+  listen(): Promise<MailAnswer>;
 }
 
 /** Whether the mailbox can be followed now, and whose it is. */
@@ -26,11 +25,13 @@ export type MailStatus =
   | { status: "ready"; account: string }
   | { status: "not_connected" | "no_relay" | "error"; reason: string };
 
-export type MailAnswer = { ok: true; subscription: string } | { ok: false; error: string };
+/** `release` ends what `listen` began, once the follow is stored or given up. While someone
+ *  follows the mailbox, the service goes on sending. */
+export type MailAnswer = { ok: true; release(): Promise<void> } | { ok: false; error: string };
 
 /** A mailbox that can be followed, as last read. */
 export interface WatchSource
-  extends Pick<MailSource, "label" | "connectionId" | "address" | "ensure"> {
+  extends Pick<MailSource, "label" | "connectionId" | "address" | "listen"> {
   /** Its connection's kind. With its address, what a follow names it by. */
   source: string;
   status: "ready" | "not_connected" | "no_relay" | "error";
@@ -41,7 +42,7 @@ export interface WatchSource
 }
 
 async function sourceOf(mailbox: MailSource): Promise<WatchSource> {
-  const { kind, label, connectionId, ensure } = mailbox;
+  const { kind, label, connectionId, listen } = mailbox;
   const now = await mailbox.status();
   const address = now.status === "ready" ? now.account : mailbox.address;
   return {
@@ -49,7 +50,7 @@ async function sourceOf(mailbox: MailSource): Promise<WatchSource> {
     label,
     ...(connectionId ? { connectionId } : {}),
     ...(address ? { address } : {}),
-    ensure,
+    listen,
     status: now.status,
     ...(now.status === "ready" ? { account: now.account } : { statusReason: now.reason }),
   };

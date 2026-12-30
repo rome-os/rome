@@ -2,7 +2,9 @@ package cc.romeos.mobile.chat
 
 import cc.romeos.mobile.net.InstanceApi
 import cc.romeos.mobile.net.InstanceSession
+import cc.romeos.mobile.net.upload
 import cc.romeos.mobile.settings.SettingsPage
+import cc.romeos.mobile.ui.Picked
 import cc.romeos.mobile.voice.AudioInterruptions
 import cc.romeos.mobile.voice.ConversationControl
 import cc.romeos.mobile.voice.ConversationPhone
@@ -13,6 +15,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -150,6 +153,35 @@ class VoiceConversationTest {
         tap { space.close() }
     }
 
+    /** What the sends to the main Chat do to a running turn, in order. */
+    private fun priorities() = requests.filter { it.method == "POST" && it.url.encodedPath == "/api/chat/sessions/main/turns" }
+        .map { Regex("priority\"[\\s\\S]*?(now|next)").find(it.body!!.utf8())!!.groupValues[1] }
+
+    @Test fun aSendDuringItDoesNotCutRomeOff() {
+        val space = workspace()
+        val chat = space.current.value!!
+        tap { chat.send("before") }
+        waitFor { priorities().size == 1 }
+        space.talk()
+        tap { chat.send("", listOf(PickedFile(dir.upload("photo-1.jpg", "image/jpeg", byteArrayOf(1, 2, 3)), "content://media/1"))) }
+        waitFor { priorities().size == 2 }
+        // Another chat's running turn is not the conversation's.
+        tap { space.open("t2") }
+        val other = space.current.value!!
+        tap { other.send("elsewhere") }
+        waitFor { requests.any { it.method == "POST" && it.url.encodedPath == "/api/chat/sessions/t2/turns" && "\"now\"" in it.body!!.utf8() } }
+        // Its chat opened again has a store of its own.
+        tap { space.open("main") }
+        val again = space.current.value!!
+        tap { again.send("typed") }
+        waitFor { priorities().size == 3 }
+        tap { space.calls!!.end() }
+        tap { again.send("after") }
+        waitFor { priorities().size == 4 }
+        assertEquals(listOf("now", "next", "next", "now"), priorities())
+        tap { space.close() }
+    }
+
     @Test fun aRefusedTurnLeavesNothingBehind() {
         val space = workspace()
         val chat = space.talk()
@@ -210,6 +242,89 @@ class VoiceConversationTest {
         waitFor { chat.composer.text == "shared" }
         tap { chat.composer.text = "typed now" }
         assertEquals("typed now", chat.composer.text)
+        tap { space.close() }
+    }
+
+    @Test fun aBlankPagesDraftGoesToTheChatItsConversationMakes() {
+        making = CountDownLatch(1)
+        val space = workspace()
+        tap { space.newChat() }
+        val page = space.current.value!!
+        tap { page.composer.open() }
+        waitFor { page.composer.ready }
+        tap { page.composer.text = "typed before the call" }
+        tap { space.startConversation(page) }
+        waitFor { !page.composer.canEdit }
+        making.countDown()
+        waitFor { space.current.value!!.sessionId == "topic-1" }
+        val chat = space.current.value!!
+        tap { chat.composer.open() }
+        waitFor { chat.composer.text == "typed before the call" }
+        // The next blank page starts empty.
+        tap { space.newChat() }
+        val next = space.current.value!!
+        tap { next.composer.open() }
+        waitFor { next.composer.ready }
+        assertEquals("", next.composer.text)
+        tap { space.close() }
+    }
+
+    /** The header offers no phone until all of the page's draft can go along. */
+    @Test fun aBlankPagesDraftMovesOnlyOnceItIsAllThere() {
+        val space = workspace()
+        tap { space.newChat() }
+        val page = space.current.value!!
+        assertFalse(page.composer.movable)
+        tap { page.composer.open() }
+        waitFor { page.composer.movable }
+        val read = CompletableDeferred<Unit>()
+        tap { page.composer.pick(listOf("photo"), photos = true) { read.await(); Picked.Refused(0) } }
+        assertFalse(page.composer.movable)
+        read.complete(Unit)
+        waitFor { page.composer.movable }
+        tap { space.close() }
+    }
+
+    @Test fun aBlankPageLeftDuringItsCallStillGivesItsDraftToTheChat() {
+        making = CountDownLatch(1)
+        val space = workspace()
+        tap { space.newChat() }
+        val page = space.current.value!!
+        tap { page.composer.open() }
+        waitFor { page.composer.ready }
+        tap { page.composer.text = "typed before the call" }
+        tap { space.startConversation(page) }
+        waitFor { !page.composer.canEdit }
+        tap { space.open("t2") }
+        making.countDown()
+        waitFor { space.chats.value.any { it.id == "topic-1" } && page.composer.canEdit }
+        assertEquals("t2", space.current.value!!.sessionId)
+        tap { space.open("topic-1") }
+        val chat = space.current.value!!
+        tap { chat.composer.open() }
+        waitFor { chat.composer.text == "typed before the call" }
+        tap { space.close() }
+    }
+
+    @Test fun hangingUpWhileTheChatIsMadeAndCallingAgainMakesOneChat() {
+        making = CountDownLatch(1)
+        val space = workspace()
+        tap { space.newChat() }
+        val page = space.current.value!!
+        tap { page.composer.open() }
+        waitFor { page.composer.movable }
+        val made = { requests.count { it.method == "POST" && it.url.encodedPath == "/api/concierge/chats" } }
+        tap { space.startConversation(page) }
+        waitFor { made() == 1 }
+        tap { space.calls!!.end() }
+        assertFalse(space.calls!!.call.value.active)
+        // The header offers no phone until the chat is made; a tap already on its way joins it.
+        assertFalse(page.composer.movable)
+        tap { space.startConversation(page) }
+        making.countDown()
+        waitFor { space.current.value!!.sessionId == "topic-1" && told.isNotEmpty() }
+        assertTrue(space.calls.call.value.runsIn("topic-1"))
+        assertEquals(1, made())
         tap { space.close() }
     }
 

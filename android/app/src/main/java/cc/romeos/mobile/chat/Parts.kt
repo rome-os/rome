@@ -1,13 +1,16 @@
 package cc.romeos.mobile.chat
 
+import cc.romeos.mobile.R
 import cc.romeos.mobile.net.OutgoingFile
 import cc.romeos.mobile.net.RomeJson
 import cc.romeos.mobile.net.VaultGrant
+import java.util.Locale
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 
 /** A string field of a JSON object, or null. */
 internal fun JsonObject.str(key: String): String? = (this[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
@@ -57,9 +60,12 @@ data class WidgetPart(
     val bind: Map<String, String>,
     val waits: Boolean,
     val componentId: String?,
-    /** The question card's questions, joined: its title once answered. */
+    /** Its title once answered: the question card's questions, joined, or why Rome asks for the location. */
     val question: String?,
-)
+) {
+    /** Rome's own card that asks for the phone's position. An app's card that looks like it gets none. */
+    val asksLocation: Boolean get() = waits && appId == "core" && componentId == "location-card"
+}
 
 /** The parts of a message this version draws. */
 sealed interface Part {
@@ -68,6 +74,11 @@ sealed interface Part {
     data class Error(val error: TurnError) : Part
     /** A quiet line: the chat moving to another model (`quota_switch`). */
     data class Notice(val switch: ModelSwitch) : Part
+    /**
+     * Something that happened in the chat and is only words (`status_line`), or a voice
+     * conversation that took place (`voice_call`).
+     */
+    data class StatusLine(val text: Words) : Part
     /** A task the Chat started, and the question or approval of it a card shows (`card`, filled by the server on each read). */
     data class TaskChat(val chatId: String, val title: String, val show: String?, val card: JsonObject?) : Part
     data class Approval(val part: ApprovalPart) : Part
@@ -85,8 +96,11 @@ sealed interface Part {
     data class Connect(val part: ConnectCardPart) : Part
     /** Chat's card to connect Claude or ChatGPT (`ai-tools-card`), which the turn waits on. */
     data class AiTools(val toolUseId: String) : Part
-    /** A part only the web draws (an app's own component). */
-    data object WebOnly : Part
+    /**
+     * A part only the web draws: an app's own web component, or a kind newer than this version.
+     * `toolUseId` is set when the turn waits on it.
+     */
+    data class WebOnly(val toolUseId: String? = null) : Part
     /** A part that draws nothing in the transcript. */
     data object Hidden : Part
 
@@ -102,20 +116,48 @@ sealed interface Part {
             null -> null
             "text" -> Text(value.str("content") ?: value.str("text") ?: "")
             "error" -> Error(TurnError(value.str("error").orEmpty(), value.str("code"), value.str("provider"), value.str("reason")))
-            "quota_switch" -> ModelSwitch.of(value)?.let(::Notice) ?: WebOnly
+            "quota_switch" -> ModelSwitch.of(value)?.let(::Notice) ?: WebOnly()
+            // One without its words or its length draws nothing, as on the web.
+            "status_line" -> statusLine(value.obj("text")) ?: Hidden
+            "voice_call" -> (value["seconds"] as? JsonPrimitive)?.doubleOrNull
+                ?.let { StatusLine(Words(R.string.voice_conversation_took, Words.Arg.Text(callTime(it.toLong())))) } ?: Hidden
             "task_chat" -> value.str("chatId")?.let { TaskChat(it, value.str("title").orEmpty(), value.str("show"), value.obj("card")) }
             "approval_card" -> value.str("approvalId")?.let { Approval(approval(value, it)) }
             "pending_interaction" -> widget(value, value.obj("render")?.obj("ui"), value.obj("render")?.obj("bind"), waits = true)
-                ?.let(::Widget) ?: aiTools(value) ?: WebOnly
+                ?.let(::Widget) ?: aiTools(value) ?: WebOnly(value.str("toolUseId"))
             "connect_card" -> ConnectCardPart.of(value)?.let(::Connect)
-            "widget" -> widget(value, value.obj("ui"), value.obj("bind"), waits = false)?.let(::Widget) ?: WebOnly
-            "routine_draft_card" -> RoutineDraftPart.of(value)?.let(::RoutineDraft) ?: WebOnly
+            "widget" -> widget(value, value.obj("ui"), value.obj("bind"), waits = false)?.let(::Widget) ?: WebOnly()
+            "routine_draft_card" -> RoutineDraftPart.of(value)?.let(::RoutineDraft) ?: WebOnly()
             "interaction_result" -> value.str("toolUseId")?.let { Answer(it, value.str("messageId"), value["output"] ?: JsonObject(emptyMap())) }
             "reply_to" -> value.str("messageId")?.let { ReplyTo(Quote(it, value.str("author"), value.str("name"), value.str("text").orEmpty())) }
-            "provider_failure" -> ProviderFailurePart.of(value)?.let(::ProviderFailure) ?: WebOnly
-            "provider_outage" -> ProviderOutagePart.of(value)?.let(::ProviderOutage) ?: WebOnly
+            "provider_failure" -> ProviderFailurePart.of(value)?.let(::ProviderFailure) ?: WebOnly()
+            "provider_outage" -> ProviderOutagePart.of(value)?.let(::ProviderOutage) ?: WebOnly()
             "comment", "turn_recap" -> Hidden
-            else -> WebOnly
+            in UNDRAWN -> Hidden
+            else -> WebOnly()
+        }
+
+        /**
+         * Kinds the web leaves out of a transcript too, so a line that sends the guardian there
+         * would show them nothing: a turn's steps, and cards Rome no longer has (iOS `hiddenTypes`).
+         */
+        private val UNDRAWN = setOf(
+            "tool_use", "tool_result", "thinking", "result", "usage", "session_init", "turn_start", "turn_end",
+            "structured_output", "system_input", "plan_update", "subagent_start", "subagent_result",
+            "handoff", "submission_card", "computer_access",
+        )
+
+        /** The words as the instance wrote them, by language; the UI picks the app's. English is always there. */
+        private fun statusLine(text: JsonObject?): StatusLine? {
+            val words = text?.keys?.mapNotNull { language -> text.str(language)?.takeIf(String::isNotBlank)?.let { language to it } }?.toMap().orEmpty()
+            return if ("en" in words) StatusLine(Words(R.string.status_line, Words.Arg.Written(words))) else null
+        }
+
+        /** How long a voice conversation ran: 2:05, or 1:02:05 from an hour on. */
+        fun callTime(seconds: Long): String {
+            val whole = seconds.coerceAtLeast(0)
+            val (hours, minutes, rest) = Triple(whole / 3600, whole / 60 % 60, whole % 60)
+            return if (hours > 0) "%d:%02d:%02d".format(Locale.ROOT, hours, minutes, rest) else "%d:%02d".format(Locale.ROOT, minutes, rest)
         }
 
         /** Chat's built-in card to connect Claude or ChatGPT, which only names its component. */
@@ -128,13 +170,12 @@ sealed interface Part {
             val components = ui?.arr("components") ?: return null
             if (components.none { (it as? JsonObject)?.str("id") == "root" }) return null
             val render = value.obj("render")
-            // The location card shares the phone's position, which this version does not send.
             val componentId = render?.str("componentId")
-            if (componentId == LOCATION_CARD) return null
-            val question = if (componentId == "question-card") {
-                render.obj("props")?.arr("questions")?.mapNotNull { (it as? JsonObject)?.str("question") }?.joinToString(" · ")
-            } else {
-                null
+            val props = render?.obj("props")
+            val question = when (componentId) {
+                "question-card" -> props?.arr("questions")?.mapNotNull { (it as? JsonObject)?.str("question") }?.joinToString(" · ")
+                "location-card" -> props?.str("reason")
+                else -> null
             }
             return WidgetPart(
                 toolUseId = toolUseId,
@@ -147,8 +188,6 @@ sealed interface Part {
                 question = question,
             )
         }
-
-        private const val LOCATION_CARD = "location-card"
 
         /** An approval as its card shows it, from its stored part. */
         fun approval(value: JsonObject, id: String): ApprovalPart {

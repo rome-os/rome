@@ -3,8 +3,11 @@ package cc.romeos.mobile.chat
 import cc.romeos.mobile.net.ChatMessage
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 
 /** A live update can omit the reply chain, reaction or status already known to the chat. */
 internal fun ChatMessage.keepingMetadata(held: ChatMessage): ChatMessage =
@@ -41,6 +44,9 @@ sealed interface Outcome {
     /** "Answered: Tea" for a short answer, else "Answered". */
     data class Answered(val short: String?) : Outcome
     data object Dismissed : Outcome
+    /** The phone's position was shared, precise to `accuracy`, such as "18 m". The chat never keeps where it was. */
+    data class LocationShared(val accuracy: String) : Outcome
+    data object LocationNotShared : Outcome
 }
 
 /** One row of the transcript, top to bottom. */
@@ -73,6 +79,11 @@ sealed interface Row {
     data class Error(override val key: String, val error: TurnError) : Row
     /** A faint centered line: the chat moving to another model, or a failure card that settled. */
     data class Notice(override val key: String, val text: Words) : Row
+    /**
+     * A faint centered line that says what happened in the chat. Not a [Notice]: one of those
+     * says how the error before it was settled, and replaces it.
+     */
+    data class StatusLine(override val key: String, val text: Words) : Row
     /** A turn whose provider could not run: what stopped and the ways forward. `messageId` holds the card. */
     data class ProviderFailure(override val key: String, val part: ProviderFailurePart, val messageId: String) : Row
     /** The main Chat's notice of the tasks one provider failure stopped, with their links. */
@@ -157,6 +168,8 @@ object Transcript {
         var lastAt: Instant? = null
         // Who said the last message on the platform, so a run of theirs is named once.
         var speaker: String? = null
+        // The first unread message was reached, and nothing was drawn from there on yet.
+        var unread = false
         for ((index, message) in messages.withIndex()) {
             // A Chat holds no automated messages; what answers them still shows.
             if (concierge && message.isAutomated) continue
@@ -178,9 +191,11 @@ object Transcript {
                 }
                 continue
             }
+            val start = rows.size
             if (at != null && (lastAt == null || newStretch(lastAt, at, zone))) rows += Row.Time("time-${message.id}", at)
-            if (at != null) lastAt = at
-            if (message.id == unreadFrom) rows += Row.UnreadDivider
+            if (message.id == unreadFrom) unread = true
+            if (unread) rows += Row.UnreadDivider
+            val top = rows.size
             val quote = parsed[index].firstNotNullOfOrNull { (it as? Part.ReplyTo)?.quote }
             // A provider failure card takes the place of the error written beside it.
             val carded = parsed[index].any { it is Part.ProviderFailure }
@@ -208,6 +223,7 @@ object Transcript {
                     }
                     is Part.Error -> if (!carded) rows += Row.Error(key, part.error)
                     is Part.Notice -> rows += Row.Notice(key, part.switch.words)
+                    is Part.StatusLine -> rows += Row.StatusLine(key, part.text)
                     is Part.ProviderFailure -> {
                         val failure = part.part
                         val resolved = failure.resolved
@@ -234,21 +250,28 @@ object Transcript {
                     is Part.Approval -> rows += Row.Approval(key, part.part)
                     is Part.Widget -> {
                         val widget = part.part
-                        val answer = if (widget.waits) answers[message.id] ?: answers[widget.toolUseId] else null
+                        val answer = if (widget.waits) answers[message.id] else null
                         rows += if (answer != null && widget.componentId != "connect-card") {
-                            Row.Settled(key, widget.question ?: widget.text, outcome(answer))
+                            Row.Settled(key, widget.question ?: widget.text, if (widget.asksLocation) locationOutcome(answer) else outcome(answer))
                         } else {
                             Row.Widget(key, message.id, widget, answer)
                         }
                     }
                     is Part.RoutineDraft -> rows += Row.RoutineDraft(key, part.part)
-                    Part.WebOnly -> if (rows.lastOrNull() !is Row.WebOnly) rows += Row.WebOnly(key)
+                    is Part.WebOnly -> if (rows.lastOrNull() !is Row.WebOnly) rows += Row.WebOnly(key)
                     is Part.Connect -> rows += Row.Connect(key, part.part, message.sessionId)
                     is Part.AiTools -> if (!message.isUser) {
-                        rows += Row.AiTools(key, part.toolUseId, message.sessionId, done = (answers[message.id] ?: answers[part.toolUseId]) != null)
+                        rows += Row.AiTools(key, part.toolUseId, message.sessionId, done = answers[message.id] != null)
                     }
                     is Part.Answer, is Part.ReplyTo, Part.Hidden -> Unit
                 }
+            }
+            // A message that draws nothing puts no line above it, and the next one's time counts from the last drawn.
+            if (rows.size == top) {
+                rows.subList(start, top).clear()
+            } else {
+                if (at != null) lastAt = at
+                unread = false
             }
         }
         val stored = messages.map { it.id }.toSet()
@@ -259,13 +282,13 @@ object Transcript {
         return withoutResolvedErrors(withPositions(rows, parsed.withIndex().associate { (i, p) -> messages[i].id to p }))
     }
 
-    /** An agent message with something to read: text or a card. An error and a model switch do not count. */
+    /** An agent message with something to read: text or a card. An error, a model switch and a status line do not count. */
     private fun isReply(message: ChatMessage, parts: List<Part>): Boolean =
         !message.isUser && !message.isTrace && parts.any {
             when (it) {
                 is Part.Text -> it.text.isNotBlank()
-                is Part.TaskChat, is Part.Approval, is Part.Widget, is Part.RoutineDraft, Part.WebOnly, is Part.Connect, is Part.AiTools -> true
-                is Part.Error, is Part.Notice, is Part.Answer, is Part.ReplyTo, Part.Hidden, is Part.ProviderFailure, is Part.ProviderOutage -> false
+                is Part.TaskChat, is Part.Approval, is Part.Widget, is Part.RoutineDraft, is Part.WebOnly, is Part.Connect, is Part.AiTools -> true
+                is Part.Error, is Part.Notice, is Part.StatusLine, is Part.Answer, is Part.ReplyTo, Part.Hidden, is Part.ProviderFailure, is Part.ProviderOutage -> false
             }
         }
 
@@ -318,12 +341,32 @@ object Transcript {
         return out
     }
 
-    /** The answers to cards: by the message that holds the card, or by the card's tool use for an older answer. */
+    /**
+     * The answers to cards, by the message that holds the card. A provider uses its tool-use ids
+     * (`item_0`) again in later turns, so an answer that does not name its card's message is for
+     * the newest open card before it, never a later one.
+     */
     private fun answers(messages: List<ChatMessage>, parsed: List<List<Part>>): Map<String, JsonElement> {
         val out = mutableMapOf<String, JsonElement>()
+        // The message of the newest open card with each tool-use id.
+        val open = mutableMapOf<String, String>()
         for ((index, message) in messages.withIndex()) {
-            if (!message.isUser) continue
-            for (part in parsed[index]) if (part is Part.Answer) out[part.messageId ?: part.toolUseId] = part.output
+            for (part in parsed[index]) {
+                if (message.isUser) {
+                    if (part !is Part.Answer) continue
+                    val card = part.messageId ?: open[part.toolUseId] ?: continue
+                    out[card] = part.output
+                    open.remove(part.toolUseId, card)
+                } else {
+                    val waitsOn = when (part) {
+                        is Part.Widget -> part.part.toolUseId.takeIf { part.part.waits }
+                        is Part.AiTools -> part.toolUseId
+                        is Part.WebOnly -> part.toolUseId
+                        else -> null
+                    }
+                    if (waitsOn != null) open[waitsOn] = message.id
+                }
+            }
         }
         return out
     }
@@ -336,6 +379,14 @@ object Transcript {
             .mapNotNull { (it as? JsonObject)?.str("value")?.takeIf(String::isNotBlank) }
             .joinToString(", ")
         return Outcome.Answered(text.takeIf { it.isNotEmpty() && it.length <= 24 })
+    }
+
+    /** How a share-location card ended. One a message closed reads as not shared. */
+    fun locationOutcome(output: JsonElement): Outcome {
+        val obj = output as? JsonObject
+        val meters = (obj?.get("accuracyMeters") as? JsonPrimitive)?.doubleOrNull
+        if (obj?.str("status") != "shared" || meters == null) return Outcome.LocationNotShared
+        return Outcome.LocationShared(if (meters < 1000) "${meters.roundToInt()} m" else "${(meters / 1000).roundToInt()} km")
     }
 
     /** The Concierge's mark on a guardian message: a known status wins over its reaction. */

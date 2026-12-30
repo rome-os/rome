@@ -139,6 +139,8 @@ interface Managed {
    *  redeem, which shares the OAuth primitive and would race the redemption
    *  already in flight. */
   ownedRedirectState?: string;
+  /** When a setup first took its return leg. */
+  returnedAt?: number;
   /** Who started this setup and from which chat: its first start's. A start
    *  that joins it keeps this, so the chat it began in hears how it ended. */
   origin?: ConnectOrigin;
@@ -386,6 +388,8 @@ export class SetupManager {
   ): {
     cid: string;
     connectionKind: string;
+    /** When the setup first took a leg; undefined when it never did. */
+    returnedAt?: number;
     outcome: Promise<SetupReturnOutcome>;
   } | null {
     let owner: Managed | null = null;
@@ -396,10 +400,12 @@ export class SetupManager {
         // `awaiting-redirect`, and from then on this retained value is the only
         // thing that can still identify the leg as belonging here.
         managed.ownedRedirectState = state;
+        managed.returnedAt = Date.now();
         const asked = managed.session.asking;
         return {
           cid: managed.cid,
           connectionKind: managed.target.connectionKind,
+          returnedAt: managed.returnedAt,
           outcome: this.#inTurn(managed, () => {
             // Read in the turn that resumes it, after any start before it.
             const { returnOrigin } = managed;
@@ -416,6 +422,7 @@ export class SetupManager {
       return {
         cid: answered.cid,
         connectionKind: answered.target.connectionKind,
+        returnedAt: answered.returnedAt,
         // Answered in a turn, after every command posted before it.
         outcome: this.#inTurn(answered, async () => {
           const current = answered.session.state;

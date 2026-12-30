@@ -242,6 +242,8 @@ type OpenRequest = SessionOpening & { resumeSessionId?: string };
 type ThreadsRead = ReadonlyMap<string, number | undefined>;
 
 export interface AgentTurnInput {
+  /** One direct web send, valid only on the connection that admitted the chat. */
+  openCodePermit?: object;
   inputId?: string;
   prompt: string;
   /** Absolute local paths of images attached to the turn (providers without image-input support ignore them). */
@@ -521,16 +523,18 @@ interface ManagerDeps {
    */
   stickyHeaders?: readonly string[];
   /**
-   * Header blocks a conversation turn of `agentName` opens with, before what
-   * its chat opens with, such as the services Rome is connected to. Read on
-   * every such turn that is not a subagent's, and again, with `steered`, as an
-   * input goes into one that runs. A `limited` turn, a community account's or
+   * Header blocks a turn of `agentName` opens with, before what its chat opens
+   * with, such as the services Rome is connected to. Read on every turn, and
+   * again, with `steered`, as an input goes into one that runs. A turn is not
+   * `inConversation` when an action or a subagent call holds it. A `limited`
+   * turn, a community account's or
    * an outside event's, may not read what Rome is connected to. Absent or
    * null, none.
    */
   turnHeaders?: (turn: {
     agentName: string;
     romeSessionId: string;
+    inConversation: boolean;
     steered: boolean;
     limited: boolean;
   }) => Promise<string | null>;
@@ -1945,7 +1949,12 @@ async function openSession(
         resolution.modelProvider.id === "opencode" ? openedEffort : reasoningEffortOf(setup),
       outputSchema: setup.source.definition.outputSchema,
       workingDir: impl ? impl.workingDirectory : workingDir,
-      externalMcpServers: setup.source.externalMcpServers,
+      // OpenCode has no external MCP surface. Discovery is optional, but never
+      // drop an explicit requirement (even one with the same Chromium name).
+      externalMcpServers:
+        resolution.modelProvider.id === "opencode"
+          ? setup.source.definition.mcpServers
+          : setup.source.externalMcpServers,
       env: { ...init.toolEnv },
       maxTurns: setup.source.definition.maxTurns,
     },
@@ -2868,11 +2877,12 @@ class AgentSessionImpl implements AgentSession {
 
   /** The headers Rome opens `sink`'s turn with, or an input `steered` into it. */
   private async romeHeaders(sink: TurnSink, steered: boolean): Promise<string | null> {
-    if (this.kind !== "conversation" || this.isSubagent || !this.deps.turnHeaders) return null;
+    if (!this.deps.turnHeaders) return null;
     return await this.deps
       .turnHeaders({
         agentName: this.key.agentName,
         romeSessionId: sink.romeSessionId,
+        inConversation: this.kind === "conversation" && !this.isSubagent,
         steered,
         limited: !!sink.tier && isLimitedTier(sink.tier),
       })
@@ -4699,16 +4709,19 @@ class AgentSessionImpl implements AgentSession {
       // one-shot flag normally flips here — if a brand-new session's first turn
       // short-circuits (e.g. the not-logged-in gate) we don't carry it forward;
       // that path means Rome isn't usable yet, so the loss is benign.
+      // The text-only Google plan may receive the web message, not Rome's
+      // inventory of connected accounts, project path or automatic history.
+      const planTurn = this.modelSession.providerId === "opencode" && !!input.openCodePermit;
       let userPrompt = input.prompt;
       // The opener's own headers, which no one wrote, stand apart from the
       // prompt, so what the turn catches up on never wraps them.
-      let settingsOpening = sink.opening ?? "";
+      let settingsOpening = planTurn ? "" : (sink.opening ?? "");
       // What Rome opens every turn of the agent with goes first, so it stays
       // in the run of headers a thread reads again only when they change.
-      const headers = await this.romeHeaders(sink, false);
+      const headers = planTurn ? null : await this.romeHeaders(sink, false);
       if (headers) settingsOpening = settingsOpening ? `${headers}\n${settingsOpening}` : headers;
       // Headers the thread already read on an input of its own are left out.
-      const stickyHeaders = this.isSubagent ? undefined : this.deps.stickyHeaders;
+      const stickyHeaders = planTurn || this.isSubagent ? undefined : this.deps.stickyHeaders;
       if (stickyHeaders?.length) {
         const openingKept = settingsOpening
           ? withoutRepeatedHeaders(settingsOpening, stickyHeaders, this.sentHeaders)
@@ -4736,7 +4749,9 @@ class AgentSessionImpl implements AgentSession {
       // that no turn of it took, gave or saw (docs/domains/participation.md#projection).
       // The prompt facts answer null where it catches up on nothing.
       const promptFacts =
-        this.kind === "conversation" && sink.threadContext ? this.deps.promptFacts : undefined;
+        !planTurn && this.kind === "conversation" && sink.threadContext
+          ? this.deps.promptFacts
+          : undefined;
       const unseen = promptFacts ? await promptFacts.unseen(sink.romeSessionId) : null;
       if (promptFacts && unseen) {
         unseenMessageIds = unseen.map((message) => message.id);
@@ -4816,13 +4831,13 @@ class AgentSessionImpl implements AgentSession {
       // Owed until a turn that carries them returns a result.
       if (this.deviceRulesDropped) sink.carriesDeviceRules = true;
       if (settingsOpening) userPrompt = `${settingsOpening}\n\n${userPrompt}`;
-      const tierBlock = turnTierBlock(sink.tier);
+      const tierBlock = planTurn ? null : turnTierBlock(sink.tier);
       if (tierBlock) userPrompt = `${tierBlock}\n\n${userPrompt}`;
-      const deviceFolderBlock = buildDeviceFolderBlock(tc, { withRules });
+      const deviceFolderBlock = planTurn ? null : buildDeviceFolderBlock(tc, { withRules });
       if (deviceFolderBlock) {
         userPrompt = `${deviceFolderBlock}\n\n${userPrompt}`;
       }
-      if (!this.isSubagent && this.continuationPending) {
+      if (!planTurn && !this.isSubagent && this.continuationPending) {
         sink.carriesContinuation = true;
         const previousModel =
           this.previousModel && this.previousModel !== this.modelSession.model
@@ -4840,7 +4855,7 @@ class AgentSessionImpl implements AgentSession {
       // replaced it on another provider, has not seen the block yet.
       const openCode = this.modelSession.providerId === "opencode";
       const firstContext =
-        !this.isSubagent && this.threadFresh && !this.threadContextInjected && tc;
+        !planTurn && !this.isSubagent && this.threadFresh && !this.threadContextInjected && tc;
       if (firstContext) {
         // An OpenCode refusal leaves the first message for the next accepted input.
         if (!openCode) this.threadContextInjected = true;
@@ -5017,6 +5032,7 @@ class AgentSessionImpl implements AgentSession {
                 images: input.images,
                 reasoningEffort: mwInput.reasoningEffort,
                 ...(openCode && {
+                  openCodePermit: input.openCodePermit,
                   onWorkerDispatch: () => {
                     sink.workerDispatch = "started";
                     this.sessionPin = { providerId: "opencode", model };

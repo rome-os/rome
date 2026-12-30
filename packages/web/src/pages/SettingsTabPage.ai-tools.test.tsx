@@ -28,6 +28,7 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   rs.restoreAllMocks();
+  rs.unstubAllGlobals();
 });
 
 function ok(json: unknown): Response {
@@ -35,6 +36,76 @@ function ok(json: unknown): Response {
 }
 
 describe("AI Tools refresh", () => {
+  it("puts Gemini beside ChatGPT and Claude and does not contact Google when the form opens", async () => {
+    rs.stubGlobal("isSecureContext", true);
+    const fetcher = rs.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      if (String(input) === "/api/ai-tools/gemini")
+        return ok({ url: "https://accounts.google.com/example", attemptId: "test" });
+      if (String(input) === "/api/ai-tools/default")
+        return ok({
+          defaultProvider: {
+            provider: null,
+            signedIn: { anthropic: false, openai: false, rome_credits: false },
+            geminiPilot: { connected: false },
+          },
+        });
+      if (String(input) === "/api/ai-tools/status")
+        return ok({ codex: { loggedIn: false }, claude: { loggedIn: false } });
+      return ok({});
+    });
+    const { container } = render(<AiToolsPanel showUsage />);
+    await screen.findByText("Gemini");
+    const cards = Array.from(container.querySelectorAll("[data-ai-tool-card]"));
+    expect(cards.map((c) => c.getAttribute("data-ai-tool-card"))).toEqual([
+      "codex",
+      "claude",
+      "gemini",
+    ]);
+    expect(cards.every((c) => c.parentElement === cards[0].parentElement)).toBe(true);
+    const row = within(cards[2] as HTMLElement);
+    expect(row.getByText("Not connected")).toBeTruthy();
+    expect(row.queryByRole("button", { name: "API key" })).toBeNull();
+    await userEvent.click(row.getByRole("button", { name: "Log in" }));
+    const modal = within(await screen.findByRole("dialog", { name: "Log in to Gemini" }));
+    expect(
+      (await modal.findByRole("link", { name: /Continue with Google/ })).getAttribute("href"),
+    ).toBe("https://accounts.google.com/example");
+    expect(modal.getByLabelText("Full callback URL").getAttribute("type")).toBe("password");
+    await userEvent.click(modal.getByText("Cancel"));
+    expect(
+      fetcher.mock.calls.some(
+        ([url]) => new URL(String(url), window.location.href).origin !== window.location.origin,
+      ),
+    ).toBe(false);
+  });
+
+  it("confirms Gemini logout without logging out another provider", async () => {
+    let removed = false;
+    rs.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (String(input) === "/api/ai-tools/default")
+        return ok({
+          defaultProvider: {
+            provider: "openai",
+            signedIn: { openai: true },
+            geminiPilot: { connected: !removed, revision: "seen" },
+          },
+        });
+      if (String(input) === "/api/ai-tools/gemini") {
+        expect(JSON.parse(String(init?.body))).toEqual({ action: "disconnect", revision: "seen" });
+        removed = true;
+      }
+      return ok({});
+    });
+    render(<AiToolsPanel showUsage />);
+    await screen.findByText("Connected");
+    await userEvent.click(screen.getByRole("button", { name: "Log out" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Log out of Gemini?" }));
+    expect(removed).toBe(false);
+    await userEvent.click(dialog.getByRole("button", { name: "Log out" }));
+    await waitFor(() => expect(screen.queryByText("Connected")).toBeNull());
+    expect(removed).toBe(true);
+  });
+
   it.each([
     [true, "chatgpt", true],
     [true, "apikey", false],

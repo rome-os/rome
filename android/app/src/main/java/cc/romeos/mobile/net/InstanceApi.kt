@@ -125,6 +125,8 @@ class InstanceApi(
     private val callDispatcher: CoroutineDispatcher = Dispatchers.IO,
     /** The language the app shows, as the instance names it ("en" or "zh-CN"). */
     private val language: () -> String = { LanguageSync.code(Locale.getDefault().language) },
+    /** This phone's rome-node device id, if it has one. */
+    private val deviceId: () -> String? = { null },
 ) : UpgradeBackend {
     val originUrl: HttpUrl = session.origin.toHttpUrl()
 
@@ -171,7 +173,11 @@ class InstanceApi(
             var token = session.token
             repeat(2) { attempt ->
                 val requestBody = requestBody ?: if (method == "POST") ByteArray(0).toRequestBody(null) else null
-                val request = signed(Request.Builder().url(url(path, query)).method(method, requestBody), token).build()
+                val request = signed(Request.Builder().url(url(path, query)).method(method, requestBody), token)
+                    // Every POST can start a turn (a message, a card's answer, an approval), so each names
+                    // this phone, and a live read in that turn asks this phone.
+                    .apply { if (method == "POST") deviceId()?.let { header(DEVICE_HEADER, it) } }
+                    .build()
                 client.newCall(request).execute().use { response ->
                     if (response.isSuccessful) return@withContext read(response.body)
                     val text = response.body.string()
@@ -255,8 +261,9 @@ class InstanceApi(
 
     /**
      * Sends a message. `inputId` becomes the stored message's id. `priority` is `now` in a
-     * Chat (ending a running turn) and `next` in a task chat (joining it). Files go as a
-     * multipart form, as the dashboard sends them.
+     * Chat (ending a running turn), and `next` in a task chat or during a voice conversation
+     * (joining it, or waiting for it to end). Files go as a multipart form, as the dashboard
+     * sends them.
      */
     suspend fun send(
         sessionId: String,
@@ -721,6 +728,31 @@ class InstanceApi(
         return RomeJson.decodeFromString(text)
     }
 
+    /** The files the messages of these turns link to, those that cannot go with a link included. */
+    suspend fun shareFiles(chatId: String, turnIds: List<String>): List<ChatShareFile> {
+        val body = JsonObject(mapOf("turnIds" to JsonArray(turnIds.map(::JsonPrimitive))))
+        return RomeJson.decodeFromString<ChatShareFiles>(call("/chat/sessions/${seg(chatId)}/share/files", "POST", body)).files
+    }
+
+    /**
+     * `POST /chat/sessions/:id/share`: makes a public link of these turns, with copies of `files`.
+     * The link names the Agent `agentName`. `layout` is always empty, so a project panel the chat
+     * keeps, which opens every file of its project, never goes along. The answer waits for every
+     * copy, which large files make slow. docs/domains/chats.md#share-link
+     */
+    suspend fun shareChat(chatId: String, turnIds: List<String>, files: List<String>, agentName: String?): ChatShareLink {
+        val body = buildMap<String, JsonElement> {
+            put("turnIds", JsonArray(turnIds.map(::JsonPrimitive)))
+            put("layout", JsonArray(emptyList()))
+            if (files.isNotEmpty()) put("files", JsonArray(files.map(::JsonPrimitive)))
+            if (agentName != null) put("agentName", JsonPrimitive(agentName))
+        }
+        return RomeJson.decodeFromString(call("/chat/sessions/${seg(chatId)}/share", "POST", JsonObject(body), slow = true))
+    }
+
+    /** A link's `url`, made absolute against the Rome when it is a path. */
+    fun linkUrl(url: String): String = if ("://" in url) url else originOf(originUrl) + url
+
     /** Stops a share link from opening. */
     suspend fun revokeShare(id: String) {
         call("/chat/shares/${seg(id)}", "DELETE")
@@ -729,6 +761,11 @@ class InstanceApi(
     /** The language the server writes to the guardian in ("en", "zh-CN"), as the dashboard sets it. */
     suspend fun setGuardianLanguage(code: String) {
         call("/settings", "PUT", JsonObject(mapOf("guardianLanguage" to JsonPrimitive(code))))
+    }
+
+    /** `PUT /device-connections`: what this phone lets the Rome reach, in full (`node/DeviceConnections.kt`). */
+    suspend fun reportDeviceConnections(report: JsonObject) {
+        call("/device-connections", "PUT", report)
     }
 
     /** The Concierge's connector list (`GET /concierge/connectors`), as a chat's connect card reads it. */
@@ -755,6 +792,7 @@ class InstanceApi(
 
     companion object {
         const val PAGE = 50
+        private const val DEVICE_HEADER = "x-rome-device"
         private const val VAULT_GRANTS = "/vault/grants"
         private val JSON = "application/json".toMediaType()
 

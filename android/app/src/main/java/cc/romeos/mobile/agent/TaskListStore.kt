@@ -43,12 +43,10 @@ data class TaskListState(
     /** An action that failed, shown for a moment. */
     val notice: TaskAction? = null,
     val loadingMore: Boolean = false,
-) {
-    val needsYou: Boolean get() = TaskGroups.needsYou(groups)
-}
+)
 
 /**
- * A chat's task list (Tasks on the Agent page, and the dot on the header's Tasks button).
+ * A chat's task list (Tasks on the Agent page).
  * Read on open, on `tasks_changed` for the chat and after a reconnect; one read at a time.
  */
 class TaskListStore(
@@ -337,7 +335,7 @@ class OutputsStore(
     }
 
     /** A link's `url` on the instance, made absolute against its origin. */
-    fun url(path: String): String = if ("://" in path) path else InstanceApi.originOf(api.originUrl) + path
+    fun url(path: String): String = api.linkUrl(path)
 
     private fun patch(id: String, change: (ChatOutput) -> ChatOutput) {
         _state.update { state -> state.copy(outputs = state.outputs.map { if (it.id == id) change(it) else it }) }

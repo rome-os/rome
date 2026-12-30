@@ -611,6 +611,9 @@ export const STARTS_PER_TURN_MAX = 4;
 export const MILESTONE_KINDS = ["plan_set", "phase_done"] as const;
 export type MilestoneKind = (typeof MILESTONE_KINDS)[number];
 
+/** A web address, or a Markdown link, which may point at a path such as `/apps/design/x`. */
+const LINK = /https?:\/\/|\]\(/i;
+
 /** A milestone a task chat reported, and when. */
 export interface Milestone {
   kind: MilestoneKind;
@@ -1644,7 +1647,8 @@ export class ConciergeService {
   }
 
   /**
-   * The owner's archived topic chats, or every owner's with allTopics, the latest archived first
+   * The owner's archived topic chats, or every owner's with allTopics but only
+   * this owner's app main chats, the latest archived first
    * (docs/domains/chats.md#topic-chat). None is listed pinned: its pin shows
    * again once it is unarchived.
    */
@@ -1656,6 +1660,7 @@ export class ConciergeService {
       chat.archivedAt ? timestampToMillis(chat.archivedAt) : 0;
     return (await this.deps.webchatRepo.listSessions("archived", allTopics ? undefined : owner))
       .filter((chat) => chatKindOf(chat) === "topic")
+      .filter((chat) => !allTopics || !isAppMainChat(chat) || ownerOf(chat) === owner)
       .sort((a, b) => archivedAt(b) - archivedAt(a))
       .map((chat) => ({
         ...chatRow(chat, false),
@@ -1718,6 +1723,8 @@ export class ConciergeService {
    * that follows the default provider, as a topic chat does. It is named
    * `name`, the app's display name, and takes the app's current name whenever
    * it is opened, so a client that shows the stored name stays current.
+   * Opening an archived one unarchives it, and leaves the follows its archive
+   * moved in the main chat, as nobody is asked.
    * Concurrent opens share one creation. The caller checks the app.
    */
   async openAppMainChat(
@@ -1729,6 +1736,10 @@ export class ConciergeService {
     const existing = await this.deps.webchatRepo.getSession(id);
     if (existing) {
       if (existing.name !== name) await this.deps.webchatRepo.updateSessionName(id, name);
+      if (existing.archivedAt) {
+        await this.deps.webchatRepo.unarchiveSession(id);
+        await this.restoreChat(id, false);
+      }
       return { chat: { id, name, main: false, appId, appMain: true }, created: false };
     }
     let creating = this.creatingAppMain.get(id);
@@ -3024,7 +3035,8 @@ export class ConciergeService {
   /**
    * Task chat `chatId` reports a milestone: chat_list shows it as the task's
    * latest, and a task event tells the Concierge, which judges whether the
-   * guardian should hear it. Answers false when the chat is no task's.
+   * guardian should hear it: within seconds when it carries a link. Answers
+   * false when the chat is no task's.
    */
   async reportMilestone(chatId: string, kind: MilestoneKind, text: string): Promise<boolean> {
     const task = await this.deps.tasks.repo.findBySession(chatId);
@@ -3035,6 +3047,7 @@ export class ConciergeService {
       taskId: task.id,
       kind: `milestone:${kind}`,
       urgent: false,
+      soon: LINK.test(text),
       detail: `milestone ${kind}: ${text}`,
     });
     return true;

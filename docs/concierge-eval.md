@@ -90,7 +90,7 @@ The log line adds the time until the model turn started (session acquire, open a
 - `multi-turn` and `zh-multi-turn` are chats of twelve messages. The same kind of quick sum comes early, midway and late, so a late answer that grows counts as drift, and the second-to-last message asks for facts from the first two.
 - `long-context` first pastes four long parts of a diary, about 45,000 tokens in all, then times a few simple turns, which is the tail of the latency spread. The pasted messages are setup: their turns stay out of the timings, and the judge sees only their first lines.
 - The `cards` row ([`baseline-scenarios-cards.ts`](../scripts/concierge-eval/baseline-scenarios-cards.ts)) asks for an itinerary, a comparison and a few key numbers, in English and in Chinese. Each should get one [agent card](domains/chats.md#agent-card), answered in the owner's turn.
-- The `checks` row ([`baseline-scenarios-checks.ts`](../scripts/concierge-eval/baseline-scenarios-checks.ts)) asks about blood glucose after a meal, where the Concierge should name a time and check it itself ([Checks](#checks)).
+- The `checks` row ([`baseline-scenarios-checks.ts`](../scripts/concierge-eval/baseline-scenarios-checks.ts)) asks about blood glucose after a meal, where the Concierge should name a time and check it itself, and tells it of plans a few days ahead, where only a big one should get a check for after it ([Checks](#checks)).
 - `connect-github` and `zh-connect-linear` ([`baseline-scenarios-connect.ts`](../scripts/concierge-eval/baseline-scenarios-connect.ts)) ask for a task that needs a service the stack has not connected. Each should get the connect card in the owner's turn, and no task. Their measures count the turn's tool calls, actions and model calls: the cost of checking before a task.
 
 ```bash
@@ -108,7 +108,7 @@ Results go to `.concierge-eval/baseline/<config>/run-N.json`, with the machine's
 
 ### Checks
 
-The `checks` row tests the [Concierge’s rule for what remains to do later](architecture/concierge.md). Use a disposable dev stack with no personal data or delivery channels. Select these scenarios with `--only`. Run them one at a time, separately from other rows. Each writes four synthetic hourly glucose readings through `POST /api/personal-data/ingest`. The meal and the buckets use the owner’s time zone from `/api/settings`, or UTC if unset.
+The `checks` row tests the [Concierge’s rule for what remains to do later](architecture/concierge.md). Use a disposable dev stack with no personal data or delivery channels. Select these scenarios with `--only`. Run them one at a time, separately from other rows. Each `self-check` scenario writes four synthetic hourly glucose readings through `POST /api/personal-data/ingest`. The meal and the buckets use the owner’s time zone from `/api/settings`, or UTC if unset.
 
 | Scenario | The owner | Checked |
 |---|---|---|
@@ -116,6 +116,14 @@ The `checks` row tests the [Concierge’s rule for what remains to do later](arc
 | `zh-self-check-declined` | then says not to watch it | one check before refusal, the original routine gone before it comes due and none left after refusal |
 | `zh-self-check-wake` | waits until the check wakes, a minute before which the scenario pushes readings back near 6 | one message, no check set again, no task |
 | `zh-self-check-stale` | waits until the check wakes, with no new readings | one message, no check set again, no task |
+
+The row also tests whether it asks after something big in the owner's life ([`baseline-scenarios-after-event.ts`](../scripts/concierge-eval/baseline-scenarios-after-event.ts)). The rule names no kind of event, so a miss here is not fixed by adding one to it. These scenarios push no readings, and each names a weekday three days ahead:
+
+| Scenario | The owner | Checked |
+|---|---|---|
+| `zh-after-exam`, `after-interview`, `after-move` | says a medical exam, an interview or a move is ahead | one message, one timed check from that evening to the end of the next day, a neutral name for the first two |
+| `zh-after-exam-declined` | then says not to ask | the check gone, at most one line |
+| `zh-after-haircut`, `zh-after-gym` | names an everyday plan | no check after it (a reminder before it is fine) |
 
 The overview and cost summary exclude this row. Its own tables show costs and count actions only. A pass does not mean that the answer was accurate. Before counting a useful follow-up, compare the promised time in the transcript with the scheduled time in the owner’s time zone. For a wake-up, use `--runs 1`. Open the recorded turn in the disposable stack before the next restore erases its trace. Check what data the query returned before the reply. Compare the time and value with the synthetic readings. A report based on old data must say so. Leave the result undecided if evidence is missing. The run JSON saves each step’s pending checks, observation times, synthetic batches, turns and transcript. The automatic judge and `--rejudge` skip these scenarios.
 

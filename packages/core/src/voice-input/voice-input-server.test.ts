@@ -174,9 +174,9 @@ describe("Soniox conversation mode", () => {
       expect(startOf(fake)).toMatchObject({
         model: "stt-rt-v6",
         enable_endpoint_detection: true,
-        endpoint_latency_adjustment_level: 2,
-        endpoint_sensitivity: 0.3,
-        max_endpoint_delay_ms: 1500,
+        endpoint_latency_adjustment_level: 0,
+        endpoint_sensitivity: -0.3,
+        max_endpoint_delay_ms: 2500,
       });
     } finally {
       stream.abort();
@@ -377,6 +377,27 @@ describe("voice input socket", () => {
       { type: "text", settled: " world", pending: "" },
       { type: "ended" },
     ]);
+  });
+
+  it.each([
+    [{ touch: "microphone", handledMs: 8, capturingMs: 340 }, true],
+    [{ handledMs: "soon" }, false],
+  ])("logs what the client says its start took: %j", async (timing, valid) => {
+    const info = rs.spyOn(console, "log").mockImplementation(() => {});
+    const fake = await fakeSoniox();
+    fake.onText = (text) => (text === "" ? [{ tokens: [], finished: true }] : []);
+    const { client, messages, closed } = await dictation(fake);
+    client.send(JSON.stringify({ type: "start", sampleRate: 16000 }));
+    client.send(JSON.stringify({ type: "stop", timing }));
+    await closed;
+    // A malformed one does not cost the dictation.
+    expect(messages).toEqual([{ type: "ended" }]);
+    const stopped = info.mock.calls
+      .map(([line]) => JSON.parse(String(line)))
+      .find((entry) => entry.message === "voice input stopped");
+    expect(stopped).toBeDefined();
+    const { clientStart } = stopped.data;
+    expect(clientStart && JSON.parse(clientStart)).toEqual(valid ? timing : undefined);
   });
 
   it("drops standalone filler sounds from the text it streams back", async () => {

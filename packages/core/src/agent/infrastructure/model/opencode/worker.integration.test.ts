@@ -1,3 +1,5 @@
+import { createManagedOpenCodeProvider } from "./managed.js";
+import { NO_ROME_TOOLS } from "../../../domain/rome-tools.js";
 import { fork } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { on, once } from "node:events";
@@ -8,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it } from "@rstest/core";
 
 const entry = fileURLToPath(new URL("../../../../../opencode-worker/worker.ts", import.meta.url));
-const model = "google/gemini-3.8-flash";
+const model = "google-ai-plan/gemini-4-neon";
 const system = "Fixture system message";
 
 function chunk(
@@ -477,3 +479,53 @@ it("binds direct calls, parks a card and refuses a replay on restart", async () 
     await rm(home, { recursive: true, force: true });
   }
 }, 165000);
+
+it("accounts the gateway receipt once even if the worker dies before DONE", async () => {
+  const root = await mkdtemp(join(tmpdir(), "rome-worker-crash-"));
+  const owner = new AbortController();
+  try {
+    const provider = createManagedOpenCodeProvider({
+      root,
+      entry,
+      signal: owner.signal,
+      allowed: () => false,
+      route: () => ({
+        model,
+        billingScope: "test",
+        async *stream() {
+          yield chunk("draft");
+          const frame = chunk(null).replaceAll("\n", "\r\n");
+          yield frame.slice(0, -1);
+          yield frame.slice(-1) + frame;
+          // Kill the real child after receipt but before the end of the stream.
+          owner.abort();
+        },
+      }),
+    });
+    const session = await provider.openSession({
+      config: { model, workingDir: root, systemPrompt: system, builtinTools: [] },
+      thread: { kind: "new" },
+      tools: NO_ROME_TOOLS,
+    });
+    await session.sendUserInput({ text: "test" });
+    const events = [];
+    for await (const e of session.events) events.push(e);
+    expect(events.filter((e) => e.type === "error")).toMatchObject([
+      {
+        accounting: {
+          provider: "opencode",
+          model,
+          stop: { reason: "error" },
+          usage: { inputTokens: 17, outputTokens: 3 },
+        },
+      },
+    ]);
+    expect(
+      events.some((e) => e.type === "result" || (e.type === "text" && e.turnPhase === "final")),
+    ).toBe(false);
+    await session.close();
+  } finally {
+    owner.abort();
+    await rm(root, { recursive: true, force: true });
+  }
+}, 90000);

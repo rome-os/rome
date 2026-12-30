@@ -1,5 +1,5 @@
 import { callerOf } from "../built-in-tool.js";
-import { NEW_MESSAGE, newMail } from "../mail-events.js";
+import { newMail, newMessageOf } from "../mail-events.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import { hasScope, Mailbox } from "./api.js";
@@ -15,7 +15,7 @@ export const outlook = (
 ): ServiceAdapter => ({
   ...access,
   tools: () => outlookTools,
-  events: () => [NEW_MESSAGE],
+  events: () => [newMessageOf("Outlook")],
   pulls: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
   followWhileBroken: (connectionId) => posted.followWhileBroken(connectionId, readOutlookRequest),
   createClient(address, credential, connectionId) {

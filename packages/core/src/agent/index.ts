@@ -35,6 +35,7 @@ export type {
   ModelLoginKind,
 } from "./domain/model-login.js";
 export { codexLoginKind } from "./domain/model-login.js";
+export { SEARCH_QUERY_FORM, searchCatalog } from "./domain/catalog-search.js";
 export { providerAvailability } from "./domain/provider-availability.js";
 export {
   codexModelAllowed,
@@ -305,6 +306,7 @@ export { TurnListeners } from "./infrastructure/turn-listeners.js";
 
 // The model port's adapters, for the composition root alone. Everything else
 // reaches the context through the ports above.
+export { openCodeProvider } from "./infrastructure/model/opencode/provider.js";
 export { createManagedOpenCodeProvider } from "./infrastructure/model/opencode/managed.js";
 export { AnthropicProvider } from "./infrastructure/model/anthropic/provider.js";
 export { claudeStoppedTurnResult } from "./infrastructure/model/anthropic/stop.js";
@@ -341,3 +343,4 @@ export {
   type FailoverReason,
   type ProviderFailureReason,
 } from "./domain/failover-reason.js";
+export { publicAddressesOf } from "./application/limited-builtins.js";

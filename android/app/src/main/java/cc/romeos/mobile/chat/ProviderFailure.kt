@@ -27,6 +27,9 @@ data class Words(@param:StringRes val res: Int, val args: List<Arg> = emptyList(
     sealed interface Arg {
         data class Text(val text: String) : Arg
 
+        /** Words the instance wrote, by language: `en` always, and `zh-CN`. */
+        data class Written(val byLanguage: Map<String, String>) : Arg
+
         /** A provider by its wire name: Claude, ChatGPT, Rome credits. */
         data class Provider(val wire: String) : Arg
 

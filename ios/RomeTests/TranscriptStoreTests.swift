@@ -194,24 +194,6 @@ final class FakeBackend: RomeBackend {
         return chat
     }
 
-    func startTopicChat(workingFolders: [WorkingFolder], appId: String?) async throws -> ConciergeChat {
-        guard let appId else { return try await startTopicChat(workingFolders: workingFolders) }
-        calls.append("start with \(appId)")
-        if startFails { throw APIError.network }
-        let chat = ConciergeChat(id: "topic-\(topicChats.count + 1)", name: "", main: false, unread: 0, appId: appId)
-        topicChats.append(chat)
-        return chat
-    }
-
-    /// An app's main chat: the one there is, else a new one named after the app.
-    func openAppMainChat(appId: String) async throws -> ConciergeChat {
-        calls.append("open app main \(appId)")
-        if let chat = topicChats.first(where: { $0.appMain == true && $0.appId == appId }) { return chat }
-        let chat = ConciergeChat(id: "app-main-\(appId)", name: appId, main: false, unread: 0, appId: appId, appMain: true)
-        topicChats.append(chat)
-        return chat
-    }
-
     /// Each topic chat's settings, as the server has them.
     var chatSettingsById: [String: ChatSettings] = [:]
     /// The next settings save answers this, as a refusal.
@@ -508,12 +490,15 @@ final class FakeBackend: RomeBackend {
     func send(sessionId: String, text: String, files: [OutgoingFile], inputId: String, priority: InputPriority) async throws -> CreatedTurn {
         sentFiles = files
         sentInputIds.append(inputId)
+        sentPriorities.append(priority)
         calls.append(files.isEmpty ? "send \(sessionId) \(text)" : "send \(sessionId) \(text) [\(files.count) files]")
         if sendSucceeds { return CreatedTurn(turnId: sendTurnId, inputId: inputId, disposition: "started") }
         throw sendError
     }
     /// The input id of each send, in order.
     var sentInputIds: [String] = []
+    /// How each send treats a running turn, in order.
+    var sentPriorities: [InputPriority] = []
     /// What a send fails with when `sendSucceeds` is off.
     var sendError: APIError = .network
     /// The turn a successful send starts; nil is a send that started none.
@@ -767,70 +752,7 @@ final class FakeBackend: RomeBackend {
 
     /// What `GET /apps` answers.
     var appList: [InstalledApp] = []
-    /// What `GET /apps/updates` answers, and how many times it was read.
-    var upgradeList: [AppUpgrade] = []
-    var upgradeReads = 0
-    /// The sidebar's pins as stored; every save, in order.
-    var storedPins: [JSONValue]?
-    var savedPins: [[JSONValue]] = []
-    /// Each pin of one app, as "pin <id>" or "unpin <id>", and the pinned
-    /// apps it keeps. Set `pinsOneApp` false to be a server that predates them.
-    var pinWrites: [String] = []
-    var pinnedIds: [String] = []
-    var pinsOneApp = true
-    /// Each app write, as "upgrade <id>", "enable <id>", "disable <id>",
-    /// "uninstall <id>" or "erase <id>".
-    var appWrites: [String] = []
-    /// Set, every app write fails with it, after it was recorded.
-    var appWriteError: APIError?
-
     func apps() async throws -> [InstalledApp] { appList }
-
-    func appUpgrades() async throws -> [AppUpgrade] {
-        upgradeReads += 1
-        return upgradeList
-    }
-
-    func upgradeApp(id: String, source: JSONValue) async throws {
-        appWrites.append("upgrade \(id)")
-        if let appWriteError { throw appWriteError }
-        if let upgrade = upgradeList.first(where: { $0.appId == id }), let index = appList.firstIndex(where: { $0.id == id }) {
-            appList[index].version = upgrade.availableVersion
-        }
-    }
-
-    func setAppEnabled(id: String, enabled: Bool) async throws {
-        appWrites.append("\(enabled ? "enable" : "disable") \(id)")
-        if let appWriteError { throw appWriteError }
-        if let index = appList.firstIndex(where: { $0.id == id }) { appList[index].isEnabled = enabled }
-    }
-
-    func uninstallApp(id: String, purge: Bool) async throws {
-        appWrites.append("\(purge ? "erase" : "uninstall") \(id)")
-        if let appWriteError { throw appWriteError }
-        appList.removeAll { $0.id == id }
-    }
-
-    func sidebarPins() async throws -> [JSONValue]? { storedPins }
-
-    func saveSidebarPins(_ pins: [JSONValue]) async throws {
-        savedPins.append(pins)
-        storedPins = pins
-    }
-
-    func appPins() async throws -> [String] {
-        // An older server answers GET /api/sidebar with the dashboard's page.
-        guard pinsOneApp else { throw APIError.decoding }
-        return pinnedIds
-    }
-
-    func setAppPinned(id: String, pinned: Bool) async throws -> [String] {
-        guard pinsOneApp else { throw APIError.notFound }
-        pinWrites.append("\(pinned ? "pin" : "unpin") \(id)")
-        pinnedIds.removeAll { $0 == id }
-        if pinned { pinnedIds.append(id) }
-        return pinnedIds
-    }
 }
 
 private func chatMessage(_ index: Int, role: String = "assistant") -> ChatMessage {

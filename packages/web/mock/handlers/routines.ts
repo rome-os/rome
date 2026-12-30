@@ -135,6 +135,23 @@ const routines: Routine[] = [
     lastRun: { status: "error", firedAt: fromNow(-3 * HOUR) },
   },
   {
+    // Its service sends the event no more: the card's mark and the page's notice.
+    id: "routine-reviews",
+    name: "Review requests",
+    enabled: true,
+    trigger: {
+      type: "event-bus",
+      eventName: "provider:event:github.pull_request",
+    },
+    actionName: "system:summon",
+    args: { prompt: "Review the pull request." },
+    createdAt: fromNow(-12 * DAY),
+    lastFiredAt: fromNow(-2 * DAY),
+    nextRunAt: null,
+    lastRun: { status: "success", firedAt: fromNow(-2 * DAY) },
+    broken: { service: "GitHub (octocat)", state: "broken" },
+  },
+  {
     // Mid-run, so the Running badge and the Stop control have a target. A
     // running routine has no `nextRunAt` to show yet.
     id: "routine-digest",

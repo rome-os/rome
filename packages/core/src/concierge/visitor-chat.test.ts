@@ -106,4 +106,10 @@ it("All topics keeps only the caller's main and app main chats", async () => {
     TOPIC.id,
     ownApp.id,
   ]);
+  // The archived ones too.
+  expect((await s.listArchivedTopicChatRows(OWNER, true)).map((row) => row.id)).toEqual([
+    TOPIC.id,
+    ownApp.id,
+    otherTopic.id,
+  ]);
 });

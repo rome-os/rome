@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { SUPPORTED_CONNECTORS } from "@rome-os/app-runtime";
 import { describe, expect, it } from "@rstest/core";
+import { parse as parseYaml } from "yaml";
 
 import { connectorDb } from "./testing/db.js";
 import { fakeCoreComposio } from "./testing/core-composio.js";
@@ -39,6 +42,27 @@ describe("SUPPORTED_TOOLKITS mirrors the web catalog", () => {
         .map((e) => e.slug)
         .sort(),
     ).toEqual([...ROME_MANAGED_TOOLKITS].sort());
+  });
+});
+
+/**
+ * An agent learns from the app's description that a service can be connected,
+ * and its slug from connector_connect's.
+ */
+describe("the services an agent reads about", () => {
+  const descriptionIn = (path: string): string =>
+    parseYaml(readFileSync(new URL(path, import.meta.url), "utf-8")).description;
+  const composio = SUPPORTED_CONNECTORS.filter((c) => !ROME_MANAGED_TOOLKITS.has(c.toolkit));
+
+  it("names each one in the app's description", () => {
+    const description = descriptionIn("../app.yaml");
+    expect(composio.filter((c) => !description.includes(c.displayName))).toEqual([]);
+  });
+
+  it("lists exactly their slugs in connector_connect's description", () => {
+    const description = descriptionIn("./actions/connector-connect/action.yaml");
+    const listed = [...description.matchAll(/([a-z_]+)\s\(([^)]+)\)/g)].map((m) => m[1]);
+    expect(listed.sort()).toEqual(composio.map((c) => c.toolkit).sort());
   });
 });
 

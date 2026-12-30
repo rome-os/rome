@@ -94,7 +94,8 @@ describe("Settings API", () => {
     expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("anthropic/claude-opus-5-6[1m]");
     expect((await putSettings(app, { webchatLargeModel: "unknown" })).status).toBe(400);
     expect(
-      (await putSettings(app, { webchatLargeModel: "opencode/google/gemini-3.8-flash" })).status,
+      (await putSettings(app, { webchatLargeModel: "opencode/google-ai-plan/gemini-4-neon" }))
+        .status,
     ).toBe(400);
     expect(await deps.settingsRepo.get("webchatLargeModel")).toBe("anthropic/claude-opus-5-6[1m]");
     expect((await putSettings(app, { webchatLargeModel: "auto" })).status).toBe(200);

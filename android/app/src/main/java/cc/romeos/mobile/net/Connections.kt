@@ -84,6 +84,10 @@ data class ConnectionAccount(
     /** How a person tells it apart: its handle, else its name. */
     val label: String? get() = handle ?: name
 
+    /** The step left once GitHub's sign-in is done: picking the repositories Rome's GitHub App may reach. Null once some are picked. */
+    val pendingInstall: ConnectionStatus.NeededSetting?
+        get() = (status as? ConnectionStatus.NeedsSetup)?.settings?.firstOrNull { it.id == "github-app.install" }
+
     companion object {
         fun of(json: JsonElement?): ConnectionAccount? {
             val o = json.obj() ?: return null
@@ -122,10 +126,22 @@ sealed interface ConnectionStatus {
 
     data class NeedsSetup(val settings: List<NeededSetting>) : ConnectionStatus
 
-    data object Broken : ConnectionStatus
+    /** Only reconnecting fixes it. */
+    data class Broken(val reason: BrokenReason = BrokenReason.Other) : ConnectionStatus
 
     /** A state a newer instance answers that this app does not know: it needs the guardian, and the web says what to do. */
     data object Unknown : ConnectionStatus
+
+    enum class BrokenReason(val wire: String?) {
+        /** The platform stopped accepting the access. */
+        AccessRefused("access-refused"),
+        /** The access works, but Rome cannot tell which account it reaches. */
+        AccountUnknown("account-unknown"),
+        /** The access lacks a permission, as when the person left it out at the sign-in. */
+        PermissionMissing("permission-missing"),
+        /** A reason this app does not know, or none from an older instance. */
+        Other(null),
+    }
 
     /** A setting on the platform that stops some or all of what the connection does. */
     data class NeededSetting(
@@ -144,7 +160,7 @@ sealed interface ConnectionStatus {
             val o = json.obj() ?: return null
             return when (o["state"].str() ?: return null) {
                 "working" -> Working
-                "broken" -> Broken
+                "broken" -> Broken(o["reason"].str()?.let { reason -> BrokenReason.entries.firstOrNull { it.wire == reason } } ?: BrokenReason.Other)
                 "needs-setup" -> NeedsSetup(
                     o["settings"].arr().mapNotNull { setting ->
                         val s = setting.obj() ?: return@mapNotNull null
@@ -190,8 +206,14 @@ sealed interface SetupStep {
     /** It asks for a form or shows a view that only the web draws. */
     data object OnTheWeb : SetupStep
 
-    /** The account is connected; a reconnect that wrote a new account says which one it ended. */
-    data class Done(val connectionId: String?, val ended: String?) : SetupStep
+    /** The account is connected. */
+    data class Done(
+        val connectionId: String?,
+        /** The account a reconnect replaced with this one. */
+        val ended: String?,
+        /** The account a reconnect asked for when the sign-in reached another: that one is as it was. */
+        val insteadOf: String? = null,
+    ) : SetupStep
 
     data class Failed(val reason: String?) : SetupStep
 
@@ -219,7 +241,7 @@ sealed interface SetupStep {
                     }
                 }
                 "awaiting-input" -> OnTheWeb
-                "done" -> o?.get("grant").obj().let { Done(it?.get("connectionId").str(), it?.get("ended").str()) }
+                "done" -> o?.get("grant").obj().let { Done(it?.get("connectionId").str(), it?.get("ended").str(), it?.get("insteadOf").str()) }
                 "failed" -> Failed(o?.get("reason").str())
                 "cancelled" -> Cancelled
                 else -> Failed(null)

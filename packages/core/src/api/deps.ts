@@ -45,7 +45,6 @@ import type { ApprovalHandler } from "../apps/actions/approval-handler.js";
 import type { MainBackendTurnRunner } from "../app-host/backend-turn.js";
 import type { CreateRoutineDeps } from "../routines/create.js";
 import type { RoutineEngine } from "../routines/engine.js";
-import type { EventCatalog } from "../event-catalog.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
 import type { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import type { ArtifactLoadFailureSource } from "../apps/artifact-load-failure-reporter.js";
@@ -189,9 +188,7 @@ export interface ApiDeps {
   backendTurnRunner: MainBackendTurnRunner;
   routineEngine: RoutineEngine;
   eventAccountFor?: CreateRoutineDeps["eventAccountFor"];
-  /** Registry of event types producer apps can currently emit.
-   * Read by routine creation to populate the event-bus trigger picker. */
-  eventCatalog: EventCatalog;
+  serviceEvents?: CreateRoutineDeps["serviceEvents"];
   routinesRepo: RoutinesRepository;
   routineRunsRepo: RoutineRunsRepository;
   /** The personal-data store the guardian's devices push to. */
@@ -269,6 +266,16 @@ export interface ApiDeps {
   defaultProviders?: DefaultProviders;
   /** The model a chat's next turn runs, and a new chat's. Absent, the model menu names none. */
   nextModel?: NextModel;
+  geminiPilot?: {
+    status(): { connected: boolean; pending: boolean; revision?: string; cleanupOnly?: boolean };
+    refresh(): Promise<void>;
+    admit(chatId: string, revision: string | undefined): boolean;
+    permit(chatId: string): object | undefined;
+    start(): Promise<{ url: string; attemptId: string } | undefined>;
+    cancel(id: string): boolean;
+    connect(input: unknown, id: string): Promise<boolean>;
+    disconnect(revision: string | undefined): Promise<void>;
+  };
   /** What a chat shows when its provider cannot run, and the actions on it. */
   providerFailures?: ProviderFailures;
   /**

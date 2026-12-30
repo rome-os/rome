@@ -80,10 +80,10 @@ export const MODEL_CATALOG = [
 // the default menus and task tool schemas. Only a ready model may be picked.
 export const OPEN_CODE_CANDIDATES = [
   {
-    id: "opencode/google/gemini-3.8-flash",
+    id: "opencode/google-ai-plan/gemini-4-neon",
     providerId: "opencode",
-    modelId: "google/gemini-3.8-flash",
-    name: "Gemini 3.8 Flash",
+    modelId: "google-ai-plan/gemini-4-neon",
+    name: "Gemini 4 Neon",
   },
   {
     id: "opencode/qwen/qwen3-32b",

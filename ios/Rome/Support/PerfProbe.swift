@@ -122,11 +122,11 @@ extension PerfProbe {
     @MainActor
     private static func drive(_ scenario: String, model: AppModel, measureFromHere: () -> Void) async {
         switch scenario {
-        case "idle", "idle-apps":
-            if scenario == "idle-apps" { model.debugCommand = .section(.apps) }
+        case "idle", "idle-search":
+            if scenario == "idle-search" { model.debugCommand = .section(.search) }
             try? await Task.sleep(for: .seconds(20))
-        case "stream", "stream-apps":
-            if scenario == "stream-apps" { model.debugCommand = .section(.apps) }
+        case "stream", "stream-search":
+            if scenario == "stream-search" { model.debugCommand = .section(.search) }
             for index in 0..<4 {
                 _ = model.workspace?.concierge.send("Perf \(index)")
                 try? await Task.sleep(for: .seconds(5))
@@ -140,7 +140,7 @@ extension PerfProbe {
             }
         case "sections":
             for index in 0..<12 {
-                model.debugCommand = .section(index.isMultiple(of: 2) ? .apps : .chat)
+                model.debugCommand = .section(index.isMultiple(of: 2) ? .search : .chat)
                 try? await Task.sleep(for: .milliseconds(1600))
             }
         case "settings":

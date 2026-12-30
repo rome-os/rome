@@ -9,7 +9,7 @@ import Testing
 @Suite struct VoiceConversationTests {
     // MARK: The socket's messages
 
-    @Test func readsWhatDrivesTheAudioAndTheCapsule() {
+    @Test func readsWhatDrivesTheAudioAndTheChat() {
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"ready","sampleRate":24000}"#.utf8)) == .ready(sampleRate: 24000))
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"state","state":"thinking"}"#.utf8)) == .state(.thinking))
         #expect(VoiceConversationServerMessage(json: Data(#"{"type":"clear"}"#.utf8)) == .clear)
@@ -70,6 +70,24 @@ import Testing
         #expect(store.pending.isEmpty)
     }
 
+    /// A photo or words sent during a conversation join the turn Rome is
+    /// answering; before and after it, a send ends the running turn.
+    @Test func aSendDuringAConversationDoesNotCutRomeOff() async {
+        let backend = FakeBackend()
+        backend.sendSucceeds = true
+        let store = TranscriptStore(sessionId: "chat", kind: .concierge, backend: backend)
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: true) })
+        #expect(store.send("before"))
+        await waitUntil { backend.sentPriorities.count == 1 }
+        controller.start(request: Self.request, chat: "chat", words: store)
+        #expect(store.send("", images: [ComposerImage(data: Data([0xFF, 0xD8]))]))
+        await waitUntil { backend.sentPriorities.count == 2 }
+        controller.end()
+        #expect(store.send("after"))
+        await waitUntil { backend.sentPriorities.count == 3 }
+        #expect(backend.sentPriorities == [.now, .next, .now])
+    }
+
     /// A chat that refused the turn stored nothing: the row that showed it sent goes.
     @Test func aRefusedTurnLeavesNoMessage() {
         let store = TranscriptStore(sessionId: "s", kind: .concierge, backend: FakeBackend())
@@ -103,45 +121,47 @@ import Testing
         #expect(VoiceConversationStopReason.idle.notice == String(localized: "No one spoke for a while, so the voice conversation ended"))
     }
 
-    // MARK: Whether the field offers it
+    // MARK: Whether the header offers it
 
-    @Test func onlyChatAndTopicChatsOutsideAThreadOrReplyOfferAConversation() {
-        #expect(Composer.offersConversation(field: .chat, chat: "concierge", available: true, here: true))
-        #expect(Composer.offersConversation(field: .topicChat, chat: "topic", available: true, here: true))
+    @Test func theHeadersPhoneShowsOutsideAThreadOrReplyWhileNoneRuns() {
+        #expect(VoiceConversationOffer.shows(available: true, replying: false, running: false))
+        #expect(!VoiceConversationOffer.shows(available: false, replying: false, running: false))
         // Spoken turns go to the chat itself, where a thread or a reply would not show them.
-        #expect(!Composer.offersConversation(field: .chat, chat: "concierge", available: true, here: false))
-        #expect(!Composer.offersConversation(field: .topicChat, chat: "topic", available: true, here: false))
-        #expect(!Composer.offersConversation(field: .taskChat, chat: "task", available: true, here: true))
-        #expect(!Composer.offersConversation(field: .chat, chat: nil, available: true, here: true))
-        #expect(!Composer.offersConversation(field: .chat, chat: "concierge", available: false, here: true))
+        #expect(!VoiceConversationOffer.shows(available: true, replying: true, running: false))
+        // One at a time, in any chat.
+        #expect(!VoiceConversationOffer.shows(available: true, replying: false, running: true))
+    }
+
+    /// The phone widens the header's right by one overlapped 44 pt target, and
+    /// on the narrowest iPhone (320 pt) the avatar still fits between the sides.
+    @Test func theAvatarFitsBesideThePhone() {
+        #expect(ChatHeaderButtons.width(phone: true) - ChatHeaderButtons.width(phone: false) == 34)
+        #expect(320 - 24 - 2 * ChatHeaderButtons.width(phone: true) >= ChatIdentity.avatarSize)
     }
 
     // MARK: Send's place
 
-    @Test func sendsPlaceHoldsSendThenStopThenTheConversation() {
+    @Test func sendsPlaceHoldsSendThenStop() {
         // Something to send: Send, whatever else holds.
-        #expect(Composer.slotControl(hasDraft: true, turnRuns: true, listening: false, offersConversation: true) == .send)
-        #expect(Composer.slotControl(hasDraft: true, turnRuns: false, listening: true, offersConversation: true) == .send)
-        // Empty: Stop while a turn runs, else the conversation where offered, else nothing.
-        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: false, offersConversation: true) == .stop)
-        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: true) == .voice)
-        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: false) == nil)
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: true, listening: false) == .send)
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: false, listening: true) == .send)
+        // Empty: Stop while a turn runs, else nothing.
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: false) == .stop)
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false) == nil)
         // Listening has its own stop beside it.
-        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: true, offersConversation: true) == nil)
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: true) == nil)
     }
 
     /// An empty place folds away, so voice input sits at the edge, as on the
     /// web; listening keeps the room the place had when it began.
     @Test func sendsPlaceTakesRoomOnlyWhenItHoldsSomething() {
-        // A task chat's empty field: no room; Send brings it.
+        // An empty field: no room; Send brings it.
         #expect(!Composer.slotTakesRoom(holding: nil, listening: false, roomAtStart: false))
         #expect(Composer.slotTakesRoom(holding: .send, listening: false, roomAtStart: false))
-        // Chat's conversation, or Stop: room, as before.
-        #expect(Composer.slotTakesRoom(holding: .voice, listening: false, roomAtStart: false))
         #expect(Composer.slotTakesRoom(holding: .stop, listening: false, roomAtStart: false))
         // Listening began with the place empty: words heard bring no Send.
         #expect(!Composer.slotTakesRoom(holding: .send, listening: true, roomAtStart: false))
-        // It began beside the conversation or Stop: the empty place keeps its room.
+        // It began beside Stop: the empty place keeps its room.
         #expect(Composer.slotTakesRoom(holding: nil, listening: true, roomAtStart: true))
     }
 
@@ -155,34 +175,27 @@ import Testing
         #expect(Composer.stopWait > Composer.slotDoubleTap)
     }
 
-    /// In this chat's voice conversation the place holds its end, and Send
-    /// while typed words wait (End moves before Mute then); Rome is stopped
-    /// by talking over it, so Stop never shows.
-    @Test func duringAConversationSendsPlaceHoldsEndOrSend() {
-        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: false, inConversation: true) == .end)
-        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: false, offersConversation: false, inConversation: true) == .end)
-        #expect(Composer.slotControl(hasDraft: true, turnRuns: true, listening: false, offersConversation: false, inConversation: true) == .send)
-        // Send cleared the field and End came back: the second tap of a double tap is dropped.
-        let start = Date(timeIntervalSince1970: 1_000)
-        #expect(Composer.dropsSlotTap(.end, at: start.addingTimeInterval(0.2), after: Composer.SlotTap(control: .send, at: start)))
+    /// In this chat's voice conversation the place holds only Send, while
+    /// typed words wait: the call's controls are in the header, and Rome is
+    /// stopped by talking over it, so Stop never shows.
+    @Test func duringAConversationSendsPlaceHoldsOnlySend() {
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, inConversation: true) == nil)
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: false, inConversation: true) == nil)
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: true, listening: false, inConversation: true) == .send)
     }
 
-    /// While a conversation talks in one chat, another chat's field is a
-    /// plain one: typed words get Send, no Mute or End shows there, and no
-    /// second conversation is offered.
-    @Test func anotherChatsFieldStaysPlainDuringAConversation() {
+    /// A conversation in one chat leaves another chat's field its Stop.
+    @Test func anotherChatsFieldKeepsStopDuringAConversation() {
         #expect(Composer.conversationTalksHere(running: true, in: "chat", chat: "chat"))
         #expect(!Composer.conversationTalksHere(running: true, in: "chat", chat: "other"))
         #expect(!Composer.conversationTalksHere(running: true, in: "chat", chat: nil))
         #expect(!Composer.conversationTalksHere(running: false, in: "chat", chat: "chat"))
         let here = Composer.conversationTalksHere(running: true, in: "chat", chat: "other")
-        #expect(Composer.slotControl(hasDraft: true, turnRuns: false, listening: false, offersConversation: false, inConversation: here) == .send)
-        #expect(Composer.slotControl(hasDraft: true, turnRuns: true, listening: false, offersConversation: false, inConversation: here) == .send)
-        // Empty, it holds Stop while that chat's turn runs, else nothing: never End.
-        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: false, offersConversation: false, inConversation: here) == .stop)
-        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, offersConversation: false, inConversation: here) == nil)
-        #expect(!Composer.offersConversation(field: .topicChat, chat: "other", available: true, here: true, running: true))
-        #expect(!Composer.offersConversation(field: .chat, chat: "concierge", available: true, here: true, running: true))
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: false, listening: false, inConversation: here) == .send)
+        #expect(Composer.slotControl(hasDraft: true, turnRuns: true, listening: false, inConversation: here) == .send)
+        // Empty, it holds Stop while that chat's turn runs, else nothing.
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: true, listening: false, inConversation: here) == .stop)
+        #expect(Composer.slotControl(hasDraft: false, turnRuns: false, listening: false, inConversation: here) == nil)
     }
 
     /// The line to return to a voice conversation shows on every page but
@@ -203,14 +216,12 @@ import Testing
         let sent = Composer.SlotTap(control: .send, at: start)
         // Send cleared the field and Stop took its place: the same double tap.
         #expect(Composer.dropsSlotTap(.stop, at: start.addingTimeInterval(0.2), after: sent))
-        #expect(Composer.dropsSlotTap(.voice, at: start.addingTimeInterval(0.2), after: sent))
-        #expect(Composer.dropsSlotTap(.end, at: start.addingTimeInterval(0.2), after: Composer.SlotTap(control: .voice, at: start)))
         // Stop ended a task chat's turn, its place folded, and voice input moved under the finger.
         #expect(Composer.dropsSlotTap(.listen, at: start.addingTimeInterval(0.2), after: Composer.SlotTap(control: .stop, at: start)))
         // A later tap, or another tap on the same control, is the guardian's.
         #expect(!Composer.dropsSlotTap(.stop, at: start.addingTimeInterval(Composer.slotDoubleTap), after: sent))
         #expect(!Composer.dropsSlotTap(.send, at: start.addingTimeInterval(0.2), after: sent))
-        #expect(!Composer.dropsSlotTap(.voice, at: start, after: nil))
+        #expect(!Composer.dropsSlotTap(.stop, at: start, after: nil))
     }
 
     @Test func theInstancesAnswerShowsTheControlAndIsKeptForTheNextLaunch() async {
@@ -606,7 +617,6 @@ import Testing
     /// the chat once the microphone is allowed, then talks and shows its
     /// words there.
     @Test func aBlankPagesConversationMakesItsChatOnceTheMicrophoneIsOn() async throws {
-        #expect(Composer.offersConversation(field: .topicChat, chat: "blank-1", available: true, here: true))
         let server = try SilentServer()
         defer { server.stop() }
         let audio = FakeAudio(allowed: true)
@@ -681,35 +691,83 @@ import Testing
         #expect(audio.closed)
     }
 
-    @Test func theBarsFollowWhoeverIsTalking() {
-        let audio = FakeAudio(allowed: true)
-        audio.microphoneLevel = 0.4
-        audio.replyLevel = 0.8
-        let controller = VoiceConversationController(makeAudio: { audio })
-        #expect(controller.level() == 0)
+    // MARK: The card in the header
+
+    /// Only its own chat's header shows the conversation, and a new one
+    /// starts with its card open.
+    @Test func aConversationStartsWithItsCardOpen() {
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: true) })
+        // None runs: nothing to fold.
+        controller.setFolded(true)
+        #expect(!controller.folded)
         controller.start(request: Self.request, chat: "chat")
-        #expect(controller.level() == 0.4)
-        controller.toggleMute()
-        #expect(controller.muted)
-        #expect(controller.level() == 0)
-        controller.toggleMute()
-        #expect(!controller.muted)
+        #expect(!controller.folded)
+        controller.setFolded(true)
+        #expect(controller.folded)
+        controller.end()
+        controller.start(request: Self.request, chat: "chat")
+        #expect(!controller.folded)
         controller.end()
     }
 
-    // MARK: The capsule and the audio
-
-    @Test func mutedBarsRestAndReduceMotionHoldsTheirShape() {
-        let muted = VoiceConversationCapsule.values(.muted, at: 12.3, eased: 1, still: false)
-        #expect(muted.allSatisfy { $0 == 0 })
-        let still = VoiceConversationCapsule.values(.listening, at: 12.3, eased: 1, still: true)
-        #expect(still == VoiceConversationCapsule.shape.map { $0 * 0.5 })
-        let thinking = VoiceConversationCapsule.values(.thinking, at: 4.2, eased: 0, still: false)
-        #expect(thinking.allSatisfy { $0 >= 0.12 && $0 <= 0.42 + 1e-9 })
-        let quiet = VoiceConversationCapsule.values(.listening, at: 4.2, eased: 0, still: false)
-        #expect(quiet.allSatisfy { $0 == 0 })
-        #expect(VoiceConversationCapsule.shape.count == 14)
+    /// The time runs from Rome's first answer, and goes on through a
+    /// connection that drops and comes back.
+    @Test func theTimeRunsFromRomesFirstAnswerThroughAReconnect() {
+        let controller = VoiceConversationController(makeAudio: { FakeAudio(allowed: true) })
+        controller.start(request: Self.request, chat: "chat")
+        #expect(controller.startedAt == nil)
+        controller.connected(.connected)
+        let startedAt = controller.startedAt
+        #expect(startedAt != nil)
+        controller.connected(.reconnecting)
+        #expect(controller.connection == .reconnecting)
+        controller.connected(.connected)
+        #expect(controller.startedAt == startedAt)
+        controller.end()
+        // The card shrinks away with the time still on it.
+        #expect(controller.startedAt == startedAt)
+        controller.start(request: Self.request, chat: "chat")
+        #expect(controller.startedAt == nil)
+        controller.end()
     }
+
+    @Test func theCardSaysWhatTheCallWaitsOnElseTheTime() {
+        #expect(VoiceConversationLine.words(.asking, muted: false, inCard: true) == "Allow the microphone to talk with Rome")
+        #expect(VoiceConversationLine.words(.asking, muted: false, inCard: false) == "Connecting")
+        #expect(VoiceConversationLine.words(.connecting, muted: false, inCard: true) == "Connecting")
+        #expect(VoiceConversationLine.words(.reconnecting, muted: true, inCard: false) == "Reconnecting")
+        // The time.
+        #expect(VoiceConversationLine.words(.connected, muted: false, inCard: false) == nil)
+        // Muted, the card's button says so; folded, the line does.
+        #expect(VoiceConversationLine.words(.connected, muted: true, inCard: true) == nil)
+        #expect(VoiceConversationLine.words(.connected, muted: true, inCard: false) == "Muted")
+    }
+
+    /// End ended the folded call and the phone took its place back, or the
+    /// card folded and End took the fold button's place: the second tap of a
+    /// double tap starts no new call and ends none.
+    @Test func aDoubleTapInTheHeaderCountsOnce() {
+        let ended = Date(timeIntervalSince1970: 1_000)
+        #expect(!VoiceConversationOffer.takesTap(at: ended.addingTimeInterval(0.2), after: ended))
+        #expect(VoiceConversationOffer.takesTap(at: ended.addingTimeInterval(Composer.slotDoubleTap), after: ended))
+        #expect(VoiceConversationOffer.takesTap(at: ended, after: nil))
+    }
+
+    /// The card grows with the text up to a size that still leaves the
+    /// chat room on the smallest iPhone.
+    @Test func theCardStopsGrowingWithTheText() {
+        #expect(VoiceConversationCard.height(for: .xxxLarge) > VoiceConversationCard.height(for: .large))
+        #expect(VoiceConversationCard.height(for: .accessibility5) == VoiceConversationCard.height(for: .accessibility1))
+    }
+
+    /// The narrowest iPhone (320 pt) leaves Mute and End room between the
+    /// header's buttons.
+    @Test func theCardFitsBetweenTheHeadersButtons() {
+        let buttons = 2 * VoiceConversationCard.buttonSize + VoiceConversationCard.buttonSpacing
+        #expect(320 - 2 * VoiceConversationCard.sideRoom >= buttons + 32)
+    }
+
+    // MARK: The audio
 
     @Test func theReplysSamplesPlayAsTheyCame() throws {
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1))
@@ -723,14 +781,6 @@ import Testing
         #expect(channel[2] == -0.5)
         #expect(channel[4] == -1)
         #expect(SpeakerphoneAudio.buffer(Data(), format: format) == nil)
-    }
-
-    @Test func anOldReadingIsSilence() async {
-        let reading = LevelReading()
-        reading.set(0.7)
-        #expect(reading.current == 0.7)
-        try? await Task.sleep(for: .milliseconds(Int(LevelReading.stale * 1000) + 100))
-        #expect(reading.current == 0)
     }
 
     // MARK: Helpers
@@ -750,8 +800,6 @@ private final class FakeAudio: VoiceConversationAudio {
     private(set) var started = false
     private(set) var closed = false
     private(set) var resumed = 0
-    var microphoneLevel: Float = 0
-    var replyLevel: Float = 0
 
     init(allowed: Bool) { self.allowed = allowed }
 
@@ -837,6 +885,7 @@ private final class MadeChatGate {
 /// Records what a voice conversation hands its chat.
 @MainActor
 private final class WordsSink: VoiceConversationWords {
+    var voiceTalks = false
     var heard: [String] = []
     var sent: [(text: String, inputId: String)] = []
     var refused = 0

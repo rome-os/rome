@@ -19,6 +19,7 @@ import { followingRules } from "./rules/following.js";
 import { kindCrossings, kindRules } from "./rules/kinds.js";
 import { layerRules, listedCrossings } from "./rules/layers.js";
 import { libraryRules } from "./rules/library.js";
+import { routineRules } from "./rules/routines.js";
 import { serviceCrossings, serviceRules } from "./rules/services.js";
 import { wiringCrossings, wiringRules } from "./rules/wiring.js";
 
@@ -260,6 +261,7 @@ export function runCli(): number {
     ...kindRules,
     ...connectionLayerRules,
     ...messagingRules,
+    ...routineRules,
     ...serviceRules,
     ...contextRules,
     ...contextEntryRules,

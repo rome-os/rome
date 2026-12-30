@@ -18,15 +18,15 @@ extension View {
     /// preview would run it. A picture too large for the viewer opens in Quick
     /// Look. A file that fails, or that no route serves, gets a short notice
     /// at the top.
-    /// A project or memory path that names a folder goes to `openPage` with
-    /// the dashboard's page for it. `top` is how far below the view's top
+    /// A project or memory path that names a folder opens the dashboard's page
+    /// for it, in Safari. `top` is how far below the view's top
     /// edge the notice sits.
     /// `shown` hears whether Quick Look or the share sheet covers the view.
     func linkedFileViewer(
         backend: RomeBackend, request: Binding<LinkedFileRequest?>, top: CGFloat = 58,
-        shown: @escaping (Bool) -> Void, openPage: @escaping (URL) -> Void
+        shown: @escaping (Bool) -> Void
     ) -> some View {
-        modifier(LinkedFileViewer(backend: backend, request: request, top: top, shown: shown, openPage: openPage))
+        modifier(LinkedFileViewer(backend: backend, request: request, top: top, shown: shown))
     }
 }
 
@@ -35,7 +35,7 @@ private struct LinkedFileViewer: ViewModifier {
     @Binding var request: LinkedFileRequest?
     let top: CGFloat
     let shown: (Bool) -> Void
-    let openPage: (URL) -> Void
+    @Environment(\.openURL) private var openURL
 
     @State private var preview: URL?
     @State private var picture: Picture?
@@ -116,7 +116,7 @@ private struct LinkedFileViewer: ViewModifier {
                 // A file whose kind cannot be read gets the download tried.
                 switch (try? await backend.linkedFileKind(file)) ?? .file {
                 case .folder:
-                    if let page = file.page { openPage(page) } else { notice = String(localized: "This file cannot be opened here.") }
+                    if let page = file.page { openURL(page) } else { notice = String(localized: "This file cannot be opened here.") }
                     return
                 case .missing:
                     throw APIError.notFound
@@ -227,7 +227,7 @@ final class PlaybackSession {
     private let voiceRuns: @MainActor () -> Bool
     private var before: (category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions)?
 
-    init(voiceRuns: @escaping @MainActor () -> Bool = { MicrophoneSource.capturing || VoiceConversationRemote.shared.current != nil }) {
+    init(voiceRuns: @escaping @MainActor () -> Bool = { MicrophoneSource.use != .none || VoiceConversationRemote.shared.current != nil }) {
         self.voiceRuns = voiceRuns
     }
 

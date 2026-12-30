@@ -1,5 +1,6 @@
 import { type Action, withAccounts } from "../../apps/actions/types.js";
 import { getProjectsRoot } from "../../paths.js";
+import { createGeminiPilot } from "../../core/gemini-pilot.js";
 import { canVacuumTraces } from "../../webchat/trace-archive-maintenance.js";
 import { ConciergeService, type ConciergeDeps } from "../../concierge/service.js";
 import { askQuestionToolOutput, type Question, questionCardUi } from "../../agent/index.js";
@@ -758,6 +759,40 @@ describe("Webchat API", () => {
         iconUrl: "/api/apps/coding/icon",
       },
     });
+  });
+
+  it("hands out a stored voice conversation as a status line, on every page", async () => {
+    const app = createWebchatRuntime(deps).routes;
+    await deps.webchatRepo.createSession("called", "Called");
+    await deps.webchatRepo.addBackendMessage("called", "call", [
+      { type: "voice_call", seconds: 7 } as never,
+    ]);
+    const read = async (query: string) =>
+      (await (await app.request(`/chat/sessions/called/messages${query}`)).json()) as unknown;
+    const [whole] = (await read("")) as { content: string }[];
+    const { messages } = (await read("?limit=10")) as { messages: { content: string }[] };
+    for (const { content } of [whole!, messages[0]!]) {
+      expect(JSON.parse(content)).toMatchObject([
+        { type: "status_line", text: { en: "Voice conversation 0:07" } },
+      ]);
+    }
+  });
+
+  it("refuses a turn that carries Rome's own status line", async () => {
+    const app = createWebchatRuntime(deps).routes;
+    await deps.webchatRepo.createSession("forged", "Forged");
+    for (const part of [
+      { type: "status_line", text: { en: "Paused" } },
+      { type: "voice_call", seconds: 7 },
+    ]) {
+      const sent = await app.request("/chat/sessions/forged/turns", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: "hi", parts: [part] }),
+      });
+      expect(sent.status).toBe(400);
+    }
+    expect(await deps.webchatRepo.getMessages("forged")).toEqual([]);
   });
 
   it("names each user message's sender with their current picture", async () => {
@@ -2788,7 +2823,7 @@ describe("Webchat API", () => {
       expect(res.status).toBe(400);
     });
 
-    it("refuses to archive or delete an app main chat, as the main chat", async () => {
+    it("archives and unarchives an app main chat, and refuses to delete it", async () => {
       const app = createWebchatRuntime(deps).routes;
       const id = appMainChatIdOf("guardian", "weather");
       const appChat = (chatId: string) =>
@@ -2808,13 +2843,20 @@ describe("Webchat API", () => {
           "weather",
         );
       await appChat(id);
-      const archive = await app.request(`/chat/sessions/${id}/archive`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ archived: true }),
+      const archive = (archived: boolean) =>
+        app.request(`/chat/sessions/${id}/archive`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ archived }),
+        });
+      const remove = () => app.request(`/chat/sessions/${id}`, { method: "DELETE" });
+      expect((await remove()).status).toBe(409);
+      expect((await archive(true)).status).toBe(200);
+      await expect(deps.webchatRepo.getSession(id)).resolves.toMatchObject({
+        archivedAt: expect.any(Date),
       });
-      expect(archive.status).toBe(409);
-      expect((await app.request(`/chat/sessions/${id}`, { method: "DELETE" })).status).toBe(409);
+      expect((await remove()).status).toBe(409);
+      expect((await archive(false)).status).toBe(200);
       await expect(deps.webchatRepo.getSession(id)).resolves.toMatchObject({ archivedAt: null });
       // Another chat with the app is an app chat, which goes.
       await appChat("weather-topic");
@@ -5678,17 +5720,100 @@ describe("Webchat API", () => {
       }
     });
 
+    it("refuses files before storage and never transfers a Gemini chat to another connection", async () => {
+      const { sentTurns } = mockScriptedManager();
+      deps.skillCatalog = {
+        find: (name) => (name === "coding:app_creation" ? ({ name } as never) : undefined),
+        list: () => [],
+        getRegistryLoadFailures: () => [],
+      };
+      let signedIn = true;
+      const pilot = createGeminiPilot({
+        account: async () => (signedIn ? { id: "test", available: true } : undefined),
+        logout: async () => {
+          signedIn = false;
+        },
+        login: async () => {
+          throw Error("Unexpected login");
+        },
+        run: async () => {
+          throw Error("unexpected request");
+        },
+      });
+      deps.geminiPilot = pilot.connection;
+      deps.nextModel = {
+        forChat: async () => null,
+        forNewChat: async () => null,
+        forChatOnAuto: async () => null,
+        canSelectOpenCode: async (model) => pilot.models.has(model),
+      };
+      const app = createWebchatRuntime(deps).routes;
+      const post = (path: string, body: object) =>
+        app.request("/chat/sessions" + path, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const selection = { largeModelSelection: "opencode/google-ai-plan/gemini-4-neon" };
+      const create = async () => {
+        const res = await post("", { ...selection, geminiRevision: pilot.connection.revision() });
+        expect(res.status).toBe(200);
+        return ((await res.json()) as { id: string }).id;
+      };
+      try {
+        await pilot.restore();
+        const picked = pilot.connection.revision();
+        expect((await post("", selection)).status).toBe(409);
+        const empty = await create(),
+          used = await create();
+        const upload = new FormData();
+        upload.append("files", new File(["test"], "a.txt"));
+        const response = await app.request("/chat/sessions/" + empty + "/turns", {
+          method: "POST",
+          body: upload,
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({ error: "OpenCode chats accept text only." });
+        for (const body of [
+          { skillName: "coding:app_creation" },
+          { text: "/coding:app_creation build" },
+        ]) {
+          expect((await post("/" + empty + "/turns", body)).status).toBe(400);
+        }
+        expect(await deps.webchatRepo.getMessageCount(empty)).toBe(0);
+        await deps.settingsRepo.set("guardianName", "private@example.invalid");
+        const workspace = { builtins: [{ kind: "desktop", line: "private window" }], apps: [] };
+        await drainTurn(app, await post("/" + used + "/turns", { text: "first", workspace }));
+        expect(sentTurns).toHaveLength(1);
+        expect(sentTurns[0]?.prompt).toBe("first");
+        expect(sentTurns[0]?.prompt).not.toContain("workspace_context");
+        expect(sentTurns[0]?.prompt).not.toContain("private window");
+        await pilot.connection.disconnect(pilot.connection.revision());
+        signedIn = true;
+        await pilot.restore();
+        expect((await post("", { ...selection, geminiRevision: picked })).status).toBe(409);
+        await create();
+        for (const id of [empty, used]) {
+          const before = await deps.webchatRepo.getMessageCount(id);
+          expect((await post("/" + id + "/turns", { text: "refuse" })).status).toBe(409);
+          expect(await deps.webchatRepo.getMessageCount(id)).toBe(before);
+        }
+      } finally {
+        pilot.close();
+      }
+    });
+
     it("admits a ready model only at web chat creation and keeps the route fixed", async () => {
       const manager = mockScriptedManager();
       const generate = rs.fn(async () => "remote title");
       deps.conversationTitleGenerator = { generate };
-      const candidate = "opencode/google/gemini-3.8-flash";
+      const candidate = "opencode/google-ai-plan/gemini-4-neon";
       let ready = false;
       deps.nextModel = {
         forChat: async () => null,
         forNewChat: async () => null,
         forChatOnAuto: async () => null,
-        canSelectOpenCode: async (model) => ready && model === "google/gemini-3.8-flash",
+        canSelectOpenCode: async (model) => ready && model === "google-ai-plan/gemini-4-neon",
       };
       const app = createWebchatRuntime(deps).routes;
       const send = (path: string, body: object, method = "POST") =>
@@ -5700,10 +5825,15 @@ describe("Webchat API", () => {
       const pick = (id: string, largeModelSelection: string) =>
         send(`/${id}/model`, { largeModelSelection }, "PATCH");
       const choice = { largeModelSelection: candidate };
-      expect(
-        (await send("", { ...choice, deviceFolder: { deviceId: "mac", path: "/work" } })).status,
-      ).toBe(400);
       ready = true;
+      const withFolder = await send("", {
+        ...choice,
+        deviceFolder: { deviceId: "mac", path: "/work" },
+      });
+      expect(withFolder.status).toBe(400);
+      expect(await withFolder.json()).toMatchObject({
+        error: "OpenCode chats do not support device folders.",
+      });
       expect((await send("", { largeModelSelection: "opencode/qwen/qwen3-32b" })).status).toBe(400);
       expect((await send("", { ...choice, agentName: "assistant:explore" })).status).toBe(400);
       const normal = await newSession(app);

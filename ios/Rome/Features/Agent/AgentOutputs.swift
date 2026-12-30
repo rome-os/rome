@@ -404,7 +404,7 @@ struct AgentOutputsView: View {
         .fullScreenCover(item: $gallery) { gallery in
             PhotoViewer(images: gallery.images, start: gallery.start, showsNames: true)
         }
-        .linkedFileViewer(backend: backend, request: $opening, top: 4, shown: { _ in }, openPage: { _ in })
+        .linkedFileViewer(backend: backend, request: $opening, top: 4, shown: { _ in })
     }
 
     @ViewBuilder

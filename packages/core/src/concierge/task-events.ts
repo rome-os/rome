@@ -5,9 +5,11 @@
 //
 //   urgent  flush 2 s after the row went dirty: the end of any task chat
 //           turn, whoever started it, a question or an approval
-//   quiet   flush after 60 s, or with the next flush: what is no turn's
-//           end, such as a milestone, a deleted chat, the owner's stop or a
-//           catch-up
+//   soon    flush after 2 s too, for progress rather than a result: a
+//           milestone with a link
+//   quiet   flush after 60 s, or with the next flush: what else is no turn's
+//           end, such as a milestone without a link, a deleted chat, the
+//           owner's stop or a catch-up
 //
 // At most one flush runs, at least 10 s after the last one started. A flush
 // reads the rows from the database when it builds, so delivering a row twice
@@ -46,6 +48,8 @@ export interface TaskChange {
   kind: string;
   /** Flush within seconds rather than minutes. */
   urgent: boolean;
+  /** Not urgent, yet flushed within seconds: progress the guardian can open now. */
+  soon?: boolean;
   /**
    * The message the turn's result answers, as it stood when the turn ended,
    * which its report replies to; absent for the task's start message.
@@ -267,7 +271,8 @@ export class TaskEventCoalescer {
   }
 
   private dueAt(entry: Dirty): number {
-    const due = entry.since + (entry.urgent ? URGENT_DELAY_MS : QUIET_DELAY_MS);
+    const soon = entry.urgent || entry.changes.some((change) => change.soon);
+    const due = entry.since + (soon ? URGENT_DELAY_MS : QUIET_DELAY_MS);
     return Math.max(due, entry.notBefore ?? Number.NEGATIVE_INFINITY);
   }
 

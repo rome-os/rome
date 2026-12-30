@@ -8,7 +8,9 @@ import { useTranslation } from "react-i18next";
 import Markdown from "@/components/markdown";
 import { PreviewNeedsReload } from "@/components/file-browser/PreviewNeedsReload";
 import {
+  FILE_PICTURE_ATTR,
   FileAskRome,
+  FilePictureAskRome,
   FrameAskRome,
   type QuotedFile,
   useFileAskRomeTarget,
@@ -79,7 +81,7 @@ export interface FilePreviewProps {
 /**
  * Fills its parent's height; a host gives it one. Text selected in it offers
  * Ask Rome where `quoted` names the file: its own text, and the page an HTML
- * file draws without running. A source the host draws in an editor reads its
+ * file draws without running, and so do its pictures, named or not. A source the host draws in an editor reads its
  * own selection (`EditorAskRome`).
  */
 export function FilePreview(props: FilePreviewProps) {
@@ -93,6 +95,7 @@ export function FilePreview(props: FilePreviewProps) {
         <FilePreviewContent {...props} frameRef={setFrame} />
       </div>
       {quoted ? <FileAskRome file={quoted} root={root} /> : null}
+      <FilePictureAskRome file={quoted ?? null} root={root} />
       {quoted && frame ? <FrameAskRome file={quoted} frame={frame} /> : null}
     </>
   );
@@ -218,6 +221,8 @@ function FilePreviewContent({
         <img
           src={file.url}
           alt={title}
+          data-viewer-alt={quoted?.name}
+          {...{ [FILE_PICTURE_ATTR]: "" }}
           className="max-h-full max-w-full rounded-12 border border-border bg-surface object-contain shadow-1"
         />
       </div>

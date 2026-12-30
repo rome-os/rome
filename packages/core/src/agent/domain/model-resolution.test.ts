@@ -57,8 +57,8 @@ const reports = (
 
 describe("resolveModel", () => {
   it("requires a registered adapter and the exact ready candidate outside Rome credits", () => {
-    const model = "google/gemini-3.8-flash";
-    const selection = "opencode/google/gemini-3.8-flash";
+    const model = "google-ai-plan/gemini-4-neon";
+    const selection = "opencode/google-ai-plan/gemini-4-neon";
     const pin = { providerId: "opencode", model } as const;
     const ready = new Set([model, "unknown"]);
     const registered = facts({

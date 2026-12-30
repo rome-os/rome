@@ -12,7 +12,7 @@ import { githubGateway, sharedFollows } from "../github-app/gateway.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { NoAnswer, ServiceAdapter } from "../service-adapter.js";
 import type { Credential } from "../types.js";
-import { GITHUB_EVENTS, keyOf, targetOf } from "./events.js";
+import { GITHUB_EVENTS, isOfTarget, keyOf, targetOf } from "./events.js";
 import { followGithub, readGithubRequest } from "./follow.js";
 import type { AskGithub } from "./webhooks.js";
 
@@ -94,7 +94,7 @@ const confirm = Effect.fnUntraced(function* (address: string, credential: Creden
  *  the refusal. `gh` and `git` run in a shell, where Rome adds nothing to their errors. */
 const WHEN_REFUSED = [
   "When gh, git or this action gets one of these two refusals, do not retry.",
-  'On the kind github_app, a repository not found (404, `Could not resolve to a Repository`) most likely does not have Rome\'s GitHub App installed: ask the guardian to add it in [Settings → Connections → GitHub](/settings/connections/github) → "Pick repositories on GitHub".',
+  'On the kind github_app, a repository not found (404, `Could not resolve to a Repository`) most likely does not have Rome\'s GitHub App installed: ask the guardian to add it in [Settings → Connections → GitHub](/settings/connections/github_app) → "Change repositories".',
   "`Resource not accessible by integration` (403) means that the app lacks a permission. system:read_connections says why under githubApp:",
   "(1) needsApproval names the repository's owner: the owner, or an owner of the organization, approves the new permissions at its approveAt page, so give the guardian that link.",
   "(2) The call acts on the guardian's own account, such as creating a gist, and accountPermissions lists that permission: ask the guardian to reconnect GitHub (by repository) in Settings → Connections.",
@@ -104,7 +104,7 @@ const WHEN_REFUSED = [
 
 const call = defineTool({
   name: "call",
-  description: `Call GitHub's REST or GraphQL API as this account, for what gh and git cannot do. path is the endpoint, such as /user/repos. host defaults to api.github.com, and may be another GitHub host, such as uploads.github.com. Answers with GitHub's status, data and headers, also when GitHub refuses the call, so check the status. To have a repository's events reach Rome, use core:github_subscribe. ${WHEN_REFUSED}`,
+  description: `Call GitHub's REST or GraphQL API as this account, for what gh and git cannot do. path is the endpoint, such as /user/repos. host defaults to api.github.com, and may be another GitHub host, such as uploads.github.com. Answers with GitHub's status, data and headers, also when GitHub refuses the call, so check the status. To act on or wait for what happens in a repository or an organization, find its event with system:search_event_catalog. ${WHEN_REFUSED}`,
   annotations: { readOnlyHint: false },
   // A webhook's body carries its signing secret, and headers may carry a token.
   rome: { secretArgs: ["body", "headers"] },
@@ -157,6 +157,7 @@ export const github = (
         : access.renewAccess(address, credential),
     tools: () => tools,
     events: () => GITHUB_EVENTS,
+    isOf: isOfTarget,
     followWhileBroken: (connectionId) => posted.followWhileBroken(connectionId, readGithubRequest),
     createClient(address, credential, connectionId) {
       const api = apiOf(address, credential);

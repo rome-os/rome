@@ -62,6 +62,18 @@ internal class RomeColors(resources: Resources, dark: Boolean) {
         unread = resources.color(R.color.unread),
     )
 
+    val hold = HoldColors(
+        panel = resources.color(R.color.holdPanel),
+        rest = resources.color(R.color.holdRest),
+        restEdge = resources.color(R.color.holdRestEdge),
+        low = resources.color(R.color.holdLow),
+        high = resources.color(R.color.holdHigh),
+        edge = resources.color(R.color.holdEdge),
+        muted = resources.color(R.color.holdMuted),
+        cancel = resources.color(R.color.holdCancel),
+        shadow = resources.color(R.color.cardShadow),
+    )
+
     val settings = SettingsColors(
         page = resources.color(R.color.secondaryPage),
         card = resources.color(R.color.secondaryCard),
@@ -73,8 +85,8 @@ internal class RomeColors(resources: Resources, dark: Boolean) {
 private fun lightScheme(resources: Resources) = lightColorScheme(
     primary = resources.color(R.color.primary),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFF6DED3),
-    onPrimaryContainer = Color(0xFF5A2410),
+    primaryContainer = Color(0xFFFFF0E8),
+    onPrimaryContainer = Color(0xFF5C2400),
     secondaryContainer = resources.color(R.color.fillStrong),
     onSecondaryContainer = resources.color(R.color.fg),
     tertiary = resources.color(R.color.primaryText),
@@ -97,7 +109,7 @@ private fun lightScheme(resources: Resources) = lightColorScheme(
 private fun darkScheme(resources: Resources) = darkColorScheme(
     primary = resources.color(R.color.primary),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFF4A2618),
+    primaryContainer = Color(0xFF3A1C0F),
     onPrimaryContainer = resources.color(R.color.primaryText),
     secondaryContainer = resources.color(R.color.fillStrong),
     onSecondaryContainer = resources.color(R.color.fg),
@@ -200,3 +212,21 @@ class SettingsColors(val page: Color, val card: Color, val fill: Color)
 @Composable
 @ReadOnlyComposable
 fun settingsColors(): SettingsColors = LocalRomeColors.current.settings
+
+/** Hold to talk's own colors: the field during a hold, and the arc's parts, gray at rest and bright under the finger. */
+@Immutable
+internal class HoldColors(
+    val panel: Color,
+    val rest: Color,
+    val restEdge: Color,
+    val low: Color,
+    val high: Color,
+    val edge: Color,
+    val muted: Color,
+    val cancel: Color,
+    val shadow: Color,
+)
+
+@Composable
+@ReadOnlyComposable
+internal fun holdColors(): HoldColors = LocalRomeColors.current.hold

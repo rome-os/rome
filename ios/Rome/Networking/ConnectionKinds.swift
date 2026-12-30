@@ -115,6 +115,9 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
     /// bot was added to, in the instance's order; empty for a kind that has
     /// none, and from an instance that predates them.
     let communities: [Community]
+    /// What Rome reaches of the account, for a kind whose guardian limits it;
+    /// nil for every other, and from an instance that predates it.
+    let reach: AccountReach?
 
     /// A Discord server or the like, as its platform names it now.
     struct Community: Identifiable, Equatable, Sendable {
@@ -122,7 +125,7 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
         let name: String
     }
 
-    init(id: String, name: String? = nil, handle: String? = nil, status: ConnectionStatus = .working, reconnect: ConnectAction? = nil, checking: Bool = false, about: ConnectionAbout? = nil, communities: [Community] = []) {
+    init(id: String, name: String? = nil, handle: String? = nil, status: ConnectionStatus = .working, reconnect: ConnectAction? = nil, checking: Bool = false, about: ConnectionAbout? = nil, communities: [Community] = [], reach: AccountReach? = nil) {
         self.id = id
         self.name = name
         self.handle = handle
@@ -131,6 +134,7 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
         self.checking = checking
         self.about = about
         self.communities = communities
+        self.reach = reach
     }
 
     init?(json value: JSONValue) {
@@ -146,6 +150,14 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
             guard let id = community["id"]?.string, let name = community["name"]?.string, !name.isEmpty else { return nil }
             return Community(id: id, name: name)
         }
+        reach = value["reach"].flatMap(AccountReach.init(json:))
+    }
+
+    /// The step left once GitHub's sign-in is done: picking the repositories
+    /// Rome's GitHub App may reach. Nil once some are picked.
+    var pendingInstall: ConnectionStatus.NeededSetting? {
+        guard case .needsSetup(let settings) = status else { return nil }
+        return settings.first { $0.id == "github-app.install" }
     }
 
     /// How a person tells it apart: the communities it is in, else its
@@ -157,12 +169,65 @@ struct ConnectionAccount: Identifiable, Equatable, Sendable {
     }
 }
 
+/// The part of an account Rome reaches: GitHub's repositories, Notion's pages.
+struct AccountReach: Equatable, Sendable {
+    enum Of: String, Sendable { case repositories, pages }
+
+    /// What one owner, such as a GitHub organization, lets Rome reach.
+    struct Part: Equatable, Sendable {
+        /// Named only when there are several.
+        var owner: String?
+        var all = false
+        /// The first few names; nil when the service named none.
+        var names: [String]?
+        /// How many more; nil when there are more but not counted.
+        var more: Int?
+    }
+
+    enum Change: Equatable, Sendable {
+        /// The service's own page.
+        case page(URL)
+        /// Signing in again, by the setup at this path.
+        case signIn(String)
+    }
+
+    let of: Of
+    let parts: [Part]
+    let change: Change?
+
+    init(of: Of, parts: [Part] = [], change: Change? = nil) {
+        self.of = of
+        self.parts = parts
+        self.change = change
+    }
+
+    /// Nil for a reach this app does not know.
+    init?(json value: JSONValue) {
+        guard let of = value["of"]?.string.flatMap(Of.init(rawValue:)) else { return nil }
+        self.of = of
+        parts = (value["parts"]?.array ?? []).map { part in
+            let chosen = part["chosen"]
+            return Part(
+                owner: part["owner"]?.string,
+                all: chosen?.string == "all",
+                names: chosen?["names"]?.array?.compactMap(\.string),
+                more: chosen?["more"]?.number.map(Int.init)
+            )
+        }
+        if let url = ConnectRunner.webURL(value["change"]?["url"]?.string, origin: nil) {
+            change = .page(url)
+        } else {
+            change = value["change"]?["start"]?.string.map(Change.signIn)
+        }
+    }
+}
+
 /// How a connection stands, and so the one step that fixes it: none, a
 /// setting changed on the platform, or a reconnect (docs/design/connections.md).
 enum ConnectionStatus: Equatable, Sendable {
     case working
     case needsSetup([NeededSetting])
-    case broken
+    case broken(BrokenReason)
     /// A state a newer instance answers that this app does not know. It
     /// needs the guardian, as every state but working does, and the web
     /// says what to do.
@@ -180,7 +245,27 @@ enum ConnectionStatus: Equatable, Sendable {
         var url: URL? = nil
     }
 
+    /// Why only reconnecting fixes a broken account.
+    enum BrokenReason: String, Sendable {
+        case accessRefused = "access-refused"
+        case accountUnknown = "account-unknown"
+        case permissionMissing = "permission-missing"
+        /// A reason this app does not know, or none from an older instance.
+        case other
+    }
+
     var needsAttention: Bool { self != .working }
+
+    /// Whether `setting` is still to be changed, of all the account waits on.
+    func waits(on setting: NeededSetting) -> Bool {
+        guard case .needsSetup(let settings) = self else { return false }
+        return settings.contains { $0.id == setting.id && $0.params == setting.params }
+    }
+
+    var isBroken: Bool {
+        if case .broken = self { return true }
+        return false
+    }
 
     /// Nil for null; `unknown` for a state this app does not know, so an
     /// account in it still shows.
@@ -188,7 +273,7 @@ enum ConnectionStatus: Equatable, Sendable {
         guard let state = value["state"]?.string else { return nil }
         switch state {
         case "working": self = .working
-        case "broken": self = .broken
+        case "broken": self = .broken(value["reason"]?.string.flatMap(BrokenReason.init(rawValue:)) ?? .other)
         case "needs-setup":
             self = .needsSetup((value["settings"]?.array ?? []).compactMap { setting in
                 guard let id = setting["id"]?.string, let text = setting["text"]?.string else { return nil }
@@ -218,6 +303,22 @@ enum ConnectAction: Equatable, Sendable {
     }
 }
 
+/// The account a finished setup connected.
+struct SetupGrant: Equatable, Sendable {
+    let connectionId: String?
+    /// The account a reconnect replaced with this one.
+    let ended: String?
+    /// The account a reconnect asked for when the sign-in reached another:
+    /// that one is as it was.
+    let insteadOf: String?
+
+    init(json value: JSONValue?) {
+        connectionId = value?["connectionId"]?.string
+        ended = value?["ended"]?.string
+        insteadOf = value?["insteadOf"]?.string
+    }
+}
+
 /// What a setup asks next, as `GET /api/setups/:cid` answers it.
 enum SetupStep: Equatable, Sendable {
     /// Open this page: a sign-in or an install. It may be relative to the
@@ -227,9 +328,7 @@ enum SetupStep: Equatable, Sendable {
     case wait
     /// It asks for a form or shows a view that only the web draws.
     case onTheWeb
-    /// The account is connected; a reconnect that wrote a new account says
-    /// which one it ended.
-    case done(connectionId: String?, ended: String?)
+    case done(SetupGrant)
     case failed(String?)
     case cancelled
 
@@ -257,7 +356,7 @@ enum SetupStep: Equatable, Sendable {
                 self = .onTheWeb
             }
         case "awaiting-input": self = .onTheWeb
-        case "done": self = .done(connectionId: value?["grant"]?["connectionId"]?.string, ended: value?["grant"]?["ended"]?.string)
+        case "done": self = .done(SetupGrant(json: value?["grant"]))
         case "failed": self = .failed(value?["reason"]?.string)
         case "cancelled": self = .cancelled
         default: self = .failed(nil)
