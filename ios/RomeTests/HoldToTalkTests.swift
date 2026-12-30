@@ -232,6 +232,21 @@ import UIKit
         #expect(!voice.holding)
     }
 
+    /// The system says that the finger stayed only later, on a busy main thread much later.
+    @Test func aHoldOnTheFieldTellsWhenItsFingerWentDown() throws {
+        var fingers: [VoiceInputTouch.Finger] = []
+        let field = HoldField(holds: true, onDown: {}, onTap: {}) { if case .at(let finger) = $0 { fingers.append(finger) } }
+        let coordinator = field.makeCoordinator()
+        let surface = HoldField.Surface(frame: CGRect(x: 0, y: 0, width: 200, height: 50))
+        let hold = BegunHold()
+        surface.addGestureRecognizer(hold)
+        surface.touchesBegan([EarlierTouch()], with: nil)
+        coordinator.held(hold)
+        let finger = try #require(fingers.first)
+        #expect(abs(Date.now.timeIntervalSince(finger.downAt) - 10) < 5)
+        #expect(finger.time.timeIntervalSince(finger.downAt) > 5)
+    }
+
     /// It would be sent with the words.
     @Test func aDraftThatComesBackUnderTheFingerStartsNoHold() {
         let surface = HoldField.Surface(frame: CGRect(x: 0, y: 0, width: 200, height: 50))
@@ -569,4 +584,15 @@ private final class StartingSource: VoiceAudioSource {
         released()
     }
     func close(released: @escaping @MainActor () -> Void) { released() }
+}
+
+/// A finger that went down 10 s ago.
+private final class EarlierTouch: UITouch {
+    private let began = ProcessInfo.processInfo.systemUptime - 10
+    override var timestamp: TimeInterval { began }
+}
+
+/// The system saying that the finger stayed.
+private final class BegunHold: UILongPressGestureRecognizer {
+    override var state: UIGestureRecognizer.State { get { .began } set {} }
 }

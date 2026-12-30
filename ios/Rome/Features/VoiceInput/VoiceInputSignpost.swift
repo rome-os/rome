@@ -38,14 +38,14 @@ enum VoiceInputSignpost {
 }
 
 /// Times one dictation's stop. A port, so a test can see when the interval
-/// ends against what the microphone did.
+/// ends against what the microphone did, and what is known of the start by then.
 @MainActor
 protocol VoiceStopTiming: AnyObject {
     func begin(cause: String)
-    func end()
+    func end(_ start: VoiceInputTiming)
 }
 
-/// The `StopListening` signpost interval.
+/// The `StopListening` signpost interval, and the log line on the start.
 @MainActor
 final class SignpostStopTiming: VoiceStopTiming {
     private var interval: OSSignpostIntervalState?
@@ -55,10 +55,11 @@ final class SignpostStopTiming: VoiceStopTiming {
         interval = VoiceInputSignpost.beginStop(cause)
     }
 
-    func end() {
+    func end(_ start: VoiceInputTiming) {
         guard let interval else { return }
         self.interval = nil
         VoiceInputSignpost.endStop(interval)
+        start.log()
     }
 }
 

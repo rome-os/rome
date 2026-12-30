@@ -65,8 +65,15 @@ final class MicrophoneSource: VoiceAudioSource {
     /// The source `use` is about: the last one that started.
     private static weak var user: MicrophoneSource?
 
-    private let capture = MicrophoneCapture()
+    /// Starting and stopping the microphone blocks the calling thread, on a
+    /// phone for longer than a frame, so both run here and never on main. The
+    /// queue is shared: a release always ends before the next start.
+    nonisolated static let queue = DispatchQueue(label: "cc.romeos.voice-input.microphone", qos: .userInteractive)
+
+    private let capture: any MicrophoneCapture
     private var started = false
+
+    init(capture: any MicrophoneCapture = EngineCapture()) { self.capture = capture }
 
     func requestAccess() async -> Bool {
         switch AVAudioApplication.shared.recordPermission {
@@ -81,7 +88,13 @@ final class MicrophoneSource: VoiceAudioSource {
         Self.user = self
         Self.use = .changing
         do {
-            let start = try await capture.start(onChunk: onChunk, onLost: { Task { @MainActor in onLost() } })
+            // Queued from main, as the release is, so that a stop right after
+            // this never gets ahead of it and leaves the microphone on.
+            let start = try await withCheckedThrowingContinuation { [capture] started in
+                Self.queue.async {
+                    started.resume(with: Result { try capture.begin(onChunk: onChunk, onLost: { Task { @MainActor in onLost() } }) })
+                }
+            }
             // Not when it was closed meanwhile: its release is on its way.
             if started { now(.recording) }
             return start
@@ -99,9 +112,12 @@ final class MicrophoneSource: VoiceAudioSource {
         guard started else { return released() }
         started = false
         now(.changing)
-        capture.stop(flushing: flushing) {
-            self.now(.none)
-            released()
+        Self.queue.async { [capture] in
+            capture.end(flushing: flushing)
+            Task { @MainActor in
+                self.now(.none)
+                released()
+            }
         }
     }
 
@@ -112,38 +128,32 @@ final class MicrophoneSource: VoiceAudioSource {
     /// Returns once every microphone closed before this call is released, so
     /// that its release does not end the audio that comes next.
     static func allReleased() async {
-        await withCheckedContinuation { done in MicrophoneCapture.queue.async { done.resume() } }
+        await withCheckedContinuation { done in queue.async { done.resume() } }
     }
 }
 
-/// `MicrophoneSource`'s engine and its use of the audio session. Starting and
-/// stopping them blocks the calling thread, on a phone for longer than a frame,
-/// so both run on one serial queue and never on main. The queue is shared: a
-/// release always ends before the next start. Everything here runs on it.
-private final class MicrophoneCapture: @unchecked Sendable {
-    static let queue = DispatchQueue(label: "cc.romeos.voice-input.microphone", qos: .userInteractive)
+/// What `MicrophoneSource` runs on its queue. A port, so a test can see the
+/// order without a microphone.
+protocol MicrophoneCapture: AnyObject, Sendable {
+    /// `onLost` as for `VoiceAudioSource.start`, on the queue.
+    func begin(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @Sendable () -> Void) throws -> MicrophoneStart
+    /// Releases the microphone, after handing over the audio still buffered when `flushing`.
+    func end(flushing: Bool)
+}
 
+/// The engine and its use of the audio session.
+private final class EngineCapture: MicrophoneCapture, @unchecked Sendable {
     private lazy var engine = AVAudioEngine()
     private var chunker: PCMChunker?
     private var running = false
     private var observers: [NSObjectProtocol] = []
 
-    /// `onLost` as for `VoiceAudioSource.start`, on the queue.
-    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @Sendable () -> Void) async throws -> MicrophoneStart {
-        try await withCheckedThrowingContinuation { started in
-            Self.queue.async { started.resume(with: Result { try self.begin(onChunk: onChunk, onLost: onLost) }) }
-        }
+    func end(flushing: Bool) {
+        if flushing, running { chunker?.flush() }
+        release()
     }
 
-    func stop(flushing: Bool, released: @escaping @MainActor () -> Void) {
-        Self.queue.async {
-            if flushing, self.running { self.chunker?.flush() }
-            self.release()
-            Task { @MainActor in released() }
-        }
-    }
-
-    private func begin(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @Sendable () -> Void) throws -> MicrophoneStart {
+    func begin(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @Sendable () -> Void) throws -> MicrophoneStart {
         let session = AVAudioSession.sharedInstance()
         let began = ContinuousClock.now
         do {
@@ -170,13 +180,13 @@ private final class MicrophoneCapture: @unchecked Sendable {
         observers = [
             NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: nil) { [weak self] note in
                 let reason = (note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt).flatMap(AVAudioSession.RouteChangeReason.init)
-                Self.queue.async {
+                MicrophoneSource.queue.async {
                     guard self?.running == true else { return }
                     MicrophoneChoice().routeChanged(reason, connected: (AVAudioSession.sharedInstance().availableInputs ?? []).map(\.uid))
                 }
             },
             NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self] _ in
-                Self.queue.async { self?.restart(onChunk: onChunk, onLost: onLost) }
+                MicrophoneSource.queue.async { self?.restart(onChunk: onChunk, onLost: onLost) }
             },
         ]
         return MicrophoneStart(sessionMs: (active - began).wholeMilliseconds, engineMs: (ran - active).wholeMilliseconds,

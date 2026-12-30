@@ -60,9 +60,12 @@ struct HoldField: UIViewRepresentable {
     final class Surface: UIView {
         var holds = false
         var onDown: (() -> Void)?
+        /// When the last finger went down.
+        private(set) var downAt = Date.now
 
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
             super.touchesBegan(touches, with: event)
+            if let finger = touches.first { downAt = finger.time }
             onDown?()
         }
 
@@ -88,7 +91,8 @@ struct HoldField: UIViewRepresentable {
             let point = hold.location(in: nil)
             if hold.state == .began { start = point }
             let travel = CGSize(width: point.x - start.x, height: point.y - start.y)
-            let finger = VoiceInputTouch.Finger(start: start, travel: travel, time: .now)
+            let downAt = (hold.view as? Surface)?.downAt ?? .now
+            let finger = VoiceInputTouch.Finger(start: start, travel: travel, downAt: downAt, time: .now)
             switch hold.state {
             case .began, .changed: parent.onTouch(.at(finger))
             case .ended: parent.onTouch(.lifted(finger))

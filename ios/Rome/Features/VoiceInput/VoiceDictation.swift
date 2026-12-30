@@ -25,6 +25,9 @@ final class VoiceDictation {
     private(set) var timing: VoiceInputTiming
     /// The stop's interval has run: the microphone is already released.
     private var stopTimed = false
+    /// The microphone is starting, and what a stop meanwhile left to do after it.
+    private var starting = false
+    private var afterStart: (() -> Void)?
     private var task: URLSessionWebSocketTask?
     private var settled = ""
     private var pending = ""
@@ -56,13 +59,16 @@ final class VoiceDictation {
             sender.attach(socket)
             socket.resume()
             sender.send(text: VoiceInputWire.start(sampleRate: VoiceInputWire.sampleRate))
+            starting = true
             do {
                 let sender = sender
                 let start = try await source.start(onChunk: { chunk in sender.send(audio: chunk) }, onLost: { [weak self] in
                     self?.finish(VoiceInputStop(reason: .microphoneFailed))
                 })
                 timing.captured(start)
+                started()
             } catch {
+                started()
                 return finish(VoiceInputStop(reason: .microphoneFailed))
             }
             // It may have ended, or been stopped, while the microphone started.
@@ -73,6 +79,12 @@ final class VoiceDictation {
             receive(socket)
             watchNetwork()
         }
+    }
+
+    private func started() {
+        starting = false
+        afterStart?()
+        afterStart = nil
     }
 
     /// Stops listening and waits for the rest of the text.
@@ -116,15 +128,19 @@ final class VoiceDictation {
     func held() { timing.held() }
 
     /// Times the stop from here until `release` is done, which stops the
-    /// capture and deactivates the audio session. Once per dictation.
+    /// capture and deactivates the audio session. Once per dictation. `release`
+    /// never waits; what follows it does, for a start still under way, whose
+    /// time the log and the `stop` message tell.
     private func releaseMicrophone(cause: String, _ release: (@escaping @MainActor () -> Void) -> Void, then: @escaping @MainActor () -> Void = {}) {
         guard !stopTimed else { return release(then) }
         stopTimed = true
-        timing.log()
         stopTiming.begin(cause: cause)
-        release { [stopTiming] in
-            stopTiming.end()
-            then()
+        release {
+            let end = {
+                self.stopTiming.end(self.timing)
+                then()
+            }
+            if self.starting { self.afterStart = end } else { end() }
         }
     }
 

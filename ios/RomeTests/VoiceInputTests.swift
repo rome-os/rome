@@ -89,6 +89,50 @@ import Testing
         #expect(log.events.filter { $0.hasPrefix("begin") }.count == 1)
     }
 
+    /// Otherwise the microphone starts after its release, and stays on.
+    @Test(arguments: [true, false])
+    func aStopRightAfterTheStartNeverGetsAheadOfIt(finishes: Bool) async {
+        for _ in 0..<20 {
+            let capture = LoggingCapture()
+            let source = MicrophoneSource(capture: capture)
+            let start = Task { try await source.start(onChunk: { _ in }, onLost: {}) }
+            // Runs on main as soon as the start lets go of it.
+            let stop = Task {
+                await withCheckedContinuation { released in
+                    if finishes { source.finish { released.resume() } } else { source.close { released.resume() } }
+                }
+            }
+            _ = await start.result
+            await stop.value
+            #expect(capture.calls == ["begin", "end"])
+        }
+    }
+
+    /// The start that a finger outran is the one the log is there to explain.
+    @Test(arguments: [true, false])
+    func aStopWhileTheMicrophoneStartsStillLogsWhatTheStartTook(cancels: Bool) async throws {
+        let log = StopLog()
+        let capture = BlockedCapture()
+        let source = AllowedSource(capture)
+        let dictation = VoiceDictation(
+            request: URLRequest(url: URL(string: "ws://127.0.0.1:1/ws/voice-input")!),
+            source: source, stopTiming: LoggingTiming(log: log),
+            handlers: .init(onText: { _ in }, onDone: { _, _ in }))
+        dictation.start()
+        for _ in 0..<3000 where !source.started { try? await Task.sleep(for: .milliseconds(20)) }
+        // Neither waits for the microphone.
+        if cancels { dictation.cancel() } else { dictation.stop() }
+        #expect(log.events.count == 1)
+        #expect(log.start == nil)
+        capture.begins.signal()
+        for _ in 0..<3000 where log.start == nil { try? await Task.sleep(for: .milliseconds(20)) }
+        let start = try #require(log.start)
+        #expect(start.sessionMs == 210)
+        #expect(start.engineMs == 95)
+        #expect(start.capturingMs != nil)
+        dictation.cancel()
+    }
+
     @Test func losingTheMicrophoneWhileListeningStopsListening() async {
         let log = StopLog()
         let source = LoggingSource(log: log)
@@ -404,6 +448,8 @@ private final class Flag {
 @MainActor
 private final class StopLog {
     var events: [String] = []
+    /// What the last interval's end knew of the start.
+    var start: VoiceInputTiming?
 }
 
 /// The microphone, which Rome doesn't own: it says when it was released.
@@ -436,5 +482,44 @@ private final class LoggingTiming: VoiceStopTiming {
     let log: StopLog
     init(log: StopLog) { self.log = log }
     func begin(cause: String) { log.events.append("begin \(cause)") }
-    func end() { log.events.append("end") }
+    func end(_ start: VoiceInputTiming) {
+        log.events.append("end")
+        log.start = start
+    }
+}
+
+/// The phone's microphone: what `MicrophoneSource` asked of it, in order.
+private final class LoggingCapture: MicrophoneCapture, @unchecked Sendable {
+    private(set) var calls: [String] = []
+    func begin(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @Sendable () -> Void) throws -> MicrophoneStart {
+        calls.append("begin")
+        return MicrophoneStart(sessionMs: 210, engineMs: 95)
+    }
+    func end(flushing: Bool) { calls.append("end") }
+}
+
+/// A microphone still starting: its start ends only when the test says so.
+private final class BlockedCapture: MicrophoneCapture, @unchecked Sendable {
+    let begins = DispatchSemaphore(value: 0)
+    func begin(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @Sendable () -> Void) throws -> MicrophoneStart {
+        // A test that failed must not hold up the queue the others share.
+        _ = begins.wait(timeout: .now() + 60)
+        return MicrophoneStart(sessionMs: 210, engineMs: 95)
+    }
+    func end(flushing: Bool) {}
+}
+
+/// `MicrophoneSource` without the system's question.
+@MainActor
+private final class AllowedSource: VoiceAudioSource {
+    private let source: MicrophoneSource
+    private(set) var started = false
+    init(_ capture: any MicrophoneCapture) { source = MicrophoneSource(capture: capture) }
+    func requestAccess() async -> Bool { true }
+    func start(onChunk: @escaping @Sendable (Data) -> Void, onLost: @escaping @MainActor () -> Void) async throws -> MicrophoneStart? {
+        started = true
+        return try await source.start(onChunk: onChunk, onLost: onLost)
+    }
+    func finish(released: @escaping @MainActor () -> Void) { source.finish(released: released) }
+    func close(released: @escaping @MainActor () -> Void) { source.close(released: released) }
 }

@@ -7,6 +7,8 @@ enum VoiceInputTouch {
         /// Where it went down, on the screen, and how far it is from there now.
         var start: CGPoint
         var travel: CGSize
+        /// When it went down, and when this is from.
+        var downAt: Date
         var time: Date
     }
 
@@ -63,6 +65,11 @@ struct VoiceInputButton: View {
     }
 }
 
+extension UITouch {
+    /// `timestamp` on the clock `Date` uses.
+    var time: Date { Date(timeIntervalSinceNow: timestamp - ProcessInfo.processInfo.systemUptime) }
+}
+
 /// Hands on each touch on it as UIKit has it, from the finger going down.
 /// Read in the window: the field grows under the finger.
 struct TouchSurface: UIViewRepresentable {
@@ -84,7 +91,8 @@ struct TouchSurface: UIViewRepresentable {
     /// Follows the first finger, from the moment it is down.
     final class Recognizer: UIGestureRecognizer {
         private(set) var start = CGPoint.zero
-        /// When the finger's last change happened, on the clock `Date` uses.
+        private(set) var downAt = Date.now
+        /// When the finger's last change happened.
         private(set) var time = Date.now
         private weak var finger: UITouch?
 
@@ -93,6 +101,7 @@ struct TouchSurface: UIViewRepresentable {
             touches.subtracting([first]).forEach { ignore($0, for: event) }
             finger = first
             start = first.location(in: nil)
+            downAt = first.time
             follow(first, .began)
         }
 
@@ -112,7 +121,7 @@ struct TouchSurface: UIViewRepresentable {
         }
 
         private func follow(_ touch: UITouch, _ next: UIGestureRecognizer.State) {
-            time = Date(timeIntervalSinceNow: touch.timestamp - ProcessInfo.processInfo.systemUptime)
+            time = touch.time
             state = next
         }
     }
@@ -126,7 +135,7 @@ struct TouchSurface: UIViewRepresentable {
         @objc func touched(_ touch: Recognizer) {
             let point = touch.location(in: nil)
             let travel = CGSize(width: point.x - touch.start.x, height: point.y - touch.start.y)
-            let finger = VoiceInputTouch.Finger(start: touch.start, travel: travel, time: touch.time)
+            let finger = VoiceInputTouch.Finger(start: touch.start, travel: travel, downAt: touch.downAt, time: touch.time)
             switch touch.state {
             case .began, .changed: onTouch(.at(finger))
             case .ended: onTouch(.lifted(finger))

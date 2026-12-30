@@ -614,7 +614,7 @@ struct Composer: View {
         let asks = VoiceAudioSources.asksFirst
         if !asks, !onField {
             keepsKeyboard = focused
-            listen(voiceInput, timing: VoiceInputTiming(touch: .microphone, downAt: finger.time))
+            listen(voiceInput, timing: VoiceInputTiming(touch: .microphone, downAt: finger.downAt))
             // A dropped second tap, a draft not back yet, or no socket to listen on.
             guard voice.active else {
                 press.begin()
@@ -626,7 +626,7 @@ struct Composer: View {
                 Task { await askForMicrophone(voiceInput) }
             } else if onField {
                 keepsKeyboard = false
-                listen(voiceInput, timing: VoiceInputTiming(touch: .field, downAt: finger.time - HoldPress.delay / .seconds(1)))
+                listen(voiceInput, timing: VoiceInputTiming(touch: .field, downAt: finger.downAt))
             }
             guard voice.state == .listening else { return false }
             voice.holding = true
