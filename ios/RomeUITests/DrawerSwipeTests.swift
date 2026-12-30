@@ -217,23 +217,47 @@ final class DrawerSwipeTests: XCTestCase {
         XCTAssertEqual(names(4), ["Coffee nearby", topic, "What I ate today", unpinned])
     }
 
-    /// The chat's header "…" opens its settings, its name filled in, and the
-    /// row shows a new name once it is saved.
+    /// Opens the chat, then its header's "…", until `item` shows.
     @MainActor
-    func testSettingsFromTheHeaderRenamesTheChat() {
-        let app = launch()
+    private func openHeaderMenu(_ app: XCUIApplication, showing item: String) -> XCUIElement {
         openDrawer(app)
         row(app, topic).tap()
         // On an iPad the sidebar stays beside the page.
         if app.windows.firstMatch.frame.width < 700 { waitFor("isHittable == false", row(app, topic)) }
         // The hidden main Chat keeps its own header buttons in the tree.
         let more = app.buttons.matching(identifier: "More").allElementsBoundByIndex.first { $0.isHittable } ?? app.buttons["More"].firstMatch
-        let settings = app.buttons["Settings"].firstMatch
+        let button = app.buttons[item].firstMatch
         for _ in 0..<3 {
             more.tap()
-            if settings.waitForExistence(timeout: 10) { break }
+            if button.waitForExistence(timeout: 10) { break }
         }
-        settings.tap()
+        return button
+    }
+
+    /// The chat's header "…" has the row's Rename, which asks the same way.
+    @MainActor
+    func testRenameFromTheHeaderRenamesTheChat() {
+        let app = launch()
+        let rename = openHeaderMenu(app, showing: "Rename")
+        keep("header-menu")
+        rename.tap()
+        let alert = app.alerts["Rename chat"]
+        let field = alert.textFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 15))
+        waitFor("value == %@", field, topic)
+        field.typeText(" 2")
+        alert.buttons["Rename"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 15))
+        openDrawer(app, showing: "\(topic) 2")
+        XCTAssertTrue(row(app, "\(topic) 2").waitForExistence(timeout: 15))
+    }
+
+    /// The chat's header "…" opens its settings, its name filled in, and the
+    /// row shows a new name once it is saved.
+    @MainActor
+    func testSettingsFromTheHeaderRenamesTheChat() {
+        let app = launch()
+        openHeaderMenu(app, showing: "Settings").tap()
         let field = app.textFields["Name"].firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 15))
         waitFor("value == %@", field, topic)
