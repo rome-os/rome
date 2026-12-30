@@ -483,33 +483,35 @@ private fun pinMoves(chat: ConciergeChat, pins: List<ConciergeChat>, place: Int,
 /**
  * An app's main chat, which keeps its app's name and is never deleted, Pin and Archive; a chat on a
  * connection, which keeps its platform's name and stays while its platform has it, only Pin; an
- * archived chat Unarchive and, but for an app's main chat, Delete. A chat's Settings are in its
- * header's menu.
+ * archived chat Unarchive and, but for an app's main chat, Delete. A chat's header has these in its
+ * own menu, with [share] among them. Its Settings are there only.
  */
 @Composable
-private fun rowActions(
+internal fun rowActions(
     chat: ConciergeChat,
     archived: Boolean,
     pinned: Boolean,
     actions: TopicActions,
+    share: MenuAction? = null,
 ): List<MenuAction> {
     val enabled = actions.enabled
     val delete = MenuAction(stringResource(R.string.delete), RomeIcons.Delete, destructive = true, enabled = enabled) { actions.delete(chat) }
     if (archived) {
         val unarchive = MenuAction(stringResource(R.string.unarchive), RomeIcons.Unarchive, enabled = enabled) { actions.restore(chat) }
-        return if (chat.appMain) listOf(unarchive) else listOf(unarchive, delete)
+        return listOfNotNull(share, unarchive, delete.takeUnless { chat.appMain })
     }
     val pin = if (pinned) {
         MenuAction(stringResource(R.string.unpin), RomeIcons.PinOff, enabled = enabled) { actions.pin(chat) }
     } else {
         MenuAction(stringResource(R.string.pin), RomeIcons.Pin, enabled = enabled) { actions.pin(chat) }
     }
-    if (chat.connection != null) return listOf(pin)
+    if (chat.connection != null) return listOfNotNull(pin, share)
     val archive = MenuAction(stringResource(R.string.archive), RomeIcons.Archive, enabled = enabled) { actions.archive(chat) }
-    if (chat.appMain) return listOf(pin, archive)
-    return listOf(
+    if (chat.appMain) return listOfNotNull(pin, share, archive)
+    return listOfNotNull(
         pin,
         MenuAction(stringResource(R.string.rename), RomeIcons.Edit, enabled = enabled) { actions.rename(chat) },
+        share,
         archive,
         delete,
     )
