@@ -62,6 +62,7 @@ import cc.romeos.mobile.net.ConnectionKind
 import cc.romeos.mobile.net.ConnectionStatus
 import cc.romeos.mobile.node.DeviceConnections
 import cc.romeos.mobile.node.NodeHost
+import cc.romeos.mobile.personaldata.CalendarSync
 import cc.romeos.mobile.settings.ConnectPhase
 import cc.romeos.mobile.settings.ServiceConnections
 import cc.romeos.mobile.settings.SettingsPage
@@ -73,14 +74,14 @@ import kotlinx.coroutines.launch
 
 /** Settings › Connections: one row per kind; Composio's services wait behind More services. */
 @Composable
-internal fun ConnectionsPage(workspace: Workspace, node: NodeHost, connections: DeviceConnections) {
+internal fun ConnectionsPage(workspace: Workspace, node: NodeHost, connections: DeviceConnections, sync: CalendarSync) {
     val store = workspace.connections
     val state by store.state.collectAsStateWithLifecycle()
     var showsMore by rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) { store.keepFresh() }
     SettingsPageScaffold(title = stringResource(R.string.settings_connections), onBack = workspace::settingsBack) {
-        PhoneConnections(node, connections) { workspace.openSettingsPage(SettingsPage.PhoneConnection(it)) }
+        PhoneConnections(node, connections, sync) { workspace.openSettingsPage(SettingsPage.PhoneConnection(it)) }
         FormSection(header = stringResource(R.string.accounts_and_services)) {
             Column(Modifier.animateContentSize()) {
                 when {

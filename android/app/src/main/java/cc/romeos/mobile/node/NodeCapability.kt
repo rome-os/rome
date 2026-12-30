@@ -75,6 +75,9 @@ interface NodeCapability {
     /** Android gave them all, now. */
     val granted: Boolean get() = true
 
+    /** The personal-data source its data also syncs to, if it does. */
+    val syncSource: String? get() = null
+
     /** The icon a chat's connect card draws, by a name the Rome knows. */
     val cardIcon: String? get() = null
 
@@ -116,6 +119,7 @@ fun NodeCapability.report(context: Context, live: Boolean, asked: Boolean): Json
         },
     )
     put("live", live && granted)
+    syncSource?.let { put("feeds", it) }
     cardIcon?.let { put("icon", it) }
     put("summary", context.wordsIn("en", summary))
     putJsonObject("labels") {

@@ -74,6 +74,7 @@ import cc.romeos.mobile.node.NodeCapability
 import cc.romeos.mobile.node.NodeHost
 import cc.romeos.mobile.node.NodeOutcome
 import cc.romeos.mobile.node.NodeStop
+import cc.romeos.mobile.personaldata.CalendarSync
 import cc.romeos.mobile.settings.SettingsPage
 import java.time.LocalDate
 import java.time.ZoneId
@@ -92,6 +93,7 @@ private val NodeCapability.icon @Composable get() = if (id == CalendarCapability
 private val NodeCapability.examples
     @Composable get() = if (id == CalendarCapability.ID) {
         listOf(
+            Example(RomeIcons.Sunrise, R.string.calendar_example_summary, R.string.calendar_example_summary_request, R.string.calendar_example_summary_reply),
             Example(RomeIcons.Schedule, R.string.calendar_example_free, R.string.calendar_example_free_request, R.string.calendar_example_free_reply),
             Example(RomeIcons.CalendarAdd, R.string.calendar_example_add, R.string.calendar_example_add_request, R.string.calendar_example_add_reply),
         )
@@ -107,9 +109,10 @@ private val DeviceKind.thisDevice get() = if (this == DeviceKind.Tablet) R.strin
 
 /** Settings › Connections' first group: this phone's connections, and whether the Rome can reach it now. */
 @Composable
-internal fun PhoneConnections(node: NodeHost, connections: DeviceConnections, onOpen: (String) -> Unit) {
+internal fun PhoneConnections(node: NodeHost, connections: DeviceConnections, sync: CalendarSync, onOpen: (String) -> Unit) {
     val live by node.live.collectAsStateWithLifecycle()
     val connected by connections.connected.collectAsStateWithLifecycle()
+    val syncing by sync.state.collectAsStateWithLifecycle()
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Box(Modifier.weight(1f)) { SectionHeader(stringResource(node.kind.thisDevice)) }
         // On the header's own line, whose space above is larger than the one below.
@@ -122,7 +125,7 @@ internal fun PhoneConnections(node: NodeHost, connections: DeviceConnections, on
             ConnectionRow(
                 name = stringResource(capability.title),
                 status = ConnectionStatus.Working.takeIf { capability.id in connected },
-                off = live[capability.id] != true,
+                off = live[capability.id] != true && !(capability.syncSource != null && syncing.enabled),
                 onClick = { onOpen(capability.id) },
             ) { CapabilityMark(capability, 30.dp, 18.dp) }
         }
@@ -166,18 +169,23 @@ private fun NodeStatus(node: NodeHost, modifier: Modifier = Modifier) {
 /** One of this phone's connections: Connect, or its Live access; where its data goes; and what the Rome can do with it. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-internal fun PhoneConnectionPage(workspace: Workspace, node: NodeHost, connections: DeviceConnections, id: String) {
+internal fun PhoneConnectionPage(workspace: Workspace, node: NodeHost, connections: DeviceConnections, sync: CalendarSync, id: String) {
     val capability = node.capability(id) ?: return
     val connected by connections.connected.collectAsStateWithLifecycle()
+    val syncing by sync.state.collectAsStateWithLifecycle()
+    val openHistory = { workspace.openSettingsPage(SettingsPage.SyncHistory(id)) }
     SettingsPageScaffold(title = "", onBack = workspace::settingsBack) {
         CapabilityHeader(capability)
         if (id in connected) {
             LiveAccess(node, capability) { workspace.openSettingsPage(SettingsPage.LiveReads(id)) }
+            if (capability.syncSource != null) SyncSection(sync, openHistory)
         } else {
             Spacer(Modifier.height(16.dp))
             ConnectButton(connections, capability)
+            // Android took the calendar back: what was sent before can still be looked at and deleted.
+            if (capability.syncSource != null && syncing.history.isNotEmpty()) FormSection { SyncHistoryRow(openHistory) }
         }
-        PhoneDataFlow(node.kind)
+        PhoneDataFlow(node.kind, capability)
         FormSection(header = stringResource(R.string.connection_can_do)) {
             capability.examples.forEachIndexed { at, example ->
                 if (at > 0) FormDivider(start = 0.dp)
@@ -279,7 +287,7 @@ private fun LiveAccess(node: NodeHost, capability: NodeCapability, onReads: () -
 
 /** A row that is one switch. */
 @Composable
-private fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -303,13 +311,13 @@ private fun recentReads(node: NodeHost, capability: NodeCapability): List<NodeAu
 }
 
 @Composable
-private fun PhoneDataFlow(kind: DeviceKind) {
+private fun PhoneDataFlow(kind: DeviceKind, capability: NodeCapability) {
     val tablet = kind == DeviceKind.Tablet
     DataFlow(
         icon = if (tablet) RomeIcons.Tablet else RomeIcons.Phone,
         name = stringResource(kind.thisDevice),
         label = stringResource(if (tablet) R.string.this_tablet_flow else R.string.this_phone_flow),
-        text = stringResource(R.string.live_only_flow),
+        text = stringResource(if (capability.syncSource != null) R.string.sync_flow else R.string.live_only_flow),
     )
 }
 
@@ -415,7 +423,7 @@ private fun failureWords(code: String?): Int = when (code) {
 }
 
 @Composable
-private fun dayWords(day: LocalDate, today: LocalDate): String = when {
+internal fun dayWords(day: LocalDate, today: LocalDate): String = when {
     day == today -> stringResource(R.string.today)
     day == today.minusDays(1) -> stringResource(R.string.yesterday)
     day.year == today.year -> formatted("MMMd").format(day)
@@ -423,7 +431,7 @@ private fun dayWords(day: LocalDate, today: LocalDate): String = when {
 }
 
 @Composable
-private fun formatted(skeleton: String): DateTimeFormatter {
+internal fun formatted(skeleton: String): DateTimeFormatter {
     val locale = LocalConfiguration.current.locales[0]
     return DateTimeFormatter.ofPattern(DateFormat.getBestDateTimePattern(locale, skeleton), locale)
 }
@@ -446,7 +454,7 @@ internal fun ConnectDeviceSheet(node: NodeHost, connections: DeviceConnections) 
         CompositionLocalProvider(LocalFormCard provides settingsColors().card) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 12.dp)) {
                 CapabilityHeader(capability)
-                PhoneDataFlow(node.kind)
+                PhoneDataFlow(node.kind, capability)
                 Spacer(Modifier.height(24.dp))
                 ConnectButton(connections, capability) { request.finish(true) }
                 // Usable mid-connect too: the connect goes on, and the card stays open to check later.

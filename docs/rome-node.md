@@ -1104,6 +1104,10 @@ reference does not. An event's `_id` belongs to one phone.
 Connecting asks for Android's calendar permission. Without it the calendar stays unconnected,
 and taking it away later disconnects it.
 
+The calendar syncs with the Rome as the iPhone's does, when the app is opened or comes to the
+front and after an Agent changes an event: Android has no background sync of its own yet. A synced event's `id` is its `_id` on the phone that sent it, and
+`occurrence` its `begin` there, so the actions can name the same one on that phone.
+
 ## Binary frames
 
 Gateway also relays binary WebSocket messages. One binary message is one frame,

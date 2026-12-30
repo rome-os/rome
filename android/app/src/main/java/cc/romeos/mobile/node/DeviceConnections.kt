@@ -47,6 +47,8 @@ class DeviceConnections(
     private val deviceName: String,
     /** This install's id, the same across sign-ins while the device's is not. */
     private val installId: String,
+    /** The guardian just connected a capability. */
+    private val onConnected: (NodeCapability) -> Unit = {},
     private val pause: suspend (Long) -> Unit = ::delay,
 ) {
     private val _request = MutableStateFlow<DeviceConnectRequest?>(null)
@@ -96,6 +98,7 @@ class DeviceConnections(
         if (capability.permissions.isNotEmpty()) store.set(key(id), "1")
         if (node.live.value[id] != true) node.setLive(id, true)
         refresh()
+        onConnected(capability)
         withTimeoutOrNull(CONNECT_MILLIS) { told.first { it == listed.value } }
     }
 
