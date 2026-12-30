@@ -3,7 +3,7 @@
     {
       "tier": "background",
       "reason": "GitHub's sign-in page goes on to picking repositories by itself, which the sign-in sheet waits for",
-      "pr": 0,
+      "pr": 4342,
       "server": "#4340"
     }
   ]
