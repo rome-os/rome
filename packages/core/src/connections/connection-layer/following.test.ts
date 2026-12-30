@@ -715,6 +715,26 @@ it("tells the listeners of a refused source alone, and asks again for one that s
   expect(good.told).toEqual([working]);
 });
 
+it("asks again for a listener that starts over whenever it is refused", async () => {
+  const { connections, service } = await started();
+  let refusals = 0;
+  service.refuses = () => (refusals++ === 0 ? "No such repository." : undefined);
+  const told: Status["state"][] = [];
+  const listen = () => {
+    const stop = connections.listen(push("a/b"), {
+      status: ({ state }) => {
+        told.push(state);
+        if (state === "working" || told.length > 5) return;
+        stop();
+        listen();
+      },
+    });
+  };
+  listen();
+  await settle();
+  expect(told).toEqual(["broken", "working"]);
+});
+
 it("tells of a refusal that comes later, and of its end", async () => {
   const { hear, now } = await started();
   const { told } = await hear(push("a/b"));
@@ -826,6 +846,20 @@ it("says that a silent service did not answer, and that it works once it does", 
   await rs.advanceTimersByTimeAsync(10_000);
   await settle();
   expect(told).toEqual([silent, working]);
+});
+
+it("says of a source that worked that it does not while the service is silent about a change", async () => {
+  const { hear, service } = await started();
+  const { told } = await hear(push("a/b"));
+  const { follow } = service;
+  service.follow = (run) => Effect.andThen(Effect.sleep("40 seconds"), follow(run));
+  await hear(push("a/c"));
+  expect(told).toEqual([working]);
+  await rs.advanceTimersByTimeAsync(31_000);
+  expect(told.slice(1)).toMatchObject([{ state: "broken" }]);
+  await rs.advanceTimersByTimeAsync(10_000);
+  await settle();
+  expect(told.slice(2)).toEqual([working]);
 });
 
 it("asks the service nothing when a listener stops and starts again in one turn", async () => {

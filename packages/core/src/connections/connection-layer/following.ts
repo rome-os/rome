@@ -344,7 +344,6 @@ export class Following {
     return Effect.gen({ self: this }, function* () {
       const { connectionId, followEvents } = connection;
       if (!followEvents) {
-        this.#followerOf(connectionId).answer = NO_ANSWER;
         yield* answer(waiting, Exit.fail(new CredentialRejected()));
         return yield* this.#receive(connection);
       }
@@ -398,14 +397,16 @@ export class Following {
     });
   }
 
-  /** {@link wantedOf}, for the fiber to act on. What the service said of a source that is
-   *  not wanted now does not hold once it is wanted again. */
+  /** {@link wantedOf}, for the fiber to act on. What the service said before no longer holds:
+   *  until it answers this, it may send nothing, also of what it had accepted. */
   #take(connection: HeldConnection): EventSource[] {
     const follower = this.#followerOf(connection.connectionId);
     const wanted = this.wantedOf(connection);
     follower.asked = wanted;
-    const { to, refused } = follower.answer;
-    follower.answer = { to: to.filter((each) => wanted.some(isSource(each))), refused };
+    if (follower.answer !== NO_ANSWER) {
+      follower.answer = NO_ANSWER;
+      this.listened.look();
+    }
     return wanted;
   }
 

@@ -106,7 +106,9 @@ export class Listening {
             if (this.deps.standingOf(source).state === "broken") this.deps.askAgain(source);
           this.#new.clear();
           this.deps.sourcesChanged();
-          for (const listener of this.#listeners) this.#tell(listener);
+          // One that a listener adds here waits for the next look, which asks again for it.
+          for (const listener of [...this.#listeners])
+            if (this.#listeners.has(listener)) this.#tell(listener);
         } catch (error) {
           log.error("listeners not looked after; the next change does it", { error });
         }
