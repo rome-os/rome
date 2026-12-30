@@ -4,7 +4,11 @@ import type { ConciergeChatConnection } from "@rome/api-types/concierge";
 import { ServiceMark } from "@/components/brand-icons/connector-icon";
 import { ConnectionChatContext, platformName } from "@/lib/connection-chat";
 import { markChatSessionReadInCache } from "@/hooks/use-chat-sessions";
-import { CONCIERGE_CHAT_ID, markConciergeChatReadInCache } from "@/hooks/use-concierge";
+import {
+  CONCIERGE_CHAT_ID,
+  markConciergeChatReadInCache,
+  refreshTopicChats,
+} from "@/hooks/use-concierge";
 import {
   cardKey,
   chatCardSettledSchema,
@@ -35,7 +39,7 @@ import {
   ArrowDown,
   ArrowLeft,
   Cpu,
-  FileOutput,
+  Files,
   FolderOpen,
   ListChecks,
   MessagesSquare,
@@ -206,7 +210,7 @@ import {
 } from "./outputs/chat-outputs";
 import { useTopicChatArchive } from "@/components/concierge/TopicChatArchiveDialog";
 import { TopicChatDeleteDialog } from "@/components/concierge/TopicChatDeleteDialog";
-import { foldersStored } from "@/components/concierge/chat-settings-saves";
+import { foldersStored, queueSave } from "@/components/concierge/chat-settings-saves";
 import { ConciergeQuickBar } from "@/components/concierge/quick-bar/ConciergeQuickBar";
 import { refreshChatSettings } from "@/components/concierge/quick-bar/use-working-folders";
 import { useTaskChatInPane, useToolTasks } from "@/pages/free/tool-tasks";
@@ -254,6 +258,7 @@ import {
   type PostTurnResult,
   pinSession,
   renameSession,
+  updateChatSettings,
   updateSessionModel,
 } from "@/lib/chat-api";
 import { emitChatReconnected, emitSessionsChanged, useArchiveSession } from "@/lib/session-events";
@@ -1318,7 +1323,7 @@ export function Chat({
     focusComposer: () => composerRef.current?.focus(),
   });
 
-  // Share chat picks every turn in a common chat. A Concierge chat holds its
+  // Share picks every turn in a common chat. A Concierge chat holds its
   // owner's private history, so there it starts with none picked. Turns are
   // picked on the chat itself, so a reply chain in focus closes first.
   // Then to the newest message, where the guardian's words grow.
@@ -3191,7 +3196,7 @@ export function Chat({
       : []),
     {
       key: "outputs",
-      icon: <FileOutput />,
+      icon: <Files />,
       label: t("concierge.menu.outputs"),
       run: () => outputsPane.open(),
     },
@@ -3222,23 +3227,24 @@ export function Chat({
   const actions: HeaderMenuItem[] = connection
     ? connectionActions
     : [
-        // A Concierge chat is renamed in the chat list.
-        ...(concierge
-          ? []
-          : [
+        // Only a topic chat is pinned, and an archived one shows no pin.
+        ...(isTopicChat && mainSessionId && !isArchived ? [pinItem] : []),
+        // As in the chat list: the main chat, an app main chat and an archived
+        // topic chat keep their names.
+        ...(!concierge || (isTopicChat && mainSessionId && !isArchived && !appMainChat)
+          ? [
               {
                 key: "rename",
                 icon: <Pencil />,
                 label: t("recentChats.rename", { ns: "common" }),
                 run: () => setRenameOpen(true),
               },
-            ]),
-        // Only a topic chat is pinned, and an archived one shows no pin.
-        ...(isTopicChat && mainSessionId && !isArchived ? [pinItem] : []),
+            ]
+          : []),
         {
           key: "share",
           icon: <Share2 />,
-          label: t("share.title", "Share chat"),
+          label: t("chatHeader.share"),
           run: () => enterShareMode(),
         },
         // The main chat stays. An app main chat is archived, and never deleted.
@@ -3983,10 +3989,22 @@ export function Chat({
                 setRenameOpen(false);
                 const name = value.trim();
                 if (!name || name === sessionName?.trim()) return;
-                // The chat list and this header read the name again.
-                void renameSession(mainSessionId, name)
-                  .catch(() => undefined)
-                  .then(emitSessionsChanged);
+                // After a name still being saved, so the later one stays.
+                queueSave(mainSessionId, "name", async () => {
+                  const save = concierge
+                    ? updateChatSettings(mainSessionId, { name })
+                    : renameSession(mainSessionId, name);
+                  const stored = await save.then(
+                    () => true,
+                    () => false,
+                  );
+                  if (!stored) toast.error(t("recentChats.renameFailed", { ns: "common" }));
+                  // The chat list and this header read the name again. The list
+                  // hears the event only while it is open.
+                  if (concierge) void refreshTopicChats(queryClient);
+                  emitSessionsChanged();
+                  return stored;
+                });
               }}
             />
           ) : null}

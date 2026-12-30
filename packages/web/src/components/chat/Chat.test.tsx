@@ -15,6 +15,7 @@ import * as streamingSessionsModule from "@/hooks/use-streaming-sessions" with {
 import { queueSave } from "@/components/concierge/chat-settings-saves";
 import { requestConciergeJump } from "@/components/concierge/concierge-jump";
 import { searchJumpState } from "@/lib/chat-search-jump";
+import { CONCIERGE_CHATS_QUERY_KEY } from "@/hooks/use-concierge";
 import { HOLD_STICK_EVENT } from "@/hooks/use-stick-to-bottom";
 import { useReplyDraft } from "@/components/chat/reply/reply-draft";
 import { MessageSharingContext, ShareMessageButton } from "@/components/chat/ShareMessageButton";
@@ -61,6 +62,7 @@ import {
   pinSession,
   postSessionTurn,
   renameSession,
+  updateChatSettings,
   updateSessionModel,
 } from "@/lib/chat-api";
 
@@ -593,6 +595,7 @@ rs.mock("@/lib/chat-api", () => {
     createSession: rs.fn(),
     deleteSession: rs.fn(),
     renameSession: rs.fn().mockResolvedValue(undefined),
+    updateChatSettings: rs.fn().mockResolvedValue(undefined),
     getChatSettings: rs.fn().mockResolvedValue({ name: "Calendar", workingFolders: [] }),
     listChatLocations: rs.fn().mockResolvedValue({
       projects: { rootPath: "/projects", defaultPath: "/projects/default", projects: [] },
@@ -1334,7 +1337,7 @@ describe("Chat agent identity", () => {
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "concierge.menu.outputs",
       "recentChats.rename",
-      "share.title",
+      "chatHeader.share",
       "navbar.archive",
       "navbar.delete",
     ]);
@@ -3779,7 +3782,8 @@ describe("Chat Concierge empty state", () => {
       "concierge.menu.tasks",
       "concierge.menu.outputs",
       "recentChats.pin",
-      "share.title",
+      "recentChats.rename",
+      "chatHeader.share",
       "navbar.archive",
       "navbar.delete",
     ]);
@@ -3849,7 +3853,7 @@ describe("Chat Concierge empty state", () => {
     );
   });
 
-  it("offers Share chat but no Archive or Delete for the main chat, and all of them for a topic chat", async () => {
+  it("offers Share but no Archive or Delete for the main chat, and all of them for a topic chat", async () => {
     const user = userEvent.setup();
     mockUseSessionIdentity.mockReturnValue({
       sessionName: "Concierge",
@@ -3863,7 +3867,7 @@ describe("Chat Concierge empty state", () => {
     // The main chat is only shared: no Rename, Archive or Delete.
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "concierge.menu.outputs",
-      "share.title",
+      "chatHeader.share",
     ]);
     await user.keyboard("{Escape}");
     main.unmount();
@@ -3877,7 +3881,7 @@ describe("Chat Concierge empty state", () => {
     await user.click(await screen.findByRole("button", { name: "navbar.more" }));
     expect(screen.getByRole("menuitem", { name: "navbar.archive" })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: "navbar.delete" })).toBeTruthy();
-    expect(screen.getByRole("menuitem", { name: "share.title" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "chatHeader.share" })).toBeTruthy();
   });
 
   it("renames an ordinary chat from the header's ⋯ menu", async () => {
@@ -3897,6 +3901,37 @@ describe("Chat Concierge empty state", () => {
     await waitFor(() =>
       expect(rs.mocked(renameSession)).toHaveBeenCalledWith("session-1", "Trip plans"),
     );
+  });
+
+  it("renames a topic chat, refreshes a closed chat list, and says when it fails", async () => {
+    const user = userEvent.setup();
+    toast.error.mockClear();
+    const invalidate = rs.spyOn(QueryClient.prototype, "invalidateQueries");
+    mockUseSessionIdentity.mockReturnValue({
+      sessionName: "Trips",
+      pinnedAgentMention: null,
+      archivedAt: null,
+    });
+    renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
+    const renameTo = async (name: string) => {
+      await user.click(await screen.findByRole("button", { name: "navbar.more" }));
+      await user.click(screen.getByRole("menuitem", { name: "recentChats.rename" }));
+      const field = await screen.findByRole("textbox", { name: "recentChats.renameLabel" });
+      await user.clear(field);
+      await user.type(field, `${name}{Enter}`);
+    };
+    invalidate.mockClear();
+    await renameTo("Trip plans");
+    await waitFor(() =>
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: CONCIERGE_CHATS_QUERY_KEY }),
+    );
+    expect(rs.mocked(updateChatSettings)).toHaveBeenCalledWith("topic-1", { name: "Trip plans" });
+    expect(toast.error).not.toHaveBeenCalled();
+    invalidate.mockRestore();
+
+    rs.mocked(updateChatSettings).mockRejectedValueOnce(new Error("offline"));
+    await renameTo("Kyoto");
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("recentChats.renameFailed"));
   });
 
   it("names a Concierge chat's model in its quick bar alone, off the default too", async () => {
@@ -4024,11 +4059,11 @@ describe("Chat Concierge empty state", () => {
     expect(screen.queryByRole("menuitem", { name: "recentChats.pin" })).toBeNull();
   });
 
-  it("offers Share chat in a common chat too", async () => {
+  it("offers Share in a common chat too", async () => {
     const user = userEvent.setup();
     renderChat(<Chat sessionId="session-1" />);
     await user.click(await screen.findByRole("button", { name: "navbar.more" }));
-    expect(screen.getByRole("menuitem", { name: "share.title" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "chatHeader.share" })).toBeTruthy();
   });
 
   const twoTurns = () =>
@@ -4061,13 +4096,13 @@ describe("Chat Concierge empty state", () => {
     expect((await screen.findByTestId("share-bar")).textContent).toBe("turn-b");
   });
 
-  it("picks every turn for Share chat in a common chat, and none in a Concierge chat", async () => {
+  it("picks every turn for Share in a common chat, and none in a Concierge chat", async () => {
     const user = userEvent.setup();
     twoTurns();
     const common = renderChat(<Chat sessionId="session-1" />);
     await screen.findAllByTestId("user-row");
     await user.click(screen.getByRole("button", { name: "navbar.more" }));
-    await user.click(screen.getByRole("menuitem", { name: "share.title" }));
+    await user.click(screen.getByRole("menuitem", { name: "chatHeader.share" }));
     expect((await screen.findByTestId("share-bar")).textContent).toBe("turn-a,turn-b");
     common.unmount();
 
@@ -4075,7 +4110,7 @@ describe("Chat Concierge empty state", () => {
     renderChat(<Chat sessionId="session-1" variant="concierge" conciergeMainChatId="session-1" />);
     await screen.findAllByTestId("user-row");
     await user.click(await screen.findByRole("button", { name: "navbar.more" }));
-    await user.click(screen.getByRole("menuitem", { name: "share.title" }));
+    await user.click(screen.getByRole("menuitem", { name: "chatHeader.share" }));
     expect((await screen.findByTestId("share-bar")).textContent).toBe("");
   });
 
@@ -4103,7 +4138,7 @@ describe("Chat Concierge empty state", () => {
       });
     };
     await user.click(await screen.findByRole("button", { name: "navbar.more" }));
-    await user.click(screen.getByRole("menuitem", { name: "share.title" }));
+    await user.click(screen.getByRole("menuitem", { name: "chatHeader.share" }));
     await screen.findByTestId("share-bar");
     drop();
     expect(conciergeAddFiles).not.toHaveBeenCalled();
@@ -4120,7 +4155,7 @@ describe("Chat Concierge empty state", () => {
     await screen.findAllByTestId("user-row");
     conciergeStopVoiceInput.mockClear();
     await user.click(await screen.findByRole("button", { name: "navbar.more" }));
-    await user.click(screen.getByRole("menuitem", { name: "share.title" }));
+    await user.click(screen.getByRole("menuitem", { name: "chatHeader.share" }));
     await screen.findByTestId("share-bar");
     expect(conciergeStopVoiceInput).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByTestId("share-exit"));
@@ -5274,7 +5309,7 @@ describe("Chat header archive of a Concierge topic chat", () => {
     );
   });
 
-  it("offers no Settings or Pin in an archived topic chat's menu", async () => {
+  it("offers no Settings, Pin or Rename in an archived topic chat's menu", async () => {
     identity("2026-11-01T00:00:00.000Z");
     const user = userEvent.setup();
     renderChat(<Chat sessionId="topic-1" variant="concierge" conciergeMainChatId="concierge" />);
@@ -5283,7 +5318,7 @@ describe("Chat header archive of a Concierge topic chat", () => {
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "concierge.menu.tasks",
       "concierge.menu.outputs",
-      "share.title",
+      "chatHeader.share",
       "navbar.unarchive",
       "navbar.delete",
     ]);

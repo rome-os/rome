@@ -89,9 +89,9 @@
       "failed": "出错停止了",
       "done": "已完成 · 有新回复"
     },
-    "delete": "删除对话",
+    "delete": "删除",
     "deleteConfirm": "永久删除该对话？此操作无法撤销。",
-    "archive": "归档对话",
+    "archive": "归档",
     "unarchive": "取消归档",
     "rename": "重命名",
     "pin": "置顶",

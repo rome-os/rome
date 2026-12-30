@@ -24,7 +24,7 @@ function renderActions({ caption }: { caption?: string } = {}) {
   const menu: HeaderMenu = {
     sections: [
       [item("outputs", "Outputs"), item("routines", "Routines")],
-      [item("rename", "Rename"), item("share", "Share chat"), item("delete", "Delete", true)],
+      [item("rename", "Rename"), item("share", "Share"), item("delete", "Delete", true)],
     ],
     caption,
   };
@@ -95,12 +95,12 @@ describe("ChatHeaderActions", () => {
     const sections = document.querySelectorAll("[data-chat-header-menu-section]");
     expect([...sections].map((section) => section.textContent)).toEqual([
       "OutputsRoutines",
-      "RenameShare chatDelete",
+      "RenameShareDelete",
     ]);
     expect(screen.getByRole("menuitem", { name: "Delete" }).className).toContain(
       "text-destructive",
     );
-    fireEvent.click(screen.getByRole("menuitem", { name: "Share chat" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Share" }));
     expect(ran).toEqual(["share"]);
     expect(items()).toEqual([]);
   });

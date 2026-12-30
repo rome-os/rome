@@ -1,7 +1,7 @@
 import {
   ChevronDown,
   ExternalLink,
-  FileOutput,
+  Files,
   LayoutGrid,
   ListChecks,
   ListTree,
@@ -533,7 +533,7 @@ export function ToolWorkspace({
           <MessageSquare className="size-3.5" />
         );
       case "outputs":
-        return <FileOutput className="size-3.5" />;
+        return <Files className="size-3.5" />;
       default:
         return icon(tab);
     }
