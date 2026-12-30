@@ -597,7 +597,7 @@
     <string name="ai_data_messages_line">Sent to %1$s to write your Agent\'s replies.</string>
     <string name="ai_data_voice_line">Sent through Rome Cloud to its speech provider, with a list of names and terms from your memory, to turn it into text. The text then goes to %1$s.</string>
     <string name="ai_data_voice_line_named">Sent through Rome Cloud to %1$s, with a list of names and terms from your memory, to turn it into text. The text then goes to %2$s.</string>
-    <string name="ai_data_calendar">Calendar</string>
+    <string name="ai_data_calendar">Calendar and location</string>
     <string name="ai_data_calendar_line">Only what you allow. Sent to %1$s when your Agent needs it to answer you.</string>
     <string name="ai_data_card">What Rome sends, and to whom</string>
     <string name="ai_data_messages">Messages and photos</string>
