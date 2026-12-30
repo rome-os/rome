@@ -137,6 +137,15 @@ describe("a connected account", () => {
     expect(await silent.intros.connected(github({ fromChat: "topic" }))).toBe("intro");
   });
 
+  it("tells a chat once when its account is signed in to again meanwhile", async () => {
+    const looks: (boolean | null)[] = [true, false];
+    const s = setup({ reachesNothing: () => looks.shift()! });
+    const first = s.intros.connected(github({ fromChat: "topic" }));
+    expect(await s.intros.connected(github({ fromChat: "topic", reconnected: true }))).toBe("none");
+    expect(await first).toBe("intro");
+    expect(s.told).toHaveLength(1);
+  });
+
   it("reads in the guardian's language", async () => {
     for (const language of ["zh-CN", "zh-TW"]) {
       const s = setup({ language });

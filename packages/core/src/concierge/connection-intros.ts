@@ -120,6 +120,8 @@ export class ConnectionIntros {
   /** The chats Rome itself tells of a kind that had to reach something first:
    *  how many waits run, and until when one that ended counts. */
   readonly #telling = new Map<string, { waits: number; until: number }>();
+  /** The accounts waited for, each with the chat it is for. */
+  readonly #waits = new Set<string>();
 
   constructor(deps: ConnectionIntrosDeps) {
     this.#deps = deps;
@@ -199,14 +201,18 @@ export class ConnectionIntros {
   }
 
   /**
-   * Waits until the account reaches something. False once it is disconnected:
-   * there is nothing to say then. A platform that never answered does not hold
+   * Waits until the account reaches something. False once it is disconnected,
+   * or while another wait for it runs: there is nothing to say then. A platform that never answered does not hold
    * the account back.
    */
   async #reaches(account: ConnectedAccount): Promise<boolean> {
     const { reachesNothing, stillConnected } = this.#deps;
     const { kind, connectionId, fromChat } = account;
     if (!reachesNothing || !connectionId) return true;
+    // The first wait introduces the account; a later sign-in to it adds nothing.
+    const wait = `${fromChat} ${connectionId}`;
+    if (this.#waits.has(wait)) return false;
+    this.#waits.add(wait);
     const key = `${fromChat} ${kind}`;
     const telling = this.#telling.get(key) ?? { waits: 0, until: 0 };
     telling.waits += 1;
@@ -227,6 +233,7 @@ export class ConnectionIntros {
         await this.#sleep(late ? REACH_LATER_POLL_MS : READY_POLL_MS);
       }
     } finally {
+      this.#waits.delete(wait);
       telling.waits -= 1;
       if (reached && waited) telling.until = this.#now() + TOLD_MS;
       else if (telling.waits === 0 && this.#now() >= telling.until) this.#telling.delete(key);
