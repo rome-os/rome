@@ -229,8 +229,9 @@ source: { service: "github", event: "pull_request", args: { repo: "acme/web" } }
 - `accounts` lists the service's connected accounts. When it is empty, say that the
   service has to be connected first. When it has several, put the one that the
   guardian means in `source` as `account`.
-- `filter` narrows it to some of the source's events, by paths into the event's data.
-  GitHub's is its webhook payload: `{ field: "action", equals: "opened" }`.
+- `filter`, beside `source`, narrows it to some of its events, by paths into the
+  event's data. GitHub's is its webhook payload:
+  `filter: [{ field: "action", equals: "opened" }]`.
 
 There is no other step: Rome has the service send the event for as long as the
 routine is on. When the service cannot, turning the routine on fails and says why.
