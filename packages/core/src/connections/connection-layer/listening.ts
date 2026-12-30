@@ -68,7 +68,7 @@ export class Listening {
     const listener: Listener = { source, on };
     this.#listeners.add(listener);
     this.#new.add(listener);
-    const unhear = on.event && this.#hear(source, on.event);
+    const unhear = on.event && this.#hear(source, (event) => on.event?.(event));
     this.#lookSoon();
     return () => {
       if (!this.#listeners.delete(listener)) return;
