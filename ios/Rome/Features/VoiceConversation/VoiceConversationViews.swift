@@ -166,7 +166,7 @@ struct VoiceConversationCard: View {
                 .foregroundStyle(Palette.sub)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.6)
                 .padding(.top, 4)
             HStack(alignment: .top, spacing: Self.buttonSpacing) {
                 button("Mute", symbol: call.muted ? "mic.slash.fill" : "mic", ink: call.muted ? Palette.bg : Palette.fg, fill: call.muted ? Palette.fg : Palette.fillStrong) { call.toggleMute() }

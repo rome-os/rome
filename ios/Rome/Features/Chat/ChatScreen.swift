@@ -580,6 +580,8 @@ struct ChatHeader: View {
                     // On the avatar's top edge.
                     .padding(.top, 4)
                     .transition(cardTransition)
+                    // Over the avatar as it shrinks back too.
+                    .zIndex(1)
             }
         }
         .frame(maxWidth: .infinity)
