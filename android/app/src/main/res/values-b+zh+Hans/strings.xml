@@ -536,6 +536,12 @@
     <string name="connection_connected">已连接</string>
     <string name="connection_needs_setup">需要设置</string>
     <string name="connection_needs_reconnecting">需要重新连接</string>
+    <string name="connection_sign_in_expired">登录已过期</string>
+    <string name="connection_account_unknown">Rome 无法确认这是哪个账号</string>
+    <string name="connection_permission_missing">有权限没有允许</string>
+    <string name="connection_other_account">连接的是另一个账号</string>
+    <string name="connection_other_account_named">连接的是 %1$s，%2$s 没有重新连接。</string>
+    <string name="connection_other_account_unnamed">连接的是另一个账号，你选的账号没有重新连接。</string>
     <string name="connection_needs_attention">需要处理</string>
     <string name="connection_not_connected">未连接</string>
     <string name="disconnect_question">断开 %1$s？</string>
@@ -870,6 +876,8 @@
     <string name="connect_connecting">连接中…</string>
     <string name="connect_check_failed">无法检查连接状态</string>
     <string name="connect_unavailable">无法在此连接</string>
+    <string name="connect_pick_repositories">还差一步：在 GitHub 上选择仓库</string>
+    <string name="connect_open_github">打开 GitHub</string>
 
     <!-- Voice conversation, and Settings → Voice. -->
     <string name="voice_conversation">语音对话</string>

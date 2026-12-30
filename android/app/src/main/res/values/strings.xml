@@ -544,6 +544,12 @@
     <string name="connection_connected">Connected</string>
     <string name="connection_needs_setup">Needs setup</string>
     <string name="connection_needs_reconnecting">Needs reconnecting</string>
+    <string name="connection_sign_in_expired">Sign-in expired</string>
+    <string name="connection_account_unknown">Rome can\'t tell which account this is</string>
+    <string name="connection_permission_missing">Some permissions weren\'t allowed</string>
+    <string name="connection_other_account">Another account was connected</string>
+    <string name="connection_other_account_named">Connected to %1$s instead. %2$s was not reconnected.</string>
+    <string name="connection_other_account_unnamed">Connected to another account instead. The one you chose was not reconnected.</string>
     <string name="connection_needs_attention">Needs attention</string>
     <string name="connection_not_connected">Not connected</string>
     <string name="disconnect_question">Disconnect %1$s?</string>
@@ -884,6 +890,8 @@
     <string name="connect_connecting">Connecting…</string>
     <string name="connect_check_failed">Could not check the connection</string>
     <string name="connect_unavailable">Cannot be connected here</string>
+    <string name="connect_pick_repositories">Pick repositories on GitHub to finish</string>
+    <string name="connect_open_github">Open GitHub</string>
 
     <!-- Voice conversation, and Settings → Voice. -->
     <string name="voice_conversation">Voice conversation</string>
