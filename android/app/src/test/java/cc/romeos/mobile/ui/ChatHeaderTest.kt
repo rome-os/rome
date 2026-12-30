@@ -175,20 +175,31 @@ class ChatHeaderTest {
     /** A row hidden beside the open card, such as an approval, is never tapped unseen. */
     @Test fun whatTheOpenCardHidesTakesNoTaps() {
         var taps = 0
-        var now by mutableStateOf(Call(chatId = "a", active = true))
+        var now by mutableStateOf<Call?>(Call(chatId = "a", active = true))
         Robolectric.buildActivity(ComponentActivity::class.java).setup().use { host ->
             host.get().setContent {
                 RomeTheme {
                     Box(Modifier.fillMaxSize()) {
                         Box(Modifier.fillMaxSize().clickable { taps += 1 })
-                        FloatingChatHeader("Rome", null, null, onMenu = {}, onAgent = {}, call = HeaderCall(now, {}, {}, {}))
+                        FloatingChatHeader("Rome", null, null, onMenu = {}, onAgent = {}, call = now?.let { HeaderCall(it, {}, {}, { now = null }) })
                     }
                 }
             }
             val hidden = Offset(4f, compose.onNodeWithContentDescription("Mute").fetchSemanticsNode().boundsInRoot.center.y)
             compose.onRoot().performTouchInput { click(hidden) }
             compose.runOnIdle { assertEquals(0, taps) }
-            now = now.copy(folded = true)
+            // Nor to the second tap of a double tap on End, as the card shrinks.
+            val end = compose.onNodeWithContentDescription("End the voice conversation").fetchSemanticsNode().boundsInRoot.center
+            compose.mainClock.autoAdvance = false
+            for (tap in 1..2) {
+                compose.onRoot().performTouchInput { click(end) }
+                Snapshot.sendApplyNotifications()
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.mainClock.advanceTimeBy(100)
+            }
+            assertEquals(null, now)
+            assertEquals(0, taps)
+            compose.mainClock.autoAdvance = true
             compose.waitForIdle()
             compose.onRoot().performTouchInput { click(hidden) }
             compose.runOnIdle { assertEquals(1, taps) }

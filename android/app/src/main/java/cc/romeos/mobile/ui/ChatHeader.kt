@@ -233,16 +233,26 @@ internal fun FloatingChatHeader(
     var cardHeight by remember { mutableIntStateOf(0) }
     val cardShown by remember(motion) { derivedStateOf { motion.growth > 0f } }
     Box(modifier.fillMaxWidth()) {
-    // Rows fade out before the card: beside it they would show in strips. Hidden, they take no taps either.
-    val shield = if (open) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier
+    // Rows fade out before the card: beside it they would show in strips.
     Spacer(
-        Modifier.matchParentSize().then(shield).drawBehind {
+        Modifier.matchParentSize().drawBehind {
             if (motion.growth == 0f) return@drawBehind
             val foot = cardHeight.toFloat()
             val fade = Brush.verticalGradient(listOf(page, page.copy(alpha = 0f)), startY = foot - CallCard.GAP.toPx(), endY = foot)
             drawRect(fade, size = Size(size.width, foot), alpha = motion.growth)
         },
     )
+    // Hidden, they take no taps either, until the card is gone: a double tap on its End would reach one.
+    if (open || cardShown) {
+        Spacer(
+            Modifier
+                .layout { measurable, constraints ->
+                    val rows = measurable.measure(Constraints.fixed(constraints.maxWidth, cardHeight))
+                    layout(rows.width, 0) { rows.place(0, 0) }
+                }
+                .pointerInput(Unit) { detectTapGestures { } },
+        )
+    }
     Box(
         Modifier
             .fillMaxWidth()
