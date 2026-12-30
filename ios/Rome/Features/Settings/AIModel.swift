@@ -823,8 +823,8 @@ struct AIAccountRow: View {
 }
 
 /// A usage window: its name, when it resets and its share used, over a bar
-/// with a mark at the share of its time that has passed. The bar's color
-/// compares the two, so the mark explains it.
+/// with a mark at the share of its time that has passed. The mark
+/// explains an amber bar, whose usage is well ahead of it.
 private struct AIUsageBarView: View {
     let bar: AIUsageBar
 

@@ -602,8 +602,8 @@ function UsageWindowTile({
   const usageWidth = hasUsage ? Math.min(100, Math.max(0, usagePercent)) : 0;
   const resetText = formatResetIn(window?.resetsAt);
   const hasMarker = timePercent !== undefined && Number.isFinite(timePercent);
-  // The marker is the share of the window's time that has passed. The tone
-  // compares the usage with it, so the marker is what explains the color.
+  // The marker is the share of the window's time that has passed. It
+  // explains an amber bar, whose usage is well ahead of it.
   const markerLeft = hasMarker ? Math.min(98, Math.max(2, timePercent)) : null;
 
   return (
