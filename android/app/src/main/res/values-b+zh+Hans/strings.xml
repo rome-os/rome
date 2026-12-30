@@ -99,6 +99,11 @@
     <string name="device_connect_note">让你的 Rome 读取你允许的数据。</string>
     <string name="share_location_title">共享你的位置？</string>
     <string name="share_location">共享</string>
+    <string name="location_shared">已共享位置 · ±%1$s</string>
+    <string name="location_not_shared">未共享</string>
+    <string name="location_refused">Rome 的位置权限已关闭。请在设置中开启，或轻点“以后再说”。</string>
+    <string name="location_off">此设备的定位服务已关闭。请在设置中开启，或轻点“以后再说”。</string>
+    <string name="location_not_found">无法获取你的位置。请重试，或轻点“以后再说”。</string>
     <string name="stat_low">偏低</string>
     <string name="stat_high">偏高</string>
     <string name="stat_normal">正常</string>

@@ -3,8 +3,11 @@ package cc.romeos.mobile.chat
 import cc.romeos.mobile.net.ChatMessage
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.roundToInt
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
 
 /** A live update can omit the reply chain, reaction or status already known to the chat. */
 internal fun ChatMessage.keepingMetadata(held: ChatMessage): ChatMessage =
@@ -41,6 +44,9 @@ sealed interface Outcome {
     /** "Answered: Tea" for a short answer, else "Answered". */
     data class Answered(val short: String?) : Outcome
     data object Dismissed : Outcome
+    /** The phone's position was shared, precise to `accuracy`, such as "18 m". The chat never keeps where it was. */
+    data class LocationShared(val accuracy: String) : Outcome
+    data object LocationNotShared : Outcome
 }
 
 /** One row of the transcript, top to bottom. */
@@ -242,7 +248,7 @@ object Transcript {
                         val widget = part.part
                         val answer = if (widget.waits) answers[message.id] ?: answers[widget.toolUseId] else null
                         rows += if (answer != null && widget.componentId != "connect-card") {
-                            Row.Settled(key, widget.question ?: widget.text, outcome(answer))
+                            Row.Settled(key, widget.question ?: widget.text, if (widget.asksLocation) locationOutcome(answer) else outcome(answer))
                         } else {
                             Row.Widget(key, message.id, widget, answer)
                         }
@@ -342,6 +348,14 @@ object Transcript {
             .mapNotNull { (it as? JsonObject)?.str("value")?.takeIf(String::isNotBlank) }
             .joinToString(", ")
         return Outcome.Answered(text.takeIf { it.isNotEmpty() && it.length <= 24 })
+    }
+
+    /** How a share-location card ended. One a message closed reads as not shared. */
+    fun locationOutcome(output: JsonElement): Outcome {
+        val obj = output as? JsonObject
+        val meters = (obj?.get("accuracyMeters") as? JsonPrimitive)?.doubleOrNull
+        if (obj?.str("status") != "shared" || meters == null) return Outcome.LocationNotShared
+        return Outcome.LocationShared(if (meters < 1000) "${meters.roundToInt()} m" else "${(meters / 1000).roundToInt()} km")
     }
 
     /** The Concierge's mark on a guardian message: a known status wins over its reaction. */

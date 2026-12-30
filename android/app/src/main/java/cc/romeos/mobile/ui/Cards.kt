@@ -34,6 +34,7 @@ import cc.romeos.mobile.chat.ApprovalPart
 import cc.romeos.mobile.chat.ApprovalStatus
 import cc.romeos.mobile.chat.AskEnd
 import cc.romeos.mobile.chat.AskMode
+import cc.romeos.mobile.chat.CardReply
 import cc.romeos.mobile.chat.ChatStore
 import cc.romeos.mobile.chat.Outcome
 import cc.romeos.mobile.chat.Part
@@ -114,10 +115,7 @@ fun TaskAskRow(row: TranscriptRow.TaskAsk, store: ChatStore, onWeb: () -> Unit, 
         return
     }
     val (text, mark) = when (end) {
-        is AskEnd.Answer -> when (val outcome = end.outcome) {
-            is Outcome.Answered -> (outcome.short?.let { stringResource(R.string.answered_with, it) } ?: stringResource(R.string.answered)) to Mark.Done
-            Outcome.Dismissed -> stringResource(R.string.dismissed) to Mark.Ended
-        }
+        is AskEnd.Answer -> outcomeLine(end.outcome)
         AskEnd.Approved -> stringResource(R.string.approved) to Mark.Done
         AskEnd.ApprovedRunning -> stringResource(R.string.approved_running) to Mark.Done
         AskEnd.ApprovedFailed -> stringResource(R.string.approved_failed) to Mark.Ended
@@ -278,26 +276,33 @@ private fun Resolved(title: String, outcome: String, mark: Mark) {
 /** A card described as data: what `show_card` shows, or a question the Chat waits on. */
 @Composable
 fun WidgetRow(row: TranscriptRow.Widget, store: ChatStore) {
+    val send: suspend (String, JsonObject?) -> CardReply = { name, context -> store.cardEvent(row.messageId, name, context) }
+    val onEvent = if (row.part.asksLocation) sharingLocation(send) else send
     CardFrame {
         WidgetCard(
             ui = row.part.ui,
             bind = row.part.bind,
             waits = row.part.waits,
             answer = row.answer,
-            onEvent = { name, context -> store.cardEvent(row.messageId, name, context) },
+            onEvent = onEvent,
             read = { path -> store.appRead(row.part.appId, path) },
         )
     }
 }
 
-/** A question card that was answered or dismissed, folded to one line. */
+/** A card that was answered or dismissed, folded to how it ended and what it asked. */
 @Composable
 fun SettledLine(title: String, outcome: Outcome) {
-    val text = when (outcome) {
-        is Outcome.Answered -> outcome.short?.let { stringResource(R.string.answered_with, it) } ?: stringResource(R.string.answered)
-        Outcome.Dismissed -> stringResource(R.string.dismissed)
-    }
-    Resolved(title, text, if (outcome is Outcome.Dismissed) Mark.Ended else Mark.Done)
+    val (text, mark) = outcomeLine(outcome)
+    Resolved(title, text, mark)
+}
+
+@Composable
+private fun outcomeLine(outcome: Outcome): Pair<String, Mark> = when (outcome) {
+    is Outcome.Answered -> (outcome.short?.let { stringResource(R.string.answered_with, it) } ?: stringResource(R.string.answered)) to Mark.Done
+    Outcome.Dismissed -> stringResource(R.string.dismissed) to Mark.Ended
+    is Outcome.LocationShared -> stringResource(R.string.location_shared, outcome.accuracy) to Mark.Done
+    Outcome.LocationNotShared -> stringResource(R.string.location_not_shared) to Mark.Ended
 }
 
 @Composable

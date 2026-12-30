@@ -60,9 +60,12 @@ data class WidgetPart(
     val bind: Map<String, String>,
     val waits: Boolean,
     val componentId: String?,
-    /** The question card's questions, joined: its title once answered. */
+    /** Its title once answered: the question card's questions, joined, or why Rome asks for the location. */
     val question: String?,
-)
+) {
+    /** Rome's own card that asks for the phone's position. An app's card that looks like it gets none. */
+    val asksLocation: Boolean get() = waits && appId == "core" && componentId == "location-card"
+}
 
 /** The parts of a message this version draws. */
 sealed interface Part {
@@ -93,7 +96,7 @@ sealed interface Part {
     data class Connect(val part: ConnectCardPart) : Part
     /** Chat's card to connect Claude or ChatGPT (`ai-tools-card`), which the turn waits on. */
     data class AiTools(val toolUseId: String) : Part
-    /** A part only the web draws (an app's own component). */
+    /** A part only the web draws: an app's own web component, or a kind newer than this version. */
     data object WebOnly : Part
     /** A part that draws nothing in the transcript. */
     data object Hidden : Part
@@ -127,8 +130,19 @@ sealed interface Part {
             "provider_failure" -> ProviderFailurePart.of(value)?.let(::ProviderFailure) ?: WebOnly
             "provider_outage" -> ProviderOutagePart.of(value)?.let(::ProviderOutage) ?: WebOnly
             "comment", "turn_recap" -> Hidden
+            in UNDRAWN -> Hidden
             else -> WebOnly
         }
+
+        /**
+         * Kinds the web leaves out of a transcript too, so a line that sends the guardian there
+         * would show them nothing: a turn's steps, and cards Rome no longer has (iOS `hiddenTypes`).
+         */
+        private val UNDRAWN = setOf(
+            "tool_use", "tool_result", "thinking", "result", "usage", "session_init", "turn_start", "turn_end",
+            "structured_output", "system_input", "plan_update", "subagent_start", "subagent_result",
+            "handoff", "submission_card", "computer_access",
+        )
 
         /** The words as the instance wrote them, by language; the UI picks the app's. English is always there. */
         private fun statusLine(text: JsonObject?): StatusLine? {
@@ -153,13 +167,12 @@ sealed interface Part {
             val components = ui?.arr("components") ?: return null
             if (components.none { (it as? JsonObject)?.str("id") == "root" }) return null
             val render = value.obj("render")
-            // The location card shares the phone's position, which this version does not send.
             val componentId = render?.str("componentId")
-            if (componentId == LOCATION_CARD) return null
-            val question = if (componentId == "question-card") {
-                render.obj("props")?.arr("questions")?.mapNotNull { (it as? JsonObject)?.str("question") }?.joinToString(" · ")
-            } else {
-                null
+            val props = render?.obj("props")
+            val question = when (componentId) {
+                "question-card" -> props?.arr("questions")?.mapNotNull { (it as? JsonObject)?.str("question") }?.joinToString(" · ")
+                "location-card" -> props?.str("reason")
+                else -> null
             }
             return WidgetPart(
                 toolUseId = toolUseId,
@@ -172,8 +185,6 @@ sealed interface Part {
                 question = question,
             )
         }
-
-        private const val LOCATION_CARD = "location-card"
 
         /** An approval as its card shows it, from its stored part. */
         fun approval(value: JsonObject, id: String): ApprovalPart {

@@ -10,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -172,12 +173,40 @@ class TranscriptTest {
         }
     }
 
-    @Test fun theLocationCardStaysOnTheWebAndConnectIsDrawn() {
-        val ui = """"ui":{"components":[{"id":"root","component":"Column","children":[]}]}"""
-        val location = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"location-card",$ui}}]"""
-        assertEquals(listOf<Row>(Row.WebOnly("a1:0")), rows(listOf(msg("a1", "assistant", location))))
-        val connect = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"connect-card",$ui}}]"""
+    @Test fun theLocationCardIsDrawnAndFoldsToHowItEnded() {
+        fun card(app: String) = """[{"type":"pending_interaction","toolUseId":"tu","appId":"$app","render":{"componentId":"location-card",
+            "props":{"reason":"To find coffee near you"},"ui":{"components":[{"id":"root","component":"Column","children":[]}]}}}]"""
+        val request = msg("a1", "assistant", card("core"))
+        assertTrue((rows(listOf(request)).single() as Row.Widget).part.asksLocation)
+        // An app's card that names itself so gets no position.
+        assertFalse((rows(listOf(msg("a1", "assistant", card("some-app")))).single() as Row.Widget).part.asksLocation)
+        val ends = mapOf(
+            """{"status":"shared","accuracyMeters":18,"fixedAt":"2026-12-30T02:00:00.000Z"}""" to Outcome.LocationShared("18 m"),
+            """{"status":"shared","accuracyMeters":25400,"fixedAt":"2026-12-30T02:00:00.000Z"}""" to Outcome.LocationShared("25 km"),
+            """{"status":"declined","dismissed":true}""" to Outcome.LocationNotShared,
+            // A message sent instead closed it.
+            """{"dismissed":true}""" to Outcome.LocationNotShared,
+        )
+        for ((output, outcome) in ends) {
+            val answer = msg("u1", "user", """[{"type":"interaction_result","toolUseId":"tu","messageId":"a1","output":$output}]""", turn = "t2")
+            assertEquals(Row.Settled("a1:0", "To find coffee near you", outcome), rows(listOf(request, answer)).single())
+        }
+    }
+
+    @Test fun aConnectCardDescribedAsDataIsDrawn() {
+        val connect = """[{"type":"pending_interaction","toolUseId":"tu","appId":"core","render":{"componentId":"connect-card",
+            "ui":{"components":[{"id":"root","component":"Column","children":[]}]}}}]"""
         assertTrue(rows(listOf(msg("a2", "assistant", connect))).single() is Row.Widget)
+    }
+
+    /** Only what the web does draw sends the guardian there. */
+    @Test fun aKindTheWebLeavesOutDrawsNothing() {
+        for (kind in listOf("computer_access", "handoff", "submission_card", "tool_use", "thinking")) {
+            assertTrue(kind, rows(listOf(msg("a1", "assistant", """[{"type":"$kind","status":"authorized"}]"""))).isEmpty())
+        }
+        val appCard = """[{"type":"widget","toolUseId":"tu","appId":"some-app","componentId":"picker","text":"Pick one"}]"""
+        assertEquals(listOf<Row>(Row.WebOnly("a2:0")), rows(listOf(msg("a2", "assistant", appCard))))
+        assertEquals(listOf<Row>(Row.WebOnly("a3:0")), rows(listOf(msg("a3", "assistant", """[{"type":"from_a_newer_rome"}]"""))))
     }
 
     @Test fun aConnectCardReadsItsServiceAndEntry() {
