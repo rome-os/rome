@@ -119,6 +119,7 @@ const commentSchema = z.object({
       code: z.boolean().optional(),
     })
     .optional(),
+  picture: z.object({ src: z.string() }).optional(),
 });
 const workingFolderSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("project"), path: z.string() }),

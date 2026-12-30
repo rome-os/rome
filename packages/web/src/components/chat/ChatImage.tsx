@@ -21,6 +21,7 @@ import { replyPictures, VIEWER_PICTURE_ATTR } from "@/lib/reply-pictures";
 import { resolveViewerSource, useViewerSource, VIEWER_LARGE_WIDTH } from "@/lib/viewer-sources";
 import { cn } from "@/lib/utils";
 import { FileChip } from "./FileChip";
+import { ASK_PICTURE_EVENT, ASKS_PICTURES_ATTR } from "./reply/picture-quote";
 import { UnsharedFile, useSharedFile } from "./shared-files";
 import {
   ImagePreviewContent,
@@ -29,6 +30,22 @@ import {
 } from "./composer/ImagePreviewContent";
 
 const NoGlyph = () => null;
+
+/**
+ * What asks Rome about a picture of `trigger`'s message, by its address, or
+ * null where the transcript takes no comment on one.
+ */
+function askRomeFrom(trigger: Element | null): ((src: string) => void) | null {
+  if (!trigger?.closest(`[${ASKS_PICTURES_ATTR}]`)) return null;
+  return (src) => {
+    const shown = Array.from(
+      replyPictures(trigger).root?.querySelectorAll<HTMLElement>(`[${VIEWER_PICTURE_ATTR}]`) ?? [],
+    ).find((picture) => picture.dataset.viewerSrc === src);
+    const picture = shown ?? trigger;
+    picture.scrollIntoView({ block: "nearest" });
+    picture.dispatchEvent(new CustomEvent(ASK_PICTURE_EVENT, { bubbles: true, composed: true }));
+  };
+}
 
 /** The file name at the end of `src`, without its query. */
 function fileNameOf(src: string): string {
@@ -95,6 +112,7 @@ export function ZoomableImage({
             inReply
             downloadSrc={latestSrc.current}
             pictures={() => replyPictures(trigger.current)}
+            askRome={() => askRomeFrom(trigger.current)}
           />
         );
       },

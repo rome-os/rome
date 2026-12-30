@@ -9,6 +9,7 @@ import { IconButton } from "@/components/ui/icon-button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Textarea } from "@/components/ui/textarea";
 import { useCoarsePointer } from "@/hooks/use-coarse-pointer";
+import { thumbnailSrc } from "@/lib/asset-links";
 import { CommentQuotes } from "./CommentQuotes";
 import { fileQuoteLabel } from "./comment-sources";
 import { useReplyDraft, type DraftComment } from "./reply-draft";
@@ -21,7 +22,8 @@ const CHIP_TONE = "text-muted-foreground";
  * The row across the top of a composer with what the next message carries:
  * the reply, as "Reply:" and the first line of what it quotes, and each
  * comment, as a speech bubble and its note, after the app's name for one on an
- * app's page, or the file's name and lines for one in a file
+ * app's page, or the file's name and lines for one in a file. A comment on a
+ * picture shows the picture in place of the bubble
  * (docs/domains/chats.md#comment).
  * Each chip's × drops it. Renders nothing when the draft holds neither.
  */
@@ -70,7 +72,8 @@ function CommentChip({ comment }: { comment: DraftComment }) {
   // Where the quote came from, named ahead of the note.
   const source = app ? app.name : file ? fileQuoteLabel(file) : null;
   // A quote from an app's page goes to the app, one from a project file to the
-  // file, and one from the chat to its message. A memory file's stays text.
+  // file, and one from the chat to its message. A memory file's stays text,
+  // as does a picture's that is in none of them.
   const onQuote = app
     ? draft?.showApp
       ? () => {
@@ -85,7 +88,7 @@ function CommentChip({ comment }: { comment: DraftComment }) {
             setOpen(false);
           }
         : undefined
-      : draft?.show
+      : draft?.show && comment.quotes[0]?.messageId
         ? (messageId: string) => {
             draft.show?.(messageId);
             setOpen(false);
@@ -106,7 +109,17 @@ function CommentChip({ comment }: { comment: DraftComment }) {
       <ComposerChip
         data-comment-chip
         className={CHIP_TONE}
-        icon={<MessageCircle aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />}
+        icon={
+          comment.picture ? (
+            <img
+              src={thumbnailSrc(comment.picture.src, 900)}
+              alt=""
+              className="size-4 shrink-0 rounded-4 object-cover"
+            />
+          ) : (
+            <MessageCircle aria-hidden className="size-3.5 shrink-0" strokeWidth={1.75} />
+          )
+        }
         removeLabel={t("comment.remove")}
         onRemove={() => draft?.removeComment?.(comment.id)}
       >
@@ -138,6 +151,7 @@ function CommentChip({ comment }: { comment: DraftComment }) {
         <div className="flex items-start gap-2">
           <CommentQuotes
             quotes={comment.quotes}
+            picture={comment.picture}
             lines={3}
             className="flex-1"
             onQuote={onQuote}

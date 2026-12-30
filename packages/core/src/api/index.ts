@@ -69,6 +69,7 @@ import { vaultRoutes } from "./routes/vault.js";
 import { uptimeRoutes } from "./routes/uptime.js";
 import { buildInfoRoutes } from "./routes/build-info.js";
 import { linkPreviewRoutes } from "./routes/link-previews.js";
+import { remotePictureRoutes } from "./routes/remote-picture.js";
 import { diagnosisRoutes } from "./routes/diagnosis.js";
 import { feedbackRoutes } from "./routes/feedback.js";
 import { systemUpgradeRoutes } from "./routes/system-upgrade.js";
@@ -227,6 +228,7 @@ export function buildApp(
   api.route("/", conciergeRoutes(deps));
   api.route("/", chatTaskListRoutes(deps));
   api.route("/", linkPreviewRoutes(deps));
+  api.route("/", remotePictureRoutes());
   api.route("/", devicesRoutes(deps));
   api.route("/", personalDataRoutes(deps));
   api.route(
