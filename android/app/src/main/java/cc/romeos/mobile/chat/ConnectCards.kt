@@ -180,7 +180,7 @@ class ChatCards(
         fun settled() = _state.value.connects[key].let { it != null && it !is CardConnect.PickRepositories }
         if (settled()) return
         scope.launch {
-            val entry = readConnectors()?.firstOrNull { it.service == part.service }?.takeIf { it.working } ?: return@launch
+            val entry = entryFor(part.service, unfinished(key))?.takeIf { it.working } ?: return@launch
             val id = entry.connectionId.takeIf { entry.service == SetupRunner.GITHUB_APP }
             val phase = when (if (id == null) SetupRunner.Install.Done else setups(ConnectPage { null }).install(id)) {
                 SetupRunner.Install.Done -> CardConnect.Connected(entry.account)
@@ -194,7 +194,7 @@ class ChatCards(
     /** The card's button: connects the service on this phone, so Chat in `chatId` goes on without the guardian typing. */
     fun connect(part: ConnectCardPart, key: String, chatId: String) {
         runs.remove(key)?.cancel()
-        val unfinished = (_state.value.connects[key] as? CardConnect.PickRepositories)?.connectionId
+        val unfinished = unfinished(key)
         set(key, CardConnect.Connecting)
         val page = ConnectPage { browser }
         pages[key] = page
@@ -217,12 +217,18 @@ class ChatCards(
 
     private fun setups(page: ConnectPage) = SetupRunner(api, origin, page, pause)
 
-    /** `unfinished` is the GitHub account this card left with no repository picked: the list may name another first. */
+    /** The GitHub account a card left with no repository picked. */
+    private fun unfinished(key: String): String? = (_state.value.connects[key] as? CardConnect.PickRepositories)?.connectionId
+
+    /** The list's entry a card is about: its `unfinished` account while the list holds it, as the list may name another first. */
+    private suspend fun entryFor(service: String, unfinished: String?): ConnectorState? {
+        val entries = readConnectors()?.filter { it.service == service }.orEmpty()
+        return entries.firstOrNull { unfinished != null && it.connectionId == unfinished } ?: entries.firstOrNull()
+    }
+
     private suspend fun run(service: String, chatId: String, page: ConnectPage, unfinished: String?): CardConnect {
         try {
-            val entries = readConnectors()?.filter { it.service == service }.orEmpty()
-            val fresh = entries.firstOrNull { unfinished != null && it.connectionId == unfinished } ?: entries.firstOrNull()
-                ?: return CardConnect.Failed(why = CardConnect.Why.CheckFailed)
+            val fresh = entryFor(service, unfinished) ?: return CardConnect.Failed(why = CardConnect.Why.CheckFailed)
             if (fresh.working) {
                 val id = fresh.connectionId
                 if (service == SetupRunner.GITHUB_APP && id != null) {

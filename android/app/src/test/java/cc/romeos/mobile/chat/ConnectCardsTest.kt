@@ -250,6 +250,13 @@ class ConnectCardsTest {
         assertEquals(0, called("POST /api/concierge"))
 
         replies["/api/concierge/connectors"] = mutableListOf(connectors(entry("github_app", "working", "g2"), entry("github_app", "working", "g1")))
+        // Drawn again, the card stays on its account. The check ends with its read of the accounts.
+        val reads = called("GET /api/connections")
+        cards.checkConnected(card("github_app"), "k")
+        withTimeout(5_000) { while (called("GET /api/connections") == reads && cards.state.value.connects["k"] == CardConnect.PickRepositories("g1")) delay(5) }
+        delay(100)
+        assertEquals(CardConnect.PickRepositories("g1"), cards.state.value.connects["k"])
+
         replies["/api/connections"] = mutableListOf(gitHub("g1" to false, "g2" to true), gitHub("g1" to true, "g2" to true))
         cards.connect(card("github_app"), "k", "c1")
         assertEquals(CardConnect.Connected("g1-name"), cards.settled("k"))
