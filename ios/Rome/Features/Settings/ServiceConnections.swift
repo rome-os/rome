@@ -778,14 +778,16 @@ struct ServiceConnectionScreen: View {
             EmptyView()
         }
         if let reach = account.reach {
+            // Apart from the reconnect, whose failure is not the choice of these.
+            let choosing = "\(kindId)#\(account.id)#reach"
             VStack(alignment: .leading, spacing: 8) {
-                ReachCard(reach: reach, busy: store.phases["\(kindId)#\(account.id)"] == .connecting, disabled: store.connecting(kindId)) { change in
+                ReachCard(reach: reach, busy: store.phases[choosing] == .connecting, disabled: store.connecting(kindId)) { change in
                     switch change {
                     case .page(let url): store.openPage(url, for: account)
-                    case .signIn(let path): start(.start(path), for: "\(kindId)#\(account.id)", choosingFor: account)
+                    case .signIn(let path): start(.start(path), for: choosing, choosingFor: account)
                     }
                 }
-                outcome(of: "\(kindId)#\(account.id)")
+                outcome(of: choosing)
             }
         }
         if kind.managedOnTheWeb {
