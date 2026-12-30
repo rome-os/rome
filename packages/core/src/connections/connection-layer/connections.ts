@@ -31,7 +31,7 @@ const log = createLogger("connections");
 
 /** A service may declare it, to be subscribed to for all of its events. Each is published under
  *  its own name, so whoever listened to this one would never get any. */
-const EVERY_EVENT = "*";
+export const EVERY_EVENT = "*";
 
 /** What names a connection, in words a person knows. */
 export interface ConnectionRef {

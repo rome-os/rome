@@ -9,7 +9,7 @@ import {
   type WidgetDrawing,
 } from "../agent/index.js";
 import { isValidTimeZone } from "../lib/timezone.js";
-import { type CreateRoutineInput, newTriggerError } from "./create.js";
+import { newTriggerError } from "./create.js";
 import { olderDeviceCall } from "./older-device-calls.js";
 
 /** What `propose_routine` checks before it creates a routine without the
@@ -187,7 +187,7 @@ export function normalizeRoutineDraftForCard(
   if (!triggerResult.ok) return triggerResult;
   // The card's "Turn it on" creates the routine, so the draft meets the same
   // rules a new routine does.
-  const triggerError = newTriggerError(triggerResult.trigger as CreateRoutineInput["trigger"]);
+  const triggerError = newTriggerError(triggerResult.trigger);
   if (triggerError) return { ok: false, error: `propose_routine: ${triggerError}` };
 
   const args = o.args as Record<string, unknown>;

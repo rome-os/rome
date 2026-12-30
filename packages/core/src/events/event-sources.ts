@@ -1,5 +1,6 @@
 import type { EventFilterCondition } from "@rome-os/app-runtime";
 import { matchesSource } from "../routines/event-bus-trigger-provider.js";
+import type { EventSource, ServiceEvents } from "../routines/event-source.js";
 import type { RomeAppEventSource } from "../apps/types.js";
 import { createLogger } from "../logger.js";
 
@@ -8,24 +9,11 @@ const log = createLogger("event-sources");
 /** Of the names of services' events, whoever delivers them. */
 const SERVICE_EVENT_PREFIX = "provider:event:";
 
-/** An `eventSources` entry from an enabled app's app.yaml, tagged with the app,
- *  or an event core itself delivers. */
-export type DeclaredEventSource = Omit<RomeAppEventSource, "ensureAction" | "types"> & {
+/** An `eventSources` entry from an enabled app's app.yaml, tagged with the app. */
+export type DeclaredEventSource = Omit<RomeAppEventSource, "types"> & {
   /** Who publishes it. */
   appId: string;
-} & (
-    | { ensureAction: string; ensure?: undefined }
-    | {
-        ensureAction?: undefined;
-        /** What the action would answer, for core's own. */
-        ensure(wait: {
-          eventName: string;
-          filter: EventFilterCondition[];
-          /** The account whose events are waited for. Left out, the service has one. */
-          account?: string;
-        }): Promise<{ ok: true; subscription: string } | { ok: false; error: string }>;
-      }
-  );
+};
 
 /** Runs the source's `ensureAction`. Injected so the caller decides who the
  * call is attributed to. Throws, or returns an `error` status, on failure. */
@@ -38,20 +26,28 @@ export type RunEnsureAction = (
 export type Subscription = "existing" | "created";
 
 export type EventWaitResult =
-  | { ok: true; subscription?: Subscription; warning?: string }
+  | {
+      ok: true;
+      /** What to listen to, for an event of a service that Rome itself connects to. */
+      source?: Omit<EventSource, "account">;
+      subscription?: Subscription;
+      warning?: string;
+    }
   | { ok: false; error: string };
 
 export interface EventSourcesDeps {
-  /** Core's own, then the declared sources of every enabled app, read live on
+  /** The declared sources of every enabled app, read live on
    * each call so an install or disable takes effect without a restart. */
   listSources: () => DeclaredEventSource[];
   /** The account a wait on an event means, or why it means none
    * (connections/connection-layer/event-account.ts). */
   eventAccountFor?: (eventName: string, account?: string) => { account?: string; error?: string };
+  /** Which event of Rome's own services an event's name and a filter mean. */
+  meant?: ServiceEvents["meant"];
 }
 
 /**
- * Event sources that apps declare in app.yaml, and core's own. Which services
+ * Event sources that apps declare in app.yaml. Which services
  * they reach is never known here: it finds the source whose `events` glob
  * matches an event name, checks the filter names a subscription target
  * (`keys`), and has the source check or create the subscription.
@@ -75,7 +71,8 @@ export class EventSources {
   }
 
   /**
-   * Make sure an event wait can fire. A declared event subscribes at the
+   * Make sure an event wait can fire. An event of a service that Rome itself
+   * connects to answers the source to listen to. A declared event subscribes at the
    * provider (or confirms the subscription exists), and the wait fails when it
    * can't. An undeclared event is accepted. One named as a service's carries a
    * warning, and any other is an app's own.
@@ -86,8 +83,12 @@ export class EventSources {
     run: RunEnsureAction,
     asked?: string,
   ): Promise<EventWaitResult> {
-    const { account, error } = this.deps.eventAccountFor?.(eventName, asked) ?? {};
+    const { error } = this.deps.eventAccountFor?.(eventName, asked) ?? {};
     if (error !== undefined) return { ok: false, error };
+    const event = this.deps.meant?.({ eventName, filter }) ?? { eventName };
+    if ("error" in event) return { ok: false, error: event.error };
+    if (event.source) return { ok: true, source: event.source };
+    if (event.lacks) return { ok: false, error: event.lacks };
     const source = this.sourceFor(eventName);
     if (!source) {
       if (!eventName.startsWith(SERVICE_EVENT_PREFIX)) return { ok: true };
@@ -102,9 +103,8 @@ export class EventSources {
     // One subscribing call per source at a time: a provider subscription is
     // often a read-modify-write of shared state (one webhook per repo), and
     // two at once can drop each other's event.
-    const result = await this.serialized(
-      `${source.appId}:${source.ensureAction ?? source.events}`,
-      () => this.ensure(source, eventName, filter, run, account),
+    const result = await this.serialized(`${source.appId}:${source.ensureAction}`, () =>
+      this.ensure(source, eventName, filter, run),
     );
     if (!result.ok) return result;
     return { ok: true, subscription: result.subscription as Subscription };
@@ -125,13 +125,9 @@ export class EventSources {
     eventName: string,
     filter: EventFilterCondition[],
     run: RunEnsureAction,
-    account?: string,
   ): Promise<{ ok: true; subscription: string } | { ok: false; error: string }> {
     const missing = missingKeys(source.keys, filter);
     if (missing) return { ok: false, error: `${eventName} needs ${missing}` };
-    if (source.ensure) {
-      return source.ensure({ eventName, filter, ...(account ? { account } : {}) });
-    }
 
     const expected = ["existing", "created"];
     // The manifest names the declaring app's own action, by its local name or

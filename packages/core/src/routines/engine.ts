@@ -164,7 +164,9 @@ export class RoutineEngine {
   takeAccounts(named: readonly Routine[]): void {
     for (const { id, account, trigger, args } of named) {
       const routine = this.active.get(id);
-      if (routine) Object.assign(routine, { account, trigger, args });
+      if (!routine) continue;
+      Object.assign(routine, { account, trigger, args });
+      this.providers.get(trigger.type)?.accountNamed?.(id);
     }
   }
 

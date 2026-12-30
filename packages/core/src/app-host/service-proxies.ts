@@ -95,6 +95,9 @@ import { BoundAppConnections } from "../connections/app-connections.js";
 const APP_INSTALL_RPC_TIMEOUT_MS = 3 * 60 * 1000;
 /** A flag flip with no filesystem work. */
 const SHORT_RPC_TIMEOUT_MS = 30 * 1000;
+/** Above the 30 s that a service has to say whether it sends the event a new routine waits
+ * for (connections/connection-layer/connections.ts), so that its answer reaches the app. */
+const ROUTINE_CREATE_RPC_TIMEOUT_MS = 60 * 1000;
 /** A backend turn runs a full agent turn in the main process and blocks until
  * delivery finishes. The timeout does not stop that turn: main keeps running it,
  * and only the caller (the routine run) records an error. Agentic turns that
@@ -177,13 +180,17 @@ export class RoutineEngineProxy implements RoutineEngine {
 export class RoutineCreationProxy implements RoutineCreationService {
   async create(input: unknown): Promise<CreateRoutineResult> {
     const context = actionExecutionContext.getStore();
-    return callMain<CreateRoutineResult>("routines.create", {
-      input,
-      caller: {
-        ...(context?.callerAppId ? { callerAppId: context.callerAppId } : {}),
-        ...(context?.agentName ? { agentName: context.agentName } : {}),
+    return callMain<CreateRoutineResult>(
+      "routines.create",
+      {
+        input,
+        caller: {
+          ...(context?.callerAppId ? { callerAppId: context.callerAppId } : {}),
+          ...(context?.agentName ? { agentName: context.agentName } : {}),
+        },
       },
-    });
+      { timeoutMs: ROUTINE_CREATE_RPC_TIMEOUT_MS },
+    );
   }
 }
 

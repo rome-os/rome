@@ -4,7 +4,15 @@ import type { DrizzleDb } from "../index.js";
 import { connectionSyncStates, eventSubscriptions } from "../schema.js";
 
 export class EventSubscriptionsRepository implements EventStore {
-  constructor(private readonly db: DrizzleDb) {}
+  constructor(
+    private readonly db: DrizzleDb,
+    /** Answers what to store for `state`, which takes the place of `before`. What it writes
+     *  itself is in the same transaction. */
+    private readonly toStore: (connectionId: string, state: unknown, before: unknown) => unknown = (
+      _,
+      state,
+    ) => state,
+  ) {}
 
   subscription(id: string): Subscription | undefined {
     return this.db.select().from(eventSubscriptions).where(eq(eventSubscriptions.id, id)).get();
@@ -39,14 +47,15 @@ export class EventSubscriptionsRepository implements EventStore {
     return row?.state ?? null;
   }
 
-  putSyncState(connectionId: string, state: unknown): void {
-    if (state === null || state === undefined) {
+  putSyncState(connectionId: string, next: unknown): void {
+    if (next === null || next === undefined) {
       this.db
         .delete(connectionSyncStates)
         .where(eq(connectionSyncStates.connectionId, connectionId))
         .run();
       return;
     }
+    const state = this.toStore(connectionId, next, this.syncStateOf(connectionId));
     this.db
       .insert(connectionSyncStates)
       .values({ connectionId, state })
