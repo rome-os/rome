@@ -737,6 +737,13 @@ import Testing
         #expect(VoiceConversationCard.height(for: .accessibility5) == VoiceConversationCard.height(for: .accessibility1))
     }
 
+    /// The narrowest iPhone (320 pt) leaves Mute and End room between the
+    /// header's buttons.
+    @Test func theCardFitsBetweenTheHeadersButtons() {
+        let buttons = 2 * VoiceConversationCard.buttonSize + VoiceConversationCard.buttonSpacing
+        #expect(320 - 2 * VoiceConversationCard.sideRoom >= buttons + 32)
+    }
+
     // MARK: The audio
 
     @Test func theReplysSamplesPlayAsTheyCame() throws {

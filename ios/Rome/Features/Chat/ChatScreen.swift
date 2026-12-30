@@ -506,7 +506,7 @@ struct ChatHeader: View {
     /// Starts a voice conversation in the chat; nil where none is offered.
     var onCall: (() -> Void)? = nil
     /// The voice conversation while it talks in this chat. Open, its card
-    /// hangs below the row in the avatar's and the name's place; folded, the
+    /// takes the avatar's and the name's place; folded, the
     /// avatar opens it again, the time takes the name's place, and End the
     /// phone's.
     var call: VoiceConversationController? = nil
@@ -528,7 +528,6 @@ struct ChatHeader: View {
     @Environment(\.chatShare) private var share
     @Environment(\.offScreen) private var offScreen
     @Environment(\.pageBackground) private var page
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The call while its card is open: see `VoiceConversationCard.shows`.
@@ -574,10 +573,12 @@ struct ChatHeader: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
+        ZStack(alignment: .top) {
             row
             if let openCall {
                 VoiceConversationCard(call: openCall, name: name, tile: tile?(VoiceConversationCard.figure))
+                    // On the avatar's top edge.
+                    .padding(.top, 4)
                     .transition(cardTransition)
             }
         }
@@ -595,15 +596,12 @@ struct ChatHeader: View {
                 .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.36, extraBounce: 0), value: openCall != nil)
+        .animation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.42, extraBounce: 0), value: openCall != nil)
     }
 
     /// The card grows out of the avatar and folds back into it.
     private var cardTransition: AnyTransition {
-        guard !reduceMotion else { return .opacity }
-        return .scale(scale: ChatIdentity.avatarSize / VoiceConversationCard.width, anchor: .top)
-            .combined(with: .offset(y: -ChatIdentity.restingHeight(for: dynamicTypeSize)))
-            .combined(with: .opacity)
+        reduceMotion ? .opacity : .modifier(active: CallCardGrowth(growth: 0), identity: CallCardGrowth(growth: 1))
     }
 
     private var row: some View {
@@ -696,6 +694,8 @@ struct ChatIdentity: View {
     }
 
     static let avatarSize: CGFloat = 50
+    /// The mascot's height inside the avatar.
+    static let mascotSize: CGFloat = 28
     /// An app's icon inside the avatar: about 78% of it, as on the web.
     static let tileSize: CGFloat = 39
     /// How far the name tag reaches up over the avatar's lower edge.
@@ -769,7 +769,7 @@ struct ChatIdentity: View {
                     // (DESIGN.md 1). Busy, the mascot bobs and glances; at rest it
                     // blinks; under Reduce Motion it stays still.
                     Mascot(alive: busy && call == nil && !reduceMotion, blinks: !reduceMotion, pokes: pokes)
-                        .frame(height: 28)
+                        .frame(height: Self.mascotSize)
                         .frame(width: Self.avatarSize, height: Self.avatarSize)
                         .background(Palette.elevated, in: Circle())
                         .overlay(Circle().strokeBorder(Palette.hair, lineWidth: 0.5))
