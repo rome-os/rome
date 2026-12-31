@@ -31,6 +31,13 @@ afterEach(() => {
 async function rome(each: AccountCase) {
   const world = connectionsWorld(database.db, [each]);
   await world.registry.load({ deferCapabilities: true });
+  /** The accounts that Settings lists, each with its state. */
+  const listed = async () => {
+    const { kinds } = await world.list();
+    return kinds
+      .flatMap((entry) => [entry, ...(entry.otherWays ?? [])])
+      .flatMap(({ accounts }) => accounts.map(({ id, status }) => [id, status?.state]));
+  };
   /** What Settings shows of each account, by its connection. */
   const settings = async () =>
     Object.fromEntries(
@@ -61,6 +68,12 @@ async function rome(each: AccountCase) {
             { state: lacks ? "broken" : state, account: expect.objectContaining(account) },
           ]),
         ),
+      );
+      // An account that agents do not read of is in no list of Settings either.
+      expect((await listed()).sort()).toEqual(
+        shown
+          .flatMap(({ id, agents, lacks }) => (agents ? [[id, lacks ? "broken" : state]] : []))
+          .sort(),
       );
       const lines = (await world.header()).map((line) => line.split(" · ").slice(2, 4));
       expect(lines.filter(([stands]) => stands !== "not connected").sort()).toEqual(
@@ -125,6 +138,9 @@ describe.each(
     await renewed.registry.renewExpiring(HOUR);
     await renewed.reads({ [id]: "first" }, each.renews ? "working" : "broken");
     expect((await read()).lastRenewedAt !== null).toBe(each.renews === true);
+    // Renewing any other kind only confirms the access that Rome has.
+    if (each.renews && OAUTH_PROVIDERS.some((provider) => provider === kind))
+      expect((await read()).credential).not.toEqual(almostOver);
 
     const refused = await later();
     refused.platform(kind).refuses = true;
