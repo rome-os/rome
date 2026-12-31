@@ -1,7 +1,7 @@
 // The Email descriptor. Email is push-driven (no live transport
 // loop), so its fault mapping is exercised through the out-of-band signal
 // documented in descriptor.ts:
-//   1. descriptor shape — one `inbox` grant, a talker needing it.
+//   1. descriptor shape — one grant, a talker needing it.
 //   2. registry-level: import unlocks talk; send()/ingestInbound() round-trip
 //      through the wrapped EmailAdapter.
 //   3. fault mapping: ingestInbound's bad_signature verdict is no fault; adapter.start() rejecting (Rome Cloud outage) →

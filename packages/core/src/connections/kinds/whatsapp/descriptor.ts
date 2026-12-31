@@ -1,6 +1,6 @@
 // WhatsApp connection integration. Channel contract: docs/architecture/channels.md.
 //
-// WhatsApp is a messaging client with a single `session` grant: a linked-device session
+// WhatsApp is a messaging client with a single grant: a linked-device session
 // (Baileys auth state) that comes from scanning a linking QR on the phone. The
 // transport core — the inbound `Message`, address-book sync, media
 // download, the reconnect loop — is `WhatsAppAdapter`

@@ -56,7 +56,7 @@ export const EMAIL_SETTINGS_KEY = "email";
 /**
  * Stored under the `email` settings key — PURE config.
  * The provisioned inbox address + inbound HMAC secret are credential material and
- * live only on the `inbox` grant, never here. `enabled` and `guardianEmail` are
+ * live only on the grant, never here. `enabled` and `guardianEmail` are
  * durable operator choices that deliberately survive a disconnect/revoke:
  * `guardianEmail` is the address a send to `"guardian"` goes to. It says
  * nothing about whose mail is whose: a sign-in's email is its person's
@@ -68,7 +68,7 @@ export interface EmailSettings {
 }
 
 /**
- * The provisioned coordinates the adapter transports on — the `inbox` grant's
+ * The provisioned coordinates the adapter transports on — the grant's
  * secret material. Threaded in from the grant at capability-build
  * time, never read from the settings table.
  */

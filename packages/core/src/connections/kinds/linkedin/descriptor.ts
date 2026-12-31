@@ -1,6 +1,6 @@
 // LinkedIn connection integration. Channel contract: docs/architecture/channels.md.
 //
-// LinkedIn has a single `session` grant, and the grant
+// LinkedIn has a single grant, and the grant
 // is custody-external: the signed-in session lives in the profile of a
 // server-side Chrome that opencli drives over CDP (linkedin-browsers.ts says
 // which account has which), so the ledger holds only a

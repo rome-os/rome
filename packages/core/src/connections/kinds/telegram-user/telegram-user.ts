@@ -68,7 +68,7 @@ export type TelegramUserLoginOutcome =
   | {
       status: "connected";
       /** The full connected account — the setup turns it into the
-       *  `session` grant's credential material + profile and writes both to the
+       *  grant's credential material + profile and writes both to the
        *  ledger in one terminal write. Carries secrets (`sessionString`/`apiHash`);
        *  only the non-secret identity ever crosses to a client. */
       account: TelegramUserSettings;

@@ -65,7 +65,7 @@ function makeAdapter(provider: MailProvider, config?: Partial<EmailInboxCoordina
   return emailMailbox({
     provider,
     settingsRepo: {} as unknown as SettingsRepository,
-    // The adapter runs on the provisioned coordinates (the `inbox` grant
+    // The adapter runs on the provisioned coordinates (the grant
     // material); guardianEmail is durable settings config, sourced in start().
     config: {
       address: "slug@mail.romeos.cc",

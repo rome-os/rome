@@ -1,6 +1,6 @@
 // Email connection integration. Channel contract: docs/architecture/channels.md.
 //
-// Email is a messaging client with a single `inbox` grant: the Rome Cloud-provisioned
+// Email is a messaging client with a single grant: the Rome Cloud-provisioned
 // `<slug>@romeos.cc` address, its inbound-HMAC secret, and the guardian's
 // resolved address. The transport core — outbound send, inbound HMAC verify +
 // gate + body-pull + the inbound `Message`, attachment download — is
@@ -20,7 +20,7 @@
 // A deposit whose HMAC does not verify says nothing about the grant, since the
 // deposit is not known to be Rome Cloud's. It is refused and changes nothing.
 //
-// Provisioning is setup-driven: the `inbox` grant carries a
+// Provisioning is setup-driven: the grant carries a
 // near-degenerate setup — the guardian's Connect click confirms, the
 // coroutine provisions the `<slug>@romeos.cc` inbox via
 // `MailProvider.provision()` (get-or-create) inside `ctx.step`, and the
@@ -48,7 +48,7 @@ import type {
 } from "../../types.js";
 import { EMAIL_CHAT_RULES } from "@rome/api-types/chat-rules";
 
-// The `inbox` grant's profile — the non-secret provisioned identity (the
+// The grant's profile — the non-secret provisioned identity (the
 // `<slug>@romeos.cc` address Rome Cloud minted). Declared next to the material
 // shape; parse-then-store, same schema re-runs on revive (fail-closed). The
 // address is the display email; the inbound HMAC secret is credential material,
@@ -77,7 +77,7 @@ export function reviveEmailProfile(record: ProfileRecord): ProfileDisplay {
   return toEmailDisplay(emailGrantProfileSchema.parse(record));
 }
 
-/** Parse the provisioned address into the `inbox` grant profile — the pure
+/** Parse the provisioned address into the grant profile — the pure
  *  non-secret identity recorded alongside the credential in the SAME
  *  grant write. The connect route calls this with the
  *  freshly provisioned address; a wrong-typed value throws (fail-closed). */
@@ -85,7 +85,7 @@ export function emailGrantProfile(address: string): EmailGrantProfile {
   return emailGrantProfileSchema.parse({ address });
 }
 
-/** The `inbox` grant material (grant table): exactly the
+/** The grant material (grant table): exactly the
  *  Rome Cloud-provisioned coordinates the connect route grants. `guardianEmail`
  *  is NOT here — it is durable settings config that survives revoke, sourced
  *  by the adapter from the settings row. */
@@ -117,7 +117,7 @@ export interface EmailDescriptorDeps {
 }
 
 /**
- * The `inbox` grant scheme. Grant is setup-driven: the generic
+ * The grant scheme. Grant is setup-driven: the generic
  * setup surface pumps `makeEmailSetup` and performs the terminal
  * grant. A refused or rotated secret needs fresh provisioning, not a
  * headless renewal.

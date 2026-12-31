@@ -1,7 +1,7 @@
 // Telegram user-account connection integration. Channel contract: docs/architecture/channels.md.
 //
 // Unlike the bot channel (kinds/telegram/descriptor.ts), this is a *user* session:
-// a single `session` grant holding a GramJS StringSession plus the account
+// a single grant holding a GramJS StringSession plus the account
 // identity fields (apiId/apiHash/phoneNumber/userId/…). The grant comes from
 // the setup coroutine (`makeTelegramUserSetup`
 // below): API credentials + phone number → phone code → optional 2FA password,
@@ -59,7 +59,7 @@ import type {
 import { directoryCursorOffset, directoryPage } from "../../directory-page.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
-// The `session` grant's profile — the non-secret half of the user-account login
+// The grant's profile — the non-secret half of the user-account login
 // (who the account is, its phone, when it connected). Declared next to the
 // material serializer; parse-then-store, same schema re-runs on revive
 // (fail-closed). The session string / apiHash are credential material, never

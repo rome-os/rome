@@ -1269,7 +1269,7 @@ async function main() {
   const systemPrompts = createSystemPrompts({
     sources: createPromptSources({
       // The provisioned inbox address lives on the live adapter (built from the
-      // `inbox` grant); no settings fallback — the row carries pure config only.
+      // grant); no settings fallback — the row carries pure config only.
       emailAddress: () => emailAdapterRef?.getAddress() || undefined,
       publicOrigin: () => getConfiguredInstanceOrigin() ?? undefined,
     }),
