@@ -46,7 +46,7 @@ export interface ConnectedAccount {
   connectionId?: string;
   /** A device's capability, which only the guardian gets. */
   device?: boolean;
-  /** Its mail can be read, so Rome follows its new mail by itself and says whether that worked. */
+  /** Rome can follow its new mail, so it does by itself and says whether that worked. */
   mail?: boolean;
   /** What Rome says of one that keeps no mail. */
   intro?: ConnectionIntro;

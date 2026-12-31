@@ -869,9 +869,7 @@ async function main() {
     setImmediate(() => {
       const descriptor = connectionRegistry.getDescriptor(connectionKind);
       if (!connectionIntros || !descriptor) return;
-      const mail = connectionRegistry
-        .find(connectionKind)
-        .some((conn) => conn.id === connectionId && conn.mail !== undefined);
+      const mail = MAILBOXES.some(({ kind }) => kind === connectionKind);
       if (!mail && !origin?.chatId) return;
       // Both GitHub kinds go by GitHub, as on the Connections page.
       const label = isOAuthProvider(connectionKind)

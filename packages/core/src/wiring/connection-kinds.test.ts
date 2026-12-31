@@ -20,8 +20,8 @@ import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { SetupSession } from "../connections/setup/session.js";
 import type { SetupFn } from "../connections/setup/types.js";
 import type { ConnectionIntro } from "../concierge/intro.js";
+import { MAILBOXES } from "../concierge/new-mail.js";
 import { MAIL_FOLLOWED, MAIL_NOT_FOLLOWED } from "../concierge/mail-intro.js";
-import type { MailReader } from "../connections/mail-reader.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import type { ConnectionsRepository, StoredConnection } from "../connections/repository.js";
 import type { Logger } from "../logger.js";
@@ -76,6 +76,8 @@ it("registers a reader of mail for the services that keep mail, and for no other
     },
   } as Pick<ConnectionRegistry, "register"> as ConnectionRegistry);
   expect(readers).toEqual(["google", "microsoft"]);
+  // Following new mail reads it.
+  for (const { kind } of MAILBOXES) expect(readers).toContain(kind);
 });
 
 describe("kinds whose account is Rome's own", () => {
@@ -644,17 +646,7 @@ describe("what Rome says once an account is connected", () => {
     ...Object.entries(DEVICE_INTROS),
   ];
 
-  it("is said for mailboxes, whose new mail Rome follows, and for device abilities", () => {
-    const mailboxes: string[] = [];
-    registerEveryKind({
-      register: (
-        { connectionKind }: ConnectionDescriptor,
-        { mailReader }: { mailReader?: MailReader } = {},
-      ) => {
-        if (mailReader) mailboxes.push(connectionKind);
-      },
-    } as unknown as ConnectionRegistry);
-    expect(mailboxes.sort()).toEqual(["google", "microsoft"]);
+  it("is said for the device abilities that have an example", () => {
     expect(Object.keys(DEVICE_INTROS).sort()).toEqual(["apple_calendar", "apple_health"]);
   });
 

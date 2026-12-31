@@ -12,7 +12,7 @@ The guardian **connects** an **account** by picking a **kind** of connection and
 
 **Can the guardian stop Rome using a connection without ending it?** The guardian **disables** a connection and **enables** it again. No kind offers this today. A disabled connection keeps its access and is not used, and its state does not matter until it is enabled.
 
-For a new connection that keeps mail Rome can read, Gmail or Outlook, Rome automatically turns on mail alerts for the person who started setup. The **intro** says whether that worked. Refreshing access keeps the person's choice. After an explicit disconnect, connecting again starts a [new connection](../architecture/concierge-briefs.md#connection-lifecycle).
+For a new Gmail or Outlook connection, Rome automatically turns on mail alerts for the person who started setup. The **intro** says whether that worked. Refreshing access keeps the person's choice. After an explicit disconnect, connecting again starts a [new connection](../architecture/concierge-briefs.md#connection-lifecycle).
 
 No other connection has an **intro**, since its page says what it does. A phone's ability can have one, sent once (see [Devices](../rome-node.md)).
 
