@@ -572,7 +572,7 @@ private struct ComposerDraft: ViewModifier {
     private func applyShare() {
         guard restored, let shared = share.wrappedValue else { return }
         share.wrappedValue = nil
-        if !shared.text.isEmpty { text = ComposerPrefill.merged(draft: text, prompt: shared.text) }
+        if !shared.text.isEmpty { text = ComposerPrefill.merged(draft: text, prompt: DeviceLink.plain(shared.text)) }
         Task { await attachments.add(shared) }
     }
 

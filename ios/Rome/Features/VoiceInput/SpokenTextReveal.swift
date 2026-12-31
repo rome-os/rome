@@ -82,6 +82,9 @@ final class SpokenTextRevealer {
     private weak var view: PastingTextView?
     private let before: String
     private let after: String
+    /// `before` and `after` as the field shows them.
+    private let shownBefore: NSAttributedString
+    private let shownAfter: NSAttributedString
     private var reveal: SpokenTextReveal
     private var link: CADisplayLink?
     private let onDraw: (String) -> Void
@@ -104,7 +107,8 @@ final class SpokenTextRevealer {
     static let cancelled: CGFloat = 0.32
     static let cancelFade: TimeInterval = 0.2
 
-    /// `onDraw` gets the field's whole text each time it changes.
+    /// `before` and `after` are the draft around the words. `onDraw` gets the
+    /// whole draft each time it changes.
     init(view: PastingTextView, before: String, after: String, onDraw: @escaping (String) -> Void) {
         self.view = view
         self.before = before
@@ -112,6 +116,8 @@ final class SpokenTextRevealer {
         self.onDraw = onDraw
         font = view.font ?? .preferredFont(forTextStyle: .body)
         color = view.textColor ?? .label
+        shownBefore = DeviceBlock.shown(before, font: font, color: color, traits: view.traitCollection)
+        shownAfter = DeviceBlock.shown(after, font: font, color: color, traits: view.traitCollection)
         reveal = SpokenTextReveal(instant: UIAccessibility.isReduceMotionEnabled)
     }
 
@@ -152,7 +158,7 @@ final class SpokenTextRevealer {
         // The draft keeps every word heard, even when the field is already gone.
         onDraw(words)
         guard let view else { return }
-        view.text = words
+        view.draft = words
         view.font = font
         view.textColor = color
         view.typingAttributes = [.font: font, .foregroundColor: color]
@@ -174,11 +180,13 @@ final class SpokenTextRevealer {
         guard let view else { return }
         let now = CACurrentMediaTime()
         let shownText = reveal.shownText
-        let text = NSMutableAttributedString(string: before + shownText + after, attributes: [.font: font, .foregroundColor: color])
+        let text = NSMutableAttributedString(attributedString: shownBefore)
+        text.append(NSAttributedString(string: shownText, attributes: [.font: font, .foregroundColor: color]))
+        text.append(shownAfter)
         // Only the newest few characters are still fading: they appear in
         // order, so they are a run at the end of what shows, and each gets
         // its own shade while the rest keep the text color.
-        let start = (before as NSString).length
+        let start = shownBefore.length
         let wordsEnd = start + (shownText as NSString).length
         if holding {
             let dim = UIColor(Palette.sub)
@@ -201,6 +209,6 @@ final class SpokenTextRevealer {
         if holding, view.isScrollEnabled {
             UIView.performWithoutAnimation { view.scrollRangeToVisible(NSRange(location: wordsEnd, length: 0)) }
         }
-        onDraw(text.string)
+        onDraw(before + shownText + after)
     }
 }

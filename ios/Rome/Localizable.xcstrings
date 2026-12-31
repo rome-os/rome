@@ -8141,6 +8141,16 @@
         }
       }
     },
+    "This device" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此设备"
+          }
+        }
+      }
+    },
     "This iPhone" : {
       "localizations" : {
         "zh-Hans" : {
@@ -10317,6 +10327,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无法加载此页面"
+          }
+        }
+      }
+    },
+    "Choose a device" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择设备"
           }
         }
       }

@@ -8,6 +8,7 @@ import SwiftUI
 /// its chat it stays a plain field without voice input or Stop: the call's
 /// controls are in the chat's header (`VoiceConversationCard`).
 struct Composer: View {
+    /// The draft. A device picked with `@` is its link here and one block in the field.
     @Binding var text: String
     let placeholder: String
     /// Set when `placeholder` names something: a long name is shortened to fit.
@@ -20,6 +21,9 @@ struct Composer: View {
     /// The chat's model, which the open field names and changes; nil where it
     /// picks none: a task chat, and a new chat before its first message.
     var model: ChatModel? = nil
+    /// The guardian's devices, which `@` offers; nil where the chat takes none:
+    /// a task chat.
+    var devices: ChatDevicesStore? = nil
     /// The instance's voice input; nil (demo data, previews) shows no control.
     var voiceInput: VoiceInputService? = nil
     /// The chat this field writes in, so voice input stopped by leaving it
@@ -53,6 +57,7 @@ struct Composer: View {
     /// `ComposerModelPanel` is open over the field.
     @State private var choosingModel = false
     @State private var place = ComposerPlace()
+    @State private var mention = DeviceMention()
     /// Under the screen's top edge and over the field, for `ComposerModelPanel`.
     private var roomAbove: CGFloat {
         place.field.minY - (Self.window?.safeAreaInsets.top ?? 0) - 16
@@ -60,6 +65,8 @@ struct Composer: View {
     private static var window: UIWindow? {
         UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
     }
+    /// The page of devices has some to show, for the `@` just typed.
+    private var canChooseDevice: Bool { mention.at != nil && !(devices?.devices ?? []).isEmpty }
     /// Only the open field shows the model: a resting one stays plain.
     private var showsModel: Bool { model != nil && usesRows && !voice.active && !callHere && !press.motion.aloft }
     @State private var multiline = false
@@ -229,6 +236,16 @@ struct Composer: View {
             }
             .alignmentGuide(.top) { $0[.bottom] + 8 }
             .animation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.26, extraBounce: 0.08), value: choosingModel)
+        }
+        // Read only for an `@` just typed, and while the page is open.
+        .task(id: mention.at != nil) { if mention.at != nil { await devices?.watch() } }
+        .onChange(of: canChooseDevice) { _, can in if can, focused, onScreen, !voice.active { mention.choosing = true } }
+        .sheet(isPresented: $mention.choosing, onDismiss: { mention.at = nil; focused = true }) {
+            if let devices {
+                DevicePicker(store: devices) { device in
+                    if let at = mention.at { textHandle.pick(device, at: at) }
+                }
+            }
         }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place.field = $0 }
         .onChange(of: showsModel) { _, shows in if !shows { choosingModel = false } }
@@ -422,6 +439,7 @@ struct Composer: View {
                 call?.edited(in: conversationKey)
                 hint = nil
             },
+            onAt: { if devices != nil, !mention.choosing { mention.at = $0 } },
             expanded: expanded && !holding,
             compactWidth: compactWidth,
             onMeasure: { multiple, height, overflow in

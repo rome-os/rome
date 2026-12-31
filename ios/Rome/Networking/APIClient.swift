@@ -51,7 +51,7 @@ final class APIClient: Sendable {
     private let renew: (@Sendable () async -> Bool)?
     /// This phone's rome-node device id, sent with each message the guardian
     /// sends, so a live read asks this phone. Nil without a Cloud sign-in.
-    private let deviceId: String?
+    let deviceId: String?
 
     /// `configuration`: tests pass one with a stub protocol.
     init(origin: URL, token: @escaping @Sendable () -> String?, cookieName: @escaping @Sendable () -> String = { InstanceSession.guardianCookie }, configuration: URLSessionConfiguration = .default, onUnauthorized: @escaping @Sendable () -> Void = {}, renew: (@Sendable () async -> Bool)? = nil, deviceId: String? = nil) {

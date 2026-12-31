@@ -54,19 +54,21 @@ private struct BubbleMenuItems: View {
     let onSelect: (() -> Void)?
     @Environment(\.today) private var today
     @Environment(\.sharesMessages) private var sharesMessages
+    /// The text outside this chat, where a device link reads as its name.
+    private var copied: String { DeviceLink.plain(text) }
 
     var body: some View {
         // Read, so the header's "Today" follows the day.
         let _ = today
         if let problem = menu.problem {
             // Not sent, so there is nothing to reply to or share yet.
-            SendProblemItems(problem: problem, text: text)
+            SendProblemItems(problem: problem, text: copied)
         } else {
         Section {
             if let onReply = menu.onReply {
                 Button(action: onReply) { Label("Reply", systemImage: "arrowshape.turn.up.left") }
             }
-            CopyButton(text: text)
+            CopyButton(text: copied)
             if let onSelect {
                 Button(action: onSelect) { Label("Select", systemImage: "selection.pin.in.out") }
             }
@@ -74,7 +76,7 @@ private struct BubbleMenuItems: View {
                 if let onShare = menu.onShare {
                     Button(action: onShare) { Label("Share", systemImage: "square.and.arrow.up") }
                 } else {
-                    ShareLink(item: text) { Label("Share", systemImage: "square.and.arrow.up") }
+                    ShareLink(item: copied) { Label("Share", systemImage: "square.and.arrow.up") }
                 }
             }
         } header: {
@@ -175,7 +177,7 @@ struct UserBubble: View {
         VStack(alignment: .trailing, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 if let problem {
-                    SendProblemIcon(problem: problem, text: text)
+                    SendProblemIcon(problem: problem, text: DeviceLink.plain(text))
                 }
                 VStack(alignment: .trailing, spacing: 6) {
                     if !photos.isEmpty {
@@ -276,8 +278,19 @@ struct UserBubble: View {
         wordsView(words, first: true, last: true)
     }
 
+    /// Shown as written, with a device named in it as its chip.
+    @ViewBuilder private func sent(_ words: String) -> some View {
+        if words.contains(DeviceLink.prefix) {
+            let fill = Color.white.opacity(0.18)
+            let text = MarkdownParser.sent(words, size: TaskMarkStyle.forText(16, dynamicTypeSize).size, color: .white, fill: fill)
+            if #available(iOS 18.0, *) { text.textRenderer(TaskChipRenderer(fill: fill)) } else { text }
+        } else {
+            Text(words)
+        }
+    }
+
     private func wordsView(_ words: String, first: Bool, last: Bool) -> some View {
-        Text(words)
+        sent(words)
             .romeFont(16)
             .lineSpacing(5)
             .foregroundStyle(.white)
@@ -287,7 +300,7 @@ struct UserBubble: View {
             .overlay(alignment: .topLeading) {
                 if selection?.isSelecting(row: rowID, text: text) == true {
                     SelectableTextView(
-                        text: SelectableText.invisible(SelectableText.plain(words, style: SelectableTextStyle(color: .white, dynamicTypeSize: dynamicTypeSize))),
+                        text: SelectableText.invisible(SelectableText.sent(words, style: SelectableTextStyle(color: .white, dynamicTypeSize: dynamicTypeSize))),
                         start: SelectionStart(point: selection?.target?.point, first: first, last: last), tint: .white)
                 }
             }
