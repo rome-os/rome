@@ -1,5 +1,6 @@
 // Registers every built-in kind of connection at boot through `registerBuiltinConnections`.
 
+import type { ConnectionApi } from "../apps/platform-requests.js";
 import type { EmailAdapter } from "../connections/kinds/email/email.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { SettingsRepository } from "../db/repositories/settings.js";
@@ -57,6 +58,8 @@ export interface BuiltinConnectionDeps {
   whatsAppSyncSinkOf: (accountId: string) => WhatsAppSyncSink;
   /** The commands a Discord Connection's bot offers. */
   discordCommandsOf?: (connectionId: string) => Commands;
+  /** Given the REST API of each bot the guardian brought, by its connection's id. */
+  discordApis?: Map<string, ConnectionApi>;
   /** Rome Cloud mail client for the Email adapter. */
   mailProvider: MailProvider;
   /** Optional email dep mirrored from index.ts (whoami resolver). */
@@ -97,6 +100,7 @@ export function registerBuiltinConnections(
     {
       messaging: discordMessaging({
         chatSettings: deps.chatSettings,
+        apis: deps.discordApis,
         ...(deps.discordCommandsOf ? { commandsOf: deps.discordCommandsOf } : {}),
       }),
     },

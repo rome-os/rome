@@ -589,7 +589,6 @@ describe("GET /connections", () => {
           needsRomeCloud: true,
           grant: "user",
           auth: pasted(),
-          capabilities: {},
         });
       }
 
@@ -612,7 +611,6 @@ describe("GET /connections", () => {
       needsRomeCloud: false,
       grant: "bot",
       auth: pasted(),
-      capabilities: {},
     });
     const offered = async () => {
       const { connections } = await (await makeApp(registry).request("/connections")).json();
@@ -636,7 +634,6 @@ describe("GET /connections", () => {
         needsRomeCloud: false,
         grant: "bot",
         auth: pasted(),
-        capabilities: {},
       });
     }
     await registry.connect("github", "GitHub");
@@ -662,7 +659,6 @@ describe("GET /connections", () => {
         needsRomeCloud: true,
         grant: "user",
         auth: pasted(),
-        capabilities: {},
       });
       await registry.connect("github", "GitHub");
 

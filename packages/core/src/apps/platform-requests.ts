@@ -39,6 +39,10 @@ export type ConnectionApiResult =
   | { response: ConnectionApiResponse; error?: never }
   | { response?: never; error: ConnectionApiFailure };
 
+/** Runs a request as one account of the platform. It rejects when the platform refuses the
+ *  account's credential. */
+export type ConnectionApi = (request: ConnectionApiRequest) => Promise<ConnectionApiResult>;
+
 const PROTECTED_REQUEST_HEADERS = new Set([
   "authorization",
   "host",

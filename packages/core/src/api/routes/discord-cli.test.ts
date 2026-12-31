@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { DiscordBrokerRequest } from "@rome/api-types/discord-broker";
 import { Effect } from "effect";
 import { NO_EVENTS } from "../../test/no-events.js";
-import type { ConnectionApiResult } from "../../apps/platform-requests.js";
+import type { ConnectionApi, ConnectionApiResult } from "../../apps/platform-requests.js";
 import type { ConnectionState } from "../../connections/types.js";
 import { CredentialRejected } from "../../connections/errors.js";
 import { settled } from "../../connections/actor/messaging-client.js";
@@ -21,7 +21,7 @@ const SETUP_KEYS = {
 } as const;
 
 function appWith(
-  execute?: (request: unknown) => Promise<ConnectionApiResult>,
+  execute?: ConnectionApi,
   opts: {
     activeSetup?: "new" | "existing";
     botState?: ConnectionState;
@@ -29,6 +29,7 @@ function appWith(
 ) {
   return discordCliRoutes(
     {
+      discordApis: new Map(execute ? [["discord-1", execute]] : []),
       setupManager: opts.activeSetup
         ? ({
             activeFor: (idOrKind: string, grant: string) =>
@@ -43,20 +44,8 @@ function appWith(
                   ? [
                       {
                         id: "discord-1",
-                        isUnlocked: (capability: string) => capability === "act" && !!execute,
+                        isUnlocked: (capability: string) => capability === "chat" && !!execute,
                         state: () => opts.botState ?? null,
-                        act: execute
-                          ? {
-                              operations: () => [
-                                {
-                                  name: "discord.api.request",
-                                  description: "Execute a Discord REST request",
-                                  inputSchema: {},
-                                },
-                              ],
-                              invoke: ({ input }: { input?: unknown }) => execute(input),
-                            }
-                          : null,
                       },
                     ]
                   : [],
@@ -117,7 +106,7 @@ describe("Discord CLI loopback broker routes", () => {
     });
   });
 
-  it("reports a credential rejection from the current Discord Act", async () => {
+  it("reports a credential rejection from the bot", async () => {
     const response = await appWith(async () => {
       throw new CredentialRejected({ grant: "bot" });
     }).request("/_internal/discord/auth");
@@ -251,23 +240,27 @@ describe("Discord CLI loopback broker routes", () => {
   });
 
   describe("with two Discord bots", () => {
-    const bot = (id: string, invoked: string[], connectionKind = "discord") => ({
+    const bot = (id: string, connectionKind = "discord") => ({
       id,
       connectionKind,
       isUnlocked: () => true,
-      act: {
-        operations: () => [{ name: "discord.api.request" }],
-        invoke: async () => {
-          invoked.push(id);
-          return { response: { status: 200, headers: {}, body: { id } } };
-        },
-      },
     });
+    const apisOf = (invoked: string[], ids = ["conn-1", "conn-2"]) =>
+      new Map(
+        ids.map((id) => [
+          id,
+          async () => {
+            invoked.push(id);
+            return { response: { status: 200, headers: {}, body: { id } } };
+          },
+        ]),
+      );
     const twoBots = (invoked: string[]) =>
       discordCliRoutes(
         {
+          discordApis: apisOf(invoked),
           connectionRegistry: {
-            find: () => [bot("conn-1", invoked), bot("conn-2", invoked)],
+            find: () => [bot("conn-1"), bot("conn-2")],
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
           channelRecords: {
             byId: (id: string) =>
@@ -306,13 +299,14 @@ describe("Discord CLI loopback broker routes", () => {
           });
         },
       };
-      const app = bot("app-1", invoked, "discord_app");
+      const app = bot("app-1", "discord_app");
       const routes = discordCliRoutes(
         {
           connections,
+          discordApis: apisOf(invoked),
           connectionRegistry: {
             find: (kind: string) =>
-              kind === "discord_app" ? [app] : kind === "discord" ? [bot("conn-1", invoked)] : [],
+              kind === "discord_app" ? [app] : kind === "discord" ? [bot("conn-1")] : [],
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
           channelRecords: {
             byId: (id: string) =>
@@ -360,8 +354,9 @@ describe("Discord CLI loopback broker routes", () => {
             activeFor: (idOrKind: string, grant: string) =>
               idOrKind === "discord" && grant === "bot" ? "setup-1" : null,
           } as NonNullable<ApiDeps["setupManager"]>,
+          discordApis: apisOf(invoked),
           connectionRegistry: {
-            find: () => [bot("conn-1", invoked)],
+            find: () => [bot("conn-1")],
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
           channelRecords: {
             byId: () => ({ connectionKind: "discord", connectionId: null }) as never,
@@ -420,7 +415,7 @@ describe("Discord CLI loopback broker routes", () => {
           connectionRegistry: {
             find: (kind: string) =>
               kind === "discord_app"
-                ? [{ id: "app-1", connectionKind: kind, isUnlocked: () => true, act: {} }]
+                ? [{ id: "app-1", connectionKind: kind, isUnlocked: () => true }]
                 : [],
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
         },
@@ -455,7 +450,7 @@ describe("Discord CLI loopback broker routes", () => {
           connectionRegistry: {
             find: (kind: string) =>
               kind === "discord_app"
-                ? [{ id: "app-1", connectionKind: kind, isUnlocked: () => true, act: {} }]
+                ? [{ id: "app-1", connectionKind: kind, isUnlocked: () => true }]
                 : [],
           } as unknown as NonNullable<ApiDeps["connectionRegistry"]>,
         },

@@ -40,12 +40,6 @@ export type ProfileRecord = Record<string, unknown>;
 // the message contract; do not invent a new shape now).
 export type { ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
 
-export interface OperationCall {
-  operation: string;
-  input?: unknown;
-}
-export type OperationResult = unknown;
-
 export interface OperationDescriptor {
   name: string;
   description: string;
@@ -62,9 +56,8 @@ export interface OperationDescriptor {
 
 /** Caller-facing Act handle. Outbound-only and synchronous. */
 export interface Act {
-  invoke(call: OperationCall): Promise<OperationResult>;
   /** Runs one of the tools its adapter names (service-adapter.ts). */
-  readonly callTool?: (
+  readonly callTool: (
     name: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
@@ -309,16 +302,6 @@ export class NotRecordedInTime extends DeliveryRefused {
   }
 }
 
-/** Builder-side Act implementation of a kind that has no `adapter` yet. */
-export interface Actor {
-  /** Fails with `CredentialRejected` when the platform refuses the credential.
-   *  An interrupt ends the wait, and a request already sent may still finish. */
-  invoke?(call: OperationCall): Effect.Effect<OperationResult, Error>;
-  /** Ends the calls that must not outlive this credential epoch. Run once,
-   *  when the epoch is torn down. Stateless actors may omit it. */
-  readonly close?: Effect.Effect<void>;
-}
-
 /** The chat settings a kind's adapter reads and writes for its own chats,
  *  as in-chat commands do, and tells of the chats it sees. */
 export type ChatSettingsPort = ChatSettingsControl & {
@@ -435,9 +418,4 @@ interface KindDeclaration {
    *  such as two bots of one name. Unique within the service. Absent, it is the
    *  name the profile shows. */
   accountText?(record: ProfileRecord): string | undefined;
-  capabilities?: Partial<{
-    actor: {
-      build(cred: Credential, kit: RuntimeKit): Actor;
-    };
-  }>;
 }
