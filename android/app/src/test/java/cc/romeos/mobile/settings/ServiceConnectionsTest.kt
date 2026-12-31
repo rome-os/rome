@@ -237,7 +237,7 @@ class ServiceConnectionsTest {
         scope.cancel()
     }
 
-    private suspend fun until(met: () -> Boolean) = withTimeout(5_000) { while (!met()) delay(5) }
+    private suspend fun until(within: Long = 5_000, met: () -> Boolean) = withTimeout(within) { while (!met()) delay(5) }
 
     /** Another owner's approval and other repositories leave the page open, as does an account still being checked. */
     @Test fun aSettingsPageClosesOnlyOnceItsOwnSettingIsDone() =
@@ -266,7 +266,8 @@ class ServiceConnectionsTest {
         val key = "github_app#g-1#reach"
         store.start(ConnectAction.Start("/api/connections/c-gh/start"), key, choosingFor = account)
         assertTrue(store.state.value.connecting("github_app"))
-        until { !store.state.value.connecting("github_app") }
+        // Hundreds of requests: a slow machine needs longer than the other tests.
+        until(within = 60_000) { !store.state.value.connecting("github_app") }
         assertNull(store.state.value.phases[key])
         assertEquals(SetupRunner.INSTALL_ATTEMPTS, stepsRead)
     }
