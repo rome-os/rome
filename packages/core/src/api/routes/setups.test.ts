@@ -78,7 +78,6 @@ const setupFn: SetupFn = (interact) =>
     return {
       credential: { material: { token }, expiresAt: "never" },
       profile: { botId: token, botUsername: "rome" },
-      connectedBy: { id: "guardian-1" },
       summary: { title: "Connected", body: ["Your bot is live."] },
     };
   });
@@ -90,7 +89,7 @@ function harness() {
   const fixture = makePasteTalk();
   fixture.descriptor.connectionKind = "fake-telegram";
   fixture.descriptor.auth.setup = setupFn;
-  registry.register(fixture.descriptor);
+  registry.register(fixture.descriptor, fixture);
   const manager = new SetupManager({ registry, participant: ownAccountConnected() });
   const deps = {
     db,
@@ -672,18 +671,6 @@ describe("a new connection of a connected kind", () => {
       headers: SAME_ORIGIN,
     });
 
-    expect(registry.find("fake-telegram")).toHaveLength(1);
-  });
-
-  it("refuses a new account of a deprecated kind before the guardian gives anything", async () => {
-    const { app, registry } = harness();
-    const first = await start(app);
-    await submitInput(app, first.json.cid, "good");
-    const descriptor = registry.getDescriptor("fake-telegram");
-    if (descriptor) descriptor.deprecated = true;
-
-    const { res } = await start(app, "fake-telegram");
-    expect(res.status).toBe(409);
     expect(registry.find("fake-telegram")).toHaveLength(1);
   });
 });

@@ -30,7 +30,7 @@ describe("where Rome listens, from the dashboard", () => {
       {
         id: "c1",
         connectionKind: "divided",
-        link: "own_account",
+        whose: "rome",
         client: {
           send: async () => ({ messageId: "sent" }),
           spaces: {

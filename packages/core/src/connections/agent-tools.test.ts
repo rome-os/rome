@@ -439,7 +439,7 @@ describe("where Rome listens", () => {
         {
           id: "conn-discord",
           connectionKind: "discord_app",
-          link: "own_account",
+          whose: "rome",
           client: {
             send,
             spaces: {
@@ -454,11 +454,11 @@ describe("where Rome listens", () => {
         {
           id: "conn-slack",
           connectionKind: "slack",
-          link: "own_account",
+          whose: "rome",
           client: { send },
           works: () => false,
         },
-        { id: "conn-mine", connectionKind: "telegram_user", link: "delegate", client: { send } },
+        { id: "conn-mine", connectionKind: "telegram_user", whose: "person", client: { send } },
       ]),
       (id) => ({ platform: id, id: `${id}-account` }),
     );

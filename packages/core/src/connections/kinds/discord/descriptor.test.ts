@@ -112,13 +112,14 @@ rs.mock("./discord.js", () => ({
 }));
 
 // Import AFTER the mock is registered.
-const { makeDiscordDescriptor } = await import("./descriptor.js");
+const { discordMessaging, makeDiscordDescriptor } = await import("./descriptor.js");
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 const deps = {
+  botOf: () => undefined,
   chatSettings: {} as never,
 };
 
@@ -138,12 +139,9 @@ function buildTalker(startError: unknown = null): {
   start: () => void;
 } {
   fakeState.startError = startError;
-  const desc = makeDiscordDescriptor(deps);
+  const messaging = discordMessaging(deps);
   const talker = driven(
-    desc.capabilities.messaging!.createClient(
-      validCred(),
-      fakeKit({ connectionId: "discord-test" }).kit,
-    ),
+    messaging.createClient(validCred(), fakeKit({ connectionId: "discord-test" }).kit),
   );
   const faults: ReceiveFault[] = [];
   return {
@@ -198,11 +196,8 @@ describe("discord descriptor shape", () => {
   it("hands each Connection's bot the commands made for that Connection", async () => {
     const commands = { list: [], ran: async () => "", suggest: async () => [] };
     const commandsOf = rs.fn(() => commands);
-    const desc = makeDiscordDescriptor({ ...deps, commandsOf });
-    desc.capabilities.messaging!.createClient(
-      validCred(),
-      fakeKit({ connectionId: "discord-test" }).kit,
-    );
+    const messaging = discordMessaging({ ...deps, commandsOf });
+    messaging.createClient(validCred(), fakeKit({ connectionId: "discord-test" }).kit);
 
     expect(commandsOf).toHaveBeenCalledWith("discord-test");
     expect(fakeState.lastConfig?.commands).toBe(commands);
@@ -401,7 +396,7 @@ describe("discord descriptor shape", () => {
   it("exposes Discord REST through Act", async () => {
     const desc = makeDiscordDescriptor(deps);
     const actor = acting(
-      desc.capabilities.actor!.build(validCred(), fakeKit({ connectionId: "discord-test" }).kit),
+      desc.capabilities!.actor!.build(validCred(), fakeKit({ connectionId: "discord-test" }).kit),
     );
     const request: ConnectionApiRequest = {
       method: "GET",
@@ -424,7 +419,7 @@ describe("discord descriptor shape", () => {
       response: { status: 401, headers: {}, body: { message: "Unauthorized" } },
     };
     const actor = acting(
-      makeDiscordDescriptor(deps).capabilities.actor!.build(
+      makeDiscordDescriptor(deps).capabilities!.actor!.build(
         validCred(),
         fakeKit({ connectionId: "discord-test" }).kit,
       ),
@@ -450,12 +445,9 @@ describe("discord descriptor shape", () => {
 
 describe("discord inbound delivery", () => {
   it("delivers the transport's message as it is, field for field", async () => {
-    const desc = makeDiscordDescriptor(deps);
+    const messaging = discordMessaging(deps);
     const talker = driven(
-      desc.capabilities.messaging!.createClient(
-        validCred(),
-        fakeKit({ connectionId: "discord-test" }).kit,
-      ),
+      messaging.createClient(validCred(), fakeKit({ connectionId: "discord-test" }).kit),
     );
     const delivered: connections.Message[] = [];
     talker.start(
@@ -557,6 +549,7 @@ describeMessagingAdapter("discord", () => {
   let id = 0;
   return {
     descriptor: makeDiscordDescriptor(deps),
+    messaging: discordMessaging(deps),
     credential: validCred(),
     profile: { botId: "bot-1", botUsername: "rome" },
     chatId: "channel-1" as ChatId,

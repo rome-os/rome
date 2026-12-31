@@ -55,17 +55,13 @@ import { ChannelRecordsRepository } from "../../db/repositories/channel-records.
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
 import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
-import { offersKind } from "../../connections/offered-kinds.js";
+import { isUnlisted, offersKind } from "../offered-kinds.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
+import type { MessagingAdapter } from "../../connections/messaging/adapter.js";
 import type { ChatSettingField, ChatSettings } from "@rome-os/app-runtime";
-import {
-  UNDECLARED_CHAT_RULES,
-  asChatSettings,
-  effectiveChatRules,
-  offeredChatRules,
-} from "../../chat-settings/rules.js";
+import { asChatSettings, effectiveChatRules, offeredChatRules } from "../../chat-settings/rules.js";
 
 /** What a connection lets Rome do, by capability. A connection watches
  *  nothing itself: the Concierge's list overlays what a provider watches. */
@@ -198,7 +194,7 @@ export interface ConnectionView
  *  its status with them. */
 type ConnectionViewBase = Omit<
   ConnectionView,
-  "status" | "install" | "notionPages" | "checking" | "communities"
+  "status" | "install" | "notionPages" | "checking" | "communities" | "settingsToCheck" | "chatLink"
 >;
 
 /** Per-grant extras for the detail view — grant envelope fields the list
@@ -220,13 +216,10 @@ function connectHint(
   if (!isOAuthProvider(connectionKind)) return null;
   // A broken connection is repaired, not started over: the link says so. Beside an
   // account that works it adds another, and has the provider ask which one.
-  const link = createRomeCloudOAuthStartUrl(connectionKind, {
-    reconnect: state !== null,
-  });
   return {
-    url: link.connectUrl,
-    available: link.available,
-    unavailableReason: link.unavailableReason,
+    url: createRomeCloudOAuthStartUrl(connectionKind, { reconnect: state !== null }),
+    available: true,
+    unavailableReason: null,
   };
 }
 
@@ -248,15 +241,14 @@ function accountView(
 }
 
 /** The chat rules a kind offers, or none for a kind that has no chats. */
-function chatRulesOfKind(descriptor: ConnectionDescriptor | null): ChatSettingField[] {
-  return descriptor?.capabilities.messaging ? offeredChatRules(descriptor.chatRules) : [];
+function chatRulesOfKind(messaging: MessagingAdapter | null): ChatSettingField[] {
+  return messaging ? offeredChatRules(messaging.chatRules) : [];
 }
 
 /** What a kind's group chats run on where nobody set a value, or null for a
  *  kind that has no chats. */
-function chatRuleDefaultsOfKind(descriptor: ConnectionDescriptor | null): ChatSettings | null {
-  if (!descriptor?.capabilities.messaging) return null;
-  return asChatSettings(effectiveChatRules(descriptor.chatRules ?? UNDECLARED_CHAT_RULES, {}));
+function chatRuleDefaultsOfKind(messaging: MessagingAdapter | null): ChatSettings | null {
+  return messaging ? asChatSettings(effectiveChatRules(messaging.chatRules, {})) : null;
 }
 
 function buildConnectionView(
@@ -268,16 +260,10 @@ function buildConnectionView(
   agent: string | null,
 ): ConnectionViewBase {
   const revive = registry.getDescriptor(conn.connectionKind)?.reviveProfile;
-  const link = registry.getDescriptor(conn.connectionKind)?.link ?? null;
+  const link = accountLinkOf(registry)(conn.connectionKind);
   const account = accountView(registry.getDescriptor(conn.connectionKind), record);
   const grants = conn.auth.grants();
   const descriptor = registry.getDescriptor(conn.connectionKind);
-  const settingsToCheck =
-    record?.profile && descriptor?.settingsToCheck
-      ? descriptor.settingsToCheck(record.profile)
-      : [];
-  const chatLink =
-    record?.profile && descriptor?.chatLinkOf ? descriptor.chatLinkOf(record.profile) : null;
 
   const display: Record<GrantName, GrantDisplayView | null> = {};
   for (const name of Object.keys(grants)) {
@@ -323,10 +309,8 @@ function buildConnectionView(
     // Null means silent, so a connection kind that takes no link reports none.
     agent: link === null ? undefined : agent,
     link,
-    chatRules: chatRulesOfKind(registry.getDescriptor(conn.connectionKind)),
-    chatRuleDefaults: chatRuleDefaultsOfKind(registry.getDescriptor(conn.connectionKind)),
-    ...(settingsToCheck.length > 0 ? { settingsToCheck } : {}),
-    ...(chatLink ? { chatLink } : {}),
+    chatRules: chatRulesOfKind(registry.messagingOf(conn.connectionKind)),
+    chatRuleDefaults: chatRuleDefaultsOfKind(registry.messagingOf(conn.connectionKind)),
   };
 }
 
@@ -370,6 +354,7 @@ async function serializeConnection(
  *  unauthorized, every declared capability needs-auth — without writing a row:
  *  minting stays in the connect setup. */
 function placeholderView(
+  registry: ConnectionRegistry,
   connectionKind: string,
   descriptor: ConnectionDescriptor,
   setupOf: SetupLookup,
@@ -377,10 +362,10 @@ function placeholderView(
   const grants: Record<GrantName, GrantState> = { [descriptor.grant]: "unauthorized" };
   const display: Record<GrantName, GrantDisplayView | null> = { [descriptor.grant]: null };
 
-  const capStatus = (kind: "messaging" | "actor"): CapabilityStatus => {
-    const cap =
-      descriptor.capabilities[kind] ?? (kind === "actor" ? descriptor.adapter : undefined);
-    if (!cap) return { state: "unsupported" };
+  const messaging = registry.messagingOf(connectionKind);
+
+  const capStatus = (has: unknown): CapabilityStatus => {
+    if (!has) return { state: "unsupported" };
     return { state: "needs-auth", missingGrants: [descriptor.grant] };
   };
 
@@ -393,8 +378,8 @@ function placeholderView(
     grants,
     display,
     capabilities: wireCapabilities({
-      chat: capStatus("messaging"),
-      act: capStatus("actor"),
+      chat: capStatus(messaging),
+      act: capStatus(descriptor.capabilities?.actor ?? descriptor.adapter),
     }),
     connect: connectHint(descriptor, connectionKind, null),
     connectsThrough: connectsThrough(connectionKind),
@@ -402,9 +387,9 @@ function placeholderView(
     channel: null,
     platform: null,
     account: null,
-    link: descriptor.link ?? null,
-    chatRules: chatRulesOfKind(descriptor),
-    chatRuleDefaults: chatRuleDefaultsOfKind(descriptor),
+    link: accountLinkOf(registry)(connectionKind),
+    chatRules: chatRulesOfKind(messaging),
+    chatRuleDefaults: chatRuleDefaultsOfKind(messaging),
   };
 }
 
@@ -426,7 +411,7 @@ async function placeholderViews(
     .filter((_, index) => offered[index])
     .map((connectionKind) => {
       const descriptor = registry.getDescriptor(connectionKind);
-      return descriptor ? placeholderView(connectionKind, descriptor, setupOf) : null;
+      return descriptor ? placeholderView(registry, connectionKind, descriptor, setupOf) : null;
     })
     .filter((view): view is ConnectionViewBase => view !== null);
 }
@@ -533,10 +518,15 @@ async function finishConnectionViews(
       view.state === "working" &&
       (view.install?.installations === null || accountChecking(view.id));
     const communities = accountCommunities(view.id);
+    const account = connectionOf(view.id)?.accountStatus();
+    const settingsToCheck = account?.settingsToCheck?.() ?? [];
+    const chatLink = account?.chatLink?.();
     return {
       ...view,
       ...(checking ? { checking: true as const } : {}),
       ...(communities.length > 0 ? { communities } : {}),
+      ...(settingsToCheck.length > 0 ? { settingsToCheck } : {}),
+      ...(chatLink ? { chatLink } : {}),
       status: connectionStatus({
         grant: view.state,
         accountUnknown: view.accountUnknown === true,
@@ -587,7 +577,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
           return addsByUrl && has && !added.open;
         },
         finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
-      }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
+      }).filter((entry) => !isUnlisted(entry.kind)),
       ...(await otherKinds).flat(),
     ];
     // What each kind does is written here, in the reader's language, so no

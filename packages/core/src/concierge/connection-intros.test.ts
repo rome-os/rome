@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@rstest/core";
 import { GUARDIAN_OWNER } from "../webchat/owner.js";
 import { type ConnectedAccount, ConnectionIntros } from "./connection-intros.js";
+import { MAIL_FOLLOWED, MAIL_NOT_FOLLOWED } from "./mail-intro.js";
 import type { ConciergeFollowing } from "./service-follows.js";
 
 type SourceStatus = "ready" | "waiting" | "none";
@@ -237,11 +238,8 @@ describe("automatic mail alerts", () => {
       label: "Gmail",
       accountKey: "google:me@example.com",
       connectionId,
-      autoFollow: {
-        kinds: { new_mail: true },
-        intro: { en: "Alerts are on.", "zh-CN": "提醒已开。" },
-        failed: { en: "Alerts are off.", "zh-CN": "提醒没开。" },
-      },
+      mail: true,
+      intro: undefined,
       ...more,
     });
 
@@ -260,7 +258,7 @@ describe("automatic mail alerts", () => {
         GUARDIAN_OWNER,
       ],
     ]);
-    expect(s.said).toEqual([["main", "Gmail 已连接。提醒已开。"]]);
+    expect(s.said).toEqual([["main", `Gmail 已连接。${MAIL_FOLLOWED["zh-CN"]}`]]);
   });
 
   it("leaves alerts alone on a reconnect, and turns them on again for a new connection", async () => {
@@ -283,7 +281,7 @@ describe("automatic mail alerts", () => {
       const s = setup(options);
       expect(await s.intros.connected(gmail("mail-1", { fromChat: "topic" }))).toBe("intro");
       expect(s.follows).toEqual([]);
-      expect(s.said).toEqual([["topic", "Gmail is connected. Alerts are off."]]);
+      expect(s.said).toEqual([["topic", `Gmail is connected. ${MAIL_NOT_FOLLOWED.en}`]]);
     }
   });
 
@@ -295,7 +293,7 @@ describe("automatic mail alerts", () => {
       waits: { tell: 1000, ready: 1000, poll: 1 },
     });
     await s.intros.connected(gmail());
-    expect(s.said).toEqual([["main", "Gmail is connected. Alerts are on."]]);
+    expect(s.said).toEqual([["main", `Gmail is connected. ${MAIL_FOLLOWED.en}`]]);
   });
 
   it("says nothing once the account was disconnected during the wait or the follow", async () => {

@@ -112,7 +112,6 @@ describe("an own-account connect on a Rome set up through onboarding", () => {
       Effect.succeed({
         credential: { material: { token: "t" }, expiresAt: "never" },
         profile: { botId: id },
-        connectedBy: { id },
       });
 
   it("lets a message from that account in as the guardian, writing no row to `persons`", async () => {
@@ -128,8 +127,11 @@ describe("an own-account connect on a Rome set up through onboarding", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
-    const { descriptor } = makePasteTalk();
-    registry.register({ ...descriptor, auth: { ...descriptor.auth, setup: signedInAs("self-7") } });
+    const { descriptor, messaging } = makePasteTalk({ whose: "person" });
+    registry.register(
+      { ...descriptor, auth: { ...descriptor.auth, setup: signedInAs("self-7") } },
+      { messaging },
+    );
     const manager = new SetupManager({ registry, participant: ownAccountConnected() });
     const started = await manager.start({ connectionKind: descriptor.connectionKind }, "bot");
     expect((await manager.provideInput(started.cid, {}))?.state.status).toBe("done");

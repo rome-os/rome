@@ -181,6 +181,24 @@ function whatItDoes({ name, title, description = "" }: ServiceTool): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** How many of its tools the sentence for agents names. */
+const MOST_NAMED = 5;
+/** A name that is an identifier, so no sentence of the service's passes as Rome's. */
+const PLAIN_NAME = /^[\w./-]{1,64}$/;
+
+/** What an added service lets Rome do, for agents (`agentSummary`). Every agent turn
+ *  reads it, so of the service's own words it holds only plain tool names. */
+function summaryOf(tools: readonly ServiceTool[]): string {
+  if (tools.length === 0) return "A service the guardian added, which has no tools.";
+  const named = tools
+    .map(({ name }) => name)
+    .filter((name) => PLAIN_NAME.test(name))
+    .slice(0, MOST_NAMED);
+  const rest = tools.length - named.length;
+  const list = [...named, ...(rest > 0 ? [`${rest} ${named.length > 0 ? "more" : "in all"}`] : [])];
+  return `A service the guardian added. Tools across its accounts: ${list.join(", ")}.`;
+}
+
 export class RomeAddedServices implements AddedServices {
   /** Records as they are kept, null for none. A change drops its entry. */
   readonly #records = new Map<string, AddedService | null>();
@@ -524,18 +542,25 @@ export class RomeAddedServices implements AddedServices {
         return name === undefined ? yield* Effect.fail(new Error(REMOVED)) : grant(name, name);
       },
     );
+    const toolsOfAll = () => {
+      const accounts = [...(record()?.accounts.values() ?? [])];
+      // Once for a tool that several accounts have.
+      const byName = new Map(accounts.flatMap(({ tools }) => tools.map((t) => [t.name, t])));
+      return [...byName.values()];
+    };
     return {
       connectionKind: id,
       serviceId: id,
+      needsRomeCloud: false,
+      get agentSummary() {
+        return summaryOf(toolsOfAll());
+      },
       added: {
         get host() {
           return new URL(firstAddress()).host;
         },
         get lets() {
-          const accounts = [...(record()?.accounts.values() ?? [])];
-          // Once for a tool that several accounts have.
-          const byName = new Map(accounts.flatMap(({ tools }) => tools.map((t) => [t.name, t])));
-          return [...byName.values()].map(whatItDoes);
+          return toolsOfAll().map(whatItDoes);
         },
         get open() {
           // The next account signs in where the oldest one is.
@@ -559,7 +584,6 @@ export class RomeAddedServices implements AddedServices {
         requestAccess: connect,
         tools: (connectionId) => record()?.accounts.get(connectionId)?.tools ?? [],
       }),
-      capabilities: {},
     };
   }
 }

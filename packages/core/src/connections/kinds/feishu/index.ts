@@ -3,10 +3,14 @@
 // kind working. Vocabulary: docs/design/connections.md.
 
 import type { KindMount } from "../../kind-mount.js";
-import { createFeishuDescriptor, type FeishuDescriptorDeps } from "./descriptor.js";
+import {
+  createFeishuDescriptor,
+  type FeishuDescriptorDeps,
+  feishuMessaging,
+} from "./descriptor.js";
 
 export type { FeishuDescriptorDeps } from "./descriptor.js";
 
 export function feishu(deps: FeishuDescriptorDeps): KindMount {
-  return { descriptor: createFeishuDescriptor(deps) };
+  return { descriptor: createFeishuDescriptor(deps), messaging: feishuMessaging(deps) };
 }

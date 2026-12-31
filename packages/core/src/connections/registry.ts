@@ -9,6 +9,8 @@ import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { actOf } from "./actor/act.js";
 import { accessOf, addressOf } from "./access.js";
+import { type MailReader, pullFrom } from "./mail-reader.js";
+import type { Pull } from "./pull.js";
 import type { ServiceClient } from "./service-adapter.js";
 import { receiveOn, type Settled, settled } from "./actor/messaging-client.js";
 import { promised } from "./promised.js";
@@ -66,7 +68,12 @@ import type {
   RuntimeKit,
   SecretRecord,
 } from "./types.js";
-import type { AccountStatus, AnyMessagingClient, ReceiveFault } from "./messaging/adapter.js";
+import type {
+  AccountStatus,
+  AnyMessagingClient,
+  MessagingAdapter,
+  ReceiveFault,
+} from "./messaging/adapter.js";
 
 type CapabilityKind = "messaging" | "actor";
 
@@ -135,7 +142,8 @@ function defaultSleep(ms: number): Promise<void> {
 
 /** Rehydrate a live Credential from a persisted envelope. */
 function fromPersisted(persisted: PersistedCredential): Credential {
-  return { material: persisted.material.record, expiresAt: persisted.expiresAt };
+  const { material, expiresAt, scopes } = persisted;
+  return { material: material.record, expiresAt, ...(scopes && { scopes }) };
 }
 
 type IngressHandler = Parameters<RuntimeKit["registerIngress"]>[0];
@@ -172,12 +180,22 @@ interface Epoch {
   stopReceiving?: () => Promise<void>;
   /** True once the epoch has been torn down; wrapper calls then throw. */
   dead: boolean;
+  /** Reads the account's mail, once asked for. Null when the person did not allow it. */
+  mail?: Pull | null;
   /** In-flight Disconnected backoff generation; cancels superseded loops. */
   backoffGen: number;
   /** Consecutive Disconnected failures in the current backoff run; the
    *  exponent for the wait, reset to 0 after a stable rebuild. */
   disconnectStreak: number;
 }
+
+/** `work`, interrupted when the epoch is torn down. It starts at once, so that what it
+ *  counts first is counted before the next one asks. */
+const whileOpen = <A, E>({ scope }: Epoch, work: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+  work.pipe(
+    Effect.forkIn(scope, { startImmediately: true }),
+    Effect.flatMap((fiber) => Effect.onInterrupt(Fiber.join(fiber), () => Fiber.interrupt(fiber))),
+  );
 
 /** Has the service of a disconnecting connection send no more events. */
 export type EndEvents = (
@@ -194,9 +212,16 @@ interface CapabilitySlot {
   epoch: Epoch | null;
 }
 
-/** A registered descriptor plus its precomputed capability metadata. */
-interface RegisteredDescriptor {
+/** A connection kind as it was registered. */
+interface RegisteredDescriptor extends Contracts {
   readonly descriptor: ConnectionDescriptor;
+}
+
+/** What a kind implements for a part of Rome above the connections, which declares it. */
+interface Contracts {
+  /** How Rome talks on the kind's accounts. Absent for a kind with no chats. */
+  readonly messaging?: MessagingAdapter;
+  readonly mailReader?: MailReader;
 }
 
 /** How long a disconnect's operation waits for the transports' drain. It runs
@@ -277,13 +302,13 @@ export class ConnectionRegistry {
   /** Declare a connection kind, before {@link load}. Only the kind of a service
    *  the person added may come later, as it has no connection to load. Validates
    *  that the connection kind is unique. */
-  register(desc: ConnectionDescriptor): void {
+  register(desc: ConnectionDescriptor, contracts: Contracts = {}): void {
     if (this.descriptors.has(desc.connectionKind)) {
       throw new Error(
         `duplicate connection descriptor for connection kind "${desc.connectionKind}"`,
       );
     }
-    this.descriptors.set(desc.connectionKind, { descriptor: desc });
+    this.descriptors.set(desc.connectionKind, { ...contracts, descriptor: desc });
   }
 
   /** Forget a connection kind that has no connection. Its caller makes sure that
@@ -307,6 +332,12 @@ export class ConnectionRegistry {
    *  its reviveProfile hook instead of inspecting integration-owned profile keys. */
   getDescriptor(connectionKind: string): ConnectionDescriptor | null {
     return this.descriptors.get(connectionKind)?.descriptor ?? null;
+  }
+
+  /** How Rome talks on the accounts of a kind, or null for one with no chats
+   *  or not registered. */
+  messagingOf(connectionKind: string): MessagingAdapter | null {
+    return this.descriptors.get(connectionKind)?.messaging ?? null;
   }
 
   /** Every registered connection kind — the offerable catalog. Lets the connections
@@ -336,7 +367,7 @@ export class ConnectionRegistry {
         });
         continue;
       }
-      const conn = new ConnectionImpl(rec, registered.descriptor, this);
+      const conn = new ConnectionImpl(rec, registered, this);
       this.connections.set(rec.id, conn);
       conn.hydrate(rec.grant);
     }
@@ -394,7 +425,7 @@ export class ConnectionRegistry {
     const createdAt = this.clock();
     const record = { id, connectionKind, label: label ?? connectionKind, createdAt };
     this.createConnectionWithGrant(record);
-    const conn = new ConnectionImpl(record, registered.descriptor, this);
+    const conn = new ConnectionImpl(record, registered, this);
     this.connections.set(id, conn);
     conn.hydrate(NO_GRANT);
     return conn;
@@ -728,11 +759,6 @@ export class ConnectionRegistry {
     if (minting && !registered) {
       throw new Error(`no registered descriptor for connection kind "${connectionKind}"`);
     }
-    if (minting && registered?.descriptor.deprecated) {
-      throw new Error(
-        `${registered.descriptor.label ?? connectionKind} is deprecated, so Rome connects no new one.`,
-      );
-    }
 
     const id = conn?.id ?? crypto.randomUUID();
     if (registered && account) {
@@ -761,7 +787,7 @@ export class ConnectionRegistry {
       );
       opts.inTx?.(tx, id);
     };
-    const target = conn ?? new ConnectionImpl(record, registered!.descriptor, this);
+    const target = conn ?? new ConnectionImpl(record, registered!, this);
     // A minted connection is listed before its capabilities start, so an
     // onUnlocked handler finds it.
     if (minting) this.connections.set(id, target);
@@ -1020,6 +1046,7 @@ class ConnectionImpl implements Connection {
   /** The grant held, which the capabilities' own state belongs to. */
   private grantEpoch: string | null = null;
   profile: ProfileRecord = {};
+  scopes: readonly string[] | undefined;
   /** Those waiting for the disconnect running to be deleted. */
   private ending: Waiters<DisconnectOutcome> | undefined;
   /** How many times the disconnect running has started. */
@@ -1035,20 +1062,28 @@ class ConnectionImpl implements Connection {
   readonly connectionKind: string;
   readonly label: string;
   readonly createdAt: Date;
+  readonly descriptor: ConnectionDescriptor;
+  readonly mail?: Connection["mail"];
+  private readonly messaging: MessagingAdapter | undefined;
 
   constructor(
     /** What this connection is apart from its grant, as it is kept. */
     readonly record: ConnectionRecord,
-    readonly descriptor: ConnectionDescriptor,
+    { descriptor, messaging, mailReader }: RegisteredDescriptor,
     private readonly registry: ConnectionRegistry,
   ) {
+    this.descriptor = descriptor;
+    this.messaging = messaging;
+    if (mailReader) this.mail = { open: () => this.openMail(mailReader) };
     this.id = record.id;
     this.connectionKind = record.connectionKind;
     this.label = record.label;
     this.createdAt = record.createdAt;
     for (const cap of ["chat", "act"] as const) {
       const kind = KIND_OF[cap];
-      if (!descriptor.capabilities[kind] && !(kind === "actor" && descriptor.adapter)) continue;
+      const has =
+        kind === "messaging" ? messaging : (descriptor.capabilities?.actor ?? descriptor.adapter);
+      if (!has) continue;
       this.slots.set(cap, {
         cap,
         kind,
@@ -1090,6 +1125,7 @@ class ConnectionImpl implements Connection {
    *  connect() (no grant held) and at load(). */
   hydrate(rec: GrantValue): void {
     this.profile = rec.profile ?? {};
+    this.scopes = rec.credential?.scopes;
     if (rec.state === "authorized" && rec.credential) {
       // An expired credential loads as it is: load reads only the store, and
       // the renewal pass that starts at boot renews it.
@@ -1191,6 +1227,7 @@ class ConnectionImpl implements Connection {
           this.cred = credential;
           this.grantEpoch = grant.grantEpoch ?? null;
           this.profile = grant.profile ?? {};
+          this.scopes = credential.scopes;
         },
       },
     );
@@ -1276,7 +1313,8 @@ class ConnectionImpl implements Connection {
           if (outcome.answer !== "renewed") return;
           const now = this.registry.now();
           await this.replaceGrant((current) => renewedGrant(current, outcome.credential, now));
-          this.cred = outcome.credential;
+          this.scopes = outcome.credential.scopes ?? this.scopes;
+          this.cred = { ...outcome.credential, ...(this.scopes && { scopes: this.scopes }) };
         },
         "save-broken": async () => {
           const reason = `renewal refused: ${outcome.answer === "refused" ? outcome.reason : ""}`;
@@ -1486,26 +1524,43 @@ class ConnectionImpl implements Connection {
     return this.actWrapper(slot, slot.epoch);
   }
 
+  private openMail(reader: MailReader): Pull | null {
+    const slot = this.slots.get("act");
+    const epoch = slot?.epoch;
+    if (!slot || !epoch) return null;
+    if (epoch.mail === undefined) {
+      const puller = reader.open({ connection: this.id, credential: epoch.credential });
+      // In the epoch's scope, so no mail arrives after a disconnect.
+      epoch.mail =
+        puller &&
+        pullFrom(puller, (request, signal) =>
+          this.guarded(slot, epoch, () => settled(whileOpen(epoch, request), signal)),
+        );
+    }
+    return epoch.mail;
+  }
+
+  /** Runs `call` on a live epoch, and breaks or renews the grant when it was refused. */
+  private async guarded<T>(slot: CapabilitySlot, epoch: Epoch, call: () => Promise<T>): Promise<T> {
+    this.assertLive(epoch);
+    try {
+      return await call();
+    } catch (err) {
+      this.handleThrownFault(slot, err, epoch);
+      throw err;
+    }
+  }
+
   private actWrapper(slot: CapabilitySlot, epoch: Epoch): Act {
-    const guarded = async <T>(call: () => Promise<T>): Promise<T> => {
-      this.assertLive(epoch);
-      try {
-        return await call();
-      } catch (err) {
-        this.handleThrownFault(slot, err, epoch);
-        throw err;
-      }
-    };
-    // In the epoch's scope, so a round with the service ends before the client closes.
+    // A round with the service ends before the client closes.
     const following = <A, E>(follow: Effect.Effect<A, E>) =>
-      follow.pipe(
-        Effect.tapError((err) => Effect.sync(() => this.handleThrownFault(slot, err, epoch))),
-        Effect.forkIn(epoch.scope),
-        Effect.flatMap((fiber) =>
-          Effect.onInterrupt(Fiber.join(fiber), () => Fiber.interrupt(fiber)),
+      whileOpen(
+        epoch,
+        Effect.tapError(follow, (err) =>
+          Effect.sync(() => this.handleThrownFault(slot, err, epoch)),
         ),
       );
-    return actOf(epoch.instance as Actor, guarded, following);
+    return actOf(epoch.instance as Actor, (call) => this.guarded(slot, epoch, call), following);
   }
 
   private assertLive(epoch: Epoch): void {
@@ -1555,11 +1610,10 @@ class ConnectionImpl implements Connection {
    *  through the client its adapter creates. */
   private build({ kind }: CapabilitySlot, credential: Credential, kit: RuntimeKit) {
     const { descriptor } = this;
-    if (kind === "messaging")
-      return descriptor.capabilities.messaging!.createClient(credential, kit);
+    if (kind === "messaging") return this.messaging!.createClient(credential, kit);
     return descriptor.adapter
       ? descriptor.adapter.createClient(addressOf(descriptor, this.profile), credential, this.id)
-      : descriptor.capabilities.actor!.build(credential, kit);
+      : descriptor.capabilities!.actor!.build(credential, kit);
   }
 
   /** Hands `msg` to whoever receives for every connection. Settles once it is
@@ -1743,6 +1797,7 @@ class ConnectionImpl implements Connection {
     return {
       connectionId: this.id,
       accountId: this.descriptor.accountIdOf?.(this.profile) ?? null,
+      profile: this.profile,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
       privateState: {

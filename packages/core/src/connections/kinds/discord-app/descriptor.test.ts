@@ -9,10 +9,12 @@ import type { SecretRecord } from "../../types.js";
 import {
   ADD_TO_SERVER,
   createDiscordAppDescriptor,
+  discordAppMessaging,
   makeDiscordAppSetup,
   SERVER_NAMES_TIMEOUT_MS,
   SERVERS_RECHECK_MS,
   SERVERS_REREAD_MS,
+  type DiscordAppDescriptorDeps,
 } from "./descriptor.js";
 import { SPACES_WAIT_MS } from "../../messaging/spaces.js";
 import { refusal } from "./errors.js";
@@ -59,14 +61,15 @@ function running(options: {
   clock?: TestClock.TestClock;
 }) {
   const { kit, saved, reader } = fakeKit({ kept: options.kept });
-  const descriptor = createDiscordAppDescriptor({
+  const deps = {
     cloud: cloud(options.cloud),
     depositUrl: options.depositUrl ?? (async () => "https://ingest.test/h/a.b"),
     ...(options.clock ? { clock: options.clock } : {}),
     ...people,
-  });
+  };
+  const messaging = discordAppMessaging(deps);
   const talker = driven(
-    descriptor.capabilities.messaging!.createClient(
+    messaging.createClient(
       { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
       kit,
     ),
@@ -75,7 +78,7 @@ function running(options: {
     () => Promise.resolve(),
     (fault) => options.onFault?.(fault),
   );
-  return { talker, reader, saved, descriptor };
+  return { talker, reader, saved, messaging };
 }
 
 function testClock(): TestClock.TestClock {
@@ -125,20 +128,16 @@ describe("Rome's Discord bot connection", () => {
     ).rejects.toThrow("Discord is unavailable right now.");
   });
 
-  it("answers as the guardian's Concierge with no chat rules, and lets go at the Worker on disconnect", async () => {
+  it("offers no chat rules, and lets go at the Worker on disconnect", async () => {
     const disconnect = rs.fn(() => Effect.void);
-    const descriptor = createDiscordAppDescriptor({
+    const deps = {
       cloud: cloud({ disconnect }),
       depositUrl: async () => null,
       ...people,
-    });
-    expect(descriptor).toMatchObject({
-      connectionKind: "discord_app",
-      label: "Discord",
-      link: "own_account",
-      startsWithConcierge: true,
-      chatRules: { offers: [] },
-    });
+    };
+    const descriptor = createDiscordAppDescriptor(deps);
+    expect(descriptor).toMatchObject({ connectionKind: "discord_app", label: "Discord" });
+    expect(discordAppMessaging(deps).chatRules).toEqual({ offers: [] });
     expect(descriptor.accountIdOf?.({ botId: "1", botUsername: "Rome" })).toBe("1");
     await Effect.runPromise(
       accessOf(descriptor).revokeAccess!({ material: {}, expiresAt: "never" }, {}),
@@ -153,25 +152,25 @@ describe("Rome's Discord bot connection", () => {
     };
     const { kit } = fakeKit();
     const refused = driven(
-      createDiscordAppDescriptor({
+      discordAppMessaging({
         cloud: cloud({
           get: () => Effect.fail(refusal("invalid_token", 401)),
         }),
         depositUrl: async () => null,
         ...people,
-      }).capabilities.messaging!.createClient(credential, kit),
+      }).createClient(credential, kit),
     );
     await expect(refused.history?.read("4" as never, { limit: 15 })).rejects.toBeInstanceOf(
       CredentialRejected,
     );
     const gone = driven(
-      createDiscordAppDescriptor({
+      discordAppMessaging({
         cloud: cloud({
           get: () => Effect.fail(refusal("http_404", 404)),
         }),
         depositUrl: async () => null,
         ...people,
-      }).capabilities.messaging!.createClient(credential, kit),
+      }).createClient(credential, kit),
     );
     await expect(gone.history?.read("4" as never, { limit: 15 })).rejects.toThrow(
       "This Discord account sees no chat 4",
@@ -179,7 +178,7 @@ describe("Rome's Discord bot connection", () => {
   });
 
   it("reads its requests from the mailbox, and keeps a key the Worker made anew on start", async () => {
-    const { talker, reader, saved, descriptor } = running({
+    const { talker, reader, saved, messaging } = running({
       cloud: {
         connect: () => Effect.succeed({ botId: "1", botUsername: "Rome", depositKey: "key-2" }),
       },
@@ -189,12 +188,7 @@ describe("Rome's Discord bot connection", () => {
     expect(talker.reactions).toBeDefined();
     // A chat's history, read from Discord.
     expect(talker.history).toBeDefined();
-    expect(descriptor.capabilities.messaging?.features).toEqual([
-      "spaces",
-      "typing",
-      "reactions",
-      "history",
-    ]);
+    expect(messaging.features).toEqual(["spaces", "typing", "reactions", "history"]);
     expect(reader()).toBeDefined();
     await settled();
     expect(saved).toEqual([{ depositKey: "key-2", botId: "1", botUsername: "Rome" }]);
@@ -391,12 +385,12 @@ describe("Rome's Discord bot connection", () => {
   });
 
   it("says its spaces by the stored names within the wait for one app, while Discord names none", async () => {
-    const descriptor = createDiscordAppDescriptor({
+    const messaging = discordAppMessaging({
       cloud: cloud({ bindings: () => Effect.succeed(WALL_STREET), servers: () => Effect.never }),
       depositUrl: async () => null,
       ...people,
     });
-    const client = descriptor.capabilities.messaging!.createClient(
+    const client = messaging.createClient(
       { material: { depositKey: "key-1", botId: "1", botUsername: "Rome" }, expiresAt: "never" },
       fakeKit({}).kit,
     );
@@ -509,18 +503,20 @@ describe("Rome's Discord bot connection", () => {
 describeMessagingAdapter("discord_app", () => {
   const sent: { to: string; text: string }[] = [];
   let id = 0;
-  return {
-    descriptor: createDiscordAppDescriptor({
-      cloud: cloud({
-        send: (input) =>
-          Effect.sync(() => {
-            sent.push({ to: input.channelId, text: input.content });
-            return { id: "9" };
-          }),
-      }),
-      depositUrl: async () => null,
-      ...people,
+  const deps: DiscordAppDescriptorDeps = {
+    cloud: cloud({
+      send: (input) =>
+        Effect.sync(() => {
+          sent.push({ to: input.channelId, text: input.content });
+          return { id: "9" };
+        }),
     }),
+    depositUrl: async () => null,
+    ...people,
+  };
+  return {
+    descriptor: createDiscordAppDescriptor(deps),
+    messaging: discordAppMessaging(deps),
     credential: {
       material: { depositKey: "key-1", botId: "1", botUsername: "Rome" },
       expiresAt: "never",

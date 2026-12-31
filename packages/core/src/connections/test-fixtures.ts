@@ -8,6 +8,7 @@
 //
 // All factories produce plain objects — no singletons, safe to call per test.
 
+import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
 import type * as connections from "./messaging/message.js";
 import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
@@ -184,8 +185,10 @@ export type DrivenTalker = AnsweringTalker & {
 /** An adapter whose features need not agree with its client, for a test whose
  *  client changes under it. A kind uses `messagingAdapter`. */
 export const uncheckedAdapter = (
-  adapter: Pick<MessagingAdapter, "features" | "receives" | "createClient">,
-): MessagingAdapter => adapter as MessagingAdapter;
+  adapter: Pick<MessagingAdapter, "features" | "receives" | "createClient"> &
+    Partial<Pick<MessagingAdapter, "whose" | "chatRules">>,
+): MessagingAdapter =>
+  ({ whose: "rome", chatRules: SESSION_RESET_ONLY_CHAT_RULES, ...adapter }) as MessagingAdapter;
 
 /** `talker` as the registry drives it. */
 export function driven(talker: AnyMessagingClient): DrivenTalker {
@@ -259,7 +262,7 @@ export interface FakeActorState {
   stopCount: number;
 }
 
-export interface FakeActor extends Actor, Pick<ServiceClient, "pull"> {
+export interface FakeActor extends Actor {
   readonly state: FakeActorState;
 }
 
@@ -282,11 +285,6 @@ export function makeFakeActor(cred: Credential): FakeActor {
         state.invocations.push({ call, cred });
         return Effect.succeed({ ok: true });
       }),
-    pull: {
-      address: () => Effect.as(actor.invoke!({ operation: "pull" }), "me@x.io"),
-      list: () => Effect.as(actor.invoke!({ operation: "pull" }), { refs: [] }),
-      read: () => Effect.succeed([]),
-    },
     close: Effect.sync(() => {
       state.stopCount++;
     }),
@@ -496,37 +494,42 @@ export function legacyMessage(
 
 export interface PasteTalkFixture {
   descriptor: OwnKind;
+  /** Registered with the descriptor. */
+  messaging: MessagingAdapter;
   talkerFactory: FakeTalkerFactory;
   /** A valid credential for the "bot" grant. */
   validCredential: () => Credential;
 }
 
 export function makePasteTalk(
-  opts?: FakeTalkerOptions & { features?: readonly (keyof MessagingFeatures)[] },
+  opts?: FakeTalkerOptions & {
+    features?: readonly (keyof MessagingFeatures)[];
+    whose?: MessagingAdapter["whose"];
+  },
 ): PasteTalkFixture {
   const talkerFactory = makeFakeTalkerFactory(opts);
 
   const descriptor: OwnKind = {
     connectionKind: "fake-telegram",
+    agentSummary: "A service for tests.",
+    needsRomeCloud: false,
     // Names its account by the profile's `botId`, as Telegram does.
     accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
-    link: "own_account",
     grant: "bot",
     auth: pasted(),
-    capabilities: {
-      messaging: uncheckedAdapter({
-        features: opts?.features ?? [],
-        createClient: (cred) => talkerFactory.build(cred),
-      }),
-    },
   };
+  const messaging = uncheckedAdapter({
+    ...(opts?.whose ? { whose: opts.whose } : {}),
+    features: opts?.features ?? [],
+    createClient: (cred) => talkerFactory.build(cred),
+  });
 
   const validCredential = (): Credential => ({
     material: { token: "fake-bot-token" },
     expiresAt: "never",
   });
 
-  return { descriptor, talkerFactory, validCredential };
+  return { descriptor, messaging, talkerFactory, validCredential };
 }
 
 // Descriptor: botAll (discord-like)
@@ -535,6 +538,8 @@ export function makePasteTalk(
 
 export interface BotAllFixture {
   descriptor: OwnKind;
+  /** Registered with the descriptor. */
+  messaging: MessagingAdapter;
   talkerFactory: FakeTalkerFactory;
   actorFactory: FakeActorFactory;
   botScheme: AuthScheme; // pasted — only the guardian renews it
@@ -550,13 +555,11 @@ export function makeBotAll(): BotAllFixture {
 
   const descriptor: OwnKind = {
     connectionKind: "fake-discord",
+    agentSummary: "A service for tests.",
+    needsRomeCloud: false,
     grant: "bot",
     auth: botScheme,
     capabilities: {
-      messaging: uncheckedAdapter({
-        features: [],
-        createClient: (cred) => talkerFactory.build(cred),
-      }),
       actor: {
         build(cred) {
           return actorFactory.build(cred);
@@ -570,7 +573,12 @@ export function makeBotAll(): BotAllFixture {
     expiresAt: "never",
   });
 
-  return { descriptor, talkerFactory, actorFactory, botScheme, botCredential };
+  const messaging = uncheckedAdapter({
+    features: [],
+    createClient: (cred) => talkerFactory.build(cred),
+  });
+
+  return { descriptor, messaging, talkerFactory, actorFactory, botScheme, botCredential };
 }
 
 // Descriptor: renewableAct (github-like)
@@ -594,6 +602,8 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
 
   const descriptor: OwnKind = {
     connectionKind: "fake-github",
+    agentSummary: "A service for tests.",
+    needsRomeCloud: false,
     grant: "user",
     auth: userScheme,
     capabilities: {
@@ -664,6 +674,8 @@ export function makeCustodyGrant(opts?: { successCount?: number }): CustodyGrant
 
   const descriptor: OwnKind = {
     connectionKind: "fake-oauth-provider",
+    agentSummary: "A service for tests.",
+    needsRomeCloud: false,
     grant: "user",
     auth: userScheme,
     custody,
@@ -736,6 +748,7 @@ export function fakeKit({
     kit: {
       connectionId: "conn-1",
       accountId: null,
+      profile: {},
       privateState: {
         load: Effect.succeed(kept),
         save: (state) => Effect.sync(() => void saved.push(state)),

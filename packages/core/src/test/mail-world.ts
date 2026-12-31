@@ -7,7 +7,7 @@ import { type FollowedMailbox, NewMail } from "../concierge/new-mail.js";
 import { RomeConnections } from "../connections/connection-layer/connections.js";
 import { CredentialRejected } from "../connections/errors.js";
 import { heldConnections } from "../connections/held-connections.js";
-import { makeOAuthProviderDescriptor } from "../connections/oauth/descriptor.js";
+import { makeOAuthProviderDescriptor, oauthKindOf } from "../connections/oauth/descriptor.js";
 import { PostedEvents } from "../connections/posted-events.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
@@ -107,6 +107,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
         posted,
         gateway,
       ),
+      { mailReader: oauthKindOf(kind).mailReader },
     );
     const connections = new RomeConnections({
       held,
@@ -173,8 +174,9 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
           {
             material: { accessToken: over.token ?? "token", refreshToken: "r" },
             expiresAt: "never",
+            scopes: over.scopes ?? scopes,
           },
-          { subject: email === ME ? "me" : email, email, scopes: over.scopes ?? scopes },
+          { subject: email === ME ? "me" : email, email },
         );
         await settle();
         return id;

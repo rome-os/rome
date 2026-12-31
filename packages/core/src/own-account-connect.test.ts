@@ -5,7 +5,10 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { sql } from "drizzle-orm";
-import { createLinkedInDescriptor } from "./connections/kinds/linkedin/descriptor.js";
+import {
+  createLinkedInDescriptor,
+  linkedinMessaging,
+} from "./connections/kinds/linkedin/descriptor.js";
 import type { LinkedInSyncSink } from "./connections/kinds/linkedin/linkedin-sync.js";
 import { fakeOpencli, sharedBrowser } from "./connections/kinds/linkedin/test-fakes.js";
 import { DrizzleConnectionsRepository } from "./connections/repository-db.js";
@@ -25,9 +28,8 @@ import { ownAccountConnected } from "./access/application/own-account-connect.js
 
 const KIND = "fake-telegram";
 
-/** A setup that reaches the account `reached`, given by the account `by`;
- *  each defaults to the account id typed in. */
-function setupReaching(reached?: string, by?: string): SetupFn {
+/** A setup that reaches the account `reached`, or the one whose id is typed in. */
+function setupReaching(reached?: string): SetupFn {
   return (interact) =>
     Effect.gen(function* () {
       const { id } = yield* interact.prompt({
@@ -36,7 +38,6 @@ function setupReaching(reached?: string, by?: string): SetupFn {
       return {
         credential: { material: { token: "t" }, expiresAt: "never" },
         profile: { botId: reached ?? id },
-        connectedBy: { id: by ?? id ?? "" },
       };
     });
 }
@@ -48,18 +49,21 @@ describe("ownAccountConnected", () => {
     testDb = undefined;
   });
 
-  async function connect(setup: SetupFn) {
+  async function connect(setup: SetupFn, whose: "rome" | "person" = "person") {
     testDb = createTestDb();
     const { db } = testDb;
     const members = memberContext(db);
     const guardian = await guardianSeatCreated(members, { accounts: [] });
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-    const { descriptor } = makePasteTalk();
-    registry.register({
-      ...descriptor,
-      accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
-      auth: { ...descriptor.auth, setup },
-    });
+    const { descriptor, messaging } = makePasteTalk({ whose });
+    registry.register(
+      {
+        ...descriptor,
+        accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
+        auth: { ...descriptor.auth, setup },
+      },
+      { messaging },
+    );
     const manager = new SetupManager({ registry, participant: ownAccountConnected() });
     return {
       db,
@@ -74,7 +78,7 @@ describe("ownAccountConnected", () => {
   }
 
   it("leaves the account that connected a bot unknown, until its code makes it the guardian's", async () => {
-    const { db, members, guardian, run } = await connect(setupReaching("bot-1", "owner-7"));
+    const { db, members, guardian, run } = await connect(setupReaching("bot-1"), "rome");
     const owner = { platform: KIND, accountId: "owner-7" };
 
     expect(await run()).toBe("done");
@@ -88,7 +92,7 @@ describe("ownAccountConnected", () => {
   });
 
   it("makes the account a connection is signed in as the guardian's at once, in Identity alone", async () => {
-    const { db, members, run } = await connect(setupReaching("self-7", "self-7"));
+    const { db, members, run } = await connect(setupReaching("self-7"));
 
     expect(await run()).toBe("done");
     expect(await roleOfAccount(members, { platform: KIND, accountId: "self-7" })).toBe("guardian");
@@ -108,7 +112,7 @@ describe("ownAccountConnected", () => {
   });
 
   it("fails the connect and keeps no credential when Identity cannot be written", async () => {
-    const { db, members, registry, run } = await connect(setupReaching("self-7", "self-7"));
+    const { db, members, registry, run } = await connect(setupReaching("self-7"));
     db.run(
       sql`CREATE TRIGGER refuse_accounts BEFORE INSERT ON identity_accounts BEGIN SELECT RAISE(ABORT, 'identity write failed'); END`,
     );
@@ -160,6 +164,21 @@ describe("a LinkedIn connect", () => {
           })),
         ),
       }),
+      {
+        messaging: linkedinMessaging({
+          syncSinkOf: () => ({}) as LinkedInSyncSink,
+          minIntervalMs: 60_000,
+          maxIntervalMs: 60_000,
+          grants: () => registry!.grantsOf("linkedin"),
+          browsers: sharedBrowser(
+            fakeOpencli(async () => ({
+              code: 0,
+              stdout: JSON.stringify(whoami.current),
+              stderr: "",
+            })),
+          ),
+        }),
+      },
     );
     const manager = new SetupManager({ registry, participant: ownAccountConnected() });
     const run = async (connectionId?: string) => {

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { accountProfile, identityField, type OAuthKind, scopesField } from "../oauth/oauth-kind.js";
-import { gmail } from "./adapter.js";
+import { gmail, gmailReader } from "./adapter.js";
+import { GMAIL_ADDRESS } from "./api.js";
 
 /** Google's grant profile: OIDC identity. Google mints no handle — there is
  *  deliberately no `login` key in this schema. */
@@ -40,7 +41,8 @@ export const gmailKind: OAuthKind = {
   agentSummary:
     "Reads mail and downloads attachments. Sends mail, each message approved by the guardian. It cannot change, delete or label mail, and has no drafts.",
   adapter: gmail,
-  address: "https://gmail.googleapis.com",
+  mailReader: gmailReader,
+  address: GMAIL_ADDRESS,
   oldCalls: {
     "core:gmail_read": to("read"),
     "core:gmail_download_attachment": to("download"),

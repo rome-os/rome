@@ -1,3 +1,4 @@
+import type { MessagingAdapter } from "../connections/messaging/adapter.js";
 import { accessOf } from "../connections/access.js";
 import { Effect } from "effect";
 import { CredentialRejected } from "../connections/errors.js";
@@ -8,13 +9,20 @@ import {
 } from "../../../../rome_apps/dream/src/lib/chat-activity.js";
 import { kindAbout } from "@rome/api-types/connection-about";
 import { setInstanceTokenInMemory } from "../instance/instance-identity.js";
+import { accountLinkOf } from "../chats/connected-accounts/account-links.js";
+import { agentOfKindIn } from "../concierge/on-connection.js";
 import { BUILTIN_ACCOUNT_LINKS } from "../test/db.js";
 import { feishu, type FeishuDescriptorDeps } from "../connections/kinds/feishu/index.js";
 import { linkedin, type LinkedInDescriptorDeps } from "../connections/kinds/linkedin/index.js";
 import { discordApp } from "../connections/kinds/discord-app/index.js";
 import { line, type LineDescriptorDeps } from "../connections/kinds/line/index.js";
 import { DEVICE_INTROS } from "../device-abilities/intros.js";
-import type { ConnectionIntro } from "../connections/intro.js";
+import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
+import { SetupSession } from "../connections/setup/session.js";
+import type { SetupFn } from "../connections/setup/types.js";
+import type { ConnectionIntro } from "../concierge/intro.js";
+import { MAILBOXES } from "../concierge/new-mail.js";
+import { MAIL_FOLLOWED, MAIL_NOT_FOLLOWED } from "../concierge/mail-intro.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import type { ConnectionsRepository, StoredConnection } from "../connections/repository.js";
 import type { Logger } from "../logger.js";
@@ -57,9 +65,21 @@ function registerEveryKind(registry: ConnectionRegistry): void {
     discordApp({} as unknown as Parameters<typeof discordApp>[0]),
   ];
   for (const kind of mounted) {
-    if (kind.descriptor) registry.register(kind.descriptor);
+    if (kind.descriptor) registry.register(kind.descriptor, kind);
   }
 }
+
+it("registers a reader of mail for the services that keep mail, and for no other", () => {
+  const readers: string[] = [];
+  registerEveryKind({
+    register: ({ connectionKind }, contracts) => {
+      if (contracts?.mailReader) readers.push(connectionKind);
+    },
+  } as Pick<ConnectionRegistry, "register"> as ConnectionRegistry);
+  expect(readers).toEqual(["google", "microsoft"]);
+  // Following new mail reads it.
+  for (const { kind } of MAILBOXES) expect(readers).toContain(kind);
+});
 
 describe("kinds whose account is Rome's own", () => {
   it("are the ones nobody signs in to, so every other kind takes several accounts", () => {
@@ -78,18 +98,57 @@ describe("kinds whose account is Rome's own", () => {
   });
 });
 
-describe("what agents read of a service", () => {
-  it("is written by every kind that Settings offers", () => {
-    const silent: string[] = [];
+describe("kinds Rome Cloud connects", () => {
+  afterEach(() => {
+    rs.unstubAllEnvs();
+  });
+
+  it("are Rome's own apps and accounts, and every service with an OAuth sign-in", () => {
+    const needing: string[] = [];
     registerEveryKind({
-      register: ({ connectionKind, agentSummary, unlisted, deprecated }: ConnectionDescriptor) => {
-        if (!agentSummary && !unlisted && !deprecated) silent.push(connectionKind);
+      register: ({ connectionKind, needsRomeCloud }: ConnectionDescriptor) => {
+        if (needsRomeCloud) needing.push(connectionKind);
       },
     } as unknown as ConnectionRegistry);
-    // Registered only behind its gate.
-    if (!line({} as unknown as LineDescriptorDeps).descriptor?.agentSummary) silent.push("line");
+    expect(needing.sort()).toEqual([
+      "agents",
+      "discord_app",
+      "email",
+      "github",
+      "github_app",
+      "google",
+      "microsoft",
+      "notion",
+      "shopify",
+      "slack_app",
+    ]);
+  });
 
-    expect(silent).toEqual([]);
+  it("refuse a setup by themselves on a Rome not linked to it", async () => {
+    rs.stubEnv("PANTHEON_BASE_ORIGIN", "");
+    rs.stubEnv("PANTHEON_DOMAIN", "");
+    const setups = new Map<string, SetupFn | undefined>();
+    registerEveryKind({
+      register: (descriptor: ConnectionDescriptor) => {
+        // An OAuth kind fails where its start route makes the redirect.
+        if (descriptor.needsRomeCloud && !isOAuthProvider(descriptor.connectionKind))
+          setups.set(descriptor.connectionKind, accessOf(descriptor).requestAccess);
+      },
+    } as unknown as ConnectionRegistry);
+
+    expect(setups.size).toBeGreaterThan(0);
+    for (const [kind, fn] of setups) {
+      if (!fn) throw new Error(`${kind} has no setup`);
+      const session = new SetupSession({ fn, commit: async () => {} });
+      await session.started();
+      expect([kind, session.state]).toEqual([
+        kind,
+        {
+          status: "failed",
+          reason: "This Rome is not connected to Rome Cloud, which connects this service.",
+        },
+      ]);
+    }
   });
 });
 
@@ -202,19 +261,16 @@ describe("registerBuiltinConnections", () => {
   // A bot takes an agent as its own account and the guardian's signed-in
   // account as a delegate; Dream and the test fixtures keep their own lists of
   // these kinds, so all three must agree.
-  it("declares the kind of link for exactly the kinds that take an agent", () => {
-    const registered = new Map<string, ConnectionDescriptor>();
-    const registry = {
-      register: (descriptor: ConnectionDescriptor) =>
-        registered.set(descriptor.connectionKind, descriptor),
-    } as unknown as ConnectionRegistry;
-
-    registerEveryKind(registry);
-
+  it("links an agent to exactly the kinds that take one", () => {
+    const registered = everyKind();
+    const linkOf = accountLinkOf({
+      messagingOf: (kind) => registered.get(kind)?.messaging ?? null,
+    });
     const links = Object.fromEntries(
-      [...registered.values()]
-        .filter((descriptor) => descriptor.link !== undefined)
-        .map((descriptor) => [descriptor.connectionKind, descriptor.link]),
+      [...registered.keys()].flatMap((kind) => {
+        const link = linkOf(kind);
+        return link ? [[kind, link]] : [];
+      }),
     );
     expect(links).toEqual({
       feishu: "own_account",
@@ -224,10 +280,6 @@ describe("registerBuiltinConnections", () => {
       discord_app: "own_account",
       telegram_user: "delegate",
     });
-    // Only a kind with a Talk can be a connected account.
-    for (const kind of Object.keys(links)) {
-      expect(registered.get(kind)?.capabilities.messaging).toBeDefined();
-    }
     expect(links).toEqual(BUILTIN_ACCOUNT_LINKS);
     expect(
       Object.keys(links)
@@ -242,16 +294,13 @@ describe("registerBuiltinConnections", () => {
   });
 
   it("starts a new account with the Concierge only for Rome's Slack and Discord apps", () => {
-    const registered: ConnectionDescriptor[] = [];
-    registerEveryKind({
-      register: (descriptor: ConnectionDescriptor) => registered.push(descriptor),
-    } as unknown as ConnectionRegistry);
+    const kinds = everyKind();
+    const agentOf = agentOfKindIn({ messagingOf: (kind) => kinds.get(kind)?.messaging ?? null });
 
-    expect(
-      registered
-        .filter((descriptor) => descriptor.startsWithConcierge === true)
-        .map((descriptor) => descriptor.connectionKind),
-    ).toEqual(["slack_app", "discord_app"]);
+    expect([...kinds.keys()].filter((kind) => agentOf(kind) === "core:concierge")).toEqual([
+      "slack_app",
+      "discord_app",
+    ]);
   });
 
   // A grant names the account it reaches, and every kind with a platform has
@@ -293,15 +342,36 @@ describe("connection about", () => {
 // Core owns the rules; each kind only declares which it offers and fixes the
 // values of the rest (docs/domains/chats.md#chat-rule).
 
-/** Every registered kind, by its id. */
-function everyKind(): Map<string, ConnectionDescriptor> {
-  const registered = new Map<string, ConnectionDescriptor>();
+/** Every registered kind and its messaging, by its id. */
+function everyKind() {
+  const registered = new Map<
+    string,
+    { descriptor: ConnectionDescriptor; messaging?: MessagingAdapter }
+  >();
   registerEveryKind({
-    register: (descriptor: ConnectionDescriptor) =>
-      registered.set(descriptor.connectionKind, descriptor),
+    register: (descriptor: ConnectionDescriptor, given: { messaging?: MessagingAdapter } = {}) =>
+      registered.set(descriptor.connectionKind, { descriptor, messaging: given.messaging }),
   } as unknown as ConnectionRegistry);
   return registered;
 }
+
+// Messaging is optional at a registration, so a chat app that leaves it out
+// still compiles, and would have no chats.
+it("registers every chat app with its messaging", () => {
+  const chatApps = [...everyKind()].filter(([, kind]) => kind.messaging).map(([kind]) => kind);
+  expect(chatApps.sort()).toEqual([
+    "agents",
+    "discord",
+    "discord_app",
+    "email",
+    "feishu",
+    "linkedin",
+    "slack_app",
+    "telegram",
+    "telegram_user",
+    "whatsapp",
+  ]);
+});
 
 /** The rules each kind offered, and how the wake gate read the others, before
  *  kinds declared their rules: the table in chat-settings/support.ts and
@@ -396,20 +466,10 @@ function storedCombinations(rules: readonly ChatRuleName[]): ChatSettingsOverrid
   return combos.map(storedOf);
 }
 
-const HEARS_MESSAGES = (descriptor: ConnectionDescriptor) =>
-  descriptor.capabilities.messaging !== undefined;
-
 describe("chat rules", () => {
-  it("each kind that hears messages declares its chat rules", () => {
-    const undeclared = [...everyKind().values()]
-      .filter((descriptor) => HEARS_MESSAGES(descriptor) && !descriptor.chatRules)
-      .map((descriptor) => descriptor.connectionKind);
-    expect(undeclared).toEqual([]);
-  });
-
   it("offers no chat rules for the official Slack and Discord apps, so their chats run at the defaults", () => {
     for (const kind of ["slack_app", "discord_app"]) {
-      const rules = everyKind().get(kind)?.chatRules;
+      const rules = everyKind().get(kind)?.messaging?.chatRules;
       expect(rules).toEqual({ offers: [] });
       for (const place of ["direct", "group"] as const) {
         expect(chatRulesOf(rules!, place).offers).toEqual([]);
@@ -420,7 +480,7 @@ describe("chat rules", () => {
   // An email thread is a direct message, so the Email page showed a group
   // chats' default and an "Add chat" that had nothing to set.
   it("offers no chat rules for email, whose every email still wakes the agent", () => {
-    const rules = everyKind().get("email")?.chatRules;
+    const rules = everyKind().get("email")?.messaging?.chatRules;
     expect(rules?.offers).toEqual([]);
     const stored = storedOf({ "session.reset": { mode: "none" } });
     for (const place of ["direct", "group"] as const) {
@@ -440,8 +500,8 @@ describe("chat rules", () => {
   });
 
   it("no kind both offers and fixes a rule, or names one twice", () => {
-    for (const descriptor of everyKind().values()) {
-      const rules = descriptor.chatRules;
+    for (const { descriptor, messaging } of everyKind().values()) {
+      const rules = messaging?.chatRules;
       if (!rules) continue;
       const fixed = Object.keys(rules.fixed ?? {});
       expect({
@@ -456,11 +516,11 @@ describe("chat rules", () => {
   // every chat runs on the same values, for every value a guardian could
   // store through the dashboard or an in-chat command.
   it.each(["direct", "group"] as const)("keeps every kind's %s chats as they were", (place) => {
-    for (const descriptor of everyKind().values()) {
-      if (!HEARS_MESSAGES(descriptor) || !descriptor.chatRules) continue;
+    for (const { descriptor, messaging } of everyKind().values()) {
+      if (!messaging) continue;
       const kind = descriptor.connectionKind;
       if (DECLARED_FROM_THE_START.has(kind) || NARROWED_SINCE.has(kind)) continue;
-      const rules = chatRulesOf(descriptor.chatRules, place);
+      const rules = chatRulesOf(messaging.chatRules, place);
       expect({ kind, offers: [...rules.offers].sort() }).toEqual({
         kind,
         offers: [...beforeOffered(kind, place)].sort(),
@@ -523,11 +583,11 @@ const RULE_CASES: { [R in ChatRuleName]: readonly RuleCase<R>[] } = {
 
 describe("chat rule conformance", () => {
   // A kind that offers a rule runs it as Core does for every other kind.
-  for (const descriptor of everyKind().values()) {
-    const offers = descriptor.chatRules?.offers ?? [];
-    for (const rule of offers) {
+  for (const { descriptor, messaging } of everyKind().values()) {
+    if (!messaging) continue;
+    for (const rule of messaging.chatRules.offers) {
       it(`${descriptor.connectionKind} runs ${rule} as stored`, () => {
-        const rules = chatRulesOf(descriptor.chatRules ?? { offers: [] }, "group");
+        const rules = chatRulesOf(messaging.chatRules, "group");
         for (const c of RULE_CASES[rule] as readonly RuleCase<typeof rule>[]) {
           const stored = storedOf({ [rule]: c.value });
           const effective = effectiveChatRules(rules, stored);
@@ -593,48 +653,20 @@ const BASIS: Record<string, string> = {
   // Gmail, Outlook
   "stop mail alerts": "core:concierge_unfollow",
   "turn on mail alerts": "core:concierge_follow",
-  // GitHub
-  "sum up my open PRs": "a task runs gh",
   // A device's capabilities
   "send me a health summary every morning at 9":
     "chat_start with a schedule; the task runs core:personal_data_query",
 };
 
-/** Every kind boot registers, as its descriptor declares it. */
-function everyDescriptor(): ConnectionDescriptor[] {
-  const descriptors: ConnectionDescriptor[] = [];
-  registerEveryKind({
-    register: (descriptor: ConnectionDescriptor) => descriptors.push(descriptor),
-  } as unknown as ConnectionRegistry);
-  return descriptors;
-}
-
 describe("what Rome says once an account is connected", () => {
-  const descriptors = everyDescriptor();
   const intros: [string, ConnectionIntro][] = [
-    ...descriptors.flatMap(({ connectionKind: kind, intro, autoFollow }) =>
-      [intro, autoFollow?.intro, autoFollow?.failed]
-        .filter((words) => words !== undefined)
-        .map((words): [string, ConnectionIntro] => [kind, words]),
-    ),
+    ["mail", MAIL_FOLLOWED],
+    ["mail", MAIL_NOT_FOLLOWED],
     ...Object.entries(DEVICE_INTROS),
   ];
 
-  it("is said for these kinds alone", () => {
-    expect([...new Set(intros.map(([kind]) => kind))].sort()).toEqual([
-      "apple_calendar",
-      "apple_health",
-      "github",
-      "github_app",
-      "google",
-      "microsoft",
-    ]);
-    expect(
-      descriptors.filter((d) => d.autoFollow).map((d) => [d.connectionKind, d.autoFollow?.kinds]),
-    ).toEqual([
-      ["google", { new_mail: true }],
-      ["microsoft", { new_mail: true }],
-    ]);
+  it("is said for the device abilities that have an example", () => {
+    expect(Object.keys(DEVICE_INTROS).sort()).toEqual(["apple_calendar", "apple_health"]);
   });
 
   it("is in English and Simplified Chinese, with at most one example", () => {

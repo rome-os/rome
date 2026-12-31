@@ -35,7 +35,7 @@ export const EVERY_EVENT = "*";
 
 /** What names a connection, in words a person knows. */
 export interface ConnectionRef {
-  /** `gmail`. It leads the name of each of its tools. */
+  /** The service's id. It leads the name of each of its tools. */
   readonly service: string;
   /** `yu@acme.com`. Unique within the service. For a service without a sign-in,
    *  which has no accounts, it is the service's name. */
@@ -180,8 +180,6 @@ export interface HeldConnections {
     label: string;
     kind: string;
     events: readonly ServiceEventType[];
-    /** See `ServiceAdapter.isOf`. */
-    isOf?: ServiceAdapter["isOf"];
   }[];
   /** The host of `service` when it is one the person added, connected or not. */
   addedAt?(service: string): string | undefined;
@@ -204,7 +202,7 @@ export interface ConnectionsDeps {
   events: EventsDeps;
 }
 
-/** The code an error starts with, such as `gmail_not_connected`. */
+/** The code an error starts with, such as `<service>_not_connected`. */
 const codeOf = (service: string, what: string) => `${service.replaceAll("-", "_")}_${what}`;
 
 /** The service with its account, said once when the service names no account. */
@@ -421,8 +419,11 @@ export class RomeConnections implements Connections, StoredSubscriptions {
     if (Result.isFailure(asked) || typeof data.account !== "string") return false;
     const { kind, account } = asked.success;
     if (!sameAccount(account, data.account)) return false;
-    const isOf = this.deps.held.services().find((each) => each.kind === kind)?.isOf;
-    return isOf?.(data, source.args) ?? true;
+    const type = this.deps.held
+      .services()
+      .find((each) => each.kind === kind)
+      ?.events.find(({ name }) => name === source.event);
+    return type?.isOf?.(data, source.args) ?? true;
   }
 
   /** Fails when the account's service has no such event, or not with these `args`. */

@@ -115,8 +115,6 @@ export interface OAuthProviderSetupDeps {
  *      profile lands only once the redeem proves the grant, via the manager's
  *      `registry.giveGrant` (which re-materializes the tmpfs token file + gh/git
  *      shell auth through custody). Abandoning at any point writes nothing.
- *
- * OAuth providers are not channels, so the grant omits `connectedBy`.
  */
 export function makeOAuthProviderSetup(
   provider: OAuthProvider,
@@ -200,19 +198,16 @@ export function makeOAuthProviderDescriptor(
       accountIdOf ?? ((record) => (typeof record.subject === "string" && record.subject) || null),
     ...(knowsAgain ? { knowsAgain } : {}),
     custody: GITHUB_PROVIDERS.has(provider) ? GITHUB_CUSTODY : makeOAuthProviderCustody(provider),
-    // What the provider's own definition declares for once it is connected.
-    ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
-    ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     ...(oldCalls ? { oldCalls } : {}),
     serviceId: kind.serviceId,
     agentSummary: kind.agentSummary,
+    needsRomeCloud: true,
     adapter: kind.adapter(
       { requestAccess: setup, renewAccess: (_address, credential) => renew(credential) },
       posted,
       gatewayUrl,
     ),
     address: kind.address,
-    capabilities: {},
   };
 }

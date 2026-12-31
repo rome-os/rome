@@ -37,7 +37,7 @@ function setupRegistry(setup?: SetupFn, romesOwnAccount = false) {
   const db = createTestDb();
   const ledger = new DrizzleConnectionsRepository(db.db);
   const registry = new ConnectionRegistry({ repository: ledger });
-  registry.register({ ...botIdDescriptor(setup), romesOwnAccount });
+  registry.register({ ...botIdDescriptor(setup), romesOwnAccount }, makePasteTalk());
   return { ...db, ledger, registry };
 }
 
@@ -50,7 +50,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       repository: ledger,
       onEvent: (_tx, event) => events.push(`${event.kind}:${event.connection.id}`),
     });
-    registry.register({ ...botIdDescriptor(), romesOwnAccount: true });
+    registry.register({ ...botIdDescriptor(), romesOwnAccount: true }, makePasteTalk());
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
@@ -216,7 +216,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(db.db),
     });
-    registry.register({ ...botIdDescriptor(), romesOwnAccount: true });
+    registry.register({ ...botIdDescriptor(), romesOwnAccount: true }, makePasteTalk());
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
@@ -482,9 +482,9 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      const { descriptor } = makePasteTalk();
-      registry.register({ ...descriptor, connectionKind: "telegram" });
-      registry.register({ ...descriptor, connectionKind: "telegram_user" });
+      const { descriptor, messaging } = makePasteTalk();
+      registry.register({ ...descriptor, connectionKind: "telegram" }, { messaging });
+      registry.register({ ...descriptor, connectionKind: "telegram_user" }, { messaging });
       const bot = await registry.connect("telegram");
       await registry.giveGrant("telegram", bot.id, "bot", credentialFor("t-1"), { botId: "100" });
       const user = await registry.connect("telegram_user");
@@ -508,8 +508,8 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      const { descriptor } = makePasteTalk();
-      registry.register({ ...descriptor, connectionKind: "feishu" });
+      const { descriptor, messaging } = makePasteTalk();
+      registry.register({ ...descriptor, connectionKind: "feishu" }, { messaging });
       const feishu = await registry.connect("feishu");
       await registry.giveGrant("feishu", feishu.id, "bot", credentialFor("t-1"), { botId: "100" });
       const lark = await registry.connectAnother("feishu");

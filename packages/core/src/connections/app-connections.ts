@@ -461,7 +461,7 @@ export function appAccessibleOperations(
   identity: string,
 ): AppConnectionBrokerResult<readonly OperationDescriptor[]> {
   const descriptor = registry.getDescriptor(connection.connectionKind);
-  if (!descriptor?.adapter && !descriptor?.capabilities.actor) {
+  if (!descriptor?.adapter && !descriptor?.capabilities?.actor) {
     return failure("capability_unavailable", "This connection cannot act.");
   }
   if (descriptor.grant !== identity) {
@@ -470,7 +470,7 @@ export function appAccessibleOperations(
   const declared: readonly OperationDescriptor[] =
     descriptor.adapter?.tools(connection.id).map(({ rome, description = "", ...tool }) => ({
       ...tool,
-      // On this path an app names a tool with its service, as `feishu.document.read`.
+      // On this path an app names a tool with its service, as `docs.pages.read`.
       // It goes with the path, in milestone 5 of rome-os/rome#4034.
       name: `${descriptor.serviceId}.${tool.name}`,
       description,

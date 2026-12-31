@@ -17,6 +17,7 @@ import {
 import * as schema from "../db/schema.js";
 import type { DrizzleDb } from "../db/index.js";
 import type * as connections from "../connections/messaging/message.js";
+import type { MessagingAdapter } from "../connections/messaging/adapter.js";
 import { legacyMessage } from "../connections/test-fixtures.js";
 import { givenGrant } from "../connections/connection.js";
 import type { GrantValue } from "../connections/grant.js";
@@ -312,14 +313,15 @@ export function createTestConnections(
     },
     all: () => [...connections.values()],
     getDescriptor: (connectionKind) => {
+      return talkers.has(connectionKind)
+        ? ({ connectionKind, auth: {} } as unknown as ConnectionDescriptor)
+        : null;
+    },
+    messagingOf: (connectionKind) => {
       const live = talkers.get(connectionKind);
       if (!live) return null;
       const features = Object.keys(live).filter((name) => name !== "send");
-      return {
-        connectionKind,
-        auth: {},
-        capabilities: { messaging: { features } },
-      } as unknown as ConnectionDescriptor;
+      return { features } as unknown as MessagingAdapter;
     },
     receiveAll: (receive) => {
       for (const [connectionKind, transport] of transports) {

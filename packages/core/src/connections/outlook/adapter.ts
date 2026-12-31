@@ -1,11 +1,16 @@
 import { callerOf } from "../built-in-tool.js";
 import { newMail, newMessageOf } from "../mail-events.js";
+import type { MailReader } from "../mail-reader.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
-import { hasScope, Mailbox } from "./api.js";
+import type { Credential } from "../types.js";
+import { hasScope, Mailbox, OUTLOOK_ADDRESS } from "./api.js";
 import { outlookMail, readOutlookRequest } from "./events.js";
 import { outlookPull } from "./pull.js";
 import { outlookTools } from "./tools.js";
+
+const mailboxOf = (address: string, { material }: Credential) =>
+  new Mailbox(address, material.accessToken?.trim() ?? "");
 
 /** The token stays in Core: no app gets it, so no mail goes out unapproved. */
 export const outlook = (
@@ -16,13 +21,11 @@ export const outlook = (
   ...access,
   tools: () => outlookTools,
   events: () => [newMessageOf("Outlook")],
-  pulls: { granted: (scopes) => hasScope(scopes, "Mail.Read") },
   followWhileBroken: (connectionId) => posted.followWhileBroken(connectionId, readOutlookRequest),
   createClient(address, credential, connectionId) {
-    const mailbox = new Mailbox(address, credential.material.accessToken?.trim() ?? "");
+    const mailbox = mailboxOf(address, credential);
     return {
       callTool: callerOf(outlookTools, mailbox),
-      pull: outlookPull(mailbox),
       followEvents: posted.follow(
         "outlook",
         connectionId,
@@ -32,3 +35,10 @@ export const outlook = (
     };
   },
 });
+
+export const outlookReader: MailReader = {
+  open: ({ credential }) =>
+    hasScope(credential.scopes, "Mail.Read")
+      ? outlookPull(mailboxOf(OUTLOOK_ADDRESS, credential))
+      : null,
+};

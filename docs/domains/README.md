@@ -51,8 +51,7 @@ The language is the model. The code holds most of it and owes the rest. A reader
 
 - An account that takes an agent keeps its agent across a disconnect, and connecting the same account again finds it. A different account is a different connected account and inherits nothing.
 - Rome listens to every account, except in a [space](../design/connections.md) where listening is turned off.
-- A newly connected account starts with no agent, and the guardian links one afterwards. Only a kind that declares it, today Rome's Slack app, starts a new own account with the Concierge.
-- An agent can be linked to any number of accounts, several on one platform included, and an account has one agent in storage.
+- An account that takes an agent is answered from its first message: by the guardian's Concierge on Rome's own Slack and Discord apps, and by main on any other. One agent answers on any number of accounts.
 - Feishu and Lark are two platforms.
 - The dashboard and docs say account, agent, connect and disconnect.
 - An account belongs to at most one person, and Rome never decides whose it is from what a sender says about itself.

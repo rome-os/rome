@@ -1,6 +1,7 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
-import { actOf } from "../actor/act.js";
+import { settled } from "../actor/messaging-client.js";
+import { pullFrom } from "../mail-reader.js";
 import { PullFailed, PullOverLimit } from "../pull.js";
 import { outlookPull } from "./pull.js";
 
@@ -30,7 +31,7 @@ function pullOf(messages: (query: Record<string, string>) => unknown, status = 2
   const pull = outlookPull({
     read: (path, query) => Effect.promise(() => request(path, query as Record<string, string>)),
   });
-  return { pull: actOf({ pull }, (call) => call()).pull!, request };
+  return { pull: pullFrom(pull, settled), request };
 }
 
 describe("Outlook pull", () => {

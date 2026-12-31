@@ -4,12 +4,11 @@
 
 import { Data, Effect } from "effect";
 import type { CredentialRejected, NotTakenBack, RenewalUnavailable } from "./errors.js";
-import type { Puller } from "./pull.js";
 import type { SetupFn } from "./setup/types.js";
 import type { Credential, OperationDescriptor } from "./types.js";
 
 /** The adapter of one service. An address says where the service is, such as
- *  `https://api.github.com` or `https://acme.myshopify.com`, and a credential is
+ *  `https://api.example.com` or `https://acme.example.com`, and a credential is
  *  the access Rome has there. It knows no account and keeps nothing. */
 export interface ServiceAdapter {
   /** Asks the service for access, through forms, views and pages where the
@@ -25,14 +24,8 @@ export interface ServiceAdapter {
   /** What a connection can do, known also while it needs a new sign-in. The
    *  connections of one service differ only where the service gives its tools itself. */
   tools(connectionId: string): readonly ServiceTool[];
-  /** Whether Rome may read the mail, known also while it needs
-   *  a new sign-in. Goes with `ServiceClient.pull`. */
-  readonly pulls?: { granted(scopes: readonly unknown[]): boolean };
   /** What can happen at the service. */
   events(): readonly ServiceEventType[];
-  /** Whether an event with this `data` comes from the part of the account that `args` names,
-   *  such as from that repository. Absent where the events take no arguments. */
-  isOf?(data: Readonly<Record<string, unknown>>, args: EventSource["args"]): boolean;
   /** A client that uses `credential` until it is closed. `connectionId` tells the
    *  connections of one service apart where the service itself has to, such as in
    *  the URL it posts events to. */
@@ -49,9 +42,6 @@ export interface ServiceClient {
     name: string,
     args: Record<string, unknown>,
   ): Effect.Effect<ToolResult, CredentialRejected | NoAnswer>;
-  /** Reads mail that is there already, such as for a search or Dream. Only Gmail and
-   *  Outlook have it. */
-  readonly pull?: Puller;
   /** Reads what the connection can do now. Only a service that changes its
    *  tools by itself has it: `ServiceAdapter.tools()` then answers the list last read. */
   listTools?(): Effect.Effect<readonly ServiceTool[], CredentialRejected | NoAnswer>;
@@ -120,6 +110,9 @@ export interface ServiceEventType {
   description: string;
   /** Of `EventSource.args`. */
   inputSchema: Record<string, unknown>;
+  /** Whether an event with this `data` comes from the part of the account that `args` names,
+   *  such as from that repository. Absent for an event that takes no arguments. */
+  isOf?(data: Readonly<Record<string, unknown>>, args: EventSource["args"]): boolean;
 }
 
 /** Where events come from. Named as a tool call is: `event` beside `args`. */

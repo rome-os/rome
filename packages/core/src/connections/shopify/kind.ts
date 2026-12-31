@@ -71,8 +71,8 @@ export const shopifyKind: OAuthKind = {
   grant: "store",
   profile: {
     ...profile,
-    read(raw, scopes) {
-      const record = profile.read(raw, scopes);
+    read(raw) {
+      const record = profile.read(raw);
       const domain = String(record.login ?? "");
       // `login` is the store's domain, the one host its token may go to. Without
       // it the connection would look fine and never be of use.

@@ -3,6 +3,7 @@
 
 import type { Effect } from "effect";
 import { z } from "zod";
+import type { MailReader } from "../mail-reader.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import type { SetupInteraction } from "../setup/types.js";
@@ -24,7 +25,7 @@ export interface OAuthKind {
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
   oldCalls?: ConnectionDescriptor["oldCalls"];
   serviceId: NonNullable<ConnectionDescriptor["serviceId"]>;
-  agentSummary: NonNullable<ConnectionDescriptor["agentSummary"]>;
+  agentSummary: ConnectionDescriptor["agentSummary"];
   /** The service its accounts' tools are of. */
   adapter(
     access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
@@ -33,6 +34,8 @@ export interface OAuthKind {
     /** Rome Cloud's gateway for the provider, where it has one. */
     gatewayUrl?: string,
   ): ServiceAdapter;
+  /** Reads the mail of its accounts, for a service that keeps mail. */
+  mailReader?: MailReader;
   /** Where it is reached (`ConnectionDescriptor.address`). */
   address: NonNullable<ConnectionDescriptor["address"]>;
 }
@@ -42,7 +45,7 @@ export interface AccountProfile {
   /** The record from the raw account Rome Cloud hands over. Throws when it does
    *  not fit, which fails the grant before anything is saved. `answer` is what
    *  Rome Cloud keeps of the provider's own answer to the sign-in, if anything. */
-  read(raw: unknown, scopes: readonly string[], answer?: unknown): ProfileRecord;
+  read(raw: unknown, answer?: unknown): ProfileRecord;
   /** What people see of a stored record. Throws when the record no longer
    *  fits, in place of showing it sparsely. */
   revive(record: ProfileRecord): ProfileDisplay;
@@ -51,6 +54,7 @@ export interface AccountProfile {
 /** A present identity value: a non-empty string. Absent keys are the sparse
  *  case; null / "" never land ({@link accountProfile} makes them absent). */
 export const identityField = z.string().min(1).optional();
+/** On a record from before the credential kept the scopes. */
 export const scopesField = z.array(z.string().min(1)).optional();
 
 /** An {@link AccountProfile} whose records are what `schema` parses. */
@@ -59,16 +63,13 @@ export function accountProfile<Shape extends z.ZodRawShape>(
   display: (profile: z.infer<z.ZodObject<Shape>>) => ProfileDisplay,
 ): AccountProfile {
   return {
-    read(raw, scopes) {
+    read(raw) {
       const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
       // Only an empty value is dropped here: a wrong one must fail the parse.
       const present = Object.keys(schema.shape).flatMap((key) =>
         key === "scopes" || source[key] == null || source[key] === "" ? [] : [[key, source[key]]],
       );
-      return schema.parse({
-        ...Object.fromEntries(present),
-        ...(scopes.length > 0 ? { scopes } : {}),
-      }) as ProfileRecord;
+      return schema.parse(Object.fromEntries(present)) as ProfileRecord;
     },
     revive: (record) => Object.freeze(display(schema.parse(record))),
   };

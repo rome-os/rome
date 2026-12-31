@@ -14,6 +14,7 @@ import {
 } from "../connections/kinds/discord-app/adapter.js";
 import {
   createDiscordAppDescriptor,
+  discordAppMessaging,
   DISCORD_APP_KIND,
 } from "../connections/kinds/discord-app/descriptor.js";
 import type { DiscordAppCloud } from "../connections/kinds/discord-app/worker.js";
@@ -48,6 +49,16 @@ async function rome() {
       depositUrl: async () => null,
       nameOf: async () => undefined,
     }),
+    {
+      messaging: discordAppMessaging({
+        cloud: {
+          bindings: () => Effect.succeed({ servers: [], users: [] }),
+          servers: () => Effect.succeed([]),
+        } as unknown as DiscordAppCloud,
+        depositUrl: async () => null,
+        nameOf: async () => undefined,
+      }),
+    },
   );
   await registry.load();
   const messaging = messagingOver(registry, () => ({ platform: "discord", id: BOT }), testDb.db);
@@ -57,7 +68,7 @@ async function rome() {
         throw new Error("no chat has a setting");
       },
     },
-    rulesOf: (kind) => registry.getDescriptor(kind)?.chatRules,
+    rulesOf: (kind) => registry.messagingOf(kind)?.chatRules,
   });
   const ports = connectionPorts(
     { ...portsOver(registry, undefined, undefined, messaging), admit: heardInChat },

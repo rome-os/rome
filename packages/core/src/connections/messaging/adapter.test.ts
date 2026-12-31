@@ -16,6 +16,8 @@ const typing = { show: () => Effect.void };
 describe("messagingAdapter", () => {
   it("compiles when the client has exactly the features named", () => {
     const adapter = messagingAdapter({
+      whose: "rome",
+      chatRules: { offers: [] },
       features: ["typing"],
       createClient: () => ({ ...base, typing }),
     });
@@ -25,6 +27,8 @@ describe("messagingAdapter", () => {
 
   it("does not compile when a named feature is missing", () => {
     messagingAdapter({
+      whose: "rome",
+      chatRules: { offers: [] },
       features: ["typing"],
       // @ts-expect-error the client has no typing
       createClient: () => ({ ...base }),
@@ -33,6 +37,8 @@ describe("messagingAdapter", () => {
 
   it("does not compile when the client has a feature that is not named", () => {
     messagingAdapter({
+      whose: "rome",
+      chatRules: { offers: [] },
       features: [],
       // @ts-expect-error typing is not named
       createClient: () => ({ ...base, typing }),
@@ -41,12 +47,14 @@ describe("messagingAdapter", () => {
 
   it("is the only way to make an adapter", () => {
     // @ts-expect-error a plain object is not checked against its features
-    const plain: MessagingAdapter = { features: [], createClient: () => base };
+    const plain: MessagingAdapter = { whose: "rome", features: [], createClient: () => base };
     expect(plain.features).toEqual([]);
   });
 
   it("does not compile when a feature lacks a method", () => {
     messagingAdapter({
+      whose: "rome",
+      chatRules: { offers: [] },
       features: ["typing"],
       // @ts-expect-error typing has no show
       createClient: () => ({ ...base, typing: {} }),

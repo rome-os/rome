@@ -83,7 +83,6 @@ describe("makeWhatsAppSetup", () => {
         expiresAt: "never",
       },
       profile: { phoneNumber: "14155550134", jid: "14155550134@s.whatsapp.net" },
-      connectedBy: { id: "14155550134@s.whatsapp.net" },
       summary: {
         title: "WhatsApp connected",
         body: ["+14155550134 is linked."],
@@ -156,6 +155,7 @@ describe("WhatsApp setup discovery", () => {
     });
     return {
       getDescriptor: (connectionKind) => (connectionKind === "whatsapp" ? descriptor : null),
+      messagingOf: () => null,
       // Never reached: no phone scans the QR in the discovery test,
       // so the setup never grants. Present only to satisfy SetupRegistry.
       giveGrant: async () => ({ id: "conn-wa" }) as unknown as Connection,

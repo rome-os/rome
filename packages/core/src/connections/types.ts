@@ -12,14 +12,7 @@ import type {
   OutgoingMessage,
   Attachment,
 } from "@rome-os/app-runtime";
-import type { AccountLink } from "@rome/api-types/account-agents";
-import type { AutoFollow, ConnectionIntro } from "./intro.js";
-import type {
-  ChatLink,
-  Community,
-  FinishesOn,
-  NeededSetting,
-} from "@rome/api-types/connection-kinds";
+import type { Community, FinishesOn } from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
 import type {
   CredentialRejected,
@@ -30,9 +23,8 @@ import type {
 import type { ServiceAdapter, ServiceTool, ToolResult, ServiceClient } from "./service-adapter.js";
 import type { OldCalls } from "./connection-layer/old-calls.js";
 import type { Message } from "./messaging/message.js";
-import type { AccountStatus, AnyMessagingClient, MessagingAdapter } from "./messaging/adapter.js";
-import type { Pull, Puller } from "./pull.js";
-import type { KindChatRules } from "../chat-settings/rules.js";
+import type { AccountStatus, AnyMessagingClient } from "./messaging/adapter.js";
+import type { Pull } from "./pull.js";
 
 export type ConnectionId = string; // opaque; minted with crypto.randomUUID()
 export type GrantName = string;
@@ -83,8 +75,6 @@ export interface Act {
   readonly followEvents?: ServiceClient["followEvents"];
   /** Reads the tools the service has now (`ServiceClient.listTools`). */
   readonly listTools?: (signal?: AbortSignal) => Promise<readonly ServiceTool[]>;
-  /** Present when the kind can list what the account holds and read it by id. */
-  readonly pull?: Pull;
 }
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
@@ -104,6 +94,9 @@ export interface AuthState {
 export interface Credential {
   material: SecretRecord;
   expiresAt: Date | "never";
+  /** What the sign-in allowed, for a service that says. A renewal that says
+   *  none leaves them as they were. */
+  scopes?: readonly string[];
 }
 
 /**
@@ -112,7 +105,7 @@ export interface Credential {
  * with the connection kind's own schema and maps the parsed plain data through the
  * connection kind's pure display function — the returned display object is what
  * satisfies this readonly interface. Kind-specific values that generic
- * readers can't render (scopes, workspace ids) stay on the parsed profile for
+ * readers can't render (workspace ids) stay on the parsed profile for
  * owner-side readers; they never widen this surface.
  */
 export interface ProfileDisplay {
@@ -144,7 +137,7 @@ export interface AuthScheme {
 }
 
 /** A live capability can remain unlocked while its provider transport is
- * temporarily impaired (for example, LinkedIn polls that keep failing while
+ * temporarily impaired (for example, polls that keep failing while
  * the session stays signed in). This is runtime-only health: it must not mutate grant custody or
  * remove the caller-facing capability handle. */
 export interface CapabilityDegradation {
@@ -172,6 +165,8 @@ export interface Connection {
   readonly label: string;
   /** What its grant says of the account it reaches. Kept while broken. */
   readonly profile: ProfileRecord;
+  /** What its sign-in allowed, for a service that says. Kept while broken. */
+  readonly scopes?: readonly string[];
   /** When it was made. A disconnect ends it, and connecting again makes another. */
   readonly createdAt: Date;
   readonly auth: AuthState;
@@ -200,6 +195,9 @@ export interface Connection {
   accountStatus(): AccountStatus;
   /** A typed handle iff unlocked, else null — presence IS the runtime check. */
   get act(): Act | null;
+  /** Present when the kind keeps mail that Rome can read, also while the connection is
+   *  broken. `open` answers null while it is, and when the person did not allow the reading. */
+  readonly mail?: { open(): Pull | null };
 }
 
 /** What every push from the remote service looks like. Raw bytes + headers stay intact
@@ -232,7 +230,7 @@ export interface MailboxContents {
 export type MailboxRead = "not_mine" | "rejected" | MailboxContents;
 
 /** A capability's own state, kept beside its grant: one per grant, which
- *  today only a messaging client keeps (WhatsApp's, Slack's and Discord's apps'). */
+ *  today only a messaging client keeps. */
 export interface PrivateState {
   /** What was last saved, or null. */
   readonly load: Effect.Effect<SecretRecord | null, Error>;
@@ -246,8 +244,10 @@ export interface RuntimeKit {
   /** The platform's own id for the account the grant reaches, or null when its
    *  profile names none (`accountIdOf`). */
   readonly accountId: string | null;
+  /** What the sign-in gave of the account, as the ledger keeps it. */
+  readonly profile: ProfileRecord;
   /** What the capabilities keep for themselves while they run, such as
-   *  WhatsApp's session keys or a cached key: the grant never changes with
+   *  session keys or a cached key: the grant never changes with
    *  it. It belongs to the grant they were built on, so a new grant starts
    *  without it, and a save once that grant is gone does nothing. */
   readonly privateState: PrivateState;
@@ -341,16 +341,17 @@ export type ChatSettingsPort = ChatSettingsControl & {
   observe?(descriptor: ChatDescriptor): void;
 };
 
-/** A connection kind declaration. */
+/** A connection kind declaration. Its members are listed in service-contract.test.ts, which
+ *  refuses a new one. */
 export type ConnectionDescriptor = KindDeclaration &
   (
     | {
         /** The outside service the kind connects, for a kind whose accounts have
          *  tools. It says how to connect and renew, so the kind has no `auth`. */
         adapter: ServiceAdapter;
-        /** The service's id, which leads the name of each of its tools: `gmail`.
+        /** The service's id, which leads the name of each of its tools.
          *  Never changes, as routines store it. Two kinds that reach one service
-         *  have the same one, as GitHub's do. */
+         *  have the same one. */
         serviceId: string;
         /** Where that service is reached, or how the stored profile says it. */
         address: string | ((profile: ProfileRecord) => string);
@@ -368,14 +369,14 @@ export type ConnectionDescriptor = KindDeclaration &
 
 interface KindDeclaration {
   connectionKind: string;
-  /** The kind's display name, as a person reads it ("GitHub"). A connection's
+  /** The kind's display name, as a person reads it. A connection's
    *  own `label` is the kind id until someone renames it, so surfaces that name
    *  a service read this instead. A kind that leaves it unset shows its id. */
   label?: string;
   /** One sentence or two in English for agents, on the kind's line of the
    *  `<connections>` header, connected or not: what Rome can do with it and what
-   *  it cannot. The words people read are `about` and `intro`. */
-  agentSummary?: string;
+   *  it cannot. The words people read are its `about`. */
+  agentSummary: string;
   /** The name of the connection's one grant: the key the dashboard, the setup
    *  routes and the ledger know it by. */
   grant: GrantName;
@@ -385,17 +386,6 @@ interface KindDeclaration {
    *  rather than displaying sparsely. Generic readers consume only the returned
    *  display object; raw records never cross to generic surfaces. */
   reviveProfile?(record: ProfileRecord): ProfileDisplay;
-  /** The settings on the platform an account of this kind needs but Rome
-   *  cannot read there, from its stored profile, for the guardian to make sure
-   *  of. They never make the connection need setup. Absent means none. */
-  settingsToCheck?(record: ProfileRecord): NeededSetting[];
-  /** How to open a chat with the account on its platform, from its stored
-   *  profile; null for a profile that names no such link. */
-  chatLinkOf?(record: ProfileRecord): ChatLink | null;
-  /** Which field of the revived profile a mention of the account shows:
-   *  the handle unless the kind says otherwise, as Feishu does, whose handle
-   *  is its application id. */
-  mentionedBy?: "handle" | "displayName";
   /** Copies of the credential outside the process (token files, shell auth),
    *  which the connection store keeps in step with each committed save.
    *  Omitted by connection kinds with no such copy — most descriptors. */
@@ -419,11 +409,6 @@ interface KindDeclaration {
     material: SecretRecord;
     profile: ProfileRecord;
   }): Effect.Effect<void, NotTakenBack>;
-  /** True when Rome no longer offers this kind: Add lists no placeholder for
-   *  it and a grant that would start a new connection of it is refused, while
-   *  a connection already made keeps working until it is disconnected.
-   *  Vocabulary: docs/design/connections.md. */
-  deprecated?: boolean;
   /** Present for a service the person added by its address, with the one part
    *  of the address that may be shown. Rome offers it nowhere, so nothing lists
    *  it while it has no connection. */
@@ -435,11 +420,6 @@ interface KindDeclaration {
      *  account. */
     readonly open: boolean;
   };
-  /** True when the Connections list (`GET /connections`'s `kinds`) leaves
-   *  this kind out, with any account of it, while a connection already made
-   *  keeps working. Clients draw the list as core answers it and filter
-   *  nothing. Vocabulary: docs/design/connections.md. */
-  unlisted?: boolean;
   /** Where connecting this kind is finished when not every client can:
    *  `"web"` when only the dashboard finishes it, as a setup that asks for a
    *  form or Rome's browser, or an account of use only after a step on the
@@ -449,10 +429,9 @@ interface KindDeclaration {
    *  setup it cannot finish nor disconnects what it cannot connect. Absent,
    *  any client finishes it. Vocabulary: docs/design/connections.md. */
   finishesOn?: FinishesOn;
-  /** True when Rome Cloud connects this kind (Email's address, Rome's Slack
-   *  and Discord apps, Agents), so a Rome not linked to Rome Cloud cannot connect it
-   *  and the list says why. */
-  needsRomeCloud?: boolean;
+  /** True when Rome Cloud connects this kind, so a Rome not linked to Rome Cloud
+   *  cannot connect it and the list says why. */
+  needsRomeCloud: boolean;
   /** True when the kind's account is Rome's own, such as Rome's mail address, and
    *  nobody signs in to it. Rome holds one. The guardian can add any number of
    *  accounts of every other kind, each with its own Connection and channel.
@@ -472,27 +451,6 @@ interface KindDeclaration {
    *  `signedIn`, is the same account all the same. For a kind that came to read
    *  the id from something else, so an account connected before is known again. */
   knowsAgain?(recorded: ProfileRecord, signedIn: ProfileRecord): boolean;
-  /** The kind of link an agent has to this kind's accounts: `own_account` for
-   *  an account made for the agent, `delegate` for the guardian's own signed-in
-   *  account. A kind that leaves it unset takes no agent. It is the one place
-   *  that says which kinds take an agent. Vocabulary:
-   *  docs/domains/chats.md#connected-account. */
-  link?: AccountLink;
-  /** True when a newly connected own account of this kind starts with the
-   *  Concierge as its agent, so it answers from its first message. Absent, it
-   *  starts with none until the guardian links one. */
-  startsWithConcierge?: boolean;
-  /** The chat rules the kind's chats offer the guardian, and the values it
-   *  fixes for the rules it does not offer. Core owns the rules and runs
-   *  them. A kind that hears messages declares it: one that leaves it unset
-   *  runs as Core's undeclared rules, the session reset alone with every
-   *  message waking the agent. A kind that offers nothing, as an official app,
-   *  declares `{ offers: [] }`, so every rule runs at its default.
-   *  Vocabulary: docs/domains/chats.md#chat-rule. */
-  chatRules?: KindChatRules;
-  /** What Rome follows for the person by itself once they connect a new
-   *  account of the kind, such as Gmail's new mail. */
-  autoFollow?: AutoFollow;
   /** @deprecated The names the service's tools had while one connection of a
    *  kind was assumed, each with the call it is now. Routines saved under them
    *  are rewritten at boot (connection-layer/old-calls.ts). */
@@ -501,11 +459,7 @@ interface KindDeclaration {
    *  such as two bots of one name. Unique within the service. Absent, it is the
    *  name the profile shows. */
   accountText?(record: ProfileRecord): string | undefined;
-  /** What Rome says once an account of the kind is connected. Absent, it says
-   *  nothing. Vocabulary: docs/design/connections.md#intro. */
-  intro?: ConnectionIntro;
-  capabilities: Partial<{
-    messaging: MessagingAdapter;
+  capabilities?: Partial<{
     actor: {
       build(cred: Credential, kit: RuntimeKit): Actor;
     };

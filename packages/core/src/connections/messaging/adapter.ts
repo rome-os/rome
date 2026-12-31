@@ -10,7 +10,8 @@ import type {
   MessageReceipt,
   OutgoingMessage,
 } from "@rome-os/app-runtime";
-import type { Community, NeededSetting } from "@rome/api-types/connection-kinds";
+import type { ChatLink, Community, NeededSetting } from "@rome/api-types/connection-kinds";
+import type { KindChatRules } from "@rome/api-types/chat-rules";
 import type { Effect, Scope } from "effect";
 import type { CredentialRejected, Disconnected } from "../errors.js";
 import type { Message } from "./message.js";
@@ -22,6 +23,13 @@ declare const checked: unique symbol;
  *  its features and its client always agree. */
 export interface MessagingAdapter {
   readonly [checked]: true;
+  /** Whose the app's accounts are: made for Rome, such as a bot, or a person's
+   *  own that Rome signed in to. */
+  readonly whose: "rome" | "person";
+  /** The chat rules the guardian may set on the app's chats, and the values it
+   *  fixes for the rest. Rome owns the rules and runs them.
+   *  Vocabulary: docs/domains/chats.md#chat-rule. */
+  readonly chatRules: KindChatRules;
   /** What the app can do beyond receiving and sending. It is the same while a
    *  connection needs a new sign-in. */
   readonly features: readonly MessagingFeature[];
@@ -178,8 +186,8 @@ export class PrivateMessageRefused extends Error {
   }
 }
 
-/** What a running client last read about its account on the platform, for
- *  Settings. An absent member is one the app does not read. */
+/** What a running client knows of its account on the platform. An absent member
+ *  is one the app has nothing to say of. */
 export interface AccountStatus {
   /** The settings on the platform this account is missing. Any makes the
    *  connection need setup (docs/design/connections.md). */
@@ -187,6 +195,15 @@ export interface AccountStatus {
   /** True while a read of those settings has not answered, so they may change
    *  within seconds. */
   checking?(): boolean;
+  /** The settings this account needs that Rome cannot read on the platform, for
+   *  the guardian to make sure of. They never make the connection need setup. */
+  settingsToCheck?(): NeededSetting[];
+  /** How to open a chat with the account on the platform, or null when nothing
+   *  says. */
+  chatLink?(): ChatLink | null;
+  /** The name a mention of the account shows, or null when nothing says. Absent,
+   *  it is the account's handle. */
+  mentionedAs?(): string | null;
   /** The communities the account is in, for an app whose account is told apart
    *  by them. */
   communities?(): Community[];
@@ -197,6 +214,8 @@ export interface AccountStatus {
 /** Writes an adapter. It does not compile when the client lacks a named feature
  *  or has one that is not named. */
 export function messagingAdapter<const F extends MessagingFeature = never>(adapter: {
+  whose: MessagingAdapter["whose"];
+  chatRules: KindChatRules;
   features: readonly F[];
   receives?: false;
   createClient(credential: Credential, kit: RuntimeKit): MessagingClient<F> & Without<F>;

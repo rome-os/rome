@@ -560,20 +560,21 @@ describe("ProfileMenu", () => {
       "off",
       "denied",
       "waiting",
-    ])("keeps the switch and adds Grant access beside it while a macOS grant is %s", async (computerUse) => {
+    ])("keeps the switch and adds a warning icon beside it while a macOS grant is %s", async (computerUse) => {
       guardian();
       const { bridge } = installBridge(status("connected"));
       const permissions = installPermissions(computerUse);
       renderMenu();
       await userEvent.click(screen.getByRole("button", { name: "Account" }));
       const grant = await screen.findByRole("button", { name: "Grant access" });
+      expect(grant.textContent).toBe("");
       const row = screen.getByRole("menuitemcheckbox", { name: /Let Rome use this Mac/ });
       expect(row.getAttribute("aria-checked")).toBe("true");
       await userEvent.hover(grant);
       expect(
         (
           await screen.findAllByText(
-            "Permissions are incomplete, so Computer Use can't work fully.",
+            "Rome needs more permissions to fully use this Mac. Click to grant.",
           )
         ).length,
       ).toBeGreaterThan(0);

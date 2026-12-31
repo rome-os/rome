@@ -40,7 +40,7 @@ import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn, SetupForm, SetupFormFieldOption, SetupView } from "../../setup/types.js";
-import { messagingAdapter } from "../../messaging/adapter.js";
+import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import type { ChatId } from "../../types.js";
 import type {
   ConnectionDescriptor,
@@ -510,7 +510,6 @@ export const registerFeishuAgentApp: FeishuSetupDeps["registerAgentApp"] = Effec
  * tests can drive a fake LarkChannel without the network.
  */
 export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDescriptor {
-  const createChannel = deps.createChannel ?? createLarkChannel;
   const probeCredentials = deps.probeCredentials ?? probeFeishuCredentials;
   const registerAgentApp = deps.registerAgentApp ?? registerFeishuAgentApp;
   const fetchBotName = deps.fetchBotName ?? fetchFeishuBotName;
@@ -522,117 +521,123 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
   return {
     connectionKind: "feishu",
     label: "Feishu",
+    needsRomeCloud: false,
     agentSummary:
       "Answers messages as a bot in Feishu or Lark. Reads the documents, sheets, wikis and calendars its app can open, and writes documents and events.",
     // Finished on the dashboard: its setup asks how to connect, then shows a QR code or asks for the app's id and secret.
     finishesOn: "web",
     reviveProfile: (record) => reviveFeishuProfile(record),
-    // A mention shows the bot's name; the handle is the application id.
-    mentionedBy: "displayName",
     // Every app Rome creates is named "Rome", so the name alone does not tell two apart.
     accountText: (record) => {
       const { appId, botName } = feishuGrantProfileSchema.parse(record);
       return appId && botName ? `${botName} (${appId})` : appId;
     },
     accountIdOf: (record) => (typeof record.appId === "string" && record.appId) || null,
-    link: "own_account",
     grant: "app",
-    chatRules: FEISHU_CHAT_RULES,
     serviceId: "feishu",
     adapter: feishuServiceAdapter(
       { requestAccess: connect, renewAccess: (_address, credential) => guardianOnly(credential) },
       deps.requestAs,
     ),
     address: ({ domain }) => addressOf(domain),
-    capabilities: {
-      messaging: messagingAdapter({
-        features: ["working", "chats", "directChats"],
-        createClient(cred, kit) {
-          // Inline material for the `app` grant (never an external resolver for
-          // a Talk grant); the setup packs these fields.
-          const app = cred.material as unknown as FeishuAppMaterial;
-          const config: FeishuConfig = {
-            appId: app.appId,
-            appSecret: app.appSecret,
-            domain: app.domain,
-            connectionId: kit.connectionId,
-            chatSettings: deps.chatSettings,
-            pressed: deps.pressed,
-            listAgents: deps.listAgents,
-            accountAgent: () => deps.accountAgentOf?.(kit.connectionId),
-            hasAgent: deps.hasAgent,
-          };
-          const adapter = new FeishuAdapter(config, createChannel);
-
-          return {
-            working: {
-              show: (_chatId, messageId) =>
-                promised(() => adapter.addProcessingReaction(messageId)).pipe(
-                  Effect.map((reactionId) =>
-                    reactionId
-                      ? promised(async () =>
-                          adapter.removeProcessingReaction(messageId, reactionId),
-                        )
-                      : Effect.void,
-                  ),
-                ),
-            },
-            chats: {
-              list: (input) =>
-                Effect.sync(() => {
-                  const query = input.query?.toLocaleLowerCase();
-                  const page = directoryPage(
-                    adapter
-                      .listObservedConversations()
-                      .filter(
-                        (conversation) =>
-                          !query || conversation.displayName.toLocaleLowerCase().includes(query),
-                      )
-                      .sort((left, right) =>
-                        `${left.displayName}\0${left.id}`.localeCompare(
-                          `${right.displayName}\0${right.id}`,
-                        ),
-                      ),
-                    input,
-                  );
-                  return {
-                    conversations: page.items.map((conversation) => ({
-                      ref: {
-                        connectionId: kit.connectionId,
-                        chatId: conversation.id as import("@rome-os/app-runtime").ChatId,
-                      },
-                      connectionKind: "feishu",
-                      service: "feishu",
-                      kind: conversation.kind,
-                      displayName: conversation.displayName,
-                    })),
-                    ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
-                  };
-                }),
-            },
-            directChats: {
-              // The account's own address names its direct chat.
-              find: (address) => Effect.succeed((address.trim() as ChatId) || null),
-            },
-            receive: (deliver) =>
-              Effect.suspend(() => {
-                adapter.onInbound(async (msg) => deliver(msg));
-                return Effect.flatten(adapter.open);
-              }),
-            send: (chatId, msg) =>
-              promised(() => adapter.send(chatId, msg)).pipe(
-                // A tenant-access-token failure from send is a refused credential.
-                Effect.mapError((error) =>
-                  isFeishuAuthError(error)
-                    ? new CredentialRejected({ grant: "app", cause: error })
-                    : error,
-                ),
-              ),
-          };
-        },
-      }),
-    },
   };
+}
+
+/** Feishu's messaging, on a bot. */
+export function feishuMessaging(deps: FeishuDescriptorDeps): MessagingAdapter {
+  const createChannel = deps.createChannel ?? createLarkChannel;
+  return messagingAdapter({
+    whose: "rome",
+    chatRules: FEISHU_CHAT_RULES,
+    features: ["working", "chats", "directChats"],
+    createClient(cred, kit) {
+      // Inline material for the `app` grant (never an external resolver for
+      // a Talk grant); the setup packs these fields.
+      const app = cred.material as unknown as FeishuAppMaterial;
+      const config: FeishuConfig = {
+        appId: app.appId,
+        appSecret: app.appSecret,
+        domain: app.domain,
+        connectionId: kit.connectionId,
+        chatSettings: deps.chatSettings,
+        pressed: deps.pressed,
+        listAgents: deps.listAgents,
+        accountAgent: () => deps.accountAgentOf?.(kit.connectionId),
+        hasAgent: deps.hasAgent,
+      };
+      const adapter = new FeishuAdapter(config, createChannel);
+
+      const { botName } = kit.profile;
+
+      return {
+        status: {
+          // The handle is the application id, which no mention shows.
+          mentionedAs: () => (typeof botName === "string" ? botName : null),
+        },
+        working: {
+          show: (_chatId, messageId) =>
+            promised(() => adapter.addProcessingReaction(messageId)).pipe(
+              Effect.map((reactionId) =>
+                reactionId
+                  ? promised(async () => adapter.removeProcessingReaction(messageId, reactionId))
+                  : Effect.void,
+              ),
+            ),
+        },
+        chats: {
+          list: (input) =>
+            Effect.sync(() => {
+              const query = input.query?.toLocaleLowerCase();
+              const page = directoryPage(
+                adapter
+                  .listObservedConversations()
+                  .filter(
+                    (conversation) =>
+                      !query || conversation.displayName.toLocaleLowerCase().includes(query),
+                  )
+                  .sort((left, right) =>
+                    `${left.displayName}\0${left.id}`.localeCompare(
+                      `${right.displayName}\0${right.id}`,
+                    ),
+                  ),
+                input,
+              );
+              return {
+                conversations: page.items.map((conversation) => ({
+                  ref: {
+                    connectionId: kit.connectionId,
+                    chatId: conversation.id as import("@rome-os/app-runtime").ChatId,
+                  },
+                  connectionKind: "feishu",
+                  service: "feishu",
+                  kind: conversation.kind,
+                  displayName: conversation.displayName,
+                })),
+                ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+              };
+            }),
+        },
+        directChats: {
+          // The account's own address names its direct chat.
+          find: (address) => Effect.succeed((address.trim() as ChatId) || null),
+        },
+        receive: (deliver) =>
+          Effect.suspend(() => {
+            adapter.onInbound(async (msg) => deliver(msg));
+            return Effect.flatten(adapter.open);
+          }),
+        send: (chatId, msg) =>
+          promised(() => adapter.send(chatId, msg)).pipe(
+            // A tenant-access-token failure from send is a refused credential.
+            Effect.mapError((error) =>
+              isFeishuAuthError(error)
+                ? new CredentialRejected({ grant: "app", cause: error })
+                : error,
+            ),
+          ),
+      };
+    },
+  });
 }
 
 // Re-exported so tests can build canned inbound/card events against the same

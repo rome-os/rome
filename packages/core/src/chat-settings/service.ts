@@ -759,11 +759,11 @@ export class ChatSettingsService implements ChatSettingsControl {
   }
 
   /** The rules the conversation runs under: its kind's, as a direct message
-   *  where it is one. A kind Rome has not registered, or that
-   *  declares none, runs as {@link UNDECLARED_CHAT_RULES}. */
+   *  where it is one. A kind Rome has not registered runs
+   *  as {@link UNDECLARED_CHAT_RULES}. */
   private rulesOf(descriptor: ChatDescriptor, row: StoredChatRow | null): KindChatRules {
     const kind =
-      this.deps.connections.getDescriptor(descriptor.connectionKind)?.chatRules ??
+      this.deps.connections.messagingOf(descriptor.connectionKind)?.chatRules ??
       UNDECLARED_CHAT_RULES;
     const direct = descriptor.kind === "dm" || row?.kind === "dm";
     return chatRulesOf(kind, direct ? "direct" : "group");

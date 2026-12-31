@@ -14,13 +14,6 @@ import type { OAuthTokenBundle } from "./oauth-token-bundle.js";
 const TOKEN_EXCHANGE_GRANT = "urn:ietf:params:oauth:grant-type:token-exchange";
 const HANDOFF_TOKEN_TYPE = "urn:rome:params:oauth:token-type:handoff";
 
-export interface RomeCloudOAuthProviderLink {
-  provider: OAuthProvider;
-  connectUrl: string | null;
-  available: boolean;
-  unavailableReason: string | null;
-}
-
 export interface RomeCloudOAuthRedeemResponse {
   provider: OAuthProvider;
   /** Raw profile JSON from Rome Cloud. Never consumed as-is: each service parses
@@ -51,44 +44,33 @@ function createPkceChallenge(verifier: string): string {
   return toBase64Url(createHash("sha256").update(verifier).digest());
 }
 
+const NOT_LINKED = "This Rome is not connected to Rome Cloud, which connects this service.";
+
+/** Why this Rome cannot connect a service Rome Cloud connects, or null when
+ *  it can. */
+export function romeCloudUnavailableReason(): string | null {
+  return getRomeCloudOrigin() ? null : NOT_LINKED;
+}
+
 /**
  * The link that starts `provider`'s sign-in. `reconnect` is for a connection
  * whose access broke: the start route reads `reconnect=1` and repairs the
  * grant, where a plain start would begin a new one. Shopify's link is
- * Shopify's own install page, which takes no such flag.
+ * Shopify's own install page, which takes no such flag. It works only where
+ * {@link romeCloudUnavailableReason} gives no reason.
  */
-/** Why this Rome cannot connect a service Rome Cloud connects, or null when
- *  it can. */
-export function romeCloudUnavailableReason(): string | null {
-  return getRomeCloudOrigin()
-    ? null
-    : "This Rome is not connected to Rome Cloud, which connects this service.";
-}
-
 export function createRomeCloudOAuthStartUrl(
   provider: OAuthProvider,
   opts: { reconnect?: boolean } = {},
-): RomeCloudOAuthProviderLink {
-  const unavailableReason = romeCloudUnavailableReason();
-  if (unavailableReason) {
-    return { provider, connectUrl: null, available: false, unavailableReason };
-  }
-
-  // Available whenever Rome Cloud is reachable. The connect link is the instance's
-  // own start route as a same-origin relative path — the browser resolves it
-  // against the dashboard origin, which is exactly where that route lives. No
-  // request needed. Shopify authorizes per store and Shopify's App Store rules
-  // forbid asking the merchant to type it, so its link is Shopify's install
-  // link, where Shopify asks which store.
-  return {
-    provider,
-    connectUrl:
-      provider === "shopify"
-        ? SHOPIFY_INSTALL_URL
-        : `/api/oauth/${provider}/start${opts.reconnect ? "?reconnect=1" : ""}`,
-    available: true,
-    unavailableReason: null,
-  };
+): string {
+  // The instance's own start route as a same-origin relative path: the browser
+  // resolves it against the dashboard origin, which is where that route lives.
+  // Shopify authorizes per store and Shopify's App Store rules forbid asking the
+  // merchant to type it, so its link is Shopify's install link, where Shopify
+  // asks which store.
+  return provider === "shopify"
+    ? SHOPIFY_INSTALL_URL
+    : `/api/oauth/${provider}/start${opts.reconnect ? "?reconnect=1" : ""}`;
 }
 
 export async function createRomeCloudOAuthStartRedirect(
@@ -98,7 +80,7 @@ export async function createRomeCloudOAuthStartRedirect(
 ): Promise<string> {
   const romeCloudOrigin = getRomeCloudOrigin();
   if (!romeCloudOrigin) {
-    throw new Error("Rome Cloud origin is not configured for this instance.");
+    throw new Error(NOT_LINKED);
   }
 
   const now = new Date();

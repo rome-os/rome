@@ -15,7 +15,7 @@ import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import type { Message } from "../../messaging/message.js";
 import type { Credential, RuntimeKit, SecretRecord } from "../../types.js";
-import { createWhatsAppDescriptor } from "./descriptor.js";
+import { createWhatsAppDescriptor, whatsappMessaging } from "./descriptor.js";
 import { createWhatsAppAuthState } from "./auth-state.js";
 import { WhatsAppUnavailable } from "./errors.js";
 import type { OpenWhatsAppSocket } from "./socket.js";
@@ -63,13 +63,13 @@ function startTalker(kit = runtimeKit(), openSocket?: OpenWhatsAppSocket) {
   const { sockets, openSocket: open } = fakeWhatsApp();
   const auths: AuthenticationState[] = [];
   const talker = driven(
-    createWhatsAppDescriptor({
+    whatsappMessaging({
       syncSinkOf: () => noSync,
       openSocket: (auth) => {
         auths.push(auth);
         return (openSocket ?? open)(auth);
       },
-    }).capabilities.messaging!.createClient(sessionCred(), kit),
+    }).createClient(sessionCred(), kit),
   );
   const delivered: Message[] = [];
   const faults: ReceiveFault[] = [];
@@ -101,10 +101,10 @@ describe("whatsapp descriptor shape", () => {
     const whatsapp = fakeWhatsApp();
     const upsertContacts = rs.fn(async () => {});
     const talker = driven(
-      createWhatsAppDescriptor({
+      whatsappMessaging({
         syncSinkOf: () => ({ ...noSync, upsertContacts }),
         openSocket: whatsapp.openSocket,
-      }).capabilities.messaging!.createClient(sessionCred(), runtimeKit()),
+      }).createClient(sessionCred(), runtimeKit()),
     );
     talker.start(
       () => {},
@@ -123,10 +123,10 @@ describe("whatsapp descriptor shape", () => {
     const whatsapp = fakeWhatsApp({ id: "15550101000:7@s.whatsapp.net" });
     const syncSinkOf = rs.fn((_accountId: string) => noSync);
     const talker = driven(
-      createWhatsAppDescriptor({
+      whatsappMessaging({
         syncSinkOf,
         openSocket: whatsapp.openSocket,
-      }).capabilities.messaging!.createClient(sessionCred(), {
+      }).createClient(sessionCred(), {
         ...runtimeKit(),
         accountId: "granted@s.whatsapp.net",
       }),
@@ -261,10 +261,10 @@ describe("whatsapp Talker fault mapping", () => {
   it("can be stopped from its own fault, as the registry does", async () => {
     const whatsapp = fakeWhatsApp();
     const talker = driven(
-      createWhatsAppDescriptor({
+      whatsappMessaging({
         syncSinkOf: () => noSync,
         openSocket: whatsapp.openSocket,
-      }).capabilities.messaging!.createClient(sessionCred(), runtimeKit()),
+      }).createClient(sessionCred(), runtimeKit()),
     );
     const stopped = new Promise<void>((resolve) => {
       talker.start(
@@ -321,6 +321,9 @@ describe("whatsapp descriptor over a real registry", () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(
       createWhatsAppDescriptor({ syncSinkOf: () => noSync, openSocket: whatsapp.openSocket }),
+      {
+        messaging: whatsappMessaging({ syncSinkOf: () => noSync, openSocket: whatsapp.openSocket }),
+      },
     );
     return { registry, sockets: whatsapp.sockets };
   }
@@ -421,6 +424,7 @@ describeMessagingAdapter("whatsapp", () => {
   let id = 0;
   return {
     descriptor: createWhatsAppDescriptor({ syncSinkOf: () => noSync, openSocket }),
+    messaging: whatsappMessaging({ syncSinkOf: () => noSync, openSocket }),
     credential: sessionCred(),
     profile: { jid: "15550002222@s.whatsapp.net" },
     chatId: "15550001111@s.whatsapp.net" as ChatId,

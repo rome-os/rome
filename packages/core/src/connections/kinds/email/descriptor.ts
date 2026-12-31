@@ -29,11 +29,12 @@
 // make the same write without the click (`autoConnectEmail`).
 
 import { Effect } from "effect";
-import { messagingAdapter } from "../../messaging/adapter.js";
+import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./email.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import type { MailProvider } from "./rome-cloud-mail.js";
 import { z } from "zod";
+import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import { Disconnected, GrantNotWanted } from "../../errors.js";
 import { promised } from "../../promised.js";
@@ -268,10 +269,12 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
   // The one-click provision setup: confirm (the Connect click) →
   // provision the Rome Cloud inbox → single terminal write of the provisioned
   // coordinates + address profile.
-  inboxScheme.setup = makeEmailSetup({
-    provision: () => deps.provider.provision(),
-    settings: deps.settingsRepo,
-  });
+  inboxScheme.setup = throughRomeCloud(
+    makeEmailSetup({
+      provision: () => deps.provider.provision(),
+      settings: deps.settingsRepo,
+    }),
+  );
 
   return {
     connectionKind: "email",
@@ -283,51 +286,51 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
     reviveProfile: (record) => reviveEmailProfile(record),
     accountIdOf: (record) => (typeof record.address === "string" && record.address) || null,
     grant: "inbox",
+    auth: inboxScheme,
+  };
+}
+
+/** The messaging of Rome's own address. */
+export function emailMessaging(deps: EmailDescriptorDeps): MessagingAdapter {
+  return messagingAdapter({
+    whose: "rome",
     // Every email wakes the agent, and no rule is the guardian's to set.
     chatRules: EMAIL_CHAT_RULES,
-    auth: inboxScheme,
-    capabilities: {
-      messaging: messagingAdapter({
-        features: ["attachments"],
-        createClient(cred, kit) {
-          const material = cred.material as unknown as EmailInboxMaterial;
-          const config: EmailInboxCoordinates = {
-            address: material.address,
-            inboundSecret: material.inboundSecret,
-          };
-          const adapter = new EmailAdapter({
-            provider: deps.provider,
-            settingsRepo: deps.settingsRepo,
-            config,
-            ownerEmailResolver: deps.ownerEmailResolver,
-          });
-          deps.onAdapterBuilt?.(adapter);
+    features: ["attachments"],
+    createClient(cred, kit) {
+      const material = cred.material as unknown as EmailInboxMaterial;
+      const config: EmailInboxCoordinates = {
+        address: material.address,
+        inboundSecret: material.inboundSecret,
+      };
+      const adapter = new EmailAdapter({
+        provider: deps.provider,
+        settingsRepo: deps.settingsRepo,
+        config,
+        ownerEmailResolver: deps.ownerEmailResolver,
+      });
+      deps.onAdapterBuilt?.(adapter);
 
-          return {
-            attachments: {
-              save: (message) => promised(() => adapter.saveIncomingAttachments(message)),
-            },
-            receive: (deliver) =>
-              Effect.gen(function* () {
-                yield* kit.registerIngress((input) => {
-                  const deposit = input as { rawBody?: unknown; signature?: unknown };
-                  if (
-                    typeof deposit.rawBody !== "string" ||
-                    typeof deposit.signature !== "string"
-                  ) {
-                    return Effect.fail(new Error("Invalid email ingress payload"));
-                  }
-                  return adapter.ingestInbound(deposit.rawBody, deposit.signature, deliver);
-                });
-                // A start that fails says nothing about the inbox grant, so it
-                // is tried again later.
-                yield* Effect.mapError(adapter.start, (error) => new Disconnected(error));
-                return yield* Effect.never;
-              }),
-            send: (chatId, msg) => adapter.send(chatId, msg),
-          };
+      return {
+        attachments: {
+          save: (message) => promised(() => adapter.saveIncomingAttachments(message)),
         },
-      }),
+        receive: (deliver) =>
+          Effect.gen(function* () {
+            yield* kit.registerIngress((input) => {
+              const deposit = input as { rawBody?: unknown; signature?: unknown };
+              if (typeof deposit.rawBody !== "string" || typeof deposit.signature !== "string") {
+                return Effect.fail(new Error("Invalid email ingress payload"));
+              }
+              return adapter.ingestInbound(deposit.rawBody, deposit.signature, deliver);
+            });
+            // A start that fails says nothing about the inbox grant, so it
+            // is tried again later.
+            yield* Effect.mapError(adapter.start, (error) => new Disconnected(error));
+            return yield* Effect.never;
+          }),
+        send: (chatId, msg) => adapter.send(chatId, msg),
+      };
     },
-  };
+  });
 }

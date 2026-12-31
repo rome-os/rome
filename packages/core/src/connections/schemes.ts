@@ -1,6 +1,6 @@
 // Connection authentication schemes. Vocabulary: docs/design/connections.md.
 // `pasted` is for a credential the guardian pastes in a kind's setup;
-// `romeCloudOAuth` is the Rome Cloud-brokered OAuth scheme (GitHub/Slack).
+// `romeCloudOAuth` is the Rome Cloud-brokered OAuth scheme.
 
 import { Effect } from "effect";
 import { CredentialRejected, RenewalUnavailable } from "./errors.js";
@@ -27,7 +27,7 @@ export function pasted(setup?: AuthScheme["setup"]): AuthScheme {
  * `accessToken` (and any `refreshToken`) lands in the grant material as a flat
  * record.
  *
- * Grant is route-driven, exactly like WhatsApp pairing: the OAuth round-trip
+ * Grant is route-driven: the OAuth round-trip
  * runs in the browser + the `/oauth/{provider}/start` → `/oauth/redeem` routes,
  * which finish the flow through the registry's `giveGrant`.
  *
@@ -35,8 +35,8 @@ export function pasted(setup?: AuthScheme["setup"]): AuthScheme {
  * a refresh token, Rome Cloud runs the provider's refresh (it holds the client
  * secret) and the renewed credential replaces this one. Otherwise the bundle can
  * only be re-authorized by the guardian, and the renewal is refused.
- * A token whose `expiresAt` is `"never"`, as Slack's, reaches `renew()` only once
- * the provider refused it. GitHub's own service asks GitHub again first.
+ * A token whose `expiresAt` is `"never"` reaches `renew()` only once the provider
+ * refused it.
  */
 export function romeCloudOAuth(opts: {
   /** Exchange a refresh token for a renewed credential through Rome Cloud.

@@ -36,7 +36,7 @@
 
 import { Effect, type Scope } from "effect";
 import { z } from "zod";
-import { messagingAdapter } from "../../messaging/adapter.js";
+import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import {
   isTelegramUserSessionRejected,
   openTelegramUserLogin,
@@ -215,9 +215,7 @@ type OpenTelegramUserLogin = (
  *   5. stop the login client, then return the terminal grant: the serialized
  *      session material + identity profile.
  * The runtime performs the single durable write from the returned grant;
- * cancel/abandon stops the login client and writes nothing. The grant names the
- * signed-in account (`connectedBy`), the same id `accountIdOf` records on the
- * channel.
+ * cancel/abandon stops the login client and writes nothing.
  */
 export function makeTelegramUserSetup(deps: { openLogin: OpenTelegramUserLogin }): SetupFn {
   return Effect.fnUntraced(function* (interact, ctx) {
@@ -285,7 +283,6 @@ export function makeTelegramUserSetup(deps: { openLogin: OpenTelegramUserLogin }
     return {
       credential: { material: telegramUserMaterialFromSettings(account), expiresAt: "never" },
       profile: telegramUserProfileFromSettings(account) ?? undefined,
-      ...(account.userId ? { connectedBy: { id: account.userId } } : {}),
       summary: {
         title: "Telegram account connected",
         body: [
@@ -320,7 +317,6 @@ const refusalOr = (error: Error): Error =>
 
 /** Build the Telegram-user descriptor. */
 export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): ConnectionDescriptor {
-  const probeIntervalMs = deps.probeIntervalMs ?? TELEGRAM_USER_SESSION_PROBE_INTERVAL_MS;
   const session = telegramUserSession();
   // The phone-code + optional 2FA login coroutine. Its terminal return
   // is the single ledger write (credential material + identity profile).
@@ -328,97 +324,101 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
   return {
     connectionKind: "telegram_user",
     label: "Telegram account",
+    needsRomeCloud: false,
     agentSummary: "Reads the guardian's own Telegram chats and groups, and sends messages as them.",
     // Finished on the dashboard: its setup asks for the app's id, a phone number and a login code in forms.
     finishesOn: "web",
     reviveProfile: (record) => reviveTelegramUserProfile(record),
     accountIdOf: (record) => (typeof record.userId === "string" && record.userId) || null,
-    link: "delegate",
     grant: "session",
+    auth: session,
+  };
+}
+
+/** Telegram's messaging, on the person's own account. */
+export function telegramUserMessaging(
+  deps: Pick<TelegramUserDeps, "probeIntervalMs"> = {},
+): MessagingAdapter {
+  const probeIntervalMs = deps.probeIntervalMs ?? TELEGRAM_USER_SESSION_PROBE_INTERVAL_MS;
+  return messagingAdapter({
+    whose: "person",
     // Today's behaviour, stated: chats wake on every message the platform
     // delivers, and only the session reset is the guardian's to set.
     chatRules: SESSION_RESET_ONLY_CHAT_RULES,
-    auth: session,
-    capabilities: {
-      messaging: messagingAdapter({
-        features: ["attachments", "chats"],
-        createClient(cred, kit) {
-          const settings = telegramUserSettingsFromMaterial(cred.material as SecretRecord);
-          const adapter = new TelegramUserAdapter(settings);
+    features: ["attachments", "chats"],
+    createClient(cred, kit) {
+      const settings = telegramUserSettingsFromMaterial(cred.material as SecretRecord);
+      const adapter = new TelegramUserAdapter(settings);
 
-          return {
-            chats: {
-              list: (input) =>
-                Effect.gen(function* () {
-                  const dialogs = yield* promised(() =>
-                    adapter.listDialogs(directoryCursorOffset(input.cursor) + input.limit),
-                  );
-                  const query = input.query?.toLocaleLowerCase();
-                  const page = directoryPage(
-                    dialogs
-                      .filter(
-                        (dialog) => !query || dialog.title.toLocaleLowerCase().includes(query),
-                      )
-                      .sort((left, right) =>
-                        `${left.title}\0${left.id}`.localeCompare(`${right.title}\0${right.id}`),
-                      ),
-                    input,
-                  );
-                  return {
-                    conversations: page.items.map((dialog) => ({
-                      ref: {
-                        connectionId: kit.connectionId,
-                        chatId: dialog.id as import("@rome-os/app-runtime").ChatId,
-                      },
-                      connectionKind: "telegram_user",
-                      service: "telegram_user",
-                      kind:
-                        dialog.type === "private"
-                          ? ("dm" as const)
-                          : dialog.type === "group"
-                            ? ("group" as const)
-                            : ("channel" as const),
-                      displayName: dialog.title,
-                    })),
-                    ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
-                  };
-                }),
-            },
-            attachments: {
-              save: (message) => promised(() => adapter.saveIncomingAttachments(message)),
-            },
-            receive: (deliver, rejected) => {
-              // A refused session is told and the client goes on, so the next
-              // probe tells it again.
-              const tellRefusal = <R>(step: Effect.Effect<void, Error, R>) =>
-                step.pipe(
-                  Effect.mapError(refusalOr),
-                  Effect.catch((error) =>
-                    error instanceof CredentialRejected
-                      ? Effect.sync(() => rejected(error))
-                      : Effect.fail(error),
+      return {
+        chats: {
+          list: (input) =>
+            Effect.gen(function* () {
+              const dialogs = yield* promised(() =>
+                adapter.listDialogs(directoryCursorOffset(input.cursor) + input.limit),
+              );
+              const query = input.query?.toLocaleLowerCase();
+              const page = directoryPage(
+                dialogs
+                  .filter((dialog) => !query || dialog.title.toLocaleLowerCase().includes(query))
+                  .sort((left, right) =>
+                    `${left.title}\0${left.id}`.localeCompare(`${right.title}\0${right.id}`),
                   ),
-                );
-              return Effect.gen(function* () {
-                yield* tellRefusal(
-                  adapter.connection.pipe(
-                    Effect.andThen(adapter.probe),
-                    Effect.andThen(Effect.sync(() => adapter.listen(deliver))),
-                  ),
-                );
-                return yield* tellRefusal(adapter.probe).pipe(
-                  // GramJS connects again by itself, so a probe that cannot
-                  // reach Telegram says nothing about the session.
-                  Effect.ignore,
-                  Effect.delay(probeIntervalMs),
-                  Effect.forever,
-                );
-              }).pipe(Effect.mapError((error) => new Disconnected(error)));
-            },
-            send: (chatId, msg) => Effect.mapError(adapter.send(chatId, msg), refusalOr),
-          };
+                input,
+              );
+              return {
+                conversations: page.items.map((dialog) => ({
+                  ref: {
+                    connectionId: kit.connectionId,
+                    chatId: dialog.id as import("@rome-os/app-runtime").ChatId,
+                  },
+                  connectionKind: "telegram_user",
+                  service: "telegram_user",
+                  kind:
+                    dialog.type === "private"
+                      ? ("dm" as const)
+                      : dialog.type === "group"
+                        ? ("group" as const)
+                        : ("channel" as const),
+                  displayName: dialog.title,
+                })),
+                ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+              };
+            }),
         },
-      }),
+        attachments: {
+          save: (message) => promised(() => adapter.saveIncomingAttachments(message)),
+        },
+        receive: (deliver, rejected) => {
+          // A refused session is told and the client goes on, so the next
+          // probe tells it again.
+          const tellRefusal = <R>(step: Effect.Effect<void, Error, R>) =>
+            step.pipe(
+              Effect.mapError(refusalOr),
+              Effect.catch((error) =>
+                error instanceof CredentialRejected
+                  ? Effect.sync(() => rejected(error))
+                  : Effect.fail(error),
+              ),
+            );
+          return Effect.gen(function* () {
+            yield* tellRefusal(
+              adapter.connection.pipe(
+                Effect.andThen(adapter.probe),
+                Effect.andThen(Effect.sync(() => adapter.listen(deliver))),
+              ),
+            );
+            return yield* tellRefusal(adapter.probe).pipe(
+              // GramJS connects again by itself, so a probe that cannot
+              // reach Telegram says nothing about the session.
+              Effect.ignore,
+              Effect.delay(probeIntervalMs),
+              Effect.forever,
+            );
+          }).pipe(Effect.mapError((error) => new Disconnected(error)));
+        },
+        send: (chatId, msg) => Effect.mapError(adapter.send(chatId, msg), refusalOr),
+      };
     },
-  };
+  });
 }

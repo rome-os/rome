@@ -2,6 +2,7 @@
 // alone reads the registry and the kinds for it, as held-connections.ts does for
 // the connection layer.
 
+import type { AccountLink } from "@rome/api-types/account-agents";
 import type { Account, ChatId, MessageReceipt, OutgoingMessage } from "@rome-os/app-runtime";
 import { Effect } from "effect";
 import type { MessagingFeature, MessagingFeatures } from "./messaging/adapter.js";
@@ -37,11 +38,14 @@ function shownName(descriptor: ConnectionDescriptor, { profile }: Connection): s
   }
 }
 
-/** `recorded` is the account a connection's grant named, or null. */
+/** `recorded` is the account a connection's grant named, or null. `linkOf` is the
+ *  kind of link an agent has to the accounts of a kind, or null. Only an own
+ *  account has spaces. */
 export function connectionMessaging(
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "receiveAll">,
+  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "messagingOf" | "receiveAll">,
   recorded: (connectionId: string) => Account | null,
   unheard: UnheardSpaces,
+  linkOf: (connectionKind: string) => AccountLink | null,
 ): ConnectionMessaging {
   const accountOf = ({ id, connectionKind }: Named): Account =>
     recorded(id) ?? { platform: platformOf(connectionKind), id };
@@ -51,7 +55,7 @@ export function connectionMessaging(
       return held.platform === account.platform && held.id === account.id;
     }) ?? null;
   const heldBy = (connection: Connection): HeldAccount | null => {
-    const adapter = registry.getDescriptor(connection.connectionKind)?.capabilities.messaging;
+    const adapter = registry.messagingOf(connection.connectionKind);
     return adapter
       ? { features: adapter.features, use: (call) => connection.useMessagingClient(call) }
       : null;
@@ -65,8 +69,9 @@ export function connectionMessaging(
       registry.all().flatMap((connection) => {
         const descriptor = registry.getDescriptor(connection.connectionKind);
         const account = heldBy(connection);
-        if (!account || descriptor?.link !== "own_account" || connection.state() === null)
+        if (!descriptor || !account || linkOf(connection.connectionKind) !== "own_account")
           return [];
+        if (connection.state() === null) return [];
         const name = shownName(descriptor, connection);
         return [{ ...account, account: accountOf(connection), name }];
       }),

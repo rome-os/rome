@@ -12,6 +12,7 @@ import type { SlackAppClient, SlackAppWebApi } from "./web-api.js";
 import type { SetupForm, SetupInteraction, SetupView } from "../../setup/types.js";
 import {
   makeSlackAppDescriptor,
+  slackAppMessaging,
   makeSlackAppSetup,
   REAPPROVE_FOR_GATEWAY,
   type SlackAppDescriptorDeps,
@@ -92,16 +93,18 @@ function fakeApi(overrides: Partial<SlackAppClient> = {}): SlackAppClient {
   };
 }
 
-function descriptor(overrides: Partial<SlackAppDescriptorDeps> = {}) {
-  return makeSlackAppDescriptor({
-    readBack: async () => {},
-    api: fakeApi(),
-    cloud: cloud({}, [[WORKSPACE]]),
-    depositUrl: async () => DEPOSIT_URL,
-    approval: fast,
-    ...overrides,
-  });
-}
+const depsWith = (overrides: Partial<SlackAppDescriptorDeps>): SlackAppDescriptorDeps => ({
+  readBack: async () => {},
+  api: fakeApi(),
+  cloud: cloud({}, [[WORKSPACE]]),
+  depositUrl: async () => DEPOSIT_URL,
+  approval: fast,
+  ...overrides,
+});
+const descriptor = (overrides: Partial<SlackAppDescriptorDeps> = {}) =>
+  makeSlackAppDescriptor(depsWith(overrides));
+const messagingWith = (overrides: Partial<SlackAppDescriptorDeps> = {}) =>
+  slackAppMessaging(depsWith(overrides));
 
 const MATERIAL = { teamId: "T_A", botUserId: "U_BOT", depositKey: "key-1" };
 
@@ -135,9 +138,6 @@ describe("connecting Rome's Slack app (R1)", () => {
       botUserId: "U_BOT",
       depositKey: "key-1",
     });
-    // The member who approved connected the app, but their account is not the
-    // bot's, so it is not the guardian's until they send an account code.
-    expect(grant.connectedBy).toEqual({ id: "T_A/U_GUARDIAN" });
     expect(slackAppAccountId(grant.profile ?? {})).toBe("T_A/U_BOT");
   });
 
@@ -152,7 +152,6 @@ describe("connecting Rome's Slack app (R1)", () => {
 
   it("names the account the way the Slack bot kind does", () => {
     const d = descriptor();
-    expect(d.link).toBe("own_account");
     expect(d.accountIdOf?.({ teamId: "T_A", botUserId: "U_BOT" })).toBe("T_A/U_BOT");
   });
 
@@ -268,10 +267,10 @@ describe("the Slack app talker", () => {
   it("connects on start, checks the deposits it is handed with the grant's key, and sends through the Worker", async () => {
     const postMessage = rs.fn(() => Effect.succeed({ ts: "3.0" }));
     const c = cloud({}, [[WORKSPACE]]);
-    const d = descriptor({ api: fakeApi({ postMessage }), cloud: c });
+    const messaging = messagingWith({ api: fakeApi({ postMessage }), cloud: c });
     const k = fakeKit();
     const talker = driven(
-      d.capabilities.messaging!.createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
+      messaging.createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
     );
     const faults: unknown[] = [];
     const heard: string[] = [];
@@ -330,7 +329,7 @@ describe("the Slack app talker", () => {
     const k = fakeKit();
     const ingressAtClaim: boolean[] = [];
     const talker = driven(
-      descriptor({
+      messagingWith({
         claimMailbox: () => {
           claims++;
           // The claim resumes a frame the drain held, which must find the reader.
@@ -339,7 +338,7 @@ describe("the Slack app talker", () => {
             claims--;
           };
         },
-      }).capabilities.messaging!.createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
+      }).createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
     );
     talker?.start(
       () => {},
@@ -357,10 +356,7 @@ describe("the Slack app talker", () => {
     });
     const k = fakeKit();
     const talker = driven(
-      descriptor({ cloud: c }).capabilities.messaging!.createClient(
-        { material: MATERIAL, expiresAt: "never" },
-        k.kit,
-      ),
+      messagingWith({ cloud: c }).createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
     );
     talker?.start(
       () => {},
@@ -381,7 +377,7 @@ describe("the Slack app talker", () => {
 
   it("says the connection is broken when the Worker no longer holds its workspace for this Rome (R8)", async () => {
     const talker = driven(
-      descriptor({ cloud: cloud({}, [[]]) }).capabilities.messaging!.createClient(
+      messagingWith({ cloud: cloud({}, [[]]) }).createClient(
         { material: MATERIAL, expiresAt: "never" },
         fakeKit().kit,
       ),
@@ -408,14 +404,11 @@ describe("the Slack app talker", () => {
       }),
     ]) {
       const talker = driven(
-        descriptor({
+        messagingWith({
           cloud: cloud({
             connect: rs.fn(() => Effect.fail(refusal)),
           }),
-        }).capabilities.messaging!.createClient(
-          { material: MATERIAL, expiresAt: "never" },
-          fakeKit().kit,
-        ),
+        }).createClient({ material: MATERIAL, expiresAt: "never" }, fakeKit().kit),
       );
       const faults: unknown[] = [];
       talker?.start(
@@ -432,7 +425,7 @@ describe("the Slack app talker", () => {
 
   it("sends nothing as a refused credential while this Rome can't sign in to Rome Cloud", async () => {
     const talker = driven(
-      descriptor({
+      messagingWith({
         api: fakeApi({
           postMessage: () =>
             Effect.fail(
@@ -442,10 +435,7 @@ describe("the Slack app talker", () => {
               }),
             ),
         }),
-      }).capabilities.messaging!.createClient(
-        { material: MATERIAL, expiresAt: "never" },
-        fakeKit().kit,
-      ),
+      }).createClient({ material: MATERIAL, expiresAt: "never" }, fakeKit().kit),
     );
     const failed = await talker
       ?.send("D1" as never, { text: "hi" } as never)
@@ -462,10 +452,7 @@ describe("the Slack app talker", () => {
     });
     const k = fakeKit();
     const talker = driven(
-      descriptor({ cloud: c }).capabilities.messaging!.createClient(
-        { material: MATERIAL, expiresAt: "never" },
-        k.kit,
-      ),
+      messagingWith({ cloud: c }).createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
     );
     const faults: unknown[] = [];
     talker?.start(
@@ -485,10 +472,7 @@ describe("the Slack app talker", () => {
     });
     const k = fakeKit({ kept: { depositKey: "key-2" } });
     const talker = driven(
-      descriptor({ cloud: c }).capabilities.messaging!.createClient(
-        { material: MATERIAL, expiresAt: "never" },
-        k.kit,
-      ),
+      messagingWith({ cloud: c }).createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
     );
     talker?.start(
       () => {},
@@ -511,10 +495,7 @@ describe("the Slack app talker", () => {
     const c = cloud({ connect: rs.fn(() => Effect.never) });
     const k = fakeKit({ kept: { depositKey: "key-2" } });
     const talker = driven(
-      descriptor({ cloud: c }).capabilities.messaging!.createClient(
-        { material: MATERIAL, expiresAt: "never" },
-        k.kit,
-      ),
+      messagingWith({ cloud: c }).createClient({ material: MATERIAL, expiresAt: "never" }, k.kit),
     );
     talker?.start(
       () => {},
@@ -536,7 +517,7 @@ describe("the Slack app talker", () => {
   it("asks nothing of Rome Cloud once it stopped, also when stopped right after starting", async () => {
     const connect = rs.fn(() => Effect.succeed({ depositKey: "key-1", workspaces: [WORKSPACE] }));
     const talker = driven(
-      descriptor({ cloud: cloud({ connect }) }).capabilities.messaging!.createClient(
+      messagingWith({ cloud: cloud({ connect }) }).createClient(
         { material: MATERIAL, expiresAt: "never" },
         fakeKit().kit,
       ),
@@ -554,7 +535,7 @@ describe("the Slack app talker", () => {
     const c = cloud();
     const k = fakeKit();
     const talker = driven(
-      descriptor({ cloud: c }).capabilities.messaging!.createClient(
+      messagingWith({ cloud: c }).createClient(
         {
           material: {
             teamId: "T_A",
@@ -589,7 +570,7 @@ describe("the Slack app talker", () => {
 describe("the Slack app's channels in chat settings", () => {
   function channelTalker(memberChannels: SlackAppWebApi["memberChannels"]) {
     return driven(
-      descriptor({ api: fakeApi({ memberChannels }) }).capabilities.messaging!.createClient(
+      messagingWith({ api: fakeApi({ memberChannels }) }).createClient(
         { material: MATERIAL, expiresAt: "never" },
         fakeKit().kit,
       ),
@@ -599,7 +580,7 @@ describe("the Slack app's channels in chat settings", () => {
   it("reacts through the Worker, and fails each reaction Slack refuses", async () => {
     const addReaction = rs.fn<SlackAppWebApi["addReaction"]>(() => Effect.void);
     const talker = driven(
-      descriptor({ api: fakeApi({ addReaction }) }).capabilities.messaging!.createClient(
+      messagingWith({ api: fakeApi({ addReaction }) }).createClient(
         { material: MATERIAL, expiresAt: "never" },
         fakeKit().kit,
       ),
@@ -622,14 +603,11 @@ describe("the Slack app's channels in chat settings", () => {
 
   it("reads a refused token on a reaction as the credential Slack no longer takes", async () => {
     const talker = driven(
-      descriptor({
+      messagingWith({
         api: fakeApi({
           addReaction: () => Effect.fail(slackRefusal("token_revoked")),
         }),
-      }).capabilities.messaging!.createClient(
-        { material: MATERIAL, expiresAt: "never" },
-        fakeKit().kit,
-      ),
+      }).createClient({ material: MATERIAL, expiresAt: "never" }, fakeKit().kit),
     );
 
     await expect(talker?.reactions?.add("C_NEWS" as never, "1.0", "👀")).rejects.toBeInstanceOf(
@@ -753,16 +731,18 @@ describe("disconnecting the Slack app in Rome (R8)", () => {
 describeMessagingAdapter("slack_app", () => {
   const sent: { to: string; text: string }[] = [];
   let id = 0;
-  return {
-    descriptor: descriptor({
-      api: fakeApi({
-        postMessage: (_team, message) =>
-          Effect.sync(() => {
-            sent.push({ to: message.channel, text: message.markdown ?? "" });
-            return { ts: "3.0" };
-          }),
-      }),
+  const deps: Partial<SlackAppDescriptorDeps> = {
+    api: fakeApi({
+      postMessage: (_team, message) =>
+        Effect.sync(() => {
+          sent.push({ to: message.channel, text: message.markdown ?? "" });
+          return { ts: "3.0" };
+        }),
     }),
+  };
+  return {
+    descriptor: descriptor(deps),
+    messaging: messagingWith(deps),
     credential: { material: MATERIAL, expiresAt: "never" },
     profile: {
       teamId: "T_A",

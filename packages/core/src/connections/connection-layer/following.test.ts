@@ -66,6 +66,8 @@ function rome() {
   };
   const descriptor: ConnectionDescriptor = {
     connectionKind: "forge",
+    agentSummary: "A service for tests.",
+    needsRomeCloud: false,
     label: "Forge",
     grant: "account",
     accountIdOf: ({ login }) => String(login),
@@ -88,9 +90,9 @@ function rome() {
             required: ["repo"],
             additionalProperties: false,
           },
+          isOf: ({ repo }, args) => repo === args.repo,
         },
       ],
-      isOf: ({ repo }, args) => repo === args.repo,
       createClient: (_address, { material }, connectionId) => ({
         callTool: () => Effect.die("not called"),
         followEvents: (ask) =>
@@ -658,7 +660,8 @@ it("gives a listener only the events of its own source and account", async () =>
 
 it("gives nothing to a listener whose source cannot be had", async () => {
   const { hear, tell, descriptor } = await started();
-  descriptor.adapter!.isOf = undefined;
+  const types = descriptor.adapter!.events();
+  descriptor.adapter!.events = () => types.map((type) => ({ ...type, isOf: undefined }));
   await hear(push("a/b"));
   const { told, got } = await hear({ ...push("a/b"), args: {} });
   expect(told).toMatchObject([{ state: "broken" }]);

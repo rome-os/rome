@@ -25,7 +25,10 @@ import { ChatsWebChatRepository } from "../webchat/chats-webchat-repository.js";
 import { createTestDb, type TestDb } from "./db.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
-import { makeSlackAppDescriptor } from "../connections/kinds/slack-app/descriptor.js";
+import {
+  makeSlackAppDescriptor,
+  slackAppMessaging,
+} from "../connections/kinds/slack-app/descriptor.js";
 import { SLACK_APP_KIND } from "../connections/kinds/slack-app/descriptor.js";
 import {
   depositSignature,
@@ -124,6 +127,25 @@ describe("a Slack app backlog, end to end", () => {
         cloud: {} as never,
         depositUrl: async () => null,
       }),
+      {
+        messaging: slackAppMessaging({
+          readBack: async () => {},
+          api: {
+            readGates: slackReadGates,
+            postMessage: () => Effect.succeed({ ts: "9.0" }),
+            openDirectMessage: () => Effect.succeed("D_NEW"),
+            addReaction: () => Effect.void,
+            removeReaction: () => Effect.void,
+            postEphemeral: () => Effect.void,
+            userName: () => Effect.succeed({ displayName: "Member" }),
+            conversationHistory: () => Effect.succeed({ messages: [], hasMore: false }),
+            conversationReplies: () => Effect.succeed({ messages: [] }),
+            memberChannels: () => Effect.succeed({ channels: [] }),
+          },
+          cloud: {} as never,
+          depositUrl: async () => null,
+        }),
+      },
     );
     let recording: InboundRecording | undefined;
     const ports = connectionPorts(

@@ -6,7 +6,11 @@ import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { CredentialRejected } from "../../errors.js";
 import type { Credential } from "../../types.js";
-import { createLinkedInDescriptor } from "./descriptor.js";
+import {
+  createLinkedInDescriptor,
+  linkedinMessaging,
+  type LinkedInDescriptorDeps,
+} from "./descriptor.js";
 import type { OpencliResult, RunOpencli } from "./linkedin-cli.js";
 import type { LinkedInMessageInput, LinkedInSyncSink } from "./linkedin-sync.js";
 import { fakeOpencli, settled, sharedBrowser } from "./test-fakes.js";
@@ -59,7 +63,7 @@ describe("connecting LinkedIn", () => {
   it("connects at once when the browser is signed in already", async () => {
     const { outcome, show, openLoginTab } = connect(() => signedIn);
     expect(await outcome).toMatchObject({
-      grant: { profile: { plainId: "12345", displayName: "Ada" }, connectedBy: { id: "12345" } },
+      grant: { profile: { plainId: "12345", displayName: "Ada" } },
     });
     expect(show).not.toHaveBeenCalled();
     expect(openLoginTab).not.toHaveBeenCalled();
@@ -161,14 +165,14 @@ describe("the LinkedIn talker", () => {
     const time = clock();
     const faults: ReceiveFault[] = [];
     const talker = driven(
-      createLinkedInDescriptor({
+      linkedinMessaging({
         syncSinkOf: () => sink as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
         grants: async () => [],
         browsers: sharedBrowser(run),
         clock: time,
-      }).capabilities.messaging!.createClient(cred, {} as never),
+      }).createClient(cred, {} as never),
     );
     const start = () => {
       started.push(talker);
@@ -185,12 +189,13 @@ describe("the LinkedIn talker", () => {
     { reaches: null, mirror: "" },
   ])("syncs into the mirror of the account its grant reaches: $reaches", ({ reaches, mirror }) => {
     const syncSinkOf = rs.fn((_accountId: string) => ({}) as LinkedInSyncSink);
-    createLinkedInDescriptor({
+    linkedinMessaging({
       syncSinkOf,
       grants: async () => [],
       minIntervalMs: 60_000,
       maxIntervalMs: 60_000,
-    }).capabilities.messaging!.createClient(cred, { accountId: reaches } as never);
+      browsers: sharedBrowser(fakeOpencli(async () => ok([]))),
+    }).createClient(cred, { accountId: reaches } as never);
 
     expect(syncSinkOf.mock.calls).toEqual([[mirror]]);
   });
@@ -337,29 +342,31 @@ describeMessagingAdapter("linkedin", () => {
     upsertThreads: async () => {},
     upsertMessages: async () => {},
   } as unknown as LinkedInSyncSink;
+  const deps: LinkedInDescriptorDeps = {
+    syncSinkOf: () => syncSink,
+    minIntervalMs: 60_000,
+    maxIntervalMs: 60_000,
+    grants: async () => [],
+    browsers: sharedBrowser(
+      fakeOpencli(async (args) => {
+        if (args[1] === "inbox") return ok([]);
+        const text = args.find((arg) => arg === "hello");
+        if (text) sent.push({ to: "t1", text });
+        return ok([
+          {
+            status: "sent",
+            thread_id: "t1",
+            message_id: "m1",
+            sender_is_self: true,
+            sent_at: "2026-09-09T12:00:00Z",
+          },
+        ]);
+      }),
+    ),
+  };
   return {
-    descriptor: createLinkedInDescriptor({
-      syncSinkOf: () => syncSink,
-      minIntervalMs: 60_000,
-      maxIntervalMs: 60_000,
-      grants: async () => [],
-      browsers: sharedBrowser(
-        fakeOpencli(async (args) => {
-          if (args[1] === "inbox") return ok([]);
-          const text = args.find((arg) => arg === "hello");
-          if (text) sent.push({ to: "t1", text });
-          return ok([
-            {
-              status: "sent",
-              thread_id: "t1",
-              message_id: "m1",
-              sender_is_self: true,
-              sent_at: "2026-09-09T12:00:00Z",
-            },
-          ]);
-        }),
-      ),
-    }),
+    descriptor: createLinkedInDescriptor(deps),
+    messaging: linkedinMessaging(deps),
     credential: cred,
     profile: { plainId: "12345", publicId: "ada" },
     chatId: "t1" as ChatId,

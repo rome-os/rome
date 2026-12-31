@@ -112,14 +112,6 @@ export async function startConnectionSetup(
   if (descriptor?.grant !== grant || !accessOf(descriptor).requestAccess) {
     return refused(404, "No setup for this grant.");
   }
-  // A deprecated kind connects no new account. The grant write refuses one
-  // too; this answers before the guardian gives anything.
-  if (descriptor.deprecated && !target.connectionId) {
-    return refused(
-      409,
-      `${descriptor.label ?? target.connectionKind} is deprecated, so Rome connects no new one.`,
-    );
-  }
   let address: string | undefined;
   if (request.address !== undefined) {
     if (!target.connectionId || !descriptor.added || !deps.addedServices) {

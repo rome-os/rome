@@ -7,6 +7,7 @@ import { createTestDb } from "../test/db.js";
 import { withForwardedApprovalId } from "./approved-send.js";
 import { ConnectionActions } from "./connection-actions.js";
 import { type ConnectionsDeps, RomeConnections } from "./connection-layer/connections.js";
+import { oauthKindOf } from "./oauth/descriptor.js";
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
@@ -21,13 +22,13 @@ export async function mailAccount(
   const registry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(test.db),
   });
-  registry.register(oauthDescriptor(kind));
+  registry.register(oauthDescriptor(kind), { mailReader: oauthKindOf(kind).mailReader });
   const connection = await registry.giveGrant(
     kind,
     undefined,
     "user",
-    { material: { accessToken: "test-token" }, expiresAt: "never" },
-    { subject: "me", email: "guardian@example.com", scopes },
+    { material: { accessToken: "test-token" }, expiresAt: "never", scopes },
+    { subject: "me", email: "guardian@example.com" },
   );
   const accounts = heldConnections(registry);
   const connections = new RomeConnections({

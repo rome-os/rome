@@ -19,7 +19,7 @@ import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import type { Connection } from "../../types.js";
-import { makeTelegramDescriptor } from "./descriptor.js";
+import { makeTelegramDescriptor, telegramMessaging } from "./descriptor.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { hearAll, sendTo } from "../../../test/fake-connections.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
@@ -161,7 +161,9 @@ class FaultBotFactory {
 /** Build a real registry with the telegram descriptor over the given factory. */
 function setup(factory: FaultBotFactory): ConnectionRegistry {
   const registry = new ConnectionRegistry({ repository: makeLedger() });
-  registry.register(makeTelegramDescriptor({ createBot: factory.createBot }));
+  registry.register(makeTelegramDescriptor({ createBot: factory.createBot }), {
+    messaging: telegramMessaging({ createBot: factory.createBot }),
+  });
   return registry;
 }
 
@@ -170,8 +172,8 @@ const validCred = () => ({ material: { token: "bot-token" }, expiresAt: "never" 
 describe("telegram descriptor shape", () => {
   it("exposes an awaitable stop() and forwards saveIncomingAttachments", () => {
     const factory = new FaultBotFactory(true);
-    const desc = makeTelegramDescriptor({ createBot: factory.createBot });
-    const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
+    const messaging = telegramMessaging({ createBot: factory.createBot });
+    const talker = driven(messaging.createClient(validCred(), fakeKit().kit));
     // stop() returns the adapter's drain promise so registry.stopAll can await
     // grammy's bot.stop() letting in-flight sends / the long-poll finish.
     talker.start(
@@ -237,8 +239,8 @@ describe("telegram descriptor shape", () => {
 describe("telegram inbound delivery", () => {
   it("delivers the transport's message as apps receive it, field for field", async () => {
     const factory = new FaultBotFactory(/* skipInit */ true);
-    const desc = makeTelegramDescriptor({ createBot: factory.createBot });
-    const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
+    const messaging = telegramMessaging({ createBot: factory.createBot });
+    const talker = driven(messaging.createClient(validCred(), fakeKit().kit));
     const delivered: unknown[] = [];
     talker.start(
       (msg) => void delivered.push(channelMessageOf(msg, "telegram")),
@@ -306,8 +308,8 @@ function buildTalker(factory: FaultBotFactory): {
   faults: ReceiveFault[];
   start: () => void;
 } {
-  const desc = makeTelegramDescriptor({ createBot: factory.createBot });
-  const talker = driven(desc.capabilities.messaging!.createClient(validCred(), fakeKit().kit));
+  const messaging = telegramMessaging({ createBot: factory.createBot });
+  const talker = driven(messaging.createClient(validCred(), fakeKit().kit));
   const faults: ReceiveFault[] = [];
   return {
     talker,
@@ -446,6 +448,7 @@ describeMessagingAdapter("telegram", () => {
   let id = 0;
   return {
     descriptor: makeTelegramDescriptor({ createBot: factory.createBot }),
+    messaging: telegramMessaging({ createBot: factory.createBot }),
     credential: validCred(),
     profile: { botId: "424242", botUsername: "fault_bot" },
     chatId: "999" as ChatId,

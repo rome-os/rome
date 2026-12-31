@@ -5,7 +5,10 @@ import { Deferred, Effect } from "effect";
 import { CredentialRejected } from "../errors.js";
 import { exchange, NotSent } from "../http-call.js";
 import { NoAnswer } from "../service-adapter.js";
-import { gmailUnits, GmailUsage } from "./usage.js";
+import type { Credential } from "../types.js";
+import { gmailUnits, type GmailUsage, usageOf } from "./usage.js";
+
+export const GMAIL_ADDRESS = "https://gmail.googleapis.com";
 
 export const GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 
@@ -33,14 +36,19 @@ export interface GmailPost {
 type GmailFailure = CredentialRejected | NoAnswer | NotSent;
 
 export class Mailbox {
-  /** How much of the mailbox's limit this client used. */
-  readonly usage = new GmailUsage();
+  /** How much of the mailbox's limit Rome used. */
+  readonly usage: GmailUsage;
+  readonly token: string;
   readonly #closed = Deferred.makeUnsafe<never, NoAnswer>();
 
   constructor(
     private readonly address: string,
-    readonly token: string,
-  ) {}
+    { material }: Credential,
+    connectionId: string,
+  ) {
+    this.token = material.accessToken?.trim() ?? "";
+    this.usage = usageOf(connectionId);
+  }
 
   /** Nothing more is sent once this ran. It ends a read that waits for its
    *  answer, so no mail arrives after a disconnect. A send on its way finishes. */

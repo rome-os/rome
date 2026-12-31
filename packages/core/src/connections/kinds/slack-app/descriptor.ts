@@ -19,7 +19,11 @@ import { z } from "zod";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, Disconnected, NotTakenBack } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
-import { type MessagingClient, messagingAdapter } from "../../messaging/adapter.js";
+import {
+  type MessagingClient,
+  messagingAdapter,
+  type MessagingAdapter,
+} from "../../messaging/adapter.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import {
@@ -38,6 +42,7 @@ import { type OpenSlack, slackTools } from "./tools.js";
 import { inWorkspace, type SlackAppClient, SlackWorkspace } from "./web-api.js";
 import { callerOf } from "../../built-in-tool.js";
 import { followNothing, type ServiceAdapter } from "../../service-adapter.js";
+import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   ConnectionDescriptor,
@@ -223,11 +228,6 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
     return {
       credential: { material, expiresAt: "never" },
       profile,
-      ...(workspace.installerUserId
-        ? {
-            connectedBy: { id: `${workspace.teamId}/${workspace.installerUserId}` },
-          }
-        : {}),
       summary: {
         title: "Slack connected",
         body: [`Rome is in ${name}. Send it a direct message in Slack.`],
@@ -271,7 +271,7 @@ const needsApproval = () =>
 
 function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
   return {
-    requestAccess: makeSlackAppSetup(deps),
+    requestAccess: throughRomeCloud(makeSlackAppSetup(deps)),
     // A workspace the Worker let go needs the same sign-in again.
     renewAccess: (_address, credential) => guardianOnly(credential),
     // The Worker revokes the workspace's token at Slack and lets go of it, so
@@ -351,12 +351,6 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     // installation of it, whichever bot user a reinstall gives.
     knowsAgain: (recorded, signedIn) => !!recorded.teamId && recorded.teamId === signedIn.teamId,
     accountText: slackAppAccountText,
-    link: "own_account",
-    // A new workspace answers as the guardian's Concierge from its first
-    // message (docs/adrs/channels-and-connectors-are-one-connection.md).
-    startsWithConcierge: true,
-    // An official app offers no chat rules: every chat runs at the defaults.
-    chatRules: { offers: [] },
     grant: "bot",
     serviceId: "slack",
     agentSummary:
@@ -364,181 +358,186 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     adapter: slackServiceAdapter(deps),
     // Reached through the Worker, which holds the workspace's token.
     address: "https://slack.com/api",
-    capabilities: {
-      messaging: messagingAdapter({
-        features: ["reactions", "history", "chats", "directChats", "privateReplies"],
-        createClient(cred, kit) {
-          const material = materialOf(cred.material);
-          if (!material) {
-            const refused = () => Effect.fail(needsApproval());
-            return {
-              receive: refused,
-              send: refused,
-              reactions: { add: refused, remove: refused },
-              history: { read: refused },
-              chats: { list: refused },
-              directChats: { find: refused },
-              privateReplies: { send: refused },
-            };
-          }
-          /** Hears the faults the adapter reports beside any call, while the
-           *  client receives. */
-          let onFault: SlackAppAdapterConfig["onFault"];
-          const holds = (workspaces: SlackAppWorkspace[]) =>
-            workspaces.some(
-              (workspace) =>
-                workspace.teamId === material.teamId && workspace.botUserId === material.botUserId,
-            );
-          let depositKey = material.depositKey;
-          const adapter = new SlackAppAdapter({
-            channel: SLACK_APP_KIND,
-            teamId: material.teamId,
-            botUserId: material.botUserId,
-            depositKey,
-            api: deps.api,
-            cloud: deps.cloud,
-            gates: deps.api.readGates(material.teamId),
-            ...(deps.accountLinked ? { accountLinked: deps.accountLinked } : {}),
-            onFault: (fault) => onFault?.(fault),
-          });
-
-          // Each start tells the Worker where this instance's mailbox is now,
-          // and checks it still holds the workspace for this instance. The
-          // Worker keeps the key across connects and makes a new one only
-          // after it forgot this instance. The newest key this grant was
-          // given is kept as the capability's own state, and only as a cache:
-          // the Worker gives it again on the next start, so a save that fails
-          // loses nothing. A failure to reach the Worker keeps the newest key
-          // known, which still checks what the mailbox holds.
-          const useCached = kit.privateState.load.pipe(
-            Effect.orElseSucceed(() => null),
-            Effect.map((cached) => {
-              if (typeof cached?.depositKey === "string" && cached.depositKey) {
-                depositKey = cached.depositKey;
-                adapter.setDepositKey(depositKey);
-              }
-            }),
-          );
-          const refresh = (rejected: Parameters<MessagingClient["receive"]>[1]) =>
-            Effect.gen(function* () {
-              const depositUrl = yield* promised(() => deps.depositUrl());
-              if (!depositUrl) return;
-              const connected = yield* deps.cloud.connect(depositUrl);
-              if (!holds(connected.workspaces)) {
-                const cause = new SlackCredentialRefused({
-                  code: "app_uninstalled",
-                  message: "Rome Cloud no longer holds this Slack workspace for this Rome.",
-                });
-                return rejected(new CredentialRejected({ grant: "bot", cause }));
-              }
-              if (connected.depositKey === depositKey) return;
-              depositKey = connected.depositKey;
-              adapter.setDepositKey(depositKey);
-              yield* kit.privateState.save({ depositKey }).pipe(
-                catchFailure((error) =>
-                  Effect.sync(() =>
-                    log.warn("could not keep the new Slack key; the next start asks again", {
-                      error: describe(error),
-                    }),
-                  ),
-                ),
-              );
-            }).pipe(
-              // This Rome's own token refused, or not linked: its link to Rome
-              // Cloud, retried, never Slack needing approval again.
-              catchFailure((error) => {
-                if (error instanceof RomeCloudUnavailable) {
-                  log.warn("Rome Cloud did not take this Rome's token for Slack", {
-                    error: describe(error),
-                  });
-                  return Effect.fail(new Disconnected(romeCloudUnavailable()));
-                }
-                log.warn("slack connect on start failed; keeping the newest key known", {
-                  error: describe(error),
-                });
-                return Effect.void;
-              }),
-            );
-
-          return {
-            // Every message comes through the mailbox, read here and
-            // delivered by Connections, which tells the mailbox only once
-            // Chats has it on record (connections/mailbox.ts).
-            receive: (_deliver, rejected) =>
-              Effect.gen(function* () {
-                const failed = yield* Deferred.make<never, Disconnected>();
-                yield* Effect.acquireRelease(
-                  Effect.sync(() => {
-                    onFault = ({ kind, cause }) => {
-                      if (kind === "credential") {
-                        rejected(new CredentialRejected({ grant: "bot", cause }));
-                      } else {
-                        Deferred.doneUnsafe(failed, Effect.fail(new Disconnected(cause)));
-                      }
-                    };
-                    adapter.start();
-                  }),
-                  () => Effect.sync(() => adapter.stop()),
-                );
-                // A frame read before the kept key is known would be checked
-                // with an older one; Rome Cloud's answer is not waited for.
-                const cached = yield* Effect.cached(useCached);
-                yield* kit.registerMailboxReader((request) =>
-                  Effect.andThen(
-                    cached,
-                    promised(() => adapter.read(request)),
-                  ),
-                );
-                // Last, so the first frame the mailbox delivers finds the reader.
-                yield* Effect.acquireRelease(
-                  Effect.sync(() => deps.claimMailbox?.()),
-                  (release) => Effect.sync(() => release?.()),
-                );
-                return yield* Effect.raceFirst(
-                  Deferred.await(failed),
-                  cached.pipe(Effect.andThen(refresh(rejected)), Effect.andThen(Effect.never)),
-                );
-              }),
-            send: (chatId, message) => promised(() => adapter.send(chatId, message)),
-            history: {
-              read: (chatId, read) => promised(() => adapter.readHistory(chatId, read)),
-            },
-            // The channels the app is a member of, by name, for chat settings
-            // and for an agent that names a channel.
-            chats: {
-              list: (input) =>
-                Effect.gen(function* () {
-                  const page = yield* promised(() => adapter.channels(input));
-                  return {
-                    conversations: page.items.map((channel) => ({
-                      ref: { connectionId: kit.connectionId, chatId: channel.id as ChatId },
-                      connectionKind: SLACK_APP_KIND,
-                      service: SLACK_APP_KIND,
-                      kind: "channel" as const,
-                      displayName: `#${channel.name}`,
-                    })),
-                    ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
-                  };
-                }),
-            },
-            // Slack offers a bot no typing indicator, so the app shows none.
-            reactions: {
-              add: (chatId, messageId, emoji) =>
-                promised(() => adapter.react(chatId, messageId, emoji)),
-              remove: (chatId, messageId, emoji) =>
-                promised(() => adapter.unreact(chatId, messageId, emoji)),
-            },
-            directChats: {
-              find: (senderId) => promised(() => adapter.directConversationFor(senderId)),
-            },
-            // Slack's own "Only visible to you" message, in the chat it answers.
-            privateReplies: {
-              send: (chatId, accountId, { text, ...options }) =>
-                promised(() => adapter.sendOnlyTo(chatId, accountId, text, options)),
-            },
-          };
-        },
-      }),
-    },
   };
+}
+
+/** Slack's messaging, on Rome's own app. */
+export function slackAppMessaging(deps: SlackAppDescriptorDeps): MessagingAdapter {
+  return messagingAdapter({
+    whose: "rome",
+    // An official app offers no chat rules: every chat runs at the defaults.
+    chatRules: { offers: [] },
+    features: ["reactions", "history", "chats", "directChats", "privateReplies"],
+    createClient(cred, kit) {
+      const material = materialOf(cred.material);
+      if (!material) {
+        const refused = () => Effect.fail(needsApproval());
+        return {
+          receive: refused,
+          send: refused,
+          reactions: { add: refused, remove: refused },
+          history: { read: refused },
+          chats: { list: refused },
+          directChats: { find: refused },
+          privateReplies: { send: refused },
+        };
+      }
+      /** Hears the faults the adapter reports beside any call, while the
+       *  client receives. */
+      let onFault: SlackAppAdapterConfig["onFault"];
+      const holds = (workspaces: SlackAppWorkspace[]) =>
+        workspaces.some(
+          (workspace) =>
+            workspace.teamId === material.teamId && workspace.botUserId === material.botUserId,
+        );
+      let depositKey = material.depositKey;
+      const adapter = new SlackAppAdapter({
+        channel: SLACK_APP_KIND,
+        teamId: material.teamId,
+        botUserId: material.botUserId,
+        depositKey,
+        api: deps.api,
+        cloud: deps.cloud,
+        gates: deps.api.readGates(material.teamId),
+        ...(deps.accountLinked ? { accountLinked: deps.accountLinked } : {}),
+        onFault: (fault) => onFault?.(fault),
+      });
+
+      // Each start tells the Worker where this instance's mailbox is now,
+      // and checks it still holds the workspace for this instance. The
+      // Worker keeps the key across connects and makes a new one only
+      // after it forgot this instance. The newest key this grant was
+      // given is kept as the capability's own state, and only as a cache:
+      // the Worker gives it again on the next start, so a save that fails
+      // loses nothing. A failure to reach the Worker keeps the newest key
+      // known, which still checks what the mailbox holds.
+      const useCached = kit.privateState.load.pipe(
+        Effect.orElseSucceed(() => null),
+        Effect.map((cached) => {
+          if (typeof cached?.depositKey === "string" && cached.depositKey) {
+            depositKey = cached.depositKey;
+            adapter.setDepositKey(depositKey);
+          }
+        }),
+      );
+      const refresh = (rejected: Parameters<MessagingClient["receive"]>[1]) =>
+        Effect.gen(function* () {
+          const depositUrl = yield* promised(() => deps.depositUrl());
+          if (!depositUrl) return;
+          const connected = yield* deps.cloud.connect(depositUrl);
+          if (!holds(connected.workspaces)) {
+            const cause = new SlackCredentialRefused({
+              code: "app_uninstalled",
+              message: "Rome Cloud no longer holds this Slack workspace for this Rome.",
+            });
+            return rejected(new CredentialRejected({ grant: "bot", cause }));
+          }
+          if (connected.depositKey === depositKey) return;
+          depositKey = connected.depositKey;
+          adapter.setDepositKey(depositKey);
+          yield* kit.privateState.save({ depositKey }).pipe(
+            catchFailure((error) =>
+              Effect.sync(() =>
+                log.warn("could not keep the new Slack key; the next start asks again", {
+                  error: describe(error),
+                }),
+              ),
+            ),
+          );
+        }).pipe(
+          // This Rome's own token refused, or not linked: its link to Rome
+          // Cloud, retried, never Slack needing approval again.
+          catchFailure((error) => {
+            if (error instanceof RomeCloudUnavailable) {
+              log.warn("Rome Cloud did not take this Rome's token for Slack", {
+                error: describe(error),
+              });
+              return Effect.fail(new Disconnected(romeCloudUnavailable()));
+            }
+            log.warn("slack connect on start failed; keeping the newest key known", {
+              error: describe(error),
+            });
+            return Effect.void;
+          }),
+        );
+
+      return {
+        // Every message comes through the mailbox, read here and
+        // delivered by Connections, which tells the mailbox only once
+        // Chats has it on record (connections/mailbox.ts).
+        receive: (_deliver, rejected) =>
+          Effect.gen(function* () {
+            const failed = yield* Deferred.make<never, Disconnected>();
+            yield* Effect.acquireRelease(
+              Effect.sync(() => {
+                onFault = ({ kind, cause }) => {
+                  if (kind === "credential") {
+                    rejected(new CredentialRejected({ grant: "bot", cause }));
+                  } else {
+                    Deferred.doneUnsafe(failed, Effect.fail(new Disconnected(cause)));
+                  }
+                };
+                adapter.start();
+              }),
+              () => Effect.sync(() => adapter.stop()),
+            );
+            // A frame read before the kept key is known would be checked
+            // with an older one; Rome Cloud's answer is not waited for.
+            const cached = yield* Effect.cached(useCached);
+            yield* kit.registerMailboxReader((request) =>
+              Effect.andThen(
+                cached,
+                promised(() => adapter.read(request)),
+              ),
+            );
+            // Last, so the first frame the mailbox delivers finds the reader.
+            yield* Effect.acquireRelease(
+              Effect.sync(() => deps.claimMailbox?.()),
+              (release) => Effect.sync(() => release?.()),
+            );
+            return yield* Effect.raceFirst(
+              Deferred.await(failed),
+              cached.pipe(Effect.andThen(refresh(rejected)), Effect.andThen(Effect.never)),
+            );
+          }),
+        send: (chatId, message) => promised(() => adapter.send(chatId, message)),
+        history: {
+          read: (chatId, read) => promised(() => adapter.readHistory(chatId, read)),
+        },
+        // The channels the app is a member of, by name, for chat settings
+        // and for an agent that names a channel.
+        chats: {
+          list: (input) =>
+            Effect.gen(function* () {
+              const page = yield* promised(() => adapter.channels(input));
+              return {
+                conversations: page.items.map((channel) => ({
+                  ref: { connectionId: kit.connectionId, chatId: channel.id as ChatId },
+                  connectionKind: SLACK_APP_KIND,
+                  service: SLACK_APP_KIND,
+                  kind: "channel" as const,
+                  displayName: `#${channel.name}`,
+                })),
+                ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
+              };
+            }),
+        },
+        // Slack offers a bot no typing indicator, so the app shows none.
+        reactions: {
+          add: (chatId, messageId, emoji) =>
+            promised(() => adapter.react(chatId, messageId, emoji)),
+          remove: (chatId, messageId, emoji) =>
+            promised(() => adapter.unreact(chatId, messageId, emoji)),
+        },
+        directChats: {
+          find: (senderId) => promised(() => adapter.directConversationFor(senderId)),
+        },
+        // Slack's own "Only visible to you" message, in the chat it answers.
+        privateReplies: {
+          send: (chatId, accountId, { text, ...options }) =>
+            promised(() => adapter.sendOnlyTo(chatId, accountId, text, options)),
+        },
+      };
+    },
+  });
 }
