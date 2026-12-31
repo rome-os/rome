@@ -4,7 +4,7 @@
 
 import type { Hono } from "hono";
 import type { MessagingAdapter } from "./messaging/adapter.js";
-import type { Service } from "./service-adapter.js";
+import type { Service } from "./service.js";
 
 /** One kind of connection, ready to mount. Leaving the kind out is not building this. */
 export interface KindMount {

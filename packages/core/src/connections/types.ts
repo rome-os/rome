@@ -15,7 +15,7 @@ import type {
 import type { Community, FinishesOn } from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
 import type { CredentialRejected, Disconnected } from "./errors.js";
-import type { ServiceTool, ToolResult, ServiceClient } from "./service-adapter.js";
+import type { ServiceTool, ToolResult, ServiceClient } from "./service.js";
 import type { Message } from "./messaging/message.js";
 import type { AccountStatus, AnyMessagingClient } from "./messaging/adapter.js";
 import type { Pull } from "./pull.js";
@@ -50,7 +50,7 @@ export interface OperationDescriptor {
 
 /** Caller-facing Act handle. Outbound-only and synchronous. */
 export interface Act {
-  /** Runs one of the tools its adapter names (service-adapter.ts). */
+  /** Runs one of the tools its adapter names (service.ts). */
   readonly callTool: (
     name: string,
     args: Record<string, unknown>,

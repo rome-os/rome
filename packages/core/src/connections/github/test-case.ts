@@ -1,10 +1,10 @@
 import type { ServiceCase } from "../../test/service-cases.js";
-import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { oauthTestService } from "../oauth/test-service.js";
 
 const githubCase = (kind: "github" | "github_app"): ServiceCase => ({
   // Without the shell's sign-in, which would ask github.com about a fake token.
   kind,
-  descriptor: () => oauthDescriptor(kind),
+  service: () => oauthTestService(kind),
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },
     account: { id: `id-${which}`, name: which, handle: which, email: `${which}@example.com` },

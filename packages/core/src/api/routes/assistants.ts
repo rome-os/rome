@@ -9,7 +9,7 @@ import {
 } from "@rome/api-types/assistants";
 import { messageCursor, parseMessageCursor, type Message } from "@rome/api-types/message";
 import { timelinePageLimit, type TimelinePage } from "@rome/api-types/message";
-import { AGENTS_KIND } from "../../connections/kinds/agents/descriptor.js";
+import { AGENTS_KIND } from "../../connections/kinds/agents/service.js";
 import { isAgentId } from "../../connections/kinds/agents/rome-cloud-agents.js";
 import { createLogger } from "../../logger.js";
 import type { SaidMessage } from "../../chats/storage/message.js";

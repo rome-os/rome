@@ -1,16 +1,16 @@
 import { Effect } from "effect";
 import { setInstanceTokenInMemory } from "../../../instance/instance-identity.js";
 import type { ServiceCase } from "../../../test/service-cases.js";
-import { createDiscordAppDescriptor } from "./descriptor.js";
+import { discordAppService } from "./service.js";
 import { romeCloudDiscordApp } from "./worker.js";
 
 const TOKEN = "romeinst_test";
 
 export const discordAppCase: ServiceCase = {
   kind: "discord_app",
-  descriptor: () => {
+  service: () => {
     setInstanceTokenInMemory(TOKEN);
-    return createDiscordAppDescriptor({
+    return discordAppService({
       // The tests count the requests of tool calls, so what the connection
       // asks for itself does not go out.
       cloud: {

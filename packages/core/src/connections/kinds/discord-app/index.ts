@@ -4,29 +4,29 @@
 
 import type { KindMount } from "../../kind-mount.js";
 import {
-  createDiscordAppDescriptor,
+  discordAppService,
   DISCORD_APP_KIND,
-  type DiscordAppDescriptorDeps,
+  type DiscordAppDeps,
   discordAppMessaging,
-} from "./descriptor.js";
+} from "./service.js";
 import { runDiscordApp } from "./run.js";
 import { type DiscordAppRoutesDeps, discordAppRoutes } from "./http/routes.js";
 
 export { romeCloudDiscordApp } from "./worker.js";
-export type { DiscordAppDescriptorDeps } from "./descriptor.js";
+export type { DiscordAppDeps } from "./service.js";
 export { DISCORD_APP_KIND };
 
 export { isDiscordFrame, type DiscordAppAccountLink } from "./adapter.js";
 
 export function discordApp(
-  deps: DiscordAppDescriptorDeps &
+  deps: DiscordAppDeps &
     Pick<
       DiscordAppRoutesDeps,
       "requester" | "isOn" | "isTrusted" | "serverRemoved" | "person" | "accounts"
     >,
 ): KindMount {
   return {
-    service: createDiscordAppDescriptor(deps),
+    service: discordAppService(deps),
     savedAs: DISCORD_APP_KIND,
     messaging: discordAppMessaging(deps),
     routes: discordAppRoutes({

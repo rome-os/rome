@@ -11,7 +11,7 @@ import { CredentialRejected } from "../errors.js";
 import { GithubRefused } from "../github/webhooks.js";
 import { exchange, type HttpCall, type NotSent } from "../http-call.js";
 import type { CloudEndpoint } from "../posted-events.js";
-import type { NoAnswer } from "../service-adapter.js";
+import type { NoAnswer } from "../service.js";
 
 /** Under the 30 seconds a subscribe waits. The gateway reads GitHub twice. */
 const REQUEST_TIMEOUT_MS = 20_000;

@@ -7,7 +7,7 @@ import { type FollowedMailbox, NewMail } from "../concierge/new-mail.js";
 import { RomeConnections } from "../connections/connection-layer/connections.js";
 import { CredentialRejected } from "../connections/errors.js";
 import { heldConnections } from "../connections/held-connections.js";
-import { makeOAuthProviderDescriptor, oauthKindOf } from "../connections/oauth/descriptor.js";
+import { oauthService, oauthKindOf } from "../connections/oauth/service.js";
 import { PostedEvents } from "../connections/posted-events.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
@@ -101,12 +101,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
     };
     const notHere = () => Promise.reject(new Error("no sign-in in this test"));
     registry.register(
-      makeOAuthProviderDescriptor(
-        kind,
-        { beginRedirect: notHere, redeem: notHere, refresh },
-        posted,
-        gateway,
-      ),
+      oauthService(kind, { beginRedirect: notHere, redeem: notHere, refresh }, posted, gateway),
       { savedAs: kind, mailReader: oauthKindOf(kind).mailReader },
     );
     const connections = new RomeConnections({

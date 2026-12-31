@@ -1,7 +1,7 @@
 import { afterEach, expect, it, rs } from "@rstest/core";
 import { NO_EVENTS } from "../../test/no-events.js";
 import { createTestDb } from "../../test/db.js";
-import { makeOAuthProviderDescriptor } from "../oauth/descriptor.js";
+import { oauthService } from "../oauth/service.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { ConnectionRegistry } from "../registry.js";
 import { heldConnections } from "../held-connections.js";
@@ -30,7 +30,7 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
       };
     });
     registry.register(
-      makeOAuthProviderDescriptor(
+      oauthService(
         "google",
         {
           beginRedirect: async () => "https://example.test",

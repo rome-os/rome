@@ -2,7 +2,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { SetupSession } from "../../setup/session.js";
 import type { SetupGrant } from "../../setup/types.js";
 import { heldAccount } from "../../test-fixtures.js";
-import { makeDiscordSetup } from "./descriptor.js";
+import { makeDiscordSetup } from "./service.js";
 
 /** The bot of the connection the setups below fix. */
 const again = {

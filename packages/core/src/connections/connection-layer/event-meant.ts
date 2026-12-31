@@ -4,7 +4,7 @@
 
 import type { EventFilterCondition } from "@rome-os/app-runtime";
 import { validateActionArgs } from "../../apps/actions/validate-action-args.js";
-import type { ServiceEventType } from "../service-adapter.js";
+import type { ServiceEventType } from "../service.js";
 import { EVERY_EVENT, type HeldConnections, type Source } from "./connections.js";
 
 export interface EventAsked {

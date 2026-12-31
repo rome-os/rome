@@ -40,7 +40,7 @@ import { SlackChats } from "./chats.js";
 import { type OpenSlack, slackTools } from "./tools.js";
 import { inWorkspace, type SlackAppClient, SlackWorkspace } from "./web-api.js";
 import { callerOf } from "../../built-in-tool.js";
-import { followNothing, type Service } from "../../service-adapter.js";
+import { followNothing, type Service } from "../../service.js";
 import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { Account, SecretRecord } from "../../types.js";
@@ -198,7 +198,7 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
   });
 }
 
-export interface SlackAppDescriptorDeps {
+export interface SlackAppDeps {
   /** Runs on every page of messages the account's tools read, before anyone is
    *  handed it, as on a page a channel's history answers. It voids the account
    *  codes there (docs/design/identity.md). */
@@ -230,7 +230,7 @@ const needsApproval = () =>
     cause: new SlackCredentialRefused({ code: "not_authed", message: REAPPROVE_FOR_GATEWAY }),
   });
 
-export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Service {
+export function slackAppService(deps: SlackAppDeps): Service {
   return {
     id: "slack",
     needsRomeCloud: true,
@@ -306,7 +306,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Service {
 }
 
 /** Slack's messaging, on Rome's own app. */
-export function slackAppMessaging(deps: SlackAppDescriptorDeps): MessagingAdapter {
+export function slackAppMessaging(deps: SlackAppDeps): MessagingAdapter {
   return messagingAdapter({
     whose: "rome",
     // An official app offers no chat rules: every chat runs at the defaults.

@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { Effect, Fiber } from "effect";
 import { createTestDb } from "../../test/db.js";
-import { makeOAuthProviderSetup } from "../oauth/descriptor.js";
-import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { makeOAuthProviderSetup } from "../oauth/service.js";
+import { oauthTestService } from "../oauth/test-service.js";
 import { accessFromBundle, importProviderBundle } from "../providers-import.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
@@ -52,7 +52,7 @@ const FINISHES: [string, (person: Person) => Promise<Account | undefined>][] = [
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(test.db),
       });
-      registry.register(oauthDescriptor("microsoft"), { savedAs: "microsoft" });
+      registry.register(oauthTestService("microsoft"), { savedAs: "microsoft" });
       await importProviderBundle(registry, "microsoft", { accessToken: "token" }, person);
       return registry.find("microsoft")[0].account;
     },

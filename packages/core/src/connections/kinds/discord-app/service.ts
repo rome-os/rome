@@ -1,7 +1,7 @@
 // Rome's own Discord bot connection. Channel contract:
 // docs/architecture/channels.md.
 
-import type { Service } from "../../service-adapter.js";
+import type { Service } from "../../service.js";
 import type { Community } from "@rome/api-types/connection-kinds";
 import { Clock, Effect, Latch } from "effect";
 import { createLogger } from "../../../logger.js";
@@ -80,7 +80,7 @@ function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-export interface DiscordAppDescriptorDeps {
+export interface DiscordAppDeps {
   cloud: DiscordAppCloud;
   /** The public address of this instance's relay mailbox, or null while Rome
    *  Cloud has not given one. Read on each connect. */
@@ -125,7 +125,7 @@ function withGrant<A, E>(effect: Effect.Effect<A, E>) {
 
 /** Connect, with no form: the Worker starts depositing into this instance's
  *  mailbox. The card then offers Add server. */
-export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
+export function makeDiscordAppSetup(deps: DiscordAppDeps): SetupFn {
   return Effect.fnUntraced(function* (person) {
     const depositUrl = yield* promised(() => deps.depositUrl());
     if (!depositUrl)
@@ -158,7 +158,7 @@ export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
   });
 }
 
-export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Service {
+export function discordAppService(deps: DiscordAppDeps): Service {
   return {
     id: "discord",
     needsRomeCloud: true,
@@ -186,7 +186,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Serv
 }
 
 /** Discord's messaging, on Rome's own bot. */
-export function discordAppMessaging(deps: DiscordAppDescriptorDeps): MessagingAdapter {
+export function discordAppMessaging(deps: DiscordAppDeps): MessagingAdapter {
   return messagingAdapter({
     whose: "rome",
     // An official app offers no chat rules: every chat runs at the defaults.

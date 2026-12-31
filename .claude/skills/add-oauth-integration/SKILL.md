@@ -58,13 +58,13 @@ Two halves: (a) obtain consent + exchange the token (the broker, in Pantheon + c
 
 - **Pantheon adapter** — `packages/pantheon/src/lib/oauth/<provider>.ts` implementing `OAuthProviderAdapter` (`createAuthorizationUrl`, `exchangeCode`, `fetchProfile`). Copy `oauth/slack.ts` (two-token, no PKCE) or `oauth/google.ts` (PKCE, refresh) as the closer match. Map the primary token to `bundle.accessToken`; stash the full provider response (any extra tokens, team/workspace id) in `bundle.raw` — it survives the broker→instance handoff. `fetchProfile` must return a verified email.
 - **Register the provider**: add `"<provider>"` to `OAUTH_PROVIDERS` in `packages/pantheon/src/lib/oauth-providers.ts`, to `PROVIDER_ADAPTERS` in `packages/pantheon/src/lib/oauth/providers.ts`, and document the env vars in `packages/pantheon/.env.example`.
-- **Core provider list**: add `"<provider>"` + a descriptor to `packages/core/src/connections/oauth/oauth-providers.ts`. The broker, token storage, `/api/integrations`, connect/disconnect, and the per-tenant handoff are all provider-agnostic and light up automatically.
+- **Core provider list**: add `"<provider>"` and its label to `packages/core/src/connections/oauth/oauth-providers.ts`. The broker, token storage, `/api/integrations`, connect/disconnect, and the per-tenant handoff are all provider-agnostic and light up automatically.
 - **Write no token file.** Core makes the provider's API calls (4b). Only GitHub has a file, `/run/rome/github-oauth-token`, because `gh` and `git` read it.
 
 ### 4b. Consume the token for API calls
 
 - **Mark it Rome-managed**: add `"<provider>"` to `ROME_MANAGED_TOOLKITS` in `rome_apps/connector/src/shared.ts`, set `romeManaged: true` in `rome_apps/connector/src/web/lib/connections.ts`, and ensure the toolkit exists in the SDK `SUPPORTED_CONNECTORS` (`packages/app-runtime-sdk`) with a `TOOLKIT_API_HOSTS` entry (`shared.ts`).
-- **Call it from core**: `packages/core/src/connections/<provider>/api.ts` holds the provider's tools and its `open` (`connections/service-adapter.ts`). Write each tool with `defineTool` (`built-in-tool.ts`), which sends the call with the account's token to the provider's own hosts only and fails with `CredentialRejected` when the provider refuses the token. `<provider>/kind.ts` says what the account's record holds, names them in `works` and writes the `agentSummary` that agents read in the `<connections>` header; add it to `OAUTH_KINDS` (`oauth/descriptor.ts`). The service then has one set of actions named `<service>:<tool>`, and a call names the account beside the arguments. Add a case to `packages/core/src/test/service-cases.ts`, so the tests every service passes run on it. Then add a branch in `rome_apps/connector/src/actions/connector-proxy/index.ts` that calls the tool with `runAction("<service>:<tool>", args, { account })`. Copy `connections/shopify/`.
+- **Call it from core**: `packages/core/src/connections/<provider>/api.ts` holds the provider's tools and its `open` (`connections/service.ts`). Write each tool with `defineTool` (`built-in-tool.ts`), which sends the call with the account's token to the provider's own hosts only and fails with `CredentialRejected` when the provider refuses the token. `<provider>/kind.ts` says what the account's record holds, names them in `works` and writes the `agentSummary` that agents read in the `<connections>` header; add it to `OAUTH_KINDS` (`oauth/service.ts`). The service then has one set of actions named `<service>:<tool>`, and a call names the account beside the arguments. Add a case to `packages/core/src/test/service-cases.ts`, so the tests every service passes run on it. Then add a branch in `rome_apps/connector/src/actions/connector-proxy/index.ts` that calls the tool with `runAction("<service>:<tool>", args, { account })`. Copy `connections/shopify/`.
 - **Connect card**: `rome_apps/connector/src/web/<provider>-connect-card.tsx` (drives core's `/api/integrations` OAuth inline), side-effect-imported in `rome_apps/connector/src/web/App.tsx`, listed under `components:` in `rome_apps/connector/app.yaml`, and rendered from a branch in `rome_apps/connector/src/actions/connector-connect/index.ts`. The card is currently copy-pasted per provider — **if you're adding the 3rd one, generalize it** into one `<RomeManagedConnectCard provider>` instead.
 - `connector_tool_execute` already short-circuits any Rome-managed toolkit to a hint that names the service's own actions — no change needed.
 
@@ -75,9 +75,9 @@ packages/pantheon/src/lib/oauth/<provider>.ts            NEW  adapter
 packages/pantheon/src/lib/oauth-providers.ts             +    OAUTH_PROVIDERS
 packages/pantheon/src/lib/oauth/providers.ts             +    adapter map
 packages/pantheon/.env.example                           +    <PROVIDER>_OAUTH_CLIENT_ID/SECRET
-packages/core/src/connections/oauth/oauth-providers.ts                 +    provider + descriptor
+packages/core/src/connections/oauth/oauth-providers.ts                 +    provider + label
 packages/core/src/connections/<provider>/{kind,api}.ts   NEW  its profile, adapter and tools
-packages/core/src/connections/oauth/descriptor.ts        +    OAUTH_KINDS
+packages/core/src/connections/oauth/service.ts        +    OAUTH_KINDS
 rome_apps/connector/src/shared.ts                        +    ROME_MANAGED_TOOLKITS (+ TOOLKIT_API_HOSTS if missing)
 rome_apps/connector/src/actions/connector-proxy/index.ts +    provider branch
 rome_apps/connector/src/actions/connector-connect/index.ts +  provider branch → connect card

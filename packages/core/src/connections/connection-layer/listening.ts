@@ -9,7 +9,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { type Event, EventsError } from "../../events/events.js";
 import { createLogger } from "../../logger.js";
-import type { EventSource } from "../service-adapter.js";
+import type { EventSource } from "../service.js";
 import type { ListenHandler, Source, Status } from "./connections.js";
 import { ANSWER_LIMIT_MS, didNotAnswer } from "./following.js";
 

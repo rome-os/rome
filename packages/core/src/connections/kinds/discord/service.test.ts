@@ -1,13 +1,13 @@
-// The Discord descriptor. Two layers under test:
-//   1. descriptor shape / token-validate wiring — pure.
+// The Discord service. Two layers under test:
+//   1. service shape / token-validate wiring — pure.
 //   2. fault mapping — a fake DiscordAdapter (rs.mock of ../../connections/kinds/discord/discord.js)
-//      captures the descriptor's `onGatewayFault` wiring and lets us drive a
+//      captures the service's `onGatewayFault` wiring and lets us drive a
 //      login rejection (DiscordjsError) and live gateway faults, asserting they
 //      surface as CredentialRejected vs. Disconnected.
 //
 // The real DiscordAdapter constructs a live discord.js Client (gateway I/O), so
 // unlike telegram's transformer seam we mock the adapter module wholesale — the
-// descriptor's own mapping arithmetic is what this file pins, and the adapter's
+// service's own mapping arithmetic is what this file pins, and the adapter's
 // transport internals are covered by discord.test.ts.
 
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
@@ -25,7 +25,7 @@ import { type ReceiveFault } from "../../messaging/adapter.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 
 // ── Fake DiscordAdapter (module mock) ──────────────────────────────────────
-// Captures the config the descriptor passes (so we can drive onGatewayFault)
+// Captures the config the service passes (so we can drive onGatewayFault)
 // and lets a test make start() reject with a chosen error.
 type FakeConfig = {
   botToken: string;
@@ -118,7 +118,7 @@ rs.mock("./discord.js", () => ({
 }));
 
 // Import AFTER the mock is registered.
-const { discordMessaging, makeDiscordDescriptor } = await import("./descriptor.js");
+const { discordMessaging, discordService } = await import("./service.js");
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -176,7 +176,7 @@ beforeEach(() => {
   fakeState.hidden = [];
 });
 
-describe("discord descriptor shape", () => {
+describe("discord service shape", () => {
   it("exposes inbound media and returns an awaitable stop()", async () => {
     const h = buildTalker();
     await expect(h.talker.directChats?.find("alice")).resolves.toBe("dm-alice");
@@ -546,7 +546,7 @@ describe("discord Talker fault mapping", () => {
 describeMessagingAdapter("discord", () => {
   let id = 0;
   return {
-    descriptor: makeDiscordDescriptor(),
+    service: discordService(),
     messaging: discordMessaging(deps),
     credential: validCred(),
     account: { id: "bot-1", name: "rome", handle: "rome" },

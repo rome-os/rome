@@ -20,7 +20,7 @@ describe("removeUnconnectedAccounts", () => {
     const ledger = makeLedger();
     const registry = new ConnectionRegistry({ repository: ledger });
     const telegram = makePasteTalk();
-    registry.register(telegram.descriptor, telegram);
+    registry.register(telegram.service, telegram);
     const connected = await registry.connect("fake-telegram");
     await registry.giveGrant(connected.connectionKind, connected.id, {
       credential: telegram.validCredential(),
@@ -36,7 +36,7 @@ describe("removeUnconnectedAccounts", () => {
 
   it("removes a disconnected connection whose accounts take no agent", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register({ ...makePasteTalk().descriptor, id: "whatsapp" });
+    registry.register({ ...makePasteTalk().service, id: "whatsapp" });
     const conn = await registry.connect("whatsapp");
 
     expect(await removeUnconnectedAccounts(registry)).toEqual([conn.id]);
@@ -45,7 +45,7 @@ describe("removeUnconnectedAccounts", () => {
 
   it("removes a disconnected connection outside chats", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(makeRenewableAct().descriptor);
+    registry.register(makeRenewableAct().service);
     const conn = await registry.connect("fake-github");
 
     expect(await removeUnconnectedAccounts(registry)).toEqual([conn.id]);
@@ -55,7 +55,7 @@ describe("removeUnconnectedAccounts", () => {
   it("keeps an account it cannot remove, and removes the rest", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const telegram = makePasteTalk();
-    registry.register(telegram.descriptor, telegram);
+    registry.register(telegram.service, telegram);
     const stuck = await registry.connectAnother("fake-telegram");
     const other = await registry.connectAnother("fake-telegram");
     const failing: Parameters<typeof removeUnconnectedAccounts>[0] = {

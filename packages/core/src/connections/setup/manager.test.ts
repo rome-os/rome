@@ -1,11 +1,11 @@
 // Seams under test: the SetupManager public interface — `start`, `state`,
 // `activeFor`, `endSetupsOf`, `provideInput`, `cancel`, `stop` — over a fake registry
-// whose descriptor declares a setup. We observe re-attach semantics, that the
+// whose service declares a setup. We observe re-attach semantics, that the
 // terminal write imports into the ADDRESSED connection (never blindly
 // find()[0]), and which connects the participant joins — never reaching into
 // the manager internals.
 
-import type { Service } from "../service-adapter.js";
+import type { Service } from "../service.js";
 import { promised } from "../promised.js";
 import { Effect } from "effect";
 import { describe, expect, it, rs } from "@rstest/core";
@@ -748,13 +748,13 @@ describe("SetupManager over the registry's mailbox", () => {
    *  whose disconnect operation waits for `farewell`. */
   function pasteRegistry(farewell: Promise<void> = Promise.resolve()) {
     const db = createTestDb();
-    const { descriptor, messaging } = makePasteTalk();
+    const { service, messaging } = makePasteTalk();
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(db.db),
     });
     registry.register(
       {
-        ...descriptor,
+        ...service,
         revoke: takesBackWith(() => farewell),
         signIn: (interact) =>
           Effect.gen(function* () {
@@ -770,7 +770,7 @@ describe("SetupManager over the registry's mailbox", () => {
     );
     const mgr = new SetupManager({ registry });
     const deps = { registry, manager: mgr, offered: async () => true };
-    return { db, registry, mgr, deps, kind: descriptor.id };
+    return { db, registry, mgr, deps, kind: service.id };
   }
 
   it("refuses a start by kind while Rome's own account of it is being disconnected", async () => {
@@ -901,13 +901,13 @@ describe("SetupManager over the registry's mailbox", () => {
   it("writes nothing when a cancel is posted before the setup's grant", async () => {
     const db = createTestDb();
     try {
-      const { descriptor, messaging } = makePasteTalk();
+      const { service, messaging } = makePasteTalk();
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
       registry.register(
         {
-          ...descriptor,
+          ...service,
           signIn: (interact) =>
             Effect.gen(function* () {
               const { token } = yield* interact.prompt({
@@ -924,7 +924,7 @@ describe("SetupManager over the registry's mailbox", () => {
         { messaging },
       );
       const mgr = new SetupManager({ registry });
-      const kind = descriptor.id;
+      const kind = service.id;
       const started = await mgr.start({ connectionKind: kind });
       let release!: () => void;
       const gate = new Promise<void>((resolve) => {
@@ -945,13 +945,13 @@ describe("SetupManager over the registry's mailbox", () => {
   it("ends a setup on a connection in its disconnect's turn and refuses a start after", async () => {
     const db = createTestDb();
     try {
-      const { descriptor, messaging } = makePasteTalk();
+      const { service, messaging } = makePasteTalk();
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
       registry.register(
         {
-          ...descriptor,
+          ...service,
           signIn: (interact) =>
             Effect.gen(function* () {
               const { token } = yield* interact.prompt({
@@ -968,7 +968,7 @@ describe("SetupManager over the registry's mailbox", () => {
         { messaging },
       );
       const mgr = new SetupManager({ registry });
-      const kind = descriptor.id;
+      const kind = service.id;
       const first = await mgr.start({ connectionKind: kind });
       await mgr.provideInput(first.cid, { token: "abc" });
       const [connection] = registry.find(kind);

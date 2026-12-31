@@ -1,7 +1,7 @@
 // What `Connections` promises of events, on a made-up service. The registry, the
 // store and Events run for real; only the service's client is a fake.
 
-import type { Service } from "../service-adapter.js";
+import type { Service } from "../service.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
@@ -13,7 +13,7 @@ import { CredentialRejected } from "../errors.js";
 import { heldConnections } from "../held-connections.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
-import type { EventSource, Progress, ServiceClient } from "../service-adapter.js";
+import type { EventSource, Progress, ServiceClient } from "../service.js";
 import type { Credential } from "../types.js";
 import { type NotRun, RomeConnections, type Source, type Status } from "./connections.js";
 
@@ -65,7 +65,7 @@ function rome() {
         expiresAt: "never" as const,
       }),
   };
-  const descriptor: Service = {
+  const forge: Service = {
     id: "forge",
     name: "Forge",
     agentSummary: "A service for tests.",
@@ -118,7 +118,7 @@ function rome() {
       repository: new DrizzleConnectionsRepository(db),
       backoff: { baseMs: 1, maxMs: 1 },
     });
-    registry.register(descriptor);
+    registry.register(forge);
     const connections = new RomeConnections({
       held: heldConnections(registry),
       claimApproval: async () => false,
@@ -179,7 +179,7 @@ function rome() {
   const now = () => runs.filter(({ over }) => !over);
   return {
     boot,
-    descriptor,
+    forge,
     events,
     service,
     runs,
@@ -551,8 +551,8 @@ it("ends what a disconnected service sends before it gives the access back", asy
 });
 
 it("ends the events of a disconnected service that cannot take access back", async () => {
-  const { ask, runs, registry, id, descriptor } = await started();
-  descriptor.revoke = undefined;
+  const { ask, runs, registry, id, forge } = await started();
+  forge.revoke = undefined;
   await ask("one", push("a/b"));
   await registry.disconnect(id);
   expect(runs.at(-1)).toMatchObject({ wanted: [], over: true });
@@ -648,8 +648,8 @@ it("gives a listener only the events of its own source and account", async () =>
 });
 
 it("gives nothing to a listener whose source cannot be had", async () => {
-  const { hear, tell, descriptor } = await started();
-  for (const type of descriptor.events ?? []) type.isOf = undefined;
+  const { hear, tell, forge } = await started();
+  for (const type of forge.events ?? []) type.isOf = undefined;
   await hear(push("a/b"));
   const { told, got } = await hear({ ...push("a/b"), args: {} });
   expect(told).toMatchObject([{ state: "broken" }]);

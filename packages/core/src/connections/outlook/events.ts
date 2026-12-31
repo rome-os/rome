@@ -13,7 +13,7 @@ import {
   notAnnounced,
 } from "../mail-events.js";
 import { PullFailed } from "../pull.js";
-import { NoAnswer } from "../service-adapter.js";
+import { NoAnswer } from "../service.js";
 import type { Mailbox } from "./api.js";
 import { subscribe } from "./subscription.js";
 

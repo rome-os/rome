@@ -7,8 +7,8 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { createActionEngineRepos, createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
-import { followNothing, NoAnswer, type ServiceTool } from "./service-adapter.js";
-import type { Service } from "./service-adapter.js";
+import { followNothing, NoAnswer, type ServiceTool } from "./service.js";
+import type { Service } from "./service.js";
 import { AppConnectionBroker, retireConnectionApprovals } from "./app-connections.js";
 
 const operations: readonly ServiceTool[] = [
@@ -50,7 +50,7 @@ function harness(
 ) {
   const { db, close } = createTestDb();
   const invocations: Array<{ token: string; tool: string }> = [];
-  const descriptor: Service = {
+  const service: Service = {
     id: "fake-docs",
     name: "fake-docs",
     agentSummary: "A service for tests.",
@@ -78,7 +78,7 @@ function harness(
   const registry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(db),
   });
-  registry.register(descriptor);
+  registry.register(service);
   const connections = new RomeConnections({
     events: NO_EVENTS,
     held: heldConnections(registry),

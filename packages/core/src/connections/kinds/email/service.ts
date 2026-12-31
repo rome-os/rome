@@ -31,7 +31,7 @@
 import { Effect } from "effect";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./email.js";
-import type { Service } from "../../service-adapter.js";
+import type { Service } from "../../service.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import type { MailProvider } from "./rome-cloud-mail.js";
 import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
@@ -52,15 +52,15 @@ export interface EmailInboxMaterial {
 }
 
 /**
- * Runtime deps the Email adapter needs, threaded from index.ts at descriptor
+ * Runtime deps the Email adapter needs, threaded from index.ts at service
  * registration time (the registry/bridge have no repo or Rome Cloud-client
  * access). Mirrors what index.ts passes to `new EmailAdapter(...)` today.
  */
-export interface EmailDescriptorDeps {
+export interface EmailDeps {
   provider: MailProvider;
   settingsRepo: SettingsRepository;
   /** Defaults to the whoami lookup (see EmailAdapter). Injectable for
-   *  tests and for the descriptor-factory call site to share one resolver. */
+   *  tests and for the service-factory call site to share one resolver. */
   ownerEmailResolver?: () => Promise<string | undefined>;
   /**
    * Called synchronously right after each fresh `EmailAdapter` is built (every
@@ -200,11 +200,11 @@ export async function autoConnectEmail(deps: {
 }
 
 /**
- * Build the Email descriptor. `deps` carries the adapter's runtime
+ * Build the Email service. `deps` carries the adapter's runtime
  * dependencies (Rome Cloud mail client, settings repo) so the
  * wire stage can thread them from index.ts where they're constructed.
  */
-export function makeEmailDescriptor(deps: EmailDescriptorDeps): Service {
+export function emailService(deps: EmailDeps): Service {
   return {
     id: "email",
     needsRomeCloud: true,
@@ -224,7 +224,7 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): Service {
 }
 
 /** The messaging of Rome's own address. */
-export function emailMessaging(deps: EmailDescriptorDeps): MessagingAdapter {
+export function emailMessaging(deps: EmailDeps): MessagingAdapter {
   return messagingAdapter({
     whose: "rome",
     // Every email wakes the agent, and no rule is the guardian's to set.

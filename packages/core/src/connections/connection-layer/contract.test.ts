@@ -14,7 +14,7 @@ import { parseConnectionRequired } from "../connection-required.js";
 import { CredentialRejected } from "../errors.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
-import { NoAnswer } from "../service-adapter.js";
+import { NoAnswer } from "../service.js";
 import { heldConnections } from "../held-connections.js";
 import { type NotRun, RomeConnections, type ToolCall } from "./connections.js";
 import { signsIn } from "../test-fixtures.js";
@@ -52,15 +52,15 @@ describe.each(SERVICE_CASES.map((service) => ({ kind: service.kind, service })))
     const test = createTestDb();
     close = test.close;
     // Every service takes two here, also the one whose account is Rome's own.
-    const descriptor = service.descriptor();
-    signsIn(descriptor, true);
+    const declared = service.service();
+    signsIn(declared, true);
     const approvals = new Set<string>();
     /** Rome as it starts over the same database. */
     const start = () => {
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(test.db),
       });
-      registry.register(descriptor, { savedAs: kind });
+      registry.register(declared, { savedAs: kind });
       const connections = new RomeConnections({
         events: NO_EVENTS,
         held: heldConnections(registry),
@@ -93,7 +93,7 @@ describe.each(SERVICE_CASES.map((service) => ({ kind: service.kind, service })))
           connections.callTool({ service: service.id, tool: call.tool, args: call.args, ...over }),
         ),
       ) as Promise<NotRun>;
-    return { start, registry, connections, approvals, connect, run, refused, descriptor };
+    return { start, registry, connections, approvals, connect, run, refused };
   }
 
   it("is a service whose accounts have one set of tools", async () => {

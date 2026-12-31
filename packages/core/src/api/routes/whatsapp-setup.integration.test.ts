@@ -16,10 +16,7 @@ import { DrizzleConnectionsRepository } from "../../connections/repository-db.js
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { SetupManager } from "../../connections/setup/manager.js";
 import type { SetupState } from "../../connections/setup/types.js";
-import {
-  createWhatsAppDescriptor,
-  whatsappMessaging,
-} from "../../connections/kinds/whatsapp/descriptor.js";
+import { whatsappService, whatsappMessaging } from "../../connections/kinds/whatsapp/service.js";
 import { fakeWhatsApp, noSync } from "../../connections/kinds/whatsapp/test-fakes.js";
 
 const SAME_ORIGIN = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
@@ -34,7 +31,7 @@ function harness() {
   openDbs.push(close);
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
   const { sockets, openSocket } = fakeWhatsApp();
-  registry.register(createWhatsAppDescriptor({ syncSinkOf: () => noSync, openSocket }), {
+  registry.register(whatsappService({ syncSinkOf: () => noSync, openSocket }), {
     messaging: whatsappMessaging({ syncSinkOf: () => noSync, openSocket }),
   });
   const setupManager = new SetupManager({ registry, participant: ownAccountConnected() });

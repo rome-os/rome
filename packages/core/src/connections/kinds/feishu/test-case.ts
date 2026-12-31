@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { ServiceCase } from "../../../test/service-cases.js";
-import { createFeishuDescriptor } from "./descriptor.js";
+import { feishuService } from "./service.js";
 import { createFeishuRequest } from "./transport.js";
 
 /** The SDK's HTTP over the `fetch` the contract tests watch. It answers the
@@ -35,8 +35,8 @@ const overFetch: Parameters<typeof createFeishuRequest>[2] = async (config) => {
 
 export const feishuCase: ServiceCase = {
   kind: "feishu",
-  descriptor: () =>
-    createFeishuDescriptor({
+  service: () =>
+    feishuService({
       chatSettings: {} as never,
       listAgents: () => [],
       // Only the tools are under test, so no account opens a long connection.

@@ -32,7 +32,7 @@ function makeApp(answer: Answer) {
   const { db, close } = createTestDb();
   openDbs.push(close);
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-  registry.register(makePasteTalk().descriptor);
+  registry.register(makePasteTalk().service);
   const calls: string[] = [];
   const gateway: ComposioGateway = {
     call: async <T>(method: string, path: string, body?: unknown) => {

@@ -40,8 +40,8 @@ describe("scenario 1: chat unlocked by its grant", () => {
   it("talk is locked at connect and unlocked once the grant is held", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, talkerFactory, validCredential } = makePasteTalk();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, talkerFactory, validCredential } = makePasteTalk();
+    reg.register(service, { messaging });
 
     const conn = await reg.connect("fake-telegram");
     expect(conn.isUnlocked("chat")).toBe(false);
@@ -55,8 +55,8 @@ describe("scenario 1: chat unlocked by its grant", () => {
   it("status reports unlocked for talk, unsupported for act", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, validCredential } = makePasteTalk();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, validCredential } = makePasteTalk();
+    reg.register(service, { messaging });
 
     const conn = await reg.connect("fake-telegram");
     await reg.giveGrant(conn.connectionKind, conn.id, { credential: validCredential() });
@@ -69,8 +69,8 @@ describe("scenario 1: chat unlocked by its grant", () => {
   it("onUnlocked fires when registered before connect", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, validCredential } = makePasteTalk();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, validCredential } = makePasteTalk();
+    reg.register(service, { messaging });
 
     const fired: Connection[] = [];
     reg.onUnlocked("chat", (c) => fired.push(c));
@@ -85,8 +85,8 @@ describe("scenario 1: chat unlocked by its grant", () => {
   it("deliver→handler roundtrip: message delivered via onMessage reaches the handler", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, talkerFactory, validCredential } = makePasteTalk();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, talkerFactory, validCredential } = makePasteTalk();
+    reg.register(service, { messaging });
 
     const conn = await reg.connect("fake-telegram");
     await reg.giveGrant(conn.connectionKind, conn.id, { credential: validCredential() });
@@ -109,8 +109,8 @@ describe("scenario 2: needs-auth precision", () => {
   it("talk status reports needs-auth with [bot] before any grant", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging } = makeBotAll();
-    reg.register(descriptor, { messaging });
+    const { service, messaging } = makeBotAll();
+    reg.register(service, { messaging });
 
     const conn = await reg.connect("fake-discord");
     const s = conn.status();
@@ -121,8 +121,8 @@ describe("scenario 2: needs-auth precision", () => {
   it("act status reports needs-auth with [bot] before any grant", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging } = makeBotAll();
-    reg.register(descriptor, { messaging });
+    const { service, messaging } = makeBotAll();
+    reg.register(service, { messaging });
 
     const conn = await reg.connect("fake-discord");
     const s = conn.status();
@@ -133,8 +133,8 @@ describe("scenario 2: needs-auth precision", () => {
   it("after bot import: talk and act are unlocked", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, botCredential } = makeBotAll();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, botCredential } = makeBotAll();
+    reg.register(service, { messaging });
 
     const conn = await reg.connect("fake-discord");
     await reg.giveGrant(conn.connectionKind, conn.id, { credential: botCredential() });
@@ -148,8 +148,8 @@ describe("scenario 2: needs-auth precision", () => {
   it("talk and act handles are non-null after bot import", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, botCredential } = makeBotAll();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, botCredential } = makeBotAll();
+    reg.register(service, { messaging });
 
     const conn = await reg.connect("fake-discord");
     await reg.giveGrant(conn.connectionKind, conn.id, { credential: botCredential() });
@@ -165,8 +165,8 @@ describe("scenario 3: import unlocks + fires onUnlocked", () => {
   it("grant transitions grants() to authorized", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, botCredential } = makeBotAll();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, botCredential } = makeBotAll();
+    reg.register(service, { messaging });
 
     const conn = await reg.connect("fake-discord");
     expect(conn.grantState()).toBe("unauthorized");
@@ -179,8 +179,8 @@ describe("scenario 3: import unlocks + fires onUnlocked", () => {
   it("onUnlocked fires for talk and act after bot import", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, botCredential } = makeBotAll();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, botCredential } = makeBotAll();
+    reg.register(service, { messaging });
 
     const talkFired: Connection[] = [];
     const actFired: Connection[] = [];
@@ -199,8 +199,8 @@ describe("scenario 3: import unlocks + fires onUnlocked", () => {
   it("onUnlocked fires ONCE per cap (not twice) for a single import", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, botCredential } = makeBotAll();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, botCredential } = makeBotAll();
+    reg.register(service, { messaging });
 
     let count = 0;
     reg.onUnlocked("chat", () => count++);
@@ -218,8 +218,8 @@ describe("scenario 4: every grant is a fresh grant", () => {
   it("a grant rebuilds the epoch", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, botCredential, talkerFactory } = makeBotAll();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, botCredential, talkerFactory } = makeBotAll();
+    reg.register(service, { messaging });
 
     const conn = await reg.connect("fake-discord");
     await reg.giveGrant(conn.connectionKind, conn.id, { credential: botCredential() });
@@ -246,7 +246,7 @@ describe("scenario 4: every grant is a fresh grant", () => {
     let failNext = true;
     reg.register(
       {
-        ...fx.descriptor,
+        ...fx.service,
       },
       {
         messaging: {
@@ -273,8 +273,8 @@ describe("scenario 4: every grant is a fresh grant", () => {
   it("fixing same material with a later expiry keeps the grant from renewing early", async () => {
     const now = new Date("2026-10-26T00:00:00Z");
     const reg = new ConnectionRegistry({ repository: makeLedger(), clock: () => now });
-    const { descriptor, userScheme } = makeRenewableAct();
-    reg.register(descriptor);
+    const { service, userScheme } = makeRenewableAct();
+    reg.register(service);
     const conn = await reg.connect("fake-github");
     const material = { token: "same-token" };
 
@@ -303,8 +303,8 @@ describe("removing a connection", () => {
   it("keeps no grant of a removed connection", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging } = makeBotAll();
-    reg.register(descriptor, { messaging });
+    const { service, messaging } = makeBotAll();
+    reg.register(service, { messaging });
 
     const conn = await reg.connect("fake-discord");
 
@@ -325,8 +325,8 @@ describe("scenario 16: late onUnlocked registration", () => {
   it("onUnlocked fires immediately for already-unlocked connections when registered late", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, validCredential } = makePasteTalk();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, validCredential } = makePasteTalk();
+    reg.register(service, { messaging });
 
     // Connect and give access first, so talk is unlocked.
     const conn = await reg.connect("fake-telegram");
@@ -344,9 +344,9 @@ describe("scenario 16: late onUnlocked registration", () => {
   it("onUnlocked fires immediately for multiple already-unlocked connections", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, validCredential } = makePasteTalk();
-    reg.register(descriptor, { messaging });
-    reg.register({ ...descriptor, id: "fake-signal" }, { messaging });
+    const { service, messaging, validCredential } = makePasteTalk();
+    reg.register(service, { messaging });
+    reg.register({ ...service, id: "fake-signal" }, { messaging });
 
     const connA = await reg.connect("fake-telegram");
     const connB = await reg.connect("fake-signal");
@@ -365,8 +365,8 @@ describe("scenario 16: late onUnlocked registration", () => {
   it("onUnlocked fires only for unlocked (not locked) connections when registered late", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging } = makePasteTalk();
-    reg.register(descriptor, { messaging });
+    const { service, messaging } = makePasteTalk();
+    reg.register(service, { messaging });
 
     // Connect without importing a credential → locked.
     await reg.connect("fake-telegram");
@@ -385,10 +385,10 @@ describe("scenario 17: register() validation", () => {
   it("throws on duplicate service name", async () => {
     const ledger = makeLedger();
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging } = makePasteTalk();
-    reg.register(descriptor, { messaging });
+    const { service, messaging } = makePasteTalk();
+    reg.register(service, { messaging });
 
-    expect(() => reg.register(descriptor, { messaging })).toThrow(/duplicate/i);
+    expect(() => reg.register(service, { messaging })).toThrow(/duplicate/i);
   });
 });
 
@@ -410,8 +410,8 @@ describe("scenario 18: load() with unregistered service rows", () => {
     );
 
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, validCredential } = makePasteTalk();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, validCredential } = makePasteTalk();
+    reg.register(service, { messaging });
 
     // Also mint a real connection through the registry (goes through ledger).
     const conn = await reg.connect("fake-telegram");
@@ -420,7 +420,7 @@ describe("scenario 18: load() with unregistered service rows", () => {
 
     // Create a new registry over the same ledger and load.
     const reg2 = makeRegistry(ledger);
-    reg2.register({ ...descriptor }, { messaging });
+    reg2.register({ ...service }, { messaging });
 
     await reg2.load();
 
@@ -457,13 +457,13 @@ describe("startup capability activation barrier", () => {
     const ledger = makeLedger();
     const first = makePasteTalk();
     const before = makeRegistry(ledger);
-    before.register(first.descriptor, first);
+    before.register(first.service, first);
     const { id } = await before.connect("fake-telegram", "Telegram");
     await before.giveGrant("fake-telegram", id, { credential: first.validCredential() });
 
     const reg = makeRegistry(ledger);
-    const { descriptor, messaging, talkerFactory } = makePasteTalk();
-    reg.register(descriptor, { messaging });
+    const { service, messaging, talkerFactory } = makePasteTalk();
+    reg.register(service, { messaging });
     const unlocked: Connection[] = [];
     reg.onUnlocked("chat", (connection) => unlocked.push(connection));
 

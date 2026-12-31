@@ -360,7 +360,7 @@ export interface ApiDeps {
   transcriptionUsage?: TranscriptionUsageSink;
   /** The REST API of each Discord bot the guardian brought, by its connection's id. */
   discordApis?: ReadonlyMap<string, ConnectionApi>;
-  /** Use-side registry. Present but with zero registered descriptors in
+  /** Use-side registry. Present but with zero registered services in
    *  this phase — later phases register real integrations and route through it. */
   connectionRegistry?: ConnectionRegistry;
   /** Grant-setup sessions. In-memory, created alongside the

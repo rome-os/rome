@@ -1,6 +1,6 @@
 // Import rules for the connection layer, packages/core/src/connections/connection-layer/.
 // It gives every connected account tools of its own, whatever its service, so
-// it knows a service only by the interface in connections/service-adapter.ts.
+// it knows a service only by the interface in connections/service.ts.
 // Connections and their kinds reach it as `HeldConnections`, a type of its own
 // that connections/held-connections.ts fills in.
 
@@ -10,7 +10,7 @@ const CONNECTION_LAYER = "connections/connection-layer/";
 
 /** What the connection layer may import of the rest of Connections. */
 const ALLOWED: ReadonlySet<string> = new Set([
-  "connections/service-adapter.ts",
+  "connections/service.ts",
   "connections/errors.ts",
   "connections/connection-required.ts",
 ]);

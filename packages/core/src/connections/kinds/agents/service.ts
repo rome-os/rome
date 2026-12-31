@@ -38,7 +38,7 @@ import {
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
-import type { Service } from "../../service-adapter.js";
+import type { Service } from "../../service.js";
 import type { SetupFn } from "../../setup/types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
@@ -277,7 +277,7 @@ export const agentsMessaging = (client: AgentMessagingClient) =>
     }),
   });
 
-export function makeAgentsDescriptor(client: AgentMessagingClient): Service {
+export function agentsService(client: AgentMessagingClient): Service {
   return {
     id: AGENTS_KIND,
     needsRomeCloud: true,

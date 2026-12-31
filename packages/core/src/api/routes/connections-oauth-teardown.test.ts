@@ -42,7 +42,7 @@ rs.mock("../../connections/oauth/oauth-providers.js", () => ({
   isOAuthProvider: (value: string) => ["google", "github"].includes(value),
   getEnabledOAuthProviders: () => ["github", "google"],
   isEnabledOAuthProvider: () => true,
-  OAUTH_PROVIDER_DESCRIPTORS: {
+  OAUTH_PROVIDER_INFO: {
     google: { label: "Google", description: "" },
     github: { label: "GitHub", description: "" },
   },
@@ -53,7 +53,7 @@ import { DrizzleConnectionsRepository } from "../../connections/repository-db.js
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { keepGithubShellCopies } from "../../connections/github/shell-copies.js";
 import { importProviderBundle } from "../../connections/providers-import.js";
-import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
+import { oauthTestService } from "../../connections/oauth/test-service.js";
 import type { ApiDeps } from "../deps.js";
 import { connectionsRoutes } from "./connections.js";
 
@@ -75,7 +75,7 @@ async function makeAuthorizedRegistry(provider: "github" | "google"): Promise<Co
   const registry = new ConnectionRegistry({ repository });
   keepGithubShellCopies(registry, repository);
   for (const p of ["github", "google"] as const) {
-    registry.register(oauthDescriptor(p), { savedAs: p });
+    registry.register(oauthTestService(p), { savedAs: p });
   }
   await importProviderBundle(registry, provider, { accessToken: "tok_live" }, { subject: "1" });
   return registry;

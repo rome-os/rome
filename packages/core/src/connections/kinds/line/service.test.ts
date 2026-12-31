@@ -13,14 +13,14 @@ import {
   WEBHOOK_RECHECK_MS,
   WEBHOOK_REREAD_MS,
   addFriendUrl,
-  createLineDescriptor,
+  lineService,
   lineMessaging,
   managerPage,
   directChatOf,
   makeLineSetup,
   qrSvg,
-  type LineDescriptorDeps,
-} from "./descriptor.js";
+  type LineDeps,
+} from "./service.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 import { createTestDb } from "../../../test/db.js";
 import { messagingOver } from "../../../test/fake-connections.js";
@@ -199,7 +199,7 @@ describe("the LINE kind", () => {
     const store = new DrizzleConnectionsRepository(testDb.db);
     const registry = new ConnectionRegistry({ repository: store });
     registry.register(
-      createLineDescriptor({ webhookUrl: async () => null, apiOf: (given) => fakeApi(given) }),
+      lineService({ webhookUrl: async () => null, apiOf: (given) => fakeApi(given) }),
       {
         messaging: lineMessaging({
           webhookUrl: async () => null,
@@ -266,7 +266,7 @@ describe("the LINE kind", () => {
     }
   });
   it("is finished on the dashboard, whose form asks for the channel's id and secret", () => {
-    expect(createLineDescriptor({ webhookUrl: async () => null }).finishesOn).toBe("web");
+    expect(lineService({ webhookUrl: async () => null }).finishesOn).toBe("web");
   });
 });
 
@@ -588,7 +588,7 @@ describe("a running LINE connection", () => {
 describeMessagingAdapter("line", () => {
   const sent: { to: string; text: string }[] = [];
   let id = 0;
-  const deps: LineDescriptorDeps = {
+  const deps: LineDeps = {
     webhookUrl: async () => null,
     apiOf: (credentials) => ({
       ...fakeApi(credentials),
@@ -601,7 +601,7 @@ describeMessagingAdapter("line", () => {
     }),
   };
   return {
-    descriptor: createLineDescriptor(deps),
+    service: lineService(deps),
     messaging: line(deps).messaging!,
     credential: {
       material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },

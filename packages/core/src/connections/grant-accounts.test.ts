@@ -14,7 +14,7 @@ async function earlierGrants(botIds: string[]) {
   const db = createTestDb();
   const ledger = new DrizzleConnectionsRepository(db.db);
   const registry = new ConnectionRegistry({ repository: ledger });
-  registry.register(makePasteTalk().descriptor);
+  registry.register(makePasteTalk().service);
   const ids: string[] = [];
   for (const [i, botId] of botIds.entries()) {
     const id = `conn-${i}`;

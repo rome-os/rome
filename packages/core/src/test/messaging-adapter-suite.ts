@@ -1,11 +1,11 @@
 // What every chat app's adapter owes Rome, checked through Messaging over a
 // real registry, with a stand-in for the app's platform, or for the kind's
 // own transport where that has no seam. Each kind runs it from
-// its descriptor test, which connections/messaging/adapter.test.ts checks. What a
+// its service test, which connections/messaging/adapter.test.ts checks. What a
 // person sees in a chat is checked by the conformance suite
 // (kit/im/adapter-conformance.ts), for the platforms that have a peer.
 
-import type { Service } from "../connections/service-adapter.js";
+import type { Service } from "../connections/service.js";
 import type { Account, ChatId } from "@rome-os/app-runtime";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
@@ -21,7 +21,7 @@ import { messagingOver } from "./fake-connections.js";
 
 /** A kind over a stand-in for its platform, where nothing was said or sent yet. */
 export interface MessagingStandIn {
-  descriptor: Service;
+  service: Service;
   messaging: MessagingAdapter;
   credential: Credential;
   /** The account the sign-in reaches. */
@@ -65,7 +65,7 @@ export function describeMessagingAdapter(
       registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(testDb.db),
       });
-      registry.register(on.descriptor, { savedAs: kind, messaging: on.messaging });
+      registry.register(on.service, { savedAs: kind, messaging: on.messaging });
       messaging = messagingOver(registry, undefined, testDb.db);
       heard = [];
       messaging.start((message: Message, at, listening) =>

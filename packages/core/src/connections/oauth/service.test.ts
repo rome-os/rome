@@ -1,9 +1,9 @@
-import { oauthDescriptor } from "./test-descriptor.js";
+import { oauthTestService } from "./test-service.js";
 import { Effect } from "effect";
 import { runSetup } from "../test-fixtures.js";
-// The Rome Cloud-OAuth connection-state descriptors (github/google/
+// The Rome Cloud-OAuth connection-state services (github/google/
 // shopify), exercised over a REAL ConnectionRegistry + drizzle grant ledger. This
-// descriptors own grant state and each provider's service. The contracts under test are:
+// services own grant state and each provider's service. The contracts under test are:
 //
 //   1. Shape: one grant per provider,
 //      an Act for each.
@@ -27,7 +27,7 @@ import { ConnectionRegistry } from "../registry.js";
 import { CredentialRejected } from "../errors.js";
 import type { SetupForm, SetupInteraction } from "../setup/types.js";
 import type { Credential } from "../types.js";
-import { makeOAuthProviderDescriptor, makeOAuthProviderSetup } from "./descriptor.js";
+import { oauthService, makeOAuthProviderSetup } from "./service.js";
 import { NO_POSTED_EVENTS } from "../../test/no-posted-events.js";
 
 const ACCOUNT = { id: "42", name: "yu" };
@@ -57,7 +57,7 @@ describe("OAuth connection kinds' display labels", () => {
   it("name each kind as a person reads it, not by its id", () => {
     expect(
       (["github", "google", "shopify", "microsoft", "notion"] as const).map(
-        (provider) => oauthDescriptor(provider).name,
+        (provider) => oauthTestService(provider).name,
       ),
     ).toEqual(["GitHub", "Gmail", "Shopify", "Outlook", "Notion"]);
   });
@@ -65,7 +65,7 @@ describe("OAuth connection kinds' display labels", () => {
 
 describe.each(
   CASES,
-)("OAuth connection-state descriptor [%s, drizzle ledger]", (provider, material) => {
+)("OAuth connection-state service [%s, drizzle ledger]", (provider, material) => {
   afterEach(() => {
     rs.restoreAllMocks();
     while (openDbs.length) openDbs.pop()?.();
@@ -73,7 +73,7 @@ describe.each(
 
   it("starts with no access and declares a service", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(oauthDescriptor(provider), { savedAs: provider });
+    registry.register(oauthTestService(provider), { savedAs: provider });
     const conn = await registry.connect(provider);
 
     expect(conn.connectionKind).toBe(provider);
@@ -89,7 +89,7 @@ describe.each(
 
   it("authorizes the grant on import", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(oauthDescriptor(provider), { savedAs: provider });
+    registry.register(oauthTestService(provider), { savedAs: provider });
     const conn = await registry.connect(provider);
 
     await registry.giveGrant(conn.connectionKind, conn.id, { credential: credential(material) });
@@ -100,13 +100,13 @@ describe.each(
     const ledger = makeLedger();
 
     const registry = new ConnectionRegistry({ repository: ledger });
-    registry.register(oauthDescriptor(provider), { savedAs: provider });
+    registry.register(oauthTestService(provider), { savedAs: provider });
     const conn = await registry.connect(provider);
     await registry.giveGrant(conn.connectionKind, conn.id, { credential: credential(material) });
 
     // Second registry over the SAME ledger: boot rehydration restores the grant.
     const registry2 = new ConnectionRegistry({ repository: ledger });
-    registry2.register(oauthDescriptor(provider), { savedAs: provider });
+    registry2.register(oauthTestService(provider), { savedAs: provider });
     await registry2.load();
 
     const rehydrated = registry2.find(provider)[0];
@@ -118,7 +118,7 @@ describe.each(
     const ledger = makeLedger();
 
     const registry = new ConnectionRegistry({ repository: ledger });
-    registry.register(oauthDescriptor(provider), { savedAs: provider });
+    registry.register(oauthTestService(provider), { savedAs: provider });
     const conn = await registry.connect(provider);
     // A bundle that carried an explicit expiry, now past (google's tokens
     // always do; github only if the provider ever sends one).
@@ -135,7 +135,7 @@ describe.each(
     // is refused and the grant degrades until the guardian re-runs
     // the OAuth flow.
     const registry2 = new ConnectionRegistry({ repository: ledger });
-    registry2.register(oauthDescriptor(provider), { savedAs: provider });
+    registry2.register(oauthTestService(provider), { savedAs: provider });
     await registry2.load();
     expect(registry2.find(provider)[0].grantState()).toBe("authorized");
 
@@ -229,7 +229,7 @@ describe.each([
       repository: ledger,
       backoff: { baseMs: 1, maxMs: 1 },
     });
-    registry.register(makeOAuthProviderDescriptor(provider, setupDeps(refresh), NO_POSTED_EVENTS), {
+    registry.register(oauthService(provider, setupDeps(refresh), NO_POSTED_EVENTS), {
       savedAs: provider,
     });
     const conn = await registry.connect(provider);
@@ -254,10 +254,9 @@ describe.each([
     const { conn } = await connectedRegistry(ledger, refresh, -60_000);
 
     const registry2 = new ConnectionRegistry({ repository: ledger });
-    registry2.register(
-      makeOAuthProviderDescriptor(provider, setupDeps(refresh), NO_POSTED_EVENTS),
-      { savedAs: provider },
-    );
+    registry2.register(oauthService(provider, setupDeps(refresh), NO_POSTED_EVENTS), {
+      savedAs: provider,
+    });
     await registry2.load();
     expect(refresh).not.toHaveBeenCalled();
 
@@ -351,10 +350,9 @@ describe.each([
     await connectedRegistry(ledger, unavailable, -60_000);
 
     const registry2 = new ConnectionRegistry({ repository: ledger });
-    registry2.register(
-      makeOAuthProviderDescriptor(provider, setupDeps(unavailable), NO_POSTED_EVENTS),
-      { savedAs: provider },
-    );
+    registry2.register(oauthService(provider, setupDeps(unavailable), NO_POSTED_EVENTS), {
+      savedAs: provider,
+    });
     await registry2.load();
 
     expect(registry2.find(provider)[0].grantState()).toBe("authorized");

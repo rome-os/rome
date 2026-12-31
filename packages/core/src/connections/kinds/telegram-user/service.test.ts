@@ -1,6 +1,6 @@
-// The Telegram-user descriptor. Layers under test:
+// The Telegram-user service. Layers under test:
 //   1. material round-trip (settings ⇄ SecretRecord, incl. apiId stringify +
-//      nullable username), descriptor shape, the route-driven session scheme
+//      nullable username), service shape, the route-driven session scheme
 //      (grant throws, renewal refused) — pure.
 //   2. fault mapping — a fake TelegramUserAdapter (rs.mock) lets us drive a
 //      start rejection and a send failure; the real
@@ -13,7 +13,7 @@
 //
 // The real TelegramUserAdapter builds a GramJS TelegramClient with no injectable
 // transport seam (see telegram-user.test.ts), so we mock the adapter module and
-// pin the descriptor's own mapping arithmetic here.
+// pin the service's own mapping arithmetic here.
 
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
@@ -91,11 +91,11 @@ rs.mock("./telegram-user.js", () => {
 
 const { TelegramUserSessionNotAuthorizedError } = await import("./telegram-user.js");
 const {
-  makeTelegramUserDescriptor,
+  telegramUserService,
   telegramUserMaterialFromSettings,
   telegramUserSettingsFromMaterial,
   telegramUserMessaging,
-} = await import("./descriptor.js");
+} = await import("./service.js");
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -122,7 +122,7 @@ function rpcError(code: number | undefined, errorMessage: string): Error {
   return Object.assign(new Error(errorMessage), { code, errorMessage });
 }
 
-function buildTalker(deps: Parameters<typeof makeTelegramUserDescriptor>[0] = {}): {
+function buildTalker(deps: Parameters<typeof telegramUserService>[0] = {}): {
   talker: DrivenTalker;
   faults: ReceiveFault[];
   start: () => void;
@@ -168,9 +168,9 @@ describe("telegram_user material round-trip", () => {
   });
 });
 
-describe("telegram_user descriptor shape", () => {
+describe("telegram_user service shape", () => {
   it("session scheme: only the guardian renews it", async () => {
-    const scheme = makeTelegramUserDescriptor();
+    const scheme = telegramUserService();
     await expect(
       Effect.runPromise(scheme.renew(heldAccount({ material: {}, expiresAt: "never" }))),
     ).rejects.toBeInstanceOf(CredentialRejected);
@@ -398,7 +398,7 @@ const ACCOUNT: Account = { id: SETTINGS.userId, name: "guardian", handle: "guard
 function makeRegistry(): ConnectionRegistry {
   const { db } = createTestDb();
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-  registry.register(makeTelegramUserDescriptor({ probeIntervalMs: 1000 }), {
+  registry.register(telegramUserService({ probeIntervalMs: 1000 }), {
     messaging: telegramUserMessaging({ probeIntervalMs: 1000 }),
   });
   return registry;
@@ -513,7 +513,7 @@ describe("telegram_user probe → grant degradation (registry)", () => {
 describeMessagingAdapter("telegram_user", () => {
   let id = 0;
   return {
-    descriptor: makeTelegramUserDescriptor(),
+    service: telegramUserService(),
     messaging: telegramUserMessaging(),
     credential: validCred(),
     account: ACCOUNT,

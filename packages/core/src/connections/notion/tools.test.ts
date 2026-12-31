@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
-import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { oauthTestService } from "../oauth/test-service.js";
 import { CredentialRejected } from "../errors.js";
-import { NoAnswer } from "../service-adapter.js";
+import { NoAnswer } from "../service.js";
 import { settled } from "../actor/messaging-client.js";
 import { NOTION_DEFAULT_VERSION, notionBlockText, notionPageTitle } from "./api.js";
 import { heldAccount } from "../test-fixtures.js";
 
 const ID = "0123456789abcdef0123456789abcdef";
 const DASHED = "01234567-89ab-cdef-0123-456789abcdef";
-const service = oauthDescriptor("notion");
+const service = oauthTestService("notion");
 const open = () =>
   service.open!(
     heldAccount({

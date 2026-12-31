@@ -1,7 +1,7 @@
 // Connection grant HTTP surface. Vocabulary: docs/design/connections.md.
 //
 // The routes for EVERY connection kind's connect setup (channels + brokered OAuth
-// alike); per-kind knowledge lives in the integration descriptor's
+// alike); per-kind knowledge lives in the integration service's
 // `setup`, never here:
 //   POST /api/connections/:id/grants/:name/setup  — start or re-attach
 //   POST /api/connections/added                    — start, by a service's address

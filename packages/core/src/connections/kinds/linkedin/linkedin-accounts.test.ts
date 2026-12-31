@@ -4,7 +4,7 @@ import { createTestDb, type TestDb } from "../../../test/db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { SetupManager } from "../../setup/manager.js";
-import { createLinkedInDescriptor, linkedinMessaging } from "./descriptor.js";
+import { linkedinService, linkedinMessaging } from "./service.js";
 import type { LinkedInBrowser, LinkedInBrowsers } from "./linkedin-browsers.js";
 import type { LinkedInSyncSink } from "./linkedin-sync.js";
 import { fakeOpencli } from "./test-fakes.js";
@@ -78,7 +78,7 @@ describe("several LinkedIn accounts", () => {
     registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(testDb.db) });
     const fake = fakeBrowsers();
     registry.register(
-      createLinkedInDescriptor({
+      linkedinService({
         syncSinkOf: () =>
           ({
             getThreadCursors: async () => new Map(),

@@ -6,7 +6,7 @@
 //   Scenario 13 — a capability's own state
 //   Extra: remove(id) stops instances and cascades the connection's grants
 
-import type { Service } from "./service-adapter.js";
+import type { Service } from "./service.js";
 import type { MessagingAdapter } from "./messaging/adapter.js";
 import { settled } from "./actor/messaging-client.js";
 import { Effect } from "effect";
@@ -44,7 +44,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
   it("fresh registry over same db unlocks without grant", async () => {
     const { db, close } = createTestDb();
     try {
-      const { descriptor: desc, messaging, talkerFactory: tf1, validCredential } = makePasteTalk();
+      const { service: desc, messaging, talkerFactory: tf1, validCredential } = makePasteTalk();
 
       // Registry A: connect + import
       const ledgerA = new DrizzleConnectionsRepository(db);
@@ -55,9 +55,9 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       expect(connA.isUnlocked("chat")).toBe(true);
       const connAId = connA.id;
 
-      // Registry B: fresh registry over same db, same descriptor
+      // Registry B: fresh registry over same db, same service
       const ledgerB = new DrizzleConnectionsRepository(db);
-      const { descriptor: desc2, messaging: messaging2, talkerFactory: tf2 } = makePasteTalk();
+      const { service: desc2, messaging: messaging2, talkerFactory: tf2 } = makePasteTalk();
       const registryB = new ConnectionRegistry({ repository: ledgerB });
       registryB.register(desc2, { messaging: messaging2 });
       await registryB.load();
@@ -84,12 +84,12 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
   it("expired credential at load: loads without renewing, and the renewal pass renews it", async () => {
     const { db, close } = createTestDb();
     try {
-      // Build a descriptor with a renewable scheme (1 success)
-      const { descriptor, actorFactory } = makeRenewableAct({ successCount: 1 });
+      // Build a service with a renewable scheme (1 success)
+      const { service, actorFactory } = makeRenewableAct({ successCount: 1 });
 
       const ledgerA = new DrizzleConnectionsRepository(db);
       const registryA = new ConnectionRegistry({ repository: ledgerA });
-      registryA.register(descriptor);
+      registryA.register(service);
       const connA = await registryA.connect("fake-github");
 
       // Import an EXPIRED credential (expiresAt in the past)
@@ -103,7 +103,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       // Registry B: load keeps the expired credential and calls no renewer.
       const ledgerB = new DrizzleConnectionsRepository(db);
       const {
-        descriptor: desc2,
+        service: desc2,
         actorFactory: af2,
         userScheme: scheme2,
       } = makeRenewableAct({
@@ -134,7 +134,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
   it("builds the client on the scopes the grant had when a renewal names none", async () => {
     const { db, close } = createTestDb();
     try {
-      const { descriptor, actorFactory } = makeRenewableAct({ successCount: 1 });
+      const { service, actorFactory } = makeRenewableAct({ successCount: 1 });
       const built: Credential[] = [];
       const build = actorFactory.build;
       actorFactory.build = (credential) => {
@@ -142,8 +142,8 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
         return build(credential);
       };
       const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-      registry.register(descriptor);
-      const connection = await registry.giveGrant(descriptor.id, undefined, {
+      registry.register(service);
+      const connection = await registry.giveGrant(service.id, undefined, {
         credential: {
           material: { token: "t" },
           expiresAt: new Date(0),
@@ -164,11 +164,11 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
     const { db, close } = createTestDb();
     try {
       // renewableAct with successCount=0 → always fix on renew
-      const { descriptor } = makeRenewableAct({ successCount: 0 });
+      const { service } = makeRenewableAct({ successCount: 0 });
 
       const ledgerA = new DrizzleConnectionsRepository(db);
       const registryA = new ConnectionRegistry({ repository: ledgerA });
-      registryA.register(descriptor);
+      registryA.register(service);
       const connA = await registryA.connect("fake-github");
 
       // Import an expired credential
@@ -181,7 +181,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
 
       // Registry B: load keeps it; the pass's renewal is refused.
       const ledgerB = new DrizzleConnectionsRepository(db);
-      const { descriptor: desc2 } = makeRenewableAct({ successCount: 0 });
+      const { service: desc2 } = makeRenewableAct({ successCount: 0 });
       const registryB = new ConnectionRegistry({ repository: ledgerB });
       registryB.register(desc2);
       await registryB.load();
@@ -218,9 +218,9 @@ describe("Scenario 13 — a capability's own state", () => {
   it("keeps it beside the grant, which it neither changes nor restarts", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, messaging, talkerFactory, validCredential, kits } = keepingKits();
+      const { service, messaging, talkerFactory, validCredential, kits } = keepingKits();
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(descriptor, { messaging });
+      registry.register(service, { messaging });
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: validCredential() });
       const granted = await ledger.grantOf(conn.id);
@@ -241,7 +241,7 @@ describe("Scenario 13 — a capability's own state", () => {
     try {
       const first = keepingKits();
       const registryA = new ConnectionRegistry({ repository: ledger });
-      registryA.register(first.descriptor, first);
+      registryA.register(first.service, first);
       const conn = await registryA.connect("fake-telegram");
       await registryA.giveGrant(conn.connectionKind, conn.id, {
         credential: first.validCredential(),
@@ -251,7 +251,7 @@ describe("Scenario 13 — a capability's own state", () => {
 
       const second = keepingKits();
       const registryB = new ConnectionRegistry({ repository: ledger });
-      registryB.register(second.descriptor, second);
+      registryB.register(second.service, second);
       await registryB.load();
 
       expect(await settled(second.kits[0]!.privateState.load)).toEqual({ session: "moved-on" });
@@ -264,9 +264,9 @@ describe("Scenario 13 — a capability's own state", () => {
     const { ledger, close } = makeLedger();
     try {
       const kits: RuntimeKit[] = [];
-      const { descriptor } = makeCopiedGrant({ successCount: 1 });
+      const { service } = makeCopiedGrant({ successCount: 1 });
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(descriptor, {
+      registry.register(service, {
         messaging: uncheckedAdapter({
           features: [],
           createClient({ credential: cred }, kit) {
@@ -275,7 +275,7 @@ describe("Scenario 13 — a capability's own state", () => {
           },
         }),
       });
-      const conn = await registry.connect(descriptor.id);
+      const conn = await registry.connect(service.id);
       await registry.giveGrant(conn.connectionKind, conn.id, {
         credential: {
           material: { token: "expiring" },
@@ -296,9 +296,9 @@ describe("Scenario 13 — a capability's own state", () => {
   it("starts a new grant without it, whatever the last grant's capability saves late", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, messaging, validCredential, kits } = keepingKits();
+      const { service, messaging, validCredential, kits } = keepingKits();
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(descriptor, { messaging });
+      registry.register(service, { messaging });
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: validCredential() });
       const [old] = kits;
@@ -328,9 +328,9 @@ describe("Scenario 13 — a capability's own state", () => {
   it("goes with its connection, and a late save brings none back", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, messaging, validCredential, kits } = keepingKits();
+      const { service, messaging, validCredential, kits } = keepingKits();
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(descriptor, { messaging });
+      registry.register(service, { messaging });
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: validCredential() });
       await settled(kits[0]!.privateState.save({ session: "moved-on" }));
@@ -352,12 +352,12 @@ describe("remove(id) — teardown and cascade", () => {
   it("remove stops talker instance and removes connection from registry", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, messaging, talkerFactory, validCredential } = makePasteTalk();
+      const { service, messaging, talkerFactory, validCredential } = makePasteTalk();
       const registry = new ConnectionRegistry({
         repository: ledger,
         backoff: { baseMs: 1, maxMs: 1 },
       });
-      registry.register(descriptor, { messaging });
+      registry.register(service, { messaging });
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: validCredential() });
 
@@ -384,9 +384,9 @@ describe("stopAll() awaits each transport drain", () => {
   it("stops every live capability across connections without touching grant state", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, messaging, talkerFactory, validCredential } = makePasteTalk();
+      const { service, messaging, talkerFactory, validCredential } = makePasteTalk();
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(descriptor, { messaging });
+      registry.register(service, { messaging });
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: validCredential() });
       const talker = talkerFactory.instances[0];
@@ -411,7 +411,7 @@ describe("stopAll() awaits each transport drain", () => {
     try {
       const fixture = makePasteTalk({ asyncStop: true });
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(fixture.descriptor, fixture);
+      registry.register(fixture.service, fixture);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, {
         credential: fixture.validCredential(),
@@ -441,12 +441,12 @@ describe("copies of a credential follow grant state", () => {
   it("syncs on grant with the grant's material AND account", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, copies, userCredential } = makeCopiedGrant();
+      const { service, copies, userCredential } = makeCopiedGrant();
       const registry = new ConnectionRegistry({
         repository: ledger,
         backoff: { baseMs: 1, maxMs: 1 },
       });
-      registry.register(descriptor);
+      registry.register(service);
       copying(registry, copies);
       const conn = await registry.connect("fake-oauth-provider");
       // No copies before any grant is authorized.
@@ -476,12 +476,12 @@ describe("copies of a credential follow grant state", () => {
   it("clears on disconnect", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, copies, userCredential } = makeCopiedGrant();
+      const { service, copies, userCredential } = makeCopiedGrant();
       const registry = new ConnectionRegistry({
         repository: ledger,
         backoff: { baseMs: 1, maxMs: 1 },
       });
-      registry.register(descriptor);
+      registry.register(service);
       copying(registry, copies);
       const conn = await registry.connect("fake-oauth-provider");
       await registry.giveGrant(conn.connectionKind, conn.id, {
@@ -507,13 +507,13 @@ describe("copies of a credential follow grant state", () => {
     // the copies clear.
     const { db, close } = createTestDb();
     try {
-      const { descriptor, userScheme } = makeCopiedGrant({ successCount: 0 });
+      const { service, userScheme } = makeCopiedGrant({ successCount: 0 });
       const ledgerA = new DrizzleConnectionsRepository(db);
       const registryA = new ConnectionRegistry({
         repository: ledgerA,
         backoff: { baseMs: 1, maxMs: 1 },
       });
-      registryA.register(descriptor);
+      registryA.register(service);
       const conn = await registryA.connect("fake-oauth-provider");
       await registryA.giveGrant(conn.connectionKind, conn.id, {
         credential: {
@@ -524,7 +524,7 @@ describe("copies of a credential follow grant state", () => {
       void userScheme;
 
       // Fresh registry over the same ledger: load() finds the expired credential.
-      const { descriptor: desc2, copies: copies2 } = makeCopiedGrant({ successCount: 0 });
+      const { service: desc2, copies: copies2 } = makeCopiedGrant({ successCount: 0 });
       const registryB = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db),
         backoff: { baseMs: 1, maxMs: 1 },
@@ -546,11 +546,11 @@ describe("copies of a credential follow grant state", () => {
   it("re-materializes on boot rehydration for an authorized grant", async () => {
     const { db, close } = createTestDb();
     try {
-      const { descriptor, userCredential } = makeCopiedGrant();
+      const { service, userCredential } = makeCopiedGrant();
       const registryA = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db),
       });
-      registryA.register(descriptor);
+      registryA.register(service);
       const conn = await registryA.connect("fake-oauth-provider");
       await registryA.giveGrant(conn.connectionKind, conn.id, {
         credential: userCredential(),
@@ -563,7 +563,7 @@ describe("copies of a credential follow grant state", () => {
 
       // Boot: a fresh registry over the same ledger writes the copies again in
       // process (the container's tmpfs was wiped) — account intact.
-      const { descriptor: desc2, copies: copies2 } = makeCopiedGrant();
+      const { service: desc2, copies: copies2 } = makeCopiedGrant();
       const registryB = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db),
       });
@@ -586,13 +586,13 @@ describe("copies of a credential follow grant state", () => {
   it("a sync failure is swallowed — it never fails the grant", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, copies, userCredential } = makeCopiedGrant();
+      const { service, copies, userCredential } = makeCopiedGrant();
       copies.nextSyncError = new Error("tmpfs gone");
       const registry = new ConnectionRegistry({
         repository: ledger,
         backoff: { baseMs: 1, maxMs: 1 },
       });
-      registry.register(descriptor);
+      registry.register(service);
       copying(registry, copies);
       const conn = await registry.connect("fake-oauth-provider");
 
@@ -616,14 +616,14 @@ describe("copies of a credential follow grant state", () => {
 describe("disconnect takes back access at the platform", () => {
   async function connected(takeBack?: (grant: unknown, signal: AbortSignal) => Promise<void>) {
     const { ledger, close } = makeLedger();
-    const { descriptor, userCredential } = makeCopiedGrant();
+    const { service, userCredential } = makeCopiedGrant();
     const taken: unknown[] = [];
     const registry = new ConnectionRegistry({
       repository: ledger,
       backoff: { baseMs: 1, maxMs: 1 },
     });
     registry.register({
-      ...descriptor,
+      ...service,
       revoke: takesBackWith(async (grant, signal) => {
         // The connection still exists while the kind takes its access back.
         taken.push({ grant, existed: registry.find("fake-oauth-provider").length });
@@ -696,14 +696,14 @@ describe("disconnect takes back access at the platform", () => {
   it("runs a disconnect a stop cut short again at the next boot, and a disconnect meanwhile waits for it", async () => {
     const { db, close } = createTestDb();
     try {
-      const { descriptor, copies, userCredential } = makeCopiedGrant();
+      const { service, copies, userCredential } = makeCopiedGrant();
       const registryA = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db),
         backoff: { baseMs: 1, maxMs: 1 },
       });
       registryA.register(
         {
-          ...descriptor,
+          ...service,
           revoke: () => Effect.never,
         },
         {
@@ -729,7 +729,7 @@ describe("disconnect takes back access at the platform", () => {
       const answered = new Promise<void>((resolve) => {
         release = resolve;
       });
-      const { descriptor: again, copies: copiesB } = makeCopiedGrant();
+      const { service: again, copies: copiesB } = makeCopiedGrant();
       const registryB = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db),
         backoff: { baseMs: 1, maxMs: 1 },
@@ -843,7 +843,7 @@ describe("disconnect takes back access at the platform", () => {
 
   it("takes back without waiting for a renewal a rejection started, whose late answer changes nothing", async () => {
     const { ledger, close } = makeLedger();
-    const { descriptor, copies, userCredential } = makeCopiedGrant();
+    const { service, copies, userCredential } = makeCopiedGrant();
     let finishRenewal: (cred: Credential) => void = () => {};
     let renewing: () => void = () => {};
     const renewalStarted = new Promise<void>((resolve) => {
@@ -857,7 +857,7 @@ describe("disconnect takes back access at the platform", () => {
     });
     registry.register(
       {
-        ...descriptor,
+        ...service,
         renew: renewsWith(
           () =>
             new Promise((resolve) => {
@@ -903,7 +903,7 @@ describe("disconnect takes back access at the platform", () => {
 
   it("stops the connection's capabilities before the kind takes back its access", async () => {
     const { ledger, close } = makeLedger();
-    const { descriptor, userCredential } = makeCopiedGrant();
+    const { service, userCredential } = makeCopiedGrant();
     const events: string[] = [];
     const registry = new ConnectionRegistry({
       repository: ledger,
@@ -911,7 +911,7 @@ describe("disconnect takes back access at the platform", () => {
     });
     registry.register(
       {
-        ...descriptor,
+        ...service,
         revoke: takesBackWith(async () => {
           events.push("taken back");
         }),
@@ -939,7 +939,7 @@ describe("disconnect takes back access at the platform", () => {
 
   it("keeps a connection whose access it took back broken and stopped when the delete fails", async () => {
     const { ledger, close } = makeLedger();
-    const { descriptor, userCredential } = makeCopiedGrant();
+    const { service, userCredential } = makeCopiedGrant();
     let builds = 0;
     const registry = new ConnectionRegistry({
       repository: ledger,
@@ -947,7 +947,7 @@ describe("disconnect takes back access at the platform", () => {
     });
     registry.register(
       {
-        ...descriptor,
+        ...service,
         revoke: () => Effect.void,
       },
       {
@@ -999,7 +999,7 @@ describe("disconnect takes back access at the platform", () => {
     actorStop?: () => void,
   ) {
     const { ledger, close } = makeLedger();
-    const { descriptor, userScheme, userCredential } = makeCopiedGrant();
+    const { service, userScheme, userCredential } = makeCopiedGrant();
     const registry = new ConnectionRegistry({
       repository: ledger,
       backoff: { baseMs: 1, maxMs: 1 },
@@ -1009,7 +1009,7 @@ describe("disconnect takes back access at the platform", () => {
     };
     registry.register(
       {
-        ...descriptor,
+        ...service,
         ...(actorStop
           ? serviceTakenBackBy(takeBack, userScheme, actorStop)
           : { revoke: takesBackWith(takeBack) }),
@@ -1111,12 +1111,12 @@ describe("disconnect takes back access at the platform", () => {
   });
   it("answers within the apps' 30s request limit when neither a transport nor the platform answers", async () => {
     const { ledger, close } = makeLedger();
-    const { descriptor, userCredential } = makeCopiedGrant();
+    const { service, userCredential } = makeCopiedGrant();
     // Rome's own waits between tries: 1 and 2 s.
     const registry = new ConnectionRegistry({ repository: ledger });
     registry.register(
       {
-        ...descriptor,
+        ...service,
         revoke: () => Effect.never,
       },
       {

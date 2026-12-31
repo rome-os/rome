@@ -16,7 +16,7 @@ import type {
   PostingService,
   ReadWebhookRequest,
 } from "./posted-events.js";
-import { NoAnswer, type ServiceEventType } from "./service-adapter.js";
+import { NoAnswer, type ServiceEventType } from "./service.js";
 
 const log = createLogger("mail-events");
 

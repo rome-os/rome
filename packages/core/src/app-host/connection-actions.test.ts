@@ -18,7 +18,7 @@ import {
   RomeConnections,
   type HeldConnection,
 } from "../connections/connection-layer/connections.js";
-import { NoAnswer, type ServiceTool } from "../connections/service-adapter.js";
+import { NoAnswer, type ServiceTool } from "../connections/service.js";
 
 let rome: TestRome;
 afterEach(() => rome?.cleanup());

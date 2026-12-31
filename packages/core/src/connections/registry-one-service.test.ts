@@ -5,7 +5,7 @@ import { describe, expect, it } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
 import { AccountAlreadyConnectedError } from "./errors.js";
 import type { CredentialCopies } from "./credential-copies.js";
-import { oauthDescriptor } from "./oauth/test-descriptor.js";
+import { oauthTestService } from "./oauth/test-service.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
 import { copying, makePasteTalk } from "./test-fixtures.js";
@@ -32,7 +32,7 @@ function setupRegistry() {
   const db = createTestDb();
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db.db) });
   for (const kind of ["github", "github_app"] as const)
-    registry.register(oauthDescriptor(kind), { savedAs: kind });
+    registry.register(oauthTestService(kind), { savedAs: kind });
   copying(registry, copies, ["github", "github_app"]);
   return {
     ...db,

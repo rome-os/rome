@@ -4,7 +4,7 @@
 import { Deferred, Effect } from "effect";
 import { CredentialRejected } from "../errors.js";
 import { exchange, NotSent } from "../http-call.js";
-import { NoAnswer } from "../service-adapter.js";
+import { NoAnswer } from "../service.js";
 import type { Credential } from "../types.js";
 import { gmailUnits, type GmailUsage, usageOf } from "./usage.js";
 

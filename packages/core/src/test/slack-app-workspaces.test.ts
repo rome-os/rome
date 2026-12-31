@@ -20,7 +20,7 @@ import {
   SLACK_DEPOSIT_HEADER,
   SLACK_SIGNATURE_HEADER,
 } from "../connections/kinds/slack-app/deposit.js";
-import { makeSlackAppSetup, SLACK_APP_KIND } from "../connections/kinds/slack-app/descriptor.js";
+import { makeSlackAppSetup, SLACK_APP_KIND } from "../connections/kinds/slack-app/service.js";
 import { SlackCredentialRefused } from "../connections/kinds/slack-app/errors.js";
 import { slackReadGates } from "../connections/kinds/slack-app/read-gate.js";
 import type {

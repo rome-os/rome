@@ -32,7 +32,7 @@ describe("own account profiles", () => {
     const ledger = new DrizzleConnectionsRepository(db);
     const accounts = new ConnectedAccountsRepository(db);
     const profiles = new AccountProfilesRepository(db);
-    const descriptor = makePasteTalk().descriptor;
+    const service = makePasteTalk().service;
     const registry: ConnectionRegistry = new ConnectionRegistry({
       repository: ledger,
       onEvent: (tx, event) => {
@@ -41,8 +41,8 @@ describe("own account profiles", () => {
         rememberOwnAccountProfile(profiles, tx, event);
       },
     });
-    registry.register(descriptor);
-    return { db, ledger, accounts, profiles, descriptor, registry };
+    registry.register(service);
+    return { db, ledger, accounts, profiles, service, registry };
   }
 
   it("names a bot by its grant's profile after it is disconnected", async () => {
@@ -103,7 +103,7 @@ describe("own account profiles", () => {
     const ledger = new DrizzleConnectionsRepository(db);
     const accounts = new ConnectedAccountsRepository(db);
     const profiles = new AccountProfilesRepository(db);
-    const descriptor = makePasteTalk().descriptor;
+    const service = makePasteTalk().service;
     // A registry that predates the cache's grant writer.
     const registry = new ConnectionRegistry({
       repository: ledger,
@@ -113,7 +113,7 @@ describe("own account profiles", () => {
         }
       },
     });
-    registry.register(descriptor);
+    registry.register(service);
     const conn = await registry.connect(SERVICE);
     await registry.giveGrant(SERVICE, conn.id, {
       credential,

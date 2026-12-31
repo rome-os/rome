@@ -1,7 +1,7 @@
 // The services whose accounts have tools, each with what the contract tests
 // need to know of it. A service that moves here adds its own entry.
 
-import type { Service } from "../connections/service-adapter.js";
+import type { Service } from "../connections/service.js";
 import { GITHUB_CASES } from "../connections/github/test-case.js";
 import { gmailCase } from "../connections/gmail/test-case.js";
 import { discordAppCase } from "../connections/kinds/discord-app/test-case.js";
@@ -20,7 +20,7 @@ interface SampleCall {
 export interface ServiceCase {
   /** The kind its connections are saved as. */
   kind: string;
-  descriptor(): Service;
+  service(): Service;
   /** One of two accounts of the service. */
   account(which: "first" | "second"): {
     credential: Credential;

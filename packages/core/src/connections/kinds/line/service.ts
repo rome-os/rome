@@ -2,7 +2,7 @@
 // and Rome mints its own access tokens and points the account's webhook at
 // this instance's relay mailbox. Vocabulary: docs/design/connections.md.
 
-import type { Service } from "../../service-adapter.js";
+import type { Service } from "../../service.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import { Clock, Effect, type Scope } from "effect";
 import { z } from "zod";
@@ -61,7 +61,7 @@ function materialOf(material: unknown): LineMaterial {
   };
 }
 
-export interface LineDescriptorDeps {
+export interface LineDeps {
   /** This kind's endpoint in this instance's relay mailbox, or null while
    *  Rome Cloud has not given one. LINE posts an account's calls to the
    *  account's own path below it, its bot user id. */
@@ -99,7 +99,7 @@ function runner(clock: Clock.Clock | undefined) {
     Effect.runPromise(call(effect), options);
 }
 
-function apiMaker(deps: LineDescriptorDeps): (credentials: LineCredentials) => LineApi {
+function apiMaker(deps: LineDeps): (credentials: LineCredentials) => LineApi {
   return deps.apiOf ?? ((credentials) => lineApi(credentials, { apiUrl: deps.apiUrl }));
 }
 
@@ -210,7 +210,7 @@ export const lineSelfCheck = Effect.fn("lineSelfCheck")(function* (api: LineApi,
   return view;
 });
 
-export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
+export function makeLineSetup(deps: LineDeps): SetupFn {
   const apiOf = apiMaker(deps);
   const call = calls(deps.clock);
   return Effect.fnUntraced(function* (person) {
@@ -271,7 +271,7 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
   });
 }
 
-export function createLineDescriptor(deps: LineDescriptorDeps): Service {
+export function lineService(deps: LineDeps): Service {
   return {
     id: LINE_KIND,
     name: "LINE",
@@ -287,7 +287,7 @@ export function createLineDescriptor(deps: LineDescriptorDeps): Service {
 }
 
 /** LINE's messaging, on an official account. */
-export function lineMessaging(deps: LineDescriptorDeps): MessagingAdapter {
+export function lineMessaging(deps: LineDeps): MessagingAdapter {
   const apiOf = apiMaker(deps);
   const call = calls(deps.clock);
   const run = runner(deps.clock);

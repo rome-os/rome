@@ -86,7 +86,7 @@ async function rome(each: AccountCase) {
 it("has a case for every service", () => {
   const folder = fileURLToPath(new URL("../kinds", import.meta.url));
   const kinds = readdirSync(folder)
-    .filter((name) => existsSync(`${folder}/${name}/descriptor.ts`))
+    .filter((name) => existsSync(`${folder}/${name}/service.ts`))
     .map((name) => name.replaceAll("-", "_"));
   expect(ACCOUNT_CASES.map(({ kind }) => kind).sort()).toEqual(
     [...kinds, ...OAUTH_PROVIDERS].sort(),

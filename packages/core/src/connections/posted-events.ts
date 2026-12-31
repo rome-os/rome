@@ -12,7 +12,7 @@ import { createLogger } from "../logger.js";
 import type { CredentialRejected } from "./errors.js";
 import type { NotSent } from "./http-call.js";
 import { accountUrlOf, type MailboxAnswer, type MailboxDelivery } from "./mailbox.js";
-import type { EventSource, NoAnswer, Progress, ServiceClient } from "./service-adapter.js";
+import type { EventSource, NoAnswer, Progress, ServiceClient } from "./service.js";
 import type { Held } from "./types.js";
 
 const log = createLogger("posted-events");

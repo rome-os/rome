@@ -32,7 +32,7 @@ function harness(answer?: (endpoint: Endpoint) => unknown) {
           return reply;
         }),
   });
-  if (!full) throw new Error("Expected Feishu descriptor");
+  if (!full) throw new Error("Expected Feishu service");
   const registry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(db),
   });

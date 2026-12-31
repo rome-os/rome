@@ -34,7 +34,7 @@ const ABOUT_SERVICES: readonly string[] = [
   "mail-item.ts",
   "mail-search.ts",
   "mail-test-account.ts",
-  "oauth/descriptor.ts",
+  "oauth/service.ts",
   "oauth/github-shell-integration.ts",
   "oauth/oauth-providers.ts",
   "oauth/provider-token-files.ts",

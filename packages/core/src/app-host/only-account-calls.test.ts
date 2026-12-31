@@ -8,7 +8,7 @@ import type { ActionEngine } from "../apps/actions/engine.js";
 import { heldConnections } from "../connections/held-connections.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
-import type { Service } from "../connections/service-adapter.js";
+import type { Service } from "../connections/service.js";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";

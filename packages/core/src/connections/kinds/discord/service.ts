@@ -23,7 +23,7 @@ import {
   type MessagingAdapter,
 } from "../../messaging/adapter.js";
 import { DiscordAdapter, type GuildChannelInfo } from "./discord.js";
-import type { Service } from "../../service-adapter.js";
+import type { Service } from "../../service.js";
 import type { Commands } from "../../command.js";
 import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn } from "../../setup/types.js";
@@ -52,7 +52,7 @@ export function isDiscordAuthError(err: unknown): boolean {
   );
 }
 
-/** What the Discord descriptor is given at registration, threaded from
+/** What the Discord service is given at registration, threaded from
  *  index.ts where the services exist. */
 export interface DiscordDeps {
   chatSettings: ChatSettingsPort;
@@ -170,11 +170,11 @@ function snapshotCursor(cursor: string | undefined): { token: string; offset: st
 }
 
 /**
- * Build the Discord descriptor. `deps` carries the adapter's runtime
+ * Build the Discord service. `deps` carries the adapter's runtime
  * dependencies (settings repo, agent lister) so the wire stage can thread them
  * from index.ts where the repos exist.
  */
-export function makeDiscordDescriptor(deps: Pick<DiscordDeps, "probeBotIdentity"> = {}): Service {
+export function discordService(deps: Pick<DiscordDeps, "probeBotIdentity"> = {}): Service {
   const probeBotIdentity = deps.probeBotIdentity ?? pingDiscordIdentity;
 
   return {
@@ -209,7 +209,7 @@ export function discordMessaging(
         connectionId: connection,
         chatSettings: deps.chatSettings,
         ...(deps.commandsOf ? { commands: deps.commandsOf(connection) } : {}),
-        // Live gateway faults (post-login) route through here; the descriptor
+        // Live gateway faults (post-login) route through here; the service
         // maps the adapter's kind onto grant state vs. transport.
         onGatewayFault: ({ kind, cause }) => {
           faultSink?.(

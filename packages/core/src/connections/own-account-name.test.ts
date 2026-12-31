@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@rstest/core";
-import { feishuMessaging, type FeishuDescriptorDeps } from "./kinds/feishu/descriptor.js";
+import { feishuMessaging, type FeishuDeps } from "./kinds/feishu/service.js";
 import { ownAccountNames, ownAccountsShown } from "./own-account-name.js";
 import { fakeKit, heldAccount } from "./test-fixtures.js";
 import type { Account, Connection, ProfileDisplay } from "./types.js";
@@ -42,7 +42,7 @@ describe("ownAccountNames", () => {
     const clientOf = (account: Account) =>
       feishuMessaging({
         createChannel: () => ({}),
-      } as unknown as FeishuDescriptorDeps).createClient(
+      } as unknown as FeishuDeps).createClient(
         heldAccount(
           {
             material: { appId: "cli_a1b2", appSecret: "s", domain: "feishu" },

@@ -2,8 +2,8 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { CredentialRejected, ProviderOperationError } from "../../errors.js";
 import { NotSent, neverSent } from "../../http-call.js";
-import { NoAnswer } from "../../service-adapter.js";
-import type { FeishuAppMaterial } from "./descriptor.js";
+import { NoAnswer } from "../../service.js";
+import type { FeishuAppMaterial } from "./service.js";
 
 const MAX_RESPONSE_BYTES = 256 * 1024;
 

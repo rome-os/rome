@@ -25,7 +25,7 @@
 
 import { randomUUID } from "node:crypto";
 import { Clock, Effect, Schedule } from "effect";
-import type { Service } from "../../service-adapter.js";
+import type { Service } from "../../service.js";
 import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import {
@@ -210,10 +210,10 @@ export function makeLinkedInSetup(deps: {
   });
 }
 
-// ── descriptor ────────────────────────────────────────────────────────────
+// ── service ────────────────────────────────────────────────────────────
 
 /** Runtime deps threaded from index.ts, where the repos and config exist. */
-export interface LinkedInDescriptorDeps {
+export interface LinkedInDeps {
   /** Where the threads and messages that `accountId` syncs go. Empty for a
    *  grant that names no account. */
   syncSinkOf: (accountId: string) => LinkedInSyncSink;
@@ -225,7 +225,7 @@ export interface LinkedInDescriptorDeps {
   clock?: Clock.Clock;
 }
 
-export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Service {
+export function linkedinService(deps: LinkedInDeps): Service {
   const { browsers } = deps;
 
   return {
@@ -260,7 +260,7 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Service 
 }
 
 /** LinkedIn's messaging, on the person's own account. */
-export function linkedinMessaging({ browsers, ...deps }: LinkedInDescriptorDeps): MessagingAdapter {
+export function linkedinMessaging({ browsers, ...deps }: LinkedInDeps): MessagingAdapter {
   return messagingAdapter({
     whose: "person",
     // Today's behaviour, stated: chats wake on every message the platform

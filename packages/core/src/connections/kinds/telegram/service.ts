@@ -16,7 +16,7 @@
 import { Effect } from "effect";
 import { Bot, GrammyError } from "grammy";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
-import type { Service } from "../../service-adapter.js";
+import type { Service } from "../../service.js";
 import type { ChatId } from "../../types.js";
 import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
@@ -42,13 +42,13 @@ const refusalOf = (error: Error): CredentialRejected | null =>
   isTelegramAuthError(error) ? new CredentialRejected({ cause: error }) : null;
 
 /**
- * The runtime deps the Telegram descriptor needs, threaded from index.ts at
+ * The runtime deps the Telegram service needs, threaded from index.ts at
  * registration time. `createBot` is the injectable transport factory (production
  * constructs a real grammy `Bot`; the fault-mapping tests inject a fake wired to
  * grammy's transformer seam — see `test/kit/fake-telegram.ts`). The setup
  * seams are injectable so tests drive the ceremony without the network.
  */
-export interface TelegramDescriptorDeps {
+export interface TelegramDeps {
   createBot?: CreateTelegramBot;
   /** Injectable identity probe for the setup: validates the pasted token
    *  AND returns the bot's getMe identity in one call. Production hits the
@@ -127,11 +127,11 @@ export function makeTelegramSetup(deps: {
 }
 
 /**
- * Build the Telegram descriptor. `deps.createBot` is injectable so tests can
+ * Build the Telegram service. `deps.createBot` is injectable so tests can
  * drive the grammy transport without hitting the network; the setup
  * seams default to the real getMe probe.
  */
-export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Service {
+export function telegramService(deps: TelegramDeps = {}): Service {
   const createBot: CreateTelegramBot = deps.createBot ?? ((token) => new Bot(token));
   const probeBotIdentity =
     deps.probeBotIdentity ?? ((token, signal) => pingTelegramIdentity(createBot, token, signal));
@@ -150,9 +150,7 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Servi
 }
 
 /** Telegram's messaging, on a bot. */
-export function telegramMessaging(
-  deps: Pick<TelegramDescriptorDeps, "createBot"> = {},
-): MessagingAdapter {
+export function telegramMessaging(deps: Pick<TelegramDeps, "createBot"> = {}): MessagingAdapter {
   const createBot: CreateTelegramBot = deps.createBot ?? ((token) => new Bot(token));
   return messagingAdapter({
     whose: "rome",

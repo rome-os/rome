@@ -4,7 +4,7 @@ import { node } from "@opentelemetry/sdk-node";
 import { afterEach, beforeEach, describe, expect, it } from "@rstest/core";
 import { Effect, Fiber, Result } from "effect";
 import { CredentialRejected } from "../errors.js";
-import { NoAnswer, type ServiceClient } from "../service-adapter.js";
+import { NoAnswer, type ServiceClient } from "../service.js";
 import { keyCredential } from "./credential.js";
 import { remoteMcp } from "./adapter.js";
 import { type StandInMcpServer, standInMcpServer } from "./stand-in-server.js";

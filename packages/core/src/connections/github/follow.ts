@@ -10,7 +10,7 @@ import { GATEWAY_HEADER, type GithubGateway } from "../github-app/gateway.js";
 import type { NotSent } from "../http-call.js";
 import { headerOf, type MailboxDelivery } from "../mailbox.js";
 import type { CloudEndpoint, PostingService, ReadWebhookRequest } from "../posted-events.js";
-import { type EventSource, NoAnswer, type Progress } from "../service-adapter.js";
+import { type EventSource, NoAnswer, type Progress } from "../service.js";
 import {
   EVERY_EVENT,
   type GithubTarget,

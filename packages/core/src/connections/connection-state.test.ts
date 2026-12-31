@@ -19,7 +19,7 @@ async function connected() {
     repository: new DrizzleConnectionsRepository(createTestDb().db),
   });
   const fx = makePasteTalk();
-  registry.register(fx.descriptor, fx);
+  registry.register(fx.service, fx);
   const conn = await registry.connect("fake-telegram");
   await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
   return { registry, fx, conn };
@@ -48,7 +48,7 @@ describe("connection state", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(createTestDb().db),
     });
-    registry.register(makePasteTalk().descriptor);
+    registry.register(makePasteTalk().service);
     const conn = await registry.connect("fake-telegram");
     expect(conn.state()).toBeNull();
   });

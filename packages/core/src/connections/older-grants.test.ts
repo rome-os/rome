@@ -1,21 +1,21 @@
-import type { Service } from "./service-adapter.js";
+import type { Service } from "./service.js";
 import { afterEach, expect, it } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
-import { createDiscordAppDescriptor } from "./kinds/discord-app/descriptor.js";
-import { makeDiscordDescriptor } from "./kinds/discord/descriptor.js";
-import { makeEmailDescriptor } from "./kinds/email/descriptor.js";
+import { discordAppService } from "./kinds/discord-app/service.js";
+import { discordService } from "./kinds/discord/service.js";
+import { emailService } from "./kinds/email/service.js";
 import { domainOfGrant } from "./platform.js";
-import { createFeishuDescriptor } from "./kinds/feishu/descriptor.js";
-import { createLineDescriptor } from "./kinds/line/descriptor.js";
-import { createLinkedInDescriptor } from "./kinds/linkedin/descriptor.js";
-import { makeSlackAppDescriptor } from "./kinds/slack-app/descriptor.js";
-import { makeTelegramDescriptor } from "./kinds/telegram/descriptor.js";
-import { makeTelegramUserDescriptor } from "./kinds/telegram-user/descriptor.js";
-import { createWhatsAppDescriptor } from "./kinds/whatsapp/descriptor.js";
+import { feishuService } from "./kinds/feishu/service.js";
+import { lineService } from "./kinds/line/service.js";
+import { linkedinService } from "./kinds/linkedin/service.js";
+import { slackAppService } from "./kinds/slack-app/service.js";
+import { telegramService } from "./kinds/telegram/service.js";
+import { telegramUserService } from "./kinds/telegram-user/service.js";
+import { whatsappService } from "./kinds/whatsapp/service.js";
 import type { Account } from "./types.js";
 import type { PersistedCredential } from "./grant.js";
 import { lacksPermission } from "./held-connections.js";
-import { oauthDescriptor } from "./oauth/test-descriptor.js";
+import { oauthTestService } from "./oauth/test-service.js";
 import { convertOlderGrants } from "./older-grants.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
@@ -35,31 +35,31 @@ const person = { displayName: "Yu", email: "yu@acme.com", avatarUrl: "https://a/
 const OLDER: [string, Service, Record<string, unknown>, Account][] = [
   [
     "github",
-    oauthDescriptor("github"),
+    oauthTestService("github"),
     { subject: "42", login: "yu", ...person },
     { id: "42", name: "yu", handle: "yu", ...person },
   ],
   [
     "github_app",
-    oauthDescriptor("github_app"),
+    oauthTestService("github_app"),
     { subject: "42", login: "yu" },
     { id: "42", name: "yu", handle: "yu" },
   ],
   [
     "google",
-    oauthDescriptor("google"),
+    oauthTestService("google"),
     { subject: "s", ...person },
     { id: "s", name: "yu@acme.com", ...person },
   ],
   [
     "microsoft",
-    oauthDescriptor("microsoft"),
+    oauthTestService("microsoft"),
     { subject: "s", email: "yu@acme.com" },
     { id: "s", name: "yu@acme.com", email: "yu@acme.com" },
   ],
   [
     "shopify",
-    oauthDescriptor("shopify"),
+    oauthTestService("shopify"),
     { login: "acme.myshopify.com", displayName: "Acme" },
     {
       id: "acme.myshopify.com",
@@ -70,104 +70,97 @@ const OLDER: [string, Service, Record<string, unknown>, Account][] = [
   ],
   [
     "notion",
-    oauthDescriptor("notion"),
+    oauthTestService("notion"),
     { subject: "bot", workspaceId: "w", userId: "u", login: "Acme", ...person },
     { id: "w:u", name: "Acme (yu@acme.com)", handle: "Acme", ...person },
   ],
   [
     "notion",
-    oauthDescriptor("notion"),
+    oauthTestService("notion"),
     { subject: "bot", login: "Acme", displayName: "Yu" },
     { id: "bot", name: "Acme (Yu)", handle: "Acme", displayName: "Yu" },
   ],
   [
     "slack_app",
-    makeSlackAppDescriptor(stub),
+    slackAppService(stub),
     { teamId: "T1", botUserId: "U1", workspaceName: "Acme" },
     { id: "T1/U1", name: "Acme (T1)", displayName: "Rome (Acme)" },
   ],
   [
     "discord_app",
-    createDiscordAppDescriptor(stub),
+    discordAppService(stub),
     { botId: "9", botUsername: "Rome" },
     { id: "9", name: "Rome", displayName: "Rome" },
   ],
   [
     "discord",
-    makeDiscordDescriptor(stub),
+    discordService(stub),
     { botId: "9", botUsername: "rome" },
     { id: "9", name: "rome", handle: "rome" },
   ],
   [
     "telegram",
-    makeTelegramDescriptor(),
+    telegramService(),
     { botId: "42", botUsername: "@rome_bot" },
     { id: "42", name: "@rome_bot", handle: "@rome_bot" },
   ],
   [
     "telegram_user",
-    makeTelegramUserDescriptor(),
+    telegramUserService(),
     { userId: "7", username: "@yu", displayName: "Yu", phoneNumber: "+1555", connectedAt: at },
     { id: "7", name: "@yu", handle: "@yu", displayName: "Yu" },
   ],
   [
     "telegram_user",
-    makeTelegramUserDescriptor(),
+    telegramUserService(),
     { userId: "7", displayName: "Yu" },
     { id: "7", name: "Yu", displayName: "Yu" },
   ],
   [
     "feishu",
-    createFeishuDescriptor(stub),
+    feishuService(stub),
     { appId: "cli_a", domain: "lark", botName: "Rome" },
     { id: "cli_a", name: "Rome (cli_a)", handle: "cli_a", displayName: "Rome" },
   ],
   [
     "line",
-    createLineDescriptor(stub),
+    lineService(stub),
     { botUserId: "U2", basicId: "@rome", displayName: "Rome" },
     { id: "U2", name: "@rome", handle: "@rome", displayName: "Rome" },
   ],
   [
     "linkedin",
-    createLinkedInDescriptor(stub),
+    linkedinService(stub),
     { plainId: "11", publicId: "yu-z", displayName: "Yu", connectedAt: at },
     { id: "11", name: "yu-z", handle: "yu-z", displayName: "Yu" },
   ],
   [
     "whatsapp",
-    createWhatsAppDescriptor(stub),
+    whatsappService(stub),
     { jid: "1555@s.whatsapp.net", phoneNumber: "1555" },
     { id: "1555@s.whatsapp.net", name: "+1555", handle: "+1555" },
   ],
   [
     "email",
-    makeEmailDescriptor(stub),
+    emailService(stub),
     { address: "me@romeos.cc" },
     { id: "me@romeos.cc", name: "me@romeos.cc", handle: "me@romeos.cc", email: "me@romeos.cc" },
   ],
 ];
 
 it.each(
-  OLDER.map(
-    ([kind, descriptor, stored, account]) => [kind, { descriptor, stored, account }] as const,
-  ),
+  OLDER.map(([kind, service, stored, account]) => [kind, { service, stored, account }] as const),
 )("a %s account is the same one after the upgrade, also where its record has a field unknown now", async (kind, {
-  descriptor,
+  service,
   stored,
   account,
 }) => {
-  const { store, registry, saved } = await boot(
-    { profile: stored },
-    "authorized",
-    kind,
-    descriptor,
-  );
+  const { store, registry, saved } = await boot({ profile: stored }, "authorized", kind, service);
   expect(saved.account).toEqual(account);
   await convertOlderGrants(store, registry);
   expect(await store.grantOf("mail")).toEqual(saved);
   close();
-  const odd = await boot({ profile: { ...stored, unknown: 1 } }, "authorized", kind, descriptor);
+  const odd = await boot({ profile: { ...stored, unknown: 1 } }, "authorized", kind, service);
   expect(odd.saved.account).toEqual(account);
 });
 
@@ -186,7 +179,7 @@ async function boot(
   grant: { profile: Record<string, unknown>; scopes?: string[] },
   state: "authorized" | "degraded" = "authorized",
   kind = "google",
-  descriptor = oauthDescriptor("google"),
+  service = oauthTestService("google"),
 ) {
   const test = createTestDb();
   close = test.close;
@@ -204,7 +197,7 @@ async function boot(
     grant: { state, credential, profile: grant.profile },
   });
   const registry = new ConnectionRegistry({ repository: store });
-  registry.register(descriptor, { savedAs: kind });
+  registry.register(service, { savedAs: kind });
   await convertOlderGrants(store, registry);
   await registry.load({ deferCapabilities: true });
   return {
@@ -243,12 +236,7 @@ it("what the credential says stands over an older profile", async () => {
 
 it("a domain that only the profile says moves to the credential", async () => {
   const lark = { appId: "cli_1", domain: "lark" };
-  const { saved } = await boot(
-    { profile: lark },
-    "authorized",
-    "feishu",
-    createFeishuDescriptor(stub),
-  );
+  const { saved } = await boot({ profile: lark }, "authorized", "feishu", feishuService(stub));
   expect(saved.credential?.material.record.domain).toBe("lark");
   expect(domainOfGrant(saved)).toBe("lark");
 });
@@ -259,7 +247,7 @@ it("an account nobody signs in to stays the only one of its service", async () =
     { profile: { address } },
     "authorized",
     "email",
-    makeEmailDescriptor(stub),
+    emailService(stub),
   );
   expect(registry.get("mail")?.noSignIn).toBe(true);
   expect(await registry.admitSetup({ connectionKind: "email" })).toMatchObject({ why: "held" });

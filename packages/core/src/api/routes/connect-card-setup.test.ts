@@ -6,7 +6,7 @@
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-import { makeOAuthProviderDescriptor } from "../../connections/oauth/descriptor.js";
+import { oauthService } from "../../connections/oauth/service.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { SetupManager } from "../../connections/setup/manager.js";
@@ -39,7 +39,7 @@ function harness(offered: (connectionKind: string) => Promise<boolean> = async (
     repository: new DrizzleConnectionsRepository(testDb.db),
   });
   registry.register(
-    makeOAuthProviderDescriptor(
+    oauthService(
       "github",
       {
         beginRedirect: async () => AUTHORIZE_URL,

@@ -129,14 +129,14 @@ describe("an own-account connect on a Rome set up through onboarding", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
-    const { descriptor, messaging } = makePasteTalk({ whose: "person" });
-    registry.register({ ...descriptor, signIn: signedInAs("self-7") }, { messaging });
+    const { service, messaging } = makePasteTalk({ whose: "person" });
+    registry.register({ ...service, signIn: signedInAs("self-7") }, { messaging });
     const manager = new SetupManager({ registry, participant: ownAccountConnected() });
-    const started = await manager.start({ connectionKind: descriptor.id });
+    const started = await manager.start({ connectionKind: service.id });
     expect((await manager.provideInput(started.cid, {}))?.state.status).toBe("done");
 
     const enter = accountEntry({ db: testDb.db });
-    expect(await enter({ platform: descriptor.id, id: "self-7" })).toEqual({
+    expect(await enter({ platform: service.id, id: "self-7" })).toEqual({
       kind: "entered",
       person: { kind: "guardian", userId: "alex", via: "account" },
     });

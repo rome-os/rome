@@ -35,10 +35,10 @@ import { SetupSession } from "../../connections/setup/session.js";
 import type { SetupGrant } from "../../connections/setup/types.js";
 import {
   autoConnectEmail,
-  makeEmailDescriptor,
+  emailService,
   emailMessaging,
   makeEmailSetup,
-} from "../../connections/kinds/email/descriptor.js";
+} from "../../connections/kinds/email/service.js";
 import { hearAll } from "../../test/fake-connections.js";
 
 const EMAIL_ADDRESS = "slug@mail.romeos.cc";
@@ -267,7 +267,7 @@ function makeSetupApp() {
   });
   const registry = new ConnectionRegistry({ repository: ledger });
   registry.register(
-    makeEmailDescriptor({
+    emailService({
       provider: makeMailProvider(provisionMock),
       settingsRepo,
       ownerEmailResolver: async () => undefined,

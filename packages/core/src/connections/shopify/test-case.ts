@@ -1,11 +1,11 @@
 import type { ServiceCase } from "../../test/service-cases.js";
-import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { oauthTestService } from "../oauth/test-service.js";
 
 const domain = (which: string) => `${which}.myshopify.com`;
 
 export const shopifyCase: ServiceCase = {
   kind: "shopify",
-  descriptor: () => oauthDescriptor("shopify"),
+  service: () => oauthTestService("shopify"),
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },
     account: {

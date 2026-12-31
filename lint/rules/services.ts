@@ -27,7 +27,7 @@ const SHARED_FOLDERS: ReadonlySet<string> = new Set([
 const REGISTERS_SERVICES: ReadonlySet<string> = new Set([
   "index.ts",
   "wiring/connection-kinds.ts",
-  "connections/oauth/descriptor.ts",
+  "connections/oauth/service.ts",
   "connections/oauth/oauth-providers.ts",
 ]);
 
@@ -98,7 +98,7 @@ const PENDING: ReadonlyArray<{ from: readonly string[]; to: readonly string[]; w
   },
   {
     from: ["api/routes/discord-cli.ts"],
-    to: ["connections/kinds/discord-app/descriptor.ts"],
+    to: ["connections/kinds/discord-app/service.ts"],
     why: "The Discord command line tells Rome's bot from the guardian's own bot by its kind.",
   },
   {
@@ -113,7 +113,7 @@ const PENDING: ReadonlyArray<{ from: readonly string[]; to: readonly string[]; w
   },
   {
     from: ["api/routes/assistants.ts", "chats/answering/listener.ts"],
-    to: ["connections/kinds/agents/descriptor.ts"],
+    to: ["connections/kinds/agents/service.ts"],
     why: "Chats with other people's agents are found, and never stopped by a message, by the kind.",
   },
   {

@@ -18,7 +18,7 @@ import { SetupManager, type SetupRegistry } from "../../setup/manager.js";
 import { SetupSession } from "../../setup/session.js";
 import type { SetupGrant } from "../../setup/types.js";
 import type { Connection } from "../../types.js";
-import { createWhatsAppDescriptor, makeWhatsAppSetup } from "./descriptor.js";
+import { whatsappService, makeWhatsAppSetup } from "./service.js";
 import { WhatsAppUnavailable } from "./errors.js";
 import type { OpenWhatsAppSocket } from "./socket.js";
 import { fakeWhatsApp, noSync } from "./test-fakes.js";
@@ -151,12 +151,12 @@ describe("makeWhatsAppSetup", () => {
 // active setup.
 describe("WhatsApp setup discovery", () => {
   function makeRegistry(): SetupRegistry {
-    const descriptor = createWhatsAppDescriptor({
+    const service = whatsappService({
       syncSinkOf: () => noSync,
       openSocket: fakeWhatsApp().openSocket,
     });
     return {
-      wholeService: (connectionKind) => (connectionKind === "whatsapp" ? descriptor : null),
+      wholeService: (connectionKind) => (connectionKind === "whatsapp" ? service : null),
       messagingOf: () => null,
       // Never reached: no phone scans the QR in the discovery test,
       // so the setup never grants. Present only to satisfy SetupRegistry.

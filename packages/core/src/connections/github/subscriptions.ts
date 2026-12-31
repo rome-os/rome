@@ -9,7 +9,7 @@ import { type Connections, NotRun } from "../connection-layer/connections.js";
 import { type Subscription, sameAccount } from "../connection-layer/following.js";
 import type { StoredSubscriptions } from "../connection-layer/stored-subscriptions.js";
 import type { HttpResponse } from "../http-call.js";
-import type { NoAnswer } from "../service-adapter.js";
+import type { NoAnswer } from "../service.js";
 import { EVERY_EVENT, type GithubTarget, keyOf, nameOf, targetOf } from "./events.js";
 import { type AskGithub, isFormerUrl, removeHooks } from "./webhooks.js";
 

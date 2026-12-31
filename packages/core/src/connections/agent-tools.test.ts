@@ -213,8 +213,8 @@ describe("disconnecting a connection", () => {
     const { db, close } = createTestDb();
     try {
       const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-      const { descriptor, copies, userCredential } = makeCopiedGrant();
-      registry.register(descriptor);
+      const { service, copies, userCredential } = makeCopiedGrant();
+      registry.register(service);
       copying(registry, copies);
       const conn = await registry.connect("fake-oauth-provider");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: userCredential() });

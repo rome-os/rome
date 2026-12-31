@@ -5,14 +5,10 @@
 import { join } from "node:path";
 import { getProfileDir } from "../../../paths.js";
 import type { KindMount } from "../../kind-mount.js";
-import {
-  createLinkedInDescriptor,
-  type LinkedInDescriptorDeps,
-  linkedinMessaging,
-} from "./descriptor.js";
+import { linkedinService, type LinkedInDeps, linkedinMessaging } from "./service.js";
 import { makeLinkedInBrowsers } from "./linkedin-browsers.js";
 
-export type { LinkedInDescriptorDeps } from "./descriptor.js";
+export type { LinkedInDeps } from "./service.js";
 export {
   linkedInMemberIdFromProfileUrl,
   type LinkedInHistoryMessage,
@@ -27,9 +23,9 @@ export {
   type LinkedInThreadParticipantInput,
 } from "./linkedin-sync.js";
 
-export function linkedin(given: Omit<LinkedInDescriptorDeps, "browsers">): KindMount {
+export function linkedin(given: Omit<LinkedInDeps, "browsers">): KindMount {
   // One set, so the sign-in and the messaging hold the same browsers.
   const browsers = makeLinkedInBrowsers({ dir: join(getProfileDir(), "linkedin-browsers") });
   const deps = { ...given, browsers };
-  return { service: createLinkedInDescriptor(deps), messaging: linkedinMessaging(deps) };
+  return { service: linkedinService(deps), messaging: linkedinMessaging(deps) };
 }

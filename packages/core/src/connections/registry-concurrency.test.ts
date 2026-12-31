@@ -62,7 +62,7 @@ describe("one connection: grants land in the order asked", () => {
       clock: () => new Date(1000 * ++tick),
     });
     const fx = makePasteTalk();
-    registry.register(fx.descriptor, fx);
+    registry.register(fx.service, fx);
     copying(registry, copies);
     const conn = await registry.connect("fake-telegram");
 
@@ -101,9 +101,9 @@ describe("different groups: no connection waits for another", () => {
     // Gate only connection A's grant.
     const { copies, release } = makeGatedCopies();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(fx.descriptor, fx);
+    registry.register(fx.service, fx);
     copying(registry, copies);
-    registry.register({ ...fx.descriptor, id: "fake-signal" }, fx);
+    registry.register({ ...fx.service, id: "fake-signal" }, fx);
     const connA = await registry.connect("fake-telegram");
     const connB = await registry.connect("fake-signal");
 
@@ -139,7 +139,7 @@ describe("work beside the mailbox: a renewal holds up no turn", () => {
     const registry = new ConnectionRegistry({ repository: ledger });
     registry.register(
       {
-        ...fx.descriptor,
+        ...fx.service,
         renew: renewsWith(
           () =>
             new Promise((resolve) => {
@@ -201,7 +201,7 @@ describe("stopping: Rome finishes what runs and starts nothing", () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(
       {
-        ...fx.descriptor,
+        ...fx.service,
         renew: renewsWith(async () => {
           asked += 1;
           return { material: { token: "renewed" }, expiresAt: "never" };

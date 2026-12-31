@@ -5,10 +5,10 @@
 //     github/google — flat { accessToken, refreshToken?, expiresAt? }; expiry
 //       maps to a Date (google's tokens DO expire) or "never"; null on no token
 //   importProviderBundle: mints a connection + imports on first call, reuses on
-//     re-import (idempotent no-op), no-ops when the descriptor isn't registered
+//     re-import (idempotent no-op), no-ops when the service isn't registered
 //     or the bundle carries no token
 
-import { oauthDescriptor } from "./oauth/test-descriptor.js";
+import { oauthTestService } from "./oauth/test-service.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
 import { createTestDb } from "../test/db.js";
@@ -23,7 +23,7 @@ import {
   importProviderBundle,
 } from "./providers-import.js";
 import { heldAccount } from "./test-fixtures.js";
-import { oauthKindOf } from "./oauth/descriptor.js";
+import { oauthKindOf } from "./oauth/service.js";
 
 // A fresh drizzle-backed connections repository per test;
 // the ledger shares each test's db (distinct tables), closed after each test.
@@ -44,7 +44,7 @@ function makeRegistry(
 ): ConnectionRegistry {
   const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
   for (const provider of providers)
-    registry.register(oauthDescriptor(provider), { savedAs: provider });
+    registry.register(oauthTestService(provider), { savedAs: provider });
   return registry;
 }
 
@@ -390,7 +390,7 @@ describe.each(BUNDLES)("importProviderBundle [%s]", (provider, bundle) => {
     expect(registry.find(provider)).toHaveLength(0);
   });
 
-  it("no-ops when the provider's descriptor isn't registered", async () => {
+  it("no-ops when the provider's service isn't registered", async () => {
     const registry = makeRegistry(freshDb(), []);
     const imported = await importProviderBundle(registry, provider, bundle, { subject: "42" });
     expect(imported).toBe(false);

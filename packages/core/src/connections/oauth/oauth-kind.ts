@@ -1,11 +1,11 @@
 // What a provider whose sign-in Rome Cloud brokers says of itself, in its own
-// folder. Everything the providers share is in descriptor.ts.
+// folder. Everything the providers share is in service.ts.
 
 import type { Effect } from "effect";
 import { z } from "zod";
 import type { MailReader } from "../mail-reader.js";
 import type { PostedEvents } from "../posted-events.js";
-import type { Service } from "../service-adapter.js";
+import type { Service } from "../service.js";
 import type { SetupInteraction } from "../setup/types.js";
 import type { Account, Credential, Held } from "../types.js";
 

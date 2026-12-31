@@ -4,12 +4,12 @@ import { withoutSecrets } from "../../apps/actions/engine.js";
 import { actionResultOf } from "../connection-actions.js";
 import { createTestDb } from "../../test/db.js";
 import { CredentialRejected, RenewalUnavailable } from "../errors.js";
-import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { oauthTestService } from "../oauth/test-service.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { heldAccount, acting } from "../test-fixtures.js";
 
-const service = oauthDescriptor("github");
+const service = oauthTestService("github");
 
 function setup(answer: () => Promise<Response>) {
   const fetch = rs.fn(async (_url: URL, _init: RequestInit) => answer());
@@ -161,7 +161,7 @@ describe("a refused GitHub token", () => {
   it("asks once for each refused call, and leaves the connection working", async () => {
     const { db, close } = createTestDb();
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-    registry.register(oauthDescriptor("github"));
+    registry.register(oauthTestService("github"));
     const { fetch } = setup(ok);
     // GitHub takes the token at /user and refuses it for the call.
     fetch.mockImplementation(async (url) => (url.pathname === "/user" ? ok() : refused()));

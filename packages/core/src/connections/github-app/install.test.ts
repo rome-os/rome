@@ -2,9 +2,9 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { actOf } from "../actor/act.js";
 import { toolData } from "../built-in-tool.js";
-import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { oauthTestService } from "../oauth/test-service.js";
 import type { ConnectionRegistry } from "../registry.js";
-import { NoAnswer } from "../service-adapter.js";
+import { NoAnswer } from "../service.js";
 import { githubAppInstall } from "./install.js";
 import { heldAccount } from "../test-fixtures.js";
 
@@ -171,7 +171,7 @@ describe("githubAppInstall", () => {
     try {
       // The account's real tool, so that the limit has to reach the request.
       const { callTool } = actOf(
-        oauthDescriptor("github_app").open!(
+        oauthTestService("github_app").open!(
           heldAccount({
             material: { accessToken: "ghu_x" },
             expiresAt: "never",

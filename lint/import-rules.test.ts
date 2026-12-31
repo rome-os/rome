@@ -384,13 +384,13 @@ describe("checkImports with the connection layer rule", () => {
     "tsconfig.json",
     JSON.stringify({ compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext" } }),
   );
-  put("src/connections/service-adapter.ts", "export type ServiceAdapter = { id: string };\n");
+  put("src/connections/service.ts", "export type Service = { id: string };\n");
   put("src/connections/registry.ts", "export type Registry = { id: string };\n");
   put("src/connections/gmail/adapter.ts", "export const gmail = 1;\n");
   put("src/connections/connection-layer/names.ts", "export const names = 1;\n");
   const text = [
     'import "./names.js";',
-    'import type { ServiceAdapter } from "../service-adapter.js";',
+    'import type { Service } from "../service.js";',
     'import type { Registry } from "../registry.js";',
     'import "../gmail/adapter.js";',
   ].join("\n");

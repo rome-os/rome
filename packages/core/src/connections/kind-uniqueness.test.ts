@@ -14,7 +14,7 @@ describe("ConnectionRegistry connection kind uniqueness", () => {
     try {
       const ledger = new DrizzleConnectionsRepository(db);
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(makeRenewableAct().descriptor);
+      registry.register(makeRenewableAct().service);
       const existing = await registry.connect("fake-github");
 
       await expect(registry.connect("fake-github")).rejects.toThrow(
@@ -31,7 +31,7 @@ describe("ConnectionRegistry connection kind uniqueness", () => {
     try {
       const ledger = new DrizzleConnectionsRepository(db);
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(makeRenewableAct().descriptor);
+      registry.register(makeRenewableAct().service);
 
       const results = await Promise.allSettled([
         registry.connect("fake-github"),
@@ -55,7 +55,7 @@ describe("ConnectionRegistry connection kind uniqueness", () => {
     try {
       const ledger = new DrizzleConnectionsRepository(db);
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(makeRenewableAct().descriptor);
+      registry.register(makeRenewableAct().service);
       const first = await registry.connect("fake-github");
       const second = await registry.connectAnother("fake-github");
 
@@ -88,7 +88,7 @@ describe("ConnectionRegistry connection kind uniqueness", () => {
           minted.push(record.connectionKind);
         },
       });
-      registry.register(makePasteTalk().descriptor);
+      registry.register(makePasteTalk().service);
 
       await expect(registry.connect("fake-telegram")).rejects.toThrow(
         "injected subscriber failure",
@@ -112,7 +112,7 @@ describe("ConnectionRegistry connection kind uniqueness", () => {
           if (event.kind === "disconnected") removed.push(event.connection.id);
         },
       });
-      registry.register(makePasteTalk().descriptor);
+      registry.register(makePasteTalk().service);
       const connection = await registry.connect("fake-telegram");
 
       await registry.remove(connection.id);
@@ -140,7 +140,7 @@ describe("ConnectionRegistry connection kind uniqueness", () => {
     try {
       const ledger = new FailingGrantInitLedger(db);
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(makePasteTalk().descriptor);
+      registry.register(makePasteTalk().service);
 
       await expect(registry.connect("fake-telegram")).rejects.toThrow(
         "injected initial grant failure",
@@ -174,7 +174,7 @@ describe("ConnectionRegistry connection kind uniqueness", () => {
       const ledger = new FailingDeleteLedger(db);
       const fixture = makePasteTalk();
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(fixture.descriptor, fixture);
+      registry.register(fixture.service, fixture);
       const connection = await registry.connect("fake-telegram");
       await registry.giveGrant(connection.connectionKind, connection.id, {
         credential: fixture.validCredential(),

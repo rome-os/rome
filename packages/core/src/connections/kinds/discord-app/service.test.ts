@@ -7,14 +7,14 @@ import { heldAccount, runSetup, driven, fakeKit } from "../../test-fixtures.js";
 import type { SecretRecord } from "../../types.js";
 import {
   ADD_TO_SERVER,
-  createDiscordAppDescriptor,
+  discordAppService,
   discordAppMessaging,
   makeDiscordAppSetup,
   SERVER_NAMES_TIMEOUT_MS,
   SERVERS_RECHECK_MS,
   SERVERS_REREAD_MS,
-  type DiscordAppDescriptorDeps,
-} from "./descriptor.js";
+  type DiscordAppDeps,
+} from "./service.js";
 import { SPACES_WAIT_MS } from "../../messaging/spaces.js";
 import { refusal } from "./errors.js";
 import type { DiscordAppCloud } from "./worker.js";
@@ -138,10 +138,10 @@ describe("Rome's Discord bot connection", () => {
       depositUrl: async () => null,
       ...people,
     };
-    const descriptor = createDiscordAppDescriptor(deps);
-    expect(descriptor).toMatchObject({ id: "discord", name: "Discord" });
+    const service = discordAppService(deps);
+    expect(service).toMatchObject({ id: "discord", name: "Discord" });
     expect(discordAppMessaging(deps).chatRules).toEqual({ offers: [] });
-    await Effect.runPromise(descriptor.revoke!(heldAccount({ material: {}, expiresAt: "never" })));
+    await Effect.runPromise(service.revoke!(heldAccount({ material: {}, expiresAt: "never" })));
     expect(disconnect).toHaveBeenCalled();
   });
 
@@ -506,7 +506,7 @@ describe("Rome's Discord bot connection", () => {
 describeMessagingAdapter("discord_app", () => {
   const sent: { to: string; text: string }[] = [];
   let id = 0;
-  const deps: DiscordAppDescriptorDeps = {
+  const deps: DiscordAppDeps = {
     cloud: cloud({
       send: (input) =>
         Effect.sync(() => {
@@ -518,7 +518,7 @@ describeMessagingAdapter("discord_app", () => {
     ...people,
   };
   return {
-    descriptor: createDiscordAppDescriptor(deps),
+    service: discordAppService(deps),
     messaging: discordAppMessaging(deps),
     credential: {
       material: { depositKey: "key-1", botId: "1", botUsername: "Rome" },

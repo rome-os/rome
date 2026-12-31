@@ -388,7 +388,7 @@ describe("Discord CLI loopback broker routes", () => {
         return answer();
       });
       const { credential, name } = discordAppCase.account("first");
-      const service = discordAppCase.descriptor();
+      const service = discordAppCase.service();
       const client = service.open!(heldAccount(credential));
       const routes = discordCliRoutes(
         {

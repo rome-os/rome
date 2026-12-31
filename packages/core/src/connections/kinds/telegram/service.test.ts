@@ -1,5 +1,5 @@
-// The Telegram descriptor. Two layers under test:
-//   1. descriptor shape — pure, no transport.
+// The Telegram service. Two layers under test:
+//   1. service shape — pure, no transport.
 //   2. fault mapping through a REAL grammy Bot: a local transformer fake
 //      (same seam as test/kit/fake-telegram.ts) answers getMe/getUpdates/
 //      sendMessage with canned wire JSON, so grammy's own client turns an
@@ -19,7 +19,7 @@ import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import type { Connection } from "../../types.js";
-import { makeTelegramDescriptor, telegramMessaging } from "./descriptor.js";
+import { telegramService, telegramMessaging } from "./service.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { hearAll, sendTo } from "../../../test/fake-connections.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
@@ -158,10 +158,10 @@ class FaultBotFactory {
   }
 }
 
-/** Build a real registry with the telegram descriptor over the given factory. */
+/** Build a real registry with the telegram service over the given factory. */
 function setup(factory: FaultBotFactory): ConnectionRegistry {
   const registry = new ConnectionRegistry({ repository: makeLedger() });
-  registry.register(makeTelegramDescriptor({ createBot: factory.createBot }), {
+  registry.register(telegramService({ createBot: factory.createBot }), {
     messaging: telegramMessaging({ createBot: factory.createBot }),
   });
   return registry;
@@ -169,7 +169,7 @@ function setup(factory: FaultBotFactory): ConnectionRegistry {
 
 const validCred = () => ({ material: { token: "bot-token" }, expiresAt: "never" as const });
 
-describe("telegram descriptor shape", () => {
+describe("telegram service shape", () => {
   it("exposes an awaitable stop() and forwards saveIncomingAttachments", () => {
     const factory = new FaultBotFactory(true);
     const messaging = telegramMessaging({ createBot: factory.createBot });
@@ -446,7 +446,7 @@ describeMessagingAdapter("telegram", () => {
   const factory = new FaultBotFactory(true);
   let id = 0;
   return {
-    descriptor: makeTelegramDescriptor({ createBot: factory.createBot }),
+    service: telegramService({ createBot: factory.createBot }),
     messaging: telegramMessaging({ createBot: factory.createBot }),
     credential: validCred(),
     account: { id: "424242", name: "fault_bot", handle: "fault_bot" },

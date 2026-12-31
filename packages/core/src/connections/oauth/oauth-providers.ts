@@ -11,7 +11,7 @@ export const OAUTH_PROVIDERS = [
 
 export type OAuthProvider = (typeof OAUTH_PROVIDERS)[number];
 
-export interface OAuthProviderDescriptor {
+export interface OAuthProviderInfo {
   id: OAuthProvider;
   label: string;
   description: string;
@@ -20,7 +20,7 @@ export interface OAuthProviderDescriptor {
   finishesOn?: FinishesOn;
 }
 
-export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDescriptor> = {
+export const OAUTH_PROVIDER_INFO: Record<OAuthProvider, OAuthProviderInfo> = {
   google: {
     id: "google",
     // Named for what it connects: Gmail, through Rome's Google app.
@@ -137,7 +137,7 @@ export function githubConnectKind(input: {
 /** The name a connect card shows for `kind`. Settings shows GitHub's two
  *  connections as one "GitHub" card, so a card for either is GitHub too. */
 export function connectCardLabel(kind: OAuthProvider): string {
-  return OAUTH_PROVIDER_DESCRIPTORS[GITHUB_PROVIDERS.has(kind) ? "github" : kind].label;
+  return OAUTH_PROVIDER_INFO[GITHUB_PROVIDERS.has(kind) ? "github" : kind].label;
 }
 
 export function isOAuthProvider(value: string): value is OAuthProvider {

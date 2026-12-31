@@ -13,12 +13,7 @@ import { Cause, Data, Deferred, Effect, Exit, Latch, Queue, Scope, Semaphore } f
 import type { Event } from "../../events/events.js";
 import { createLogger } from "../../logger.js";
 import { CredentialRejected } from "../errors.js";
-import {
-  type EventSource,
-  NoAnswer,
-  type Progress,
-  type ServiceClient,
-} from "../service-adapter.js";
+import { type EventSource, NoAnswer, type Progress, type ServiceClient } from "../service.js";
 import type { HeldConnection, HeldConnections } from "./connections.js";
 
 const log = createLogger("connection-events");

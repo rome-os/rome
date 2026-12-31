@@ -35,7 +35,7 @@ describe("connection-backed send, across epochs", () => {
       repository: new DrizzleConnectionsRepository(createTestDb().db),
     });
     const fx = makePasteTalk({ features: ["directChats"] });
-    registry.register(fx.descriptor, fx);
+    registry.register(fx.service, fx);
     const connection = await registry.connect("fake-telegram");
     const offerDirect = (answer: string) => {
       const talker = fx.talkerFactory.instances.at(-1);
@@ -63,7 +63,7 @@ describe("connection-backed send, across epochs", () => {
       repository: new DrizzleConnectionsRepository(createTestDb().db),
     });
     const fx = makePasteTalk({ features: ["directChats"] });
-    registry.register(fx.descriptor, fx);
+    registry.register(fx.service, fx);
     const connection = await registry.connect("fake-telegram");
 
     const direct = connectionPorts(portsOver(registry), "fake-telegram")?.send?.direct;
@@ -85,7 +85,7 @@ describe("connection ports for a service's later channels", () => {
     const { db } = createTestDb();
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
     const fx = makePasteTalk();
-    registry.register(fx.descriptor, fx);
+    registry.register(fx.service, fx);
     const first = await registry.connect("fake-telegram");
     const second = await registry.connectAnother("fake-telegram");
     const names = new Map([
@@ -140,7 +140,7 @@ describe("what a sender called themselves", () => {
     const { db } = createTestDb();
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
     const fx = makePasteTalk();
-    registry.register(fx.descriptor, fx);
+    registry.register(fx.service, fx);
     const connection = await registry.connect("fake-telegram");
     const account = { platform: "telegram", id: "8123" };
     const heard: ChannelMessage[] = [];
@@ -185,7 +185,7 @@ describe("a Connection with no channel record", () => {
     const { db } = createTestDb();
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
     const fx = makePasteTalk();
-    registry.register(fx.descriptor, fx);
+    registry.register(fx.service, fx);
     // The service's only Connection, so nothing else could back the channel.
     const unrecorded = await registry.connect("fake-telegram");
     const deps = portsOver(

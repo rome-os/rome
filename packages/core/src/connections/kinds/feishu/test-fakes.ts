@@ -2,10 +2,10 @@
 
 import { Effect, Exit, Scope } from "effect";
 import { settled } from "../../actor/messaging-client.js";
-import type { FeishuAppMaterial } from "./descriptor.js";
+import type { FeishuAppMaterial } from "./service.js";
 import type { FeishuAdapter } from "./feishu.js";
 import { feishuRuntime } from "./run.js";
-import { feishuWorks } from "./service-adapter.js";
+import { feishuWorks } from "./api.js";
 import { addressOf, type FeishuRequest } from "./transport.js";
 import { heldAccount } from "../../test-fixtures.js";
 

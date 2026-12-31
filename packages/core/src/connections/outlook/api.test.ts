@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
-import { oauthDescriptor } from "../oauth/test-descriptor.js";
+import { oauthTestService } from "../oauth/test-service.js";
 import { Mailbox, outlookSenderAddress } from "./api.js";
 import { OUTLOOK_SUBSCRIPTION_RESOURCE } from "./subscription.js";
 import { heldAccount, acting } from "../test-fixtures.js";
@@ -14,7 +14,7 @@ const message = {
 /** An open mailbox, as Rome calls it. */
 const mailbox = () =>
   acting(
-    oauthDescriptor("microsoft").open!(
+    oauthTestService("microsoft").open!(
       heldAccount({
         material: { accessToken: "test-token" },
         expiresAt: "never",
