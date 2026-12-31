@@ -46,6 +46,8 @@ function directoryDescriptor(
 ): ConnectionDescriptor {
   return {
     connectionKind: service,
+    agentSummary: "A service for tests.",
+    needsRomeCloud: false,
     grant: "bot",
     chatRules: CHAT_RULES[service],
     auth: pasted(),

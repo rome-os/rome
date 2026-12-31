@@ -199,6 +199,7 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
   return {
     connectionKind: "telegram",
     label: "Telegram bot",
+    needsRomeCloud: false,
     agentSummary:
       "A bot that people message, and Rome answers. It cannot read the guardian's own Telegram chats.",
     // Finished on the dashboard: its setup asks for the bot's token in a form.

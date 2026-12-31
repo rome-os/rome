@@ -522,6 +522,7 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
   return {
     connectionKind: "feishu",
     label: "Feishu",
+    needsRomeCloud: false,
     agentSummary:
       "Answers messages as a bot in Feishu or Lark. Reads the documents, sheets, wikis and calendars its app can open, and writes documents and events.",
     // Finished on the dashboard: its setup asks how to connect, then shows a QR code or asks for the app's id and secret.

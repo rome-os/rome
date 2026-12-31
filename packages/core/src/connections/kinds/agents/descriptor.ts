@@ -332,6 +332,7 @@ export function makeAgentsDescriptor(
     needsRomeCloud: true,
     romesOwnAccount: true,
     label: "Agents",
+    agentSummary: "Messages between Rome and the guardian's other agents, through Rome Cloud.",
     reviveProfile: (record) => reviveAgentsProfile(record),
     // The agent Rome Cloud assigned this Rome.
     accountIdOf: (record) => (typeof record.agentId === "string" && record.agentId) || null,

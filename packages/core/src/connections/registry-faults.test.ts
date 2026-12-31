@@ -857,6 +857,8 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     let renewStarted = false;
     const descriptor: ConnectionDescriptor = {
       connectionKind: "fake-session-svc",
+      agentSummary: "A service for tests.",
+      needsRomeCloud: false,
       grant: "session",
       auth: {
         renew: renewsWith(async () => {
@@ -952,6 +954,8 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
   ): ConnectionDescriptor {
     return {
       connectionKind: "fake-session-svc",
+      agentSummary: "A service for tests.",
+      needsRomeCloud: false,
       grant: "session",
       auth: {
         renew,

@@ -181,6 +181,16 @@ function whatItDoes({ name, title, description = "" }: ServiceTool): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** How many of its tools the sentence for agents names. */
+const MOST_NAMED = 5;
+
+/** What an added service lets Rome do, for agents (`agentSummary`). */
+function saidOfTools(tools: readonly string[]): string {
+  if (tools.length === 0) return "A service the guardian added, which has no tools.";
+  const more = tools.length - MOST_NAMED;
+  return `A service the guardian added. Its tools: ${tools.slice(0, MOST_NAMED).join("; ")}${more > 0 ? `; and ${more} more` : ""}.`;
+}
+
 export class RomeAddedServices implements AddedServices {
   /** Records as they are kept, null for none. A change drops its entry. */
   readonly #records = new Map<string, AddedService | null>();
@@ -524,18 +534,25 @@ export class RomeAddedServices implements AddedServices {
         return name === undefined ? yield* Effect.fail(new Error(REMOVED)) : grant(name, name);
       },
     );
+    const lets = () => {
+      const accounts = [...(record()?.accounts.values() ?? [])];
+      // Once for a tool that several accounts have.
+      const byName = new Map(accounts.flatMap(({ tools }) => tools.map((t) => [t.name, t])));
+      return [...byName.values()].map(whatItDoes);
+    };
     return {
       connectionKind: id,
       serviceId: id,
+      needsRomeCloud: false,
+      get agentSummary() {
+        return saidOfTools(lets());
+      },
       added: {
         get host() {
           return new URL(firstAddress()).host;
         },
         get lets() {
-          const accounts = [...(record()?.accounts.values() ?? [])];
-          // Once for a tool that several accounts have.
-          const byName = new Map(accounts.flatMap(({ tools }) => tools.map((t) => [t.name, t])));
-          return [...byName.values()].map(whatItDoes);
+          return lets();
         },
         get open() {
           // The next account signs in where the oldest one is.

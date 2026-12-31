@@ -874,6 +874,7 @@ it("says what the tools of a service do", async () => {
           },
           { name: "list_openIssues", inputSchema: {} },
           { name: "x", title: "Archive", description: `${"long ".repeat(30)}.`, inputSchema: {} },
+          ...["share", "rename", "delete"].map((name) => ({ name, inputSchema: {} })),
         ],
       }),
     adapterOf: remoteMcp,
@@ -882,9 +883,17 @@ it("says what the tools of a service do", async () => {
   const { cid } = (await rome.add(DOCS)).body;
   expect(await rome.ended(cid)).toMatchObject({ status: "done" });
   const { kinds } = (await rome.send("GET", "/connections")).body;
-  expect(kinds.find((kind: { host?: string }) => kind.host).about.lines).toEqual([
+  const { kind, about } = kinds.find((each: { host?: string }) => each.host);
+  expect(about.lines).toEqual([
     "Search the docs (e.g. by title)",
     "List open Issues",
     "Archive",
+    "Share",
+    "Rename",
+    "Delete",
   ]);
+  // Agents read a few of them.
+  expect(rome.registry.getDescriptor(kind)?.agentSummary).toBe(
+    "A service the guardian added. Its tools: Search the docs (e.g. by title); List open Issues; Archive; Share; Rename; and 1 more.",
+  );
 });

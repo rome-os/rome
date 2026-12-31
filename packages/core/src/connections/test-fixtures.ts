@@ -512,6 +512,8 @@ export function makePasteTalk(
 
   const descriptor: OwnKind = {
     connectionKind: "fake-telegram",
+    agentSummary: "A service for tests.",
+    needsRomeCloud: false,
     // Names its account by the profile's `botId`, as Telegram does.
     accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
     grant: "bot",
@@ -554,6 +556,8 @@ export function makeBotAll(): BotAllFixture {
 
   const descriptor: OwnKind = {
     connectionKind: "fake-discord",
+    agentSummary: "A service for tests.",
+    needsRomeCloud: false,
     grant: "bot",
     auth: botScheme,
     capabilities: {
@@ -598,6 +602,8 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
 
   const descriptor: OwnKind = {
     connectionKind: "fake-github",
+    agentSummary: "A service for tests.",
+    needsRomeCloud: false,
     grant: "user",
     auth: userScheme,
     capabilities: {
@@ -668,6 +674,8 @@ export function makeCustodyGrant(opts?: { successCount?: number }): CustodyGrant
 
   const descriptor: OwnKind = {
     connectionKind: "fake-oauth-provider",
+    agentSummary: "A service for tests.",
+    needsRomeCloud: false,
     grant: "user",
     auth: userScheme,
     custody,

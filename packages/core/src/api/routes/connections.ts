@@ -220,13 +220,10 @@ function connectHint(
   if (!isOAuthProvider(connectionKind)) return null;
   // A broken connection is repaired, not started over: the link says so. Beside an
   // account that works it adds another, and has the provider ask which one.
-  const link = createRomeCloudOAuthStartUrl(connectionKind, {
-    reconnect: state !== null,
-  });
   return {
-    url: link.connectUrl,
-    available: link.available,
-    unavailableReason: link.unavailableReason,
+    url: createRomeCloudOAuthStartUrl(connectionKind, { reconnect: state !== null }),
+    available: true,
+    unavailableReason: null,
   };
 }
 
