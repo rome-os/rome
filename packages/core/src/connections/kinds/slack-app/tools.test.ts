@@ -7,7 +7,7 @@ import { TestClock } from "effect/testing";
 import { driven, fakeKit } from "../../test-fixtures.js";
 import { CredentialRejected } from "../../errors.js";
 import { NoAnswer } from "../../service-adapter.js";
-import { makeSlackAppDescriptor, REAPPROVE_FOR_GATEWAY } from "./descriptor.js";
+import { makeSlackAppDescriptor, REAPPROVE_FOR_GATEWAY, slackAppMessaging } from "./descriptor.js";
 import { bodyOf, fakeSlackCloud, fakeWorker, onTestClock } from "./test-fakes.js";
 import { SlackWorkspaceGates } from "./read-gate.js";
 import { runSlackEffect } from "./run.js";
@@ -379,7 +379,7 @@ describe("reads of Slack, which allows a workspace one a minute", () => {
   function limited() {
     const last = new Map<string, number>();
     const reads: string[] = [];
-    const descriptor = makeSlackAppDescriptor({
+    const deps = {
       readBack: async () => {},
       api: createSlackAppWebApi("https://slack.test", {
         http: fakeWorker(({ headers }) => {
@@ -399,16 +399,16 @@ describe("reads of Slack, which allows a workspace one a minute", () => {
       }),
       cloud: fakeSlackCloud([]),
       depositUrl: async () => null,
-    });
+    };
+    const descriptor = makeSlackAppDescriptor(deps);
+    const messaging = slackAppMessaging(deps);
     const credential = (teamId: string) => ({
       material: { ...MATERIAL, teamId },
       expiresAt: "never" as const,
     });
     const client = (teamId: string) =>
       descriptor.adapter!.createClient("https://slack.com/api", credential(teamId), "c1");
-    const talker = driven(
-      descriptor.capabilities.messaging!.createClient(credential("T_A"), fakeKit().kit),
-    )!;
+    const talker = driven(messaging.createClient(credential("T_A"), fakeKit().kit))!;
     return {
       reads,
       client,

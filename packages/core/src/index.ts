@@ -670,8 +670,8 @@ async function main() {
   );
   const connectedAccounts = new ConnectedAccountsRepository(db);
   // Read on each call, so the registry built below answers it.
-  // The kind of connection decides each account's agent: the Concierge for a
-  // kind that asks for it, such as Rome's Slack app, and main for every other
+  // The kind of connection decides each account's agent: the Concierge on
+  // Rome's Slack and Discord apps, and main on every other
   // (docs/architecture/channels.md#an-accounts-agent).
   const accountAgents = {
     kindOf: (connectionId: string) => connectionKindOf(connectionRegistry)(connectionId),
@@ -845,8 +845,7 @@ async function main() {
   // released in the same transaction as the Connection. A newly connected
   // account of a linkable connection kind gets an opaque id, so it never shares an id
   // with an account that came before it.
-  const talks = (connectionKind: string) =>
-    connectionRegistry.getDescriptor(connectionKind)?.capabilities.messaging !== undefined;
+  const talks = (connectionKind: string) => connectionRegistry.messagingOf(connectionKind) !== null;
   const connectionsRepository = new DrizzleConnectionsRepository(db);
   // Where each connect started, and what Rome posts once its account is
   // connected; the posting starts once the Concierge runs, below.
@@ -1007,8 +1006,7 @@ async function main() {
   // Read at each message, once the chat settings below exist.
   const heardInChat = heardUnlessSwitchedOff({
     settings: { get: (ref) => chatSettings.get(ref) },
-    rulesOf: (connectionKind) =>
-      connectionRegistry.getDescriptor(connectionKind)?.capabilities.messaging?.chatRules,
+    rulesOf: (connectionKind) => connectionRegistry.messagingOf(connectionKind)?.chatRules,
   });
   // Every sender is admitted: Rome never asks a sender to pair. Only an account code is taken out of
   // the chat, and every message said in a chat switched off, or in a space
@@ -3173,7 +3171,7 @@ async function main() {
     }),
   ];
   for (const kind of connectionKinds) {
-    if (kind.descriptor) connectionRegistry.register(kind.descriptor);
+    if (kind.descriptor) connectionRegistry.register(kind.descriptor, kind);
   }
   addedServices.registerAll();
   // A delivery settles once Chats has the message on record (MessagingClient.receive).

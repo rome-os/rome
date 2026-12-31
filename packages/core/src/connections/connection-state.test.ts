@@ -19,7 +19,7 @@ async function connected() {
     repository: new DrizzleConnectionsRepository(createTestDb().db),
   });
   const fx = makePasteTalk();
-  registry.register(fx.descriptor);
+  registry.register(fx.descriptor, fx);
   const conn = await registry.connect("fake-telegram");
   await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
   return { registry, fx, conn };

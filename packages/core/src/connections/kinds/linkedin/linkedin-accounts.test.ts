@@ -4,7 +4,7 @@ import { createTestDb, type TestDb } from "../../../test/db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { SetupManager } from "../../setup/manager.js";
-import { createLinkedInDescriptor } from "./descriptor.js";
+import { createLinkedInDescriptor, linkedinMessaging } from "./descriptor.js";
 import type { LinkedInBrowser, LinkedInBrowsers } from "./linkedin-browsers.js";
 import type { LinkedInSyncSink } from "./linkedin-sync.js";
 import { fakeOpencli } from "./test-fakes.js";
@@ -89,6 +89,19 @@ describe("several LinkedIn accounts", () => {
         maxIntervalMs: 60_000,
         browsers: fake.browsers,
       }),
+      {
+        messaging: linkedinMessaging({
+          syncSinkOf: () =>
+            ({
+              getThreadCursors: async () => new Map(),
+              upsertThreads: async () => {},
+            }) as unknown as LinkedInSyncSink,
+          grants: () => registry.grantsOf("linkedin"),
+          minIntervalMs: 60_000,
+          maxIntervalMs: 60_000,
+          browsers: fake.browsers,
+        }),
+      },
     );
     const manager = new SetupManager({ registry });
     /** Connects, or reconnects `connectionId`, as `account` when asked to sign in. */

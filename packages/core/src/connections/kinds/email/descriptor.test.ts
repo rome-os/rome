@@ -36,6 +36,7 @@ import { ConnectionRegistry } from "../../registry.js";
 import type { ChatId } from "../../types.js";
 import {
   makeEmailDescriptor,
+  emailMessaging,
   type EmailDescriptorDeps,
   type EmailInboxMaterial,
 } from "./descriptor.js";
@@ -182,9 +183,9 @@ function buildTalker(
   start: () => void;
   ingest: (rawBody: string, signature: string) => Promise<EmailInboundResult>;
 } {
-  const desc = makeEmailDescriptor(makeDeps(provider, depsOverride));
+  const messaging = emailMessaging(makeDeps(provider, depsOverride));
   const { kit, ingress } = fakeKit();
-  const talker = driven(desc.capabilities.messaging!.createClient(validCred(material), kit));
+  const talker = driven(messaging.createClient(validCred(material), kit));
   const faults: ReceiveFault[] = [];
   return {
     talker,
@@ -262,9 +263,9 @@ describe("email Talker fault mapping", () => {
 
   it("delivers inbound messages through ingestInbound into deliver()", async () => {
     const provider = makeProvider();
-    const desc = makeEmailDescriptor(makeDeps(provider));
+    const messaging = emailMessaging(makeDeps(provider));
     const { kit, ingress } = fakeKit();
-    const talker = driven(desc.capabilities.messaging!.createClient(validCred(), kit));
+    const talker = driven(messaging.createClient(validCred(), kit));
     const received: ChannelMessage[] = [];
     talker.start(
       (msg) => void received.push(channelMessageOf(msg, "email")),
@@ -308,9 +309,9 @@ function buildDeliveringTalker(provider: MailProvider): {
   delivered: ChannelMessage[];
   ingest: (event: RomeMailEvent) => Promise<unknown>;
 } {
-  const desc = makeEmailDescriptor(makeDeps(provider));
+  const messaging = emailMessaging(makeDeps(provider));
   const { kit, ingress } = fakeKit();
-  const talker = driven(desc.capabilities.messaging!.createClient(validCred(), kit));
+  const talker = driven(messaging.createClient(validCred(), kit));
   const delivered: ChannelMessage[] = [];
   talker.start(
     (msg) => void delivered.push(channelMessageOf(msg, "email")),
@@ -422,7 +423,9 @@ describe("email inbound delivery", () => {
 describe("email descriptor over a real ConnectionRegistry", () => {
   it("reports needs-auth for talk before the inbox grant is imported", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(makeEmailDescriptor(makeDeps(makeProvider())));
+    registry.register(makeEmailDescriptor(makeDeps(makeProvider())), {
+      messaging: emailMessaging(makeDeps(makeProvider())),
+    });
     const conn = await registry.connect("email");
     expect(conn.status().chat).toEqual({ state: "needs-auth", missingGrants: ["inbox"] });
     expect(conn.isUnlocked("chat")).toBe(false);
@@ -431,7 +434,9 @@ describe("email descriptor over a real ConnectionRegistry", () => {
   it("unlocks talk once the inbox grant is imported and delivers inbound", async () => {
     const provider = makeProvider();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(makeEmailDescriptor(makeDeps(provider)));
+    registry.register(makeEmailDescriptor(makeDeps(provider)), {
+      messaging: emailMessaging(makeDeps(provider)),
+    });
     const conn = await registry.connect("email");
     await registry.giveGrant(conn.connectionKind, conn.id, "inbox", validCred());
 
@@ -455,7 +460,9 @@ describe("email descriptor over a real ConnectionRegistry", () => {
   it("keeps the inbox grant and the connection after a deposit whose signature does not verify", async () => {
     const provider = makeProvider();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(makeEmailDescriptor(makeDeps(provider)));
+    registry.register(makeEmailDescriptor(makeDeps(provider)), {
+      messaging: emailMessaging(makeDeps(provider)),
+    });
     const conn = await registry.connect("email");
     await registry.giveGrant(conn.connectionKind, conn.id, "inbox", validCred());
     const raw = JSON.stringify(buildEvent());
@@ -488,6 +495,7 @@ describeMessagingAdapter("email", () => {
   };
   return {
     descriptor: makeEmailDescriptor(makeDeps(provider)),
+    messaging: emailMessaging(makeDeps(provider)),
     credential: validCred(),
     profile: { address: ADDRESS },
     chatId: GUARDIAN as ChatId,

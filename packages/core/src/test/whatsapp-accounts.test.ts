@@ -10,7 +10,10 @@ import { appAccess } from "../apps/app-access-port.js";
 import { connectionPorts } from "../chats/connected-accounts/connection-ports.js";
 import { saidByOwnOtherAccount } from "../chats/connected-accounts/own-accounts-talking.js";
 import { whatsAppMessages } from "../chats/history/whatsapp-messages.js";
-import { createWhatsAppDescriptor } from "../connections/kinds/whatsapp/descriptor.js";
+import {
+  createWhatsAppDescriptor,
+  whatsappMessaging,
+} from "../connections/kinds/whatsapp/descriptor.js";
 import { fakeWhatsApp } from "../connections/kinds/whatsapp/test-fakes.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
@@ -59,6 +62,13 @@ describe("two WhatsApp numbers", () => {
         openSocket: whatsapp.openSocket,
         makeQrDataUrl: async (content) => content,
       }),
+      {
+        messaging: whatsappMessaging({
+          syncSinkOf: (accountId) => store.mirrorOf(accountId),
+          openSocket: whatsapp.openSocket,
+          makeQrDataUrl: async (content) => content,
+        }),
+      },
     );
     const manager = new SetupManager({ registry });
 

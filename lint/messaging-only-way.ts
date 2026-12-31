@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 /** What reaches a client, and the files that may name it: where it is made, and
  *  the one that uses it. */
 const WAYS_IN =
-  /\b(useMessagingClient|receiveAll|AnyMessagingClient|LiveMessagingClient|messaging[!?]?\.createClient)\b/;
+  /\b(useMessagingClient|receiveAll|AnyMessagingClient|LiveMessagingClient|\w*[Mm]essaging\w*(?:\(.*\))?[!?]?\.createClient)\b/;
 const ALLOWED = new Set([
   "connections/held-messaging.ts",
   "connections/registry.ts",

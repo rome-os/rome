@@ -155,6 +155,16 @@ it("takes the account an earlier version signed in to again", async () => {
   expect((await store.grantOf("mail"))?.account?.displayName).toBe("Yu");
 });
 
+it("keeps no account once an earlier version signed in without a profile", async () => {
+  const { store, registry } = await boot({ profile });
+  await store.update("mail", (current) => ({
+    ...current,
+    grant: { ...current.grant, profile: undefined, reaches: undefined },
+  }));
+  await convertOlderGrants(store, registry);
+  expect((await store.grantOf("mail"))?.account).toBeUndefined();
+});
+
 /** A Rome that boots on a grant an earlier version saved. */
 async function boot(
   grant: { profile: Record<string, unknown>; scopes?: string[] },

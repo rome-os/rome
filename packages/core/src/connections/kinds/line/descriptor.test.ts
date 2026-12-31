@@ -7,16 +7,19 @@ import type { ProfileRecord } from "../../types.js";
 import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import type { LineApi, LineCredentials } from "./api.js";
+import { line } from "./index.js";
 import { refusal } from "./errors.js";
 import {
   WEBHOOK_RECHECK_MS,
   WEBHOOK_REREAD_MS,
   addFriendUrl,
   createLineDescriptor,
+  lineMessaging,
   managerPage,
   directChatOf,
   makeLineSetup,
   qrSvg,
+  type LineDescriptorDeps,
 } from "./descriptor.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
 import { createTestDb } from "../../../test/db.js";
@@ -192,6 +195,12 @@ describe("the LINE kind", () => {
     const registry = new ConnectionRegistry({ repository: store });
     registry.register(
       createLineDescriptor({ webhookUrl: async () => null, apiOf: (given) => fakeApi(given) }),
+      {
+        messaging: lineMessaging({
+          webhookUrl: async () => null,
+          apiOf: (given) => fakeApi(given),
+        }),
+      },
     );
     const messaging = messagingOver(registry, (id) => ({ platform: "line", id }), testDb.db);
     const heard: string[] = [];
@@ -257,10 +266,10 @@ describe("the LINE talker", () => {
     const material = { channelId: "123", channelSecret: "right", botUserId: "Ubot" };
     const { kit, reader } = fakeKit();
     const talker = driven(
-      createLineDescriptor({
+      lineMessaging({
         webhookUrl: async () => null,
         apiOf: (credentials) => fakeApi(credentials),
-      }).capabilities.messaging!.createClient({ material, expiresAt: "never" }, kit),
+      }).createClient({ material, expiresAt: "never" }, kit),
     );
     talker?.start(
       () => {},
@@ -295,10 +304,10 @@ describe("the LINE talker", () => {
 
 describe("what a LINE account's page shows besides its status", () => {
   const statusOf = (profile: ProfileRecord) =>
-    createLineDescriptor({
+    lineMessaging({
       webhookUrl: async () => null,
       apiOf: fakeApi,
-    }).capabilities.messaging!.createClient(
+    }).createClient(
       {
         material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
         expiresAt: "never",
@@ -353,7 +362,7 @@ describe("a running LINE connection", () => {
     const clock = testClock();
     const apis: FakeApi[] = [];
     const talker = driven(
-      createLineDescriptor({
+      lineMessaging({
         clock,
         webhookUrl: async () => "https://relay.test/h/a.b/line",
         apiOf: (credentials) => {
@@ -361,7 +370,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.messaging!.createClient(
+      }).createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -394,7 +403,7 @@ describe("a running LINE connection", () => {
     const clock = testClock();
     const apis: FakeApi[] = [];
     const talker = driven(
-      createLineDescriptor({
+      lineMessaging({
         clock,
         webhookUrl: async () => "https://relay.test/h/a.b/line",
         apiOf: (credentials) => {
@@ -402,7 +411,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.messaging!.createClient(
+      }).createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -430,7 +439,7 @@ describe("a running LINE connection", () => {
     const clock = testClock();
     const apis: FakeApi[] = [];
     const talker = driven(
-      createLineDescriptor({
+      lineMessaging({
         clock,
         webhookUrl: async () => "https://relay.test/h/a.b/line",
         apiOf: (credentials) => {
@@ -441,7 +450,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.messaging!.createClient(
+      }).createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -462,7 +471,7 @@ describe("a running LINE connection", () => {
     const clock = testClock();
     const apis: FakeApi[] = [];
     const talker = driven(
-      createLineDescriptor({
+      lineMessaging({
         clock,
         webhookUrl: async () => "https://relay.test/h/a.b/line",
         apiOf: (credentials) => {
@@ -471,7 +480,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.messaging!.createClient(
+      }).createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -497,7 +506,7 @@ describe("a running LINE connection", () => {
     const apis: FakeApi[] = [];
     let garbled = false;
     const talker = driven(
-      createLineDescriptor({
+      lineMessaging({
         clock,
         webhookUrl: async () => "https://relay.test/h/a.b/line",
         apiOf: (credentials) => {
@@ -510,7 +519,7 @@ describe("a running LINE connection", () => {
           apis.push(api);
           return api;
         },
-      }).capabilities.messaging!.createClient(
+      }).createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -536,14 +545,14 @@ describe("a running LINE connection", () => {
     const clock = testClock();
     let reads = 0;
     const talker = driven(
-      createLineDescriptor({
+      lineMessaging({
         clock,
         webhookUrl: async () => {
           reads++;
           throw new Error("settings store unavailable");
         },
         apiOf: (credentials) => fakeApi(credentials),
-      }).capabilities.messaging!.createClient(
+      }).createClient(
         {
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
@@ -565,19 +574,21 @@ describe("a running LINE connection", () => {
 describeMessagingAdapter("line", () => {
   const sent: { to: string; text: string }[] = [];
   let id = 0;
-  return {
-    descriptor: createLineDescriptor({
-      webhookUrl: async () => null,
-      apiOf: (credentials) => ({
-        ...fakeApi(credentials),
-        push: (to, messages) =>
-          Effect.sync(() => {
-            for (const message of messages)
-              sent.push({ to, text: (message as { text: string }).text });
-            return { sentMessages: [{ id: "sent-1" }] };
-          }),
-      }),
+  const deps: LineDescriptorDeps = {
+    webhookUrl: async () => null,
+    apiOf: (credentials) => ({
+      ...fakeApi(credentials),
+      push: (to, messages) =>
+        Effect.sync(() => {
+          for (const message of messages)
+            sent.push({ to, text: (message as { text: string }).text });
+          return { sentMessages: [{ id: "sent-1" }] };
+        }),
     }),
+  };
+  return {
+    descriptor: createLineDescriptor(deps),
+    messaging: line(deps).messaging!,
     credential: {
       material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
       expiresAt: "never",

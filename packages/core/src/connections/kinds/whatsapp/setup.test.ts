@@ -155,6 +155,7 @@ describe("WhatsApp setup discovery", () => {
     });
     return {
       getDescriptor: (connectionKind) => (connectionKind === "whatsapp" ? descriptor : null),
+      messagingOf: () => null,
       // Never reached: no phone scans the QR in the discovery test,
       // so the setup never grants. Present only to satisfy SetupRegistry.
       giveGrant: async () => ({ id: "conn-wa" }) as unknown as Connection,

@@ -29,6 +29,7 @@ import type { AddedServices } from "../added-services.js";
 import type { ConnectOrigin } from "../connect-origins.js";
 import type { GiveGrantOptions, SetupAdmission } from "../registry.js";
 import { accessOf } from "../access.js";
+import type { MessagingAdapter } from "../messaging/adapter.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
 import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from "./types.js";
@@ -37,6 +38,7 @@ import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from 
  *  `ConnectionRegistry` satisfies it structurally, and tests fake it directly. */
 export interface SetupRegistry {
   getDescriptor(connectionKind: string): ConnectionDescriptor | null;
+  messagingOf(connectionKind: string): MessagingAdapter | null;
   /** The atomic terminal grant: resolve/mint the addressed connection,
    *  persist the credential + profile, and run `opts.inTx` (a joined write)
    *  in ONE transaction, then start the adapter. See `ConnectionRegistry.giveGrant`. */
@@ -471,10 +473,7 @@ export class SetupManager {
   async #commit(managed: Managed, given: SetupGrant, signal: AbortSignal): Promise<SetupCommitted> {
     const { target, grant } = managed;
     if (signal.aborted) throw new SetupAbortError();
-    const ownAccount = ownAccountOf(
-      this.#deps.registry.getDescriptor(target.connectionKind),
-      given,
-    );
+    const ownAccount = ownAccountOf(this.#deps.registry, target.connectionKind, given);
     const joined =
       ownAccount && this.#deps.participant
         ? await this.#deps.participant.prepare({
@@ -511,7 +510,11 @@ export class SetupManager {
 
 /** The account a grant reaches when it is the person's own, as for a signed-in
  *  user session, or null for one made for Rome, such as a bot. */
-function ownAccountOf(descriptor: ConnectionDescriptor | null, grant: SetupGrant): string | null {
-  if (descriptor?.capabilities.messaging?.whose !== "person" || !grant.profile) return null;
-  return descriptor.accountIdOf?.(grant.profile) || null;
+function ownAccountOf(
+  registry: Pick<SetupRegistry, "getDescriptor" | "messagingOf">,
+  kind: string,
+  grant: SetupGrant,
+): string | null {
+  if (registry.messagingOf(kind)?.whose !== "person" || !grant.profile) return null;
+  return registry.getDescriptor(kind)?.accountIdOf?.(grant.profile) || null;
 }

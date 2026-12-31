@@ -59,6 +59,7 @@ import { isUnlisted, offersKind } from "../offered-kinds.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
+import type { MessagingAdapter } from "../../connections/messaging/adapter.js";
 import type { ChatSettingField, ChatSettings } from "@rome-os/app-runtime";
 import { asChatSettings, effectiveChatRules, offeredChatRules } from "../../chat-settings/rules.js";
 
@@ -236,15 +237,13 @@ function accountView(connectionKind: string, record: GrantValue | null): Account
 }
 
 /** The chat rules a kind offers, or none for a kind that has no chats. */
-function chatRulesOfKind(descriptor: ConnectionDescriptor | null): ChatSettingField[] {
-  const messaging = descriptor?.capabilities.messaging;
+function chatRulesOfKind(messaging: MessagingAdapter | null): ChatSettingField[] {
   return messaging ? offeredChatRules(messaging.chatRules) : [];
 }
 
 /** What a kind's group chats run on where nobody set a value, or null for a
  *  kind that has no chats. */
-function chatRuleDefaultsOfKind(descriptor: ConnectionDescriptor | null): ChatSettings | null {
-  const messaging = descriptor?.capabilities.messaging;
+function chatRuleDefaultsOfKind(messaging: MessagingAdapter | null): ChatSettings | null {
   return messaging ? asChatSettings(effectiveChatRules(messaging.chatRules, {})) : null;
 }
 
@@ -304,8 +303,8 @@ function buildConnectionView(
     // Null means silent, so a connection kind that takes no link reports none.
     agent: link === null ? undefined : agent,
     link,
-    chatRules: chatRulesOfKind(registry.getDescriptor(conn.connectionKind)),
-    chatRuleDefaults: chatRuleDefaultsOfKind(registry.getDescriptor(conn.connectionKind)),
+    chatRules: chatRulesOfKind(registry.messagingOf(conn.connectionKind)),
+    chatRuleDefaults: chatRuleDefaultsOfKind(registry.messagingOf(conn.connectionKind)),
   };
 }
 
@@ -357,10 +356,10 @@ function placeholderView(
   const grants: Record<GrantName, GrantState> = { [descriptor.grant]: "unauthorized" };
   const display: Record<GrantName, GrantDisplayView | null> = { [descriptor.grant]: null };
 
-  const capStatus = (kind: "messaging" | "actor"): CapabilityStatus => {
-    const cap =
-      descriptor.capabilities[kind] ?? (kind === "actor" ? descriptor.adapter : undefined);
-    if (!cap) return { state: "unsupported" };
+  const messaging = registry.messagingOf(connectionKind);
+
+  const capStatus = (has: unknown): CapabilityStatus => {
+    if (!has) return { state: "unsupported" };
     return { state: "needs-auth", missingGrants: [descriptor.grant] };
   };
 
@@ -373,8 +372,8 @@ function placeholderView(
     grants,
     display,
     capabilities: wireCapabilities({
-      chat: capStatus("messaging"),
-      act: capStatus("actor"),
+      chat: capStatus(messaging),
+      act: capStatus(descriptor.capabilities?.actor ?? descriptor.adapter),
     }),
     connect: connectHint(descriptor, connectionKind, null),
     connectsThrough: connectsThrough(connectionKind),
@@ -383,8 +382,8 @@ function placeholderView(
     platform: null,
     account: null,
     link: accountLinkOf(registry)(connectionKind),
-    chatRules: chatRulesOfKind(descriptor),
-    chatRuleDefaults: chatRuleDefaultsOfKind(descriptor),
+    chatRules: chatRulesOfKind(messaging),
+    chatRuleDefaults: chatRuleDefaultsOfKind(messaging),
   };
 }
 

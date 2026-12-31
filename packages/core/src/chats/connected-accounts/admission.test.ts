@@ -34,35 +34,33 @@ describe("a channel's Connection across epochs", () => {
       needsRomeCloud: false,
       grant: "bot",
       auth: pasted(),
-      capabilities: {
-        messaging: uncheckedAdapter({
-          features: [],
-          createClient(): AnyMessagingClient {
-            const state: (typeof instances)[number] = {
-              sends: [],
-              epoch: instances.length + 1,
-            };
-            instances.push(state);
-            return {
-              receive: (deliver) =>
-                Effect.suspend(() => {
-                  state.deliver = deliver;
-                  return Effect.never;
-                }),
-              send: (chatId, message) =>
-                Effect.sync(() => {
-                  state.sends.push(message.text ?? "");
-                  return { chatId, messageId: `sent-${state.epoch}` };
-                }),
-            };
-          },
-        }),
-      },
     };
+    const messaging = uncheckedAdapter({
+      features: [],
+      createClient(): AnyMessagingClient {
+        const state: (typeof instances)[number] = {
+          sends: [],
+          epoch: instances.length + 1,
+        };
+        instances.push(state);
+        return {
+          receive: (deliver) =>
+            Effect.suspend(() => {
+              state.deliver = deliver;
+              return Effect.never;
+            }),
+          send: (chatId, message) =>
+            Effect.sync(() => {
+              state.sends.push(message.text ?? "");
+              return { chatId, messageId: `sent-${state.epoch}` };
+            }),
+        };
+      },
+    });
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
-    registry.register(descriptor);
+    registry.register(descriptor, { messaging });
     const connection = await registry.connect("discord");
     const admit = rs.fn(
       async (_id: string, _service: string, message: ChannelMessage) =>
@@ -148,13 +146,15 @@ describe("a channel's Connection across epochs", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(testDb.db),
     });
-    registry.register({
-      connectionKind: "telegram",
-      agentSummary: "A service for tests.",
-      needsRomeCloud: false,
-      grant: "bot",
-      auth: pasted(),
-      capabilities: {
+    registry.register(
+      {
+        connectionKind: "telegram",
+        agentSummary: "A service for tests.",
+        needsRomeCloud: false,
+        grant: "bot",
+        auth: pasted(),
+      },
+      {
         messaging: uncheckedAdapter({
           features: [],
           createClient: (): AnyMessagingClient => ({
@@ -167,7 +167,7 @@ describe("a channel's Connection across epochs", () => {
           }),
         }),
       },
-    });
+    );
     const admit = rs.fn(async () => false);
     connectionPorts({ ...portsOver(registry), admit }, "telegram");
     const connection = await registry.connect("telegram");

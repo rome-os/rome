@@ -763,8 +763,8 @@ export class ChatSettingsService implements ChatSettingsControl {
    *  as {@link UNDECLARED_CHAT_RULES}. */
   private rulesOf(descriptor: ChatDescriptor, row: StoredChatRow | null): KindChatRules {
     const kind =
-      this.deps.connections.getDescriptor(descriptor.connectionKind)?.capabilities.messaging
-        ?.chatRules ?? UNDECLARED_CHAT_RULES;
+      this.deps.connections.messagingOf(descriptor.connectionKind)?.chatRules ??
+      UNDECLARED_CHAT_RULES;
     const direct = descriptor.kind === "dm" || row?.kind === "dm";
     return chatRulesOf(kind, direct ? "direct" : "group");
   }

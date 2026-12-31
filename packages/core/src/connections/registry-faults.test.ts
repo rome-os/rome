@@ -139,6 +139,7 @@ describe("registry faults", () => {
       const fx = makeBotAll();
       const refused = Effect.fail(new CredentialRejected({ grant: "bot" }));
       registry.register(fx.descriptor, {
+        messaging: fx.messaging,
         mailReader: {
           open: () => ({ address: () => refused, list: () => refused, read: () => refused }),
         },
@@ -339,7 +340,7 @@ describe("registry faults", () => {
       const failing = makeFailingLedger((grant) => grant.state === "authorized" && failImport);
       const registry = new ConnectionRegistry({ repository: failing });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor);
+      registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
 
       // Prior state: unauthorized, no talk handle.
@@ -496,7 +497,7 @@ describe("registry faults", () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor);
+      registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
 
@@ -532,7 +533,7 @@ describe("registry faults", () => {
     async function unlocked() {
       const registry = new ConnectionRegistry({ repository: makeLedger() });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor);
+      registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
       const talker = fx.talkerFactory.instances.at(-1);
@@ -602,7 +603,7 @@ describe("registry faults", () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor);
+      registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
       const oldFault = fx.talkerFactory.instances[0].state.fault;
@@ -629,16 +630,15 @@ describe("registry faults", () => {
       const ledger = makeLedger();
       const registry = new ConnectionRegistry({ repository: ledger });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor);
+      registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
 
       // Record the global order of stop() vs build() across instances.
       const order: string[] = [];
       // Wrap the factory build so we log the build event and each instance's stop.
-      const originalBuild = fx.descriptor.capabilities.messaging?.createClient;
-      if (!originalBuild) throw new Error("talker build missing");
+      const originalBuild = fx.messaging.createClient;
       let buildIndex = 0;
-      fx.descriptor.capabilities.messaging!.createClient = (cred, kit) => {
+      fx.messaging.createClient = (cred, kit) => {
         const idx = buildIndex++;
         order.push(`build:${idx}`);
         const instance = originalBuild(cred, kit);
@@ -680,7 +680,7 @@ describe("registry faults", () => {
         backoff: { baseMs: 100, maxMs: 10_000 },
       });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor);
+      registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
 
       const unlocks: Connection[] = [];
@@ -748,7 +748,7 @@ describe("registry faults", () => {
         backoff: { baseMs: 100, maxMs: 10_000 },
       });
       const fx = makePasteTalk();
-      registry.register(fx.descriptor);
+      registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
 
@@ -791,11 +791,11 @@ describe("registry faults", () => {
           }),
       });
       const slowDescriptor = { ...slow.descriptor, connectionKind: "fake-slow" };
-      registry.register(slowDescriptor);
+      registry.register(slowDescriptor, slow);
       const first = await registry.connect("fake-slow");
       await registry.giveGrant(first.connectionKind, first.id, "bot", slow.validCredential());
       const fx = makePasteTalk();
-      registry.register(fx.descriptor);
+      registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
       fx.talkerFactory.instances[0]!.state.fault?.(new Disconnected());
@@ -834,7 +834,7 @@ describe("registry faults", () => {
         t.state.flushOnStart = [flushed];
         return t;
       };
-      registry.register(fx.descriptor);
+      registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
 
       // Register the unlock handler BEFORE the epoch is built. When chat unlocks,
@@ -891,14 +891,13 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
           throw new CredentialRejected();
         }),
       },
-      capabilities: {
-        messaging: uncheckedAdapter({
-          features: [],
-          createClient: (cred) => talkerFactory.build(cred),
-        }),
-      },
     };
-    registry.register(descriptor);
+    registry.register(descriptor, {
+      messaging: uncheckedAdapter({
+        features: [],
+        createClient: (cred) => talkerFactory.build(cred),
+      }),
+    });
     const conn = await registry.connect("fake-session-svc");
     await registry.giveGrant(conn.connectionKind, conn.id, "session", {
       material: { token: "tok-old" },
@@ -972,10 +971,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     return { ledger: new GatedLedger(createTestDb().db), release };
   }
 
-  function makeSessionDescriptor(
-    talkerFactory: ReturnType<typeof makeFakeTalkerFactory>,
-    renew: AuthScheme["renew"],
-  ): ConnectionDescriptor {
+  function makeSessionDescriptor(renew: AuthScheme["renew"]): ConnectionDescriptor {
     return {
       connectionKind: "fake-session-svc",
       agentSummary: "A service for tests.",
@@ -983,12 +979,6 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       grant: "session",
       auth: {
         renew,
-      },
-      capabilities: {
-        messaging: uncheckedAdapter({
-          features: [],
-          createClient: (cred) => talkerFactory.build(cred),
-        }),
       },
     };
   }
@@ -998,7 +988,12 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     const { ledger, release } = makeGatedLedger((grant) => grant.state === "degraded");
     const registry = new ConnectionRegistry({ repository: ledger });
     const talkerFactory = makeFakeTalkerFactory();
-    registry.register(makeSessionDescriptor(talkerFactory, guardianOnly));
+    registry.register(makeSessionDescriptor(guardianOnly), {
+      messaging: uncheckedAdapter({
+        features: [],
+        createClient: (cred) => talkerFactory.build(cred),
+      }),
+    });
     const conn = await registry.connect("fake-session-svc");
     await registry.giveGrant(conn.connectionKind, conn.id, "session", {
       material: { token: "tok-old" },
@@ -1046,9 +1041,14 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     const talkerFactory = makeFakeTalkerFactory();
     registry.register(
       makeSessionDescriptor(
-        talkerFactory,
         renewsWith(async () => ({ material: { token: "tok-renewed" }, expiresAt: "never" })),
       ),
+      {
+        messaging: uncheckedAdapter({
+          features: [],
+          createClient: (cred) => talkerFactory.build(cred),
+        }),
+      },
     );
     const conn = await registry.connect("fake-session-svc");
     await registry.giveGrant(conn.connectionKind, conn.id, "session", {

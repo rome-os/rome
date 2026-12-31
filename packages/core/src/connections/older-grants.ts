@@ -23,11 +23,10 @@ function withScopes(grant: GrantValue): GrantValue {
   return { ...grant, credential: { ...credential, scopes } };
 }
 
-/** The account that the profile names. An earlier version changes the profile and
- *  leaves the account as it was, so the profile stands over it. */
+/** The account that the profile names, or none without one. An earlier version changes
+ *  the profile and leaves the account as it was, so the profile stands over it. */
 function withAccount(grant: GrantValue, descriptor: ConnectionDescriptor): GrantValue {
-  if (!grant.profile) return grant;
-  const account = accountIn(descriptor, grant.profile);
+  const account = grant.profile && accountIn(descriptor, grant.profile);
   // As they are stored, where a field without a value is left out.
   return JSON.stringify(account) === JSON.stringify(grant.account) ? grant : { ...grant, account };
 }

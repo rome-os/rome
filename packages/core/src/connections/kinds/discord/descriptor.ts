@@ -21,6 +21,7 @@ import {
   type ChatsRequest,
   type MessagingFeatures,
   messagingAdapter,
+  type MessagingAdapter,
 } from "../../messaging/adapter.js";
 import { DiscordAdapter, type GuildChannelInfo } from "./discord.js";
 import type { Commands } from "../../command.js";
@@ -230,7 +231,9 @@ function snapshotCursor(cursor: string | undefined): { token: string; offset: st
  * dependencies (settings repo, agent lister) so the wire stage can thread them
  * from index.ts where the repos exist.
  */
-export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
+export function makeDiscordDescriptor(
+  deps: Pick<DiscordDeps, "botOf" | "probeBotIdentity">,
+): ConnectionDescriptor {
   const probeBotIdentity = deps.probeBotIdentity ?? pingDiscordIdentity;
 
   const botScheme = pasted(makeDiscordSetup({ probeBotIdentity, botOf: deps.botOf }));
@@ -248,178 +251,6 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
     grant: "bot",
     auth: botScheme,
     capabilities: {
-      messaging: messagingAdapter({
-        whose: "rome",
-        chatRules: DISCORD_CHAT_RULES,
-        features: ["working", "attachments", "chats", "history", "directChats", "privateReplies"],
-        createClient(cred, kit) {
-          const token = cred.material as { token: string };
-          let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
-
-          const adapter = new DiscordAdapter({
-            botToken: token.token,
-            connectionId: kit.connectionId,
-            chatSettings: deps.chatSettings,
-            ...(deps.commandsOf ? { commands: deps.commandsOf(kit.connectionId) } : {}),
-            // Live gateway faults (post-login) route through here; the descriptor
-            // maps the adapter's kind onto grant state vs. transport.
-            onGatewayFault: ({ kind, cause }) => {
-              faultSink?.(
-                kind === "credential"
-                  ? new CredentialRejected({ grant: "bot", cause })
-                  : new Disconnected(cause),
-              );
-            },
-          });
-
-          const routeStartFault = (err: unknown): void => {
-            faultSink?.(
-              isDiscordAuthError(err)
-                ? new CredentialRejected({ grant: "bot", cause: err })
-                : new Disconnected(err),
-            );
-          };
-
-          // A listing of archived threads reads every archive from Discord,
-          // so later pages read the first page's snapshot instead of reading
-          // the archives again, which would also shift offsets between reads.
-          // A few listings may run at once; the oldest is dropped past that.
-          const snapshots = new Map<string, GuildChannelInfo[]>();
-          const listed = async (input: ChatsRequest): Promise<GuildChannelInfo[]> => {
-            const query = input.query?.toLocaleLowerCase();
-            // The gateway keeps a thread it saw archived; one is listed only
-            // when archived threads are asked for.
-            const active = adapter
-              .listGuildChannels()
-              .filter((channel) => input.includeArchived || !channel.archived)
-              // The gateway also names chats the bot may not see.
-              .filter((channel) => adapter.sees(channel));
-            const named = new Set(active.map((channel) => channel.id));
-            // Archived threads are read from Discord; the gateway names the
-            // ones it has seen. A thread both name is listed once.
-            const archived = input.includeArchived
-              ? (await adapter.listArchivedThreads()).filter((thread) => !named.has(thread.id))
-              : [];
-            const threads = input.includeTopics || input.includeArchived;
-            return [...active, ...archived]
-              .filter((channel) => threads || channel.type !== "thread")
-              .filter(
-                (channel) =>
-                  !query ||
-                  `${channel.guildName} ${channel.name}`.toLocaleLowerCase().includes(query),
-              )
-              .sort((left, right) =>
-                `${left.guildName}\0${left.name}\0${left.id}`.localeCompare(
-                  `${right.guildName}\0${right.name}\0${right.id}`,
-                ),
-              );
-          };
-          const chats: MessagingFeatures["chats"] = {
-            list: (input) =>
-              promised(async () => {
-                // Before the gateway logs in it names no chats, which is no
-                // listing of them.
-                if (!adapter.isReady()) {
-                  throw new Error("Discord is not connected yet; list its chats again shortly");
-                }
-                const resumed = input.includeArchived ? snapshotCursor(input.cursor) : undefined;
-                const kept = resumed ? snapshots.get(resumed.token) : undefined;
-                if (resumed && !kept) {
-                  throw new Error(
-                    "This Discord listing has expired; list its chats from the start",
-                  );
-                }
-                const items = kept ?? (await listed(input));
-                const cursor = resumed ? resumed.offset : input.cursor;
-                const page = directoryPage(items, { ...input, ...(cursor ? { cursor } : {}) });
-                let nextCursor = page.nextCursor;
-                if (input.includeArchived) {
-                  const token = resumed?.token ?? randomUUID();
-                  if (!nextCursor) snapshots.delete(token);
-                  else {
-                    if (!resumed) {
-                      snapshots.set(token, items);
-                      const oldest = snapshots.keys().next().value;
-                      if (snapshots.size > SNAPSHOTS && oldest) snapshots.delete(oldest);
-                    }
-                    nextCursor = `${token}.${nextCursor}`;
-                  }
-                }
-                return {
-                  conversations: page.items.map((channel) => ({
-                    ref: {
-                      connectionId: kit.connectionId,
-                      chatId: channel.id as import("@rome-os/app-runtime").ChatId,
-                    },
-                    connectionKind: "discord",
-                    service: "discord",
-                    kind: channel.type === "thread" ? ("topic" as const) : ("channel" as const),
-                    displayName: channel.name,
-                    containerName: channel.guildName,
-                    ...(channel.archived ? { archived: true } : {}),
-                    // Discord also uses parentId for a channel's category.
-                    // Only native threads inherit conversation settings.
-                    ...(channel.type === "thread" && channel.parentId
-                      ? {
-                          parent: {
-                            connectionId: kit.connectionId,
-                            chatId: channel.parentId as import("@rome-os/app-runtime").ChatId,
-                          },
-                        }
-                      : {}),
-                  })),
-                  ...(nextCursor ? { nextCursor } : {}),
-                };
-              }),
-          };
-          return {
-            directChats: {
-              find: (userId) =>
-                promised(
-                  async () =>
-                    (await adapter.directConversationFor(
-                      userId,
-                    )) as import("@rome-os/app-runtime").ChatId,
-                ),
-            },
-            // In the account's direct message, whatever chat or message the
-            // text answers.
-            privateReplies: {
-              send: (_chatId, accountId, { text }) =>
-                promised(() => adapter.sendOnlyTo(accountId, text)),
-            },
-            attachments: {
-              save: (message) => promised(() => adapter.saveIncomingAttachments(message)),
-            },
-            // Discord's typing indicator, shown once when the work starts. It lapses
-            // by itself, so there is nothing to stop.
-            working: {
-              show: (chatId) =>
-                Effect.as(
-                  promised(async () => adapter.notifyTyping(chatId)),
-                  Effect.void,
-                ),
-            },
-            chats,
-            history: { read: (chatId, read) => promised(() => adapter.readHistory(chatId, read)) },
-            receive: (deliver, rejected) =>
-              promisedTransport({
-                rejected,
-                start(fault) {
-                  faultSink = fault;
-                  adapter.onInbound(async (msg) => deliver(msg));
-                  // adapter.start() awaits client.login(), which rejects with a
-                  // DiscordjsError { code: TokenInvalid | DisallowedIntents } on a
-                  // refused token; the live gateway routes terminal errors through
-                  // onGatewayFault.
-                  adapter.start().catch(routeStartFault);
-                },
-                stop: () => adapter.stop(),
-              }),
-            send: (chatId, msg) => promised(() => adapter.send(chatId, msg)),
-          };
-        },
-      }),
       actor: {
         build(cred) {
           const token = cred.material as { token: string };
@@ -447,4 +278,179 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
       },
     },
   };
+}
+
+/** Discord's messaging, on a bot the guardian made. */
+export function discordMessaging(
+  deps: Pick<DiscordDeps, "chatSettings" | "commandsOf">,
+): MessagingAdapter {
+  return messagingAdapter({
+    whose: "rome",
+    chatRules: DISCORD_CHAT_RULES,
+    features: ["working", "attachments", "chats", "history", "directChats", "privateReplies"],
+    createClient(cred, kit) {
+      const token = cred.material as { token: string };
+      let faultSink: ((err: CredentialRejected | Disconnected) => void) | null = null;
+
+      const adapter = new DiscordAdapter({
+        botToken: token.token,
+        connectionId: kit.connectionId,
+        chatSettings: deps.chatSettings,
+        ...(deps.commandsOf ? { commands: deps.commandsOf(kit.connectionId) } : {}),
+        // Live gateway faults (post-login) route through here; the descriptor
+        // maps the adapter's kind onto grant state vs. transport.
+        onGatewayFault: ({ kind, cause }) => {
+          faultSink?.(
+            kind === "credential"
+              ? new CredentialRejected({ grant: "bot", cause })
+              : new Disconnected(cause),
+          );
+        },
+      });
+
+      const routeStartFault = (err: unknown): void => {
+        faultSink?.(
+          isDiscordAuthError(err)
+            ? new CredentialRejected({ grant: "bot", cause: err })
+            : new Disconnected(err),
+        );
+      };
+
+      // A listing of archived threads reads every archive from Discord,
+      // so later pages read the first page's snapshot instead of reading
+      // the archives again, which would also shift offsets between reads.
+      // A few listings may run at once; the oldest is dropped past that.
+      const snapshots = new Map<string, GuildChannelInfo[]>();
+      const listed = async (input: ChatsRequest): Promise<GuildChannelInfo[]> => {
+        const query = input.query?.toLocaleLowerCase();
+        // The gateway keeps a thread it saw archived; one is listed only
+        // when archived threads are asked for.
+        const active = adapter
+          .listGuildChannels()
+          .filter((channel) => input.includeArchived || !channel.archived)
+          // The gateway also names chats the bot may not see.
+          .filter((channel) => adapter.sees(channel));
+        const named = new Set(active.map((channel) => channel.id));
+        // Archived threads are read from Discord; the gateway names the
+        // ones it has seen. A thread both name is listed once.
+        const archived = input.includeArchived
+          ? (await adapter.listArchivedThreads()).filter((thread) => !named.has(thread.id))
+          : [];
+        const threads = input.includeTopics || input.includeArchived;
+        return [...active, ...archived]
+          .filter((channel) => threads || channel.type !== "thread")
+          .filter(
+            (channel) =>
+              !query || `${channel.guildName} ${channel.name}`.toLocaleLowerCase().includes(query),
+          )
+          .sort((left, right) =>
+            `${left.guildName}\0${left.name}\0${left.id}`.localeCompare(
+              `${right.guildName}\0${right.name}\0${right.id}`,
+            ),
+          );
+      };
+      const chats: MessagingFeatures["chats"] = {
+        list: (input) =>
+          promised(async () => {
+            // Before the gateway logs in it names no chats, which is no
+            // listing of them.
+            if (!adapter.isReady()) {
+              throw new Error("Discord is not connected yet; list its chats again shortly");
+            }
+            const resumed = input.includeArchived ? snapshotCursor(input.cursor) : undefined;
+            const kept = resumed ? snapshots.get(resumed.token) : undefined;
+            if (resumed && !kept) {
+              throw new Error("This Discord listing has expired; list its chats from the start");
+            }
+            const items = kept ?? (await listed(input));
+            const cursor = resumed ? resumed.offset : input.cursor;
+            const page = directoryPage(items, { ...input, ...(cursor ? { cursor } : {}) });
+            let nextCursor = page.nextCursor;
+            if (input.includeArchived) {
+              const token = resumed?.token ?? randomUUID();
+              if (!nextCursor) snapshots.delete(token);
+              else {
+                if (!resumed) {
+                  snapshots.set(token, items);
+                  const oldest = snapshots.keys().next().value;
+                  if (snapshots.size > SNAPSHOTS && oldest) snapshots.delete(oldest);
+                }
+                nextCursor = `${token}.${nextCursor}`;
+              }
+            }
+            return {
+              conversations: page.items.map((channel) => ({
+                ref: {
+                  connectionId: kit.connectionId,
+                  chatId: channel.id as import("@rome-os/app-runtime").ChatId,
+                },
+                connectionKind: "discord",
+                service: "discord",
+                kind: channel.type === "thread" ? ("topic" as const) : ("channel" as const),
+                displayName: channel.name,
+                containerName: channel.guildName,
+                ...(channel.archived ? { archived: true } : {}),
+                // Discord also uses parentId for a channel's category.
+                // Only native threads inherit conversation settings.
+                ...(channel.type === "thread" && channel.parentId
+                  ? {
+                      parent: {
+                        connectionId: kit.connectionId,
+                        chatId: channel.parentId as import("@rome-os/app-runtime").ChatId,
+                      },
+                    }
+                  : {}),
+              })),
+              ...(nextCursor ? { nextCursor } : {}),
+            };
+          }),
+      };
+      return {
+        directChats: {
+          find: (userId) =>
+            promised(
+              async () =>
+                (await adapter.directConversationFor(
+                  userId,
+                )) as import("@rome-os/app-runtime").ChatId,
+            ),
+        },
+        // In the account's direct message, whatever chat or message the
+        // text answers.
+        privateReplies: {
+          send: (_chatId, accountId, { text }) =>
+            promised(() => adapter.sendOnlyTo(accountId, text)),
+        },
+        attachments: {
+          save: (message) => promised(() => adapter.saveIncomingAttachments(message)),
+        },
+        // Discord's typing indicator, shown once when the work starts. It lapses
+        // by itself, so there is nothing to stop.
+        working: {
+          show: (chatId) =>
+            Effect.as(
+              promised(async () => adapter.notifyTyping(chatId)),
+              Effect.void,
+            ),
+        },
+        chats,
+        history: { read: (chatId, read) => promised(() => adapter.readHistory(chatId, read)) },
+        receive: (deliver, rejected) =>
+          promisedTransport({
+            rejected,
+            start(fault) {
+              faultSink = fault;
+              adapter.onInbound(async (msg) => deliver(msg));
+              // adapter.start() awaits client.login(), which rejects with a
+              // DiscordjsError { code: TokenInvalid | DisallowedIntents } on a
+              // refused token; the live gateway routes terminal errors through
+              // onGatewayFault.
+              adapter.start().catch(routeStartFault);
+            },
+            stop: () => adapter.stop(),
+          }),
+        send: (chatId, msg) => promised(() => adapter.send(chatId, msg)),
+      };
+    },
+  });
 }

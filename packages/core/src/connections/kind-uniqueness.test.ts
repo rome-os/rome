@@ -174,7 +174,7 @@ describe("ConnectionRegistry connection kind uniqueness", () => {
       const ledger = new FailingDeleteLedger(db);
       const fixture = makePasteTalk();
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(fixture.descriptor);
+      registry.register(fixture.descriptor, fixture);
       const connection = await registry.connect("fake-telegram");
       await registry.giveGrant(
         connection.connectionKind,

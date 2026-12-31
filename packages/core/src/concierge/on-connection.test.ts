@@ -4,8 +4,8 @@ import { agentOfKindIn, isConciergeOnConnection } from "./on-connection.js";
 
 describe("the Concierge on a connection", () => {
   it("answers on Rome's Slack and Discord apps, and main on any other kind that takes an agent", () => {
-    const { descriptor } = makePasteTalk();
-    const agentOf = agentOfKindIn({ getDescriptor: () => descriptor });
+    const { messaging } = makePasteTalk();
+    const agentOf = agentOfKindIn({ messagingOf: () => messaging });
     expect(agentOf("slack_app")).toBe("core:concierge");
     expect(agentOf("discord_app")).toBe("core:concierge");
     expect(agentOf("telegram")).toBe("core:main");

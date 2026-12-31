@@ -97,7 +97,7 @@ describe("Messaging", () => {
       repository: new DrizzleConnectionsRepository(createTestDb().db),
     });
     const fx = makePasteTalk({ features: ["chats"] });
-    registry.register(fx.descriptor);
+    registry.register(fx.descriptor, fx);
     const connection = await registry.connect("fake-telegram");
     const messaging = messagingOver(registry);
     const chats = messaging.feature(messaging.accountOf(connection), "chats")!;
