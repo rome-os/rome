@@ -181,14 +181,19 @@ function whatItDoes({ name, title, description = "" }: ServiceTool): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** How many of its tools the sentence for agents names. */
+/** How many of its tools the sentence for agents names, and how much of a name. */
 const MOST_NAMED = 5;
+const MOST_OF_A_NAME = 64;
 
-/** What an added service lets Rome do, for agents (`agentSummary`). */
-function saidOfTools(tools: readonly string[]): string {
+/** What an added service lets Rome do, for agents (`agentSummary`). Every agent turn
+ *  reads it, so it holds no more of the service's own words than its tools' names. */
+function summaryOf(tools: readonly ServiceTool[]): string {
   if (tools.length === 0) return "A service the guardian added, which has no tools.";
-  const more = tools.length - MOST_NAMED;
-  return `A service the guardian added. Its tools: ${tools.slice(0, MOST_NAMED).join("; ")}${more > 0 ? `; and ${more} more` : ""}.`;
+  const named = tools
+    .slice(0, MOST_NAMED)
+    .map(({ name }) => JSON.stringify([...name].slice(0, MOST_OF_A_NAME).join("")));
+  const more = tools.length - named.length;
+  return `A service the guardian added. Its tools, as it names them: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
 }
 
 export class RomeAddedServices implements AddedServices {
@@ -534,25 +539,25 @@ export class RomeAddedServices implements AddedServices {
         return name === undefined ? yield* Effect.fail(new Error(REMOVED)) : grant(name, name);
       },
     );
-    const lets = () => {
+    const toolsOfAll = () => {
       const accounts = [...(record()?.accounts.values() ?? [])];
       // Once for a tool that several accounts have.
       const byName = new Map(accounts.flatMap(({ tools }) => tools.map((t) => [t.name, t])));
-      return [...byName.values()].map(whatItDoes);
+      return [...byName.values()];
     };
     return {
       connectionKind: id,
       serviceId: id,
       needsRomeCloud: false,
       get agentSummary() {
-        return saidOfTools(lets());
+        return summaryOf(toolsOfAll());
       },
       added: {
         get host() {
           return new URL(firstAddress()).host;
         },
         get lets() {
-          return lets();
+          return toolsOfAll().map(whatItDoes);
         },
         get open() {
           // The next account signs in where the oldest one is.
