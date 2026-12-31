@@ -1,9 +1,9 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, Pencil } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
-import type { ConciergeChatSettings } from "@rome/api-types/concierge";
 import ChatMarkdown from "@/components/chat/ChatMarkdown";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
@@ -12,6 +12,7 @@ import { fetchJson } from "@/lib/fetch-json";
 import { holdReload } from "@/lib/reload-holds";
 import { joinMemory, splitMemory } from "./memory-text";
 import { QuickListNote, QuickListSkeleton } from "./QuickListParts";
+import { showChatMemory, useChatSettings } from "./use-working-folders";
 
 interface Draft {
   path: string;
@@ -42,13 +43,19 @@ const saving = new Map<string, Promise<void>>();
 
 /**
  * A Concierge chat's memory file in the quick bar's layer, edited in place.
+ * It opens on the settings the bar already holds, not on a read of its own.
  * Edit reads the file again, and Save stores what was typed over whatever the
  * file holds by then. docs/domains/chats.md#chat-memory
  */
 export function ChatMemoryLayer({ chatId, onLeave }: { chatId: string; onLeave: () => void }) {
   const { t } = useTranslation("chat");
-  const [read, setRead] = useState<ConciergeChatSettings | "failed" | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const queryClient = useQueryClient();
+  const { data: read, isError } = useChatSettings(chatId);
+  // A save begun before the layer closed decides whether its draft is left.
+  const [settling, setSettling] = useState(() => saving.has(chatId));
+  const [draft, setDraft] = useState<Draft | null>(() =>
+    saving.has(chatId) ? null : (drafts.get(chatId) ?? null),
+  );
   const [busy, setBusy] = useState<"reading" | "saving" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -58,16 +65,11 @@ export function ChatMemoryLayer({ chatId, onLeave }: { chatId: string; onLeave: 
   useEffect(() => {
     let cancelled = false;
     mounted.current = true;
-    // A save begun before the layer closed decides whether its draft is left. The
-    // draft shows once the read is done, so no later answer replaces what it saves.
-    const show = (settings: ConciergeChatSettings | "failed") => {
+    void Promise.resolve(saving.get(chatId)).then(() => {
       if (cancelled) return;
-      setRead(settings);
       setDraft(drafts.get(chatId) ?? null);
-    };
-    Promise.resolve(saving.get(chatId))
-      .then(() => getChatSettings(chatId))
-      .then(show, () => show("failed"));
+      setSettling(false);
+    });
     return () => {
       cancelled = true;
       mounted.current = false;
@@ -89,7 +91,8 @@ export function ChatMemoryLayer({ chatId, onLeave }: { chatId: string; onLeave: 
     try {
       const settings = await getChatSettings(chatId);
       if (!mounted.current || !settings.memory) return;
-      setRead(settings);
+      await showChatMemory(queryClient, chatId, settings.memory);
+      if (!mounted.current) return;
       const { title, text } = splitMemory(settings.memory.content);
       setDraft({
         path: settings.memory.path,
@@ -133,12 +136,8 @@ export function ChatMemoryLayer({ chatId, onLeave }: { chatId: string; onLeave: 
           fallback: t("concierge.quickBar.memorySaveFailed"),
         });
         keepDraft(chatId, null);
+        await showChatMemory(queryClient, chatId, { path: draft.path, content });
         if (!mounted.current) return;
-        setRead((current) => ({
-          // The read that opened the layer may have failed.
-          ...(current && current !== "failed" ? current : { name: "", workingFolders: [] }),
-          memory: { path: draft.path, content },
-        }));
         setDraft(null);
         setSaved(true);
       } catch (failure) {
@@ -200,14 +199,14 @@ export function ChatMemoryLayer({ chatId, onLeave }: { chatId: string; onLeave: 
     );
   }
 
-  if (read === null) {
+  if (settling || (!read && !isError)) {
     return (
       <Frame>
         <QuickListSkeleton label={t("chatSettings.memory")} />
       </Frame>
     );
   }
-  if (read === "failed" || !read.memory) {
+  if (!read?.memory) {
     return (
       <Frame>
         <QuickListNote>{t("concierge.quickBar.memoryLoadFailed")}</QuickListNote>
