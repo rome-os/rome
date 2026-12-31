@@ -2,15 +2,15 @@
 //
 // The grant ledger is now the SOLE OAuth store. Redeem makes one direct write:
 // import the redeemed bundle into the provider's grant (credential + the
-// service-parsed profile in one update). The grant transition drives the registry's
-// custody hook, which materializes the tmpfs token file + gh/git shell auth —
+// service-parsed profile in one update). The registry tells of the changed credential,
+// and github/shell-copies.ts writes the tmpfs token file + gh/git shell auth —
 // the route never touches those artifacts. The import is fail-closed: a missing
 // registry, or a bundle that yields no usable credential, or a ledger write that
 // throws all fail the redeem so nothing reports connected.
 //
-// This test fakes the redemption + the custody libs (so nothing hits the
+// This test fakes the redemption + what writes the copies (so nothing hits the
 // network, disk, or spawns `gh`) and drives a real ConnectionRegistry, so the
-// ledger import AND the transition-driven custody sync are exercised for real.
+// ledger import AND the copies written off the transition are exercised for real.
 
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
@@ -72,6 +72,7 @@ rs.mock("../../connections/oauth/oauth-providers.js", () => ({
 import { createTestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
+import { keepGithubShellCopies } from "../../connections/github/shell-copies.js";
 import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
 import type { ApiDeps } from "../deps.js";
 import { verifySession } from "../../access/auth.js";
@@ -87,7 +88,9 @@ function makeLedger(): DrizzleConnectionsRepository {
 }
 
 function makeRegistry(): ConnectionRegistry {
-  const registry = new ConnectionRegistry({ repository: makeLedger() });
+  const repository = makeLedger();
+  const registry = new ConnectionRegistry({ repository });
+  keepGithubShellCopies(registry, repository);
   for (const provider of ["github", "google"] as const) {
     registry.register(oauthDescriptor(provider));
   }
@@ -122,7 +125,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     while (openDbs.length) openDbs.pop()?.();
   });
 
-  it("github: writes the ledger only; grant authorized with profile; custody materializes off the transition", async () => {
+  it("github: writes the ledger only; grant authorized with profile; the copies follow the transition", async () => {
     redeemRomeCloudOAuthHandoff.mockResolvedValueOnce({
       provider: "github",
       profile: { login: "octocat" },
@@ -141,7 +144,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     expect(conn.auth.grants().user).toBe("authorized");
     const grant = await registry.grantOf(conn.id);
     expect(grant?.profile).toMatchObject({ login: "octocat", scopes: ["repo", "read:org"] });
-    // Custody ran off the grant transition (not the route), driven by the grant's
+    // The copies were written off the grant transition (not the route), driven by the grant's
     // secret material + non-secret profile.
     expect(syncProviderTokenFile).toHaveBeenCalledWith("github", { accessToken: "gho_redeemed" });
     expect(syncGithubShellIntegrationForProvider).toHaveBeenCalledWith(
@@ -261,7 +264,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     });
     const registry = makeRegistry();
     // Force the grant to fail: the grant must NOT reach authorized, and
-    // custody must never fire.
+    // no copy may be written.
     rs.spyOn(registry, "giveGrant").mockRejectedValueOnce(new Error("ledger down"));
 
     const res = await postRedeem(makeDeps(registry));
@@ -300,7 +303,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     const res = await postRedeem(makeDeps(undefined));
 
     expect(res.status).toBe(502);
-    // No store to write ⇒ nothing connected, and custody never runs.
+    // No store to write ⇒ nothing connected, and no copy is written.
     expect(syncProviderTokenFile).not.toHaveBeenCalled();
     expect(syncGithubShellIntegrationForProvider).not.toHaveBeenCalled();
   });

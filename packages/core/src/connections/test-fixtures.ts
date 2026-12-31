@@ -15,6 +15,8 @@ import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } fr
 import { Deferred, Effect, type Scope } from "effect";
 import type { ServiceClient } from "./service-adapter.js";
 import { actOf } from "./actor/act.js";
+import { type CredentialCopies, keepCopies } from "./credential-copies.js";
+import type { ConnectionRegistry } from "./registry.js";
 import type {
   AnyMessagingClient,
   MessagingAdapter,
@@ -28,7 +30,6 @@ import type {
   AuthScheme,
   ConnectionDescriptor,
   Credential,
-  GrantCustody,
   GrantName,
   LiveMessagingClient,
   MailboxDelivery,
@@ -620,14 +621,12 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
   return { descriptor, actorFactory, userScheme, userCredential };
 }
 
-// Descriptor: custodyGrant (github/slack-like OAuth provider)
+// Descriptor: copiedGrant (github-like OAuth provider)
 //
-// One renewable grant "user" and NO capabilities, plus a recording GrantCustody.
-// Models a Rome Cloud-OAuth provider whose only job in the registry is to drive
-// out-of-process custody artifacts off grant state — proving custody fires on
-// grant transitions independently of any capability build.
+// One renewable grant "user" and NO capabilities, plus recording copies of its
+// credential, which `copying` keeps in step.
 
-export interface CustodyRecorder extends GrantCustody {
+export interface CopiesRecorder extends CredentialCopies {
   readonly syncs: Array<{ material: SecretRecord; profile: ProfileRecord }>;
   /** How many times clear() ran. */
   clears: number;
@@ -635,8 +634,8 @@ export interface CustodyRecorder extends GrantCustody {
   nextSyncError: Error | null;
 }
 
-export function makeCustodyRecorder(): CustodyRecorder {
-  const syncs: CustodyRecorder["syncs"] = [];
+export function makeCopiesRecorder(): CopiesRecorder {
+  const syncs: CopiesRecorder["syncs"] = [];
   return {
     syncs,
     clears: 0,
@@ -655,16 +654,23 @@ export function makeCustodyRecorder(): CustodyRecorder {
   };
 }
 
-export interface CustodyGrantFixture {
+/** Has `copies` follow the connections of `kinds`, as boot does for GitHub's. */
+export const copying = (
+  registry: ConnectionRegistry,
+  copies: CredentialCopies,
+  kinds = ["fake-oauth-provider", "fake-telegram"],
+) => keepCopies(registry, registry.getRepository(), new Set(kinds), copies);
+
+export interface CopiedGrantFixture {
   descriptor: OwnKind;
-  custody: CustodyRecorder;
+  copies: CopiesRecorder;
   userScheme: FakeRenewableScheme;
   /** Valid credential for the "user" grant. */
   userCredential: () => Credential;
 }
 
-export function makeCustodyGrant(opts?: { successCount?: number }): CustodyGrantFixture {
-  const custody = makeCustodyRecorder();
+export function makeCopiedGrant(opts?: { successCount?: number }): CopiedGrantFixture {
+  const copies = makeCopiesRecorder();
   const userScheme = makeFakeRenewableScheme({
     successCount: opts?.successCount ?? 0,
   });
@@ -675,7 +681,6 @@ export function makeCustodyGrant(opts?: { successCount?: number }): CustodyGrant
     needsRomeCloud: false,
     grant: "user",
     auth: userScheme,
-    custody,
     capabilities: {},
   };
 
@@ -684,7 +689,7 @@ export function makeCustodyGrant(opts?: { successCount?: number }): CustodyGrant
     expiresAt: "never",
   });
 
-  return { descriptor, custody, userScheme, userCredential };
+  return { descriptor, copies, userScheme, userCredential };
 }
 
 // Re-exports used by test files

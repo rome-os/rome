@@ -3,11 +3,11 @@
 //
 // Tearing down a Rome Cloud-OAuth provider revokes the grant-ledger credential
 // (so the registry's connection state relocks). The route does not clear the tmpfs
-// file / gh shell auth itself: the revoke transition drives the registry's
-// custody hook, which clears them. The custody libs are faked so nothing hits
-// the disk or spawns `gh`; a real ConnectionRegistry holding an authorized
-// grant proves the revoke happens, its custody clear runs off the transition,
-// and it is best-effort (a custody-clear failure does not block the teardown).
+// file / gh shell auth itself: the registry tells of the revoked
+// credential, and github/shell-copies.ts clears them. What writes the copies is faked so
+// nothing hits the disk or spawns `gh`; a real ConnectionRegistry holding an authorized
+// grant proves the revoke happens, GitHub's copies are cleared off the transition,
+// and that is best-effort (a failed clear does not block the teardown).
 
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
@@ -25,7 +25,7 @@ const {
 }));
 
 // Both the sync and clear halves are stubbed: `makeAuthorizedRegistry` imports a
-// bundle (→ custody sync fires) before the test tears down (→ custody clear).
+// bundle (→ copies written) before the test tears down (→ copies cleared).
 rs.mock("../../connections/oauth/provider-token-files.js", () => ({
   syncOtherGithubTokenFiles: rs.fn(async () => {}),
   githubTokenUsage: rs.fn(() => []),
@@ -51,6 +51,7 @@ rs.mock("../../connections/oauth/oauth-providers.js", () => ({
 import { createTestDb, type TestDb } from "../../test/db.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
+import { keepGithubShellCopies } from "../../connections/github/shell-copies.js";
 import { importProviderBundle } from "../../connections/providers-import.js";
 import { oauthDescriptor } from "../../connections/oauth/test-descriptor.js";
 import type { ApiDeps } from "../deps.js";
@@ -70,7 +71,9 @@ function makeLedger(): DrizzleConnectionsRepository {
 
 /** A registry with all three providers registered and `provider` authorized. */
 async function makeAuthorizedRegistry(provider: "github" | "google"): Promise<ConnectionRegistry> {
-  const registry = new ConnectionRegistry({ repository: makeLedger() });
+  const repository = makeLedger();
+  const registry = new ConnectionRegistry({ repository });
+  keepGithubShellCopies(registry, repository);
   for (const p of ["github", "google"] as const) {
     registry.register(oauthDescriptor(p));
   }
@@ -97,7 +100,7 @@ describe("OAuth teardown via /connections DELETE routes", () => {
   it.each([
     ["github", "user"],
     ["google", "user"],
-  ] as const)("disconnecting %s ends the connection, and custody clears off the revoke", async (provider, grant) => {
+  ] as const)("disconnecting %s ends the connection, and clears the copies only GitHub has", async (provider, grant) => {
     const registry = await makeAuthorizedRegistry(provider);
     const conn = registry.find(provider)[0];
     expect(conn.auth.grants()[grant]).toBe("authorized");
@@ -111,12 +114,13 @@ describe("OAuth teardown via /connections DELETE routes", () => {
 
     expect(res.status).toBe(200);
     expect(registry.find(provider)).toHaveLength(0);
-    // Custody cleared off the revoke transition (not the route directly).
-    expect(clearProviderTokenFile).toHaveBeenCalledWith(provider);
-    expect(clearGithubShellIntegrationForProvider).toHaveBeenCalledWith(provider);
+    // Cleared off the revoke transition (not the route directly).
+    const cleared = provider === "github" ? [["github"]] : [];
+    expect(clearProviderTokenFile.mock.calls).toEqual(cleared);
+    expect(clearGithubShellIntegrationForProvider.mock.calls).toEqual(cleared);
   });
 
-  it("still 200s when the custody clear rejects (revoke completes first)", async () => {
+  it("still 200s when clearing the copies fails (revoke completes first)", async () => {
     clearProviderTokenFile.mockRejectedValueOnce(new Error("tmpfs gone"));
     const registry = await makeAuthorizedRegistry("github");
     const conn = registry.find("github")[0];
@@ -127,8 +131,8 @@ describe("OAuth teardown via /connections DELETE routes", () => {
     );
 
     expect(res.status).toBe(200);
-    // The revoke wrote the ledger before firing custody, so the disconnect
-    // stands despite the custody-clear failure (which the registry swallows).
+    // The revoke wrote the ledger before the copies were cleared, so the disconnect
+    // stands despite that failure (which the registry swallows).
     expect(registry.find("github")).toHaveLength(0);
   });
 });

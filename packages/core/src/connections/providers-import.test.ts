@@ -11,23 +11,6 @@
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 
-// The real OAuth descriptor's custody hook (added/5c) writes the tmpfs
-// token file + spawns `gh` off every authorized/revoke transition. These tests
-// exercise the ledger-import logic, not custody, so stub both custody libs to
-// keep them off the real disk / `gh` binary (which would clobber a developer's
-// real gh auth on revoke). Custody firing itself is covered in
-// registry-lifecycle.test.ts.
-rs.mock("./oauth/github-shell-integration.js", () => ({
-  syncGithubShellIntegrationForProvider: rs.fn(async () => {}),
-  clearGithubShellIntegrationForProvider: rs.fn(async () => {}),
-}));
-rs.mock("./oauth/provider-token-files.js", () => ({
-  syncOtherGithubTokenFiles: rs.fn(async () => {}),
-  githubTokenUsage: rs.fn(() => []),
-  syncProviderTokenFile: rs.fn(async () => {}),
-  clearProviderTokenFile: rs.fn(async () => {}),
-}));
-
 import { createTestDb } from "../test/db.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { OAuthProvider } from "./oauth/oauth-providers.js";

@@ -15,7 +15,8 @@ import { createTestDb } from "../test/db.js";
 import {
   uncheckedAdapter,
   CredentialRejected,
-  makeCustodyGrant,
+  copying,
+  makeCopiedGrant,
   makeFakeActor,
   makeFakeTalker,
   makePasteTalk,
@@ -394,39 +395,40 @@ describe("stopAll() awaits each transport drain", () => {
   });
 });
 
-// Custody follows grant state
+// Copies follow grant state
 //
-// The registry fires the descriptor's custody hook off grant transitions, with
+// The registry tells of each changed credential off grant transitions, with
 // no capability build involved: sync when a grant reaches authorized (fresh
 // grant, renew, boot rehydration), clear on disconnect AND on degrade. A sync
 // failure never fails the transition.
 
-describe("custody follows grant state", () => {
+describe("copies of a credential follow grant state", () => {
   it("syncs on grant with the grant's material AND profile", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, custody, userCredential } = makeCustodyGrant();
+      const { descriptor, copies, userCredential } = makeCopiedGrant();
       const registry = new ConnectionRegistry({
         repository: ledger,
         backoff: { baseMs: 1, maxMs: 1 },
       });
       registry.register(descriptor);
+      copying(registry, copies);
       const conn = await registry.connect("fake-oauth-provider");
-      // No custody before any grant is authorized.
-      expect(custody.syncs).toHaveLength(0);
+      // No copies before any grant is authorized.
+      expect(copies.syncs).toHaveLength(0);
 
       await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential(), {
         login: "octocat",
         teamId: "T1",
       });
 
-      expect(custody.syncs).toEqual([
+      expect(copies.syncs).toEqual([
         {
           material: { accessToken: "initial-user-token" },
           profile: { login: "octocat", teamId: "T1" },
         },
       ]);
-      expect(custody.clears).toBe(0);
+      expect(copies.clears).toBe(0);
     } finally {
       close();
     }
@@ -435,12 +437,13 @@ describe("custody follows grant state", () => {
   it("clears on disconnect", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, custody, userCredential } = makeCustodyGrant();
+      const { descriptor, copies, userCredential } = makeCopiedGrant();
       const registry = new ConnectionRegistry({
         repository: ledger,
         backoff: { baseMs: 1, maxMs: 1 },
       });
       registry.register(descriptor);
+      copying(registry, copies);
       const conn = await registry.connect("fake-oauth-provider");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential(), {
         login: "octocat",
@@ -448,7 +451,7 @@ describe("custody follows grant state", () => {
 
       await registry.disconnect(conn.id);
 
-      expect(custody.clears).toBe(1);
+      expect(copies.clears).toBe(1);
     } finally {
       close();
     }
@@ -457,10 +460,10 @@ describe("custody follows grant state", () => {
   it("clears on degrade (an expired credential that can't renew)", async () => {
     // A pre-expired credential over a scheme that always refuses:
     // load syncs it as it is, then the renewal pass is refused → degrades →
-    // custody clears.
+    // the copies clear.
     const { db, close } = createTestDb();
     try {
-      const { descriptor, userScheme } = makeCustodyGrant({ successCount: 0 });
+      const { descriptor, userScheme } = makeCopiedGrant({ successCount: 0 });
       const ledgerA = new DrizzleConnectionsRepository(db);
       const registryA = new ConnectionRegistry({
         repository: ledgerA,
@@ -475,19 +478,20 @@ describe("custody follows grant state", () => {
       void userScheme;
 
       // Fresh registry over the same ledger: load() finds the expired credential.
-      const { descriptor: desc2, custody: custody2 } = makeCustodyGrant({ successCount: 0 });
+      const { descriptor: desc2, copies: copies2 } = makeCopiedGrant({ successCount: 0 });
       const registryB = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db),
         backoff: { baseMs: 1, maxMs: 1 },
       });
       registryB.register(desc2);
+      copying(registryB, copies2);
       await registryB.load();
       await registryB.getRepository().settled();
-      expect(custody2.syncs).toHaveLength(1);
+      expect(copies2.syncs).toHaveLength(1);
       await registryB.renewExpiring(60_000);
 
       expect(registryB.find("fake-oauth-provider")[0].auth.grants().user).toBe("degraded");
-      expect(custody2.clears).toBe(1);
+      expect(copies2.clears).toBe(1);
     } finally {
       close();
     }
@@ -496,7 +500,7 @@ describe("custody follows grant state", () => {
   it("re-materializes on boot rehydration for an authorized grant", async () => {
     const { db, close } = createTestDb();
     try {
-      const { descriptor, userCredential } = makeCustodyGrant();
+      const { descriptor, userCredential } = makeCopiedGrant();
       const registryA = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db),
       });
@@ -506,17 +510,18 @@ describe("custody follows grant state", () => {
         teamId: "T9",
       });
 
-      // Boot: a fresh registry over the same ledger re-materializes custody in
+      // Boot: a fresh registry over the same ledger writes the copies again in
       // process (the container's tmpfs was wiped) — profile intact.
-      const { descriptor: desc2, custody: custody2 } = makeCustodyGrant();
+      const { descriptor: desc2, copies: copies2 } = makeCopiedGrant();
       const registryB = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db),
       });
       registryB.register(desc2);
+      copying(registryB, copies2);
       await registryB.load();
       await registryB.getRepository().settled();
 
-      expect(custody2.syncs).toEqual([
+      expect(copies2.syncs).toEqual([
         {
           material: { accessToken: "initial-user-token" },
           profile: { teamId: "T9" },
@@ -530,13 +535,14 @@ describe("custody follows grant state", () => {
   it("a sync failure is swallowed — it never fails the grant", async () => {
     const { ledger, close } = makeLedger();
     try {
-      const { descriptor, custody, userCredential } = makeCustodyGrant();
-      custody.nextSyncError = new Error("tmpfs gone");
+      const { descriptor, copies, userCredential } = makeCopiedGrant();
+      copies.nextSyncError = new Error("tmpfs gone");
       const registry = new ConnectionRegistry({
         repository: ledger,
         backoff: { baseMs: 1, maxMs: 1 },
       });
       registry.register(descriptor);
+      copying(registry, copies);
       const conn = await registry.connect("fake-oauth-provider");
 
       // The disk error does not propagate; the grant still lands authorized.
@@ -547,7 +553,7 @@ describe("custody follows grant state", () => {
         material: { accessToken: "rotated" },
         expiresAt: "never",
       });
-      expect(custody.syncs).toEqual([{ material: { accessToken: "rotated" }, profile: {} }]);
+      expect(copies.syncs).toEqual([{ material: { accessToken: "rotated" }, profile: {} }]);
     } finally {
       close();
     }
@@ -557,7 +563,7 @@ describe("custody follows grant state", () => {
 describe("disconnect takes back access at the platform", () => {
   async function connected(takeBack?: (grant: unknown, signal: AbortSignal) => Promise<void>) {
     const { ledger, close } = makeLedger();
-    const { descriptor, userCredential } = makeCustodyGrant();
+    const { descriptor, userCredential } = makeCopiedGrant();
     const taken: unknown[] = [];
     const registry = new ConnectionRegistry({
       repository: ledger,
@@ -632,7 +638,7 @@ describe("disconnect takes back access at the platform", () => {
   it("runs a disconnect a stop cut short again at the next boot, and a disconnect meanwhile waits for it", async () => {
     const { db, close } = createTestDb();
     try {
-      const { descriptor, custody, userCredential } = makeCustodyGrant();
+      const { descriptor, copies, userCredential } = makeCopiedGrant();
       const registryA = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db),
         backoff: { baseMs: 1, maxMs: 1 },
@@ -647,6 +653,7 @@ describe("disconnect takes back access at the platform", () => {
         },
         onDisconnect: () => Effect.never,
       });
+      copying(registryA, copies);
       const conn = await registryA.connect("fake-oauth-provider");
       await registryA.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
       expect(conn.isUnlocked("chat")).toBe(true);
@@ -655,14 +662,14 @@ describe("disconnect takes back access at the platform", () => {
       await registryA.stopAll();
       await expect(ending).rejects.toThrow("Rome stopped before the disconnect finished.");
       // The copies outside Rome went when the disconnect began.
-      expect(custody.clears).toBe(1);
+      expect(copies.clears).toBe(1);
 
       const taken: unknown[] = [];
       let release: () => void = () => {};
       const answered = new Promise<void>((resolve) => {
         release = resolve;
       });
-      const { descriptor: again, custody: custodyB } = makeCustodyGrant();
+      const { descriptor: again, copies: copiesB } = makeCopiedGrant();
       const registryB = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db),
         backoff: { baseMs: 1, maxMs: 1 },
@@ -684,6 +691,7 @@ describe("disconnect takes back access at the platform", () => {
           await answered;
         }),
       });
+      copying(registryB, copiesB);
       await registryB.load();
       registryB.startCapabilities();
       await registryB.getRepository().settled();
@@ -691,7 +699,7 @@ describe("disconnect takes back access at the platform", () => {
       const restored = registryB.get(conn.id);
       expect(restored?.auth.grants().user).toBe("unauthorized");
       expect(restored?.isUnlocked("chat")).toBe(false);
-      expect(custodyB.syncs).toEqual([]);
+      expect(copiesB.syncs).toEqual([]);
       await expect(
         registryB.giveGrant(conn.connectionKind, conn.id, "user", userCredential()),
       ).rejects.toThrow("is being disconnected");
@@ -773,7 +781,7 @@ describe("disconnect takes back access at the platform", () => {
 
   it("takes back without waiting for a renewal a rejection started, whose late answer changes nothing", async () => {
     const { ledger, close } = makeLedger();
-    const { descriptor, custody, userCredential } = makeCustodyGrant();
+    const { descriptor, copies, userCredential } = makeCopiedGrant();
     let finishRenewal: (cred: Credential) => void = () => {};
     let renewing: () => void = () => {};
     const renewalStarted = new Promise<void>((resolve) => {
@@ -810,12 +818,13 @@ describe("disconnect takes back access at the platform", () => {
         taken.push(material);
       }),
     });
+    copying(registry, copies);
     try {
       const conn = await registry.connect("fake-oauth-provider");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
       talker?.state.fault?.(new CredentialRejected());
       await renewalStarted;
-      const syncsBefore = custody.syncs.length;
+      const syncsBefore = copies.syncs.length;
 
       // No timer advances: the disconnect ends while the renewal still runs.
       expect(await registry.disconnect(conn.id)).toEqual({});
@@ -825,7 +834,7 @@ describe("disconnect takes back access at the platform", () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(registry.find("fake-oauth-provider")).toHaveLength(0);
       expect(await ledger.grantOf(conn.id)).toBeNull();
-      expect(custody.syncs).toHaveLength(syncsBefore);
+      expect(copies.syncs).toHaveLength(syncsBefore);
     } finally {
       close();
     }
@@ -833,7 +842,7 @@ describe("disconnect takes back access at the platform", () => {
 
   it("stops the connection's capabilities before the kind takes back its access", async () => {
     const { ledger, close } = makeLedger();
-    const { descriptor, userCredential } = makeCustodyGrant();
+    const { descriptor, userCredential } = makeCopiedGrant();
     const events: string[] = [];
     const registry = new ConnectionRegistry({
       repository: ledger,
@@ -867,7 +876,7 @@ describe("disconnect takes back access at the platform", () => {
 
   it("keeps a connection whose access it took back broken and stopped when the delete fails", async () => {
     const { ledger, close } = makeLedger();
-    const { descriptor, userCredential } = makeCustodyGrant();
+    const { descriptor, userCredential } = makeCopiedGrant();
     let builds = 0;
     const registry = new ConnectionRegistry({
       repository: ledger,
@@ -916,7 +925,7 @@ describe("disconnect takes back access at the platform", () => {
     actorStop?: () => void,
   ) {
     const { ledger, close } = makeLedger();
-    const { descriptor, userCredential } = makeCustodyGrant();
+    const { descriptor, userCredential } = makeCopiedGrant();
     const registry = new ConnectionRegistry({
       repository: ledger,
       backoff: { baseMs: 1, maxMs: 1 },
@@ -971,7 +980,7 @@ describe("disconnect takes back access at the platform", () => {
     }, events);
     try {
       // A new credential rebuilds the transport; the old one drains alone.
-      const { userCredential } = makeCustodyGrant();
+      const { userCredential } = makeCopiedGrant();
       await registry.giveGrant(conn.connectionKind, conn.id, "user", {
         ...userCredential(),
         material: { accessToken: "renewed-user-token" },
@@ -1028,7 +1037,7 @@ describe("disconnect takes back access at the platform", () => {
   });
   it("answers within the apps' 30s request limit when neither a transport nor the platform answers", async () => {
     const { ledger, close } = makeLedger();
-    const { descriptor, userCredential } = makeCustodyGrant();
+    const { descriptor, userCredential } = makeCopiedGrant();
     // Rome's own waits between tries: 1 and 2 s.
     const registry = new ConnectionRegistry({ repository: ledger });
     registry.register({

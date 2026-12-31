@@ -3,25 +3,11 @@
 // Shopify has installed the app. The route runs against the real start-redirect
 // and redeem helpers and a test DB, so the asserted Rome Cloud URL and the
 // pending attempt are the ones a live instance would produce. Only Rome Cloud's
-// token endpoint and the custody side effects are faked.
+// token endpoint is faked.
 
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-const { syncProviderTokenFile } = rs.hoisted(() => ({
-  syncProviderTokenFile: rs.fn(async (..._a: unknown[]) => {}),
-}));
-
-rs.mock("../../connections/oauth/provider-token-files.js", () => ({
-  syncOtherGithubTokenFiles: rs.fn(async () => {}),
-  githubTokenUsage: rs.fn(() => []),
-  syncProviderTokenFile,
-  clearProviderTokenFile: rs.fn(async (..._a: unknown[]) => {}),
-}));
-rs.mock("../../connections/oauth/github-shell-integration.js", () => ({
-  syncGithubShellIntegrationForProvider: rs.fn(async (..._a: unknown[]) => {}),
-  clearGithubShellIntegrationForProvider: rs.fn(async (..._a: unknown[]) => {}),
-}));
 rs.mock("../../access/guardian-auth-state.js", () => ({
   getGuardianAuthState: rs.fn(async () => ({
     exists: true,

@@ -17,54 +17,14 @@ import { shopifyKind } from "../shopify/kind.js";
 import type { SetupFn } from "../setup/types.js";
 import type { OAuthKind } from "./oauth-kind.js";
 import {
-  clearGithubShellIntegrationForProvider,
-  syncGithubShellIntegrationForProvider,
-} from "./github-shell-integration.js";
-import {
   connectCardLabel,
-  GITHUB_PROVIDERS,
   OAUTH_PROVIDER_DESCRIPTORS,
   type OAuthProvider,
 } from "./oauth-providers.js";
-import {
-  clearProviderTokenFile,
-  githubTokenUsage,
-  syncOtherGithubTokenFiles,
-  syncProviderTokenFile,
-} from "./provider-token-files.js";
 import { romeCloudOAuth } from "../schemes.js";
 import type { PostedEvents } from "../posted-events.js";
 import { promised } from "../promised.js";
-import type { ConnectionDescriptor, Credential, GrantCustody, ProfileRecord } from "../types.js";
-
-/**
- * Custody for a Rome Cloud-OAuth provider: the tmpfs token files and
- * the `gh`/git shell auth, both for GitHub only. The account connected first is the
- * one `gh` and `git` use. The others each have a token file beside its. The connection store calls it after each
- * committed save, so the copies follow the authorized grant. The token files come
- * first, so their readers need not wait on gh, which can take seconds to log in. A
- * throw makes the store clear the copies; clear reads the token file before
- * removing it, to log gh out only of Rome's own token.
- */
-function makeOAuthProviderCustody(provider: OAuthProvider): GrantCustody {
-  return {
-    async sync([{ material, profile }, ...others]) {
-      if (!material) await clearGithubShellIntegrationForProvider(provider);
-      await syncProviderTokenFile(provider, material ?? {});
-      if (GITHUB_PROVIDERS.has(provider)) await syncOtherGithubTokenFiles(others);
-      if (material) await syncGithubShellIntegrationForProvider(provider, material, profile);
-    },
-    async clear() {
-      await clearGithubShellIntegrationForProvider(provider);
-      await clearProviderTokenFile(provider);
-      if (GITHUB_PROVIDERS.has(provider)) await syncOtherGithubTokenFiles([]);
-    },
-    ...(GITHUB_PROVIDERS.has(provider) ? { usage: githubTokenUsage } : {}),
-  };
-}
-
-/** Both GitHub connections write the same copies. */
-const GITHUB_CUSTODY = makeOAuthProviderCustody("github");
+import type { ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 
 /** Every provider, each written in its own folder. The credential stays in Core,
  *  so approval-gated operations (mail sends, Notion trash and comments) and each
@@ -113,8 +73,7 @@ export interface OAuthProviderSetupDeps {
  *   3. `ctx.step` redeems the handoff into a credential + profile (cancellable),
  *   4. return the terminal grant — the single durable write of credential +
  *      profile lands only once the redeem proves the grant, via the manager's
- *      `registry.giveGrant` (which re-materializes the tmpfs token file + gh/git
- *      shell auth through custody). Abandoning at any point writes nothing.
+ *      `registry.giveGrant`. Abandoning at any point writes nothing.
  */
 export function makeOAuthProviderSetup(
   provider: OAuthProvider,
@@ -170,8 +129,7 @@ export function makeOAuthProviderSetup(
 }
 
 /**
- * Build one Rome Cloud-OAuth grant. GitHub also keeps grant-state-driven
- * token-file and shell custody.
+ * Build one Rome Cloud-OAuth grant.
  *
  * `setupDeps` lets the setup reach the DB, from index.ts at boot.
  */
@@ -197,7 +155,6 @@ export function makeOAuthProviderDescriptor(
     accountIdOf:
       accountIdOf ?? ((record) => (typeof record.subject === "string" && record.subject) || null),
     ...(knowsAgain ? { knowsAgain } : {}),
-    custody: GITHUB_PROVIDERS.has(provider) ? GITHUB_CUSTODY : makeOAuthProviderCustody(provider),
     // What the provider's own definition declares for once it is connected.
     ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
     ...(definition.intro ? { intro: definition.intro } : {}),

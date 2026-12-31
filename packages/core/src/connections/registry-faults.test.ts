@@ -27,7 +27,6 @@ import type {
   ConnectionDescriptor,
   ConnectionId,
   Credential,
-  GrantCustody,
   GrantName,
 } from "./types.js";
 import { RecordingStopped } from "./types.js";

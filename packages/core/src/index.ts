@@ -343,6 +343,7 @@ import { GithubWebhooks } from "./db/repositories/github-webhooks.js";
 import { githubAppInstall } from "./connections/github-app/install.js";
 import { notionPages } from "./connections/notion/pages.js";
 import { connectCardLabel, isOAuthProvider } from "./connections/oauth/oauth-providers.js";
+import { githubShellUse, keepGithubShellCopies } from "./connections/github/shell-copies.js";
 import { readGithubAccessTokenFile } from "./connections/oauth/provider-token-files.js";
 import { createLinkPreviews } from "./link-previews/index.js";
 import { COMPOSIO_SERVICES, ComposioConnections } from "./composio/index.js";
@@ -2024,6 +2025,7 @@ async function main() {
                     connectionRegistry,
                     (id) => held.all().find(({ connectionId }) => connectionId === id),
                     (id) => channelRecords.byConnection(id),
+                    githubShellUse(connectionRegistry.all()),
                   )),
                   ...(await notConnectedServices(
                     connectionRegistry,
@@ -3052,6 +3054,7 @@ async function main() {
   for (const { service } of MAILBOXES)
     mailboxReceivers.set(service, postedEvents.receiver(service));
   mailboxReceivers.set("github", githubReceiver(formerGithubUrls, postedEvents.receiver("github")));
+  keepGithubShellCopies(connectionRegistry, connectionsRepository);
   registerBuiltinConnections(connectionRegistry, {
     postedEvents,
     gatewayUrls: {

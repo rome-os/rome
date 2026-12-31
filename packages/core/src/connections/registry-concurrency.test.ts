@@ -2,7 +2,7 @@
 // (docs/design/connections-state-machine.md): two grants on one connection
 // land in the order they were asked for, connections of different groups
 // never wait for each other, and work that waits on a platform, such as a
-// renewal, holds up no turn. A gated custody sync keeps a grant's caller
+// renewal, holds up no turn. A gated copy of a credential keeps a grant's caller
 // waiting after its turn, so a competitor can be fired meanwhile.
 
 import { describe, expect, it } from "@rstest/core";
@@ -10,8 +10,9 @@ import { createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import type { ConnectionsRepository } from "./repository.js";
 import { ConnectionRegistry } from "./registry.js";
-import { makePasteTalk, renewsWith } from "./test-fixtures.js";
-import type { Credential, GrantCustody } from "./types.js";
+import type { CredentialCopies } from "./credential-copies.js";
+import { copying, makePasteTalk, renewsWith } from "./test-fixtures.js";
+import type { Credential } from "./types.js";
 
 // A macrotask flush: lets the queued mutation bodies (which run on microtasks
 // off the promise chain) reach their first awaited ledger write before we act.
@@ -19,17 +20,17 @@ function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-/** Custody whose FIRST sync parks on a test-controlled gate. A grant's caller
+/** Copies whose FIRST sync parks on a test-controlled gate. A grant's caller
  *  waits for its copies after the grant's turn, so a parked sync holds the
  *  first caller while a competitor runs. Every later sync passes straight
  *  through. */
-function makeGatedCustody(): { custody: GrantCustody; release: () => void } {
+function makeGatedCopies(): { copies: CredentialCopies; release: () => void } {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
   let gatedOnce = false;
-  const custody: GrantCustody = {
+  const copies: CredentialCopies = {
     async sync() {
       if (gatedOnce) return;
       gatedOnce = true;
@@ -37,7 +38,7 @@ function makeGatedCustody(): { custody: GrantCustody; release: () => void } {
     },
     async clear() {},
   };
-  return { custody, release };
+  return { copies, release };
 }
 
 function makeLedger(): ConnectionsRepository {
@@ -50,7 +51,7 @@ describe("one connection: grants land in the order asked", () => {
   // grant's complete outcome (the later-issued one), with no field mixing
   // and no split between the ledger row and the live in-memory credential.
   it("two grants: the later-issued one's complete outcome wins, no field mixing", async () => {
-    const { custody, release } = makeGatedCustody();
+    const { copies, release } = makeGatedCopies();
     const ledger = makeLedger();
     // Monotonic clock so the two grants stamp distinct grantedAt values:
     // connect() takes tick 1 (createdAt); each grant takes two (a createdAt
@@ -61,7 +62,8 @@ describe("one connection: grants land in the order asked", () => {
       clock: () => new Date(1000 * ++tick),
     });
     const fx = makePasteTalk();
-    registry.register({ ...fx.descriptor, custody });
+    registry.register(fx.descriptor);
+    copying(registry, copies);
     const conn = await registry.connect("fake-telegram");
 
     const first = registry.giveGrant(
@@ -103,9 +105,10 @@ describe("different groups: no connection waits for another", () => {
   it("a parked grant on one connection does not block another connection's grant", async () => {
     const fx = makePasteTalk();
     // Gate only connection A's grant.
-    const { custody, release } = makeGatedCustody();
+    const { copies, release } = makeGatedCopies();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register({ ...fx.descriptor, custody });
+    registry.register(fx.descriptor);
+    copying(registry, copies);
     registry.register({ ...fx.descriptor, connectionKind: "fake-signal" });
     const connA = await registry.connect("fake-telegram");
     const connB = await registry.connect("fake-signal");
