@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, rmSync, rmdirSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { githubGrantProfileSchema, type GithubGrantProfile } from "../connections/github/kind.js";
+import type { Account } from "../connections/types.js";
 import { DrizzleConnectionsRepository } from "../connections/index.js";
 import { readGithubAccessTokenFile } from "../connections/oauth/provider-token-files.js";
 import { createLogger } from "../logger.js";
@@ -421,12 +421,10 @@ async function fetchCheckout(dir: string, url: string, branch: string): Promise<
   await tryGit(dir, ["branch", `--set-upstream-to=origin/${branch}`, branch]);
 }
 
-/** Read the default GitHub account's non-secret profile from the connections store — the
- * grant outcome (login/display name/email) recorded alongside the credential.
- * Null when no GitHub connection exists or the grant carries no profile. A
- * degraded grant keeps the profile of the grant that degraded, so the last
- * known identity survives. */
-async function readGithubGrantProfile(db: DrizzleDb): Promise<GithubGrantProfile | null> {
+/** Read the default GitHub account from the connections store. Undefined
+ * when no GitHub connection exists or its sign-in said no account. A degraded
+ * grant keeps its account, so the last known identity survives. */
+async function readGithubAccount(db: DrizzleDb): Promise<Account | undefined> {
   // Either GitHub connection names the guardian: the whole account, or by
   // repository through Rome's GitHub App. Of several accounts it is the one
   // connected first, whose token `getToken` reads.
@@ -435,25 +433,21 @@ async function readGithubGrantProfile(db: DrizzleDb): Promise<GithubGrantProfile
       (c.connectionKind === "github" || c.connectionKind === "github_app") &&
       c.grant.state !== "unauthorized",
   );
-  if (!connection) return null;
-  const grant = connection.grant;
-  // Re-run GitHub's own parse on the stored record — a record that no longer
-  // matches the schema fails loudly here, never a silently wrong committer.
-  return grant.profile ? githubGrantProfileSchema.parse(grant.profile) : null;
+  return connection?.grant.account;
 }
 
 /** The git committer identity for GitHub commits, derived from the connected
- * grant's profile with a generic fallback for every missing field: name is
+ * account with a generic fallback for every missing field: name is
  * login → display name → "Rome"; email is email → login-based noreply →
  * "rome@localhost". */
 export async function githubCommitterIdentity(
   db: DrizzleDb,
 ): Promise<{ name: string; email: string }> {
-  const profile = await readGithubGrantProfile(db);
-  const name = profile?.login || profile?.displayName || "Rome";
+  const account = await readGithubAccount(db);
+  const name = account?.handle || account?.displayName || "Rome";
   const email =
-    profile?.email ||
-    (profile?.login ? `${profile.login}@users.noreply.github.com` : "rome@localhost");
+    account?.email ||
+    (account?.handle ? `${account.handle}@users.noreply.github.com` : "rome@localhost");
   return { name, email };
 }
 

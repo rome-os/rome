@@ -86,7 +86,7 @@ describe("ConnectionStore", () => {
 
       await registry.getRepository().update(conn.id, (current) => ({
         ...current,
-        grant: { ...current.grant, account: { platform: "fake-telegram", accountId: "1" } },
+        grant: { ...current.grant, reaches: { platform: "fake-telegram", accountId: "1" } },
       }));
 
       expect(copies.syncs).toHaveLength(1);

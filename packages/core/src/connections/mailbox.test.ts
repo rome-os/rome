@@ -160,7 +160,7 @@ describe("requests still routed by their headers", () => {
 });
 
 describe("the connection that reaches an account a path names", () => {
-  const PROFILE = { botUserId: "U2" };
+  const ACCOUNT = { id: "U2", name: "Rome" };
   const descriptor = {
     connectionKind: "k",
     accountIdOf: (p: { botUserId?: string }) => p.botUserId,
@@ -194,8 +194,8 @@ describe("the connection that reaches an account a path names", () => {
       holderOf: () => null,
       heldWithoutAccount: async () =>
         [
-          { custody: "other-kind", state: "authorized", profile: PROFILE },
-          { custody: "c2", state: "authorized", profile: PROFILE },
+          { custody: "other-kind", state: "authorized", account: ACCOUNT },
+          { custody: "c2", state: "authorized", account: ACCOUNT },
         ] as never,
     };
     const holderOf = accountHolder(store, kindRegistry(["c1", "c2"]), "k");

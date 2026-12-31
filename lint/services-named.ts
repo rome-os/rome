@@ -59,10 +59,6 @@ const WORDS: Readonly<Record<string, RegExp>> = {
 /** The lines that still name a service, without their indent. This list only gets shorter: a
  *  new entry needs a change to rome-os/rome#4387 first. */
 const NAMED: Readonly<Record<string, readonly string[]>> = {
-  "connection.ts": [
-    "*  Feishu app's domain, which `platformOf` reads. */",
-    "*  Feishu grant from before profiles names its domain only in its material. */",
-  ],
   "platform.ts": ["/** The domain a grant's profile names, which `platformOf` reads for a Feishu"],
 };
 

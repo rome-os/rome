@@ -112,6 +112,7 @@ function run(name: string, args: Record<string, unknown>) {
       id: gmailId,
       connectionKind: "google",
       reader: oauthKindOf("google").mailReader!,
+      account: { email: "Me@x.io" },
     },
     {
       id: "outlook",
@@ -133,7 +134,6 @@ function run(name: string, args: Record<string, unknown>) {
     getDescriptor: (kind: string) => ({
       label: kind === "google" ? "Gmail" : "Outlook",
     }),
-    grantOf: async () => ({ profile: { email: "Me@x.io" } }),
   } as unknown as ConnectionRegistry);
   return actions.get(name)!.execute(args);
 }

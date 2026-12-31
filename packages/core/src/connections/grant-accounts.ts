@@ -9,7 +9,7 @@ const log = createLogger("connections");
 
 /**
  * Record the account each held grant reaches, for the boot pass. A grant
- * granted before grants named their account holds a profile and no account.
+ * granted before grants named their account holds an account and reaches none.
  * The oldest connection keeps an account two connections reach, and the other
  * grant is logged and left without one, as is a grant the store refuses.
  * Answers how many grants it recorded.
@@ -20,11 +20,10 @@ export async function recordGrantAccounts(
   const store = registry.getRepository();
   let recorded = 0;
   for (const conn of await store.all()) {
-    const descriptor = registry.getDescriptor(conn.connectionKind);
-    if (!descriptor) continue;
+    if (!registry.getDescriptor(conn.connectionKind)) continue;
     const grant = conn.grant;
-    if (grant.account || grant.state === "unauthorized") continue;
-    const account = reachedAccount(descriptor, grant);
+    if (grant.reaches || grant.state === "unauthorized") continue;
+    const account = reachedAccount(conn.connectionKind, grant);
     if (!account) continue;
     try {
       const other = await store.reaching(account, conn.id);
@@ -34,7 +33,7 @@ export async function recordGrantAccounts(
       }
       await store.update(conn.id, (current) => ({
         ...current,
-        grant: { ...current.grant, account },
+        grant: { ...current.grant, reaches: account },
       }));
       recorded++;
     } catch (error) {

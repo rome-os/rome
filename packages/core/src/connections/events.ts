@@ -4,7 +4,7 @@ import type { DrizzleTx } from "../db/index.js";
 import type { ConnectOrigin } from "./connect-origins.js";
 import type { GrantAccount } from "./grant.js";
 import type { ConnectionRecord } from "./repository.js";
-import type { ConnectionId, ProfileRecord } from "./types.js";
+import type { Account, ConnectionId, ProfileRecord } from "./types.js";
 
 /** The connection an event is about, by identity and kind. */
 export interface ConnectionRef {
@@ -16,13 +16,12 @@ export interface ConnectionRef {
  *  it, so whatever another context records for it commits or rolls back with
  *  the connection.
  *
- *  - `connected`: the connection was saved for the first time. `profile` and
- *    `account` are the grant's, and absent when it was minted holding no grant;
+ *  - `connected`: the connection was saved for the first time. `profile`,
+ *    `account` and `reaches` are the grant's, and absent when it was minted holding no grant;
  *    `granted` says it holds one. `origin` is where the connect started,
  *    when the grant came from a setup.
  *  - `fixed`: a grant replaced the grant of a connection that already
- *    existed. `profile` is the new grant's profile, and `account` the account
- *    it reaches, when it names one, and `origin` as for `connected`.
+ *    existed. `profile`, `account`, `reaches` and `origin` as for `connected`.
  *  - `broken`: the platform stopped accepting the grant. The connection keeps
  *    its account, and Rome neither hears nor speaks through it until a fix.
  *  - `revoked`: the connection's grant was revoked, so it reaches no account
@@ -33,7 +32,8 @@ export type ConnectionEvent =
       kind: "connected";
       connection: ConnectionRecord;
       profile?: ProfileRecord;
-      account?: GrantAccount;
+      account?: Account;
+      reaches?: GrantAccount;
       granted?: true;
       origin?: ConnectOrigin;
     }
@@ -41,7 +41,8 @@ export type ConnectionEvent =
       kind: "fixed";
       connection: ConnectionRef;
       profile?: ProfileRecord;
-      account?: GrantAccount;
+      account?: Account;
+      reaches?: GrantAccount;
       origin?: ConnectOrigin;
     }
   | { kind: "broken"; connection: ConnectionRef; reason: string }

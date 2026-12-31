@@ -10,7 +10,7 @@
 import { and, asc, eq, getTableColumns, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import type { DrizzleDb, DrizzleTx, SqliteExec } from "../db/index.js";
 import { connectionGrants, connections } from "../db/schema/system.js";
-import type { ConnectionId, ProfileRecord, SecretRecord } from "./types.js";
+import type { Account, ConnectionId, ProfileRecord, SecretRecord } from "./types.js";
 import {
   type GrantAccount,
   type GrantRecord,
@@ -43,8 +43,9 @@ function rowToGrant(row: GrantRow): GrantRecord {
   };
   if (row.credential !== null) rec.credential = reviveCredential(row.credential);
   if (row.profile !== null) rec.profile = row.profile as ProfileRecord;
+  if (row.account !== null) rec.account = row.account as Account;
   if (row.platform !== null && row.accountId !== null) {
-    rec.account = { platform: row.platform, accountId: row.accountId };
+    rec.reaches = { platform: row.platform, accountId: row.accountId };
   }
   if (row.grantedAt !== null) rec.grantedAt = row.grantedAt;
   if (row.grantEpoch !== null) rec.grantEpoch = row.grantEpoch;
@@ -79,8 +80,9 @@ function grantColumns(value: GrantValue) {
     state: value.state,
     credential: value.credential ?? null,
     profile: value.profile ?? null,
-    platform: value.account?.platform ?? null,
-    accountId: value.account?.accountId ?? null,
+    account: value.account ?? null,
+    platform: value.reaches?.platform ?? null,
+    accountId: value.reaches?.accountId ?? null,
     grantedAt: value.grantedAt ?? null,
     grantEpoch: value.grantEpoch ?? null,
     lastRenewedAt: value.lastRenewedAt ?? null,
@@ -227,7 +229,7 @@ export class DrizzleConnectionsRepository implements ConnectionsRepository {
       .where(
         and(
           isNull(connectionGrants.accountId),
-          isNotNull(connectionGrants.profile),
+          isNotNull(connectionGrants.account),
           ne(connectionGrants.state, "unauthorized"),
           exceptId === undefined ? undefined : ne(connectionGrants.custody, exceptId),
         ),

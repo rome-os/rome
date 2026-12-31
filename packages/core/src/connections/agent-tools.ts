@@ -16,7 +16,6 @@ import { disconnectConnection } from "./disconnect.js";
 import type { GithubAppInstall } from "./github-app/install.js";
 import type { ConnectionMessaging } from "./held-messaging.js";
 import { type CommunityListing, holdsInstallation } from "./kind-mount.js";
-import { accountNameOf } from "./held-connections.js";
 import type { ListedSpace } from "./messaging/spaces.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { SetupManager } from "./setup/manager.js";
@@ -301,8 +300,7 @@ function accountName(
     (other) => other.id !== null && other.id !== c.id && other.connectionKind === c.connectionKind,
   );
   const connection = several && registry.all().find((each) => each.id === c.id);
-  const descriptor = registry.getDescriptor(c.connectionKind);
-  const called = connection && descriptor && accountNameOf(descriptor, connection.profile);
+  const called = connection && connection.account?.name;
   if (called) return called;
   for (const display of Object.values(c.display)) {
     const name = display?.displayName ?? display?.handle ?? display?.email;

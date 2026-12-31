@@ -100,23 +100,21 @@ export function accountUrlOf(endpoint: string, accountId: string): string {
 
 /** The connection of `kind` that reaches an account, by the account the
  *  store records for each grant. A grant the boot pass left without one
- *  (grant-accounts.ts) names its account only in its profile, so those grants
+ *  (grant-accounts.ts) names it only in what its sign-in said, so those grants
  *  alone are read when the store records no connection for the account. */
 export function accountHolder(
   store: Pick<DrizzleConnectionsRepository, "holderOf" | "heldWithoutAccount">,
-  registry: Pick<ConnectionRegistry, "find" | "getDescriptor">,
+  registry: Pick<ConnectionRegistry, "find">,
   kind: string,
 ): (accountId: string) => Promise<ConnectionId | null> {
   return async (accountId) => {
     const account = { platform: platformOf(kind), accountId };
     const holder = store.holderOf(account);
     if (holder !== null) return holder;
-    const descriptor = registry.getDescriptor(kind);
-    if (!descriptor) return null;
     const ofKind = new Set(registry.find(kind).map((conn) => conn.id));
     for (const record of await store.heldWithoutAccount()) {
       if (!ofKind.has(record.custody)) continue;
-      const reached = reachedAccount(descriptor, record);
+      const reached = reachedAccount(kind, record);
       if (reached && sameAccount(reached, account)) return record.custody;
     }
     return null;

@@ -52,7 +52,6 @@ describe("the connections header", () => {
           kind === "google"
             ? { label: "Gmail", agentSummary: "Reads mail. It cannot delete mail." }
             : { label: "Telegram" },
-        grantOf: async () => null,
       },
       (id) => (id === "c1" ? { service: "gmail", account: "ann@example.com" } : undefined),
     );
@@ -160,16 +159,17 @@ describe("the connections header", () => {
         { id: "c1", connectionKind: "github_app", state: () => "working" as const },
         { id: "c2", connectionKind: "google", state: () => null },
         { id: "c3", connectionKind: "agents", state: () => "working" as const },
-        { id: "c4", connectionKind: "microsoft", state: () => "broken" as const },
+        {
+          id: "c4",
+          connectionKind: "microsoft",
+          account: { email: "ann@example.com", displayName: "Ann" },
+          state: () => "broken" as const,
+        },
       ],
       getDescriptor: (kind: string) =>
         kind === "microsoft"
-          ? {
-              label: "Outlook",
-              reviveProfile: () => ({ email: "ann@example.com", displayName: "Ann" }),
-            }
+          ? { label: "Outlook" }
           : { label: kind === "github_app" ? "GitHub" : kind },
-      grantOf: async () => ({ profile: {} }),
     };
     expect(await registryServices(registry)).toEqual([
       { kind: "github_app", label: "GitHub", state: "working", account: null },
@@ -190,12 +190,10 @@ describe("the connections header", () => {
             ids.map((id) => ({
               id,
               connectionKind: channels[id].platform,
+              account: { handle: id },
               state: () => "working" as const,
             })),
-          getDescriptor: () => ({
-            reviveProfile: ({ name }: { name: string }) => ({ handle: name }),
-          }),
-          grantOf: async (id) => ({ profile: { name: id } }),
+          getDescriptor: () => ({}),
         },
         undefined,
         (id) => channels[id],
@@ -224,7 +222,6 @@ describe("the connections header", () => {
             state: () => "working" as const,
           })),
         getDescriptor: () => ({ label: "GitHub" }),
-        grantOf: async () => null,
       },
       (account) => ({ service: "github", account }),
       undefined,
@@ -238,20 +235,18 @@ describe("the connections header", () => {
     );
   });
 
-  it("keeps a connection whose stored profile its kind no longer reads, with no account", async () => {
+  it("keeps a connection whose sign-in said no name, with no account", async () => {
     const registry = {
       all: () => [
-        { id: "c1", connectionKind: "google", state: () => "working" as const },
-        { id: "c2", connectionKind: "github_app", state: () => "working" as const },
-      ],
-      getDescriptor: (kind: string) => ({
-        label: kind === "google" ? "Gmail" : "GitHub",
-        reviveProfile: () => {
-          if (kind === "google") throw new Error("profile does not match its schema");
-          return { handle: "ann" };
+        { id: "c1", connectionKind: "google", account: {}, state: () => "working" as const },
+        {
+          id: "c2",
+          connectionKind: "github_app",
+          account: { handle: "ann" },
+          state: () => "working" as const,
         },
-      }),
-      grantOf: async () => ({ profile: {} }),
+      ],
+      getDescriptor: (kind: string) => ({ label: kind === "google" ? "Gmail" : "GitHub" }),
     };
     expect(await registryServices(registry)).toEqual([
       { kind: "github_app", label: "GitHub", state: "working", account: "ann" },

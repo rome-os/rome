@@ -149,7 +149,7 @@ describe("two Slack workspaces on one Rome", () => {
           // The first is on the kind's name, as one connected by an older Rome is.
           records.claim(
             tx,
-            { ...event.connection, account: event.account },
+            { ...event.connection, account: event.reaches },
             event.connection.createdAt,
             { id: firstChannel },
           );

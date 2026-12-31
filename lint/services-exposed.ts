@@ -12,12 +12,11 @@ const WHOLE_SERVICE = /\b(?:getDescriptor|ConnectionDescriptor)\b/;
  *  rome-os/rome#4387 empties the list. */
 const EXPOSED: Readonly<Record<string, number>> = {
   "api/offered-kinds.ts": 5,
-  "api/routes/connections.ts": 13,
+  "api/routes/connections.ts": 10,
   "api/routes/setups.ts": 1,
-  "chats/accounts/own-account-profiles.ts": 5,
   "chats/connected-accounts/connection-ports.ts": 1,
   "core/connections-header.ts": 6,
-  "index.ts": 6,
+  "index.ts": 3,
 };
 
 /** The files under `coreDir` that take a service whole on more lines than `listed` says, and

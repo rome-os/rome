@@ -10,7 +10,7 @@
 //     a new epoch; renewal retains that epoch. The capabilities' own state
 //     belongs to the epoch.
 
-import type { GrantState, ProfileRecord, SecretRecord } from "./types.js";
+import type { Account, GrantState, ProfileRecord, SecretRecord } from "./types.js";
 
 /** The persisted form of a `Credential`: the secret record, verbatim, beside
  *  what the runtime reads of it. */
@@ -20,8 +20,7 @@ export interface PersistedCredential {
   scopes?: readonly string[];
 }
 
-/** The account a grant reaches: its platform and the platform's own id for it,
- *  read from the grant's profile when access was given. */
+/** The account a grant reaches, by its platform and the platform's own id for it. */
 export interface GrantAccount {
   platform: string;
   accountId: string;
@@ -40,10 +39,13 @@ export interface GrantRecord {
    *  SAME update as `credential` — never through a separate setter. Absent until
    *  a grant supplies one; degrade preserves it (no wipe), revoke clears it. */
   profile?: ProfileRecord;
-  /** The account the profile names, written in the same update as the profile
-   *  and cleared with it. Absent when the profile names none. At most one grant
-   *  in any state but "unauthorized" reaches an account. */
-  account?: GrantAccount;
+  /** The account the sign-in said, written in the same update as the credential
+   *  and cleared with it. Every reader of an account reads this. */
+  account?: Account;
+  /** What keeps one account to one connection: at most one grant in any state
+   *  but "unauthorized" reaches an account. Absent when the account has no id,
+   *  and where another connection already reached it. */
+  reaches?: GrantAccount;
   /** When the last grant filled this grant. Retained through `revoke()`. */
   grantedAt?: Date;
   /** Opaque identity of the authority that filled this grant. App access
