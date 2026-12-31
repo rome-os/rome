@@ -19,9 +19,9 @@ describe("ConnectionStore", () => {
       const told: unknown[] = [];
       const store = new ConnectionStore(
         new DrizzleConnectionsRepository(db.db),
-        async (kinds) => told.push(kinds),
         createLogger("test"),
       );
+      store.onCredentialsChanged(new Set(["fake-telegram"]), async () => void told.push("told"));
       const connection = {
         id: "c1",
         connectionKind: "fake-telegram",
@@ -143,7 +143,29 @@ describe("ConnectionStore", () => {
     }
   });
 
-  it("loads without waiting for a kind's copy to be written", async () => {
+  it("waits for every listener of a kind, also after one has failed", async () => {
+    const db = createTestDb();
+    try {
+      const store = new ConnectionStore(
+        new DrizzleConnectionsRepository(db.db),
+        createLogger("test"),
+      );
+      const heard: string[] = [];
+      store.onCredentialsChanged(new Set(["one"]), async () => {
+        throw new Error("failed");
+      });
+      store.onCredentialsChanged(new Set(["one"]), async () => {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        heard.push("one");
+      });
+      await store.restore(["one"]);
+      expect(heard).toEqual(["one"]);
+    } finally {
+      db.close();
+    }
+  });
+
+  it("loads, and connects another kind, without waiting for a kind's copy to be written", async () => {
     const db = createTestDb();
     try {
       const first = new ConnectionRegistry({
@@ -158,10 +180,13 @@ describe("ConnectionStore", () => {
       });
       // A copy whose tool never answers, as `gh` checking a token on a cut network.
       second.register(makePasteTalk().descriptor);
+      second.register({ ...makePasteTalk().descriptor, connectionKind: "other" });
       copying(second, { sync: () => new Promise<void>(() => {}), clear: async () => {} });
       await second.load();
 
       expect(second.find("fake-telegram")[0].auth.grants().bot).toBe("authorized");
+      const other = await second.giveGrant("other", undefined, "bot", credential);
+      await second.disconnect(other.id);
     } finally {
       db.close();
     }

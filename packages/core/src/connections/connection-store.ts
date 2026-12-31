@@ -7,9 +7,13 @@ import type { GrantAccount } from "./grant.js";
 import type { ConnectionsRepository, StoredConnection } from "./repository.js";
 import type { ConnectionId, SecretRecord } from "./types.js";
 
-/** Hears of the kinds whose connections were given, lost or changed a credential, once that
- *  is saved. A grant's or a disconnect's caller waits for it. */
-export type CredentialsChanged = (kinds: ReadonlySet<string>) => Promise<unknown>;
+/** One who hears that a connection of `kinds` was given, lost or changed a credential. */
+interface CredentialListener {
+  readonly kinds: ReadonlySet<string>;
+  readonly heard: () => Promise<void>;
+  /** Settles once it has dealt with all it was told. */
+  last: Promise<void>;
+}
 
 /**
  * Connections as the registry keeps them: the repository, plus who is told of a changed
@@ -27,14 +31,18 @@ export class ConnectionStore implements ConnectionsRepository {
    *  broken. Only a save or removal that gives, changes or ends one is
    *  told. */
   private readonly seen = new Map<ConnectionId, { kind: string; held: boolean }>();
-  /** Settles once all that was told of a kind has been dealt with. */
-  private readonly told = new Map<string, Promise<void>>();
+  private readonly listeners: CredentialListener[] = [];
 
   constructor(
     private readonly repository: ConnectionsRepository,
-    private readonly credentialsChanged: CredentialsChanged,
     private readonly log: Logger,
   ) {}
+
+  /** Tells `heard`, once at a time, of each credential of `kinds` given, changed or ended.
+   *  Whoever changed it waits for `heard`. */
+  onCredentialsChanged(kinds: ReadonlySet<string>, heard: () => Promise<void>): void {
+    this.listeners.push({ kinds, heard, last: Promise.resolve() });
+  }
 
   async all(): Promise<StoredConnection[]> {
     const stored = await this.repository.all();
@@ -111,12 +119,12 @@ export class ConnectionStore implements ConnectionsRepository {
 
   /** Settles once all that was told so far has been dealt with. */
   async settled(): Promise<void> {
-    await Promise.all(this.told.values());
+    await Promise.all(this.listeners.map(({ last }) => last));
   }
 
   /** Settles once all that was told of `connectionKind` so far has been dealt with. */
   async settledFor(connectionKind: string): Promise<void> {
-    await this.told.get(connectionKind);
+    await Promise.all(this.hearing(new Set([connectionKind])).map(({ last }) => last));
   }
 
   private see(connection: StoredConnection): void {
@@ -145,21 +153,21 @@ export class ConnectionStore implements ConnectionsRepository {
     }
   }
 
+  private hearing(kinds: ReadonlySet<string>): CredentialListener[] {
+    return this.listeners.filter((listener) => [...kinds].some((kind) => listener.kinds.has(kind)));
+  }
+
   private async tell(kinds: ReadonlySet<string>): Promise<void> {
-    if (kinds.size === 0) return;
-    const dealtWith = this.credentialsChanged(kinds).catch((err: unknown) =>
-      this.log.warn("a changed credential was not dealt with", {
-        error: err instanceof Error ? err.message : String(err),
+    await Promise.all(
+      this.hearing(kinds).map((listener) => {
+        listener.last = listener.last.then(listener.heard).catch((err: unknown) =>
+          this.log.warn("a changed credential was not dealt with", {
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+        return listener.last;
       }),
     );
-    for (const kind of kinds) {
-      const before = this.told.get(kind);
-      this.told.set(
-        kind,
-        dealtWith.then(() => before),
-      );
-    }
-    await dealtWith;
   }
 }
 

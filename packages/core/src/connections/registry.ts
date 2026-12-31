@@ -15,7 +15,7 @@ import type { ServiceClient } from "./service-adapter.js";
 import { receiveOn, type Settled, settled } from "./actor/messaging-client.js";
 import { promised } from "./promised.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
-import { ConnectionStore, type CredentialsChanged } from "./connection-store.js";
+import { ConnectionStore } from "./connection-store.js";
 import { type GrantAccount, type GrantValue, NO_GRANT, type PersistedCredential } from "./grant.js";
 import {
   type Action,
@@ -260,7 +260,6 @@ export class ConnectionRegistry {
     chat: [],
     act: [],
   };
-  private readonly credentialHandlers: CredentialsChanged[] = [];
   private readonly clientHandlers: Array<(id: ConnectionId) => void> = [];
   private receiver:
     | ((connection: Connection, message: Message) => Effect.Effect<void, Error>)
@@ -281,11 +280,7 @@ export class ConnectionRegistry {
 
   constructor(deps: ConnectionRegistryDeps) {
     this.log = deps.logger ?? createLogger("connections");
-    this.store = new ConnectionStore(
-      deps.repository,
-      (kinds) => Promise.all(this.credentialHandlers.map((handler) => handler(kinds))),
-      this.log,
-    );
+    this.store = new ConnectionStore(deps.repository, this.log);
     this.clock = deps.clock ?? (() => new Date());
     this.backoff = deps.backoff ?? DEFAULT_BACKOFF;
     this.sleep = deps.sleep ?? defaultSleep;
@@ -338,7 +333,7 @@ export class ConnectionRegistry {
    *  skipped), builds capabilities for grants that are live, and fires
    *  onUnlocked for each. Load reads only the store: an expired credential
    *  loads as authorized, and the renewal pass renews or breaks it. The
-   *  handlers of `onCredentialsChanged` are told of every kind beside it, and
+   *  listeners of `onCredentialsChanged` are told beside it, and
    *  load never waits for them. */
   async load(options: { deferCapabilities?: boolean } = {}): Promise<void> {
     this.capabilityActivationPaused = options.deferCapabilities ?? false;
@@ -918,11 +913,11 @@ export class ConnectionRegistry {
     if (this.receiver) await settled(this.receiver(connection, message));
   }
 
-  /** Tells `handler` the kinds of the connections whose credential was given, changed or
-   *  ended, once that is saved, and all of them at {@link load}. The caller of a grant or a
+  /** Calls `heard`, once at a time, after a credential of a connection of `kinds` that was
+   *  given, changed or ended is saved, and at {@link load}. The caller of a grant or a
    *  disconnect waits for it. */
-  onCredentialsChanged(handler: CredentialsChanged): void {
-    this.credentialHandlers.push(handler);
+  onCredentialsChanged(kinds: ReadonlySet<string>, heard: () => Promise<void>): void {
+    this.store.onCredentialsChanged(kinds, heard);
   }
 
   /** Hears of a connection each time what it acts through is replaced or ends. */

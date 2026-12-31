@@ -24,10 +24,10 @@ export interface CredentialCopies {
 }
 
 /**
- * Keeps `copies` in step with what the connections of `kinds` hold, one write at a time.
- * Call it before the registry loads, which writes them again where a restart wiped them.
- * Copies that fail to be written are cleared, so they never show an older credential. The
- * next change or boot writes them again.
+ * Keeps `copies` in step with what the connections of `kinds` hold. Call it before the
+ * registry loads, which writes them again where a restart wiped them. Copies that fail to be
+ * written are cleared, so they never show an older credential. The next change or boot writes
+ * them again.
  */
 export function keepCopies(
   registry: Pick<ConnectionRegistry, "onCredentialsChanged">,
@@ -35,10 +35,9 @@ export function keepCopies(
   kinds: ReadonlySet<string>,
   copies: CredentialCopies,
 ): void {
-  let last = Promise.resolve();
   /** The copies were removed and not written since. */
   let cleared = false;
-  const bringInStep = async () => {
+  registry.onCredentialsChanged(kinds, async () => {
     try {
       const accounts = (await saved.all()).flatMap(({ connectionKind, grant }) =>
         // A broken one has no copy, and still decides which account comes first.
@@ -63,9 +62,5 @@ export function keepCopies(
       });
       await copies.clear().catch(() => {});
     }
-  };
-  registry.onCredentialsChanged((changed) => {
-    if ([...changed].some((kind) => kinds.has(kind))) last = last.then(bringInStep);
-    return last;
   });
 }
