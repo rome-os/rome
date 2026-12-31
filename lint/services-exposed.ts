@@ -17,7 +17,6 @@ const EXPOSED: Readonly<Record<string, number>> = {
   "chats/connected-accounts/connection-ports.ts": 1,
   "core/connections-header.ts": 6,
   "index.ts": 3,
-  "wiring/boot.ts": 1,
 };
 
 /** The files under `coreDir` that take a service whole on more lines than `listed` says, and

@@ -23,7 +23,6 @@ export interface OAuthKind {
   knowsAgain?: ConnectionDescriptor["knowsAgain"];
   /** Asks what the provider needs before the guardian can be sent to it. */
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
-  oldCalls?: ConnectionDescriptor["oldCalls"];
   serviceId: NonNullable<ConnectionDescriptor["serviceId"]>;
   agentSummary: ConnectionDescriptor["agentSummary"];
   /** The service its accounts' tools are of. */

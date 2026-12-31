@@ -269,19 +269,6 @@ describe.each(
     await expect(on(ids.first)).rejects.toMatchObject({ reason: "not_connected" });
   });
 
-  it.each(service.old ?? [])("a call saved as $saved.name reaches the same account", async ({
-    saved,
-    now,
-  }) => {
-    const { connect, descriptor, run } = rome();
-    const { connection: _connection, ...current } = descriptor.oldCalls![saved.name](saved.args);
-    expect(current).toEqual(now);
-    await connect("first");
-    if (now.account !== undefined) await connect("second");
-    await run(current);
-    expect(service.isFrom(asked.at(-1)!, "first")).toBe(true);
-  });
-
   it.runIf(service.approved !== undefined)(
     "a tool with approval runs once for each approval of the account and the call",
     async () => {

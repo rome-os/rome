@@ -25,19 +25,6 @@ export const gmailCase: ServiceCase = {
   },
   connectWith: "connect_service",
   // Those that named a connection are in tools.test.ts.
-  old: [
-    {
-      saved: {
-        name: "core:gmail_read",
-        args: {
-          host: "gmail.googleapis.com",
-          path: "/gmail/v1/users/me/messages",
-          query: { q: "x" },
-        },
-      },
-      now: { tool: "read", args: { path: "/gmail/v1/users/me/messages", query: { q: "x" } } },
-    },
-  ],
   answers: () =>
     Response.json({
       // Each call reads what it needs of the one answer.

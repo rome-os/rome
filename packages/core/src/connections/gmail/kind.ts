@@ -16,18 +16,6 @@ const schema = z
   })
   .strict();
 
-/** An old call that depended on the mailbox named its connection, which only ever
- *  reaches one account, whichever of its addresses `from` gave. Without one the
- *  address decides. Gmail's own host is the only one a call may reach. */
-const to =
-  (tool: string) =>
-  ({ connectionId, host: _host, ...args }: Record<string, unknown>) => ({
-    tool,
-    ...(typeof connectionId === "string" ? { connection: connectionId } : {}),
-    ...(typeof args.from === "string" ? { account: args.from } : {}),
-    args,
-  });
-
 export const gmailKind: OAuthKind = {
   grant: "user",
   profile: accountProfile(schema, (profile) => ({
@@ -43,9 +31,4 @@ export const gmailKind: OAuthKind = {
   adapter: gmail,
   mailReader: gmailReader,
   address: GMAIL_ADDRESS,
-  oldCalls: {
-    "core:gmail_read": to("read"),
-    "core:gmail_download_attachment": to("download"),
-    "core:gmail_send": to("send"),
-  },
 };

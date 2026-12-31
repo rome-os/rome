@@ -24,15 +24,6 @@ export const notionCase: ServiceCase = {
     invalid: { operation: "reply", discussionId: "not-an-id", comment: "Yes." },
   },
   connectWith: "connect_service",
-  old: [
-    {
-      saved: {
-        name: "core:notion_call",
-        args: { host: "api.notion.com", path: "/v1/search", method: "POST" },
-      },
-      now: { tool: "call", args: { path: "/v1/search", method: "POST" } },
-    },
-  ],
   answers: () => Response.json({ object: "page" }),
   refusesSignIn: () => Response.json({ code: "unauthorized" }, { status: 401 }),
   isFrom: ({ url, headers }, which) =>

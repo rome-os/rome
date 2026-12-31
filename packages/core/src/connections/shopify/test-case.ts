@@ -20,19 +20,6 @@ export const shopifyCase: ServiceCase = {
     },
   },
   connectWith: "connect_service",
-  old: [
-    {
-      saved: {
-        name: "system:call_shopify",
-        args: { host: domain("first"), path: "/admin/api/2026-10/graphql.json", method: "POST" },
-      },
-      now: {
-        account: domain("first"),
-        tool: "call",
-        args: { path: "/admin/api/2026-10/graphql.json", method: "POST" },
-      },
-    },
-  ],
   answers: () => Response.json({ data: { shop: { name: "Acme" } } }),
   refusesSignIn: () => Response.json({ errors: "Invalid API key" }, { status: 401 }),
   isFrom: ({ url, headers }, which) =>

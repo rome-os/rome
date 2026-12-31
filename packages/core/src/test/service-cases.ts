@@ -37,12 +37,6 @@ export interface ServiceCase {
   };
   /** What an agent is told to use when it is not connected. */
   connectWith: "connect_service" | "settings";
-  /** Calls a routine may have saved under the names from before accounts had
-   *  tools, each with what it is now. */
-  old?: readonly {
-    saved: { name: string; args: Record<string, unknown> };
-    now: SampleCall & { account?: string };
-  }[];
   answers(): Response;
   refusesSignIn(): Response;
   /** Whether the service took this request as one from the account. */

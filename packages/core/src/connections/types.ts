@@ -21,7 +21,6 @@ import type {
   RenewalUnavailable,
 } from "./errors.js";
 import type { ServiceAdapter, ServiceTool, ToolResult, ServiceClient } from "./service-adapter.js";
-import type { OldCalls } from "./connection-layer/old-calls.js";
 import type { Message } from "./messaging/message.js";
 import type { AccountStatus, AnyMessagingClient } from "./messaging/adapter.js";
 import type { Pull } from "./pull.js";
@@ -432,10 +431,6 @@ interface KindDeclaration {
    *  `signedIn`, is the same account all the same. For a kind that came to read
    *  the id from something else, so an account connected before is known again. */
   knowsAgain?(recorded: ProfileRecord, signedIn: ProfileRecord): boolean;
-  /** @deprecated The names the service's tools had while one connection of a
-   *  kind was assumed, each with the call it is now. Routines saved under them
-   *  are rewritten at boot (connection-layer/old-calls.ts). */
-  oldCalls?: OldCalls;
   /** The account as a call names it, for a service whose shown names can repeat,
    *  such as two bots of one name. Unique within the service. Absent, it is the
    *  name the profile shows. */

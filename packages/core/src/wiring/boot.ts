@@ -5,7 +5,6 @@
 
 import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
 import type { HeldConnections } from "../connections/connection-layer/connections.js";
-import { currentCallOf } from "../connections/connection-layer/old-calls.js";
 import { recordGrantAccounts } from "../connections/grant-accounts.js";
 import type { ConnectionRegistry } from "../connections/index.js";
 import { convertOlderGrants } from "../connections/older-grants.js";
@@ -15,6 +14,7 @@ import type { ChannelRecordsRepository } from "../db/repositories/channel-record
 import type { ConnectedAccountsRepository } from "../db/repositories/connected-accounts.js";
 import type { RoutinesRepository } from "../db/repositories/routines.js";
 import { createLogger } from "../logger.js";
+import { currentCallOf } from "./old-calls.js";
 
 const log = createLogger("startup");
 
@@ -40,7 +40,7 @@ export async function loadConnections(
   // Routines saved under a tool's old global name move to the service's own tool,
   // once Rome can tell the account they are for.
   const recalled = await routines.deprecatedRewriteCalls((name, args) =>
-    currentCallOf(held, (kind) => registry.getDescriptor(kind)?.oldCalls, name, args),
+    currentCallOf(held, name, args),
   );
   if (recalled.length > 0) log.info("old tool names on routines rewritten", { renamed: recalled });
 }
