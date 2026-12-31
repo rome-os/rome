@@ -59,6 +59,21 @@ it("asks an added service at each account's address with its key", async () => {
   await registry.stopAll();
 });
 
+it("keeps each routine on the account it was for", async () => {
+  const { routines } = await answers(saved.db);
+  for (const [id, { reaches }] of Object.entries(routines))
+    if (id.startsWith("runs-on-")) expect(reaches, id).toBe(id.slice("runs-on-".length));
+  // These were saved under a service's old tool names, and the last hears mail by the
+  // older name of its event.
+  expect(routines).toMatchObject({
+    "old-shopify": { actionName: "shopify:call", reaches: "shopify-second" },
+    "old-notion-write": { actionName: "notion:write", reaches: "notion-first" },
+    "old-gmail": { actionName: "gmail:send", reaches: "google-second" },
+    "old-outlook": { actionName: "outlook:read", reaches: "microsoft-second" },
+    "hears-mail": { listensTo: "google-second" },
+  });
+});
+
 it("answers the same at the next start", async () => {
   const first = await answers(saved.db);
   expect(await answers(saved.db)).toEqual(first);
