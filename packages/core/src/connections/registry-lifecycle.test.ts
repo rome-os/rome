@@ -127,6 +127,32 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
     }
   });
 
+  it("builds the client on the scopes the grant had when a renewal names none", async () => {
+    const { db, close } = createTestDb();
+    try {
+      const { descriptor } = makeRenewableAct({ successCount: 1 });
+      const built: Credential[] = [];
+      descriptor.capabilities.actor = {
+        build: (credential) => {
+          built.push(credential);
+          return makeFakeActor(credential);
+        },
+      };
+      const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
+      registry.register(descriptor);
+      const connection = await registry.giveGrant(descriptor.connectionKind, undefined, "user", {
+        material: { token: "t" },
+        expiresAt: new Date(0),
+        scopes: ["read"],
+      });
+      await registry.renewExpiring(60_000);
+      expect(built.map(({ scopes }) => scopes)).toEqual([["read"], ["read"]]);
+      expect(connection.scopes).toEqual(["read"]);
+    } finally {
+      close();
+    }
+  });
+
   // A pasted scheme refuses to renew the expired credential load kept, so
   // the renewal pass breaks the grant.
   it("expired credential at load: a refused renewal on the pass breaks it", async () => {

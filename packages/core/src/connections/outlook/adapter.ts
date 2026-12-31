@@ -37,6 +37,8 @@ export const outlook = (
 });
 
 export const outlookReader: MailReader = {
-  open: ({ credential, scopes }) =>
-    hasScope(scopes, "Mail.Read") ? outlookPull(mailboxOf(OUTLOOK_ADDRESS, credential)) : null,
+  open: ({ credential }) =>
+    hasScope(credential.scopes, "Mail.Read")
+      ? outlookPull(mailboxOf(OUTLOOK_ADDRESS, credential))
+      : null,
 };

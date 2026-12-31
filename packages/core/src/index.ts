@@ -573,6 +573,7 @@ import {
   settingsKindOf,
 } from "./chat-settings/index.js";
 import { recordGrantAccounts } from "./connections/grant-accounts.js";
+import { convertOlderGrants } from "./connections/older-grants.js";
 import { AppConnectionBroker, retireConnectionApprovals } from "./connections/app-connections.js";
 import { removeUnconnectedAccounts } from "./connections/unconnected-accounts.js";
 import { createAppDbMigrationSubscriber } from "./apps/db-migration-subscriber.js";
@@ -3394,6 +3395,7 @@ async function main() {
     void messageHooks.addChannels(heard);
   });
 
+  await convertOlderGrants(connectionsRepository);
   // Hydrate connection/grant state without starting provider transports, so
   // the boot passes below finish before any Talk epoch can admit messages.
   await connectionRegistry.load({ deferCapabilities: true });

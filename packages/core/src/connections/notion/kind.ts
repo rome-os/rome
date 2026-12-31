@@ -54,10 +54,10 @@ export const notionKind: OAuthKind = {
   grant: "workspace",
   profile: {
     ...profile,
-    read(raw, scopes, answer) {
+    read(raw, answer) {
       const { data } = answerSchema.safeParse(answer);
       const ids = { workspaceId: data?.workspace_id, userId: data?.owner?.user?.id };
-      return profile.read({ ...(raw as object), ...ids }, scopes);
+      return profile.read({ ...(raw as object), ...ids });
     },
   },
   accountText,

@@ -6,12 +6,12 @@ const address = (which: string) => `${which}@example.com`;
 export const outlookCase: ServiceCase = {
   descriptor: () => oauthDescriptor("microsoft"),
   account: (which) => ({
-    credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },
-    profile: {
-      subject: `microsoft-${which}`,
-      email: address(which),
+    credential: {
+      material: { accessToken: `token-${which}` },
+      expiresAt: "never",
       scopes: ["User.Read", "Mail.Read", "Mail.Send"],
     },
+    profile: { subject: `microsoft-${which}`, email: address(which) },
     name: address(which),
   }),
   id: "outlook",
