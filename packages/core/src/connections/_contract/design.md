@@ -1,6 +1,6 @@
 # The contract between the connection layer and a service
 
-Status: proposal of 2026-12-25, read at rome 3619bca. Not agreed. No product code changed.
+Status: proposal of 2026-12-25, read at rome 3619bca, events and accounts again at 5278de8. Not agreed. No product code changed.
 
 ## Problem
 
@@ -48,15 +48,16 @@ The messaging layer's contract is today's `MessagingAdapter` (`messaging/adapter
 |---|---|
 | connectionKind, serviceId | `id`. The name a connection is saved under goes to the registration (`savedAs`), where it is not `id`. No saved data is renamed. GitHub's two ways stay two entries with one `id` |
 | label, finishesOn | `name`, `finishesOn` |
-| needsRomeCloud | `unavailable()` |
-| severalAccounts, added.open | `romesOwnAccount` |
+| needsRomeCloud | stays: the service says that it needs Rome Cloud, the connection layer whether Rome is linked and in which words |
+| severalAccounts | `romesOwnAccount` |
+| added.open | `Access.noSignIn`, as only the sign-in learns it |
 | deprecated, unlisted, the SHOW_* settings, LINE's trial gate | what this Rome offers and lists: one table beside `GET /connections`, not a fact of the service. Nothing changes for users |
 | adapter or auth, onDisconnect | `signIn`, `renew`, `revoke`, `tools`, `events`, `open` |
-| address | `Access.address`, only for an address the person gave. Shopify's is its account's id |
+| address | `Held.address`, only for an address the person gave. Shopify's is its account's id |
 | reviveProfile, accountIdOf, accountText, profile | `Access.account`, read once at the sign-in and stored. It keeps handle and email apart, as pages and apps read them |
 | profile.scopes | `Credential.scopes`. A renewal that says none leaves them |
 | knowsAgain | Notion's own sign-in, which sees `held` and gives the id Rome has. The migration must copy the lasting id from the stored profile, else two workspaces of one name could become one |
-| added.host, added.lets, SetupGrant.added | the host is read from `Access.address`; the connection layer reads the tools with `listTools` before it saves a sign-in, and keeps them in `Held.tools`; the record of added services keeps the name |
+| added.host, added.lets, SetupGrant.added | the host is read from `Held.address`; the connection layer reads the tools with `listTools` before it saves a sign-in, and keeps them in `Held.tools`; the record of added services keeps the name |
 | followEvents, followWhileBroken | the client's `followEvents`; a broken account gets one that tells what arrives by itself |
 | connectedBy, link | `whose` in the messaging contract. Which app's chats take no agent, as WhatsApp's and LinkedIn's, is in the table of the layer that picks the agent |
 | mentionedBy, settingsToCheck, chatLinkOf | the messaging client's `status` |
@@ -65,9 +66,11 @@ The messaging layer's contract is today's `MessagingAdapter` (`messaging/adapter
 | autoFollow, intro | mail alerts listen to a new connection; the GitHub sentence goes, as `about` says it |
 | oldCalls | the saved routines are rewritten once, by the migration |
 | grant | goes, with the App path that names it |
+| `ServiceAdapter.isOf` (rome #4361) | `EventType.isOf`, beside the arguments it judges |
+| `ServiceAdapter.pulls` | `pulls` |
 | capabilities | `messaging` of the registration. The old Discord bot's `actor` goes with the bot (#3988), before this |
-| The words of `about` | stay in their table, which the page asks. The connection layer asks nothing of them |
+| The words of `about`, agentSummary | stay in a table, which the page and the agents' header ask. The connection layer asks nothing of them |
 
 ## Reviews
 
-Three rounds by agents that had not seen the design, the last on the version before this one. Not taken: `only` on an account in place of `romesOwnAccount`, because whether a service takes a sign-in is a fact of the service. The sign-in of an added service writes it into that service's own record; today it is in the stored profile. Nothing here was tried with a real account.
+Three rounds by agents that had not seen the design, the last on the version before this one. After zhangfan asked why `Access` held `tools`, each member was checked again for one fault: a fact kept where it is not known first, or in two places (2026-12-31, against main at 5278de8). Nothing here was tried with a real account.

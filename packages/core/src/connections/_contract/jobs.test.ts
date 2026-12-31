@@ -45,12 +45,12 @@ describe("jobs over the contract", () => {
     await l.disconnect(id); expect(log).toEqual(["revoked yu"]); expect(l.list().map((x) => x.account)).toEqual(["ana@acme.com"]);
   });
   it("holds a remote server whose accounts each have tools and no id", async () => {
-    let n = 0; const log: string[] = [];
+    const log: string[] = [];
     const s: Service = { id: "mcp-x", name: "Linear", renew: () => Effect.fail(new CredentialRejected({})),
-      signIn: (_p, on) => Effect.sync(() => { n += 1; const address = on.address ?? on.again?.address ?? `https://x/${n}`; const name = on.again?.account.name ?? `acct${on.held().length + 1}`;
-        return { access: { address, credential: { material: {}, expiresAt: "never" as const }, account: { id: null, name } } }; }),
+      signIn: (_p, on) => Effect.sync(() => { const name = on.again?.account.name ?? `acct${on.held().length + 1}`;
+        return { access: { credential: { material: {}, expiresAt: "never" as const }, account: { id: null, name } } }; }),
       open: ({ tools = [], address, account }) => ({ listTools: () => Effect.succeed([{ name: `t${account.name}`, inputSchema: {} }]), callTool: (name) => Effect.sync(() => { log.push(`${name} at ${address} known ${tools.some((t) => t.name === name)}`); return { content: [] }; }), close: Effect.void }) };
-    const l = new Layer([s]); const id = await l.connect("mcp-x", person); await l.connect("mcp-x", person);
+    const l = new Layer([s]); const id = await l.connect("mcp-x", person, { address: "https://x/1" }); await l.connect("mcp-x", person, { address: "https://x/2" });
     expect(l.tools()).toEqual(["mcp-x:tacct1@acct1", "mcp-x:tacct2@acct2"]);
     expect(await l.connect("mcp-x", person, { again: id })).toBe(id); expect(l.list()).toHaveLength(2);
     await l.call("mcp-x", "tacct1", {}, "acct1");
@@ -63,6 +63,7 @@ describe("jobs over the contract", () => {
   });
   it("offers one account only where the service says so", async () => {
     const { s } = mail([]); const l = new Layer([{ ...s, romesOwnAccount: true }]); await l.connect("gmail", person); expect(l.canAdd("gmail")).toBe(false);
+    const o = new Layer([{ ...s, signIn: (p, on) => s.signIn(p, on).pipe(Effect.map(({ access }) => ({ access: { ...access, noSignIn: true as const } }))) }]); expect(o.canAdd("gmail")).toBe(true); await o.connect("gmail", person); expect(o.canAdd("gmail")).toBe(false);
   });
   it("hands a service the account it signed in to, also after a renewal", async () => {
     const seen: string[] = []; const { s, next } = mail([]); Object.assign(next, { expiresAt: new Date(0), renewable: true });
@@ -75,7 +76,7 @@ describe("jobs over the contract", () => {
     await l.connect("gmail", person); expect([...counts, later()]).toEqual([0, 1]);
   });
   it("says why a reconnect cannot start", async () => {
-    const { s } = mail([]); let why: string | null = null; const l = new Layer([{ ...s, unavailable: () => why }]); const id = await l.connect("gmail", person);
+    const { s } = mail([]); let why: string | null = null; const l = new Layer([{ ...s, needsRomeCloud: true }], () => why); const id = await l.connect("gmail", person);
     why = "not linked"; await expect(l.connect("gmail", person, { again: id })).rejects.toThrow("not linked");
   });
   it("knows an older Notion account again, and keeps another workspace apart", async () => {

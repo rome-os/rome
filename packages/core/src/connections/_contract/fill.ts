@@ -1,13 +1,12 @@
 import { Effect } from "effect";
 import { callerOf } from "../built-in-tool.js";
-import { Mailbox } from "../gmail/api.js";
+import { GMAIL_READ_SCOPE, Mailbox } from "../gmail/api.js";
 import { gmailMail, readGmailRequest } from "../gmail/events.js";
 import { gmailTools } from "../gmail/tools.js";
 import { NEW_MESSAGE, newMail } from "../mail-events.js";
 import type { PostedEvents } from "../posted-events.js";
 import { guardianOnly } from "../schemes.js";
 import { slackTools } from "../kinds/slack-app/tools.js";
-import { romeCloudUnavailableReason } from "../oauth/rome-cloud-oauth.js";
 import { askUntil } from "../setup/ask-until.js";
 import { promised } from "../promised.js";
 import { NotTakenBack } from "../errors.js";
@@ -20,14 +19,14 @@ interface Brokered {
 }
 export const gmail = (cloud: Brokered, posted: PostedEvents, gateway?: string): Service => {
   return {
-    id: "gmail", name: "Gmail", unavailable: romeCloudUnavailableReason,
+    id: "gmail", name: "Gmail", needsRomeCloud: true,
     signIn: Effect.fnUntraced(function* (person, on) {
       const { credential, raw } = yield* cloud.signIn(person, on);
       if (!raw.subject || !raw.email) return yield* Effect.fail(new Error("Google did not say which account signed in. Connect it again."));
       return { access: { credential, account: { id: raw.subject, name: raw.email, email: raw.email, displayName: raw.name, avatarUrl: raw.avatarUrl } } };
     }),
     renew: ({ credential }) => cloud.renew(credential),
-    tools: gmailTools, events: [NEW_MESSAGE],
+    tools: gmailTools, events: [NEW_MESSAGE], pulls: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
     open({ credential, connection, broken }) {
       const inbox = new Mailbox("https://gmail.googleapis.com", credential.material.accessToken ?? "");
       return {
@@ -43,7 +42,7 @@ export const slack = (cloud: {
   approved(person: Person, on: SignIn): Effect.Effect<{ teamId: string; botUserId: string; teamName: string; depositKey: string }, Error>;
   release(teamId: string): Effect.Effect<void, Error>;
 }, open: (account: Held) => ServiceClient): Service => ({
-  id: "slack", name: "Slack", unavailable: romeCloudUnavailableReason,
+  id: "slack", name: "Slack", needsRomeCloud: true,
   signIn: Effect.fnUntraced(function* (person, on) {
     const { teamName, ...w } = yield* cloud.approved(person, on);
     return {
