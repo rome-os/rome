@@ -865,14 +865,14 @@ async function main() {
     // Cloud's own pages left it here.
     const origin = event.origin ?? connectOrigins.take(connectionKind);
     setImmediate(() => {
-      const descriptor = connectionRegistry.getDescriptor(connectionKind);
-      if (!connectionIntros || !descriptor) return;
+      const service = connectionRegistry.serviceOf(connectionKind);
+      if (!connectionIntros || !service) return;
       const mail = MAILBOXES.some(({ kind }) => kind === connectionKind);
       if (!mail && !origin?.chatId) return;
       // Both GitHub kinds go by GitHub, as on the Connections page.
       const label = isOAuthProvider(connectionKind)
         ? connectCardLabel(connectionKind)
-        : (descriptor.label ?? connectionKind);
+        : service.name;
       const all = held.all().filter((each) => each.kind === connectionKind);
       const named = all.length > 1 && all.find((each) => each.connectionId === connectionId);
       void connectionIntros.connected({
@@ -2013,7 +2013,7 @@ async function main() {
                   ...(await notConnectedServices(
                     connectionRegistry,
                     (kind) =>
-                      offersKind(connectionRegistry, kind) &&
+                      offersKind(kind) &&
                       canStartConnecting(connectionRegistry, kind) &&
                       kindOffered(kind),
                   )),
@@ -2996,7 +2996,7 @@ async function main() {
 
   // NO channel adapter is constructed here. Every Talk channel
   // (telegram, whatsapp, discord, feishu, email, telegram_user)
-  // is a ConnectionDescriptor and exposes its provider-neutral Talk capability
+  // is a kind of connection and exposes its provider-neutral Talk capability
   // to the channel ports. Webchat is Rome's own channel, built above.
   //
   // Register every built-in descriptor now (before load()/import), threading the
@@ -3471,7 +3471,7 @@ async function main() {
   }
 
   // The transport lifecycle is entirely registry-owned: every channel is a
-  // ConnectionDescriptor whose messaging client the registry starts on unlock. No
+  // kind of connection whose messaging client the registry starts on unlock. No
   // adapter-level start() loop exists.
 
   if (relayDrains.length > 0) {

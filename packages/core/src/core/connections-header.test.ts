@@ -48,10 +48,10 @@ describe("the connections header", () => {
           { id: "c1", connectionKind: "google", state: () => "working" as const },
           { id: "c2", connectionKind: "telegram", state: () => "working" as const },
         ],
-        getDescriptor: (kind) =>
+        serviceOf: (kind) =>
           kind === "google"
-            ? { label: "Gmail", agentSummary: "Reads mail. It cannot delete mail." }
-            : { label: "Telegram" },
+            ? { id: "gmail", name: "Gmail", agentSummary: "Reads mail. It cannot delete mail." }
+            : { id: kind, name: "Telegram", agentSummary: "" },
       },
       (id) => (id === "c1" ? { service: "gmail", account: "ann@example.com" } : undefined),
     );
@@ -62,19 +62,19 @@ describe("the connections header", () => {
   });
 
   it("lists last what Rome could connect, once for a service it reaches in two ways", async () => {
-    const kinds: Record<string, object> = {
-      whatsapp: { label: "WhatsApp", agentSummary: "Reads chats." },
-      github: { label: "GitHub", serviceId: "github" },
-      github_app: { label: "GitHub (by repository)", serviceId: "github" },
-      google: { label: "Gmail", serviceId: "gmail" },
-      notion: { label: "Notion", serviceId: "notion" },
-      agents: { label: "Agents" },
-      discord: { label: "Discord (legacy)" },
-      discord_app: { label: "Discord", serviceId: "discord" },
+    const kinds: Record<string, { name: string; id?: string; agentSummary?: string }> = {
+      whatsapp: { name: "WhatsApp", agentSummary: "Reads chats." },
+      github: { name: "GitHub", id: "github" },
+      github_app: { name: "GitHub (by repository)", id: "github" },
+      google: { name: "Gmail", id: "gmail" },
+      notion: { name: "Notion", id: "notion" },
+      agents: { name: "Agents" },
+      discord: { name: "Discord (legacy)", id: "discord_bot" },
+      discord_app: { name: "Discord", id: "discord" },
     };
     const registry = (connected: string[], left: string[] = []) => ({
       registeredKinds: () => Object.keys(kinds),
-      getDescriptor: (kind: string) => kinds[kind] ?? null,
+      serviceOf: (kind: string) => ({ id: kind, agentSummary: "", ...kinds[kind] }),
       all: () => [
         ...connected.map((kind) => ({
           id: kind,
@@ -166,10 +166,11 @@ describe("the connections header", () => {
           state: () => "broken" as const,
         },
       ],
-      getDescriptor: (kind: string) =>
-        kind === "microsoft"
-          ? { label: "Outlook" }
-          : { label: kind === "github_app" ? "GitHub" : kind },
+      serviceOf: (kind: string) => ({
+        id: kind,
+        name: { microsoft: "Outlook", github_app: "GitHub" }[kind] ?? kind,
+        agentSummary: "",
+      }),
     };
     expect(await registryServices(registry)).toEqual([
       { kind: "github_app", label: "GitHub", state: "working", account: null },
@@ -193,7 +194,7 @@ describe("the connections header", () => {
               account: { handle: id },
               state: () => "working" as const,
             })),
-          getDescriptor: () => ({}),
+          serviceOf: (kind) => ({ id: kind, name: kind, agentSummary: "" }),
         },
         undefined,
         (id) => channels[id],
@@ -221,7 +222,7 @@ describe("the connections header", () => {
             account: { handle: login },
             state: () => "working" as const,
           })),
-        getDescriptor: () => ({ label: "GitHub" }),
+        serviceOf: (kind) => ({ id: kind, name: "GitHub", agentSummary: "" }),
       },
       (account) => ({ service: "github", account }),
       undefined,
@@ -246,7 +247,11 @@ describe("the connections header", () => {
           state: () => "working" as const,
         },
       ],
-      getDescriptor: (kind: string) => ({ label: kind === "google" ? "Gmail" : "GitHub" }),
+      serviceOf: (kind: string) => ({
+        id: kind,
+        name: kind === "google" ? "Gmail" : "GitHub",
+        agentSummary: "",
+      }),
     };
     expect(await registryServices(registry)).toEqual([
       { kind: "github_app", label: "GitHub", state: "working", account: "ann" },

@@ -49,7 +49,7 @@ import { type Messages, queryLimit } from "../history/messages.js";
 const log = createLogger("channel-ports");
 
 export interface ConnectionPortsDeps {
-  registry: Pick<ConnectionRegistry, "find" | "getDescriptor" | "messagingOf" | "registeredKinds">;
+  registry: Pick<ConnectionRegistry, "find" | "messagingOf" | "registeredKinds">;
   /** Sends, and calls a feature, as the account a Connection reaches. */
   messaging: Pick<ConnectionMessaging, "send" | "feature" | "accountOf">;
   /** Gives each inbound port what reaches its channel. */

@@ -310,6 +310,16 @@ export type ChatSettingsPort = ChatSettingsControl & {
   observe?(descriptor: ChatDescriptor): void;
 };
 
+/** What code above the connections may know of a service. */
+export interface ServiceInfo {
+  /** Leads the name of its tools. Two kinds that reach one service have the same one. */
+  readonly id: string;
+  readonly name: string;
+  readonly agentSummary: string;
+  readonly needsRomeCloud: boolean;
+  readonly finishesOn?: FinishesOn;
+}
+
 /** A connection kind declaration. Its members are listed in service-contract.test.ts, which
  *  refuses a new one. */
 export type ConnectionDescriptor = KindDeclaration &
@@ -329,7 +339,8 @@ export type ConnectionDescriptor = KindDeclaration &
          *  (docs/design/connections.md). Read it through `accessOf`. */
         auth: AuthScheme;
         adapter?: undefined;
-        serviceId?: undefined;
+        /** Only for one whose kind is the id of another service. */
+        serviceId?: string;
       }
   );
 
@@ -359,14 +370,6 @@ interface KindDeclaration {
    * the platform.
    */
   onDisconnect?(account: Held): Effect.Effect<void, NotTakenBack>;
-  /** Present for a service the person added by its address, with the one part
-   *  of the address that may be shown. Rome offers it nowhere, so nothing lists
-   *  it while it has no connection. */
-  added?: {
-    readonly host: string;
-    /** What it lets the agent do, a line for each of its tools. */
-    readonly lets: readonly string[];
-  };
   /** Where connecting this kind is finished when not every client can:
    *  `"web"` when only the dashboard finishes it, as a setup that asks for a
    *  form or Rome's browser, or an account of use only after a step on the

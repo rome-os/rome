@@ -2,13 +2,13 @@ import type { ChannelSummary } from "@rome-os/app-runtime";
 import { accountTitle } from "@rome/api-types/connection-kinds";
 import type { ConnectionRegistry } from "./registry.js";
 
-type Held = Pick<ConnectionRegistry, "all" | "getDescriptor">;
+type Held = Pick<ConnectionRegistry, "all" | "serviceOf">;
 
-/** A connection and its kind, or null for one Rome does not know. */
+/** A connection and its service, or null for one Rome does not know. */
 function shown(registry: Held, connectionId: string) {
   const connection = registry.all().find((c) => c.id === connectionId);
   if (!connection) return null;
-  return { connection, descriptor: registry.getDescriptor(connection.connectionKind) };
+  return { connection, service: registry.serviceOf(connection.connectionKind) };
 }
 
 /** The name a mention of Rome's account behind a connection shows, without a
@@ -32,10 +32,10 @@ export function ownAccountsShown(
 ): (connectionId: string) => Promise<ChannelSummary["shownAs"]> {
   return async (connectionId) => {
     const found = shown(registry, connectionId);
-    if (!found?.descriptor?.label) return undefined;
+    if (!found?.service) return undefined;
     const { displayName, handle, email } = found.connection.account ?? {};
     return {
-      service: found.descriptor.label,
+      service: found.service.name,
       account: accountTitle({ name: displayName ?? null, handle: handle ?? email ?? null }),
     };
   };

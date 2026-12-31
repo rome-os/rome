@@ -2,7 +2,7 @@
 // kept. This file alone reads the registry and the kinds for it, so nothing else
 // of either reaches that layer.
 
-import { hostOfAddedServiceId } from "./added-service-id.js";
+import { isAddedService, hostOfAddedServiceId } from "./added-service-id.js";
 import type { HeldConnections } from "./connection-layer/connections.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Connection, ConnectionDescriptor } from "./types.js";
@@ -47,7 +47,7 @@ export function heldConnections(
         const descriptor = registry.getDescriptor(kind);
         if (!descriptor?.adapter) return [];
         // One being connected for the first time is no service of Rome's yet.
-        if (descriptor.added && !registry.all().some((each) => each.connectionKind === kind))
+        if (isAddedService(kind) && !registry.all().some((each) => each.connectionKind === kind))
           return [];
         return [
           {

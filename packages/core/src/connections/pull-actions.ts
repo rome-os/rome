@@ -32,7 +32,7 @@ const readSchema = z.strictObject({
   body: z.boolean().optional(),
 });
 
-export type PullConnections = Pick<ConnectionRegistry, "all" | "getDescriptor">;
+export type PullConnections = Pick<ConnectionRegistry, "all" | "serviceOf">;
 
 export interface PullSource {
   connectionId: string;
@@ -68,13 +68,12 @@ export function pullOf(connections: Pick<PullConnections, "all">, id: string): P
 export async function sourcesOf(connections: PullConnections): Promise<PullSource[]> {
   const sources: PullSource[] = [];
   for (const connection of connections.all()) {
-    const descriptor = connections.getDescriptor(connection.connectionKind);
     if (!connection.mail || !connection.state()) continue;
     const email = connection.account?.email;
     sources.push({
       connectionId: connection.id,
       kind: connection.connectionKind,
-      label: descriptor?.label ?? connection.connectionKind,
+      label: connections.serviceOf(connection.connectionKind)?.name ?? connection.connectionKind,
       ...(email ? { account: email.toLowerCase() } : {}),
       working: connection.mail.open() !== null,
     });

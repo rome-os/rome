@@ -18,7 +18,7 @@ function registry(
         accountStatus: () => client ?? {},
       } as unknown as Connection,
     ],
-    getDescriptor: () => ({ label: "Discord" }),
+    serviceOf: () => ({ name: "Discord" }),
   } as unknown as Parameters<typeof ownAccountNames>[0];
 }
 

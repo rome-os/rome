@@ -8,50 +8,28 @@ import { fileURLToPath } from "node:url";
 
 const WHOLE_SERVICE = /\b(?:getDescriptor|ConnectionDescriptor)\b/;
 
-/** The files that still do, and on how many lines. The numbers only go down, and C10 of
- *  rome-os/rome#4387 empties the list. */
-const EXPOSED: Readonly<Record<string, number>> = {
-  "api/offered-kinds.ts": 5,
-  "api/routes/connections.ts": 9,
-  "api/routes/setups.ts": 1,
-  "chats/connected-accounts/connection-ports.ts": 1,
-  "core/connections-header.ts": 6,
-  "index.ts": 3,
-};
-
-/** The files under `coreDir` that take a service whole on more lines than `listed` says, and
- *  those on fewer. The fewer only ask for a new number: two changes merged at once would
- *  otherwise break main. */
-export function checkServicesExposed(coreDir: string, listed = EXPOSED) {
-  const found = new Map<string, number>();
-  for (const path of readdirSync(coreDir, { recursive: true, encoding: "utf8" })) {
+/** Each line under `coreDir` that takes a service whole where none may. */
+export function checkServicesExposed(coreDir: string): string[] {
+  const found: string[] = [];
+  for (const path of readdirSync(coreDir, { recursive: true, encoding: "utf8" }).sort()) {
     const file = path.replaceAll("\\", "/");
     if (!/(?<!\.test)\.tsx?$/.test(file) || /^(?:connections|test)\//.test(file)) continue;
-    const lines = readFileSync(join(coreDir, file), "utf8").split("\n");
-    const count = lines.filter((line) => WHOLE_SERVICE.test(line)).length;
-    if (count > 0) found.set(file, count);
+    readFileSync(join(coreDir, file), "utf8")
+      .split("\n")
+      .forEach((line, index) => {
+        if (WHOLE_SERVICE.test(line))
+          found.push(
+            `${file}:${index + 1} takes a service whole. Code outside connections/ reads what it needs of a service with \`registry.serviceOf\`, and of an account from its connection.`,
+          );
+      });
   }
-  const more: string[] = [];
-  const fewer: string[] = [];
-  for (const file of [...new Set([...found.keys(), ...Object.keys(listed)])].sort()) {
-    const [now, most] = [found.get(file) ?? 0, listed[file] ?? 0];
-    if (now > most)
-      more.push(
-        `${file} takes a service whole on ${now} lines, and ${most} are allowed. Code outside connections/ reads what it needs of a service or an account from the registry.`,
-      );
-    if (now < most)
-      fewer.push(
-        `${file} takes a service whole on ${now} lines now. Put that number in EXPOSED in lint/services-exposed.ts, or remove the file from it at 0.`,
-      );
-  }
-  return { more, fewer };
+  return found;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const { more, fewer } = checkServicesExposed(join(root, "packages", "core", "src"));
-  for (const finding of more) console.error(`  - ${finding}`);
-  for (const note of fewer) console.log(`  - ${note}`);
-  if (more.length > 0) process.exitCode = 1;
-  else console.log("services-exposed: no more code takes a service whole than is listed");
+  const found = checkServicesExposed(join(root, "packages", "core", "src"));
+  for (const finding of found) console.error(`  - ${finding}`);
+  if (found.length > 0) process.exitCode = 1;
+  else console.log("services-exposed: no code outside connections takes a service whole");
 }

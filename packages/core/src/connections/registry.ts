@@ -64,6 +64,7 @@ import type {
   Account,
   Held,
   RuntimeKit,
+  ServiceInfo,
 } from "./types.js";
 import type {
   AccountStatus,
@@ -317,7 +318,30 @@ export class ConnectionRegistry {
     return this.descriptors.has(connectionKind);
   }
 
-  /** The kind as its service registered it. */
+  /** The service a kind connects, for code above the connections. */
+  serviceOf(connectionKind: string): ServiceInfo | null {
+    const descriptor = this.getDescriptor(connectionKind);
+    if (!descriptor) return null;
+    const { serviceId, label, agentSummary, needsRomeCloud, finishesOn } = descriptor;
+    return {
+      id: serviceId ?? connectionKind,
+      name: label ?? connectionKind,
+      agentSummary,
+      needsRomeCloud,
+      ...(finishesOn && { finishesOn }),
+    };
+  }
+
+  /** What `Connection.status` will say once a kind has a connection, before its sign-in. */
+  statusOf(connectionKind: string): Record<Capability, CapabilityStatus> {
+    const { messaging, descriptor } = this.descriptors.get(connectionKind) ?? {};
+    const status = (has: unknown): CapabilityStatus => ({
+      state: has ? "needs-auth" : "unsupported",
+    });
+    return { chat: status(messaging), act: status(descriptor?.adapter) };
+  }
+
+  /** The kind as its service registered it. Only the connections read it. */
   getDescriptor(connectionKind: string): ConnectionDescriptor | null {
     return this.descriptors.get(connectionKind)?.descriptor ?? null;
   }
