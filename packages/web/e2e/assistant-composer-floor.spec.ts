@@ -5,7 +5,7 @@ import { installIosVisualViewport, setIosKeyboardTop } from "./ios-visual-viewpo
  * On a phone, the assistant chat's transcript does not show through the
  * composer floor. A reader scrolled up into history sees canvas beside and
  * below the composer box, not table rows, and a tap there does not land on a
- * hidden link. From the md breakpoint up a fade does the same. Modelled
+ * hidden link. The same holds below the box from the md breakpoint up. Modelled
  * on composer-floor.spec.ts, which covers the main chat.
  */
 
@@ -65,10 +65,10 @@ async function measureFloor(page: Page) {
       const beside = { x: box.left / 2, y: (box.top + box.bottom) / 2 };
       const hitsFloor = ({ x, y }: { x: number; y: number }) =>
         floor.contains(document.elementFromPoint(x, y));
-      const blur = floor.querySelector("[data-chat-floor-blur]")!.getBoundingClientRect();
+      const cover = floor.querySelector("[data-chat-floor-cover]")!.getBoundingClientRect();
       return {
-        blurAboveBox: box.top - blur.top,
-        blurBelowFloor: blur.bottom - floor.getBoundingClientRect().bottom,
+        coverBehindBox: box.bottom - cover.top,
+        coverBelowFloor: cover.bottom - floor.getBoundingClientRect().bottom,
         tableUnderGap: table.top < box.bottom && table.bottom > below.y,
         gapHeight: viewportBottom - box.bottom,
         gutterWidth: box.left,
@@ -129,17 +129,15 @@ test.describe("on a phone", () => {
 test.describe("on a desktop", () => {
   test.use({ viewport: DESKTOP });
 
-  test("the blur starts above the composer and the floor takes the clicks behind it", async ({
-    page,
-  }) => {
+  test("the cover starts behind the composer and takes the clicks below it", async ({ page }) => {
     await openChat(page);
 
     const floor = page.locator(FLOOR);
     await expect(floor).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(floor).toHaveCSS("pointer-events", "none");
     const geometry = await measureFloor(page);
-    expect(geometry.blurAboveBox).toBe(32);
-    expect(geometry.blurBelowFloor).toBe(0);
+    expect(geometry.coverBehindBox).toBe(20);
+    expect(geometry.coverBelowFloor).toBe(0);
     expect(geometry.belowHitsFloor).toBe(true);
     expect(geometry.aboveHitsFloor).toBe(false);
   });

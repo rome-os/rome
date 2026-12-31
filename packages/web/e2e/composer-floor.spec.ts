@@ -5,8 +5,8 @@ import { installIosVisualViewport, setIosKeyboardTop } from "./ios-visual-viewpo
  * On a phone, the transcript does not show through the composer floor. A
  * reader scrolled up into history sees canvas beside and below the composer
  * box, not table rows, and a tap there does not land on a hidden link. From
- * the md breakpoint up a fade hides the transcript behind the floor and takes
- * the clicks there.
+ * the md breakpoint up messages show through the composer's glass, and stay
+ * hidden below it.
  */
 
 // An iPhone's height with Safari's toolbars showing. The seeded table sits
@@ -63,10 +63,10 @@ async function measureFloor(page: Page) {
       const beside = { x: box.left / 2, y: (box.top + box.bottom) / 2 };
       const hitsFloor = ({ x, y }: { x: number; y: number }) =>
         floor.contains(document.elementFromPoint(x, y));
-      const blur = floor.querySelector("[data-chat-floor-blur]")!.getBoundingClientRect();
+      const cover = floor.querySelector("[data-chat-floor-cover]")!.getBoundingClientRect();
       return {
-        blurAboveBox: box.top - blur.top,
-        blurBelowFloor: blur.bottom - floor.getBoundingClientRect().bottom,
+        coverBehindBox: box.bottom - cover.top,
+        coverBelowFloor: cover.bottom - floor.getBoundingClientRect().bottom,
         tableUnderGap: table.top < box.bottom && table.bottom > below.y,
         gapHeight: viewportBottom - box.bottom,
         gutterWidth: box.left,
@@ -148,17 +148,15 @@ test.describe("on a phone", () => {
 test.describe("on a desktop", () => {
   test.use({ viewport: DESKTOP });
 
-  test("the blur starts above the composer and the floor takes the clicks behind it", async ({
-    page,
-  }) => {
+  test("the cover starts behind the composer and takes the clicks below it", async ({ page }) => {
     await openChat(page);
 
     const floor = page.locator(FLOOR);
     await expect(floor).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(floor).toHaveCSS("pointer-events", "none");
     const geometry = await measureFloor(page);
-    expect(geometry.blurAboveBox).toBe(32);
-    expect(geometry.blurBelowFloor).toBe(0);
+    expect(geometry.coverBehindBox).toBe(20);
+    expect(geometry.coverBelowFloor).toBe(0);
     expect(geometry.belowHitsFloor).toBe(true);
     expect(geometry.aboveHitsFloor).toBe(false);
   });
@@ -169,20 +167,15 @@ for (const { name, viewport } of [
   // The seeded table sits too high to reach the composer of a taller window.
   { name: "desktop", viewport: { width: 1280, height: 664 } },
 ]) {
-  test(`on a ${name}, history does not color the floor below the composer's top`, async ({
-    page,
-  }) => {
+  test(`on a ${name}, history does not show below the composer`, async ({ page }) => {
     await page.setViewportSize(viewport);
     await openChat(page);
     await scrollTableUnderComposer(page);
     // Saturated, so any color that leaks through shows.
     await page.addStyleTag({ content: "table { background: rgb(255 0 0) !important; }" });
     const box = (await page.locator(COMPOSER).boundingBox())!;
-    // The blur ends 24px into the box, whose own blur reaches about as far again.
-    const y = Math.ceil(box.y) + 56;
+    const y = Math.ceil(box.y + box.height);
     const clip = { x: box.x - 10, y, width: box.width + 20, height: viewport.height - y };
-    // The placeholder rotates, which is no part of the transcript.
-    await page.addStyleTag({ content: "textarea::placeholder { color: transparent !important; }" });
     const over = await page.screenshot({ clip, animations: "disabled", caret: "hide" });
     await page.addStyleTag({ content: "[data-chat-scroller] { visibility: hidden !important; }" });
     const alone = await page.screenshot({ clip, animations: "disabled", caret: "hide" });

@@ -91,7 +91,7 @@ import {
 } from "@/components/chat/chat-view";
 import { ShareBar } from "@/components/chat/ShareBar";
 import { ChatEdgeBlur } from "@/components/chat/ChatEdgeBlur";
-import { CHAT_FLOOR_GAP, ChatFloorBlur } from "@/components/chat/ChatFloorBlur";
+import { ChatFloorCover } from "@/components/chat/ChatFloorCover";
 import {
   MessageSharingContext,
   type SharedMessageTurn,
@@ -3729,7 +3729,7 @@ export function Chat({
                         data-chat-floor-space
                         aria-hidden
                         className="shrink-0"
-                        style={{ height: floorHeight + CHAT_FLOOR_GAP }}
+                        style={{ height: floorHeight }}
                       />
                     </ScrollArea>
                     {/* The chat under a reply chain in focus takes no comments. */}
@@ -3761,20 +3761,19 @@ export function Chat({
                 ref={setFloorEl}
                 data-chat-floor
                 className={cn(
-                  "pointer-events-none bottom-0 px-3 md:px-6",
+                  "pointer-events-none bottom-0 px-3 pb-(--chat-floor-pb) md:px-6",
                   blankPage ? "sticky" : "absolute inset-x-0",
                   "z-10 max-md:pointer-events-auto",
                   // Presentation mode gives the draft's bottom gap 5x its normal
                   // size so a recording framed on the empty state keeps the
                   // composer clear of the capture's lower edge.
                   presentationMode && blankPage
-                    ? "pb-[calc(var(--rome-safe-area-bottom)+5rem)] md:pb-[calc(var(--rome-safe-area-bottom)+7.5rem)]"
+                    ? "[--chat-floor-pb:calc(var(--rome-safe-area-bottom)+5rem)] md:[--chat-floor-pb:calc(var(--rome-safe-area-bottom)+7.5rem)]"
                     : quickBar
-                      ? "pb-[calc(var(--rome-safe-area-bottom)+0.5rem)]"
-                      : "pb-[calc(var(--rome-safe-area-bottom)+1rem)] md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]",
+                      ? "[--chat-floor-pb:calc(var(--rome-safe-area-bottom)+0.5rem)]"
+                      : "[--chat-floor-pb:calc(var(--rome-safe-area-bottom)+1rem)] md:[--chat-floor-pb:calc(var(--rome-safe-area-bottom)+1.5rem)]",
                 )}
               >
-                <ChatFloorBlur />
                 {/* Back to the live tail. It rides the sticky floor rather than the
                     scroller, so it tracks a composer whose height changes with the
                     draft, and it sits in every floor state — scrolling has nothing
@@ -3952,12 +3951,14 @@ export function Chat({
                       />
                     )}
                   </div>
-                  {quickBar ? (
-                    // Out of the way on a phone while its keyboard is up.
-                    <div className="max-md:[@media(hover:none)]:group-has-[textarea:focus]/composer:hidden">
-                      {quickBar}
-                    </div>
-                  ) : null}
+                  <ChatFloorCover>
+                    {quickBar ? (
+                      // Out of the way on a phone while its keyboard is up.
+                      <div className="max-md:[@media(hover:none)]:group-has-[textarea:focus]/composer:hidden">
+                        {quickBar}
+                      </div>
+                    ) : null}
+                  </ChatFloorCover>
                 </div>
               </div>
               {/* Pairs with the empty state's `md:flex-auto`. Both use auto basis,

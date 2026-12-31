@@ -11,7 +11,7 @@ import { AgentAvatar } from "@/components/chat/AgentAvatar";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { ChatEdgeBlur } from "@/components/chat/ChatEdgeBlur";
-import { ChatFloorBlur } from "@/components/chat/ChatFloorBlur";
+import { ChatFloorCover } from "@/components/chat/ChatFloorCover";
 import Markdown from "@/components/chat/ChatMarkdown";
 import { MessageRow } from "@/components/chat/MessageRow";
 import { TextBlock } from "@/components/chat/entries/TextBlock";
@@ -218,7 +218,7 @@ function AssistantChat({
         className="relative flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain pt-12 scroll-pt-12"
       >
         <div className="flex-1">
-          <div ref={contentRef} className="mx-auto max-w-5xl px-4 py-4 md:px-6">
+          <div ref={contentRef} className="mx-auto max-w-5xl px-4 pt-4 md:px-6">
             {hasOlder && (
               <div className="mb-4 flex flex-col items-center gap-2">
                 {older.isError ? (
@@ -267,14 +267,13 @@ function AssistantChat({
           </div>
         </div>
 
-        {/* ChatFloorBlur hides the transcript behind the floor. Below md the
-            floor also takes pointer events, so a tap in its gutters or bottom
-            padding never lands on a message. */}
+        {/* Messages scroll sharp up to the box and show through its glass, and
+            ChatFloorCover hides them below it. Below md the floor also takes
+            pointer events, so a tap beside the box never lands on a message. */}
         <div
           data-chat-floor
-          className="pointer-events-none sticky bottom-0 z-10 px-3 pb-[calc(var(--rome-safe-area-bottom)+1rem)] max-md:pointer-events-auto md:px-6 md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]"
+          className="pointer-events-none sticky bottom-0 z-10 px-3 pb-(--chat-floor-pb) [--chat-floor-pb:calc(var(--rome-safe-area-bottom)+1rem)] max-md:pointer-events-auto md:px-6 md:[--chat-floor-pb:calc(var(--rome-safe-area-bottom)+1.5rem)]"
         >
-          <ChatFloorBlur />
           <div className="pointer-events-auto mx-auto max-w-5xl">
             <ChatComposer
               textOnly
@@ -296,6 +295,7 @@ function AssistantChat({
                 }
               }}
             />
+            <ChatFloorCover />
           </div>
         </div>
       </div>

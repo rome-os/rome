@@ -1,4 +1,3 @@
-import { CHAT_FLOOR_GAP } from "@/components/chat/ChatFloorBlur";
 import {
   type RefObject,
   useCallback,
@@ -151,7 +150,7 @@ export function ChainFocusLayer({
           <ReplyDraftProvider value={plain}>
             <ConciergeTranscript rows={rows} live={live} actions={actions} contentRef={noop} />
           </ReplyDraftProvider>
-          <div aria-hidden className="shrink-0" style={{ height: floorHeight + CHAT_FLOOR_GAP }} />
+          <div aria-hidden className="shrink-0" style={{ height: floorHeight }} />
         </div>
         <div data-chain-bottom aria-hidden className="shrink-0" />
       </ScrollArea>
@@ -159,7 +158,7 @@ export function ChainFocusLayer({
         <div
           data-chain-load={focus.initial}
           className="absolute inset-x-0 flex justify-center"
-          style={{ bottom: floorHeight + 16 + CHAT_FLOOR_GAP }}
+          style={{ bottom: floorHeight + 16 }}
         >
           <div
             role="status"
