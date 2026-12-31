@@ -1,60 +1,60 @@
 // Checks that the shared code of connections/ names no service, in code or in a comment. That
-// is the connection layer, the registry with what it is built of, the setup runner and the
-// contract of a service. What one service needs goes in its folder, and what Rome decides about
-// services goes in a table outside this code. Tests may name a service.
+// is every file outside the folders of the services, but for the few in ABOUT_SERVICES. What one
+// service needs goes in its folder, and what Rome decides about services goes in a table outside
+// this code. Tests may name a service.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-/** The shared code: files, and folders with all that is in them. */
-const SHARED = [
-  "access.ts",
-  "actor",
-  "connection-layer",
-  "connection-store.ts",
-  "connection.ts",
-  "disconnect.ts",
-  "errors.ts",
-  "events.ts",
-  "expiring-renewal.ts",
-  "grant-accounts.ts",
-  "grant-machine.ts",
-  "grant.ts",
-  "held-connections.ts",
-  "platform.ts",
-  "registry.ts",
-  "repository-db.ts",
-  "repository.ts",
-  "schemes.ts",
-  "service-adapter.ts",
-  "setup",
-  "status.ts",
-  "types.ts",
-];
-
 /** Folders of connections/ that belong to no service. `kinds` holds more folders of services. */
-const NO_SERVICE = new Set([
+const NO_SERVICE = [
   "actor",
   "connection-layer",
   "inbound",
-  "kinds",
   "mcp",
   "messaging",
   "oauth",
   "outbound",
   "service-icons",
   "setup",
-]);
+];
+
+/** Files that are about certain services, and so name them. Any other file here, a new one
+ *  too, is shared code. */
+const ABOUT_SERVICES: readonly string[] = [
+  "agent-tools.ts",
+  "chat-adapter.ts",
+  "chat-ids.ts",
+  "connect-card.ts",
+  "email-chat-adapter.ts",
+  "inbound/attachment-files.ts",
+  "mail-body.ts",
+  "mail-events.ts",
+  "mail-intro.ts",
+  "mail-item.ts",
+  "mail-search.ts",
+  "mail-test-account.ts",
+  "oauth/descriptor.ts",
+  "oauth/github-shell-integration.ts",
+  "oauth/oauth-providers.ts",
+  "oauth/provider-token-files.ts",
+  "oauth/rome-cloud-oauth.ts",
+  "outbound/send-refusals.ts",
+  "providers-import.ts",
+  "pull-actions.ts",
+  "recorded-sends.ts",
+  "test-fixtures.ts",
+];
 
 /** Names a service also goes by, and the one that reaches others for Rome. */
 const OTHER_NAMES = ["lark", "wechat", "google", "microsoft", "composio"];
 /** Services whose name is also a plain word. They count as the service writes itself, or as a
  *  string that is not the format of a form's field. */
 const WORDS: Readonly<Record<string, RegExp>> = {
-  agents: /["'`]agents["'`]/,
-  email: /\bEmail\b|["'`]email["'`]/,
-  line: /\bLINE\b|["'`]line["'`](?! \| "multiline")/,
+  agents: /["'`]agents["'`]|\bAGENTS_|["'`]agents_/,
+  email: /\bEmail\b|\bEMAIL_|["'`]email["'`]/,
+  line: /\bLINE(?:_|\b)|["'`]line_|["'`]line["'`](?! \| "multiline")/,
 };
 
 /** The lines that still name a service, without their indent. This list only gets shorter: a
@@ -77,34 +77,39 @@ const NAMED: Readonly<Record<string, readonly string[]>> = {
  *  `listed`, and each line in `listed` that is gone. */
 export function checkServicesNamed(
   connectionsDir: string,
-  { shared = SHARED, listed = NAMED }: { shared?: string[]; listed?: typeof NAMED } = {},
+  {
+    about = ABOUT_SERVICES,
+    listed = NAMED,
+  }: { about?: readonly string[]; listed?: typeof NAMED } = {},
 ): string[] {
-  const foldersIn = (folder: string) =>
-    readdirSync(join(connectionsDir, folder), { withFileTypes: true })
-      .filter((entry) => entry.isDirectory())
-      .map(({ name }) => name);
-  const names = new Set([
-    ...foldersIn(".").filter((folder) => !NO_SERVICE.has(folder)),
-    ...foldersIn("kinds"),
-  ]);
+  const all = readdirSync(connectionsDir, { recursive: true, encoding: "utf8" })
+    .map((file) => file.replaceAll("\\", "/"))
+    .sort();
+  const folderOf = (file: string) => (file.includes("/") ? file.slice(0, file.indexOf("/")) : null);
+  const names = new Set(
+    all.flatMap((file) => {
+      const [first, second, third] = file.split("/");
+      if (first === "kinds") return third ? [second!] : [];
+      return second && !NO_SERVICE.includes(first!) ? [first!] : [];
+    }),
+  );
   const patterns = [...new Set([...names].map((name) => name.split("-")[0]!)), ...OTHER_NAMES].map(
     (name) => WORDS[name] ?? new RegExp(name, "i"),
   );
-  const files = shared.flatMap((path) =>
-    statSync(join(connectionsDir, path)).isDirectory()
-      ? readdirSync(join(connectionsDir, path), { recursive: true, encoding: "utf8" })
-          .filter((file) => file.endsWith(".ts") && !file.endsWith(".test.ts"))
-          .map((file) => `${path}/${file.replaceAll("\\", "/")}`)
-          .sort()
-      : [path],
-  );
+  const namesService = (text: string) =>
+    patterns.some((pattern) => pattern.test(text.replaceAll("https://github.com/", "")));
+  const shared = all.filter((file) => {
+    const folder = folderOf(file);
+    return /(?<!\.test)\.ts$/.test(file) && (folder === null || NO_SERVICE.includes(folder));
+  });
+  const files = shared.filter((file) => !about.includes(file));
   const left = new Map(Object.entries(listed).map(([file, lines]) => [file, [...lines]]));
   const findings = files.flatMap((file) =>
     readFileSync(join(connectionsDir, file), "utf8")
       .split("\n")
       .flatMap((line, index) => {
         const text = line.trim();
-        if (!patterns.some((pattern) => pattern.test(text))) return [];
+        if (!namesService(text)) return [];
         const lines = left.get(file) ?? [];
         const at = lines.indexOf(text);
         if (at >= 0) {
@@ -120,6 +125,11 @@ export function checkServicesNamed(
     for (const text of lines)
       findings.push(
         `connections/${file} no longer has the line: ${text}. Remove it from NAMED in lint/services-named.ts.`,
+      );
+  for (const file of about)
+    if (!shared.includes(file) || !namesService(readFileSync(join(connectionsDir, file), "utf8")))
+      findings.push(
+        `connections/${file} names no service. Remove it from ABOUT_SERVICES in lint/services-named.ts.`,
       );
   return findings;
 }

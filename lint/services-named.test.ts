@@ -17,7 +17,7 @@ function write(path: string, text: string): void {
   mkdirSync(dirname(join(root, path)), { recursive: true });
   writeFileSync(join(root, path), text);
 }
-const check = (listed = {}) => checkServicesNamed(root, { shared: ["setup"], listed });
+const check = (listed = {}, about: string[] = []) => checkServicesNamed(root, { about, listed });
 
 describe("services named in the shared code of connections", () => {
   it.each([
@@ -28,6 +28,8 @@ describe("services named in the shared code of connections", () => {
     'export const f = (kind: string) => kind === "email";',
     'export const f = (kind: string) => kind === "agents";',
     "// The guardian's Google sign-in.",
+    "export const kind = LINE_KIND;",
+    'export const code = "line_not_connected";',
   ])("refuses %s", (text) => {
     write("setup/deep/file.ts", `\n  ${text}`);
     expect(check()).toEqual([
@@ -35,11 +37,19 @@ describe("services named in the shared code of connections", () => {
     ]);
   });
 
+  it("covers a new file, and allows one that is about services while it names one", () => {
+    write("new.ts", "// As Notion does.");
+    expect(check()).toEqual([expect.stringContaining("connections/new.ts:1 names a service")]);
+    expect(check({}, ["new.ts"])).toEqual([]);
+    write("new.ts", "");
+    expect(check({}, ["new.ts"])).toEqual([expect.stringContaining("Remove it from ABOUT")]);
+  });
+
   it("allows tests, and words that are no name of a service", () => {
     write("setup/deep/file.test.ts", 'const kind = "notion";');
     write(
       "setup/deep/file.ts",
-      'export interface F { email: string; format: "line" | "multiline" } // Agents read it over MCP.',
+      'export interface F { email: string; format: "line" | "multiline" } // Agents read it over MCP: https://github.com/rome-os/rome/issues/1.',
     );
     expect(check()).toEqual([]);
   });
