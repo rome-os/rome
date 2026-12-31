@@ -11,6 +11,7 @@ import { AgentAvatar } from "@/components/chat/AgentAvatar";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { ChatEdgeBlur } from "@/components/chat/ChatEdgeBlur";
+import { ChatFloorCover } from "@/components/chat/ChatFloorCover";
 import Markdown from "@/components/chat/ChatMarkdown";
 import { MessageRow } from "@/components/chat/MessageRow";
 import { TextBlock } from "@/components/chat/entries/TextBlock";
@@ -205,7 +206,7 @@ function AssistantChat({
   return (
     <>
       <div className="pointer-events-none absolute inset-x-0 top-0 h-12">
-        <ChatEdgeBlur edge="top" className="z-10" />
+        <ChatEdgeBlur className="z-10" />
         <div className="pointer-events-none relative z-20 flex h-full items-center gap-1 [&>*]:pointer-events-auto pl-2 pr-2">
           <AssistantSwitcher assistant={assistant} assistants={assistants} onSwitch={onSwitch} />
         </div>
@@ -266,16 +267,13 @@ function AssistantChat({
           </div>
         </div>
 
-        {/* Below md the floor paints the canvas and takes pointer events. Its
-            side gutters and bottom padding sit outside the box's blur, and on a
-            phone a transparent strip there shows the transcript beside and
-            below the box, and lets a tap land on a link it hides. From md up
-            it stays transparent, so messages scroll visibly under the box. */}
+        {/* Messages scroll sharp up to the box and show through its glass, and
+            ChatFloorCover hides them below it. Below md the floor also takes
+            pointer events, so a tap beside the box never lands on a message. */}
         <div
           data-chat-floor
-          className="pointer-events-none sticky bottom-0 z-10 px-3 pb-[calc(var(--rome-safe-area-bottom)+1rem)] max-md:pointer-events-auto max-md:bg-chat-canvas md:px-6 md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]"
+          className="pointer-events-none sticky bottom-0 z-10 px-3 max-md:pointer-events-auto md:px-6"
         >
-          <ChatEdgeBlur edge="bottom" />
           <div className="pointer-events-auto mx-auto max-w-5xl">
             <ChatComposer
               textOnly
@@ -297,6 +295,7 @@ function AssistantChat({
                 }
               }}
             />
+            <ChatFloorCover className="pb-[calc(var(--rome-safe-area-bottom)+1rem)] md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]" />
           </div>
         </div>
       </div>

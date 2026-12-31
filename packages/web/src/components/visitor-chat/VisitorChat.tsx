@@ -170,7 +170,7 @@ function VisitorChatColumn({
   return (
     <section className="relative flex min-w-0 flex-1 flex-col" aria-label={appName}>
       <div className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[1fr_minmax(0,max-content)_1fr] items-center gap-x-2 px-2 pt-2 max-md:pt-[calc(var(--rome-safe-area-top)+0.5rem)] md:px-3 md:pt-[var(--control-header-pt)]">
-        <ChatEdgeBlur edge="top" />
+        <ChatEdgeBlur />
         <div className="pointer-events-auto col-start-1 row-start-1 justify-self-start md:hidden">
           <IconButton
             size="md"

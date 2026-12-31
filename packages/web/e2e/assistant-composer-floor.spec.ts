@@ -5,7 +5,7 @@ import { installIosVisualViewport, setIosKeyboardTop } from "./ios-visual-viewpo
  * On a phone, the assistant chat's transcript does not show through the
  * composer floor. A reader scrolled up into history sees canvas beside and
  * below the composer box, not table rows, and a tap there does not land on a
- * hidden link. From the md breakpoint up the floor stays transparent. Modelled
+ * hidden link. The same holds below the box from the md breakpoint up. Modelled
  * on composer-floor.spec.ts, which covers the main chat.
  */
 
@@ -59,23 +59,21 @@ async function measureFloor(page: Page) {
       const box = document.querySelector(composerSelector)!.getBoundingClientRect();
       const table = floor.parentElement!.querySelector("table")!.getBoundingClientRect();
       const viewportBottom = window.visualViewport?.height ?? window.innerHeight;
-      const canvas = getComputedStyle(floor.closest('[class~="bg-chat-canvas"]')!).backgroundColor;
       // What a tap would land on, sampled in the gap below the box and in the
       // gutter beside it.
       const below = { x: (box.left + box.right) / 2, y: (box.bottom + viewportBottom) / 2 };
       const beside = { x: box.left / 2, y: (box.top + box.bottom) / 2 };
       const hitsFloor = ({ x, y }: { x: number; y: number }) =>
         floor.contains(document.elementFromPoint(x, y));
-      const blur = floor.querySelector("[data-slot=progressive-blur]")!;
+      const cover = floor.querySelector("[data-chat-floor-cover]")!.getBoundingClientRect();
       return {
-        blurDisplay: getComputedStyle(blur).display,
-        blurInset: blur.getBoundingClientRect().top - box.top,
-        floorBackground: getComputedStyle(floor).backgroundColor,
-        canvas,
+        coverBehindBox: box.bottom - cover.top,
+        coverBelowFloor: cover.bottom - floor.getBoundingClientRect().bottom,
         tableUnderGap: table.top < box.bottom && table.bottom > below.y,
         gapHeight: viewportBottom - box.bottom,
         gutterWidth: box.left,
         belowHitsFloor: hitsFloor(below),
+        aboveHitsFloor: hitsFloor({ x: below.x, y: box.top - 4 }),
         besideHitsFloor: hitsFloor(beside),
       };
     },
@@ -83,11 +81,9 @@ async function measureFloor(page: Page) {
   );
 }
 
-function expectOpaqueFloor(geometry: Awaited<ReturnType<typeof measureFloor>>) {
-  expect(geometry.blurDisplay).toBe("none");
+function expectFloorTakesTaps(geometry: Awaited<ReturnType<typeof measureFloor>>) {
   expect(geometry.gapHeight).toBeGreaterThan(0);
   expect(geometry.gutterWidth).toBeGreaterThan(0);
-  expect(geometry.floorBackground).toBe(geometry.canvas);
   expect(geometry.belowHitsFloor).toBe(true);
   expect(geometry.besideHitsFloor).toBe(true);
 }
@@ -109,7 +105,7 @@ test.describe("on a phone", () => {
     const geometry = await measureFloor(page);
     // The floor's padding covers the home indicator and 1rem more.
     expect(geometry.gapHeight).toBeGreaterThanOrEqual(HOME_INDICATOR_INSET + 16);
-    expectOpaqueFloor(geometry);
+    expectFloorTakesTaps(geometry);
   });
 
   test("history scrolled under the composer stays hidden with the iOS keyboard open", async ({
@@ -126,21 +122,23 @@ test.describe("on a phone", () => {
       .toBeLessThan(KEYBOARD_TOP);
     await scrollTableUnderComposer(page);
 
-    expectOpaqueFloor(await measureFloor(page));
+    expectFloorTakesTaps(await measureFloor(page));
   });
 });
 
 test.describe("on a desktop", () => {
   test.use({ viewport: DESKTOP });
 
-  test("the floor stays transparent, so messages scroll under the composer", async ({ page }) => {
+  test("the cover starts behind the composer and takes the clicks below it", async ({ page }) => {
     await openChat(page);
 
     const floor = page.locator(FLOOR);
     await expect(floor).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(floor).toHaveCSS("pointer-events", "none");
     const geometry = await measureFloor(page);
-    expect(geometry.blurDisplay).not.toBe("none");
-    expect(geometry.blurInset).toBeGreaterThanOrEqual(0);
+    expect(geometry.coverBehindBox).toBe(20);
+    expect(geometry.coverBelowFloor).toBe(0);
+    expect(geometry.belowHitsFloor).toBe(true);
+    expect(geometry.aboveHitsFloor).toBe(false);
   });
 });
