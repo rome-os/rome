@@ -358,10 +358,10 @@ export interface ApiDeps {
   loginUsage: LoginUsageSink;
   /** Reports each listening session on a Rome Cloud transcription session. */
   transcriptionUsage?: TranscriptionUsageSink;
-  /** Use-side registry. Present but with zero registered descriptors in
-   *  this phase — later phases register real integrations and route through it. */
   /** The REST API of each Discord bot the guardian brought, by its connection's id. */
   discordApis?: ReadonlyMap<string, ConnectionApi>;
+  /** Use-side registry. Present but with zero registered descriptors in
+   *  this phase — later phases register real integrations and route through it. */
   connectionRegistry?: ConnectionRegistry;
   /** Grant-setup sessions. In-memory, created alongside the
    *  registry; drives the generic setup routes. Present only when the
