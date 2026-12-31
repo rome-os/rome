@@ -1823,13 +1823,12 @@ final class TranscriptStore {
         }
     }
 
-    /// A setting could not be stored, which the chat said: the messages behind
-    /// it do not go with the one from before, and offer Retry instead.
+    /// A setting could not be stored, which the chat said: no message behind it
+    /// goes with the one from before. They offer Retry instead.
     private func holdBackSends(_ error: Error) {
-        while case .send(let send)? = waiting.first {
-            waiting.removeFirst()
-            Task { await send(error) }
-        }
+        let behind = waiting
+        waiting.removeAll { if case .send = $0 { true } else { false } }
+        for case .send(let send) in behind { Task { await send(error) } }
     }
 
     /// Sets the chat's model, or Auto. Of picks with no message between them,

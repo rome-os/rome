@@ -193,4 +193,20 @@ import Testing
         await wait { !store.messages.isEmpty }
         #expect(store.messages.map(\.id) == ["new"])
     }
+
+    /// The first of two changes fails: the message needed both.
+    @Test func aFailedChangeHoldsBackAMessageBehindAnotherChange() async {
+        let backend = FakeBackend()
+        let store = await openChat(backend)
+        backend.settingsHeld = true
+        backend.settingsError = .network
+        store.folders.change(.add(notes))
+        store.folders.change(.add(blog))
+        store.send("hello")
+        backend.settingsHeld = false
+        await waitForSaves(2, backend)
+        #expect(store.pending.first?.state == .failed(.unknown))
+        #expect(backend.sentInputIds.isEmpty)
+        #expect(store.folders.folders == [site, blog])
+    }
 }
