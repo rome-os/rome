@@ -3761,17 +3761,9 @@ export function Chat({
                 ref={setFloorEl}
                 data-chat-floor
                 className={cn(
-                  "pointer-events-none bottom-0 px-3 pb-(--chat-floor-pb) md:px-6",
+                  "pointer-events-none bottom-0 px-3 md:px-6",
                   blankPage ? "sticky" : "absolute inset-x-0",
                   "z-10 max-md:pointer-events-auto",
-                  // Presentation mode gives the draft's bottom gap 5x its normal
-                  // size so a recording framed on the empty state keeps the
-                  // composer clear of the capture's lower edge.
-                  presentationMode && blankPage
-                    ? "[--chat-floor-pb:calc(var(--rome-safe-area-bottom)+5rem)] md:[--chat-floor-pb:calc(var(--rome-safe-area-bottom)+7.5rem)]"
-                    : quickBar
-                      ? "[--chat-floor-pb:calc(var(--rome-safe-area-bottom)+0.5rem)]"
-                      : "[--chat-floor-pb:calc(var(--rome-safe-area-bottom)+1rem)] md:[--chat-floor-pb:calc(var(--rome-safe-area-bottom)+1.5rem)]",
                 )}
               >
                 {/* Back to the live tail. It rides the sticky floor rather than the
@@ -3951,7 +3943,18 @@ export function Chat({
                       />
                     )}
                   </div>
-                  <ChatFloorCover>
+                  <ChatFloorCover
+                    className={
+                      // Presentation mode gives the draft's bottom gap 5x its normal
+                      // size so a recording framed on the empty state keeps the
+                      // composer clear of the capture's lower edge.
+                      presentationMode && blankPage
+                        ? "pb-[calc(var(--rome-safe-area-bottom)+5rem)] md:pb-[calc(var(--rome-safe-area-bottom)+7.5rem)]"
+                        : quickBar
+                          ? "pb-[calc(var(--rome-safe-area-bottom)+0.5rem)]"
+                          : "pb-[calc(var(--rome-safe-area-bottom)+1rem)] md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]"
+                    }
+                  >
                     {quickBar ? (
                       // Out of the way on a phone while its keyboard is up.
                       <div className="max-md:[@media(hover:none)]:group-has-[textarea:focus]/composer:hidden">

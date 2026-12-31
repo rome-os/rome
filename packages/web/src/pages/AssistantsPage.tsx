@@ -272,7 +272,7 @@ function AssistantChat({
             pointer events, so a tap beside the box never lands on a message. */}
         <div
           data-chat-floor
-          className="pointer-events-none sticky bottom-0 z-10 px-3 pb-(--chat-floor-pb) [--chat-floor-pb:calc(var(--rome-safe-area-bottom)+1rem)] max-md:pointer-events-auto md:px-6 md:[--chat-floor-pb:calc(var(--rome-safe-area-bottom)+1.5rem)]"
+          className="pointer-events-none sticky bottom-0 z-10 px-3 max-md:pointer-events-auto md:px-6"
         >
           <div className="pointer-events-auto mx-auto max-w-5xl">
             <ChatComposer
@@ -295,7 +295,7 @@ function AssistantChat({
                 }
               }}
             />
-            <ChatFloorCover />
+            <ChatFloorCover className="pb-[calc(var(--rome-safe-area-bottom)+1rem)] md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]" />
           </div>
         </div>
       </div>

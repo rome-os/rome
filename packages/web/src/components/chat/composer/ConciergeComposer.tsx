@@ -421,7 +421,10 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
       <>
         <ComposerStreamError error={streamError} />
         {conversation.stopped ? (
-          <p role="status" className="mb-2 text-center text-ui text-muted-foreground">
+          <p
+            role="status"
+            className="mx-auto mb-2 w-fit max-w-full rounded-8 bg-chat-canvas px-3 py-1 text-center text-ui text-muted-foreground"
+          >
             {t(`voiceConversation.stopped.${conversation.stopped}`)}
           </p>
         ) : null}
