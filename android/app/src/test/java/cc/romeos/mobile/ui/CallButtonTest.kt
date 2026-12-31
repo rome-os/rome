@@ -313,6 +313,7 @@ class CallButtonTest {
         compose.onNodeWithText("Microphone blocked", substring = true).assertDoesNotExist()
         answer(Manifest.permission.RECORD_AUDIO, granted = true)
         compose.onNodeWithText("Connecting", useUnmergedTree = true).assertIsDisplayed()
+        item("Mute").assertIsNotEnabled()
         answer(Manifest.permission.POST_NOTIFICATIONS, granted = false)
         waitFor { space.calls.call.value.startedAt != null }
         item("Mute").assertIsEnabled()

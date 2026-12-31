@@ -54,6 +54,8 @@ data class Call(
     val state: ConversationState = ConversationState.Listening,
     val muted: Boolean = false,
     val connection: ConversationConnection = ConversationConnection.Connecting,
+    /** The system still asks the guardian for a permission: nothing runs yet. */
+    val waiting: Boolean = false,
     /** When Rome first answered, in milliseconds since the phone started; null while the call is still being made. */
     val startedAt: Long? = null,
     /** The card in its chat's header is folded into the avatar. A new conversation starts with it open. */
@@ -156,7 +158,7 @@ class ConversationController internal constructor(
     fun waits(chat: String, connection: ConversationConnection) {
         if (conversation != null) return
         noticeJob?.cancel()
-        _call.value = Call(chatId = chat, active = true, connection = connection)
+        _call.value = Call(chatId = chat, active = true, waiting = true, connection = connection)
     }
 
     /** The guardian refused the microphone: `chat`'s field says so. */

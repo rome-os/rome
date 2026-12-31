@@ -221,8 +221,11 @@ internal fun FloatingChatHeader(
     val gaveWay = remember { longArrayOf(-SendPlace.DOUBLE_TAP_MS) }
     val takesTap = { SystemClock.uptimeMillis() - gaveWay[0] >= SendPlace.DOUBLE_TAP_MS }
     // The avatar and the card's middle take each other's place too: a double tap opens the card, or folds it, once.
-    val turnedAt = remember(open) { SystemClock.uptimeMillis() }
-    val turns = { SystemClock.uptimeMillis() - turnedAt >= SendPlace.DOUBLE_TAP_MS }
+    val turnedAt = remember { longArrayOf(-SendPlace.DOUBLE_TAP_MS) }
+    val turns = {
+        val now = SystemClock.uptimeMillis()
+        (now - turnedAt[0] >= SendPlace.DOUBLE_TAP_MS).also { if (it) turnedAt[0] = now }
+    }
     val phone = when {
         folded != null -> HeaderPhone(hangsUp = true) {
             if (takesTap()) {
@@ -230,7 +233,13 @@ internal fun FloatingChatHeader(
                 folded.end()
             }
         }
-        onCall != null -> HeaderPhone(hangsUp = false) { if (takesTap()) onCall() }
+        onCall != null -> HeaderPhone(hangsUp = false) {
+            if (takesTap()) {
+                // The card opens over the phone too.
+                turnedAt[0] = SystemClock.uptimeMillis()
+                onCall()
+            }
+        }
         else -> null
     }
     var cardHeight by remember { mutableIntStateOf(0) }

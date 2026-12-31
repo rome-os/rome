@@ -160,8 +160,9 @@ internal fun VoiceCallCard(
     /** An app chat's app icon, drawn at the size given, in place of the mascot. */
     tile: (@Composable (Dp) -> Unit)? = null,
 ) {
-    // The buttons ride the bar's ends out of the avatar's place, where a second tap may still land.
-    val apart by remember(motion) { derivedStateOf { motion.growth > 0.5f } }
+    // The buttons ride the bar's ends out of the folded header's place, status line and all: until
+    // they are clear of it, the second tap of a double tap there could end the call.
+    val apart by remember(motion) { derivedStateOf { motion.growth > 0.95f } }
     Box(
         modifier
             .widthIn(max = CallCard.WIDTH)
@@ -225,8 +226,6 @@ internal fun VoiceCallCard(
         ) {
             val muted = call.now.muted
             val ink = MaterialTheme.colorScheme.onSurface
-            // There is no microphone to mute until the guardian allows it.
-            val asking = call.now.connection == ConversationConnection.Asking
             CallButton(
                 label = stringResource(if (muted) R.string.unmute else R.string.mute),
                 fill = when {
@@ -236,7 +235,8 @@ internal fun VoiceCallCard(
                     else -> MaterialTheme.colorScheme.secondaryContainer
                 },
                 shown = open && apart,
-                enabled = !asking,
+                // Nothing runs yet that could be muted.
+                enabled = !call.now.waiting,
                 onClick = call.toggleMute,
             ) { Icon(if (muted) RomeIcons.MicOff else RomeIcons.Mic, contentDescription = null, tint = if (muted) MaterialTheme.colorScheme.surface else ink, modifier = Modifier.size(24.dp)) }
             CallButton(
