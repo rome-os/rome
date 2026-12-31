@@ -9,8 +9,7 @@ const log = createLogger("connections");
 
 /** Whether `conn` is a connection no grant connects any more: its grant is
  *  unauthorized, so it was disconnected, and it is removed along with its
- *  channel. Every kind of connection ends this way, email, WhatsApp and the
- *  sign-ins such as GitHub included. */
+ *  channel. Every kind of connection ends this way. */
 export async function isUnconnectedAccount(
   registry: Pick<ConnectionRegistry, "grantOf">,
   conn: Pick<Connection, "id" | "connectionKind">,
@@ -23,9 +22,8 @@ export async function isUnconnectedAccount(
  * Remove every disconnected connection, for the boot pass. Before a
  * connection existed only while connected, "Add another account" made one
  * ahead of its setup and Disconnect left the Connection behind, and until
- * email, WhatsApp and the sign-ins ended at disconnect too, theirs stayed. An
- * upgrade can find any of these. Answers the ids it removed; one that fails is logged and
- * kept.
+ * every kind ended at disconnect, some stayed. An upgrade can find any of these.
+ * Answers the ids it removed; one that fails is logged and kept.
  */
 export async function removeUnconnectedAccounts(
   registry: Pick<ConnectionRegistry, "all" | "grantOf" | "remove">,
