@@ -87,6 +87,18 @@ describe("pull actions", () => {
     expect(read).toMatchObject({ status: "error", error: expect.stringMatching(/^not_working:/) });
   });
 
+  it("can be read by who hears that a new sign-in unlocked the account", async () => {
+    refuse = 401;
+    await run(PULL_READ_ACTION, { connectionId, ids: ["m1"] });
+    const { registry, connection } = account;
+    await rs.waitFor(() => expect(connection.state()).toBe("broken"));
+    const heard: unknown[] = [];
+    registry.onUnlocked("act", ({ id, mail }) => heard.push([id, mail?.open() != null]));
+    const credential = { material: { accessToken: "new" }, expiresAt: "never" as const };
+    await registry.giveGrant("google", connectionId, "user", credential, connection.profile);
+    expect(heard).toEqual([[connectionId, true]]);
+  });
+
   it("counts a mailbox Rome was not allowed to read as one that does not work", async () => {
     await connect(["https://www.googleapis.com/auth/gmail.send"]);
     expect(await run(PULL_SOURCES_ACTION, {})).toMatchObject({
