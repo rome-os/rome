@@ -1,7 +1,6 @@
 // Every kind of connection that boot registers, each over a stand-in for its
 // platform. connections/connection-layer/accounts.test.ts signs in to all of them, so a
-// new kind adds its case here. connections/upgrade.test.ts signs in to those an older
-// version knew.
+// new kind adds its case here.
 
 import type { Service } from "../connections/service.js";
 import { Effect } from "effect";

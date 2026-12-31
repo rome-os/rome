@@ -13,7 +13,6 @@ import { SetupManager } from "../connections/setup/manager.js";
 import type { SetupState } from "../connections/setup/types.js";
 import { githubShellUse } from "../connections/github/shell-copies.js";
 import { connectionsBlock, registryServices } from "../core/connections-header.js";
-import type { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import type { DrizzleDb } from "../db/index.js";
 import { ACCOUNT_CASES, type AccountCase, type Platform, type Who } from "./account-cases.js";
 
@@ -71,11 +70,11 @@ export function connectionsWorld(db: DrizzleDb, cases: readonly AccountCase[] = 
     },
 
     /** The lines of the agents' `<connections>` header for the accounts Rome holds. */
-    async header(channels?: ChannelRecordsRepository): Promise<string[]> {
+    async header(): Promise<string[]> {
       const services = await registryServices(
         registry,
         (id) => held.all().find(({ connectionId }) => connectionId === id),
-        (id) => channels?.byConnection(id) ?? null,
+        () => null,
         githubShellUse(registry.all()),
       );
       return connectionsBlock(services)
