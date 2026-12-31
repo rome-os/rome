@@ -512,11 +512,9 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       const feishu = await registry.connect("feishu");
       await registry.giveGrant("feishu", feishu.id, credentialFor("t-1"), { botId: "100" });
       const lark = await registry.connectAnother("feishu");
+      const onLark = { ...credentialFor("t-2"), material: { token: "t-2", domain: "lark" } };
 
-      await registry.giveGrant("feishu", lark.id, credentialFor("t-2"), {
-        botId: "100",
-        domain: "lark",
-      });
+      await registry.giveGrant("feishu", lark.id, onLark, { botId: "100" });
 
       expect(lark.state()).toBe("working");
     } finally {

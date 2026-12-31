@@ -21,7 +21,7 @@ import type { ConnectionRegistry } from "./registry.js";
 import type { ServiceAdapter, ServiceTool } from "./service-adapter.js";
 import { askUntil } from "./setup/ask-until.js";
 import type { SetupContext, SetupGrant, SetupInteraction } from "./setup/types.js";
-import type { ConnectionDescriptor, Credential, ProfileRecord } from "./types.js";
+import type { ConnectionDescriptor, Account, Credential } from "./types.js";
 
 const log = createLogger("connections");
 
@@ -118,7 +118,6 @@ const storedTools = z.array(
 );
 
 const profileSchema = z.object({ account: z.string(), open: z.literal(true).optional() });
-const accountIn = (profile: ProfileRecord) => profileSchema.safeParse(profile).data?.account;
 
 const oldestAddress = (service: AddedService | null) =>
   service?.accounts.values().next().value?.address;
@@ -493,7 +492,7 @@ export class RomeAddedServices implements AddedServices {
         const account = (answers.account ?? "").trim();
         const taken = this.deps.registry
           .find(id)
-          .some(({ profile }) => nameKey(accountIn(profile) ?? "") === nameKey(account));
+          .some((other) => nameKey(other.account?.name ?? "") === nameKey(account));
         const refused =
           malformed(account, MAX_ACCOUNT) ??
           (taken ? `Another account here is already named ${account}. Choose another name.` : null);
@@ -507,15 +506,15 @@ export class RomeAddedServices implements AddedServices {
     const { access, registry } = this.deps;
     const record = () => this.#record(id);
     const firstAddress = () => oldestAddress(record()) ?? url.href;
-    const addressOf = (profile: ProfileRecord) => {
-      const its = registry.find(id).find((each) => accountIn(each.profile) === accountIn(profile));
+    const addressOf = (account: Account | undefined) => {
+      const its = registry.find(id).find((each) => each.account?.name === account?.name);
       return (its && record()?.accounts.get(its.id)?.address) ?? firstAddress();
     };
     const connect = Effect.fnUntraced(
       { self: this },
       function* (interact: SetupInteraction, ctx: SetupContext) {
         const renewed = registry.find(id).find((each) => each.id === ctx.connectionId);
-        const kept = renewed ? addressOf(renewed.profile) : firstAddress();
+        const kept = renewed ? addressOf(renewed.account) : firstAddress();
         const address = ctx.address ?? kept;
         yield* Effect.acquireRelease(
           Effect.sync(() => this.#try(id, new URL(address))),
@@ -532,7 +531,7 @@ export class RomeAddedServices implements AddedServices {
           added: { address, tools, ...(name === undefined ? {} : { name }) },
           summary: { title: `${name ?? record()?.name} connected` },
         });
-        if (renewed && record()) return grant(profileSchema.parse(renewed.profile).account);
+        if (renewed && record()) return grant(renewed.account?.name ?? "");
         if (record() && !ctx.renewing) return grant(yield* this.#askAccount(id, interact));
         const name = this.#trying.get(id)?.name;
         // A reconnect gives none, and its service was removed meanwhile.

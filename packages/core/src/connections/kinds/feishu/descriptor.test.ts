@@ -172,13 +172,10 @@ describe("isFeishuAuthError", () => {
 
 describe("where the tools reach an app", () => {
   it.each([
-    { stored: "lark", kept: "lark", reached: "https://open.larksuite.com" },
-    { stored: "feishu", kept: "feishu", reached: "https://open.feishu.cn" },
-    // A connection from before the profile, or the credential, named the domain.
-    { stored: undefined, kept: "lark", reached: "https://open.larksuite.com" },
-    { stored: "lark", kept: undefined, reached: "https://open.larksuite.com" },
-    { stored: undefined, kept: undefined, reached: "https://open.feishu.cn" },
-  ])("profile $stored, credential $kept: $reached", ({ stored, kept, reached }) => {
+    { kept: "lark", reached: "https://open.larksuite.com" },
+    { kept: "feishu", reached: "https://open.feishu.cn" },
+    { kept: undefined, reached: "https://open.feishu.cn" },
+  ])("credential $kept: $reached", ({ kept, reached }) => {
     const asked: string[] = [];
     const { adapter, address } = createFeishuDescriptor({
       chatSettings: {} as never,
@@ -189,7 +186,7 @@ describe("where the tools reach an app", () => {
       },
     });
     adapter!.createClient(
-      (address as (profile: ProfileRecord) => string)({ domain: stored }),
+      address as string,
       {
         material: { appId: "cli_a", appSecret: "synthetic-only", ...(kept && { domain: kept }) },
         expiresAt: "never",

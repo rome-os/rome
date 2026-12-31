@@ -96,7 +96,11 @@ describe("github shell integration", () => {
     process.env.GH_TOKEN = "ambient-gh-token";
     process.env.GITHUB_TOKEN = "ambient-github-token";
 
-    await syncGithubShellIntegrationForProvider("github", { accessToken: " gho_test_token\n" }, {});
+    await syncGithubShellIntegrationForProvider(
+      "github",
+      { accessToken: " gho_test_token\n" },
+      undefined,
+    );
 
     expect(childProcess.spawn).toHaveBeenNthCalledWith(
       2,
@@ -121,7 +125,7 @@ describe("github shell integration", () => {
     await syncGithubShellIntegrationForProvider(
       "github_app",
       { accessToken: "ghu_test_token" },
-      {},
+      undefined,
     );
 
     expect(childProcess.spawn).toHaveBeenNthCalledWith(
@@ -136,7 +140,7 @@ describe("github shell integration", () => {
     await syncGithubShellIntegrationForProvider(
       "google",
       { accessToken: "ya29" },
-      { subject: "1", login: "someone" },
+      { id: "1", name: "someone", handle: "someone" },
     );
 
     expect(childProcess.spawn).not.toHaveBeenCalled();
@@ -149,7 +153,7 @@ describe("github shell integration", () => {
     await syncGithubShellIntegrationForProvider(
       provider,
       { accessToken: "gho_test_token" },
-      { subject: "583231", login: "octocat", email: "octo@example.com" },
+      { id: "583231", name: "octocat", handle: "octocat", email: "octo@example.com" },
     );
 
     expect(Object.fromEntries(gitConfig)).toEqual({
@@ -165,7 +169,7 @@ describe("github shell integration", () => {
     await syncGithubShellIntegrationForProvider(
       "github",
       { accessToken: "gho_test_token" },
-      { subject: "583231", login: "octocat" },
+      { id: "583231", name: "octocat", handle: "octocat" },
     );
 
     expect(gitConfigWrites()).toEqual([]);
@@ -187,7 +191,7 @@ describe("github shell integration", () => {
     await syncGithubShellIntegrationForProvider(
       "github",
       { accessToken: "gho_test_token" },
-      { subject: "583231", login: "octocat" },
+      { id: "583231", name: "octocat", handle: "octocat" },
     );
 
     expect(Object.fromEntries(gitConfig)).toEqual({
@@ -197,13 +201,13 @@ describe("github shell integration", () => {
   });
 
   it.each([
-    ["no user id", { login: "octocat" }],
-    ["no login", { subject: "583231" }],
-  ])("leaves the git identity alone when the profile has %s", async (_case, profile) => {
+    ["no user id", { id: null, name: "octocat", handle: "octocat" }],
+    ["no login", { id: "583231", name: "GitHub" }],
+  ])("leaves the git identity alone when the account has %s", async (_case, account) => {
     await syncGithubShellIntegrationForProvider(
       "github",
       { accessToken: "gho_test_token" },
-      profile,
+      account,
     );
 
     expect(childProcess.spawn.mock.calls.some(([command]) => command === "git")).toBe(false);
@@ -213,7 +217,7 @@ describe("github shell integration", () => {
     await syncGithubShellIntegrationForProvider(
       "github",
       {},
-      { subject: "583231", login: "octocat" },
+      { id: "583231", name: "octocat", handle: "octocat" },
     );
 
     expect(childProcess.spawn.mock.calls.some(([command]) => command === "git")).toBe(false);
@@ -222,7 +226,7 @@ describe("github shell integration", () => {
   it("logs gh out of another account before logging in", async () => {
     mockGhSuccess(undefined, "gho_a");
 
-    await syncGithubShellIntegrationForProvider("github", { accessToken: "gho_b" }, {});
+    await syncGithubShellIntegrationForProvider("github", { accessToken: "gho_b" }, undefined);
 
     expect(childProcess.spawn).toHaveBeenCalledWith(
       "gh",
@@ -234,7 +238,7 @@ describe("github shell integration", () => {
   it("keeps gh logged in when a login fails but gh already holds the token", async () => {
     mockGhSuccess("login", "gho_b");
 
-    await syncGithubShellIntegrationForProvider("github", { accessToken: "gho_b" }, {});
+    await syncGithubShellIntegrationForProvider("github", { accessToken: "gho_b" }, undefined);
 
     expect(childProcess.spawn.mock.calls.some(([, args]) => args[1] === "logout")).toBe(false);
   });

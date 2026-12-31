@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import { describe, expect, it } from "@rstest/core";
 import { fakeKit, runSetup, driven } from "../../test-fixtures.js";
 import type { SetupInteraction } from "../../setup/types.js";
-import type { ProfileRecord } from "../../types.js";
+import type { Account } from "../../types.js";
 import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import type { LineApi, LineCredentials } from "./api.js";
@@ -302,7 +302,7 @@ describe("the LINE talker", () => {
 });
 
 describe("what a LINE account's page shows besides its status", () => {
-  const statusOf = (profile: ProfileRecord) =>
+  const statusOf = (account: Account) =>
     lineMessaging({
       webhookUrl: async () => null,
       apiOf: fakeApi,
@@ -311,13 +311,13 @@ describe("what a LINE account's page shows besides its status", () => {
         material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
         expiresAt: "never",
       },
-      fakeKit({ profile }).kit,
+      fakeKit({ account }).kit,
     ).status;
-  const profile = { botUserId: "Ubot", basicId: "@rome", displayName: "Rome" };
+  const account = { id: "Ubot", name: "@rome", handle: "@rome", displayName: "Rome" };
 
   it("names the settings Rome cannot read, each with its page of the Manager", () => {
     expect(
-      statusOf(profile)
+      statusOf(account)
         ?.settingsToCheck?.()
         .map(({ page, url }) => ({ page, url })),
     ).toEqual([
@@ -329,8 +329,8 @@ describe("what a LINE account's page shows besides its status", () => {
     ]);
   });
 
-  it("gives the add-friend link with its QR code, from the stored profile alone", () => {
-    expect(statusOf(profile)?.chatLink?.()).toEqual({
+  it("gives the add-friend link with its QR code, from the stored account alone", () => {
+    expect(statusOf(account)?.chatLink?.()).toEqual({
       url: "https://line.me/R/ti/p/@rome",
       qr: expect.stringMatching(/^data:image\/svg\+xml;base64,/),
     });
@@ -350,9 +350,11 @@ describe("what a LINE account's page shows besides its status", () => {
     expect(drawn).toEqual(expected);
   });
 
-  it("gives no link for a profile that no longer parses, and links the Manager's home", () => {
-    expect(statusOf({ basicId: 1 })?.chatLink?.()).toBeNull();
-    expect(statusOf({ basicId: 1 })?.settingsToCheck?.()[0]?.url).toBe("https://manager.line.biz/");
+  it("gives no link for an account without its @ id, and links the Manager's home", () => {
+    expect(statusOf({ id: "Ubot", name: "LINE" })?.chatLink?.()).toBeNull();
+    expect(statusOf({ id: "Ubot", name: "LINE" })?.settingsToCheck?.()[0]?.url).toBe(
+      "https://manager.line.biz/",
+    );
   });
 });
 

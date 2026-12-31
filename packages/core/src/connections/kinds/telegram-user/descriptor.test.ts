@@ -174,7 +174,7 @@ describe("telegram_user descriptor shape", () => {
   it("session scheme: only the guardian renews it", async () => {
     const scheme = accessOf(makeTelegramUserDescriptor());
     await expect(
-      Effect.runPromise(scheme.renewAccess({ material: {}, expiresAt: "never" }, {})),
+      Effect.runPromise(scheme.renewAccess({ material: {}, expiresAt: "never" }, undefined)),
     ).rejects.toBeInstanceOf(CredentialRejected);
   });
 

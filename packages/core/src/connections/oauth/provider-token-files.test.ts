@@ -96,8 +96,11 @@ describe("provider token files", () => {
   it("keeps one file for each other GitHub account, and touches nothing beside them", async () => {
     await syncProviderTokenFile("github", { accessToken: "gho_first" });
     writeFileSync(join(tempDir, "github-oauth-token-backup"), "mine");
-    const mona = { material: { accessToken: "gho_mona" }, profile: { login: "Mona" } };
-    const broken = { profile: { login: "hubot" } };
+    const mona = {
+      material: { accessToken: "gho_mona" },
+      account: { id: null, name: "Mona", handle: "Mona" },
+    };
+    const broken = { account: { id: null, name: "hubot", handle: "hubot" } };
     await syncOtherGithubTokenFiles([mona, broken]);
     const others = join(tempDir, "github-oauth-token.others");
     expect(readdirSync(others)).toEqual(["mona"]);
@@ -113,7 +116,7 @@ describe("provider token files", () => {
 
   it("tells how to use each account once there are several", () => {
     const [first, second] = ["octocat", "Mona"].map((login) => ({
-      profile: { login },
+      account: { handle: login },
       works: true,
     }));
     expect(githubTokenUsage([first])).toEqual([null]);

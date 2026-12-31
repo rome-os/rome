@@ -197,7 +197,7 @@ import { backfillQuestionCards } from "./webchat/question-card-backfill.js";
 import { turnVoiceTermsOnOnce } from "./voice-input/voice-terms.js";
 import { backfillDirectMessageOwners } from "./sessions/direct-message-owners.js";
 import { accountEntry } from "./access/application/account-entry.js";
-import { domainOf, domainOfGrant } from "./connections/platform.js";
+import { domainOfGrant } from "./connections/platform.js";
 import { runningSendersOn } from "./connections/send.js";
 import type { MessagingFeature } from "./connections/messaging/adapter.js";
 import { UnheardSpaces } from "./connections/messaging/unheard-spaces.js";
@@ -598,7 +598,7 @@ import {
 import { createSlackAppWebApi } from "./connections/kinds/slack-app/web-api.js";
 import { romeCloudSlackApp } from "./connections/kinds/slack-app/rome-cloud.js";
 import { slackAppTeam } from "./connections/kinds/slack-app/index.js";
-import { SLACK_APP_KIND } from "./connections/kinds/slack-app/descriptor.js";
+import { SLACK_APP_KIND, slackAppTeamOf } from "./connections/kinds/slack-app/descriptor.js";
 import { isSlackFrame } from "./connections/kinds/slack-app/deposit.js";
 import { PostedEvents } from "./connections/posted-events.js";
 import { accountHolder, headerOf, kindReceiver, SetupHolds } from "./connections/mailbox.js";
@@ -910,9 +910,8 @@ async function main() {
       switch (event.kind) {
         case "connected": {
           const record = event.connection;
-          const claimed = { ...record, domain: domainOf(event.profile), account: event.reaches };
-          const platform =
-            event.reaches?.platform ?? platformOf(record.connectionKind, claimed.domain);
+          const claimed = { ...record, account: event.reaches };
+          const platform = event.reaches?.platform ?? platformOf(record.connectionKind);
           keepOnlyAccount(tx, {
             ...record,
             ...(talks(record.connectionKind) ? { platform } : {}),
@@ -3140,7 +3139,9 @@ async function main() {
       requester: requestRomeCloudAccount,
       connected: async () =>
         new Set(
-          (await connectionRegistry.grantsOf(SLACK_APP_KIND)).map(({ profile }) => profile.teamId),
+          (await connectionRegistry.grantsOf(SLACK_APP_KIND)).map(({ account }) =>
+            slackAppTeamOf(account),
+          ),
         ),
       isTrusted: (installationId) => createAccess(db).isTrusted(installationId),
       person: async () => ownBrowserPerson(db, await currentSessionActor()),

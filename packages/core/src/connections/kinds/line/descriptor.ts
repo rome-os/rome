@@ -59,12 +59,6 @@ const lineGrantProfileSchema = z
   })
   .strict();
 
-/** The `@` id a stored profile names, or null for one that no longer parses. */
-function basicIdOf(record: ProfileRecord): string | null {
-  const parsed = lineGrantProfileSchema.safeParse(record);
-  return parsed.success ? parsed.data.basicId : null;
-}
-
 function toLineDisplay(record: ProfileRecord): ProfileDisplay {
   const profile = lineGrantProfileSchema.parse(record);
   return Object.freeze({
@@ -424,9 +418,9 @@ export function lineMessaging(deps: LineDescriptorDeps): MessagingAdapter {
             }),
           ),
         status: {
-          settingsToCheck: () => lineSettingsToCheck(basicIdOf(kit.profile)),
+          settingsToCheck: () => lineSettingsToCheck(kit.account?.handle ?? null),
           chatLink() {
-            const named = basicIdOf(kit.profile);
+            const named = kit.account?.handle ?? null;
             return named ? lineChatLink(named) : null;
           },
           neededSettings(): NeededSetting[] {

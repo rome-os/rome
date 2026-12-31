@@ -256,19 +256,19 @@ export function makeLinkedInSetup(deps: {
     const signInNamed = (browser: LinkedInBrowser) =>
       Effect.map(signIn(browser), (found): LinkedInWhoami => {
         const same =
-          found.publicId && held.find(({ profile }) => profile.publicId === found.publicId);
-        const plainId = found.plainId ?? (same && linkedinAccountIdOf(same.profile));
+          found.publicId && held.find(({ account }) => account?.handle === found.publicId);
+        const plainId = found.plainId ?? (same && same.account?.id);
         return plainId ? { ...found, plainId } : found;
       });
     const browser = yield* browsers.inFront(browserId);
     let identity = yield* signInNamed(browser);
-    const expected = fixed && linkedinAccountIdOf(fixed.profile);
+    const expected = fixed?.account?.id;
     // One that LinkedIn does not name goes on, for the grant to refuse.
     const isAnother =
       identity.plainId !== undefined &&
       (expected
         ? identity.plainId !== expected
-        : held.some(({ profile }) => linkedinAccountIdOf(profile) === identity.plainId));
+        : held.some(({ account }) => account?.id === identity.plainId));
     if (fixed && isAnother) {
       const session = yield* browser.takeSignIn;
       browserId = randomUUID();
@@ -355,7 +355,7 @@ export function linkedinMessaging({ browsers, ...deps }: LinkedInDescriptorDeps)
     receives: false,
     createClient(credential, kit) {
       const run = browsers.runOn(browserOf(credential.material));
-      const sink = deps.syncSinkOf(kit.accountId ?? "");
+      const sink = deps.syncSinkOf(kit.account?.id ?? "");
       const poller = new LinkedInInboxPoller({
         sink,
         run,

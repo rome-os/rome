@@ -181,6 +181,6 @@ function sameCredential(a: StoredConnection, b: StoredConnection): boolean {
   return (
     a.grant.state === b.grant.state &&
     JSON.stringify(a.grant.credential) === JSON.stringify(b.grant.credential) &&
-    JSON.stringify(a.grant.profile) === JSON.stringify(b.grant.profile)
+    JSON.stringify(a.grant.account) === JSON.stringify(b.grant.account)
   );
 }

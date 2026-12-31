@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import type { ProfileRecord, SecretRecord } from "../types.js";
+import type { Account, SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
 import { GITHUB_PROVIDERS, type OAuthProvider } from "./oauth-providers.js";
 import { readGithubAccessTokenFile } from "./provider-token-files.js";
@@ -78,21 +78,20 @@ async function configurePersistentGithubCliAuth(accessToken: string): Promise<vo
 
 /** The commit identity GitHub attributes to the connected user: their login and
  *  the noreply address `<id>+<login>@users.noreply.github.com`, which never
- *  exposes a real email. Null when the grant profile lacks the id or login. */
-function githubNoreplyIdentity(profile: ProfileRecord): Record<string, string> | null {
-  const { subject, login } = profile;
-  if (typeof subject !== "string" || !/^\d+$/.test(subject)) return null;
-  if (typeof login !== "string" || !login) return null;
+ *  exposes a real email. Null when the account lacks the id or login. */
+function githubNoreplyIdentity(account: Account | undefined): Record<string, string> | null {
+  const { id, handle: login } = account ?? {};
+  if (!id || !/^\d+$/.test(id) || !login) return null;
   return {
     "user.name": login,
-    "user.email": `${subject}+${login}@users.noreply.github.com`,
+    "user.email": `${id}+${login}@users.noreply.github.com`,
   };
 }
 
 /** Fill in the global git identity from the GitHub grant, key by key, only
  *  where it is unset: an identity the user set themselves always wins. */
-async function configureGitIdentity(profile: ProfileRecord): Promise<void> {
-  const identity = githubNoreplyIdentity(profile);
+async function configureGitIdentity(account: Account | undefined): Promise<void> {
+  const identity = githubNoreplyIdentity(account);
   if (!identity) return;
   for (const [key, value] of Object.entries(identity)) {
     // `git config --get` exits 1 when the key is unset. `--includes` reads an
@@ -135,9 +134,9 @@ async function retireOtherGithubCliAuth(accessToken: string): Promise<void> {
   if (held && held !== accessToken) await tryClearPersistentGithubCliAuth();
 }
 
-async function tryConfigureGitIdentity(profile: ProfileRecord): Promise<void> {
+async function tryConfigureGitIdentity(account: Account | undefined): Promise<void> {
   try {
-    await configureGitIdentity(profile);
+    await configureGitIdentity(account);
   } catch (error) {
     log.warn("failed to set the git identity from GitHub", {
       error: error instanceof Error ? error.message : String(error),
@@ -160,7 +159,7 @@ async function tryClearPersistentGithubCliAuth(): Promise<void> {
  * token, read from the grant's secret `material`. Both GitHub connections do
  * this: a GitHub App user access token works with `gh` and `git` like an OAuth
  * app token, and each renewal configures the new one. It also fills in an unset
- * global git identity from the grant's `profile`, so commits show as the
+ * global git identity from the grant's `account`, so commits show as the
  * connected user. This is GitHub's
  * provider-specific shell concern only; the on-disk token file the shell wrappers
  * read is owned separately by `provider-token-files.ts`
@@ -169,7 +168,7 @@ async function tryClearPersistentGithubCliAuth(): Promise<void> {
 export async function syncGithubShellIntegrationForProvider(
   provider: OAuthProvider,
   material: SecretRecord,
-  profile: ProfileRecord,
+  account: Account | undefined,
 ): Promise<void> {
   if (!GITHUB_PROVIDERS.has(provider)) {
     return;
@@ -183,7 +182,7 @@ export async function syncGithubShellIntegrationForProvider(
 
   await retireOtherGithubCliAuth(accessToken);
   await tryConfigurePersistentGithubCliAuth(accessToken);
-  await tryConfigureGitIdentity(profile);
+  await tryConfigureGitIdentity(account);
 }
 
 /** Logs gh out only of the token Rome keeps in GitHub's token file, so a gh
