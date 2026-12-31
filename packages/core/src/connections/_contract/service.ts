@@ -12,8 +12,6 @@ export interface Service {
   readonly name: string;
   /** Its sign-in goes through Rome Cloud. The connection layer knows whether Rome is linked to it. */
   readonly needsRomeCloud?: boolean;
-  /** The account is Rome's own and nobody signs in to it, as Rome's mail address. So there is one. */
-  readonly romesOwnAccount?: boolean;
   /** Where the sign-in can be finished, when not everywhere. */
   readonly finishesOn?: FinishesOn;
 
@@ -45,7 +43,8 @@ export interface Service {
 export interface Access {
   credential: Credential;
   account: Account;
-  /** The service works without a sign-in and offers none, so there is no second account. */
+  /** Nobody signs in to the account: it is Rome's own, as its mail address, or the service has no
+   *  sign-in. So there is no second one. */
   noSignIn?: true;
 }
 

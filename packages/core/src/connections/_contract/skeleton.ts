@@ -10,7 +10,7 @@ export class Layer {
   /** Why nobody can sign in now. */
   why = (s: Service) => (s.needsRomeCloud ? this.romeCloud() : null);
   list = () => this.held.map((h) => ({ service: h.service.id, account: h.account.name, state: h.broken ? "needs_reconnect" : "working" }));
-  canAdd(id: string) { const s = this.#s(id); const own = this.held.filter((h) => h.service === s); return !this.why(s) && !(own.length && s.romesOwnAccount) && !own.some((h) => h.noSignIn); }
+  canAdd(id: string) { const s = this.#s(id); const own = this.held.filter((h) => h.service === s); return !this.why(s) && !own.some((h) => h.noSignIn); }
   #s = (id: string) => this.services.find((s) => s.id === id)!;
   async connect(id: string, person: Person, on: { again?: string; address?: string } = {}) {
     const service = this.#s(id);

@@ -61,9 +61,8 @@ describe("jobs over the contract", () => {
     const { s } = mail([]); const l = new Layer([{ ...s, open: (a) => ({ ...s.open!(a), listTools: () => Effect.fail(new CredentialRejected({})) }) }]);
     await expect(l.connect("gmail", person)).rejects.toThrow(); expect(l.list()).toEqual([]);
   });
-  it("offers one account only where the service says so", async () => {
-    const { s } = mail([]); const l = new Layer([{ ...s, romesOwnAccount: true }]); await l.connect("gmail", person); expect(l.canAdd("gmail")).toBe(false);
-    const o = new Layer([{ ...s, signIn: (p, on) => s.signIn(p, on).pipe(Effect.map(({ access }) => ({ access: { ...access, noSignIn: true as const } }))) }]); expect(o.canAdd("gmail")).toBe(true); await o.connect("gmail", person); expect(o.canAdd("gmail")).toBe(false);
+  it("offers no second account where nobody signs in", async () => {
+    const { s } = mail([]); const o = new Layer([{ ...s, signIn: (p, on) => s.signIn(p, on).pipe(Effect.map(({ access }) => ({ access: { ...access, noSignIn: true as const } }))) }]); expect(o.canAdd("gmail")).toBe(true); await o.connect("gmail", person); expect(o.canAdd("gmail")).toBe(false);
   });
   it("hands a service the account it signed in to, also after a renewal", async () => {
     const seen: string[] = []; const { s, next } = mail([]); Object.assign(next, { expiresAt: new Date(0), renewable: true });

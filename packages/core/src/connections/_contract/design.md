@@ -6,7 +6,7 @@ Status: proposal of 2026-12-25, read at rome 3619bca, events and accounts again 
 
 `ConnectionDescriptor` has 29 fields. Anyone may add one for a single service or for a layer above, so shared code knows about single services. The connection layer should declare what it asks of every service, and each service implements exactly that.
 
-Out of scope: which chat rules an app offers, the pages, Composio, how `severalAccounts` becomes `romesOwnAccount` (rome #4173, A12).
+Out of scope: which chat rules an app offers, the pages, Composio.
 
 ## Ends that stay
 
@@ -49,8 +49,7 @@ The messaging layer's contract is today's `MessagingAdapter` (`messaging/adapter
 | connectionKind, serviceId | `id`. The name a connection is saved under goes to the registration (`savedAs`), where it is not `id`. No saved data is renamed. GitHub's two ways stay two entries with one `id` |
 | label, finishesOn | `name`, `finishesOn` |
 | needsRomeCloud | stays: the service says that it needs Rome Cloud, the connection layer whether Rome is linked and in which words |
-| severalAccounts | `romesOwnAccount` |
-| added.open | `Access.noSignIn`, as only the sign-in learns it |
+| romesOwnAccount, added.open | `Access.noSignIn`: both say that nobody signs in to the account, so there is one. The migration sets it on the stored accounts of Email, Agents and Rome's Discord app |
 | deprecated, unlisted, the SHOW_* settings, LINE's trial gate | what this Rome offers and lists: one table beside `GET /connections`, not a fact of the service. Nothing changes for users |
 | adapter or auth, onDisconnect | `signIn`, `renew`, `revoke`, `tools`, `events`, `open` |
 | address | `Held.address`, only for an address the person gave. Shopify's is its account's id |
