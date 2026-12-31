@@ -252,7 +252,9 @@ export function deprecatedPortsFor(
 ): NonNullable<RomeAppRuntimeServices["forApp"]> {
   return (appId) => ({
     onRunAction(name) {
-      if (appId !== FORWARDER && OLDER_ACTIONS.has(name)) report(appId, name);
+      // The Connector's actions also answer to their bare names (apps/artifact-id.ts).
+      const id = name.includes(":") ? name : `${FORWARDER}:${name}`;
+      if (appId !== FORWARDER && OLDER_ACTIONS.has(id)) report(appId, id);
     },
     repositories: deprecatedRepositoriesFor(services.repositories, appId, report),
     // Each turn the app starts takes its tier from who is behind it

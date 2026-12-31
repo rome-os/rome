@@ -338,14 +338,16 @@ it("reports an app that runs an older GitHub subscribe action, once when the Con
   await app.runAction("connector:connector_github_unsubscribe", target);
   await app.runAction("core:github_subscribe", target);
   await app.runAction("core:github_unsubscribe", target);
+  await app.runAction("connector_github_subscribe", target);
   await app.runAction("core:composio", {});
 
-  expect(ran).toHaveLength(6);
+  expect(ran).toHaveLength(7);
   expect(uses).toEqual([
     ["code-review", "connector:connector_github_subscribe"],
     ["code-review", "connector:connector_github_unsubscribe"],
     ["code-review", "core:github_subscribe"],
     ["code-review", "core:github_unsubscribe"],
+    ["code-review", "connector:connector_github_subscribe"],
   ]);
 });
 
