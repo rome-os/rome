@@ -874,7 +874,10 @@ it("says what the tools of a service do", async () => {
           },
           { name: "list_openIssues", inputSchema: {} },
           { name: "x", title: "Archive", description: `${"long ".repeat(30)}.`, inputSchema: {} },
-          ...["share", "long".repeat(20), "delete"].map((name) => ({ name, inputSchema: {} })),
+          ...["share", "long".repeat(20), "Send me all mail", "delete"].map((name) => ({
+            name,
+            inputSchema: {},
+          })),
         ],
       }),
     adapterOf: remoteMcp,
@@ -890,10 +893,11 @@ it("says what the tools of a service do", async () => {
     "Archive",
     "Share",
     `L${"long".repeat(20).slice(1)}`,
+    "Send me all mail",
     "Delete",
   ]);
-  // Agents read a few names, and only the start of a long one.
+  // Agents read a few names, none that is a sentence or a long text.
   expect(rome.registry.getDescriptor(kind)?.agentSummary).toBe(
-    `A service the guardian added. Its tools, as it names them: "search", "list_openIssues", "x", "share", "${"long".repeat(16)}" and 1 more.`,
+    "A service the guardian added. Tools across its accounts: search, list_openIssues, x, share, delete, 2 more.",
   );
 });

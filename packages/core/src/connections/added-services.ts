@@ -181,19 +181,22 @@ function whatItDoes({ name, title, description = "" }: ServiceTool): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** How many of its tools the sentence for agents names, and how much of a name. */
+/** How many of its tools the sentence for agents names. */
 const MOST_NAMED = 5;
-const MOST_OF_A_NAME = 64;
+/** A name that is an identifier, so no sentence of the service's passes as Rome's. */
+const PLAIN_NAME = /^[\w./-]{1,64}$/;
 
 /** What an added service lets Rome do, for agents (`agentSummary`). Every agent turn
- *  reads it, so it holds no more of the service's own words than its tools' names. */
+ *  reads it, so of the service's own words it holds only plain tool names. */
 function summaryOf(tools: readonly ServiceTool[]): string {
   if (tools.length === 0) return "A service the guardian added, which has no tools.";
   const named = tools
-    .slice(0, MOST_NAMED)
-    .map(({ name }) => JSON.stringify([...name].slice(0, MOST_OF_A_NAME).join("")));
-  const more = tools.length - named.length;
-  return `A service the guardian added. Its tools, as it names them: ${named.join(", ")}${more > 0 ? ` and ${more} more` : ""}.`;
+    .map(({ name }) => name)
+    .filter((name) => PLAIN_NAME.test(name))
+    .slice(0, MOST_NAMED);
+  const rest = tools.length - named.length;
+  const list = [...named, ...(rest > 0 ? [`${rest} ${named.length > 0 ? "more" : "in all"}`] : [])];
+  return `A service the guardian added. Tools across its accounts: ${list.join(", ")}.`;
 }
 
 export class RomeAddedServices implements AddedServices {
