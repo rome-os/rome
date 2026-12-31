@@ -76,6 +76,7 @@ async function measureFloor(page: Page) {
         gapHeight: viewportBottom - box.bottom,
         gutterWidth: box.left,
         belowHitsFloor: hitsFloor(below),
+        aboveHitsFloor: hitsFloor({ x: below.x, y: box.top - 4 }),
         besideHitsFloor: hitsFloor(beside),
       };
     },
@@ -163,6 +164,7 @@ test.describe("on a desktop", () => {
     expect(geometry.fadeAboveBox).toBe(16);
     expect(geometry.fadeBelowFloor).toBe(0);
     expect(geometry.belowHitsFloor).toBe(true);
+    expect(geometry.aboveHitsFloor).toBe(false);
   });
 
   test("history scrolled under the composer does not color it", async ({ page }) => {

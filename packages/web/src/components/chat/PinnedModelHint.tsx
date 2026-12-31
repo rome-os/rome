@@ -96,7 +96,7 @@ export function PinnedModelHint({
   return (
     <div
       data-testid="pinned-model-hint"
-      className="mb-2 px-1 text-center text-aux text-subtle-foreground"
+      className="mb-4 px-1 text-center text-aux text-subtle-foreground"
     >
       {pinnedHintText(pinnedModel, t)} ·{" "}
       <button
