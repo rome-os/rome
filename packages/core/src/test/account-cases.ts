@@ -6,29 +6,52 @@ import { Effect } from "effect";
 import type { ChatSettingsPort, ConnectionDescriptor } from "../connections/types.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
 import { CredentialRejected } from "../connections/errors.js";
+import type { MessagingAdapter } from "../connections/messaging/adapter.js";
 import { credentialFromBundle, grantProfileFromBundle } from "../connections/providers-import.js";
-import { makeAgentsDescriptor } from "../connections/kinds/agents/descriptor.js";
+import { makeAgentsDescriptor, agentsMessaging } from "../connections/kinds/agents/descriptor.js";
 import {
   type AgentMessagingClient,
   AgentMessagingError,
 } from "../connections/kinds/agents/rome-cloud-agents.js";
-import { createDiscordAppDescriptor } from "../connections/kinds/discord-app/descriptor.js";
+import {
+  createDiscordAppDescriptor,
+  discordAppMessaging,
+} from "../connections/kinds/discord-app/descriptor.js";
 import type { DiscordAppCloud } from "../connections/kinds/discord-app/worker.js";
-import { makeDiscordDescriptor } from "../connections/kinds/discord/descriptor.js";
+import {
+  makeDiscordDescriptor,
+  discordMessaging,
+} from "../connections/kinds/discord/descriptor.js";
 import {
   type EmailDescriptorDeps,
+  emailMessaging,
   makeEmailDescriptor,
 } from "../connections/kinds/email/descriptor.js";
-import { createFeishuDescriptor } from "../connections/kinds/feishu/descriptor.js";
+import { createFeishuDescriptor, feishuMessaging } from "../connections/kinds/feishu/descriptor.js";
 import type { LineApi } from "../connections/kinds/line/api.js";
-import { createLineDescriptor } from "../connections/kinds/line/descriptor.js";
-import { createLinkedInDescriptor } from "../connections/kinds/linkedin/descriptor.js";
+import { createLineDescriptor, lineMessaging } from "../connections/kinds/line/descriptor.js";
+import {
+  createLinkedInDescriptor,
+  linkedinMessaging,
+} from "../connections/kinds/linkedin/descriptor.js";
 import { fakeOpencli } from "../connections/kinds/linkedin/test-fakes.js";
-import { makeSlackAppDescriptor } from "../connections/kinds/slack-app/descriptor.js";
+import {
+  makeSlackAppDescriptor,
+  slackAppMessaging,
+} from "../connections/kinds/slack-app/descriptor.js";
 import { fakeSlackCloud } from "../connections/kinds/slack-app/test-fakes.js";
-import { makeTelegramUserDescriptor } from "../connections/kinds/telegram-user/descriptor.js";
-import { makeTelegramDescriptor } from "../connections/kinds/telegram/descriptor.js";
-import { createWhatsAppDescriptor } from "../connections/kinds/whatsapp/descriptor.js";
+import {
+  makeTelegramUserDescriptor,
+  telegramUserMessaging,
+} from "../connections/kinds/telegram-user/descriptor.js";
+import {
+  makeTelegramDescriptor,
+  telegramMessaging,
+} from "../connections/kinds/telegram/descriptor.js";
+import {
+  createWhatsAppDescriptor,
+  whatsappMessaging,
+} from "../connections/kinds/whatsapp/descriptor.js";
 import { fakeWhatsApp, noSync } from "../connections/kinds/whatsapp/test-fakes.js";
 import { makeOAuthProviderDescriptor } from "../connections/oauth/descriptor.js";
 import {
@@ -62,6 +85,9 @@ export interface AccountCase {
     platform: Platform,
     registry: Pick<ConnectionRegistry, "get" | "grantsOf">,
   ): ConnectionDescriptor;
+  /** What a chat app is registered with beside its descriptor. Its client never
+   *  starts here, so it has nothing to reach its platform with. */
+  messaging?: MessagingAdapter;
   /** What the person fills in, by the name of the field. */
   fills?: Record<Who, Record<string, string>>;
   shown: Record<Who, Shown>;
@@ -85,6 +111,9 @@ const both = <T>(make: (who: Who) => T): Record<Who, T> => ({
 const notAsked = (): never => {
   throw new Error("this platform is not asked in a sign-in");
 };
+
+/** The platform of a client that never starts. */
+const UNREACHED = {} as never;
 
 const oauthCase = (
   kind: OAuthProvider,
@@ -192,9 +221,14 @@ const shopify = oauthCase(
 );
 
 /** A bot whose token the person pastes. */
-const bot = (kind: string, descriptor: AccountCase["descriptor"]): AccountCase => ({
+const bot = (
+  kind: string,
+  descriptor: AccountCase["descriptor"],
+  messaging: MessagingAdapter,
+): AccountCase => ({
   kind,
   descriptor,
+  messaging,
   fills: both((who) => ({ token: `token-${who}` })),
   shown: both((who) => ({ settings: { handle: `${who}_bot` }, agents: `${who}_bot` })),
 });
@@ -207,6 +241,7 @@ const chatSettings = { observe: () => {}, get: notAsked } as unknown as ChatSett
 
 const telegramUser: AccountCase = {
   kind: "telegram_user",
+  messaging: telegramUserMessaging(),
   descriptor: (platform) =>
     makeTelegramUserDescriptor({
       openLogin: () =>
@@ -240,6 +275,7 @@ const phone = both((who) => (who === "first" ? "15550000001" : "15550000002"));
 
 const whatsapp: AccountCase = {
   kind: "whatsapp",
+  messaging: whatsappMessaging(UNREACHED),
   descriptor: (platform) => ({
     ...createWhatsAppDescriptor({
       syncSinkOf: () => noSync,
@@ -259,6 +295,7 @@ const whatsapp: AccountCase = {
 
 const feishu: AccountCase = {
   kind: "feishu",
+  messaging: feishuMessaging(UNREACHED),
   descriptor: (platform) =>
     createFeishuDescriptor({
       chatSettings,
@@ -281,6 +318,7 @@ const feishu: AccountCase = {
 
 const line: AccountCase = {
   kind: "line",
+  messaging: lineMessaging(UNREACHED),
   descriptor: (platform) =>
     createLineDescriptor({
       webhookUrl: async () => "https://relay.example.com/line",
@@ -305,6 +343,7 @@ const line: AccountCase = {
 
 const linkedin: AccountCase = {
   kind: "linkedin",
+  messaging: linkedinMessaging(UNREACHED),
   descriptor(platform, registry) {
     const run = fakeOpencli(async () => ({
       code: 0,
@@ -349,6 +388,7 @@ const linkedin: AccountCase = {
 
 const slack: AccountCase = {
   kind: "slack_app",
+  messaging: slackAppMessaging(UNREACHED),
   descriptor(platform) {
     let bound = 0;
     return makeSlackAppDescriptor({
@@ -385,6 +425,7 @@ const slack: AccountCase = {
 
 const discordApp: AccountCase = {
   kind: "discord_app",
+  messaging: discordAppMessaging(UNREACHED),
   descriptor: (platform) =>
     createDiscordAppDescriptor({
       depositUrl: async () => "https://relay.example.com/discord",
@@ -401,6 +442,7 @@ const discordApp: AccountCase = {
 
 const email: AccountCase = {
   kind: "email",
+  messaging: emailMessaging(UNREACHED),
   descriptor: () =>
     makeEmailDescriptor({
       provider: { provision: async () => ({ address: "rome@example.com", inboundSecret: "s" }) },
@@ -415,6 +457,7 @@ const email: AccountCase = {
 
 const agents: AccountCase = {
   kind: "agents",
+  messaging: agentsMessaging(UNREACHED),
   descriptor: (platform) =>
     makeAgentsDescriptor({
       agents: async () => {
@@ -430,12 +473,14 @@ const agents: AccountCase = {
 export const ACCOUNT_CASES: readonly AccountCase[] = [
   agents,
   {
-    ...bot("discord", (platform, registry) =>
-      makeDiscordDescriptor({
-        chatSettings,
-        probeBotIdentity: botOn(platform),
-        botOf: (id) => String(registry.get(id).profile.botId),
-      }),
+    ...bot(
+      "discord",
+      (platform, registry) =>
+        makeDiscordDescriptor({
+          probeBotIdentity: botOn(platform),
+          botOf: (id) => String(registry.get(id).profile.botId),
+        }),
+      discordMessaging({ chatSettings }),
     ),
     fixOnly: true,
   },
@@ -455,7 +500,11 @@ export const ACCOUNT_CASES: readonly AccountCase[] = [
   notion,
   shopify,
   slack,
-  bot("telegram", (platform) => makeTelegramDescriptor({ probeBotIdentity: botOn(platform) })),
+  bot(
+    "telegram",
+    (platform) => makeTelegramDescriptor({ probeBotIdentity: botOn(platform) }),
+    telegramMessaging(),
+  ),
   telegramUser,
   whatsapp,
 ];
