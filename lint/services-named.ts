@@ -31,7 +31,6 @@ const ABOUT_SERVICES: readonly string[] = [
   "inbound/attachment-files.ts",
   "mail-body.ts",
   "mail-events.ts",
-  "mail-intro.ts",
   "mail-item.ts",
   "mail-search.ts",
   "mail-test-account.ts",
@@ -65,7 +64,6 @@ const NAMED: Readonly<Record<string, readonly string[]>> = {
     "*  Feishu grant from before profiles names its domain only in its material. */",
   ],
   "platform.ts": ["/** The domain a grant's profile names, which `platformOf` reads for a Feishu"],
-  "types.ts": ["*  account of the kind, such as Gmail's new mail. */"],
 };
 
 /** The folder of the service that `file` belongs to. */

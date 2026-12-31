@@ -27,10 +27,8 @@ const CONTRACT = {
     romesOwnAccount: true,
     accountIdOf: true,
     knowsAgain: true,
-    autoFollow: true,
     oldCalls: true,
     accountText: true,
-    intro: true,
     capabilities: true,
     adapter: true,
     serviceId: true,
@@ -39,9 +37,6 @@ const CONTRACT = {
   } satisfies Members<ConnectionDescriptor>,
   "ConnectionDescriptor.added": { host: true, lets: true, open: true } satisfies Members<
     NonNullable<ConnectionDescriptor["added"]>
-  >,
-  "ConnectionDescriptor.autoFollow": { kinds: true, intro: true, failed: true } satisfies Members<
-    NonNullable<ConnectionDescriptor["autoFollow"]>
   >,
   "ConnectionDescriptor.capabilities": {
     messaging: true,
@@ -72,9 +67,11 @@ const CONTRACT = {
     added: true,
     summary: true,
   } satisfies Members<SetupGrant>,
-  "SetupGrant.credential": { material: true, expiresAt: true } satisfies Members<
-    SetupGrant["credential"]
-  >,
+  "SetupGrant.credential": {
+    material: true,
+    expiresAt: true,
+    scopes: true,
+  } satisfies Members<SetupGrant["credential"]>,
   "SetupGrant.added": { address: true, name: true, tools: true } satisfies Members<
     NonNullable<SetupGrant["added"]>
   >,

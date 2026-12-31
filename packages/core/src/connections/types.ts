@@ -12,7 +12,6 @@ import type {
   OutgoingMessage,
   Attachment,
 } from "@rome-os/app-runtime";
-import type { AutoFollow, ConnectionIntro } from "./intro.js";
 import type { Community, FinishesOn } from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
 import type {
@@ -95,6 +94,9 @@ export interface AuthState {
 export interface Credential {
   material: SecretRecord;
   expiresAt: Date | "never";
+  /** What the sign-in allowed, for a service that says. A renewal that says
+   *  none leaves them as they were. */
+  scopes?: readonly string[];
 }
 
 /**
@@ -103,7 +105,7 @@ export interface Credential {
  * with the connection kind's own schema and maps the parsed plain data through the
  * connection kind's pure display function — the returned display object is what
  * satisfies this readonly interface. Kind-specific values that generic
- * readers can't render (scopes, workspace ids) stay on the parsed profile for
+ * readers can't render (workspace ids) stay on the parsed profile for
  * owner-side readers; they never widen this surface.
  */
 export interface ProfileDisplay {
@@ -163,6 +165,8 @@ export interface Connection {
   readonly label: string;
   /** What its grant says of the account it reaches. Kept while broken. */
   readonly profile: ProfileRecord;
+  /** What its sign-in allowed, for a service that says. Kept while broken. */
+  readonly scopes?: readonly string[];
   /** When it was made. A disconnect ends it, and connecting again makes another. */
   readonly createdAt: Date;
   readonly auth: AuthState;
@@ -345,7 +349,7 @@ interface KindDeclaration {
   label?: string;
   /** One sentence or two in English for agents, on the kind's line of the
    *  `<connections>` header, connected or not: what Rome can do with it and what
-   *  it cannot. The words people read are `about` and `intro`. */
+   *  it cannot. The words people read are its `about`. */
   agentSummary: string;
   /** The name of the connection's one grant: the key the dashboard, the setup
    *  routes and the ledger know it by. */
@@ -417,9 +421,6 @@ interface KindDeclaration {
    *  `signedIn`, is the same account all the same. For a kind that came to read
    *  the id from something else, so an account connected before is known again. */
   knowsAgain?(recorded: ProfileRecord, signedIn: ProfileRecord): boolean;
-  /** What Rome follows for the person by itself once they connect a new
-   *  account of the kind, such as Gmail's new mail. */
-  autoFollow?: AutoFollow;
   /** @deprecated The names the service's tools had while one connection of a
    *  kind was assumed, each with the call it is now. Routines saved under them
    *  are rewritten at boot (connection-layer/old-calls.ts). */
@@ -428,9 +429,6 @@ interface KindDeclaration {
    *  such as two bots of one name. Unique within the service. Absent, it is the
    *  name the profile shows. */
   accountText?(record: ProfileRecord): string | undefined;
-  /** What Rome says once an account of the kind is connected. Absent, it says
-   *  nothing. Vocabulary: docs/design/connections.md#intro. */
-  intro?: ConnectionIntro;
   capabilities: Partial<{
     messaging: MessagingAdapter;
     actor: {

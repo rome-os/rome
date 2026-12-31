@@ -29,8 +29,8 @@ export const gmail = (
 });
 
 export const gmailReader: MailReader = {
-  open: ({ connection, credential, scopes }) =>
-    scopes.includes(GMAIL_READ_SCOPE)
+  open: ({ connection, credential }) =>
+    credential.scopes?.includes(GMAIL_READ_SCOPE)
       ? gmailPull(new Mailbox(GMAIL_ADDRESS, credential, connection))
       : null,
 };

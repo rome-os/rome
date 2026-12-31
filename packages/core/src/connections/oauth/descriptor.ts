@@ -155,9 +155,6 @@ export function makeOAuthProviderDescriptor(
     accountIdOf:
       accountIdOf ?? ((record) => (typeof record.subject === "string" && record.subject) || null),
     ...(knowsAgain ? { knowsAgain } : {}),
-    // What the provider's own definition declares for once it is connected.
-    ...(definition.autoFollow ? { autoFollow: definition.autoFollow } : {}),
-    ...(definition.intro ? { intro: definition.intro } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     ...(oldCalls ? { oldCalls } : {}),
     serviceId: kind.serviceId,
