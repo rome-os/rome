@@ -44,6 +44,7 @@ function rowToGrant(row: GrantRow): GrantRecord {
   if (row.credential !== null) rec.credential = reviveCredential(row.credential);
   if (row.profile !== null) rec.profile = row.profile as ProfileRecord;
   if (row.account !== null) rec.account = row.account as Account;
+  if (row.noSignIn) rec.noSignIn = true;
   if (row.platform !== null && row.accountId !== null) {
     rec.reaches = { platform: row.platform, accountId: row.accountId };
   }
@@ -81,6 +82,7 @@ function grantColumns(value: GrantValue) {
     credential: value.credential ?? null,
     profile: value.profile ?? null,
     account: value.account ?? null,
+    noSignIn: value.noSignIn ?? null,
     platform: value.reaches?.platform ?? null,
     accountId: value.reaches?.accountId ?? null,
     grantedAt: value.grantedAt ?? null,

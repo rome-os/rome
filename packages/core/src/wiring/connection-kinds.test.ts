@@ -81,23 +81,6 @@ it("registers a reader of mail for the services that keep mail, and for no other
   for (const { kind } of MAILBOXES) expect(readers).toContain(kind);
 });
 
-describe("kinds whose account is Rome's own", () => {
-  it("are the ones nobody signs in to, so every other kind takes several accounts", () => {
-    const registered = new Map<string, ConnectionDescriptor>();
-    registerEveryKind({
-      register: (descriptor: ConnectionDescriptor) =>
-        registered.set(descriptor.connectionKind, descriptor),
-    } as unknown as ConnectionRegistry);
-
-    const own = [...registered.values()].filter((descriptor) => descriptor.romesOwnAccount);
-    expect(own.map((descriptor) => descriptor.connectionKind).sort()).toEqual([
-      "agents",
-      "discord_app",
-      "email",
-    ]);
-  });
-});
-
 describe("kinds Rome Cloud connects", () => {
   afterEach(() => {
     rs.unstubAllEnvs();

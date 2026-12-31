@@ -15,7 +15,7 @@ import { GrantNotWanted } from "../errors.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { guardianOnly } from "../schemes.js";
-import { makePasteTalk, takesBackWith, uncheckedAdapter } from "../test-fixtures.js";
+import { makePasteTalk, signsIn, takesBackWith, uncheckedAdapter } from "../test-fixtures.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { NoSetupError, SetupManager, SetupRefusedError, type SetupRegistry } from "./manager.js";
 import { startConnectionSetup } from "./start.js";
@@ -738,7 +738,7 @@ describe("SetupManager over the registry's mailbox", () => {
         release = resolve;
       }),
     );
-    registry.getDescriptor(kind)!.romesOwnAccount = true;
+    signsIn(registry.getDescriptor(kind)!, false);
     try {
       const first = await mgr.start({ connectionKind: kind });
       await mgr.provideInput(first.cid, { token: "abc" });
@@ -761,7 +761,7 @@ describe("SetupManager over the registry's mailbox", () => {
 
   it("connects a new connection by kind, which a kind of Rome's own account takes only while it holds none", async () => {
     const { db, registry, mgr, kind } = pasteRegistry();
-    registry.getDescriptor(kind)!.romesOwnAccount = true;
+    signsIn(registry.getDescriptor(kind)!, false);
     try {
       // Two people connect the kind while it holds none.
       const one = await mgr.start({ connectionKind: kind }, { startedBy: "a" });
@@ -786,11 +786,9 @@ describe("SetupManager over the registry's mailbox", () => {
   it("refuses the grant of a new connection when the kind came to hold one after its start", async () => {
     const { db, registry, mgr, kind } = pasteRegistry();
     try {
-      const fix = registry.getDescriptor(kind)!;
       const first = await mgr.start({ connectionKind: kind }, { startedBy: "a" });
       // Another way in, such as a second Rome window keyed apart, while the
       // kind still holds none: only the grant can tell.
-      fix.romesOwnAccount = true;
       await registry.giveGrant(
         kind,
         undefined,
@@ -799,7 +797,7 @@ describe("SetupManager over the registry's mailbox", () => {
           expiresAt: "never",
         },
         undefined,
-        { newConnection: true },
+        { newConnection: true, noSignIn: true },
       );
 
       const outcome = await mgr.provideInput(first.cid, { token: "second" });

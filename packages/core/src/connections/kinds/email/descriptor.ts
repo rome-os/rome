@@ -195,6 +195,7 @@ export function makeEmailSetup(deps: {
     return {
       credential,
       profile,
+      noSignIn: true,
       summary: {
         title: "Your Rome Email is connected",
         body: [`Your agent's address is ${inbox.address}.`],
@@ -212,7 +213,7 @@ export interface EmailAutoConnectRegistry {
     connectionId: string | undefined,
     credential: Credential,
     profile: ProfileRecord | undefined,
-    opts: { wanted: () => Promise<boolean> },
+    opts: { noSignIn: true; wanted: () => Promise<boolean> },
   ): Promise<unknown>;
 }
 
@@ -245,6 +246,7 @@ export async function autoConnectEmail(deps: {
     // connected, and even removed, email meanwhile: checked again in the turn
     // the setup's grant runs in, which writes the settings row only then.
     await deps.registry.giveGrant("email", undefined, credential, profile, {
+      noSignIn: true,
       wanted: async () => {
         if (await hasHadEmail()) return false;
         await enableEmail(deps.settings);
@@ -278,7 +280,6 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
   return {
     connectionKind: "email",
     needsRomeCloud: true,
-    romesOwnAccount: true,
     label: "Rome Email",
     agentSummary:
       "Rome's own address, which people write to and Rome answers. It is not the guardian's mailbox.",

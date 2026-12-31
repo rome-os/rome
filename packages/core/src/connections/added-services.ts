@@ -527,7 +527,8 @@ export class RomeAddedServices implements AddedServices {
         });
         const grant = (account: string, name?: string): SetupGrant => ({
           credential,
-          profile: { account, ...(open ? { open } : {}) },
+          profile: { account },
+          ...(open && { noSignIn: true }),
           added: { address, tools, ...(name === undefined ? {} : { name }) },
           summary: { title: `${name ?? record()?.name} connected` },
         });
@@ -557,11 +558,6 @@ export class RomeAddedServices implements AddedServices {
         },
         get lets() {
           return toolsOfAll().map(whatItDoes);
-        },
-        get open() {
-          // The next account signs in where the oldest one is.
-          const [oldest] = record()?.accounts.keys() ?? [];
-          return registry.find(id).find((each) => each.id === oldest)?.profile.open === true;
         },
       },
       get label() {

@@ -396,6 +396,7 @@ describe("agents channel", () => {
     const setup = makeAgentsSetup(fakeClient([]));
     const grant = await runSetup(setup, { show: () => {} });
     expect(grant.profile).toEqual(HOME);
+    expect(grant.noSignIn).toBe(true);
     // The instance token is the credential, so the grant records the agent only in its profile.
     expect(grant.credential.material).toEqual({});
     expect(reviveAgentsProfile(HOME).handle).toBe("home-rome");

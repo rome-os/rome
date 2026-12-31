@@ -478,6 +478,7 @@ export class SetupManager {
           if (added) addedServices?.save(tx, target.connectionKind, connectionId, added);
         },
         ...(target.connectionId ? {} : { newConnection: true }),
+        ...(given.noSignIn && { noSignIn: true }),
         wanted: () => managed.session.takeGrant(),
         origin: () => managed.origin,
       },

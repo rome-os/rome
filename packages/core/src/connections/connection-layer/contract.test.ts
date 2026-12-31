@@ -17,6 +17,7 @@ import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { NoAnswer } from "../service-adapter.js";
 import { heldConnections } from "../held-connections.js";
 import { type NotRun, RomeConnections, type ToolCall } from "./connections.js";
+import { signsIn } from "../test-fixtures.js";
 
 describe.each(
   SERVICE_CASES.map((service) => ({ kind: service.descriptor().connectionKind, service })),
@@ -50,7 +51,8 @@ describe.each(
     const test = createTestDb();
     close = test.close;
     // Every service takes two here, also the one whose account is Rome's own.
-    const descriptor = { ...service.descriptor(), romesOwnAccount: false };
+    const descriptor = service.descriptor();
+    signsIn(descriptor, true);
     const approvals = new Set<string>();
     /** Rome as it starts over the same database. */
     const start = () => {

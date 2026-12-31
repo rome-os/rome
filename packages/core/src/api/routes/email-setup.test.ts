@@ -105,6 +105,7 @@ describe("makeEmailSetup (coroutine)", () => {
         expiresAt: "never",
       },
       profile: { address: EMAIL_ADDRESS },
+      noSignIn: true,
       summary: {
         title: "Your Rome Email is connected",
         body: [`Your agent's address is ${EMAIL_ADDRESS}.`],

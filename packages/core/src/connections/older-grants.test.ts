@@ -231,3 +231,16 @@ it("a domain that only the profile says moves to the credential", async () => {
   expect(saved.credential?.material.record.domain).toBe("lark");
   expect(domainOfGrant(saved)).toBe("lark");
 });
+
+it("an account nobody signs in to stays the only one of its service", async () => {
+  const address = "rome@example.com";
+  const { registry } = await boot(
+    { profile: { address } },
+    "authorized",
+    makeEmailDescriptor(stub),
+  );
+  expect(registry.get("mail")?.noSignIn).toBe(true);
+  expect(await registry.admitSetup({ connectionKind: "email" })).toMatchObject({ why: "held" });
+  close();
+  expect((await boot({ profile })).connection?.noSignIn).toBeUndefined();
+});

@@ -23,6 +23,17 @@ function withScopes(grant: GrantValue): GrantValue {
   return { ...grant, credential: { ...credential, scopes } };
 }
 
+/** Services whose account is Rome's own, so nobody signs in to it. */
+const ROMES_OWN = new Set(["email", "agents", "discord_app"]);
+
+/** An earlier version read from the service that nobody signs in to it, and for one the person
+ *  added from the profile. */
+function withNoSignIn(grant: GrantValue, connectionKind: string): GrantValue {
+  if (grant.noSignIn || grant.state === "unauthorized") return grant;
+  const none = ROMES_OWN.has(connectionKind) || grant.profile?.open === true;
+  return none ? { ...grant, noSignIn: true } : grant;
+}
+
 /** The domain an earlier version could keep in the profile alone. */
 function withDomain(grant: GrantValue): GrantValue {
   const { credential, profile } = grant;
@@ -48,7 +59,8 @@ export async function convertOlderGrants(
   for (const { id, connectionKind, grant } of await store.all()) {
     const descriptor = registry.getDescriptor(connectionKind);
     if (!descriptor) continue;
-    const today = (older: GrantValue) => withAccount(withDomain(withScopes(older)), descriptor);
+    const today = (older: GrantValue) =>
+      withAccount(withNoSignIn(withDomain(withScopes(older)), connectionKind), descriptor);
     if (today(grant) === grant) continue;
     try {
       await store.update(id, (current) => ({ ...current, grant: today(current.grant) }));

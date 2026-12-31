@@ -162,6 +162,8 @@ export interface Connection {
   readonly profile: ProfileRecord;
   /** The account it reaches, once a sign-in said it. Kept while broken. */
   readonly account?: Account;
+  /** Nobody signs in to the account, so the service has no second one. */
+  readonly noSignIn?: true;
   /** What its sign-in allowed, for a service that says. Kept while broken. */
   readonly scopes?: readonly string[];
   /** When it was made. A disconnect ends it, and connecting again makes another. */
@@ -364,9 +366,6 @@ interface KindDeclaration {
     readonly host: string;
     /** What it lets the agent do, a line for each of its tools. */
     readonly lets: readonly string[];
-    /** The service lets Rome in without a sign-in and offers none, so it has one
-     *  account. */
-    readonly open: boolean;
   };
   /** Where connecting this kind is finished when not every client can:
    *  `"web"` when only the dashboard finishes it, as a setup that asks for a
@@ -380,11 +379,6 @@ interface KindDeclaration {
   /** True when Rome Cloud connects this kind, so a Rome not linked to Rome Cloud
    *  cannot connect it and the list says why. */
   needsRomeCloud: boolean;
-  /** True when the kind's account is Rome's own, such as Rome's mail address, and
-   *  nobody signs in to it. Rome holds one. The guardian can add any number of
-   *  accounts of every other kind, each with its own Connection and channel.
-   *  Vocabulary: docs/domains/chats.md#account. */
-  romesOwnAccount?: boolean;
   /** The platform's own id for the account a grant's profile names (a bot id,
    *  an app id, an inbox address), or null when the profile names none. It reads
    *  the one field rather than parsing the strict profile schema, so a stored

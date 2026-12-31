@@ -42,6 +42,9 @@ export interface GrantRecord {
   /** The account the sign-in said, written in the same update as the credential
    *  and cleared with it. Every reader of an account reads this. */
   account?: Account;
+  /** Nobody signs in to the account: it is Rome's own, as its mail address, or the
+   *  service has no sign-in. So there is no second one. */
+  noSignIn?: true;
   /** What keeps one account to one connection: at most one grant in any state
    *  but "unauthorized" reaches an account. Absent when the account has no id,
    *  and where another connection already reached it. */

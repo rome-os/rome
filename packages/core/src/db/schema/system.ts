@@ -1706,6 +1706,7 @@ export const connectionGrants = sqliteTable(
     degradedAt: integer("degraded_at", { mode: "timestamp" }),
     degradedReason: text("degraded_reason"),
     account: text("account", { mode: "json" }), // Account | null: what the sign-in said of it
+    noSignIn: integer("no_sign_in", { mode: "boolean" }), // true when nobody signs in to the account
     // The account the grant reaches: the platform and the platform's own id for
     // the account. Null when the account has no id.
     platform: text("platform"),

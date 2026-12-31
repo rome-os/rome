@@ -39,6 +39,7 @@ const ABOUT_SERVICES: readonly string[] = [
   "oauth/oauth-providers.ts",
   "oauth/provider-token-files.ts",
   "oauth/rome-cloud-oauth.ts",
+  "older-grants.ts",
   "outbound/send-refusals.ts",
   "providers-import.ts",
   "pull-actions.ts",
