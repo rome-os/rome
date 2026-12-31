@@ -94,7 +94,8 @@ describe("pull actions", () => {
     await rs.waitFor(() => expect(connection.state()).toBe("broken"));
     const heard: unknown[] = [];
     registry.onUnlocked("act", ({ id, mail }) => heard.push([id, mail?.open() != null]));
-    const credential = { material: { accessToken: "new" }, expiresAt: "never" as const };
+    const { scopes } = connection;
+    const credential = { material: { accessToken: "new" }, expiresAt: "never" as const, scopes };
     await registry.giveGrant("google", connectionId, "user", credential, connection.profile);
     expect(heard).toEqual([[connectionId, true]]);
   });
