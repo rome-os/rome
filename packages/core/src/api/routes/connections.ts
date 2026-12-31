@@ -60,12 +60,7 @@ import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
 import type { ChatSettingField, ChatSettings } from "@rome-os/app-runtime";
-import {
-  UNDECLARED_CHAT_RULES,
-  asChatSettings,
-  effectiveChatRules,
-  offeredChatRules,
-} from "../../chat-settings/rules.js";
+import { asChatSettings, effectiveChatRules, offeredChatRules } from "../../chat-settings/rules.js";
 
 /** What a connection lets Rome do, by capability. A connection watches
  *  nothing itself: the Concierge's list overlays what a provider watches. */
@@ -245,14 +240,15 @@ function accountView(connectionKind: string, record: GrantValue | null): Account
 
 /** The chat rules a kind offers, or none for a kind that has no chats. */
 function chatRulesOfKind(descriptor: ConnectionDescriptor | null): ChatSettingField[] {
-  return descriptor?.capabilities.messaging ? offeredChatRules(descriptor.chatRules) : [];
+  const messaging = descriptor?.capabilities.messaging;
+  return messaging ? offeredChatRules(messaging.chatRules) : [];
 }
 
 /** What a kind's group chats run on where nobody set a value, or null for a
  *  kind that has no chats. */
 function chatRuleDefaultsOfKind(descriptor: ConnectionDescriptor | null): ChatSettings | null {
-  if (!descriptor?.capabilities.messaging) return null;
-  return asChatSettings(effectiveChatRules(descriptor.chatRules ?? UNDECLARED_CHAT_RULES, {}));
+  const messaging = descriptor?.capabilities.messaging;
+  return messaging ? asChatSettings(effectiveChatRules(messaging.chatRules, {})) : null;
 }
 
 function buildConnectionView(

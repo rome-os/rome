@@ -11,6 +11,7 @@ import type {
   OutgoingMessage,
 } from "@rome-os/app-runtime";
 import type { ChatLink, Community, NeededSetting } from "@rome/api-types/connection-kinds";
+import type { KindChatRules } from "@rome/api-types/chat-rules";
 import type { Effect, Scope } from "effect";
 import type { CredentialRejected, Disconnected } from "../errors.js";
 import type { Message } from "./message.js";
@@ -25,6 +26,10 @@ export interface MessagingAdapter {
   /** Whose the app's accounts are: made for Rome, such as a bot, or a person's
    *  own that Rome signed in to. */
   readonly whose: "rome" | "person";
+  /** The chat rules the guardian may set on the app's chats, and the values it
+   *  fixes for the rest. Rome owns the rules and runs them.
+   *  Vocabulary: docs/domains/chats.md#chat-rule. */
+  readonly chatRules: KindChatRules;
   /** What the app can do beyond receiving and sending. It is the same while a
    *  connection needs a new sign-in. */
   readonly features: readonly MessagingFeature[];
@@ -210,6 +215,7 @@ export interface AccountStatus {
  *  or has one that is not named. */
 export function messagingAdapter<const F extends MessagingFeature = never>(adapter: {
   whose: MessagingAdapter["whose"];
+  chatRules: KindChatRules;
   features: readonly F[];
   receives?: false;
   createClient(credential: Credential, kit: RuntimeKit): MessagingClient<F> & Without<F>;

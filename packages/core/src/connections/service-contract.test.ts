@@ -28,8 +28,6 @@ const CONTRACT = {
     romesOwnAccount: true,
     accountIdOf: true,
     knowsAgain: true,
-    startsWithConcierge: true,
-    chatRules: true,
     autoFollow: true,
     oldCalls: true,
     accountText: true,

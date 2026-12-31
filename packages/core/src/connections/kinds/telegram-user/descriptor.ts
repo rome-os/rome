@@ -331,13 +331,13 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
     reviveProfile: (record) => reviveTelegramUserProfile(record),
     accountIdOf: (record) => (typeof record.userId === "string" && record.userId) || null,
     grant: "session",
-    // Today's behaviour, stated: chats wake on every message the platform
-    // delivers, and only the session reset is the guardian's to set.
-    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: session,
     capabilities: {
       messaging: messagingAdapter({
         whose: "person",
+        // Today's behaviour, stated: chats wake on every message the platform
+        // delivers, and only the session reset is the guardian's to set.
+        chatRules: SESSION_RESET_ONLY_CHAT_RULES,
         features: ["attachments", "chats"],
         createClient(cred, kit) {
           const settings = telegramUserSettingsFromMaterial(cred.material as SecretRecord);

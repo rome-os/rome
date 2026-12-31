@@ -327,11 +327,11 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
     accountIdOf: (record) =>
       typeof record.botUserId === "string" && record.botUserId ? record.botUserId : null,
     grant: "bot",
-    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: scheme,
     capabilities: {
       messaging: messagingAdapter({
         whose: "rome",
+        chatRules: SESSION_RESET_ONLY_CHAT_RULES,
         features: ["typing", "attachments", "directChats"],
         createClient(cred, kit) {
           const material = materialOf(cred.material);

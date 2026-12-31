@@ -187,11 +187,6 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     reviveProfile: (record) => toDiscordAppDisplay(discordAppGrantProfileSchema.parse(record)),
     accountIdOf: (record: ProfileRecord) =>
       typeof record.botId === "string" && record.botId ? record.botId : null,
-    // It answers as the guardian's Concierge from the first message, like
-    // Rome's Slack app (docs/adrs/channels-and-connectors-are-one-connection.md).
-    startsWithConcierge: true,
-    // An official app offers no chat rules: every chat runs at the defaults.
-    chatRules: { offers: [] },
     grant: "bot",
     address: DISCORD_WORKER_ORIGIN,
     serviceId: "discord",
@@ -217,6 +212,8 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     capabilities: {
       messaging: messagingAdapter({
         whose: "rome",
+        // An official app offers no chat rules: every chat runs at the defaults.
+        chatRules: { offers: [] },
         features: ["spaces", "typing", "reactions", "history"],
         createClient(cred, kit) {
           let { depositKey, botId, botUsername } = materialOf(cred.material);

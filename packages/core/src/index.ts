@@ -1009,7 +1009,8 @@ async function main() {
   // Read at each message, once the chat settings below exist.
   const heardInChat = heardUnlessSwitchedOff({
     settings: { get: (ref) => chatSettings.get(ref) },
-    rulesOf: (connectionKind) => connectionRegistry.getDescriptor(connectionKind)?.chatRules,
+    rulesOf: (connectionKind) =>
+      connectionRegistry.getDescriptor(connectionKind)?.capabilities.messaging?.chatRules,
   });
   // Every sender is admitted: Rome never asks a sender to pair. Only an account code is taken out of
   // the chat, and every message said in a chat switched off, or in a space
