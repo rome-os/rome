@@ -1102,8 +1102,9 @@ final class TranscriptStore {
                 // Inside the loop, so a resync asked meanwhile is not lost.
                 if chat {
                     await readChatSession()
-                    // A change to them may have been missed with the rest.
-                    await folders.readAgain()
+                    // A change to them may have been missed with the rest. On
+                    // its own: a slow answer must not hold up the messages.
+                    Task { await folders.readAgain() }
                 }
             } while resyncAgain
             resyncWork = nil

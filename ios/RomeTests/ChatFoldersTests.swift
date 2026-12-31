@@ -214,4 +214,24 @@ import Testing
         await again.value
         #expect(folders.folders == [site, notes])
     }
+
+    /// After a reconnect the messages keep coming while the folders load.
+    @Test func aSlowReadDoesNotHoldUpTheMessages() async {
+        let backend = FakeBackend()
+        let store = await openChat(backend)
+        store.start()
+        defer { store.stop() }
+        try? await Task.sleep(for: .milliseconds(200))
+        backend.settingsReadsHeld = true
+        defer { backend.settingsReadsHeld = false }
+        let reads = backend.calls.count { $0.hasPrefix("settings") }
+        backend.bus.emit(LiveTopic.chat("topic-1"), .reconnected)
+        await wait { backend.calls.count { $0.hasPrefix("settings") } > reads }
+        #expect(backend.calls.count { $0.hasPrefix("settings") } > reads)
+        let content = #"[{"type":"text","content":"hi"}]"#
+        backend.stored = [ChatMessage(id: "new", sessionId: "topic-1", turnId: "t1", role: "assistant", content: content, createdAt: RomeDate.string(.now))]
+        backend.bus.emit(LiveTopic.chat("topic-1"), .sessionRunning(sessionId: "topic-1", running: false))
+        await wait { !store.messages.isEmpty }
+        #expect(store.messages.map(\.id) == ["new"])
+    }
 }
