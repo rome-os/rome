@@ -332,12 +332,10 @@ describe("agents channel", () => {
     });
     registry.register(makeAgentsDescriptor(client), { messaging: agentsMessaging(client) });
     const conn = await registry.connect("agents");
-    await registry.giveGrant(
-      conn.connectionKind,
-      conn.id,
-      { material: HOME, expiresAt: "never" },
-      ACCOUNT,
-    );
+    await registry.giveGrant(conn.connectionKind, conn.id, {
+      credential: { material: HOME, expiresAt: "never" },
+      account: ACCOUNT,
+    });
     await until(() => conn.grantState() === "degraded");
     expect(conn.isUnlocked("chat")).toBe(false);
   });
@@ -395,10 +393,10 @@ describe("agents channel", () => {
   it("records the agent Cloud assigned when the guardian connects", async () => {
     const setup = makeAgentsSetup(fakeClient([]));
     const grant = await runSetup(setup, { show: () => {} });
-    expect(grant.account).toEqual(ACCOUNT);
-    expect(grant.noSignIn).toBe(true);
+    expect(grant.access.account).toEqual(ACCOUNT);
+    expect(grant.access.noSignIn).toBe(true);
     // The instance token is the credential, so only the account names the agent.
-    expect(grant.credential.material).toEqual({});
+    expect(grant.access.credential.material).toEqual({});
   });
 });
 

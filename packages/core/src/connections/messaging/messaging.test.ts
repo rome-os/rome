@@ -101,7 +101,7 @@ describe("Messaging", () => {
     const connection = await registry.connect("fake-telegram");
     const messaging = messagingOver(registry);
     const chats = messaging.feature(messaging.accountOf(connection), "chats")!;
-    await registry.giveGrant("fake-telegram", connection.id, fx.validCredential());
+    await registry.giveGrant("fake-telegram", connection.id, { credential: fx.validCredential() });
     fx.talkerFactory.instances.at(-1)!.chats = {
       list: () => Effect.fail(new CredentialRejected()),
     };

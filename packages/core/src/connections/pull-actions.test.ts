@@ -96,7 +96,7 @@ describe("pull actions", () => {
     registry.onUnlocked("act", ({ id, mail }) => heard.push([id, mail?.open() != null]));
     const { scopes } = connection;
     const credential = { material: { accessToken: "new" }, expiresAt: "never" as const, scopes };
-    await registry.giveGrant("google", connectionId, credential, connection.account);
+    await registry.giveGrant("google", connectionId, { credential, account: connection.account });
     expect(heard).toEqual([[connectionId, true]]);
   });
 

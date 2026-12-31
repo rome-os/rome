@@ -97,14 +97,21 @@ export interface Account extends Partial<ProfileDisplay> {
   name: string;
 }
 
-/** An account Rome has. The connection layer hands it back whole with each use. */
-export interface Held {
-  readonly connection: ConnectionId;
+/** What a sign-in gives. */
+export interface Access {
   readonly credential: Credential;
-  /** One that no sign-in ever named has no id and goes by the service's name. */
+  /** The account it reaches. A sign-in fails when its service names accounts and did not
+   *  name this one. */
   readonly account: Account;
-  /** Nobody signs in to the account, so the service has no second one. */
+  /** Nobody signs in to the account: it is Rome's own, as its mail address, or the service
+   *  has no sign-in. So Rome holds no second one. */
   readonly noSignIn?: true;
+}
+
+/** An account Rome has. The connection layer hands it back whole with each use. One that no
+ *  sign-in ever named has no id and goes by the service's name. */
+export interface Held extends Access {
+  readonly connection: ConnectionId;
   /** It needs a new sign-in. */
   readonly broken: boolean;
   /** The address the person gave, for a service they added. It may hold a key, so only its

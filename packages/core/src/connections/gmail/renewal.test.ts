@@ -44,16 +44,14 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
       { savedAs: "google" },
     );
     const connection = await registry.connect("google");
-    await registry.giveGrant(
-      "google",
-      connection.id,
-      {
+    await registry.giveGrant("google", connection.id, {
+      credential: {
         material: { accessToken: "test-expired", refreshToken: "test-stable" },
         expiresAt: new Date(0),
         scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
       },
-      { id: "test-user", name: "guardian@example.com", email: "guardian@example.com" },
-    );
+      account: { id: "test-user", name: "guardian@example.com", email: "guardian@example.com" },
+    });
     await registry.renewExpiring(60_000);
     const fetch = rs
       .fn()

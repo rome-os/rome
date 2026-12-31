@@ -167,16 +167,14 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
         over: { id?: string; scopes?: string[]; email?: string; token?: string } = {},
       ) => {
         const email = over.email ?? ME;
-        const { id } = await registry.giveGrant(
-          kind,
-          over.id,
-          {
+        const { id } = await registry.giveGrant(kind, over.id, {
+          credential: {
             material: { accessToken: over.token ?? "token", refreshToken: "r" },
             expiresAt: "never",
             scopes: over.scopes ?? scopes,
           },
-          { id: email === ME ? "me" : email, name: email, email },
-        );
+          account: { id: email === ME ? "me" : email, name: email, email },
+        });
         await settle();
         return id;
       },

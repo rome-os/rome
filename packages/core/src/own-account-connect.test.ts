@@ -36,8 +36,10 @@ function setupReaching(reached?: string): SetupFn {
         fields: [{ name: "id", label: "Account id", secret: false }],
       });
       return {
-        credential: { material: { token: "t" }, expiresAt: "never" },
-        account: { id: reached ?? id, name: reached ?? id },
+        access: {
+          credential: { material: { token: "t" }, expiresAt: "never" },
+          account: { id: reached ?? id, name: reached ?? id },
+        },
       };
     });
 }

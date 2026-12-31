@@ -110,8 +110,10 @@ describe("an own-account connect on a Rome set up through onboarding", () => {
     (id: string): SetupFn =>
     () =>
       Effect.succeed({
-        credential: { material: { token: "t" }, expiresAt: "never" },
-        account: { id, name: id },
+        access: {
+          credential: { material: { token: "t" }, expiresAt: "never" },
+          account: { id, name: id },
+        },
       });
 
   it("lets a message from that account in as the guardian, writing no row to `persons`", async () => {

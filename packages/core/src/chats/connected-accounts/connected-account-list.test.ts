@@ -171,8 +171,10 @@ describe("channelList", () => {
 
     const connection = await registry.connect("telegram");
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      material: { token: "t" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "t" },
+        expiresAt: "never",
+      },
     });
     await expect(telegram.send!.send("c-1" as ChatId, { text: "hi" })).resolves.toMatchObject({
       messageId: "sent-1",
@@ -191,8 +193,10 @@ describe("channelList", () => {
     for (const service of ["telegram", "discord"]) {
       const connection = await registry.connect(service);
       await registry.giveGrant(connection.connectionKind, connection.id, {
-        material: { token: "t" },
-        expiresAt: "never",
+        credential: {
+          material: { token: "t" },
+          expiresAt: "never",
+        },
       });
     }
     await expect(telegram.send!.direct!.chatFor("u-1")).resolves.toBe("u-1");
@@ -230,8 +234,10 @@ describe("channelList", () => {
     for (const service of ["discord", "feishu"]) {
       const connection = await registry.connect(service);
       await registry.giveGrant(connection.connectionKind, connection.id, {
-        material: { token: "t" },
-        expiresAt: "never",
+        credential: {
+          material: { token: "t" },
+          expiresAt: "never",
+        },
       });
       ids[service] = connection.id;
     }
@@ -261,8 +267,10 @@ describe("channelList", () => {
     expect(send.activity).toBeNull();
     const connection = await registry.connect("telegram");
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      material: { token: "t" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "t" },
+        expiresAt: "never",
+      },
     });
     await send.activity!.begin({ chatId: "c-1" as ChatId, messageId: "m-1" });
     expect(show).toHaveBeenCalledWith("c-1", "m-1");
@@ -288,7 +296,7 @@ describe("channelList", () => {
 
     const connection = await registry.connect("telegram");
     const grant = { material: { token: "first" }, expiresAt: "never" as const };
-    await registry.giveGrant(connection.connectionKind, connection.id, grant);
+    await registry.giveGrant(connection.connectionKind, connection.id, { credential: grant });
     service.epochs[0]!.deliver?.(message({ messageId: "stranger", senderId: "unknown" }));
     service.epochs[0]!.deliver?.(message({ messageId: "empty", text: "  " }));
     service.epochs[0]!.deliver?.(message({ messageId: "first" }));
@@ -298,8 +306,10 @@ describe("channelList", () => {
     expect(failing).toHaveBeenCalledTimes(1);
 
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      ...grant,
-      material: { token: "2" },
+      credential: {
+        ...grant,
+        material: { token: "2" },
+      },
     });
     service.epochs[1]!.deliver?.(message({ messageId: "second" }));
     await rs.waitFor(() =>
@@ -320,8 +330,10 @@ describe("channelList", () => {
 
     const connection = await registry.connect("telegram");
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      material: { token: "t" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "t" },
+        expiresAt: "never",
+      },
     });
     service.epochs[0]!.deliver?.(message({ messageId: "both" }));
     await rs.waitFor(() => expect(heard).toEqual(["both", "both"]));
@@ -342,10 +354,10 @@ describe("channelList", () => {
     const grant = { material: { token: "t" }, expiresAt: "never" as const };
 
     const first = await registry.connect("telegram");
-    await registry.giveGrant(first.connectionKind, first.id, grant);
+    await registry.giveGrant(first.connectionKind, first.id, { credential: grant });
     await registry.remove(first.id);
     const second = await registry.connect("telegram");
-    await registry.giveGrant(second.connectionKind, second.id, grant);
+    await registry.giveGrant(second.connectionKind, second.id, { credential: grant });
     service.epochs[1]!.deliver?.(message({ messageId: "after reconnect" }));
 
     await rs.waitFor(() => expect(heard).toEqual(["after reconnect"]));
@@ -370,8 +382,10 @@ describe("channelList", () => {
 
     const connection = await registry.connect("telegram");
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      material: { token: "t" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "t" },
+        expiresAt: "never",
+      },
     });
     const deliver = service.epochs[0]!.deliver!;
     deliver(message({ messageId: "c1-first", chatId: "c-1" as ChatId }));
@@ -403,8 +417,10 @@ describe("channelList", () => {
 
     const connection = await registry.connect("telegram");
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      material: { token: "t" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "t" },
+        expiresAt: "never",
+      },
     });
     service.epochs[0]!.deliver?.(message({ messageId: "one" }));
     service.epochs[0]!.deliver?.(message({ messageId: "two" }));
@@ -428,8 +444,10 @@ describe("channelList", () => {
 
     const connection = await registry.connect("telegram");
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      material: { token: "t" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "t" },
+        expiresAt: "never",
+      },
     });
     service.epochs[0]!.deliver?.(message({ messageId: "stuck" }));
     service.epochs[0]!.deliver?.(message({ messageId: "next" }));
@@ -453,8 +471,10 @@ describe("channelList", () => {
 
     const connection = await registry.connect("telegram");
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      material: { token: "t" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "t" },
+        expiresAt: "never",
+      },
     });
     service.epochs[0]!.deliver?.(message({ messageId: "held" }));
     service.epochs[0]!.deliver?.(message({ messageId: "queued" }));
@@ -484,8 +504,10 @@ describe("channelList", () => {
 
     const connection = await registry.connect("telegram");
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      material: { token: "t" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "t" },
+        expiresAt: "never",
+      },
     });
     service.epochs[0]!.deliver?.(message({ messageId: "first" }));
     service.epochs[0]!.deliver?.(message({ messageId: "second" }));
@@ -527,11 +549,11 @@ describe("joinLaterChannel", () => {
     });
     const grant = { material: { token: "t" }, expiresAt: "never" as const };
 
-    await registry.giveGrant(first.connectionKind, first.id, grant);
+    await registry.giveGrant(first.connectionKind, first.id, { credential: grant });
     expect(joined).toEqual([]);
 
     const second = await registry.connectAnother("telegram");
-    await registry.giveGrant(second.connectionKind, second.id, grant);
+    await registry.giveGrant(second.connectionKind, second.id, { credential: grant });
     expect(joined).toEqual([`later-${second.id}`]);
     service.epochs[1]!.deliver?.(message({ messageId: "to the second bot" }));
 

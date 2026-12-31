@@ -137,24 +137,21 @@ const approved = Effect.fn("SlackApp.approved")(function* (
  * the guardian's from the first one.
  */
 export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
-  return Effect.fnUntraced(function* (interact, ctx) {
+  return Effect.fnUntraced(function* (person, on) {
     const depositUrl = yield* promised(() => deps.depositUrl());
     if (!depositUrl)
       return yield* Effect.fail(
         new Error("Rome can't receive Slack messages yet. Try again in a minute."),
       );
-    const { depositKey, workspaces } = yield* ctx.step(
-      "slack-app-connect",
-      deps.cloud.connect(depositUrl),
-    );
+    const { depositKey, workspaces } = yield* person.step(deps.cloud.connect(depositUrl));
     // From here the Worker may deposit this workspace's events. They are held
     // until the setup has ended: by then a connection takes them, or none will.
     const { holdSlackFrames } = deps;
     if (holdSlackFrames) {
       yield* Effect.acquireRelease(Effect.sync(holdSlackFrames), (release) => Effect.sync(release));
     }
-    const url = yield* ctx.step("slack-app-install-url", deps.cloud.installUrl(ctx.startedBy));
-    interact.show({
+    const url = yield* person.step(deps.cloud.installUrl(person.romeCloudAccount));
+    person.show({
       title: "Add Rome to Slack",
       body: [
         "Approve Rome's Slack app for your workspace in Slack. This page moves on once Slack says it is added.",
@@ -162,8 +159,7 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
       links: [{ label: "Open Slack", url }],
       progress: true,
     });
-    const workspace = yield* ctx.step(
-      "slack-app-approved",
+    const workspace = yield* person.step(
       approved(
         deps.cloud,
         workspaces,
@@ -174,7 +170,7 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
     const { teamId, botUserId, teamName } = workspace;
     // Rome's app has one bot in a workspace, and the Worker holds one
     // installation of it, whichever bot user a reinstall gives.
-    const known = (yield* promised(() => ctx.held())).find(
+    const known = (yield* promised(() => on.held())).find(
       ({ account }) => slackAppTeamOf(account) === teamId,
     );
     const material: SlackAppMaterial = {
@@ -184,13 +180,15 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
     };
     const name = teamName || "your workspace";
     return {
-      credential: { material, expiresAt: "never" },
-      account: {
-        // Slack issues user ids per workspace.
-        id: known?.account?.id ?? `${teamId}/${botUserId}`,
-        // Slack lets two workspaces have one name, so the id is always there.
-        name: teamName ? `${teamName} (${teamId})` : teamId,
-        displayName: teamName ? `Rome (${teamName})` : "Rome",
+      access: {
+        credential: { material, expiresAt: "never" },
+        account: {
+          // Slack issues user ids per workspace.
+          id: known?.account?.id ?? `${teamId}/${botUserId}`,
+          // Slack lets two workspaces have one name, so the id is always there.
+          name: teamName ? `${teamName} (${teamId})` : teamId,
+          displayName: teamName ? `Rome (${teamName})` : "Rome",
+        },
       },
       summary: {
         title: "Slack connected",

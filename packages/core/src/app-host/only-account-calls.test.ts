@@ -133,8 +133,10 @@ const connect = (login: string) =>
   registry.giveGrant(
     "forge",
     undefined,
-    { material: { token: login }, expiresAt: "never" },
-    { id: login, name: login, handle: login },
+    {
+      credential: { material: { token: login }, expiresAt: "never" },
+      account: { id: login, name: login, handle: login },
+    },
     { newConnection: true },
   );
 

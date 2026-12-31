@@ -213,14 +213,14 @@ export const lineSelfCheck = Effect.fn("lineSelfCheck")(function* (api: LineApi,
 export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
   const apiOf = apiMaker(deps);
   const call = calls(deps.clock);
-  return Effect.fnUntraced(function* (interact, ctx) {
+  return Effect.fnUntraced(function* (person) {
     const webhookUrl = yield* promised(() => deps.webhookUrl());
     if (!webhookUrl)
       return yield* Effect.fail(
         new Error("Rome can't receive LINE messages yet. Try again in a minute."),
       );
     return yield* askUntil(
-      interact,
+      person,
       {
         steps: [
           {
@@ -242,24 +242,23 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
             channelSecret: (answers.channelSecret ?? "").trim(),
           };
           const api = apiOf(credentials);
-          const bot = yield* ctx.step("line-bot-info", call(api.botInfo()));
-          yield* ctx.step(
-            "line-webhook",
-            call(api.setWebhookEndpoint(accountUrlOf(webhookUrl, bot.userId))),
-          );
+          const bot = yield* person.step(call(api.botInfo()));
+          yield* person.step(call(api.setWebhookEndpoint(accountUrlOf(webhookUrl, bot.userId))));
           return {
-            credential: {
-              material: { ...credentials, botUserId: bot.userId } satisfies LineMaterial,
-              expiresAt: "never" as const,
+            access: {
+              credential: {
+                material: { ...credentials, botUserId: bot.userId } satisfies LineMaterial,
+                expiresAt: "never" as const,
+              },
+              account: {
+                id: bot.userId,
+                name: bot.basicId,
+                // The `@` id people find the account by.
+                handle: bot.basicId,
+                displayName: bot.displayName,
+              },
             },
-            account: {
-              id: bot.userId,
-              name: bot.basicId,
-              // The `@` id people find the account by.
-              handle: bot.basicId,
-              displayName: bot.displayName,
-            },
-            summary: yield* ctx.step("line-self-check", call(lineSelfCheck(api, bot.basicId))),
+            summary: yield* person.step(call(lineSelfCheck(api, bot.basicId))),
           };
         },
         Effect.mapError((error) =>

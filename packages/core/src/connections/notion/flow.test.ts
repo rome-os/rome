@@ -164,7 +164,7 @@ async function connectedRome() {
   );
   const connection = await registry.connect("notion");
   notion.validTokens.add("ntn_first");
-  await registry.giveGrant("notion", connection.id, credential("ntn_first", "r1"));
+  await registry.giveGrant("notion", connection.id, { credential: credential("ntn_first", "r1") });
   rome.actionRegistry.provide(
     new ConnectionActions(
       new RomeConnections({

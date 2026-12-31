@@ -80,8 +80,10 @@ async function rome() {
   if (registry.find(DISCORD_APP_KIND).length === 0) {
     const connection = await registry.connect(DISCORD_APP_KIND);
     await registry.giveGrant(DISCORD_APP_KIND, connection.id, {
-      material: { depositKey: KEY, botId: BOT, botUsername: "Rome" },
-      expiresAt: "never",
+      credential: {
+        material: { depositKey: KEY, botId: BOT, botUsername: "Rome" },
+        expiresAt: "never",
+      },
     });
   }
   let id = 1000;

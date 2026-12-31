@@ -176,7 +176,9 @@ describe("ConnectionRegistry connection kind uniqueness", () => {
       const registry = new ConnectionRegistry({ repository: ledger });
       registry.register(fixture.descriptor, fixture);
       const connection = await registry.connect("fake-telegram");
-      await registry.giveGrant(connection.connectionKind, connection.id, fixture.validCredential());
+      await registry.giveGrant(connection.connectionKind, connection.id, {
+        credential: fixture.validCredential(),
+      });
       expect(connection.isUnlocked("chat")).toBe(true);
 
       await expect(registry.remove(connection.id)).rejects.toThrow(

@@ -14,7 +14,7 @@ import { gmailKind } from "../gmail/kind.js";
 import { notionKind } from "../notion/kind.js";
 import { outlookKind } from "../outlook/kind.js";
 import { shopifyKind } from "../shopify/kind.js";
-import type { SetupContext, SetupFn } from "../setup/types.js";
+import type { SetupFn, SignIn } from "../setup/types.js";
 import type { OAuthKind } from "./oauth-kind.js";
 import {
   connectCardLabel,
@@ -25,7 +25,7 @@ import { renewThroughRomeCloud } from "../schemes.js";
 import type { PostedEvents } from "../posted-events.js";
 import { promised } from "../promised.js";
 import type { Service } from "../service-adapter.js";
-import type { Account, Credential } from "../types.js";
+import type { Access, Credential } from "../types.js";
 
 /** Every provider, each written in its own folder. The credential stays in Core,
  *  so approval-gated operations (mail sends, Notion trash and comments) and each
@@ -56,10 +56,10 @@ export interface OAuthProviderSetupDeps {
   redeem: (
     handoff: string,
     state: string,
-    held: SetupContext["held"],
+    held: SignIn["held"],
     /** Aborted when the setup is cancelled. */
     signal: AbortSignal,
-  ) => Promise<{ credential: Credential; account: Account }>;
+  ) => Promise<Access>;
   /** Exchange the grant's refresh token for a renewed credential through Rome
    *  Cloud. Lets an expiring grant (Shopify's hourly token) renew without the
    *  guardian; it throws when Rome Cloud can't refresh it. */
@@ -71,10 +71,10 @@ export interface OAuthProviderSetupDeps {
  * coroutine of the `redirect` mechanic:
  *   0. the kind's `asksFirst`, such as which Shopify store to connect,
  *   1. `beginRedirect` mints the PKCE attempt + authorize URL,
- *   2. `interact.redirect(url)` hands the guardian off to the broker and
+ *   2. `person.redirect(url)` hands the guardian off to the broker and
  *      suspends until the return leg (the browser navigates fully away and back;
  *      the setup route resumes this coroutine, correlated by the `state` param),
- *   3. `ctx.step` redeems the handoff into a credential + account (cancellable),
+ *   3. `person.step` redeems the handoff into a credential + account (cancellable),
  *   4. return the terminal grant — the single durable write of credential +
  *      account lands only once the redeem proves the grant, via the manager's
  *      `registry.giveGrant`. Abandoning at any point writes nothing.
@@ -83,11 +83,11 @@ export function makeOAuthProviderSetup(
   provider: OAuthProvider,
   deps: OAuthProviderSetupDeps,
 ): SetupFn {
-  return Effect.fnUntraced(function* (interact, ctx) {
+  return Effect.fnUntraced(function* (person, on) {
     const label = connectCardLabel(provider);
-    const asked = yield* oauthKindOf(provider).asksFirst?.(interact) ?? Effect.succeed(undefined);
+    const asked = yield* oauthKindOf(provider).asksFirst?.(person) ?? Effect.succeed(undefined);
     const url = yield* promised(() => deps.beginRedirect(asked));
-    const returned = yield* interact.redirect(url);
+    const returned = yield* person.redirect(url);
 
     // A denied consent (or any broker-reported error) fails the setup cleanly —
     // the guardian sees the reason and can retry from a fresh authorize.
@@ -106,18 +106,16 @@ export function makeOAuthProviderSetup(
       return yield* Effect.fail(new Error("The authorization return was incomplete."));
     }
 
-    interact.show({
+    person.show({
       body: [`Finishing the connection to ${label}…`],
       progress: true,
     });
-    const { credential, account } = yield* ctx.step(
-      "oauth-redeem",
-      promised((signal) => deps.redeem(handoff, state, ctx.held, signal)),
+    const access = yield* person.step(
+      promised((signal) => deps.redeem(handoff, state, on.held, signal)),
     );
 
     return {
-      credential,
-      account,
+      access,
       summary: {
         title: `${label} connected`,
         body: [`Your ${label} account is linked.`],

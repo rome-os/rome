@@ -26,12 +26,10 @@ export async function mailAccount(
     savedAs: kind,
     mailReader: oauthKindOf(kind).mailReader,
   });
-  const connection = await registry.giveGrant(
-    kind,
-    undefined,
-    { material: { accessToken: "test-token" }, expiresAt: "never", scopes },
-    { id: "me", name: "guardian@example.com", email: "guardian@example.com" },
-  );
+  const connection = await registry.giveGrant(kind, undefined, {
+    credential: { material: { accessToken: "test-token" }, expiresAt: "never", scopes },
+    account: { id: "me", name: "guardian@example.com", email: "guardian@example.com" },
+  });
   const accounts = heldConnections(registry);
   const connections = new RomeConnections({
     events: NO_EVENTS,

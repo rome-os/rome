@@ -228,33 +228,32 @@ function agentReadyQrView(qr: FeishuAgentReadyQr): SetupView {
 const BOT_NAME_TIMEOUT_MS = 5_000;
 
 export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
-  return Effect.fnUntraced(function* (interact, ctx) {
+  return Effect.fnUntraced(function* (person, on) {
     // Agent-ready always registers a new app, which would end the connection
     // a renewal fixes, so renewing goes straight to the existing app's
     // credentials.
-    const { mode, domain: domainChoice } = ctx.renewing
-      ? { ...(yield* interact.prompt(FEISHU_RENEW_FORM)), mode: "manual" }
-      : yield* interact.prompt(FEISHU_MODE_FORM);
+    const { mode, domain: domainChoice } = on.again
+      ? { ...(yield* person.prompt(FEISHU_RENEW_FORM)), mode: "manual" }
+      : yield* person.prompt(FEISHU_MODE_FORM);
     const domain: "feishu" | "lark" = domainChoice === "lark" ? "lark" : "feishu";
 
     let pending: FeishuPendingMaterial;
     let appType: "agent_ready" | "manual";
     if (mode === "manual") {
       appType = "manual";
-      pending = yield* askUntil(interact, FEISHU_CREDENTIALS_FORM, ({ appId, appSecret }) => {
+      pending = yield* askUntil(person, FEISHU_CREDENTIALS_FORM, ({ appId, appSecret }) => {
         const given: FeishuPendingMaterial = { appId, appSecret, domain };
         return Effect.as(deps.probeCredentials(given), given);
       });
     } else {
       appType = "agent_ready";
-      interact.show(agentReadyPreparingView());
-      pending = yield* ctx.step(
-        "agent-ready",
+      person.show(agentReadyPreparingView());
+      pending = yield* person.step(
         deps.registerAgentApp({
           domain,
           // The QR arrives while the coroutine is parked inside the step;
           // showing it replaces the presented snapshot for every poller.
-          onQrCode: (qr) => interact.show(agentReadyQrView(qr)),
+          onQrCode: (qr) => person.show(agentReadyQrView(qr)),
         }),
       );
     }
@@ -265,7 +264,7 @@ export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
       domain: pending.domain,
       appType,
     };
-    interact.show({
+    person.show({
       id: "feishu.finishing",
       title: "Finishing setup",
       body: [{ id: "finishing", text: "Reading the bot's name…" }],
@@ -284,15 +283,17 @@ export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
         }),
       ),
     );
-    const botName = (yield* ctx.step("bot-name", readBotName)) ?? undefined;
+    const botName = (yield* person.step(readBotName)) ?? undefined;
     return {
-      credential: { material, expiresAt: "never" },
-      account: {
-        id: pending.appId,
-        // Every app Rome creates is named "Rome", so the name alone does not tell two apart.
-        name: botName ? `${botName} (${pending.appId})` : pending.appId,
-        handle: pending.appId,
-        displayName: botName,
+      access: {
+        credential: { material, expiresAt: "never" },
+        account: {
+          id: pending.appId,
+          // Every app Rome creates is named "Rome", so the name alone does not tell two apart.
+          name: botName ? `${botName} (${pending.appId})` : pending.appId,
+          handle: pending.appId,
+          displayName: botName,
+        },
       },
       summary: {
         id: "feishu.connected",

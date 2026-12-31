@@ -192,8 +192,10 @@ describe("a Slack app backlog, end to end", () => {
     const connection = await registry.connect(SLACK_APP_KIND);
     const grant = async () => {
       await registry.giveGrant(connection.connectionKind, connection.id, {
-        material: { teamId: TEAM, botUserId: BOT, depositKey: DEPOSIT_KEY },
-        expiresAt: "never",
+        credential: {
+          material: { teamId: TEAM, botUserId: BOT, depositKey: DEPOSIT_KEY },
+          expiresAt: "never",
+        },
       });
       // The instance's drain hands every Slack frame to the connection.
       mailbox.open((frame) => kindReceiver(registry, SLACK_APP_KIND).receive(frame));

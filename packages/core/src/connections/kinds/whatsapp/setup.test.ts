@@ -78,11 +78,13 @@ describe("makeWhatsAppSetup", () => {
 
     expect(commit).toHaveBeenCalledTimes(1);
     expect(commit.mock.calls[0][0]).toEqual({
-      credential: {
-        material: { creds: expect.stringContaining("registrationId"), keys: "{}" },
-        expiresAt: "never",
+      access: {
+        credential: {
+          material: { creds: expect.stringContaining("registrationId"), keys: "{}" },
+          expiresAt: "never",
+        },
+        account: { id: "14155550134@s.whatsapp.net", name: "+14155550134", handle: "+14155550134" },
       },
-      account: { id: "14155550134@s.whatsapp.net", name: "+14155550134", handle: "+14155550134" },
       summary: {
         title: "WhatsApp connected",
         body: ["+14155550134 is linked."],

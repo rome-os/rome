@@ -85,11 +85,11 @@ const browserOf = (material: SecretRecord): string | null => material.browser ??
 /**
  * Build the LinkedIn setup. A linear coroutine:
  *   1. choose the browser the account signs in to,
- *   2. `ctx.step("probe-session")` — an already-signed-in browser grants
+ *   2. `person.step` — an already-signed-in browser grants
  *      immediately with no guardian interaction,
  *   3. open the LinkedIn login page in that browser (best-effort) and
  *      show the sign-in walkthrough,
- *   4. `ctx.step("await-login")` — poll `whoami` until the session reads
+ *   4. `person.step` — poll `whoami` until the session reads
  *      authenticated (or time out after 10 minutes),
  *   5. on a reconnect that signed in another account, move that sign-in to a
  *      browser of its own, so the connection being fixed never reads it,
@@ -124,17 +124,17 @@ export function makeLinkedInSetup(deps: {
     );
   });
 
-  return Effect.fnUntraced(function* (interact, ctx) {
-    const accounts = promised(() => ctx.held());
+  return Effect.fnUntraced(function* (person, on) {
+    const accounts = promised(() => on.held());
     const browsersInUse = Effect.map(
       accounts,
       (held) => new Set(held.flatMap(({ credential }) => browserOf(credential.material) ?? [])),
     );
     const signIn = Effect.fnUntraced(function* (browser: LinkedInBrowser) {
-      const found = yield* ctx.step("probe-session", call(probe(browser)));
+      const found = yield* person.step(call(probe(browser)));
       if (found) return found;
       yield* Effect.ignore(promised(() => browser.openTab(LINKEDIN_LOGIN_URL)));
-      interact.show({
+      person.show({
         title: "Sign in to LinkedIn in Rome's browser",
         body: [
           "Rome reads your LinkedIn inbox through its own browser, so the sign-in happens there — your password never passes through Rome.",
@@ -147,15 +147,12 @@ export function makeLinkedInSetup(deps: {
         ],
         progress: true,
       });
-      return yield* ctx.step(
-        "await-login",
-        call(Effect.raceFirst(awaitLogin(browser), browser.closed)),
-      );
+      return yield* person.step(call(Effect.raceFirst(awaitLogin(browser), browser.closed)));
     });
 
     let browserId: string | null = null;
     const held = yield* accounts;
-    const fixed = held.find(({ connection }) => connection === ctx.connectionId);
+    const fixed = on.again;
     if (fixed) browserId = browserOf(fixed.credential.material);
     else if (held.length > 0) browserId = randomUUID();
     // Runs after the browsers opened below have closed.
@@ -199,8 +196,10 @@ export function makeLinkedInSetup(deps: {
     const { plainId, publicId: handle, name: displayName } = identity;
     if (!plainId) return yield* Effect.fail(accountNotNamed(LABEL));
     return {
-      credential: browserSessionCredential(browserId),
-      account: { id: plainId, name: (handle ?? displayName) || LABEL, handle, displayName },
+      access: {
+        credential: browserSessionCredential(browserId),
+        account: { id: plainId, name: (handle ?? displayName) || LABEL, handle, displayName },
+      },
       summary: {
         title: "LinkedIn connected",
         body: [

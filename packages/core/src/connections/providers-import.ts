@@ -11,7 +11,7 @@ import { OAUTH_PROVIDER_DESCRIPTORS, type OAuthProvider } from "./oauth/oauth-pr
 import { normalizeScopes, type OAuthTokenBundle } from "./oauth/oauth-token-bundle.js";
 import { oauthKindOf } from "./oauth/descriptor.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { Account, Credential, SecretRecord } from "./types.js";
+import type { Access, Credential, SecretRecord } from "./types.js";
 
 const log = createLogger("providers-import");
 
@@ -60,7 +60,7 @@ export async function accessFromBundle(
   person: unknown,
   held: SignedIn["held"],
   signal?: AbortSignal,
-): Promise<{ credential: Credential; account: Account } | null> {
+): Promise<Access | null> {
   const credential = credentialFromBundle(bundle);
   if (!credential) return null;
   const { label } = OAUTH_PROVIDER_DESCRIPTORS[provider];
@@ -110,12 +110,6 @@ export async function importProviderBundle(
   // A turn of the kind's mailbox like every other grant: refused while a
   // disconnect of the connection runs, a fresh connection once it is deleted.
   // A sign-in during that disconnect grants nothing and is not refused.
-  await registry.giveGrant(
-    provider,
-    undefined,
-    access.credential,
-    access.account,
-    opts.signIn ? { signIn: true } : {},
-  );
+  await registry.giveGrant(provider, undefined, access, opts.signIn ? { signIn: true } : {});
   return true;
 }

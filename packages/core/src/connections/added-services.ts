@@ -20,8 +20,8 @@ import { addedServiceId } from "./added-service-id.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Service, ServiceTool } from "./service-adapter.js";
 import { askUntil } from "./setup/ask-until.js";
-import type { SetupContext, SetupGrant, SetupInteraction } from "./setup/types.js";
-import type { Credential, Held } from "./types.js";
+import type { Person, SetupGrant, SetupInteraction, SignIn } from "./setup/types.js";
+import type { Access, Credential, Held } from "./types.js";
 
 const log = createLogger("connections");
 
@@ -31,11 +31,11 @@ export interface AddedServiceAccess {
   /** Fails with a message the guardian reads, which leaves out the address. */
   signIn(
     address: string,
-    interact: SetupInteraction,
+    person: Person,
     /** `refused`: the service at `address` refused what Rome had for it. `adding`:
      *  Rome has an account there and this is another, so going without a sign-in
      *  is no choice. */
-    ctx: SetupContext & { refused: boolean; adding: boolean },
+    on: Pick<SignIn, "again"> & { refused: boolean; adding: boolean },
   ): Effect.Effect<
     {
       credential: Credential;
@@ -73,14 +73,10 @@ export interface AddedServices {
     | { status: "ready"; address: string }
     | { status: "already_added"; id: string; name: string }
     | { status: "not_an_address"; message: string };
-  /** Joins the transaction that writes the credential. Throws when the name or
-   *  the address is taken by then. */
-  save(
-    tx: DrizzleTx,
-    id: string,
-    connectionId: string,
-    added: NonNullable<SetupGrant["added"]>,
-  ): void;
+  /** Joins the transaction that writes `access`, which a sign-in to the service gave.
+   *  Throws when the name or the address is taken by then. Does nothing for the id of a
+   *  built-in kind. */
+  save(tx: DrizzleTx, id: string, connectionId: string, access: Access): void;
   /** Joins the transaction that deleted a connection of the service. The record goes
    *  with the last one, and the kind once that commits. Does nothing for the id of a
    *  built-in kind. */
@@ -223,6 +219,12 @@ export class RomeAddedServices implements AddedServices {
   /** What the tries that run now connect to, how many there are, and the name last
    *  given for a new service. */
   readonly #trying = new Map<string, { url: URL; tries: number; name?: string }>();
+  /** What a sign-in found beside its access, for when that is saved. A reconnect finds no
+   *  name, as the service keeps the one it has. */
+  readonly #found = new WeakMap<
+    Access,
+    { address: string; name?: string; tools: readonly ServiceTool[] }
+  >();
   readonly #runtime = makeFiberRuntime();
   /** What reads the tools of each, and what asks it to before the hour is over. */
   readonly #readings = new Map<string, { fiber: Fiber.Fiber<void>; asked: Queue.Queue<void> }>();
@@ -274,12 +276,10 @@ export class RomeAddedServices implements AddedServices {
       : { status: "ready", address: url.href };
   }
 
-  save(
-    tx: DrizzleTx,
-    id: string,
-    connectionId: string,
-    added: NonNullable<SetupGrant["added"]>,
-  ): void {
+  save(tx: DrizzleTx, id: string, connectionId: string, access: Access): void {
+    if (!this.deps.registry.isAdded(id)) return;
+    const added = this.#found.get(access);
+    if (!added) throw new Error("Rome could not save this service. Try again.");
     const name = added.name ?? this.#read(tx, id)?.name;
     if (name === undefined) throw new Error(REMOVED);
     // A name kept from before stays, even when Rome now has a service named so.
@@ -536,40 +536,39 @@ export class RomeAddedServices implements AddedServices {
 
   /** The kind of `id`, which reaches `url` until its record says otherwise. */
   #describe(id: string, url: URL): Service {
-    const { access, registry } = this.deps;
+    const { access } = this.deps;
     const record = () => this.#record(id);
     const firstAddress = () => oldestAddress(record()) ?? url.href;
-    const connect = Effect.fnUntraced(
-      { self: this },
-      function* (interact: SetupInteraction, ctx: SetupContext) {
-        const renewed = registry.find(id).find((each) => each.id === ctx.connectionId);
-        const kept = record()?.accounts.get(ctx.connectionId ?? "")?.address ?? firstAddress();
-        const address = ctx.address ?? kept;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => this.#try(id, new URL(address))),
-          (release) => Effect.sync(release),
-        );
-        const { credential, open } = yield* access.signIn(address, interact, {
-          ...ctx,
-          refused: address === kept && renewed?.state() === "broken",
-          adding: !renewed && record() !== null,
-        });
-        const tools = yield* ctx.step("list-tools", toolsAt(access, address, credential));
-        const grant = (account: string, name?: string): SetupGrant => ({
+    const connect = Effect.fnUntraced({ self: this }, function* (person: Person, on: SignIn) {
+      const { again } = on;
+      const kept = again?.address ?? firstAddress();
+      const address = on.address ?? kept;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => this.#try(id, new URL(address))),
+        (release) => Effect.sync(release),
+      );
+      const { credential, open } = yield* access.signIn(address, person, {
+        ...(again && { again }),
+        refused: address === kept && again?.broken === true,
+        adding: !again && record() !== null,
+      });
+      const tools = yield* person.step(toolsAt(access, address, credential));
+      const grant = (account: string, name?: string): SetupGrant => {
+        const given: Access = {
           credential,
           // The service never says whose it is, so the person names it.
           account: { id: null, name: account, displayName: account },
           ...(open && { noSignIn: true }),
-          added: { address, tools, ...(name === undefined ? {} : { name }) },
-          summary: { title: `${name ?? record()?.name} connected` },
-        });
-        if (renewed && record()) return grant(renewed.account?.name ?? "");
-        if (record() && !ctx.renewing) return grant(yield* this.#askAccount(id, interact));
-        const name = this.#trying.get(id)?.name;
-        // A reconnect gives none, and its service was removed meanwhile.
-        return name === undefined ? yield* Effect.fail(new Error(REMOVED)) : grant(name, name);
-      },
-    );
+        };
+        this.#found.set(given, { address, tools, ...(name === undefined ? {} : { name }) });
+        return { access: given, summary: { title: `${name ?? record()?.name} connected` } };
+      };
+      if (again && record()) return grant(again.account.name);
+      if (record() && !again) return grant(yield* this.#askAccount(id, person));
+      const name = this.#trying.get(id)?.name;
+      // A reconnect gives none, and its service was removed meanwhile.
+      return name === undefined ? yield* Effect.fail(new Error(REMOVED)) : grant(name, name);
+    });
     const toolsOfAll = () => {
       const accounts = [...(record()?.accounts.values() ?? [])];
       // Once for a tool that several accounts have.

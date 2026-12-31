@@ -115,7 +115,7 @@ const settle = async () => {
 describe("connecting Rome's Slack app (R1)", () => {
   it("asks for Slack's link in the name of the person who started the setup", async () => {
     const c = cloud();
-    await runSetup(setup(c), interaction().interact, { startedBy: "acct-member" });
+    await runSetup(setup(c), { ...interaction().interact, romeCloudAccount: "acct-member" });
     expect(c.installUrl).toHaveBeenCalledWith("acct-member");
   });
 
@@ -127,8 +127,8 @@ describe("connecting Rome's Slack app (R1)", () => {
     expect(prompts).toHaveLength(0);
     expect(c.connect).toHaveBeenCalledWith(DEPOSIT_URL);
     expect(shown.at(-1)?.links).toEqual([{ label: "Open Slack", url: INSTALL_URL }]);
-    expect(grant.account).toEqual(ACCOUNT);
-    expect(grant.credential.material).toEqual({
+    expect(grant.access.account).toEqual(ACCOUNT);
+    expect(grant.access.credential.material).toEqual({
       teamId: "T_A",
       botUserId: "U_BOT",
       depositKey: "key-1",
@@ -141,7 +141,7 @@ describe("connecting Rome's Slack app (R1)", () => {
       setup(cloud({}, [[before], [before], [WORKSPACE]])),
       interaction().interact,
     );
-    expect(grant.account.id).toBe("T_A/U_BOT");
+    expect(grant.access.account.id).toBe("T_A/U_BOT");
   });
 
   it("tells the guardian when Slack was not approved in time", async () => {
@@ -182,7 +182,7 @@ describe("connecting Rome's Slack app (R1)", () => {
     expect(late.workspaces).toHaveBeenCalledTimes(2);
     await rs.advanceTimersByTimeAsync(30);
     answer([WORKSPACE]);
-    expect((await connecting).account).toEqual(ACCOUNT);
+    expect((await connecting).access.account).toEqual(ACCOUNT);
   });
 
   it("waits for a mailbox before asking Slack", async () => {
@@ -206,7 +206,7 @@ describe("connecting Rome's Slack app (R1)", () => {
         },
       }),
       commit: async (grant) => {
-        expect(grant.account.id).toBe("T_A/U_BOT");
+        expect(grant.access.account.id).toBe("T_A/U_BOT");
         await settle();
         events.push("connected");
       },
@@ -655,7 +655,7 @@ describe("a Slack workspace as a call names it", () => {
         setup(cloud({}, [[], [{ ...WORKSPACE, ...workspace }]])),
         interaction().interact,
       )
-    ).account.name;
+    ).access.account.name;
 
   it("tells two workspaces of one name apart", async () => {
     expect([await named({ teamId: "T_A" }), await named({ teamId: "T_B" })]).toEqual([
@@ -678,7 +678,7 @@ describe("a workspace approved again after Slack gave Rome another bot there", (
     const grant = await runSetup(setup(cloud()), interaction().interact, {
       held: async () => [held],
     });
-    expect(grant.account.id).toBe("T_A/U_OLD");
+    expect(grant.access.account.id).toBe("T_A/U_OLD");
   });
 });
 
@@ -764,10 +764,10 @@ describeMessagingAdapter("slack_app", () => {
     }),
   };
   return {
-    descriptor: descriptor(deps),
-    messaging: messagingWith(deps),
     credential: { material: MATERIAL, expiresAt: "never" },
     account: ACCOUNT,
+    descriptor: descriptor(deps),
+    messaging: messagingWith(deps),
     chatId: "D1" as ChatId,
     heardIn: { chatId: "D1", accountId: "T_A/U_GUARDIAN" },
     say: (text, { registry, connectionId }) => {

@@ -48,15 +48,13 @@ function harness(answer?: (endpoint: Endpoint) => unknown) {
     const connection = another
       ? await registry.connectAnother("feishu", bot)
       : await registry.connect("feishu", bot);
-    await registry.giveGrant(
-      "feishu",
-      connection.id,
-      {
+    await registry.giveGrant("feishu", connection.id, {
+      credential: {
         material: { appId: bot, appSecret: "synthetic-only", domain: "feishu" },
         expiresAt: "never",
       },
-      { id: bot, name: bot },
-    );
+      account: { id: bot, name: bot },
+    });
     return connection;
   };
 

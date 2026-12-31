@@ -93,12 +93,10 @@ async function connect(h: ReturnType<typeof harness>, label: string, another = f
   const connection = another
     ? await h.registry.connectAnother("fake-docs", label)
     : await h.registry.connect("fake-docs", label);
-  await h.registry.giveGrant(
-    "fake-docs",
-    connection.id,
-    { material: { token: `${label}-token` }, expiresAt: "never" },
-    { id: label, name: label, displayName: label },
-  );
+  await h.registry.giveGrant("fake-docs", connection.id, {
+    credential: { material: { token: `${label}-token` }, expiresAt: "never" },
+    account: { id: label, name: label, displayName: label },
+  });
   return connection;
 }
 

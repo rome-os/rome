@@ -39,7 +39,7 @@ import type {
   SecretRecord,
 } from "./types.js";
 import { DeliveryRefused } from "./types.js";
-import type { SetupContext, SetupFn, SetupGrant, SetupInteraction } from "./setup/types.js";
+import type { Person, SetupFn, SetupGrant, SignIn } from "./setup/types.js";
 import { guardianOnly } from "./schemes.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository } from "./repository.js";
@@ -632,8 +632,11 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
  *  one. */
 export function signsIn(service: Service, does: boolean): void {
   const ask = service.signIn;
-  const signIn: SetupFn = (interact, ctx) =>
-    Effect.map(ask(interact, ctx), (given) => ({ ...given, noSignIn: does ? undefined : true }));
+  const signIn: SetupFn = (person, on) =>
+    Effect.map(ask(person, on), ({ access, ...given }) => ({
+      ...given,
+      access: { ...access, noSignIn: does ? undefined : true },
+    }));
   Object.assign(service, { signIn });
 }
 
@@ -724,17 +727,16 @@ export function updateGrant(
 
 // A setup, run without a session
 
-/** Runs `setup` to its grant, for a guardian who answers as `interact` does.
+/** Runs `setup` to its grant, for a guardian who answers as `person` does.
  *  `signal` cancels it. */
 export function runSetup(
   setup: SetupFn,
-  interact: Partial<SetupInteraction> = {},
-  { signal, ...ctx }: Partial<Omit<SetupContext, "step">> & { signal?: AbortSignal } = {},
+  person: Partial<Person> = {},
+  { signal, ...on }: Partial<SignIn> & { signal?: AbortSignal } = {},
 ): Promise<SetupGrant> {
-  const effect = setup(interact as SetupInteraction, {
+  const effect = setup({ step: (wait) => wait, ...person } as Person, {
     held: async () => [],
-    ...ctx,
-    step: (_label, wait) => wait,
+    ...on,
   });
   return Effect.runPromise(Effect.scoped(effect), { signal });
 }

@@ -5,9 +5,9 @@ import type { SetupFn } from "./types.js";
 /** The setup of a kind Rome Cloud connects. On a Rome not linked to Rome Cloud
  *  it fails with the reason before `setup` starts. */
 export function throughRomeCloud(setup: SetupFn): SetupFn {
-  return (interact, ctx) =>
+  return (person, on) =>
     Effect.suspend(() => {
       const unavailable = romeCloudUnavailableReason();
-      return unavailable ? Effect.fail(new Error(unavailable)) : setup(interact, ctx);
+      return unavailable ? Effect.fail(new Error(unavailable)) : setup(person, on);
     });
 }

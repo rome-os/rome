@@ -476,10 +476,9 @@ export const ACCOUNT_CASES: readonly AccountCase[] = [
   {
     ...bot(
       "discord",
-      (platform, registry) =>
+      (platform) =>
         makeDiscordDescriptor({
           probeBotIdentity: botOn(platform),
-          botOf: (id) => registry.get(id).account?.id ?? undefined,
         }),
       discordMessaging({ chatSettings }),
     ),

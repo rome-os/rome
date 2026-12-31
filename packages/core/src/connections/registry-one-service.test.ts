@@ -43,8 +43,7 @@ function setupRegistry() {
       registry.giveGrant(
         kind,
         undefined,
-        credential,
-        { id: subject, name: subject, handle: subject },
+        { credential, account: { id: subject, name: subject, handle: subject } },
         opts,
       ),
     granted: (kind: Github) =>

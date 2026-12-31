@@ -15,7 +15,7 @@ describe("telegram credential setup", () => {
     expect(probeBotIdentity).toHaveBeenCalledWith("good-token", expect.anything());
     expect(commit).toHaveBeenCalledTimes(1);
     expect(commit.mock.calls[0][0]).toMatchObject({
-      credential: { material: { token: "good-token" } },
+      access: { credential: { material: { token: "good-token" } } },
     });
   });
 

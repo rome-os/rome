@@ -1,18 +1,25 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { SetupSession } from "../../setup/session.js";
 import type { SetupGrant } from "../../setup/types.js";
+import { heldAccount } from "../../test-fixtures.js";
 import { makeDiscordSetup } from "./descriptor.js";
 
 /** The bot of the connection the setups below fix. */
-const botOf = () => "42";
+const again = {
+  again: heldAccount(
+    { material: {}, expiresAt: "never" },
+    { account: { id: "42", name: "rome_bot" } },
+  ),
+  held: async () => [],
+};
 
 describe("discord credential setup", () => {
   it("grants validated credentials without consuming inbound messages or mapping an account", async () => {
     const probeBotIdentity = rs.fn(async () => ({ botId: "42", botUsername: "rome_bot" }));
     const commit = rs.fn(async (_value: SetupGrant) => {});
     const session = new SetupSession({
-      fn: makeDiscordSetup({ probeBotIdentity, botOf }),
-      connectionId: "c1",
+      fn: makeDiscordSetup({ probeBotIdentity }),
+      on: again,
       commit,
     });
     await session.started();
@@ -22,15 +29,15 @@ describe("discord credential setup", () => {
     expect(probeBotIdentity).toHaveBeenCalledWith("good-token", expect.anything());
     expect(commit).toHaveBeenCalledTimes(1);
     expect(commit.mock.calls[0][0]).toMatchObject({
-      credential: { material: { token: "good-token" } },
+      access: { credential: { material: { token: "good-token" } } },
     });
   });
 
   it("keeps its steps in a dialog that leaves out how-to copy, Message Content Intent among them", async () => {
     const probeBotIdentity = rs.fn(async () => ({ botId: "42", botUsername: "rome_bot" }));
     const session = new SetupSession({
-      fn: makeDiscordSetup({ probeBotIdentity, botOf }),
-      connectionId: "c1",
+      fn: makeDiscordSetup({ probeBotIdentity }),
+      on: again,
       commit: async () => {},
     });
     await session.started();
@@ -49,8 +56,8 @@ describe("discord credential setup", () => {
     });
     const commit = rs.fn(async (_value: SetupGrant) => {});
     const session = new SetupSession({
-      fn: makeDiscordSetup({ probeBotIdentity, botOf }),
-      connectionId: "c1",
+      fn: makeDiscordSetup({ probeBotIdentity }),
+      on: again,
       commit,
     });
     await session.started();
@@ -70,8 +77,8 @@ describe("discord credential setup", () => {
     );
     const commit = rs.fn(async (_value: SetupGrant) => {});
     const session = new SetupSession({
-      fn: makeDiscordSetup({ probeBotIdentity, botOf }),
-      connectionId: "c1",
+      fn: makeDiscordSetup({ probeBotIdentity }),
+      on: again,
       commit,
     });
     await session.started();
@@ -85,7 +92,7 @@ describe("discord credential setup", () => {
   it("connects no new bot: neither from Connect nor by signing in to another one", async () => {
     const probeBotIdentity = rs.fn(async () => ({ botId: "7", botUsername: "other_bot" }));
     const commit = rs.fn(async (_value: SetupGrant) => {});
-    const fn = makeDiscordSetup({ probeBotIdentity, botOf });
+    const fn = makeDiscordSetup({ probeBotIdentity });
     const refused = {
       status: "failed",
       reason: "Discord (legacy) is deprecated, so Rome connects no new one.",
@@ -95,7 +102,7 @@ describe("discord credential setup", () => {
     await connect.started();
     expect(connect.state).toEqual(refused);
 
-    const fix = new SetupSession({ fn, commit, connectionId: "c1" });
+    const fix = new SetupSession({ fn, commit, on: again });
     await fix.started();
     await fix.provideInput({ token: "other-token" });
     await rs.waitFor(() => expect(fix.state).toEqual(refused));
@@ -107,10 +114,9 @@ describe("discord credential setup", () => {
     const session = new SetupSession({
       fn: makeDiscordSetup({
         probeBotIdentity: async () => ({ botId: "42", botUsername: "rome_bot" }),
-        botOf: () => undefined,
       }),
       commit,
-      connectionId: "c1",
+      on: { ...again, again: { ...again.again, account: { id: null, name: "Discord" } } },
     });
     await session.started();
     await session.provideInput({ token: "good-token" });

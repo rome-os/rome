@@ -42,14 +42,18 @@ describe("connection-backed send, across epochs", () => {
       if (!talker) throw new Error("talker not built");
       talker.directChats = { find: () => Effect.succeed(answer as ChatId) };
     };
-    await registry.giveGrant(connection.connectionKind, connection.id, fx.validCredential());
+    await registry.giveGrant(connection.connectionKind, connection.id, {
+      credential: fx.validCredential(),
+    });
     offerDirect("first");
     const direct = connectionPorts(portsOver(registry), "fake-telegram")?.send?.direct;
     if (!direct) throw new Error("the talker offers direct messaging");
     await expect(direct.chatFor("7")).resolves.toBe("first");
     await expect(direct.conversationFor("7")).resolves.toBe("first");
 
-    await registry.giveGrant(connection.connectionKind, connection.id, fx.validCredential());
+    await registry.giveGrant(connection.connectionKind, connection.id, {
+      credential: fx.validCredential(),
+    });
     offerDirect("second");
     await expect(direct.chatFor("7")).resolves.toBe("second");
   });
@@ -66,7 +70,9 @@ describe("connection-backed send, across epochs", () => {
     expect(direct).not.toBeNull();
     await expect(direct!.chatFor("7")).rejects.toBeInstanceOf(AccountNotConnected);
 
-    await registry.giveGrant(connection.connectionKind, connection.id, fx.validCredential());
+    await registry.giveGrant(connection.connectionKind, connection.id, {
+      credential: fx.validCredential(),
+    });
     const talker = fx.talkerFactory.instances.at(-1);
     if (!talker) throw new Error("talker not built");
     talker.directChats = { find: () => Effect.succeed("after-unlock" as ChatId) };
@@ -108,9 +114,11 @@ describe("connection ports for a service's later channels", () => {
         });
       });
     }
-    await registry.giveGrant(first.connectionKind, first.id, fx.validCredential());
+    await registry.giveGrant(first.connectionKind, first.id, { credential: fx.validCredential() });
     const firstTalker = fx.talkerFactory.instances.at(-1)!;
-    await registry.giveGrant(second.connectionKind, second.id, fx.validCredential());
+    await registry.giveGrant(second.connectionKind, second.id, {
+      credential: fx.validCredential(),
+    });
     const secondTalker = fx.talkerFactory.instances.at(-1)!;
 
     secondTalker.state.deliver?.(said("m1", "dm-1", 0));
@@ -147,7 +155,9 @@ describe("what a sender called themselves", () => {
     ports?.inbound?.subscribe(async (event) => {
       answered.push(event.message.messageId);
     });
-    await registry.giveGrant(connection.connectionKind, connection.id, fx.validCredential());
+    await registry.giveGrant(connection.connectionKind, connection.id, {
+      credential: fx.validCredential(),
+    });
     const talker = fx.talkerFactory.instances.at(-1)!;
 
     talker.state.deliver?.(said("m1", "dm-1", 0));
@@ -187,7 +197,9 @@ describe("a Connection with no channel record", () => {
     ports.inbound!.subscribe(async (event) => {
       heard.push(event.ref.connectionId);
     });
-    await registry.giveGrant(unrecorded.connectionKind, unrecorded.id, fx.validCredential());
+    await registry.giveGrant(unrecorded.connectionKind, unrecorded.id, {
+      credential: fx.validCredential(),
+    });
     const talker = fx.talkerFactory.instances.at(-1)!;
 
     talker.state.deliver!(said("m1", "dm-1", 0));

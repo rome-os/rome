@@ -125,20 +125,19 @@ function hasContractSender(message: AgentMessageEnvelope): boolean {
 }
 
 export function makeAgentsSetup(client: AgentMessagingClient): SetupFn {
-  return Effect.fnUntraced(function* (interact, ctx) {
-    interact.show({
+  return Effect.fnUntraced(function* (person) {
+    person.show({
       title: "Connecting to Rome Cloud",
       body: ["Registering this Rome with Rome Cloud…"],
       progress: true,
     });
-    const { self } = yield* ctx.step(
-      "register",
-      promised(() => client.agents()),
-    );
+    const { self } = yield* person.step(promised(() => client.agents()));
     return {
-      credential: { material: {}, expiresAt: "never" },
-      account: { id: self.agentId, name: self.name, handle: self.name },
-      noSignIn: true,
+      access: {
+        credential: { material: {}, expiresAt: "never" },
+        account: { id: self.agentId, name: self.name, handle: self.name },
+        noSignIn: true,
+      },
       summary: {
         title: "Agents connected",
         body: [

@@ -150,7 +150,9 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
     );
     const stop = recording.listen();
     const connection = await registry.connect("fake-telegram");
-    await registry.giveGrant(connection.connectionKind, connection.id, fx.validCredential());
+    await registry.giveGrant(connection.connectionKind, connection.id, {
+      credential: fx.validCredential(),
+    });
     const talker = fx.talkerFactory.instances.at(-1);
     if (!talker?.state.deliver) throw new Error("the talker did not start");
     const forward = talker.state.deliver as (message: connections.Message) => unknown;
@@ -178,7 +180,9 @@ describe("the mailbox is answered taken once Chats has the messages on record", 
     };
     /** Tears the talker down, as when a new grant replaces its credential. */
     const tearDown = () =>
-      registry.giveGrant(connection.connectionKind, connection.id, fx.validCredential());
+      registry.giveGrant(connection.connectionKind, connection.id, {
+        credential: fx.validCredential(),
+      });
     return {
       tearDown,
       take,

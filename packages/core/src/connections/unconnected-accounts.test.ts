@@ -22,7 +22,9 @@ describe("removeUnconnectedAccounts", () => {
     const telegram = makePasteTalk();
     registry.register(telegram.descriptor, telegram);
     const connected = await registry.connect("fake-telegram");
-    await registry.giveGrant(connected.connectionKind, connected.id, telegram.validCredential());
+    await registry.giveGrant(connected.connectionKind, connected.id, {
+      credential: telegram.validCredential(),
+    });
     const neverConnected = await registry.connectAnother("fake-telegram");
 
     const removed = await removeUnconnectedAccounts(registry);

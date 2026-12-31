@@ -411,8 +411,7 @@ describe("several telegram_user accounts", () => {
       registry.giveGrant(
         "telegram_user",
         undefined,
-        validCred() as Credential,
-        { id: userId, name: userId },
+        { credential: validCred() as Credential, account: { id: userId, name: userId } },
         { newConnection: true },
       );
     const own = await signIn("u-1");
@@ -433,7 +432,10 @@ describe("telegram_user probe → grant degradation (registry)", () => {
     try {
       const registry = makeRegistry();
       const conn = await registry.connect("telegram_user");
-      await registry.giveGrant(conn.connectionKind, conn.id, validCred() as Credential, ACCOUNT);
+      await registry.giveGrant(conn.connectionKind, conn.id, {
+        credential: validCred() as Credential,
+        account: ACCOUNT,
+      });
       expect(conn.grantState()).toBe("authorized");
       expect(conn.isUnlocked("chat")).toBe(true);
 
@@ -462,7 +464,10 @@ describe("telegram_user probe → grant degradation (registry)", () => {
     try {
       const registry = makeRegistry();
       const conn = await registry.connect("telegram_user");
-      await registry.giveGrant(conn.connectionKind, conn.id, validCred() as Credential, ACCOUNT);
+      await registry.giveGrant(conn.connectionKind, conn.id, {
+        credential: validCred() as Credential,
+        account: ACCOUNT,
+      });
 
       // Park epoch A's probe in flight (it has read the live client but not yet
       // returned) so a re-login can land underneath it.
@@ -483,7 +488,10 @@ describe("telegram_user probe → grant degradation (registry)", () => {
         }),
         expiresAt: "never",
       };
-      await registry.giveGrant(conn.connectionKind, conn.id, cred2, ACCOUNT);
+      await registry.giveGrant(conn.connectionKind, conn.id, {
+        credential: cred2,
+        account: ACCOUNT,
+      });
       expect(conn.grantState()).toBe("authorized");
 
       // Epoch A's parked probe now fails auth — but it reports through the dead

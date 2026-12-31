@@ -85,8 +85,10 @@ function directoryKind(
 async function connectLive(registry: ConnectionRegistry, kind: string) {
   const connection = await registry.connect(kind);
   await registry.giveGrant(connection.connectionKind, connection.id, {
-    material: { token: "token" },
-    expiresAt: "never",
+    credential: {
+      material: { token: "token" },
+      expiresAt: "never",
+    },
   });
   return connection;
 }

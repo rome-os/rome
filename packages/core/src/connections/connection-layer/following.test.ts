@@ -140,8 +140,10 @@ function rome() {
       registry.giveGrant(
         "forge",
         over.id,
-        { material: { token: over.token ?? login }, expiresAt: "never" },
-        { id: login, name: login, handle: login },
+        {
+          credential: { material: { token: over.token ?? login }, expiresAt: "never" },
+          account: { id: login, name: login, handle: login },
+        },
         over.id ? {} : { newConnection: true },
       );
     const ask = async (id: string, to: Parameters<typeof connections.subscribe>[1]) => {

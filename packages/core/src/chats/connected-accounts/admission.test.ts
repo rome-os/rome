@@ -79,8 +79,10 @@ describe("a channel's Connection across epochs", () => {
     });
 
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      material: { token: "first" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "first" },
+        expiresAt: "never",
+      },
     });
     instances[0]!.deliver?.(
       legacyMessage({
@@ -103,8 +105,10 @@ describe("a channel's Connection across epochs", () => {
 
     // A new grant starts a new talker.
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      material: { token: "second" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "second" },
+        expiresAt: "never",
+      },
     });
     instances[1]!.deliver?.(
       legacyMessage({
@@ -171,8 +175,10 @@ describe("a channel's Connection across epochs", () => {
     connectionPorts({ ...portsOver(registry), admit }, "telegram");
     const connection = await registry.connect("telegram");
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      material: { token: "t" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "t" },
+        expiresAt: "never",
+      },
     });
 
     // Admission runs before the inbox hears the channel.

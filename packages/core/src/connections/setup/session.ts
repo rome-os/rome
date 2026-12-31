@@ -1,11 +1,11 @@
 // Connection setup coroutine pump. Vocabulary: docs/design/connections.md.
 //
-// One session drives one builder-written `setup(interact, ctx)` coroutine.
+// One session drives one builder-written `signIn(person, on)` coroutine.
 // The pump suspends the coroutine at each verb; the pending verb IS the
 // poll-able state. `show()` is genuinely non-blocking, so the runtime also holds
 // a `presenting` snapshot (the last shown view, or a default working view) that
 // is what a cold re-attach renders while the coroutine is blocked inside a
-// `ctx.step` external-event wait.
+// `person.step` external-event wait.
 //
 // Terminal grant: the coroutine's `return` is the ONE durable write. The
 // pump calls `commit` with the returned grant and only then reports `done` —
@@ -22,10 +22,10 @@ import { promised } from "../promised.js";
 import type {
   SetupCommitted,
   SetupGrant,
-  SetupContext,
   SetupFn,
   SetupForm,
-  SetupInteraction,
+  Person,
+  SignIn,
   SetupState,
   SetupView,
 } from "./types.js";
@@ -39,7 +39,7 @@ export class SetupAbortError extends Error {
 }
 
 /** The default snapshot shown while a coroutine awaits an external event inside
- *  `ctx.step` before it has shown any view of its own. */
+ *  `person.step` before it has shown any view of its own. */
 const DEFAULT_WORKING_VIEW: SetupView = { progress: true, body: ["Working…"] };
 
 /** The outcome of feeding input (or a redirect return) into a session: whether
@@ -59,16 +59,10 @@ export interface SetupSessionDeps {
   commit: (grant: SetupGrant, signal: AbortSignal) => Promise<SetupCommitted | void>;
   /** Optional override of the default working view (progress snapshot). */
   workingView?: SetupView;
-  /** The setup renews a connection that already names its account. */
-  renewing?: boolean;
-  /** As in {@link SetupContext}. */
-  connectionId?: string;
   /** The Rome Cloud account of the person who started the setup. */
   startedBy?: string;
-  /** The new address the setup connects an added service to. */
-  address?: string;
-  /** As in {@link SetupContext}. */
-  held?: SetupContext["held"];
+  /** What the sign-in is handed. A first account of its service when left out. */
+  on?: SignIn;
 }
 
 type PendingKind = "input" | "redirect";
@@ -229,7 +223,10 @@ export class SetupSession {
   /** The coroutine, then its commit, ending the setup `done` or `failed`. A
    *  cancel interrupts it, and has already ended the setup `cancelled`. */
   #coroutine(): Effect.Effect<void> {
-    const interact: SetupInteraction = {
+    const { startedBy, on = { held: async () => [] } } = this.#deps;
+    const person: Person = {
+      ...(startedBy ? { romeCloudAccount: startedBy } : {}),
+      step: (wait) => this.#step(wait),
       prompt: ({ error, ...form }) =>
         this.#ask("input", (step) =>
           error !== undefined
@@ -242,18 +239,10 @@ export class SetupSession {
       },
       redirect: (url) => this.#ask("redirect", () => ({ status: "awaiting-redirect", url })),
     };
-    const ctx: SetupContext = {
-      step: (_label, wait) => this.#step(wait),
-      renewing: this.#deps.renewing === true,
-      ...(this.#deps.connectionId ? { connectionId: this.#deps.connectionId } : {}),
-      ...(this.#deps.startedBy ? { startedBy: this.#deps.startedBy } : {}),
-      ...(this.#deps.address ? { address: this.#deps.address } : {}),
-      held: this.#deps.held ?? (async () => []),
-    };
     // In a later turn: a setup that asks nothing may commit before its maker
     // holds the session.
     return Effect.yieldNow.pipe(
-      Effect.andThen(Effect.suspend(() => this.#deps.fn(interact, ctx))),
+      Effect.andThen(Effect.suspend(() => this.#deps.fn(person, on))),
       Effect.flatMap((grant) =>
         // The one durable write; `done` is set only after it resolves.
         Effect.map(
