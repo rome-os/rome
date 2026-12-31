@@ -17,7 +17,6 @@ describe("discord credential setup", () => {
     expect(commit.mock.calls[0][0]).toMatchObject({
       credential: { material: { token: "good-token" } },
     });
-    expect(commit.mock.calls[0][0]).not.toHaveProperty("connectedBy");
   });
 
   it("keeps its steps in a dialog that leaves out how-to copy, Message Content Intent among them", async () => {

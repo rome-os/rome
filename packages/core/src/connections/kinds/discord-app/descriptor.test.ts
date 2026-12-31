@@ -135,7 +135,6 @@ describe("Rome's Discord bot connection", () => {
     expect(descriptor).toMatchObject({
       connectionKind: "discord_app",
       label: "Discord",
-      link: "own_account",
       startsWithConcierge: true,
       chatRules: { offers: [] },
     });

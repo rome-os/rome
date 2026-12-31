@@ -186,7 +186,6 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     reviveProfile: (record) => toDiscordAppDisplay(discordAppGrantProfileSchema.parse(record)),
     accountIdOf: (record: ProfileRecord) =>
       typeof record.botId === "string" && record.botId ? record.botId : null,
-    link: "own_account",
     // It answers as the guardian's Concierge from the first message, like
     // Rome's Slack app (docs/adrs/channels-and-connectors-are-one-connection.md).
     startsWithConcierge: true,
@@ -216,6 +215,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     ),
     capabilities: {
       messaging: messagingAdapter({
+        whose: "rome",
         features: ["spaces", "typing", "reactions", "history"],
         createClient(cred, kit) {
           let { depositKey, botId, botUsername } = materialOf(cred.material);

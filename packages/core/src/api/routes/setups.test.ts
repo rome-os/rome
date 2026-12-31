@@ -78,7 +78,6 @@ const setupFn: SetupFn = (interact) =>
     return {
       credential: { material: { token }, expiresAt: "never" },
       profile: { botId: token, botUsername: "rome" },
-      connectedBy: { id: "guardian-1" },
       summary: { title: "Connected", body: ["Your bot is live."] },
     };
   });

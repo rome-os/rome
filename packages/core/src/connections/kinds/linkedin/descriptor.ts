@@ -287,11 +287,9 @@ export function makeLinkedInSetup(deps: {
     }
 
     const profile = linkedinProfileFromIdentity(identity, new Date()) ?? undefined;
-    const signedInAs = profile ? linkedinAccountIdOf(profile) : null;
     return {
       credential: browserSessionCredential(browserId),
       profile,
-      ...(signedInAs ? { connectedBy: { id: signedInAs } } : {}),
       summary: {
         title: "LinkedIn connected",
         body: [
@@ -356,6 +354,7 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
     },
     capabilities: {
       messaging: messagingAdapter({
+        whose: "person",
         features: ["directChats"],
         // The inbox is mirrored into the store by the poller; nothing is
         // delivered as an inbound turn.

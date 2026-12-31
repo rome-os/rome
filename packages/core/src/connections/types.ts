@@ -12,7 +12,6 @@ import type {
   OutgoingMessage,
   Attachment,
 } from "@rome-os/app-runtime";
-import type { AccountLink } from "@rome/api-types/account-agents";
 import type { AutoFollow, ConnectionIntro } from "./intro.js";
 import type { Community, FinishesOn } from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
@@ -459,12 +458,6 @@ interface KindDeclaration {
    *  `signedIn`, is the same account all the same. For a kind that came to read
    *  the id from something else, so an account connected before is known again. */
   knowsAgain?(recorded: ProfileRecord, signedIn: ProfileRecord): boolean;
-  /** The kind of link an agent has to this kind's accounts: `own_account` for
-   *  an account made for the agent, `delegate` for the guardian's own signed-in
-   *  account. A kind that leaves it unset takes no agent. It is the one place
-   *  that says which kinds take an agent. Vocabulary:
-   *  docs/domains/chats.md#connected-account. */
-  link?: AccountLink;
   /** True when a newly connected own account of this kind starts with the
    *  Concierge as its agent, so it answers from its first message. Absent, it
    *  starts with none until the guardian links one. */

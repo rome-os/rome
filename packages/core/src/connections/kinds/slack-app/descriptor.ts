@@ -223,11 +223,6 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
     return {
       credential: { material, expiresAt: "never" },
       profile,
-      ...(workspace.installerUserId
-        ? {
-            connectedBy: { id: `${workspace.teamId}/${workspace.installerUserId}` },
-          }
-        : {}),
       summary: {
         title: "Slack connected",
         body: [`Rome is in ${name}. Send it a direct message in Slack.`],
@@ -351,7 +346,6 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     // installation of it, whichever bot user a reinstall gives.
     knowsAgain: (recorded, signedIn) => !!recorded.teamId && recorded.teamId === signedIn.teamId,
     accountText: slackAppAccountText,
-    link: "own_account",
     // A new workspace answers as the guardian's Concierge from its first
     // message (docs/adrs/channels-and-connectors-are-one-connection.md).
     startsWithConcierge: true,
@@ -366,6 +360,7 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     address: "https://slack.com/api",
     capabilities: {
       messaging: messagingAdapter({
+        whose: "rome",
         features: ["reactions", "history", "chats", "directChats", "privateReplies"],
         createClient(cred, kit) {
           const material = materialOf(cred.material);

@@ -226,7 +226,6 @@ export function makeWhatsAppSetup(deps: WhatsAppDescriptorDeps): SetupFn {
     return {
       credential: { material, expiresAt: "never" },
       profile,
-      connectedBy: { id: selfJid },
       summary: {
         title: "WhatsApp connected",
         body: [`${profile ? `+${profile.phoneNumber}` : "Your WhatsApp"} is linked.`],
@@ -276,6 +275,7 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
     auth: sessionScheme,
     capabilities: {
       messaging: messagingAdapter({
+        whose: "person",
         features: ["attachments", "directChats"],
         createClient(cred, kit: RuntimeKit) {
           const material = asSessionMaterial(cred.material as SecretRecord);

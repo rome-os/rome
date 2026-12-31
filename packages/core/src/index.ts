@@ -981,13 +981,12 @@ async function main() {
     },
   });
   const channelOf = recordedChannelOf(channelRecords, talks);
+  const linkOf = accountLinkOf(connectionRegistry);
   // Whether a channel speaks as one of Rome's own accounts, such as Rome's
   // Discord app, and not as a person's own, such as the guardian's Telegram.
   const speaksAsRomesOwnAccount = (channel: string): boolean => {
     const record = channelRecords.byId(channel);
-    return (
-      !!record && connectionRegistry.getDescriptor(record.connectionKind)?.link === "own_account"
-    );
+    return !!record && linkOf(record.connectionKind) === "own_account";
   };
   const giveOwnAgent = ownAgentAccount(db, AGENTS_KIND);
   // What people say or press on a connection passes this before it starts
@@ -1005,10 +1004,11 @@ async function main() {
     connectionRegistry,
     (id) => accounts.accountOf(id),
     unheardSpaces,
+    linkOf,
   );
   const heardAccountCode = accountCodeAdmission({
     codes: accountCodes,
-    linkOf: accountLinkOf(connectionRegistry),
+    linkOf,
     registry: connectionRegistry,
     messaging,
     platformOf: senderPlatformOf,
@@ -3277,7 +3277,7 @@ async function main() {
           connectedAccounts.get({ platform: account.platform, accountId: account.id }) !== null,
         isOwnAccount: (connectionId) => {
           const kind = connectionKindOf(connectionRegistry)(connectionId);
-          return kind !== null && accountLinkOf(connectionRegistry)(kind) === "own_account";
+          return kind !== null && linkOf(kind) === "own_account";
         },
       }),
     },

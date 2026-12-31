@@ -39,12 +39,11 @@ describe("removeUnconnectedAccounts", () => {
 
   it("removes a disconnected connection whose accounts take no agent", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const { link: _noAgent, ...descriptor } = makePasteTalk().descriptor;
-    registry.register(descriptor);
-    const conn = await registry.connect("fake-telegram");
+    registry.register({ ...makePasteTalk().descriptor, connectionKind: "whatsapp" });
+    const conn = await registry.connect("whatsapp");
 
     expect(await removeUnconnectedAccounts(registry)).toEqual([conn.id]);
-    expect(registry.find("fake-telegram")).toHaveLength(0);
+    expect(registry.find("whatsapp")).toHaveLength(0);
   });
 
   it("removes a disconnected connection outside chats", async () => {

@@ -3,6 +3,7 @@
 
 import type { Account, ChatId, OutgoingMessage } from "@rome-os/app-runtime";
 import { Effect } from "effect";
+import { accountLinkOf } from "../chats/connected-accounts/account-links.js";
 import { arrivals } from "../chats/connected-accounts/arrivals.js";
 import type {
   ChannelOf,
@@ -11,6 +12,7 @@ import type {
 import { settled } from "../connections/actor/messaging-client.js";
 import { AccountNotConnected } from "../connections/errors.js";
 import { connectionMessaging } from "../connections/held-messaging.js";
+import type { MessagingAdapter } from "../connections/messaging/adapter.js";
 import type { Message } from "../connections/messaging/message.js";
 import { UnheardSpaces } from "../connections/messaging/unheard-spaces.js";
 import type { LiveMessagingClient } from "../connections/types.js";
@@ -32,7 +34,7 @@ export const messagingOver = (
   registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "receiveAll">,
   accountOf: (connectionId: string) => Account | null = () => null,
   db: DrizzleDb = createTestDb().db,
-) => connectionMessaging(registry, accountOf, new UnheardSpaces(db));
+) => connectionMessaging(registry, accountOf, new UnheardSpaces(db), accountLinkOf(registry));
 
 /** What `connectionPorts` and `channelList` take, over `registry` as Rome wires
  *  it. Build it once per registry. */
@@ -53,7 +55,7 @@ export interface FakeConnection {
   connectionKind: string;
   client: PromisedClient;
   /** Whose account its kind reaches. */
-  link?: ConnectionDescriptor["link"];
+  whose?: MessagingAdapter["whose"];
   /** Whether it works now. It does by default. */
   works?: () => boolean;
 }
@@ -117,13 +119,12 @@ export function fakeRegistry(connections: readonly FakeConnection[]): HeldRegist
     getDescriptor: (kind) => {
       const connection = connections.find((each) => each.connectionKind === kind);
       if (!connection) return null;
-      const { client, link } = connection;
+      const { client, whose = "rome" } = connection;
       const features = Object.keys(client).filter((name) => name !== "send");
       return {
         connectionKind: kind,
         auth: {},
-        link,
-        capabilities: { messaging: { features } },
+        capabilities: { messaging: { whose, features } },
       } as unknown as ConnectionDescriptor;
     },
     registeredKinds: () => [...new Set(connections.map((each) => each.connectionKind))],

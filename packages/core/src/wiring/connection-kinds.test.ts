@@ -8,6 +8,7 @@ import {
 } from "../../../../rome_apps/dream/src/lib/chat-activity.js";
 import { kindAbout } from "@rome/api-types/connection-about";
 import { setInstanceTokenInMemory } from "../instance/instance-identity.js";
+import { accountLinkOf } from "../chats/connected-accounts/account-links.js";
 import { BUILTIN_ACCOUNT_LINKS } from "../test/db.js";
 import { feishu, type FeishuDescriptorDeps } from "../connections/kinds/feishu/index.js";
 import { linkedin, type LinkedInDescriptorDeps } from "../connections/kinds/linkedin/index.js";
@@ -202,19 +203,14 @@ describe("registerBuiltinConnections", () => {
   // A bot takes an agent as its own account and the guardian's signed-in
   // account as a delegate; Dream and the test fixtures keep their own lists of
   // these kinds, so all three must agree.
-  it("declares the kind of link for exactly the kinds that take an agent", () => {
-    const registered = new Map<string, ConnectionDescriptor>();
-    const registry = {
-      register: (descriptor: ConnectionDescriptor) =>
-        registered.set(descriptor.connectionKind, descriptor),
-    } as unknown as ConnectionRegistry;
-
-    registerEveryKind(registry);
-
+  it("links an agent to exactly the kinds that take one", () => {
+    const registered = everyKind();
+    const linkOf = accountLinkOf({ getDescriptor: (kind) => registered.get(kind) ?? null });
     const links = Object.fromEntries(
-      [...registered.values()]
-        .filter((descriptor) => descriptor.link !== undefined)
-        .map((descriptor) => [descriptor.connectionKind, descriptor.link]),
+      [...registered.keys()].flatMap((kind) => {
+        const link = linkOf(kind);
+        return link ? [[kind, link]] : [];
+      }),
     );
     expect(links).toEqual({
       feishu: "own_account",
@@ -224,10 +220,6 @@ describe("registerBuiltinConnections", () => {
       discord_app: "own_account",
       telegram_user: "delegate",
     });
-    // Only a kind with a Talk can be a connected account.
-    for (const kind of Object.keys(links)) {
-      expect(registered.get(kind)?.capabilities.messaging).toBeDefined();
-    }
     expect(links).toEqual(BUILTIN_ACCOUNT_LINKS);
     expect(
       Object.keys(links)
