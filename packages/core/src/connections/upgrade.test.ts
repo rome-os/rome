@@ -4,8 +4,7 @@
 
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { setInstanceTokenInMemory } from "../instance/instance-identity.js";
-import { ACCOUNT_CASES } from "../test/account-cases.js";
-import { answers, readJson, savedDatabase, started } from "../test/upgrade/saved.js";
+import { answers, readJson, SAVED_CASES, savedDatabase, started } from "../test/upgrade/saved.js";
 
 type Answered = Awaited<ReturnType<typeof answers>>;
 
@@ -66,7 +65,10 @@ it("answers as before", async () => {
     from(before);
     expect(JSON.stringify(before), says).not.toBe(older);
   }
-  expect(JSON.parse(JSON.stringify(await answers(saved.db)))).toEqual(before);
+  // An icon's version is of its picture.
+  const plain = (answered: Answered) =>
+    JSON.parse(JSON.stringify(answered).replaceAll(/\?v=[0-9a-f]+/g, ""));
+  expect(plain(await answers(saved.db))).toEqual(plain(before));
 });
 
 it("answers the same at the next start", async () => {
@@ -75,7 +77,7 @@ it("answers the same at the next start", async () => {
 });
 
 it.each(
-  ACCOUNT_CASES.map((each) => ({ kind: each.kind, each })),
+  SAVED_CASES.map((each) => ({ kind: each.kind, each })),
 )("knows each account of $kind again when the person signs in to it", async ({ kind, each }) => {
   const { registry, signIn } = await started(saved.db);
   const ids = () => registry.find(kind).map(({ id }) => id);

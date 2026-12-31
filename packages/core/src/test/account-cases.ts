@@ -1,6 +1,6 @@
 // Every kind of connection that boot registers, each over a stand-in for its
-// platform, so that one suite signs in to all of them
-// (connections/connection-layer/accounts.test.ts). A new kind adds its case here.
+// platform. connections/upgrade.test.ts signs in to those an older version knew, and
+// a suite over all of them comes next (rome-os/rome#4387, V3).
 
 import { Effect } from "effect";
 import type { ChatSettingsPort, ConnectionDescriptor } from "../connections/types.js";

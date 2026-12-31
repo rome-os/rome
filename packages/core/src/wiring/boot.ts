@@ -15,7 +15,7 @@ import type { ConnectedAccountsRepository } from "../db/repositories/connected-a
 import type { RoutinesRepository } from "../db/repositories/routines.js";
 import { createLogger } from "../logger.js";
 
-const log = createLogger("server");
+const log = createLogger("startup");
 
 /**
  * Loads the connections, with what an earlier version saved of them brought to

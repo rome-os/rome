@@ -12,7 +12,9 @@
 // - routines: under a service's old tool names, and under today's with an account.
 //
 // answered.json: what that version answered. It never changes. A difference that is
-// agreed on goes to DIFFERENCES in connections/upgrade.test.ts.
+// agreed on goes to DIFFERENCES in connections/upgrade.test.ts. It also holds words
+// that no row decides, such as what a service says of itself, so it goes once #4387
+// is done.
 
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,6 +31,7 @@ import { ChannelRecordsRepository } from "../../db/repositories/channel-records.
 import { RoutinesRepository } from "../../db/repositories/routines.js";
 import * as schema from "../../db/schema.js";
 import { loadConnections } from "../../wiring/boot.js";
+import { ACCOUNT_CASES } from "../account-cases.js";
 import { connectionsWorld } from "../connections-world.js";
 
 const MIGRATIONS = fileURLToPath(new URL("../../../drizzle/system", import.meta.url));
@@ -37,6 +40,11 @@ const LAST_MIGRATION_THEN = "0207_follow_only_followed_mail";
 type Rows = Record<string, Record<string, string | number | null>[]>;
 export const readJson = (name: string) =>
   JSON.parse(readFileSync(new URL(name, import.meta.url), "utf8"));
+
+/** The kinds that version had. A later one has no saved rows and no answer. */
+export const SAVED_CASES = ACCOUNT_CASES.filter(({ kind }) =>
+  (readJson("./saved.json") as Rows).connections.some((row) => row.connection_kind === kind),
+);
 
 /** A database with the saved rows, brought to today's schema by the migrations
  *  since. */
@@ -79,7 +87,7 @@ export function savedDatabase(rows: Rows = readJson("./saved.json")): {
 
 /** Rome started over `db`, with a stand-in for each platform. */
 export async function started(db: DrizzleDb) {
-  const world = connectionsWorld(db);
+  const world = connectionsWorld(db, SAVED_CASES);
   const added = new RomeAddedServices({
     db,
     registry: world.registry,
