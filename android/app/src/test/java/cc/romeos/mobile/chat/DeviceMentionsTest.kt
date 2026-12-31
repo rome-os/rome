@@ -48,9 +48,15 @@ class DeviceMentionsTest {
         assertEquals("[@Device](#rome-device=a)", DeviceLinks.markdown("[]", "a"))
     }
 
+    @Test fun aDeviceRightAfterAnExclamationMarkIsNotSentAsAnImage() {
+        val mac = "[@Mac](#rome-device=a)"
+        assertEquals("Use this! $mac and that!! $mac", DeviceLinks.sent("Use this!$mac and that!!$mac"))
+        for (text in listOf("Use $mac!", "Hi! $mac$mac", "![cat](cat.png)", "Hi!@Mac")) assertEquals(text, DeviceLinks.sent(text))
+    }
+
     @Test fun anAtStartsADeviceUnlessItIsInsideAWord() {
         for (text in listOf("@", "on @", "放到@", "on\n@")) assertTrue(text, startsDevice(text, text.length - 1))
-        for (text in listOf("ray@", "", "a_@", "@a")) assertFalse(text, startsDevice(text, text.length - 1))
+        for (text in listOf("ray@", "", "a_@", "@a", "/@", "https://example.com/@")) assertFalse(text, startsDevice(text, text.length - 1))
     }
 
     @Test fun listsTheConnectedOnesFirst() {

@@ -54,6 +54,11 @@ object DeviceLinks {
         }
     }
 
+    private val image = Regex("!(?=${link.pattern})")
+
+    /** The text as it is sent. Markdown reads a `!` right before a link as an image, so a space parts them. */
+    fun sent(text: String): String = text.replace(image, "! ")
+
     /** The text with each device link as `@name`: what a copy holds, and what a text from outside the field becomes. */
     fun plain(text: String): String = pieces(text).joinToString("") {
         when (it) {
@@ -64,11 +69,11 @@ object DeviceLinks {
 }
 
 /**
- * Whether an `@` typed at `at` starts a device's name: not inside a word, as in a mail address.
- * Text around it needs no space, as in Chinese.
+ * Whether an `@` typed at `at` starts a device's name: not inside a word, as in a mail address,
+ * nor after a slash, as in a web address. Text around it needs no space, as in Chinese.
  */
 fun startsDevice(text: CharSequence, at: Int): Boolean =
-    text.getOrNull(at) == '@' && text.getOrNull(at - 1).let { it == null || !(it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_') }
+    text.getOrNull(at) == '@' && text.getOrNull(at - 1).let { it == null || !(it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '_' || it == '/') }
 
 /**
  * The guardian's devices for the page an `@` opens, read as the dashboard's Devices page reads them.
