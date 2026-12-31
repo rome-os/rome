@@ -12,7 +12,6 @@ import type {
   OutgoingMessage,
   Attachment,
 } from "@rome-os/app-runtime";
-import type { AccountLink } from "@rome/api-types/account-agents";
 import type { AutoFollow, ConnectionIntro } from "./intro.js";
 import type { Community, FinishesOn } from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
@@ -422,11 +421,6 @@ interface KindDeclaration {
     material: SecretRecord;
     profile: ProfileRecord;
   }): Effect.Effect<void, NotTakenBack>;
-  /** True when Rome no longer offers this kind: Add lists no placeholder for
-   *  it and a grant that would start a new connection of it is refused, while
-   *  a connection already made keeps working until it is disconnected.
-   *  Vocabulary: docs/design/connections.md. */
-  deprecated?: boolean;
   /** Present for a service the person added by its address, with the one part
    *  of the address that may be shown. Rome offers it nowhere, so nothing lists
    *  it while it has no connection. */
@@ -438,11 +432,6 @@ interface KindDeclaration {
      *  account. */
     readonly open: boolean;
   };
-  /** True when the Connections list (`GET /connections`'s `kinds`) leaves
-   *  this kind out, with any account of it, while a connection already made
-   *  keeps working. Clients draw the list as core answers it and filter
-   *  nothing. Vocabulary: docs/design/connections.md. */
-  unlisted?: boolean;
   /** Where connecting this kind is finished when not every client can:
    *  `"web"` when only the dashboard finishes it, as a setup that asks for a
    *  form or Rome's browser, or an account of use only after a step on the
@@ -475,12 +464,6 @@ interface KindDeclaration {
    *  `signedIn`, is the same account all the same. For a kind that came to read
    *  the id from something else, so an account connected before is known again. */
   knowsAgain?(recorded: ProfileRecord, signedIn: ProfileRecord): boolean;
-  /** The kind of link an agent has to this kind's accounts: `own_account` for
-   *  an account made for the agent, `delegate` for the guardian's own signed-in
-   *  account. A kind that leaves it unset takes no agent. It is the one place
-   *  that says which kinds take an agent. Vocabulary:
-   *  docs/domains/chats.md#connected-account. */
-  link?: AccountLink;
   /** True when a newly connected own account of this kind starts with the
    *  Concierge as its agent, so it answers from its first message. Absent, it
    *  starts with none until the guardian links one. */

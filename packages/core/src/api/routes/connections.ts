@@ -55,7 +55,7 @@ import { ChannelRecordsRepository } from "../../db/repositories/channel-records.
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
 import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
-import { offersKind } from "../../connections/offered-kinds.js";
+import { isUnlisted, offersKind } from "../offered-kinds.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
@@ -263,7 +263,7 @@ function buildConnectionView(
   channel: { id: string; platformAccountId: string | null } | null,
   agent: string | null,
 ): ConnectionViewBase {
-  const link = registry.getDescriptor(conn.connectionKind)?.link ?? null;
+  const link = accountLinkOf(registry)(conn.connectionKind);
   const account = accountView(conn.connectionKind, record);
   const grants = conn.auth.grants();
   const descriptor = registry.getDescriptor(conn.connectionKind);
@@ -356,6 +356,7 @@ async function serializeConnection(
  *  unauthorized, every declared capability needs-auth — without writing a row:
  *  minting stays in the connect setup. */
 function placeholderView(
+  registry: ConnectionRegistry,
   connectionKind: string,
   descriptor: ConnectionDescriptor,
   setupOf: SetupLookup,
@@ -388,7 +389,7 @@ function placeholderView(
     channel: null,
     platform: null,
     account: null,
-    link: descriptor.link ?? null,
+    link: accountLinkOf(registry)(connectionKind),
     chatRules: chatRulesOfKind(descriptor),
     chatRuleDefaults: chatRuleDefaultsOfKind(descriptor),
   };
@@ -412,7 +413,7 @@ async function placeholderViews(
     .filter((_, index) => offered[index])
     .map((connectionKind) => {
       const descriptor = registry.getDescriptor(connectionKind);
-      return descriptor ? placeholderView(connectionKind, descriptor, setupOf) : null;
+      return descriptor ? placeholderView(registry, connectionKind, descriptor, setupOf) : null;
     })
     .filter((view): view is ConnectionViewBase => view !== null);
 }
@@ -578,7 +579,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
           return addsByUrl && has && !added.open;
         },
         finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
-      }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
+      }).filter((entry) => !isUnlisted(entry.kind)),
       ...(await otherKinds).flat(),
     ];
     // What each kind does is written here, in the reader's language, so no

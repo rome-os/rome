@@ -1,5 +1,6 @@
 import { type AccountLink, MAIN_AGENT_ID } from "@rome/api-types/account-agents";
 import type { ThreadContext } from "@rome-os/app-runtime";
+import { accountLinkOf } from "../chats/connected-accounts/account-links.js";
 import type { ConnectionRegistry } from "../connections/index.js";
 import { WEBCHAT_CHANNEL } from "../webchat/dashboard-account.js";
 import { CONCIERGE_AGENT_ID, isConciergeAgent } from "../webchat/privacy.js";
@@ -25,10 +26,9 @@ export function agentOfKind(link: AccountLink | null, startsWithConcierge: boole
 export function agentOfKindIn(
   registry: Pick<ConnectionRegistry, "getDescriptor"> | undefined,
 ): (kind: string) => string | null {
-  return (kind) => {
-    const descriptor = registry?.getDescriptor(kind);
-    return agentOfKind(descriptor?.link ?? null, descriptor?.startsWithConcierge === true);
-  };
+  const linkOf = accountLinkOf(registry);
+  return (kind) =>
+    agentOfKind(linkOf(kind), registry?.getDescriptor(kind)?.startsWithConcierge === true);
 }
 
 /**

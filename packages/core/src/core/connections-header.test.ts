@@ -68,7 +68,7 @@ describe("the connections header", () => {
       github_app: { label: "GitHub (by repository)", serviceId: "github" },
       google: { label: "Gmail", serviceId: "gmail" },
       notion: { label: "Notion", serviceId: "notion" },
-      agents: { label: "Agents", unlisted: true },
+      agents: { label: "Agents" },
       discord: { label: "Discord (legacy)" },
       discord_app: { label: "Discord", serviceId: "discord" },
     };
@@ -167,11 +167,9 @@ describe("the connections header", () => {
         },
       ],
       getDescriptor: (kind: string) =>
-        kind === "agents"
-          ? { unlisted: true }
-          : kind === "microsoft"
-            ? { label: "Outlook" }
-            : { label: kind === "github_app" ? "GitHub" : kind },
+        kind === "microsoft"
+          ? { label: "Outlook" }
+          : { label: kind === "github_app" ? "GitHub" : kind },
     };
     expect(await registryServices(registry)).toEqual([
       { kind: "github_app", label: "GitHub", state: "working", account: null },

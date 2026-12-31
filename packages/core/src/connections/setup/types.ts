@@ -126,11 +126,6 @@ export interface SetupGrant {
   /** The non-secret grant outcome written in the same update as the
    *  credential. Omit when there is no identity to record. */
   profile?: ProfileRecord;
-  /** The platform account that gave Rome this access, as the platform
-   *  reported it. Omit when the platform did not say. The account becomes the
-   *  guardian's only when its id equals `accountIdOf(profile)`, as for a
-   *  connection signed in as the guardian's own account. */
-  connectedBy?: ConnectedBy;
   /** What Rome keeps of a service the person added, written in the same
    *  transaction as the credential. */
   added?: {
@@ -232,17 +227,6 @@ export interface SetupCommitted {
   connectionId: string;
   /** As in {@link SetupDoneView}. */
   insteadOf?: string;
-}
-
-/**
- * The platform account that gave Rome a connection's access: the signed-in
- * account for a user session, the person who approved the app for an app. A
- * kind reports it in the form its `accountIdOf` records, so a connection
- * signed in as the guardian's own account names one account in both.
- */
-interface ConnectedBy {
-  /** The platform's own id for the account, in the form the kind records it. */
-  id: string;
 }
 
 /** A connect signed in as the account that gave Rome the access: the account

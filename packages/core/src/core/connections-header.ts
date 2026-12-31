@@ -6,6 +6,7 @@
 // result of the call that uses a service is what counts
 // (connections/connection-required.ts).
 
+import { isUnlisted } from "../api/offered-kinds.js";
 import type { GrantCustody, ProfileDisplay, ProfileRecord } from "../connections/types.js";
 import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { createLogger } from "../logger.js";
@@ -123,7 +124,6 @@ export interface HeaderRegistry {
   getDescriptor(kind: string): {
     label?: string;
     serviceId?: string;
-    unlisted?: boolean;
     agentSummary?: string;
     custody?: Pick<GrantCustody, "usage">;
   } | null;
@@ -181,7 +181,7 @@ export async function registryServices(
       const state = connection.state();
       if (state === null) return null;
       const descriptor = registry.getDescriptor(connection.connectionKind);
-      if (descriptor?.unlisted) return null;
+      if (isUnlisted(connection.connectionKind)) return null;
       const { account } = connection;
       const held = heldAs(connection.id);
       const channel = sharedChannel(connection.id);
@@ -209,7 +209,7 @@ export async function registryServices(
  */
 export async function notConnectedServices(
   registry: Pick<HeaderRegistry, "all" | "getDescriptor"> & { registeredKinds(): string[] },
-  /** Whether this Rome can connect the kind (connections/offered-kinds.ts). */
+  /** Whether this Rome can connect the kind (api/offered-kinds.ts). */
   offers: (kind: string) => boolean | Promise<boolean>,
 ): Promise<ListedService[]> {
   // Kinds of one service have its id. Discord's old bot has none, so it stays apart
@@ -227,7 +227,7 @@ export async function notConnectedServices(
   const services: ListedService[] = [];
   for (const kind of registry.registeredKinds().sort((a, b) => a.localeCompare(b))) {
     const descriptor = registry.getDescriptor(kind);
-    if (descriptor?.unlisted || listed.has(serviceOf(kind)) || !(await offers(kind))) continue;
+    if (isUnlisted(kind) || listed.has(serviceOf(kind)) || !(await offers(kind))) continue;
     listed.add(serviceOf(kind));
     services.push({
       kind,

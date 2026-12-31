@@ -27,7 +27,6 @@ describe("Feishu credential setup", () => {
       domain: "lark",
     });
     expect(commit).toHaveBeenCalledTimes(1);
-    expect(commit.mock.calls[0][0]).not.toHaveProperty("connectedBy");
   });
 
   it("renews an account by its own app's credentials, never by registering a new app", async () => {

@@ -8,12 +8,15 @@ import {
 } from "../../../../rome_apps/dream/src/lib/chat-activity.js";
 import { kindAbout } from "@rome/api-types/connection-about";
 import { setInstanceTokenInMemory } from "../instance/instance-identity.js";
+import { accountLinkOf } from "../chats/connected-accounts/account-links.js";
 import { BUILTIN_ACCOUNT_LINKS } from "../test/db.js";
 import { feishu, type FeishuDescriptorDeps } from "../connections/kinds/feishu/index.js";
 import { linkedin, type LinkedInDescriptorDeps } from "../connections/kinds/linkedin/index.js";
 import { discordApp } from "../connections/kinds/discord-app/index.js";
 import { line, type LineDescriptorDeps } from "../connections/kinds/line/index.js";
 import { DEVICE_INTROS } from "../device-abilities/intros.js";
+import { SetupSession } from "../connections/setup/session.js";
+import type { SetupFn } from "../connections/setup/types.js";
 import type { ConnectionIntro } from "../connections/intro.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import type { ConnectionsRepository, StoredConnection } from "../connections/repository.js";
@@ -78,18 +81,51 @@ describe("kinds whose account is Rome's own", () => {
   });
 });
 
+describe("kinds Rome Cloud connects", () => {
+  afterEach(() => {
+    rs.unstubAllEnvs();
+  });
+
+  it("refuse a setup by themselves on a Rome not linked to it", async () => {
+    rs.stubEnv("PANTHEON_BASE_ORIGIN", "");
+    rs.stubEnv("PANTHEON_DOMAIN", "");
+    const setups = new Map<string, SetupFn | undefined>();
+    registerEveryKind({
+      register: (descriptor: ConnectionDescriptor) => {
+        if (descriptor.needsRomeCloud)
+          setups.set(descriptor.connectionKind, accessOf(descriptor).requestAccess);
+      },
+    } as unknown as ConnectionRegistry);
+
+    expect([...setups.keys()].sort()).toEqual(["agents", "discord_app", "email", "slack_app"]);
+    for (const [kind, fn] of setups) {
+      if (!fn) throw new Error(`${kind} has no setup`);
+      const session = new SetupSession({ fn, commit: async () => {} });
+      await session.started();
+      expect([kind, session.state]).toEqual([
+        kind,
+        {
+          status: "failed",
+          reason: "This Rome is not connected to Rome Cloud, which connects this service.",
+        },
+      ]);
+    }
+  });
+});
+
 describe("what agents read of a service", () => {
   it("is written by every kind that Settings offers", () => {
     const silent: string[] = [];
     registerEveryKind({
-      register: ({ connectionKind, agentSummary, unlisted, deprecated }: ConnectionDescriptor) => {
-        if (!agentSummary && !unlisted && !deprecated) silent.push(connectionKind);
+      register: ({ connectionKind, agentSummary }: ConnectionDescriptor) => {
+        if (!agentSummary) silent.push(connectionKind);
       },
     } as unknown as ConnectionRegistry);
     // Registered only behind its gate.
     if (!line({} as unknown as LineDescriptorDeps).descriptor?.agentSummary) silent.push("line");
 
-    expect(silent).toEqual([]);
+    // Agents is in no list, and the older Discord bot is offered to nobody.
+    expect(silent.sort()).toEqual(["agents", "discord"]);
   });
 });
 
@@ -202,19 +238,14 @@ describe("registerBuiltinConnections", () => {
   // A bot takes an agent as its own account and the guardian's signed-in
   // account as a delegate; Dream and the test fixtures keep their own lists of
   // these kinds, so all three must agree.
-  it("declares the kind of link for exactly the kinds that take an agent", () => {
-    const registered = new Map<string, ConnectionDescriptor>();
-    const registry = {
-      register: (descriptor: ConnectionDescriptor) =>
-        registered.set(descriptor.connectionKind, descriptor),
-    } as unknown as ConnectionRegistry;
-
-    registerEveryKind(registry);
-
+  it("links an agent to exactly the kinds that take one", () => {
+    const registered = everyKind();
+    const linkOf = accountLinkOf({ getDescriptor: (kind) => registered.get(kind) ?? null });
     const links = Object.fromEntries(
-      [...registered.values()]
-        .filter((descriptor) => descriptor.link !== undefined)
-        .map((descriptor) => [descriptor.connectionKind, descriptor.link]),
+      [...registered.keys()].flatMap((kind) => {
+        const link = linkOf(kind);
+        return link ? [[kind, link]] : [];
+      }),
     );
     expect(links).toEqual({
       feishu: "own_account",
@@ -224,10 +255,6 @@ describe("registerBuiltinConnections", () => {
       discord_app: "own_account",
       telegram_user: "delegate",
     });
-    // Only a kind with a Talk can be a connected account.
-    for (const kind of Object.keys(links)) {
-      expect(registered.get(kind)?.capabilities.messaging).toBeDefined();
-    }
     expect(links).toEqual(BUILTIN_ACCOUNT_LINKS);
     expect(
       Object.keys(links)

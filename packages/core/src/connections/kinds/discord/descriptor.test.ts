@@ -119,6 +119,7 @@ function flush(): Promise<void> {
 }
 
 const deps = {
+  botOf: () => undefined,
   chatSettings: {} as never,
 };
 
