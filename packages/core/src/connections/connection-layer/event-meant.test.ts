@@ -12,18 +12,17 @@ const none = { type: "object", additionalProperties: false };
 const same = (one: unknown, other: unknown) =>
   typeof one === "string" && one.toLowerCase() === String(other).toLowerCase();
 
+const isOf = (
+  data: Record<string, Record<string, unknown> | undefined>,
+  { repo, org }: Record<string, unknown>,
+) =>
+  repo === undefined ? same(data.organization?.login, org) : same(data.repository?.full_name, repo);
+
 const held = {
   services: () => [
     {
       id: "github",
-      events: ["*", "push"].map((name) => ({ name, inputSchema: target })),
-      isOf: (
-        data: Record<string, Record<string, unknown> | undefined>,
-        { repo, org }: Record<string, unknown>,
-      ) =>
-        repo === undefined
-          ? same(data.organization?.login, org)
-          : same(data.repository?.full_name, repo),
+      events: ["*", "push"].map((name) => ({ name, inputSchema: target, isOf })),
     },
     { id: "gmail", events: [{ name: "new_message", inputSchema: none }] },
   ],
