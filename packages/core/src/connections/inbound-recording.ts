@@ -277,7 +277,7 @@ export function inboundRecording(
       if (!earlier || earlier.accounts.has(hearer)) return null;
       earlier.accounts.add(hearer);
       // Who said it, as this account knows them: a platform can name the
-      // same person by a different id to each app, as Feishu does.
+      // same person by a different id to each app.
       raise({ ...earlier.message, saidBy: said.saidBy }, message, subscription);
       return earlier.message.id;
     }

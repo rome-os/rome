@@ -6,7 +6,7 @@ export type IntroWords = { en: string } & Record<string, string>;
 
 /**
  * One sentence on what the connection is good for, with at most one thing the
- * guardian can say, which Rome can do today. It follows "Gmail is connected.",
+ * guardian can say, which Rome can do today. It follows "Docs is connected.",
  * so it does not name the service again.
  */
 export type ConnectionIntro = IntroWords;

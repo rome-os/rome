@@ -8,7 +8,7 @@ import type { SetupFn } from "./setup/types.js";
 import type { Credential, OperationDescriptor } from "./types.js";
 
 /** The adapter of one service. An address says where the service is, such as
- *  `https://api.github.com` or `https://acme.myshopify.com`, and a credential is
+ *  `https://api.example.com` or `https://acme.example.com`, and a credential is
  *  the access Rome has there. It knows no account and keeps nothing. */
 export interface ServiceAdapter {
   /** Asks the service for access, through forms, views and pages where the

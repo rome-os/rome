@@ -35,7 +35,7 @@ export const EVERY_EVENT = "*";
 
 /** What names a connection, in words a person knows. */
 export interface ConnectionRef {
-  /** `gmail`. It leads the name of each of its tools. */
+  /** The service's id. It leads the name of each of its tools. */
   readonly service: string;
   /** `yu@acme.com`. Unique within the service. For a service without a sign-in,
    *  which has no accounts, it is the service's name. */
@@ -204,7 +204,7 @@ export interface ConnectionsDeps {
   events: EventsDeps;
 }
 
-/** The code an error starts with, such as `gmail_not_connected`. */
+/** The code an error starts with, such as `<service>_not_connected`. */
 const codeOf = (service: string, what: string) => `${service.replaceAll("-", "_")}_${what}`;
 
 /** The service with its account, said once when the service names no account. */
