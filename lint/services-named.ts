@@ -53,7 +53,7 @@ const OTHER_NAMES = ["lark", "wechat", "google", "microsoft", "composio"];
  *  string that is not the format of a form's field. */
 const WORDS: Readonly<Record<string, RegExp>> = {
   agents: /["'`]agents["'`]|\bAGENTS_|["'`]agents_/,
-  email: /\bEmail\b|\bEMAIL_|["'`]email["'`]/,
+  email: /\bEmail\b|\bEMAIL_|["'`]email_|["'`]email["'`]/,
   line: /\bLINE(?:_|\b)|["'`]line_|["'`]line["'`](?! \| "multiline")/,
 };
 
@@ -73,6 +73,13 @@ const NAMED: Readonly<Record<string, readonly string[]>> = {
   "types.ts": ["*  account of the kind, such as Gmail's new mail. */"],
 };
 
+/** The folder of the service that `file` belongs to. */
+function folderOfService(file: string): string | undefined {
+  const folders = file.split("/").slice(0, -1);
+  const folder = folders[0] === "kinds" ? folders[1] : folders[0];
+  return folder && !NO_SERVICE.includes(folder) ? folder : undefined;
+}
+
 /** Each line of the shared code under `connectionsDir` that names a service and is not in
  *  `listed`, and each line in `listed` that is gone. */
 export function checkServicesNamed(
@@ -85,23 +92,15 @@ export function checkServicesNamed(
   const all = readdirSync(connectionsDir, { recursive: true, encoding: "utf8" })
     .map((file) => file.replaceAll("\\", "/"))
     .sort();
-  const folderOf = (file: string) => (file.includes("/") ? file.slice(0, file.indexOf("/")) : null);
-  const names = new Set(
-    all.flatMap((file) => {
-      const [first, second, third] = file.split("/");
-      if (first === "kinds") return third ? [second!] : [];
-      return second && !NO_SERVICE.includes(first!) ? [first!] : [];
-    }),
-  );
+  const names = new Set(all.flatMap((file) => folderOfService(file) ?? []));
   const patterns = [...new Set([...names].map((name) => name.split("-")[0]!)), ...OTHER_NAMES].map(
     (name) => WORDS[name] ?? new RegExp(name, "i"),
   );
   const namesService = (text: string) =>
-    patterns.some((pattern) => pattern.test(text.replaceAll("https://github.com/", "")));
-  const shared = all.filter((file) => {
-    const folder = folderOf(file);
-    return /(?<!\.test)\.ts$/.test(file) && (folder === null || NO_SERVICE.includes(folder));
-  });
+    patterns.some((pattern) => pattern.test(text.replaceAll("https://github.com/rome-os/", "")));
+  const shared = all.filter(
+    (file) => /(?<!\.test)\.ts$/.test(file) && folderOfService(file) === undefined,
+  );
   const files = shared.filter((file) => !about.includes(file));
   const left = new Map(Object.entries(listed).map(([file, lines]) => [file, [...lines]]));
   const findings = files.flatMap((file) =>

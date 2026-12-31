@@ -30,6 +30,8 @@ describe("services named in the shared code of connections", () => {
     "// The guardian's Google sign-in.",
     "export const kind = LINE_KIND;",
     'export const code = "line_not_connected";',
+    'export const code = "email_not_connected";',
+    'export const url = "https://github.com/login/oauth/authorize";',
   ])("refuses %s", (text) => {
     write("setup/deep/file.ts", `\n  ${text}`);
     expect(check()).toEqual([
@@ -38,6 +40,9 @@ describe("services named in the shared code of connections", () => {
   });
 
   it("covers a new file, and allows one that is about services while it names one", () => {
+    write("kinds/new.ts", "// As Notion does.");
+    expect(check()).toEqual([expect.stringContaining("connections/kinds/new.ts:1 names")]);
+    write("kinds/new.ts", "");
     write("new.ts", "// As Notion does.");
     expect(check()).toEqual([expect.stringContaining("connections/new.ts:1 names a service")]);
     expect(check({}, ["new.ts"])).toEqual([]);
