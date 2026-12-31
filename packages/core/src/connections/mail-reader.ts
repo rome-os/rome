@@ -16,8 +16,6 @@ export interface MailReader {
 export interface MailAccount {
   readonly connection: ConnectionId;
   readonly credential: Credential;
-  /** What the person allowed. */
-  readonly scopes: readonly unknown[];
 }
 
 /** `puller` for callers outside Effect. `run` runs each request until its signal aborts. */

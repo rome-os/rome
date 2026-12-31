@@ -8,7 +8,8 @@ import type { ConnectionDescriptor, ConnectionId, Credential, ProfileRecord } fr
 
 /** Persist a live Credential's envelope. */
 export function toPersisted(cred: Credential): PersistedCredential {
-  return { material: { kind: "inline", record: cred.material }, expiresAt: cred.expiresAt };
+  const { material, expiresAt, scopes } = cred;
+  return { material: { kind: "inline", record: material }, expiresAt, ...(scopes && { scopes }) };
 }
 
 /** The account `profile` names: the platform and the platform's own id for
@@ -55,12 +56,13 @@ export function givenGrant(
   };
 }
 
-/** The grant a renewal leaves: the same grant on a renewed credential. */
+/** The grant a renewal leaves: the same grant on a renewed credential. A
+ *  renewal that says nothing of the scopes leaves those the grant had. */
 export function renewedGrant(current: GrantValue, cred: Credential, now: Date): GrantValue {
   return {
     ...current,
     state: "authorized",
-    credential: toPersisted(cred),
+    credential: toPersisted({ ...cred, scopes: cred.scopes ?? current.credential?.scopes }),
     lastRenewedAt: now,
     degraded: undefined,
   };

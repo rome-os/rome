@@ -573,6 +573,7 @@ import {
   settingsKindOf,
 } from "./chat-settings/index.js";
 import { recordGrantAccounts } from "./connections/grant-accounts.js";
+import { convertOlderGrants } from "./connections/older-grants.js";
 import { AppConnectionBroker, retireConnectionApprovals } from "./connections/app-connections.js";
 import { removeUnconnectedAccounts } from "./connections/unconnected-accounts.js";
 import { createAppDbMigrationSubscriber } from "./apps/db-migration-subscriber.js";
@@ -868,7 +869,8 @@ async function main() {
     setImmediate(() => {
       const descriptor = connectionRegistry.getDescriptor(connectionKind);
       if (!connectionIntros || !descriptor) return;
-      if (!descriptor.autoFollow && !descriptor.intro && !origin?.chatId) return;
+      const mail = MAILBOXES.some(({ kind }) => kind === connectionKind);
+      if (!mail && !origin?.chatId) return;
       // Both GitHub kinds go by GitHub, as on the Connections page.
       const label = isOAuthProvider(connectionKind)
         ? connectCardLabel(connectionKind)
@@ -882,8 +884,7 @@ async function main() {
           ? `${account.platform}:${account.accountId}`
           : `${connectionKind}:${connectionId}`,
         connectionId,
-        ...(descriptor.autoFollow ? { autoFollow: descriptor.autoFollow } : {}),
-        ...(descriptor.intro ? { intro: descriptor.intro } : {}),
+        ...(mail ? { mail } : {}),
         ...(origin?.owner ? { owner: origin.owner } : {}),
         ...(origin?.chatId ? { fromChat: origin.chatId } : {}),
         ...(reconnected ? { reconnected: true } : {}),
@@ -3392,6 +3393,7 @@ async function main() {
     void messageHooks.addChannels(heard);
   });
 
+  await convertOlderGrants(connectionsRepository);
   // Hydrate connection/grant state without starting provider transports, so
   // the boot passes below finish before any Talk epoch can admit messages.
   await connectionRegistry.load({ deferCapabilities: true });

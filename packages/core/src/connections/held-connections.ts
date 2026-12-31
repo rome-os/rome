@@ -31,17 +31,13 @@ export function accountNameOf(
   }
 }
 
-const scopesOf = ({ scopes }: ProfileRecord): readonly unknown[] =>
-  Array.isArray(scopes) ? scopes : [];
-
 /** Whether the sign-in left out a permission that a tool of the kind needs, so
  *  that its calls are refused until the person signs in again and allows it. */
 export const lacksPermission = (
   { adapter }: ConnectionDescriptor,
-  { id, profile }: Pick<Connection, "id" | "profile">,
+  { id, scopes = [] }: Pick<Connection, "id" | "scopes">,
 ): boolean =>
-  adapter?.tools(id).some(({ rome }) => rome?.permission?.granted(scopesOf(profile)) === false) ??
-  false;
+  adapter?.tools(id).some(({ rome }) => rome?.permission?.granted(scopes) === false) ?? false;
 
 /** The connections of `registry` whose kinds have an adapter, read each time. */
 export function heldConnections(
@@ -61,7 +57,7 @@ export function heldConnections(
             service: descriptor.serviceId,
             label: labelOf(descriptor),
             account: accountNameOf(descriptor, profile) ?? labelOf(descriptor),
-            scopes: scopesOf(profile),
+            scopes: connection.scopes ?? [],
             tools: descriptor.adapter.tools(connection.id),
             callTool: connection.act?.callTool,
             followEvents: connection.act?.followEvents,

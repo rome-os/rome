@@ -27,4 +27,14 @@ describe("connection rules", () => {
     expect(renewed.degraded).toBeUndefined();
     expect(renewed.lastRenewedAt).toBe(now);
   });
+
+  it("keeps the scopes through a renewal that names none, and takes those it names", () => {
+    const held = givenGrant(now, { ...credential, scopes: ["read", "send"] }, grantEpoch);
+    const next = { material: { token: "u" }, expiresAt: "never" as const };
+
+    expect(renewedGrant(held, next, now).credential?.scopes).toEqual(["read", "send"]);
+    expect(renewedGrant(held, { ...next, scopes: ["read"] }, now).credential?.scopes).toEqual([
+      "read",
+    ]);
+  });
 });

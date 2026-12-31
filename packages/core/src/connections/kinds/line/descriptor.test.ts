@@ -7,6 +7,7 @@ import type { ProfileRecord } from "../../types.js";
 import { Effect, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import type { LineApi, LineCredentials } from "./api.js";
+import { line } from "./index.js";
 import { refusal } from "./errors.js";
 import {
   WEBHOOK_RECHECK_MS,
@@ -587,7 +588,7 @@ describeMessagingAdapter("line", () => {
   };
   return {
     descriptor: createLineDescriptor(deps),
-    messaging: lineMessaging(deps),
+    messaging: line(deps).messaging!,
     credential: {
       material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
       expiresAt: "never",

@@ -174,8 +174,9 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
           {
             material: { accessToken: over.token ?? "token", refreshToken: "r" },
             expiresAt: "never",
+            scopes: over.scopes ?? scopes,
           },
-          { subject: email === ME ? "me" : email, email, scopes: over.scopes ?? scopes },
+          { subject: email === ME ? "me" : email, email },
         );
         await settle();
         return id;

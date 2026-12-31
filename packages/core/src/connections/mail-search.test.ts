@@ -12,7 +12,11 @@ import type { Act } from "./types.js";
 import { acting } from "./test-fixtures.js";
 
 const HOUR = 3_600_000;
-const credential = { material: { accessToken: "test-token" }, expiresAt: "never" as const };
+const credential = {
+  material: { accessToken: "test-token" },
+  expiresAt: "never" as const,
+  scopes: [GMAIL_READ_SCOPE, "Mail.Read"],
+};
 
 let gmailId = "";
 let gmailAct: Act;
@@ -99,10 +103,7 @@ afterEach(() => {
 });
 
 const opened = (reader: MailReader, connection: string) =>
-  pullFrom(
-    reader.open({ connection, credential, scopes: [GMAIL_READ_SCOPE, "Mail.Read"] })!,
-    settled,
-  );
+  pullFrom(reader.open({ connection, credential })!, settled);
 
 function run(name: string, args: Record<string, unknown>) {
   const actions = new Map<string, Action>();

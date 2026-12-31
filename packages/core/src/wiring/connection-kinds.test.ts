@@ -20,7 +20,9 @@ import { DEVICE_INTROS } from "../device-abilities/intros.js";
 import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { SetupSession } from "../connections/setup/session.js";
 import type { SetupFn } from "../connections/setup/types.js";
-import type { ConnectionIntro } from "../connections/intro.js";
+import type { ConnectionIntro } from "../concierge/intro.js";
+import { MAILBOXES } from "../concierge/new-mail.js";
+import { MAIL_FOLLOWED, MAIL_NOT_FOLLOWED } from "../concierge/mail-intro.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import type { ConnectionsRepository, StoredConnection } from "../connections/repository.js";
 import type { Logger } from "../logger.js";
@@ -75,6 +77,8 @@ it("registers a reader of mail for the services that keep mail, and for no other
     },
   } as Pick<ConnectionRegistry, "register"> as ConnectionRegistry);
   expect(readers).toEqual(["google", "microsoft"]);
+  // Following new mail reads it.
+  for (const { kind } of MAILBOXES) expect(readers).toContain(kind);
 });
 
 describe("kinds whose account is Rome's own", () => {
@@ -649,48 +653,20 @@ const BASIS: Record<string, string> = {
   // Gmail, Outlook
   "stop mail alerts": "core:concierge_unfollow",
   "turn on mail alerts": "core:concierge_follow",
-  // GitHub
-  "sum up my open PRs": "a task runs gh",
   // A device's capabilities
   "send me a health summary every morning at 9":
     "chat_start with a schedule; the task runs core:personal_data_query",
 };
 
-/** Every kind boot registers, as its descriptor declares it. */
-function everyDescriptor(): ConnectionDescriptor[] {
-  const descriptors: ConnectionDescriptor[] = [];
-  registerEveryKind({
-    register: (descriptor: ConnectionDescriptor) => descriptors.push(descriptor),
-  } as unknown as ConnectionRegistry);
-  return descriptors;
-}
-
 describe("what Rome says once an account is connected", () => {
-  const descriptors = everyDescriptor();
   const intros: [string, ConnectionIntro][] = [
-    ...descriptors.flatMap(({ connectionKind: kind, intro, autoFollow }) =>
-      [intro, autoFollow?.intro, autoFollow?.failed]
-        .filter((words) => words !== undefined)
-        .map((words): [string, ConnectionIntro] => [kind, words]),
-    ),
+    ["mail", MAIL_FOLLOWED],
+    ["mail", MAIL_NOT_FOLLOWED],
     ...Object.entries(DEVICE_INTROS),
   ];
 
-  it("is said for these kinds alone", () => {
-    expect([...new Set(intros.map(([kind]) => kind))].sort()).toEqual([
-      "apple_calendar",
-      "apple_health",
-      "github",
-      "github_app",
-      "google",
-      "microsoft",
-    ]);
-    expect(
-      descriptors.filter((d) => d.autoFollow).map((d) => [d.connectionKind, d.autoFollow?.kinds]),
-    ).toEqual([
-      ["google", { new_mail: true }],
-      ["microsoft", { new_mail: true }],
-    ]);
+  it("is said for the device abilities that have an example", () => {
+    expect(Object.keys(DEVICE_INTROS).sort()).toEqual(["apple_calendar", "apple_health"]);
   });
 
   it("is in English and Simplified Chinese, with at most one example", () => {

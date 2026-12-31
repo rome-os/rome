@@ -33,7 +33,7 @@ function reviveCredential(raw: unknown): PersistedCredential {
   const persisted = raw as PersistedCredential;
   const expiresAt =
     persisted.expiresAt === "never" ? "never" : new Date(persisted.expiresAt as unknown as string);
-  return { material: persisted.material, expiresAt };
+  return { ...persisted, expiresAt };
 }
 
 function rowToGrant(row: GrantRow): GrantRecord {
