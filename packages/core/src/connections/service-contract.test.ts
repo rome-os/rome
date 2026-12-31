@@ -49,6 +49,12 @@ const CONTRACT = {
   "ConnectionDescriptor.added": { host: true, lets: true, open: true } satisfies Members<
     NonNullable<ConnectionDescriptor["added"]>
   >,
+  "ConnectionDescriptor.custody": { sync: true, clear: true, usage: true } satisfies Members<
+    NonNullable<ConnectionDescriptor["custody"]>
+  >,
+  "ConnectionDescriptor.autoFollow": { kinds: true, intro: true, failed: true } satisfies Members<
+    NonNullable<ConnectionDescriptor["autoFollow"]>
+  >,
   "ConnectionDescriptor.capabilities": {
     messaging: true,
     actor: true,
@@ -83,6 +89,10 @@ const CONTRACT = {
     added: true,
     summary: true,
   } satisfies Members<SetupGrant>,
+  "SetupGrant.credential": { material: true, expiresAt: true } satisfies Members<
+    SetupGrant["credential"]
+  >,
+  "SetupGrant.connectedBy": { id: true } satisfies Members<NonNullable<SetupGrant["connectedBy"]>>,
   "SetupGrant.added": { address: true, name: true, tools: true } satisfies Members<
     NonNullable<SetupGrant["added"]>
   >,
