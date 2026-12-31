@@ -37,7 +37,6 @@ import {
 } from "../../messaging/adapter.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
-import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { Service } from "../../service.js";
 import type { SetupFn } from "../../setup/types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
@@ -283,7 +282,7 @@ export function agentsService(client: AgentMessagingClient): Service {
     needsRomeCloud: true,
     name: "Agents",
     agentSummary: "Messages between Rome and the guardian's other agents, through Rome Cloud.",
-    signIn: throughRomeCloud(makeAgentsSetup(client)),
+    signIn: makeAgentsSetup(client),
     // The instance token is the real credential and Cloud renews nothing here.
     // A token Cloud still refuses needs the guardian, so renewal only confirms
     // it works; returning it unchanged would rebuild a client that faults again.

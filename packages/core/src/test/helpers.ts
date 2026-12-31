@@ -97,7 +97,7 @@ import type {
   ChannelOf,
   ConnectionPortsDeps,
 } from "../chats/connected-accounts/connection-ports.js";
-import type { Connection } from "../connections/types.js";
+import type { WholeConnection } from "../connections/types.js";
 import { channelList } from "../chats/connected-accounts/connected-account-list.js";
 import { createChannelsService } from "../app-host/accounts-service.js";
 import { SentinelLogRepository } from "../db/repositories/sentinel-log.js";
@@ -285,7 +285,7 @@ export function createTestConnections(
     talker,
   ) => talker,
 ): TestConnections {
-  const connections = new Map<string, Connection>();
+  const connections = new Map<string, WholeConnection>();
   const talkers = new Map<string, LiveMessagingClient>();
   for (const [connectionKind, transport] of transports) {
     const id = `test:${connectionKind}`;
@@ -298,19 +298,21 @@ export function createTestConnections(
       accountStatus: () => ({}),
       isUnlocked: (capability: string) => capability === "chat",
       status: () => ({ chat: { state: "unlocked" } }),
-    } as unknown as Connection);
+    } as unknown as WholeConnection);
   }
   const find = (connectionKind: string) => connections.get(`test:${connectionKind}`);
+  const get = (id: string) => {
+    const connection = connections.get(id);
+    if (!connection) throw new Error(`unknown connection "${id}"`);
+    return connection;
+  };
   return {
     find: (connectionKind) => {
       const connection = find(connectionKind);
       return connection ? [connection] : [];
     },
-    get: (id) => {
-      const connection = connections.get(id);
-      if (!connection) throw new Error(`unknown connection "${id}"`);
-      return connection;
-    },
+    get,
+    wholeConnection: get,
     all: () => [...connections.values()],
     messagingOf: (connectionKind) => {
       const live = talkers.get(connectionKind);

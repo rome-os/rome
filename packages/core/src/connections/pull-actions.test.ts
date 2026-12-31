@@ -20,7 +20,7 @@ async function connect(scopes = [GMAIL_READ_SCOPE], kind: "google" | "microsoft"
   account?.close();
   account = await mailAccount(kind, scopes);
   connectionId = account.connection.id;
-  act = account.connection.act!;
+  act = account.registry.wholeConnection(connectionId).act!;
 }
 
 beforeEach(async () => {

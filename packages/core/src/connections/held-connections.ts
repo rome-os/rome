@@ -19,7 +19,7 @@ export const lacksPermission = ({
 export function heldConnections(
   registry: Pick<
     ConnectionRegistry,
-    "all" | "wholeService" | "isAdded" | "receiveEvents" | "registeredKinds"
+    "all" | "wholeConnection" | "wholeService" | "isAdded" | "receiveEvents" | "registeredKinds"
   >,
 ): HeldConnections {
   return {
@@ -28,6 +28,7 @@ export function heldConnections(
       registry.all().flatMap((connection) => {
         const service = registry.wholeService(connection.connectionKind);
         if (!service?.open || connection.state() === null) return [];
+        const { act } = registry.wholeConnection(connection.id);
         return [
           {
             connectionId: connection.id,
@@ -37,8 +38,8 @@ export function heldConnections(
             account: connection.account?.name ?? service.name,
             scopes: connection.scopes ?? [],
             tools: connection.tools,
-            callTool: connection.act?.callTool,
-            followEvents: connection.act?.followEvents,
+            callTool: act?.callTool,
+            followEvents: act?.followEvents,
             receiveEvents: (ask) => registry.receiveEvents(connection.id, ask),
           },
         ];

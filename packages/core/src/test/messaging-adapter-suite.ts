@@ -101,7 +101,7 @@ export function describeMessagingAdapter(
       await signIn();
       expect(offered()).toEqual(FEATURES.filter((feature) => named.includes(feature)));
       const methods = await settled(
-        registry.get(connectionId).useMessagingClient((client) =>
+        registry.wholeConnection(connectionId).useMessagingClient((client) =>
           Effect.sync(() =>
             FEATURES.flatMap((feature) => {
               const has = client[feature] as Record<string, unknown> | undefined;

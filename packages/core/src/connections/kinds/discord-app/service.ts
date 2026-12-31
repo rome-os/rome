@@ -15,7 +15,6 @@ import {
   messagingAdapter,
   type MessagingAdapter,
 } from "../../messaging/adapter.js";
-import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type { SecretRecord } from "../../types.js";
@@ -167,7 +166,7 @@ export function discordAppService(deps: DiscordAppDeps): Service {
       "Reads channels and sends messages as Rome's own bot, only in the servers and direct messages it is in.",
     // Finished on the dashboard: the bot is of use only once it is in a server, and only the dashboard's page adds it to one.
     finishesOn: "web",
-    signIn: throughRomeCloud(makeDiscordAppSetup(deps)),
+    signIn: makeDiscordAppSetup(deps),
     // Access comes through the setup only. A refused token needs the setup again.
     renew: guardianOnly,
     // Every binding of this instance goes at the Worker, and the bot leaves

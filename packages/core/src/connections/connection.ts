@@ -3,7 +3,7 @@
 // docs/design/connections.md.
 
 import { domainOfGrant, platformOf } from "./platform.js";
-import type { GrantAccount, GrantValue, PersistedCredential } from "./grant.js";
+import type { GrantAccount, GrantValue, GrantView, PersistedCredential } from "./grant.js";
 import type { Account, ConnectionId, Credential } from "./types.js";
 
 /** Persist a live Credential's envelope. */
@@ -22,6 +22,17 @@ export function reachedAccount(
   const accountId = record.account?.id;
   if (!accountId) return undefined;
   return { platform: platformOf(connectionKind, domainOfGrant(record)), accountId };
+}
+
+/** `grant` without its credential. */
+export function viewOfGrant(connectionKind: string, grant: GrantValue): GrantView {
+  const { credential, profile: _profile, ...rest } = grant;
+  return {
+    ...rest,
+    expiresAt: credential?.expiresAt,
+    reached: reachedAccount(connectionKind, grant),
+    domain: domainOfGrant(grant),
+  };
 }
 
 /** The grant a grant leaves: a fresh credential and the account it

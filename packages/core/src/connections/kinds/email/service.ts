@@ -34,7 +34,6 @@ import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./
 import type { Service } from "../../service.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import type { MailProvider } from "./rome-cloud-mail.js";
-import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import { Disconnected, GrantNotWanted } from "../../errors.js";
 import { promised } from "../../promised.js";
@@ -212,12 +211,10 @@ export function emailService(deps: EmailDeps): Service {
     agentSummary:
       "Rome's own address, which people write to and Rome answers. It is not the guardian's mailbox.",
     // Provisions the inbox and saves where it is.
-    signIn: throughRomeCloud(
-      makeEmailSetup({
-        provision: () => deps.provider.provision(),
-        settings: deps.settingsRepo,
-      }),
-    ),
+    signIn: makeEmailSetup({
+      provision: () => deps.provider.provision(),
+      settings: deps.settingsRepo,
+    }),
     // A refused or rotated secret needs a fresh inbox.
     renew: guardianOnly,
   };

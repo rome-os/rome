@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { setInstanceTokenInMemory } from "../instance/instance-identity.js";
+import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { remoteMcp } from "./mcp/adapter.js";
 import { answers, readJson, SAVED_CASES, savedDatabase, started } from "../test/upgrade/saved.js";
 
@@ -94,8 +95,9 @@ it("answers as before", async () => {
 
 it("holds the access it held before", async () => {
   const { registry } = await started(saved.db);
+  const kept = new DrizzleConnectionsRepository(saved.db);
   const now: Record<string, unknown> = {};
-  for (const { id } of registry.all()) now[id] = (await registry.grantOf(id))?.credential?.material;
+  for (const { id } of registry.all()) now[id] = (await kept.get(id))?.grant.credential?.material;
   const before = readJson("./saved.json").connection_grants.map(
     ({ custody, credential }: { custody: string; credential: string }) => [
       custody,

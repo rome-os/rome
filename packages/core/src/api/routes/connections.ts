@@ -23,8 +23,7 @@ import {
 } from "../../connections/oauth/rome-cloud-oauth.js";
 import {
   type ConnectionRegistry,
-  type GrantValue,
-  reachedAccount,
+  type GrantView,
   disconnectConnection,
   type SetupManager,
 } from "../../connections/index.js";
@@ -59,7 +58,7 @@ import { isUnlisted, offersKind } from "../offered-kinds.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
-import type { MessagingAdapter } from "../../connections/messaging/adapter.js";
+import type { MessagingFacts } from "../../connections/messaging/adapter.js";
 import type { ChatSettingField, ChatSettings } from "@rome-os/app-runtime";
 import { asChatSettings, effectiveChatRules, offeredChatRules } from "../../chat-settings/rules.js";
 
@@ -231,24 +230,24 @@ function connectHint(
 async function loadGrant(
   registry: ConnectionRegistry,
   conn: Connection,
-): Promise<GrantValue | null> {
+): Promise<GrantView | null> {
   return registry.grantOf(conn.id);
 }
 
 /** The account `record`'s grant reaches, as the wire names it. */
-function accountView(connectionKind: string, record: GrantValue | null): AccountValue | null {
-  const account = record ? reachedAccount(connectionKind, record) : undefined;
+function accountView(record: GrantView | null): AccountValue | null {
+  const account = record?.reached;
   return account ? { platform: account.platform, id: account.accountId } : null;
 }
 
 /** The chat rules a kind offers, or none for a kind that has no chats. */
-function chatRulesOfKind(messaging: MessagingAdapter | null): ChatSettingField[] {
+function chatRulesOfKind(messaging: MessagingFacts | null): ChatSettingField[] {
   return messaging ? offeredChatRules(messaging.chatRules) : [];
 }
 
 /** What a kind's group chats run on where nobody set a value, or null for a
  *  kind that has no chats. */
-function chatRuleDefaultsOfKind(messaging: MessagingAdapter | null): ChatSettings | null {
+function chatRuleDefaultsOfKind(messaging: MessagingFacts | null): ChatSettings | null {
   return messaging ? asChatSettings(effectiveChatRules(messaging.chatRules, {})) : null;
 }
 
@@ -271,13 +270,13 @@ function addedServiceView(registry: ConnectionRegistry, conn: Connection) {
 function buildConnectionView(
   registry: ConnectionRegistry,
   conn: Connection,
-  record: GrantValue | null,
+  record: GrantView | null,
   setupOf: SetupLookup,
   channel: { id: string; platformAccountId: string | null } | null,
   agent: string | null,
 ): ConnectionViewBase {
   const link = accountLinkOf(registry)(conn.connectionKind);
-  const account = accountView(conn.connectionKind, record);
+  const account = accountView(record);
   const service = registry.serviceOf(conn.connectionKind);
 
   const said = record?.account;
@@ -315,8 +314,8 @@ function buildConnectionView(
   };
 }
 
-function buildGrantDetails(rec: GrantValue | null): Record<string, GrantDetailView> {
-  const expiresAt = rec?.credential?.expiresAt;
+function buildGrantDetails(rec: GrantView | null): Record<string, GrantDetailView> {
+  const expiresAt = rec?.expiresAt;
   return byGrant({
     grantedAt: rec?.grantedAt?.toISOString() ?? null,
     lastRenewedAt: rec?.lastRenewedAt?.toISOString() ?? null,

@@ -15,7 +15,7 @@ import { AppConnectionError } from "@rome-os/app-runtime";
 import { createLogger } from "../logger.js";
 import type { ApprovalsRepository } from "../apps/repositories/approvals.js";
 import type { AppConnectionsContextFactory } from "../apps/app-connections-port.js";
-import type { GrantValue } from "./grant.js";
+import type { GrantView } from "./grant.js";
 import type { ToolFailure } from "./built-in-tool.js";
 import { NotRun, type RomeConnections } from "./connection-layer/connections.js";
 import type { ConnectionRegistry } from "./registry.js";
@@ -406,7 +406,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     return { ok: true, value: true };
   }
 
-  private describeIdentity(grant: GrantValue) {
+  private describeIdentity(grant: GrantView) {
     const { account } = grant;
     return {
       ok: true as const,
@@ -490,7 +490,8 @@ export function describeAct(connection: Connection): AppConnectionDescription["a
   if (status.state === "needs-auth") {
     return { state: "needs_authorization", reason: "The required grant is not authorized." };
   }
-  if (!connection.act) return { state: "unhealthy", reason: "The capability is not live." };
+  if (!connection.isUnlocked("act"))
+    return { state: "unhealthy", reason: "The capability is not live." };
   return { state: "available" };
 }
 

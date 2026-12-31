@@ -125,7 +125,11 @@ describe("own account profiles", () => {
     });
     expect(accounts.all()).toMatchObject([{ name: null }]);
 
-    backfillOwnAccountProfiles(profiles, db, await ledger.all());
+    backfillOwnAccountProfiles(
+      profiles,
+      db,
+      (await ledger.all()).map(({ grant }) => grant),
+    );
     await registry.disconnect(conn.id);
 
     expect(accounts.all()).toMatchObject([
@@ -149,7 +153,11 @@ describe("own account profiles", () => {
       { displayName: null, handle: "sales_desk_bot", avatarUrl: null },
     );
 
-    backfillOwnAccountProfiles(profiles, db, await ledger.all());
+    backfillOwnAccountProfiles(
+      profiles,
+      db,
+      (await ledger.all()).map(({ grant }) => grant),
+    );
 
     const [profile] = await profiles.profilesOf([{ platform: SERVICE, id: "100" }]);
     expect(profile?.handle).toBe("sales_desk_bot");

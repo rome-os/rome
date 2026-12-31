@@ -18,20 +18,20 @@ import { UnheardSpaces } from "../connections/messaging/unheard-spaces.js";
 import type { LiveMessagingClient } from "../connections/types.js";
 import { promised } from "../connections/promised.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
-import type { Connection } from "../connections/types.js";
+import type { Connection, WholeConnection } from "../connections/types.js";
 import type { DrizzleDb } from "../db/index.js";
 import { createTestDb } from "./db.js";
 
 /** What Messaging and the channel ports read of a registry. */
 export type HeldRegistry = Pick<
   ConnectionRegistry,
-  "all" | "find" | "messagingOf" | "registeredKinds" | "receiveAll"
+  "all" | "find" | "wholeConnection" | "messagingOf" | "registeredKinds" | "receiveAll"
 >;
 
 /** Messaging over `registry`, where Rome listens in every space until a test turns
  *  one off. `db` keeps those turned off. */
 export const messagingOver = (
-  registry: Pick<ConnectionRegistry, "all" | "messagingOf" | "receiveAll">,
+  registry: Pick<ConnectionRegistry, "all" | "wholeConnection" | "messagingOf" | "receiveAll">,
   accountOf: (connectionId: string) => Account | null = () => null,
   db: DrizzleDb = createTestDb().db,
 ) => connectionMessaging(registry, accountOf, new UnheardSpaces(db), accountLinkOf(registry));
@@ -80,7 +80,7 @@ export function fakeConnection({
   connectionKind,
   client,
   works = () => true,
-}: FakeConnection): Connection {
+}: FakeConnection): WholeConnection {
   return {
     id,
     connectionKind,
@@ -95,7 +95,7 @@ export function fakeConnection({
           ? call(promisedClient(client))
           : Effect.fail(new AccountNotConnected(connectionKind)),
       ),
-  } as unknown as Connection;
+  } as unknown as WholeConnection;
 }
 
 /** A registry over `connections`, read at each call, whose kinds have the
@@ -115,6 +115,7 @@ export function fakeRegistry(connections: readonly FakeConnection[]): HeldRegist
   return {
     all,
     get,
+    wholeConnection: get,
     find: (kind) => all().filter((connection) => connection.connectionKind === kind),
     messagingOf: (kind) => {
       const connection = connections.find((each) => each.connectionKind === kind);
@@ -131,11 +132,11 @@ export function fakeRegistry(connections: readonly FakeConnection[]): HeldRegist
   };
 }
 
-/** Calls the live client of `connection`, as Messaging does. */
+/** Calls the live client of `connection`, as Messaging does. Each one a registry gives is whole. */
 export const calling = <A, E extends Error>(
   connection: Connection,
   call: (live: LiveMessagingClient) => Effect.Effect<A, E>,
-): Promise<A> => settled(connection.useMessagingClient(call));
+): Promise<A> => settled((connection as WholeConnection).useMessagingClient(call));
 
 /** Sends on `connection`. */
 export const sendTo = (connection: Connection, chatId: ChatId, message: OutgoingMessage) =>

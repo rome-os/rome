@@ -41,6 +41,12 @@ export interface MessagingAdapter {
   createClient(account: Held, kit: RuntimeKit): AnyMessagingClient;
 }
 
+/** What code above the connections may know of a messaging adapter. */
+export type MessagingFacts = Pick<
+  MessagingAdapter,
+  "whose" | "chatRules" | "features" | "receives"
+>;
+
 /** Receives and sends for one connection, with exactly the features its adapter
  *  names. A call fails with `CredentialRejected` when the platform refused the
  *  credential, which runs the grant's fault flow. */

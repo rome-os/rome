@@ -36,7 +36,7 @@ const shownName = ({ account }: Connection): string | null =>
  *  kind of link an agent has to the accounts of a kind, or null. Only an own
  *  account has spaces. */
 export function connectionMessaging(
-  registry: Pick<ConnectionRegistry, "all" | "messagingOf" | "receiveAll">,
+  registry: Pick<ConnectionRegistry, "all" | "wholeConnection" | "messagingOf" | "receiveAll">,
   recorded: (connectionId: string) => Account | null,
   unheard: UnheardSpaces,
   linkOf: (connectionKind: string) => AccountLink | null,
@@ -51,7 +51,10 @@ export function connectionMessaging(
   const heldBy = (connection: Connection): HeldAccount | null => {
     const adapter = registry.messagingOf(connection.connectionKind);
     return adapter
-      ? { features: adapter.features, use: (call) => connection.useMessagingClient(call) }
+      ? {
+          features: adapter.features,
+          use: (call) => registry.wholeConnection(connection.id).useMessagingClient(call),
+        }
       : null;
   };
   const held: HeldAccounts = {

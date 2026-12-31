@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, rmdirSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import type { Account } from "../connections/types.js";
-import { DrizzleConnectionsRepository } from "../connections/index.js";
+import { firstAccountOf } from "../connections/index.js";
 import { readGithubAccessTokenFile } from "../connections/oauth/provider-token-files.js";
 import { createLogger } from "../logger.js";
 import type { DrizzleDb } from "../db/index.js";
@@ -428,12 +428,7 @@ async function readGithubAccount(db: DrizzleDb): Promise<Account | undefined> {
   // Either GitHub connection names the guardian: the whole account, or by
   // repository through Rome's GitHub App. Of several accounts it is the one
   // connected first, whose token `getToken` reads.
-  const connection = (await new DrizzleConnectionsRepository(db).all()).find(
-    (c) =>
-      (c.connectionKind === "github" || c.connectionKind === "github_app") &&
-      c.grant.state !== "unauthorized",
-  );
-  return connection?.grant.account;
+  return firstAccountOf(db, ["github", "github_app"]);
 }
 
 /** The git committer identity for GitHub commits, derived from the connected

@@ -79,7 +79,7 @@ describe.each(
     expect(conn.connectionKind).toBe(provider);
     expect(conn.grantState()).toBe("unauthorized");
     // The service opens only after authorization.
-    expect(conn.act).toBeNull();
+    expect(registry.wholeConnection(conn.id).act).toBeNull();
     expect(conn.isUnlocked("chat")).toBe(false);
     expect(conn.status()).toEqual({
       chat: { state: "unsupported" },

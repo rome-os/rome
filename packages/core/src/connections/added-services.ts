@@ -240,6 +240,7 @@ export class RomeAddedServices implements AddedServices {
         | "isRegistered"
         | "isAdded"
         | "registeredKinds"
+        | "wholeConnection"
         | "serviceOf"
         | "find"
       >;
@@ -379,8 +380,9 @@ export class RomeAddedServices implements AddedServices {
     return Effect.gen({ self: this }, function* () {
       const account = () => this.#record(id)?.accounts.get(connectionId);
       const before = account();
-      const listTools = this.deps.registry.find(id).find((each) => each.id === connectionId)
-        ?.act?.listTools;
+      const listTools = this.deps.registry.find(id).some((each) => each.id === connectionId)
+        ? this.deps.registry.wholeConnection(connectionId).act?.listTools
+        : undefined;
       // Absent while the connection waits for a new sign-in, which reads them.
       if (!before || !listTools) return;
       const listed = yield* Effect.tryPromise({

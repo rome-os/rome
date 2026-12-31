@@ -267,3 +267,15 @@ export class DrizzleConnectionsRepository implements ConnectionsRepository {
       }));
   }
 }
+
+/** The account of the connection of `kinds` that was made first, also while it is broken.
+ *  For a caller that has the database and no registry. */
+export async function firstAccountOf(
+  db: DrizzleDb,
+  kinds: readonly string[],
+): Promise<Account | undefined> {
+  const connection = (await new DrizzleConnectionsRepository(db).all()).find(
+    ({ connectionKind, grant }) => kinds.includes(connectionKind) && grant.state !== "unauthorized",
+  );
+  return connection?.grant.account;
+}

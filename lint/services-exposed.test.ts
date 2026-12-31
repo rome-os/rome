@@ -19,9 +19,15 @@ it("refuses a line that takes a service whole, by its value or by its type", () 
   write("chats/a.ts", "\nconst label = registry.wholeService(kind)?.revoke;");
   write("core/b.ts", "import {\n  type Service,\n} from '../connections/service.js';");
   expect(checkServicesExposed(root)).toEqual([
-    expect.stringMatching(/^chats\/a\.ts:2 takes a service whole/),
-    expect.stringMatching(/^core\/b\.ts:1 takes a service whole/),
+    expect.stringMatching(/^chats\/a\.ts:2 takes a service or an account whole/),
+    expect.stringMatching(/^core\/b\.ts:1 takes a service or an account whole/),
   ]);
+});
+
+it("refuses a line that takes a connection or an account whole", () => {
+  write("chats/a.ts", "registry.wholeConnection(id).act?.callTool(name, args);");
+  write("core/b.ts", "const [held] = await registry.heldOf(kind);");
+  expect(checkServicesExposed(root)).toHaveLength(2);
 });
 
 it("allows the facts of a service, and other things called a service", () => {
