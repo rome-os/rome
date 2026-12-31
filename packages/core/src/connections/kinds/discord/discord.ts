@@ -439,7 +439,12 @@ export class DiscordAdapter {
    * caller-owned auth headers, and returns only serializable safe response data. */
   async executeApiRequest(request: ConnectionApiRequest): Promise<ConnectionApiResult> {
     if (this.stopped) {
-      return { error: { type: "network", message: "Discord connection has stopped." } };
+      return {
+        error: {
+          type: "network",
+          message: "Rome is reconnecting to Discord. Try again shortly.",
+        },
+      };
     }
     const path = normalizeDiscordEndpoint(request.path);
     for (const name of Object.keys(request.headers)) {
