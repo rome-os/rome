@@ -831,11 +831,14 @@ struct Composer: View {
             // Apart: they are the chat's, not added to the message.
             if let folders {
                 Section {
+                    let summary = WorkingFolderCopy.summary(folders.folders)
                     Button(action: onFolders) {
                         Text("Working folders")
-                        if let summary = WorkingFolderCopy.summary(folders.folders) { Text(verbatim: summary) }
+                        if let summary { Text(verbatim: summary) }
                         Image(systemName: "folder")
                     }
+                    // iOS 26 reads the title alone.
+                    .accessibilityLabel(Text("Working folders") + Text(verbatim: summary.map { ", \($0)" } ?? ""))
                 }
             }
         } label: {

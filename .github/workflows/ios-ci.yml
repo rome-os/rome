@@ -271,7 +271,7 @@ jobs:
           else
             # Use the same lists for inclusion and exclusion so every new
             # test class runs on the remaining shard until assigned elsewhere.
-            drawer=(DrawerOlderTests DrawerSwipeTests MainChatSettingsTests OutputsTabTests)
+            drawer=(DrawerOlderTests DrawerSwipeTests OutputsTabTests WorkingFoldersMenuTests)
             menus=(AppLinkTests ReplyMenuTests PhotoViewerTests SharedLinksStopTests)
             case "$SHARD" in
               drawer) extra=("${drawer[@]/#/-only-testing:RomeUITests/}") ;;
