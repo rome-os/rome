@@ -1,6 +1,6 @@
 // What the connection layer asks of a service, member by member. `pnpm typecheck` fails here
 // when a member joins one of these types, and when a listed one is gone. What may join, and
-// where the rest goes: AGENTS.md, "What a service answers" and its playbook.
+// where the rest goes: docs/design/connections.md, "Connections declares what it asks of a service".
 
 import { expect, it } from "@rstest/core";
 import type { Service, ServiceClient } from "./service.js";
