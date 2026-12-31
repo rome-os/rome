@@ -69,7 +69,7 @@ describe("the connections header", () => {
       github_app: { label: "GitHub (by repository)", serviceId: "github" },
       google: { label: "Gmail", serviceId: "gmail" },
       notion: { label: "Notion", serviceId: "notion" },
-      agents: { label: "Agents", unlisted: true },
+      agents: { label: "Agents" },
       discord: { label: "Discord (legacy)" },
       discord_app: { label: "Discord", serviceId: "discord" },
     };
@@ -163,14 +163,12 @@ describe("the connections header", () => {
         { id: "c4", connectionKind: "microsoft", state: () => "broken" as const },
       ],
       getDescriptor: (kind: string) =>
-        kind === "agents"
-          ? { unlisted: true }
-          : kind === "microsoft"
-            ? {
-                label: "Outlook",
-                reviveProfile: () => ({ email: "ann@example.com", displayName: "Ann" }),
-              }
-            : { label: kind === "github_app" ? "GitHub" : kind },
+        kind === "microsoft"
+          ? {
+              label: "Outlook",
+              reviveProfile: () => ({ email: "ann@example.com", displayName: "Ann" }),
+            }
+          : { label: kind === "github_app" ? "GitHub" : kind },
       grantOf: async () => ({ profile: {} }),
     };
     expect(await registryServices(registry)).toEqual([

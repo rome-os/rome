@@ -533,9 +533,7 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
       return appId && botName ? `${botName} (${appId})` : appId;
     },
     accountIdOf: (record) => (typeof record.appId === "string" && record.appId) || null,
-    link: "own_account",
     grant: "app",
-    chatRules: FEISHU_CHAT_RULES,
     serviceId: "feishu",
     adapter: feishuServiceAdapter(
       { requestAccess: connect, renewAccess: (_address, credential) => guardianOnly(credential) },
@@ -544,6 +542,8 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
     address: ({ domain }) => addressOf(domain),
     capabilities: {
       messaging: messagingAdapter({
+        whose: "rome",
+        chatRules: FEISHU_CHAT_RULES,
         features: ["working", "chats", "directChats"],
         createClient(cred, kit) {
           // Inline material for the `app` grant (never an external resolver for

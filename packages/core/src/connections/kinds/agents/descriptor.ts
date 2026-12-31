@@ -39,6 +39,7 @@ import {
 } from "../../messaging/adapter.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
+import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   AuthScheme,
@@ -194,7 +195,7 @@ function agentsScheme(client: AgentMessagingClient): AuthScheme {
           isRejectedToken(error) ? guardianOnly(cred) : Effect.succeed(cred),
         ),
       ),
-    setup: makeAgentsSetup(client),
+    setup: throughRomeCloud(makeAgentsSetup(client)),
   };
 }
 
@@ -274,6 +275,10 @@ const poll = Effect.fnUntraced(function* (
 
 export const agentsMessagingAdapter = (client: AgentMessagingClient) =>
   messagingAdapter({
+    whose: "rome",
+    // Today's behaviour, stated: chats wake on every message the platform
+    // delivers, and only the session reset is the guardian's to set.
+    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     features: ["attachments", "directChats"],
     createClient: () => ({
       attachments,
@@ -330,15 +335,10 @@ export function makeAgentsDescriptor(
     needsRomeCloud: true,
     romesOwnAccount: true,
     label: "Agents",
-    // Not offered in the Connections list for now, connected or not.
-    unlisted: true,
     reviveProfile: (record) => reviveAgentsProfile(record),
     // The agent Rome Cloud assigned this Rome.
     accountIdOf: (record) => (typeof record.agentId === "string" && record.agentId) || null,
     grant: "cloud",
-    // Today's behaviour, stated: chats wake on every message the platform
-    // delivers, and only the session reset is the guardian's to set.
-    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: agentsScheme(client),
     capabilities: {
       messaging: agentsMessagingAdapter(client),

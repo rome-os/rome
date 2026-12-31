@@ -38,6 +38,7 @@ import { type OpenSlack, slackTools } from "./tools.js";
 import { inWorkspace, type SlackAppClient, SlackWorkspace } from "./web-api.js";
 import { callerOf } from "../../built-in-tool.js";
 import { followNothing, type ServiceAdapter } from "../../service-adapter.js";
+import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   ConnectionDescriptor,
@@ -223,11 +224,6 @@ export function makeSlackAppSetup(deps: SlackAppSetupDeps): SetupFn {
     return {
       credential: { material, expiresAt: "never" },
       profile,
-      ...(workspace.installerUserId
-        ? {
-            connectedBy: { id: `${workspace.teamId}/${workspace.installerUserId}` },
-          }
-        : {}),
       summary: {
         title: "Slack connected",
         body: [`Rome is in ${name}. Send it a direct message in Slack.`],
@@ -271,7 +267,7 @@ const needsApproval = () =>
 
 function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
   return {
-    requestAccess: makeSlackAppSetup(deps),
+    requestAccess: throughRomeCloud(makeSlackAppSetup(deps)),
     // A workspace the Worker let go needs the same sign-in again.
     renewAccess: (_address, credential) => guardianOnly(credential),
     // The Worker revokes the workspace's token at Slack and lets go of it, so
@@ -351,12 +347,6 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     // installation of it, whichever bot user a reinstall gives.
     knowsAgain: (recorded, signedIn) => !!recorded.teamId && recorded.teamId === signedIn.teamId,
     accountText: slackAppAccountText,
-    link: "own_account",
-    // A new workspace answers as the guardian's Concierge from its first
-    // message (docs/adrs/channels-and-connectors-are-one-connection.md).
-    startsWithConcierge: true,
-    // An official app offers no chat rules: every chat runs at the defaults.
-    chatRules: { offers: [] },
     grant: "bot",
     serviceId: "slack",
     agentSummary:
@@ -366,6 +356,9 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     address: "https://slack.com/api",
     capabilities: {
       messaging: messagingAdapter({
+        whose: "rome",
+        // An official app offers no chat rules: every chat runs at the defaults.
+        chatRules: { offers: [] },
         features: ["reactions", "history", "chats", "directChats", "privateReplies"],
         createClient(cred, kit) {
           const material = materialOf(cred.material);

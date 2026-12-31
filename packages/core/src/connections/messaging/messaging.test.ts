@@ -34,7 +34,7 @@ function twoAccounts() {
     ["c1", "c2"].map((id) => ({
       id,
       connectionKind: "fake",
-      link: "own_account" as const,
+      whose: "rome" as const,
       client: client(accounts[id]!.id),
       works: () => !down.has(id),
     })),

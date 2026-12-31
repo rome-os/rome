@@ -1,13 +1,15 @@
 import { describe, expect, it } from "@rstest/core";
-import { agentOfKind, isConciergeOnConnection } from "./on-connection.js";
+import { makePasteTalk } from "../connections/test-fixtures.js";
+import { agentOfKindIn, isConciergeOnConnection } from "./on-connection.js";
 
 describe("the Concierge on a connection", () => {
-  it("answers an own account as the Concierge only when its kind asks for it, and main otherwise", () => {
-    expect(agentOfKind("own_account", true)).toBe("core:concierge");
-    expect(agentOfKind("own_account", false)).toBe("core:main");
-    expect(agentOfKind("delegate", true)).toBe("core:main");
-    expect(agentOfKind("delegate", false)).toBe("core:main");
-    expect(agentOfKind(null, true)).toBeNull();
+  it("answers on Rome's Slack and Discord apps, and main on any other kind that takes an agent", () => {
+    const { descriptor } = makePasteTalk();
+    const agentOf = agentOfKindIn({ getDescriptor: () => descriptor });
+    expect(agentOf("slack_app")).toBe("core:concierge");
+    expect(agentOf("discord_app")).toBe("core:concierge");
+    expect(agentOf("telegram")).toBe("core:main");
+    expect(agentOf("email")).toBeNull();
   });
 
   it("is on a connection in any chat but the dashboard's, and only as the Concierge", () => {
