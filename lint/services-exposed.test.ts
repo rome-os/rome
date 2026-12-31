@@ -27,7 +27,13 @@ it("refuses a line that takes a service whole, by its value or by its type", () 
 it("refuses a line that takes a connection or an account whole", () => {
   write("chats/a.ts", "registry.wholeConnection(id).act?.callTool(name, args);");
   write("core/b.ts", "const [held] = await registry.heldOf(kind);");
-  expect(checkServicesExposed(root)).toHaveLength(2);
+  write("sync/c.ts", "await new DrizzleConnectionsRepository(db).all();");
+  write("index.ts", "const repository = new DrizzleConnectionsRepository(db);");
+  expect(checkServicesExposed(root).map((found) => found.split(":")[0])).toEqual([
+    "chats/a.ts",
+    "core/b.ts",
+    "sync/c.ts",
+  ]);
 });
 
 it("allows the facts of a service, and other things called a service", () => {

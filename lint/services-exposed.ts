@@ -8,7 +8,10 @@ import { fileURLToPath } from "node:url";
 
 /** The registry's readers of the whole ones, and an import of the service's type from connections/. */
 const WHOLE_SERVICE =
-  /\bwholeService\b|\bwholeConnection\b|\bWholeConnection\b|\bheldOf\b|\bgetRepository\b|\bimport\s+(?:type\s+)?\{[^}]*\bService\b[^}]*\}\s*from\s*["'][^"']*\bconnections\/|\bconnections\/[^"'\n]*["']\)\.Service\b/g;
+  /\bwholeService\b|\bwholeConnection\b|\bWholeConnection\b|\bheldOf\b|\bgetRepository\b|\bnew\s+DrizzleConnectionsRepository\b|\bimport\s+(?:type\s+)?\{[^}]*\bService\b[^}]*\}\s*from\s*["'][^"']*\bconnections\/|\bconnections\/[^"'\n]*["']\)\.Service\b/g;
+
+/** `index.ts` builds the one repository of stored connections, for the parts of connections/. */
+const MAKES_THE_REPOSITORY = "index.ts";
 
 /** Each line under `coreDir` that takes a service whole where none may. */
 export function checkServicesExposed(coreDir: string): string[] {
@@ -17,10 +20,12 @@ export function checkServicesExposed(coreDir: string): string[] {
     const file = path.replaceAll("\\", "/");
     if (!/(?<!\.test)\.tsx?$/.test(file) || /^(?:connections|test)\//.test(file)) continue;
     const text = readFileSync(join(coreDir, file), "utf8");
-    for (const { index } of text.matchAll(WHOLE_SERVICE))
+    for (const { 0: name, index } of text.matchAll(WHOLE_SERVICE)) {
+      if (file === MAKES_THE_REPOSITORY && name.startsWith("new")) continue;
       found.push(
         `${file}:${text.slice(0, index).split("\n").length} takes a service or an account whole. Code outside connections/ reads what it needs of a service with \`registry.serviceOf\`, and of an account from its connection.`,
       );
+    }
   }
   return found;
 }
