@@ -147,16 +147,14 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
     });
     const notHere = () => Promise.reject(new Error("this test connects by giving a grant"));
     for (const each of ["github", "github_app"] as const)
-      registry.register({
-        ...makeOAuthProviderDescriptor(
+      registry.register(
+        makeOAuthProviderDescriptor(
           each,
           { beginRedirect: notHere, redeem: notHere },
           posted,
           each === "github_app" ? GATEWAY : undefined,
         ),
-        // It would write the token to gh's files.
-        custody: undefined,
-      });
+      );
     const connections = new RomeConnections({
       held,
       claimApproval: async () => false,

@@ -15,23 +15,6 @@ import { Hono } from "hono";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 
-// The OAuth provider descriptor's custody hook writes the tmpfs token file +
-// spawns `gh` off the terminal grant. This suite exercises the setup
-// coroutine + terminal write, not custody, so stub both custody libs: they keep
-// the grant off the real disk / `gh` binary AND deterministic — an un-mocked
-// `gh` spawn (ENOENT) is slow enough on a loaded CI runner to push the `done`
-// transition past the poll's default timeout (the terminal write awaits custody).
-rs.mock("../../connections/oauth/github-shell-integration.js", () => ({
-  syncGithubShellIntegrationForProvider: rs.fn(async () => {}),
-  clearGithubShellIntegrationForProvider: rs.fn(async () => {}),
-}));
-rs.mock("../../connections/oauth/provider-token-files.js", () => ({
-  syncOtherGithubTokenFiles: rs.fn(async () => {}),
-  githubTokenUsage: rs.fn(() => []),
-  syncProviderTokenFile: rs.fn(async () => {}),
-  clearProviderTokenFile: rs.fn(async () => {}),
-}));
-
 import { SetupManager } from "../../connections/setup/manager.js";
 import type { SetupFn, SetupState } from "../../connections/setup/types.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";

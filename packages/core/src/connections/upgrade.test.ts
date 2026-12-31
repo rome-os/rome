@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
 import { setInstanceTokenInMemory } from "../instance/instance-identity.js";
+import { remoteMcp } from "./mcp/adapter.js";
 import { answers, readJson, SAVED_CASES, savedDatabase, started } from "../test/upgrade/saved.js";
 
 type Answered = Awaited<ReturnType<typeof answers>>;
@@ -82,6 +83,29 @@ it("holds the access it held before", async () => {
     ],
   );
   expect(now).toEqual(Object.fromEntries(before));
+});
+
+it("asks an added service at each account's address with its key", async () => {
+  const asked: Record<string, unknown> = {};
+  // The added services alone, so that no chat app's client starts.
+  const { registry } = await started(saved.db, [], (its) => {
+    const adapter = remoteMcp(its);
+    return {
+      ...adapter,
+      createClient(address, credential, id) {
+        asked[id] = { address, key: credential.material.accessToken };
+        return adapter.createClient(address, credential, id);
+      },
+    };
+  });
+  registry.startCapabilities();
+  await rs.waitFor(() =>
+    expect(asked).toEqual({
+      "docs-first": { address: "https://mcp.example.com/docs?key=first", key: "first" },
+      "docs-second": { address: "https://mcp.example.com/docs?key=second", key: "second" },
+    }),
+  );
+  await registry.stopAll();
 });
 
 it("answers the same at the next start", async () => {

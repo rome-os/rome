@@ -11,6 +11,7 @@ import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import { SetupManager } from "../connections/setup/manager.js";
 import type { SetupState } from "../connections/setup/types.js";
+import { githubShellUse } from "../connections/github/shell-copies.js";
 import { connectionsBlock, registryServices } from "../core/connections-header.js";
 import type { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import type { DrizzleDb } from "../db/index.js";
@@ -23,7 +24,7 @@ export function connectionsWorld(db: DrizzleDb, cases: readonly AccountCase[] = 
   for (const each of cases) {
     const platform: Platform = { who: "first", refuses: false, takenBack: [] };
     platforms.set(each.kind, platform);
-    registry.register(each.descriptor(platform, registry));
+    registry.register(each.descriptor(platform, registry), { messaging: each.messaging });
   }
   const setups = new SetupManager({ registry });
   const held = heldConnections(registry);
@@ -72,6 +73,7 @@ export function connectionsWorld(db: DrizzleDb, cases: readonly AccountCase[] = 
         registry,
         (id) => held.all().find(({ connectionId }) => connectionId === id),
         (id) => channels?.byConnection(id) ?? null,
+        githubShellUse(registry.all()),
       );
       return connectionsBlock(services)
         .split("\n")

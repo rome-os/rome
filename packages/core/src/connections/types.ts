@@ -21,7 +21,6 @@ import type {
   RenewalUnavailable,
 } from "./errors.js";
 import type { ServiceAdapter, ServiceTool, ToolResult, ServiceClient } from "./service-adapter.js";
-import type { OldCalls } from "./connection-layer/old-calls.js";
 import type { Message } from "./messaging/message.js";
 import type { AccountStatus, AnyMessagingClient } from "./messaging/adapter.js";
 import type { Pull } from "./pull.js";
@@ -309,32 +308,6 @@ export interface Actor {
   readonly close?: Effect.Effect<void>;
 }
 
-/**
- * Copies of a grant's credential for a consumer that can't read the store: an
- * out-of-process tool (the `gh`/git shell wrappers) or a sandboxed app (the
- * `connector` reading a tmpfs token file). Kinds that share copies have the same
- * custody. The store keeps them in step with what it saves
- * (`connection-store.ts`). A failure is logged and swallowed; the next save or
- * boot writes them again.
- */
-export interface GrantCustody {
-  /** Makes the copies those of `accounts`: every account of the kinds that share
-   *  them, the one connected first leading, of which at least one works. */
-  sync(accounts: readonly CopiedAccount[]): Promise<void>;
-  /** Removes every copy, as none of the accounts works. */
-  clear(): Promise<void>;
-  /** What an agent has to know to use the copies of each of `accounts`, given in
-   *  `sync`'s order. Null for one that has nothing to say. */
-  usage?(accounts: readonly { profile: ProfileRecord; works: boolean }[]): (string | null)[];
-}
-
-/** An account whose credential has copies outside the store. */
-export interface CopiedAccount {
-  /** Absent while the account does not work. */
-  material?: SecretRecord;
-  profile: ProfileRecord;
-}
-
 /** The chat settings a kind's adapter reads and writes for its own chats,
  *  as in-chat commands do, and tells of the chats it sees. */
 export type ChatSettingsPort = ChatSettingsControl & {
@@ -386,10 +359,6 @@ interface KindDeclaration {
    *  rather than displaying sparsely. Generic readers consume only the returned
    *  display object; raw records never cross to generic surfaces. */
   reviveProfile?(record: ProfileRecord): ProfileDisplay;
-  /** Copies of the credential outside the process (token files, shell auth),
-   *  which the connection store keeps in step with each committed save.
-   *  Omitted by connection kinds with no such copy — most descriptors. */
-  custody?: GrantCustody;
   /**
    * Take back at the platform what the grant gave, when the guardian
    * disconnects: revoke a token, release a binding. It runs before the
@@ -451,10 +420,6 @@ interface KindDeclaration {
    *  `signedIn`, is the same account all the same. For a kind that came to read
    *  the id from something else, so an account connected before is known again. */
   knowsAgain?(recorded: ProfileRecord, signedIn: ProfileRecord): boolean;
-  /** @deprecated The names the service's tools had while one connection of a
-   *  kind was assumed, each with the call it is now. Routines saved under them
-   *  are rewritten at boot (connection-layer/old-calls.ts). */
-  oldCalls?: OldCalls;
   /** The account as a call names it, for a service whose shown names can repeat,
    *  such as two bots of one name. Unique within the service. Absent, it is the
    *  name the profile shows. */

@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { parseConnectionRequired } from "../connection-required.js";
 import type { NotRun } from "../connection-layer/connections.js";
-import { currentCallOf } from "../connection-layer/old-calls.js";
 import { mailAccount } from "../mail-test-account.js";
 
 const SCOPES = ["openid", "User.Read", "Mail.Read", "Mail.Send"];
@@ -91,32 +90,6 @@ describe("Outlook tools", () => {
     for (const result of await Promise.all(both))
       expect(errorOf(result)).toContain("Nothing was sent.");
     expect(fetch).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps a saved send with the connection it named, or with its address when it named none", async () => {
-    const account = await connect();
-    const { id: connectionId } = account.connection;
-    const saved = (name: string, args: Record<string, unknown>) =>
-      currentCallOf(
-        account.accounts,
-        (kind) => account.registry.getDescriptor(kind)?.oldCalls,
-        name,
-        args,
-      );
-    const alias = { ...message, from: "alias@example.com" };
-    const send = { actionName: "outlook:send", args: alias };
-    expect(saved("core:outlook_send", { connectionId, ...alias })).toEqual({
-      ...send,
-      account: FROM,
-    });
-    expect(saved("core:outlook_send", alias)).toEqual({ ...send, account: alias.from });
-    expect(saved("core:outlook_send", { connectionId: "gone", ...alias })).toBeUndefined();
-    expect(saved("core:outlook_read", { connectionId: "gone", ...ME })).toBeUndefined();
-    expect(await refused(account, "send", alias, alias.from)).toMatchObject({
-      reason: "not_connected",
-      message: expect.stringContaining(alias.from),
-    });
-    expect(fetch).not.toHaveBeenCalled();
   });
 
   it("takes a page that is no answer of Graph's for no answer, not for mail that is not there", async () => {

@@ -124,8 +124,7 @@ export function registerBuiltinConnections(
   // google/shopify; grant ledger only, no capabilities yet — Actors land in follow-ups).
   // The setup drives connect through the generic setup
   // surface: begin-redirect → guardian consents on the broker → the return leg
-  // resumes the coroutine → redeem → terminal grant (which re-materializes the
-  // tmpfs token file + gh/git shell auth via custody). Registration is NOT gated
+  // resumes the coroutine → redeem → terminal grant. Registration is NOT gated
   // on the connect-UI provider list (google is env-gated there), so an existing
   // grant still loads. A `reconnect` hint is
   // always sent — every setup run is an explicit re-authorization, so it forces

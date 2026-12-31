@@ -75,12 +75,4 @@ export const notionKind: OAuthKind = {
     "Reads and edits the pages and databases shared with it. Deleting, commenting and changes that can lose data need the guardian's approval.",
   adapter: notion,
   address: "https://api.notion.com",
-  oldCalls: {
-    "core:notion_call": ({ host: _host, ...args }) => ({ tool: "call", args }),
-    "core:notion_write": ({ connectionId, ...args }) => ({
-      tool: "write",
-      connection: String(connectionId),
-      args,
-    }),
-  },
 };
