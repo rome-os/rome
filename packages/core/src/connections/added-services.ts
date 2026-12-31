@@ -209,12 +209,7 @@ const toolsAt = (access: AddedServiceAccess, address: string, credential: Creden
     (client) => client.close,
   ).pipe(
     Effect.tapError((error) =>
-      Effect.sync(() =>
-        log.warn("a signed-in service did not list its tools", {
-          host,
-          error: error.cause ?? error,
-        }),
-      ),
+      Effect.sync(() => log.warn("a signed-in service did not list its tools", { host, error })),
     ),
     Effect.mapError(
       () => new Error(`${host} let Rome sign in, but did not say what it can do. Try again.`),
