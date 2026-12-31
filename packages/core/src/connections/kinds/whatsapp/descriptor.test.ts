@@ -92,9 +92,9 @@ const closed = (statusCode: number) => ({
 describe("whatsapp descriptor shape", () => {
   it("setup-driven scheme: renew is fix", async () => {
     const scheme = accessOf(createWhatsAppDescriptor({ syncSinkOf: () => noSync }));
-    await expect(Effect.runPromise(scheme.renewAccess(sessionCred(), {}))).rejects.toBeInstanceOf(
-      CredentialRejected,
-    );
+    await expect(
+      Effect.runPromise(scheme.renewAccess(sessionCred(), undefined)),
+    ).rejects.toBeInstanceOf(CredentialRejected);
   });
 
   it("feeds the store sink from the socket", async () => {
@@ -128,7 +128,7 @@ describe("whatsapp descriptor shape", () => {
         openSocket: whatsapp.openSocket,
       }).createClient(sessionCred(), {
         ...runtimeKit(),
-        accountId: "granted@s.whatsapp.net",
+        account: { id: "granted@s.whatsapp.net", name: "+1" },
       }),
     );
     talker.start(

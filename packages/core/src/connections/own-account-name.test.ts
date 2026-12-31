@@ -2,7 +2,7 @@ import { describe, expect, it } from "@rstest/core";
 import { feishuMessaging, type FeishuDescriptorDeps } from "./kinds/feishu/descriptor.js";
 import { ownAccountNames, ownAccountsShown } from "./own-account-name.js";
 import { fakeKit } from "./test-fixtures.js";
-import type { Connection, ProfileDisplay, ProfileRecord } from "./types.js";
+import type { Account, Connection, ProfileDisplay } from "./types.js";
 
 function registry(
   account: Partial<ProfileDisplay> | null,
@@ -39,15 +39,21 @@ describe("ownAccountNames", () => {
   });
 
   it("names a Feishu account by its bot, not its application id", () => {
-    const clientOf = (profile: ProfileRecord) =>
+    const clientOf = (account: Account) =>
       feishuMessaging({
         createChannel: () => ({}),
       } as unknown as FeishuDescriptorDeps).createClient(
         { material: { appId: "cli_a1b2", appSecret: "s", domain: "feishu" }, expiresAt: "never" },
-        fakeKit({ profile }).kit,
+        fakeKit({ account }).kit,
       );
-    expect(clientOf({ appId: "cli_a1b2", botName: "Rome" }).status?.mentionedAs?.()).toBe("Rome");
-    expect(clientOf({ appId: "cli_a1b2" }).status?.mentionedAs?.()).toBeNull();
+    expect(
+      clientOf({
+        id: "cli_a1b2",
+        name: "Rome (cli_a1b2)",
+        displayName: "Rome",
+      }).status?.mentionedAs?.(),
+    ).toBe("Rome");
+    expect(clientOf({ id: "cli_a1b2", name: "cli_a1b2" }).status?.mentionedAs?.()).toBeNull();
   });
 
   it("names no account whose sign-in is broken", async () => {

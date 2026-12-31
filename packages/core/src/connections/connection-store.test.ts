@@ -229,7 +229,9 @@ describe("ConnectionStore", () => {
       await second.load();
       await second.getRepository().settled();
 
-      expect(copies.syncs).toEqual([{ material: { token: "t" }, profile: { botId: "1" } }]);
+      expect(copies.syncs).toEqual([
+        { material: { token: "t" }, account: { id: "1", name: "fake-telegram" } },
+      ]);
     } finally {
       db.close();
     }
@@ -249,9 +251,10 @@ describe("ConnectionStore", () => {
       for (const connectionKind of ["one", "two"])
         registry.register({ ...makePasteTalk().descriptor, connectionKind });
       copying(registry, copies, ["one", "two"]);
-      const first = await registry.giveGrant("one", undefined, "bot", credential, { n: 1 });
-      const second = await registry.giveGrant("two", undefined, "bot", credential, { n: 2 });
-      const [a, b] = [1, 2].map((n) => ({ material: { token: "t" }, profile: { n } }));
+      const first = await registry.giveGrant("one", undefined, "bot", credential, { botId: "1" });
+      const second = await registry.giveGrant("two", undefined, "bot", credential, { botId: "2" });
+      const [one, two] = ["1", "2"].map((id) => ({ id, name: id === "1" ? "one" : "two" }));
+      const [a, b] = [one, two].map((account) => ({ material: { token: "t" }, account }));
       expect(synced).toEqual([[a], [a, b]]);
 
       // The first one breaks and keeps its place. Once it is gone, the next one leads.
@@ -260,7 +263,7 @@ describe("ConnectionStore", () => {
         grant: { ...kept.grant, state: "degraded", degradedAt: new Date(), degradedReason: "x" },
       }));
       await registry.getRepository().settled();
-      expect(synced.at(-1)).toEqual([{ profile: { n: 1 } }, b]);
+      expect(synced.at(-1)).toEqual([{ account: one }, b]);
       await registry.remove(first.id);
       expect(synced.at(-1)).toEqual([b]);
       await registry.remove(second.id);

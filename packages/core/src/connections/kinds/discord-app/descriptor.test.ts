@@ -140,7 +140,7 @@ describe("Rome's Discord bot connection", () => {
     expect(discordAppMessaging(deps).chatRules).toEqual({ offers: [] });
     expect(descriptor.accountIdOf?.({ botId: "1", botUsername: "Rome" })).toBe("1");
     await Effect.runPromise(
-      accessOf(descriptor).revokeAccess!({ material: {}, expiresAt: "never" }, {}),
+      accessOf(descriptor).revokeAccess!({ material: {}, expiresAt: "never" }, undefined),
     );
     expect(disconnect).toHaveBeenCalled();
   });

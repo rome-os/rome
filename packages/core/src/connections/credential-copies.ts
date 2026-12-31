@@ -4,7 +4,7 @@
 import { createLogger } from "../logger.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { ConnectionsRepository } from "./repository.js";
-import type { ProfileRecord, SecretRecord } from "./types.js";
+import type { Account, SecretRecord } from "./types.js";
 
 const log = createLogger("credential-copies");
 
@@ -12,7 +12,7 @@ const log = createLogger("credential-copies");
 export interface CopiedAccount {
   /** Absent while the account does not work. */
   material?: SecretRecord;
-  profile: ProfileRecord;
+  account?: Account;
 }
 
 export interface CredentialCopies {
@@ -45,7 +45,7 @@ export function keepCopies(
           ? {
               material:
                 grant.state === "authorized" ? grant.credential?.material.record : undefined,
-              profile: grant.profile ?? {},
+              account: grant.account,
             }
           : [],
       );

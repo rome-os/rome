@@ -3,6 +3,7 @@ import { createTestDb } from "../test/db.js";
 import { createDiscordAppDescriptor } from "./kinds/discord-app/descriptor.js";
 import { makeDiscordDescriptor } from "./kinds/discord/descriptor.js";
 import { makeEmailDescriptor } from "./kinds/email/descriptor.js";
+import { domainOfGrant } from "./platform.js";
 import { createFeishuDescriptor } from "./kinds/feishu/descriptor.js";
 import { createLineDescriptor } from "./kinds/line/descriptor.js";
 import { createLinkedInDescriptor } from "./kinds/linkedin/descriptor.js";
@@ -222,4 +223,11 @@ it("an account that left a permission out still lacks it", async () => {
 it("what the credential says stands over an older profile", async () => {
   const { saved } = await boot({ profile: { ...profile, scopes: [] }, scopes: SCOPES });
   expect(saved.credential?.scopes).toEqual(SCOPES);
+});
+
+it("a domain that only the profile says moves to the credential", async () => {
+  const lark = { appId: "cli_1", domain: "lark" };
+  const { saved } = await boot({ profile: lark }, "authorized", createFeishuDescriptor(stub));
+  expect(saved.credential?.material.record.domain).toBe("lark");
+  expect(domainOfGrant(saved)).toBe("lark");
 });

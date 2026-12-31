@@ -284,7 +284,7 @@ export function whatsappMessaging(deps: WhatsAppDescriptorDeps): MessagingAdapte
     features: ["attachments", "directChats"],
     createClient(cred, kit: RuntimeKit) {
       const material = asSessionMaterial(cred.material as SecretRecord);
-      const adapter = new WhatsAppAdapter({ ...deps, accountId: kit.accountId });
+      const adapter = new WhatsAppAdapter({ ...deps, accountId: kit.account?.id ?? null });
       // One auth state for the whole link: every socket (initial + each
       // reconnect) reads the SAME live record. It starts from the session
       // this grant's capability last saved as its own state, else from the

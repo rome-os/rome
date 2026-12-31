@@ -146,12 +146,12 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     expect(grant?.profile).toEqual({ login: "octocat" });
     expect(grant?.credential?.scopes).toEqual(["repo", "read:org"]);
     // The copies were written off the grant transition (not the route), driven by the grant's
-    // secret material + non-secret profile.
+    // secret material and account.
     expect(syncProviderTokenFile).toHaveBeenCalledWith("github", { accessToken: "gho_redeemed" });
     expect(syncGithubShellIntegrationForProvider).toHaveBeenCalledWith(
       "github",
       { accessToken: "gho_redeemed" },
-      { login: "octocat" },
+      expect.objectContaining({ handle: "octocat" }),
     );
     // Only github was minted.
     expect(registry.find("google")).toHaveLength(0);

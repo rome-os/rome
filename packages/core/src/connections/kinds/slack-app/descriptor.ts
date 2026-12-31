@@ -45,6 +45,7 @@ import { followNothing, type ServiceAdapter } from "../../service-adapter.js";
 import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
+  Account,
   ConnectionDescriptor,
   Credential,
   ProfileDisplay,
@@ -107,6 +108,10 @@ export function slackAppAccountId(record: ProfileRecord): string | null {
     ? `${teamId}/${botUserId}`
     : null;
 }
+
+/** The workspace of `account`, a grant from before the Worker's included. */
+export const slackAppTeamOf = (account: Account | undefined): string | undefined =>
+  account?.id?.split("/")[0];
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

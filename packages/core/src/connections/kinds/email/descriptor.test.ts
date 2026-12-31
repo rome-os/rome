@@ -166,7 +166,7 @@ describe("email descriptor shape", () => {
   it("renew() always refuses", async () => {
     const desc = makeEmailDescriptor(makeDeps(makeProvider()));
     await expect(
-      Effect.runPromise(accessOf(desc).renewAccess(validCred(), {})),
+      Effect.runPromise(accessOf(desc).renewAccess(validCred(), undefined)),
     ).rejects.toBeInstanceOf(CredentialRejected);
   });
 });

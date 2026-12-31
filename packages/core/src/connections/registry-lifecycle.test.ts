@@ -430,7 +430,7 @@ describe("stopAll() awaits each transport drain", () => {
 // failure never fails the transition.
 
 describe("copies of a credential follow grant state", () => {
-  it("syncs on grant with the grant's material AND profile", async () => {
+  it("syncs on grant with the grant's material AND account", async () => {
     const { ledger, close } = makeLedger();
     try {
       const { descriptor, copies, userCredential } = makeCopiedGrant();
@@ -446,13 +446,12 @@ describe("copies of a credential follow grant state", () => {
 
       await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential(), {
         login: "octocat",
-        teamId: "T1",
       });
 
       expect(copies.syncs).toEqual([
         {
           material: { accessToken: "initial-user-token" },
-          profile: { login: "octocat", teamId: "T1" },
+          account: expect.objectContaining({ name: "octocat", handle: "octocat" }),
         },
       ]);
       expect(copies.clears).toBe(0);
@@ -534,11 +533,11 @@ describe("copies of a credential follow grant state", () => {
       registryA.register(descriptor);
       const conn = await registryA.connect("fake-oauth-provider");
       await registryA.giveGrant(conn.connectionKind, conn.id, "user", userCredential(), {
-        teamId: "T9",
+        login: "octocat",
       });
 
       // Boot: a fresh registry over the same ledger writes the copies again in
-      // process (the container's tmpfs was wiped) — profile intact.
+      // process (the container's tmpfs was wiped) — account intact.
       const { descriptor: desc2, copies: copies2 } = makeCopiedGrant();
       const registryB = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db),
@@ -551,7 +550,7 @@ describe("copies of a credential follow grant state", () => {
       expect(copies2.syncs).toEqual([
         {
           material: { accessToken: "initial-user-token" },
-          profile: { teamId: "T9" },
+          account: { id: null, name: "octocat", handle: "octocat" },
         },
       ]);
     } finally {
@@ -580,7 +579,7 @@ describe("copies of a credential follow grant state", () => {
         material: { accessToken: "rotated" },
         expiresAt: "never",
       });
-      expect(copies.syncs).toEqual([{ material: { accessToken: "rotated" }, profile: {} }]);
+      expect(copies.syncs).toEqual([{ material: { accessToken: "rotated" } }]);
     } finally {
       close();
     }
@@ -611,13 +610,13 @@ describe("disconnect takes back access at the platform", () => {
     return { registry, conn, taken, close };
   }
 
-  it("hands the kind the grant's material and profile before the connection is deleted", async () => {
+  it("hands the kind the grant's material before the connection is deleted", async () => {
     const { registry, conn, taken, close } = await connected();
     try {
       expect(await registry.disconnect(conn.id)).toEqual({});
       expect(taken).toEqual([
         {
-          grant: { material: { accessToken: "initial-user-token" }, profile: { login: "octocat" } },
+          grant: { material: { accessToken: "initial-user-token" } },
           existed: 1,
         },
       ]);

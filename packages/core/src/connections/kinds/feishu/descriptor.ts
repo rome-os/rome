@@ -539,7 +539,8 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
       { requestAccess: connect, renewAccess: (_address, credential) => guardianOnly(credential) },
       deps.requestAs,
     ),
-    address: ({ domain }) => addressOf(domain),
+    // The adapter goes by the domain in the material where it names one.
+    address: addressOf(undefined),
   };
 }
 
@@ -567,12 +568,10 @@ export function feishuMessaging(deps: FeishuDescriptorDeps): MessagingAdapter {
       };
       const adapter = new FeishuAdapter(config, createChannel);
 
-      const { botName } = kit.profile;
-
       return {
         status: {
           // The handle is the application id, which no mention shows.
-          mentionedAs: () => (typeof botName === "string" ? botName : null),
+          mentionedAs: () => kit.account?.displayName ?? null,
         },
         working: {
           show: (_chatId, messageId) =>

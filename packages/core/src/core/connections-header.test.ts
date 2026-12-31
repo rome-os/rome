@@ -218,7 +218,7 @@ describe("the connections header", () => {
           ["ann", "bob"].map((login) => ({
             id: login,
             connectionKind: "github",
-            profile: { login },
+            account: { handle: login },
             state: () => "working" as const,
           })),
         getDescriptor: () => ({ label: "GitHub" }),

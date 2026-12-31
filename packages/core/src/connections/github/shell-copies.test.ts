@@ -4,7 +4,7 @@ import { githubShellUse } from "./shell-copies.js";
 const account = (id: string, connectionKind: string, state: "working" | null = "working") => ({
   id,
   connectionKind,
-  profile: { login: id },
+  account: { id, name: id, handle: id },
   state: () => state,
 });
 

@@ -25,6 +25,7 @@ import type {
 } from "./messaging/adapter.js";
 import { receiveOn, settled } from "./actor/messaging-client.js";
 import type {
+  Account,
   Act,
   Actor,
   AuthScheme,
@@ -351,10 +352,7 @@ export function renewsWith(answer: (cred: Credential) => Promise<Credential>): A
 /** The disconnect operation of a platform that lets go once `answer`
  *  resolves. */
 export function takesBackWith(
-  answer: (
-    grant: { material: SecretRecord; profile: ProfileRecord },
-    signal: AbortSignal,
-  ) => Promise<void>,
+  answer: (grant: { material: SecretRecord }, signal: AbortSignal) => Promise<void>,
 ): NonNullable<ConnectionDescriptor["onDisconnect"]> {
   return (grant) =>
     Effect.tryPromise({
@@ -630,7 +628,7 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
 // credential, which `copying` keeps in step.
 
 export interface CopiesRecorder extends CredentialCopies {
-  readonly syncs: Array<{ material: SecretRecord; profile: ProfileRecord }>;
+  readonly syncs: Array<{ material: SecretRecord; account?: Account }>;
   /** How many times clear() ran. */
   clears: number;
   /** If set, the NEXT sync() throws this (then clears) — models a disk error. */
@@ -643,13 +641,13 @@ export function makeCopiesRecorder(): CopiesRecorder {
     syncs,
     clears: 0,
     nextSyncError: null,
-    async sync([{ material = {}, profile }]) {
+    async sync([{ material = {}, account }]) {
       if (this.nextSyncError !== null) {
         const err = this.nextSyncError;
         this.nextSyncError = null;
         throw err;
       }
-      syncs.push({ material, profile });
+      syncs.push({ material, account });
     },
     async clear() {
       this.clears++;
@@ -684,6 +682,12 @@ export function makeCopiedGrant(opts?: { successCount?: number }): CopiedGrantFi
     needsRomeCloud: false,
     grant: "user",
     auth: userScheme,
+    reviveProfile: ({ login }) => ({
+      displayName: undefined,
+      handle: typeof login === "string" ? login : undefined,
+      email: undefined,
+      avatarUrl: undefined,
+    }),
     capabilities: {},
   };
 
@@ -752,8 +756,6 @@ export function fakeKit({
   return {
     kit: {
       connectionId: "conn-1",
-      accountId: null,
-      profile: {},
       privateState: {
         load: Effect.succeed(kept),
         save: (state) => Effect.sync(() => void saved.push(state)),

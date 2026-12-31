@@ -4,7 +4,7 @@ import type { DrizzleTx } from "../db/index.js";
 import type { ConnectOrigin } from "./connect-origins.js";
 import type { GrantAccount } from "./grant.js";
 import type { ConnectionRecord } from "./repository.js";
-import type { Account, ConnectionId, ProfileRecord } from "./types.js";
+import type { Account, ConnectionId } from "./types.js";
 
 /** The connection an event is about, by identity and kind. */
 export interface ConnectionRef {
@@ -31,7 +31,6 @@ export type ConnectionEvent =
   | {
       kind: "connected";
       connection: ConnectionRecord;
-      profile?: ProfileRecord;
       account?: Account;
       reaches?: GrantAccount;
       granted?: true;
@@ -40,7 +39,6 @@ export type ConnectionEvent =
   | {
       kind: "fixed";
       connection: ConnectionRef;
-      profile?: ProfileRecord;
       account?: Account;
       reaches?: GrantAccount;
       origin?: ConnectOrigin;

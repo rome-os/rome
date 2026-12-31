@@ -7,7 +7,7 @@
 // (connections/connection-required.ts).
 
 import { isUnlisted } from "../api/offered-kinds.js";
-import type { ProfileDisplay } from "../connections/types.js";
+import type { Account } from "../connections/types.js";
 import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { createLogger } from "../logger.js";
 
@@ -117,7 +117,7 @@ export interface HeaderRegistry {
   all(): readonly {
     id: string;
     connectionKind: string;
-    readonly account?: Partial<ProfileDisplay>;
+    readonly account?: Partial<Account>;
     state(): "working" | "broken" | null;
   }[];
   getDescriptor(kind: string): {

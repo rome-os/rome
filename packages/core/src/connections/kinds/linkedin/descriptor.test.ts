@@ -145,7 +145,7 @@ describe("renewing the LinkedIn session", () => {
           grants: async () => [],
           browsers: sharedBrowser(fakeOpencli(async () => answer)),
         }),
-      ).renewAccess(cred, {}),
+      ).renewAccess(cred, undefined),
     );
 
   it("needs a new sign-in only when the browser is signed out", async () => {
@@ -195,7 +195,7 @@ describe("the LinkedIn talker", () => {
       minIntervalMs: 60_000,
       maxIntervalMs: 60_000,
       browsers: sharedBrowser(fakeOpencli(async () => ok([]))),
-    }).createClient(cred, { accountId: reaches } as never);
+    }).createClient(cred, { account: { id: reaches } } as never);
 
     expect(syncSinkOf.mock.calls).toEqual([[mirror]]);
   });

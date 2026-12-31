@@ -1,7 +1,7 @@
 import { chmod, mkdir, readdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { CopiedAccount } from "../credential-copies.js";
-import type { ProfileRecord, SecretRecord } from "../types.js";
+import type { Account, SecretRecord } from "../types.js";
 import { createLogger } from "../../logger.js";
 import type { OAuthProvider } from "./oauth-providers.js";
 
@@ -120,15 +120,16 @@ export async function clearProviderTokenFile(provider: OAuthProvider): Promise<v
 const otherGithubTokensDir = () => `${getProviderTokenFilePath("github")}.others`;
 
 /** The file of one of them there, or null for an account whose login is not known. */
-function otherGithubTokenName({ login }: ProfileRecord): string | null {
-  return typeof login === "string" && /^[\w-]+$/.test(login) ? login.toLowerCase() : null;
+function otherGithubTokenName(account?: Partial<Account>): string | null {
+  const login = account?.handle;
+  return login && /^[\w-]+$/.test(login) ? login.toLowerCase() : null;
 }
 
 /** Makes the token files of the accounts that are not the default those of `accounts`. */
 export async function syncOtherGithubTokenFiles(accounts: readonly CopiedAccount[]): Promise<void> {
   const files = new Map<string, string>();
-  for (const { material, profile } of accounts) {
-    const name = otherGithubTokenName(profile);
+  for (const { material, account } of accounts) {
+    const name = otherGithubTokenName(account);
     const contents = material && serializeProviderTokenFile("github", material);
     if (name && contents) files.set(name, contents);
   }
@@ -144,13 +145,13 @@ export async function syncOtherGithubTokenFiles(accounts: readonly CopiedAccount
  *  one that does not work has no token. The command must not run when its file is gone:
  *  with an empty GH_TOKEN it would act as the default account. */
 export function githubTokenUsage(
-  accounts: readonly { profile: ProfileRecord; works: boolean }[],
+  accounts: readonly { account?: Partial<Account>; works: boolean }[],
 ): (string | null)[] {
   if (accounts.length < 2) return accounts.map(() => null);
-  return accounts.map(({ profile, works }, index) => {
+  return accounts.map(({ account, works }, index) => {
     if (!works) return null;
     if (index === 0) return "`gh` and `git` use it by default";
-    const name = otherGithubTokenName(profile);
+    const name = otherGithubTokenName(account);
     return (
       name &&
       `run each \`gh\` and \`git\` as it by reading its token anew, for example: token=$(cat "${join(otherGithubTokensDir(), name)}") && GH_TOKEN=$token gh pr list`

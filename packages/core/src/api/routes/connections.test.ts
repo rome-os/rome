@@ -27,7 +27,6 @@ import {
 } from "../../connections/test-fixtures.js";
 import { CredentialRejected } from "../../connections/errors.js";
 import type { Credential, ProfileRecord } from "../../connections/types.js";
-import { domainOf } from "../../connections/platform.js";
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { ConnectedAccountsRepository } from "../../db/repositories/connected-accounts.js";
 import { createIdentity } from "../../identity/identity.js";
@@ -277,7 +276,7 @@ describe("GET /connections", () => {
             ...messaging.createClient(cred, kit),
             status: {
               settingsToCheck: () => [toCheck],
-              chatLink: () => (kit.profile.login === "rome_bot" ? chatLink : null),
+              chatLink: () => (kit.account?.handle === "rome_bot" ? chatLink : null),
             },
           }),
         },
@@ -1085,16 +1084,13 @@ describe("GET /connections accounts", () => {
         if (event.kind !== "connected") return;
         const record = event.connection;
         // As Rome claims it: with the account the connection reached.
-        records.claim(
-          tx,
-          { ...record, domain: domainOf(event.profile), account: event.reaches },
-          record.createdAt,
-        );
+        records.claim(tx, { ...record, account: event.reaches }, record.createdAt);
       },
     });
     registry.register({ ...telegram.descriptor, connectionKind: "feishu" }, telegram);
-    const lark = await registry.giveGrant("feishu", undefined, "bot", telegram.validCredential(), {
-      domain: "lark",
+    const credential = telegram.validCredential();
+    const onLark = { ...credential, material: { ...credential.material, domain: "lark" } };
+    const lark = await registry.giveGrant("feishu", undefined, "bot", onLark, {
       botId: "cli_lark",
     });
 

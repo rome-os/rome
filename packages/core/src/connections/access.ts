@@ -1,23 +1,26 @@
 import type { Effect } from "effect";
 import type { CredentialRejected, NotTakenBack, RenewalUnavailable } from "./errors.js";
 import type { SetupFn } from "./setup/types.js";
-import type { ConnectionDescriptor, Credential, ProfileRecord } from "./types.js";
+import type { Account, ConnectionDescriptor, Credential } from "./types.js";
 
-/** Where the service of a connection with `profile` is reached. */
+/** Where the service of a connection to `account` is reached. */
 export function addressOf(
   { address }: Extract<ConnectionDescriptor, { address: unknown }>,
-  profile: ProfileRecord,
+  account: Account | undefined,
 ): string {
-  return typeof address === "string" ? address : address(profile);
+  return typeof address === "string" ? address : address(account);
 }
 
 interface Access {
   requestAccess?: SetupFn;
   renewAccess(
     credential: Credential,
-    profile: ProfileRecord,
+    account: Account | undefined,
   ): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
-  revokeAccess?(credential: Credential, profile: ProfileRecord): Effect.Effect<void, NotTakenBack>;
+  revokeAccess?(
+    credential: Credential,
+    account: Account | undefined,
+  ): Effect.Effect<void, NotTakenBack>;
 }
 
 /** How access to a kind's account is requested, renewed and revoked, by its
@@ -28,12 +31,12 @@ export function accessOf(kind: ConnectionDescriptor): Access {
     const { adapter } = kind;
     return {
       requestAccess: adapter.requestAccess,
-      renewAccess: (credential, profile) =>
-        adapter.renewAccess(addressOf(kind, profile), credential),
+      renewAccess: (credential, account) =>
+        adapter.renewAccess(addressOf(kind, account), credential),
       ...(adapter.revokeAccess
         ? {
-            revokeAccess: (credential, profile) =>
-              adapter.revokeAccess!(addressOf(kind, profile), credential),
+            revokeAccess: (credential, account) =>
+              adapter.revokeAccess!(addressOf(kind, account), credential),
           }
         : {}),
     };
@@ -44,7 +47,7 @@ export function accessOf(kind: ConnectionDescriptor): Access {
     renewAccess: (credential) => auth.renew(credential),
     ...(kind.onDisconnect
       ? {
-          revokeAccess: ({ material }, profile) => kind.onDisconnect!({ material, profile }),
+          revokeAccess: ({ material }) => kind.onDisconnect!({ material }),
         }
       : {}),
   };

@@ -251,11 +251,8 @@ export interface PrivateState {
 /** The runtime services builders need, handed to build(). */
 export interface RuntimeKit {
   readonly connectionId: ConnectionId;
-  /** The platform's own id for the account the grant reaches, or null when its
-   *  profile names none (`accountIdOf`). */
-  readonly accountId: string | null;
-  /** What the sign-in gave of the account, as the ledger keeps it. */
-  readonly profile: ProfileRecord;
+  /** The account the grant reaches, once a sign-in said it. */
+  readonly account?: Account;
   /** What the capabilities keep for themselves while they run, such as
    *  session keys or a cached key: the grant never changes with
    *  it. It belongs to the grant they were built on, so a new grant starts
@@ -337,8 +334,8 @@ export type ConnectionDescriptor = KindDeclaration &
          *  Never changes, as routines store it. Two kinds that reach one service
          *  have the same one. */
         serviceId: string;
-        /** Where that service is reached, or how the stored profile says it. */
-        address: string | ((profile: ProfileRecord) => string);
+        /** Where that service is reached, or how the account says it. */
+        address: string | ((account: Account | undefined) => string);
         auth?: undefined;
       }
     | {
@@ -373,7 +370,7 @@ interface KindDeclaration {
   /**
    * Take back at the platform what the grant gave, when the guardian
    * disconnects: revoke a token, release a binding. It runs before the
-   * connection is deleted, with the grant's material and profile, and only for
+   * connection is deleted, with the grant's material, and only for
    * a disconnect the guardian asked for, never when a grant degrades. A
    * failure of the last try does not stop the disconnect: the
    * connection still ends, and the reason comes back to the guardian, since
@@ -385,10 +382,7 @@ interface KindDeclaration {
    * or the delete follows, so an interrupted run must change nothing more at
    * the platform.
    */
-  onDisconnect?(grant: {
-    material: SecretRecord;
-    profile: ProfileRecord;
-  }): Effect.Effect<void, NotTakenBack>;
+  onDisconnect?(grant: { material: SecretRecord }): Effect.Effect<void, NotTakenBack>;
   /** Present for a service the person added by its address, with the one part
    *  of the address that may be shown. Rome offers it nowhere, so nothing lists
    *  it while it has no connection. */

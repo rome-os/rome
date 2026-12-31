@@ -218,7 +218,7 @@ describe("registerBuiltinConnections", () => {
       expiresAt: new Date(0),
     };
     const renew = (kind: string) =>
-      Effect.runPromise(accessOf(registered.get(kind)!).renewAccess(expired, {}));
+      Effect.runPromise(accessOf(registered.get(kind)!).renewAccess(expired, undefined));
     await expect(renew("github")).rejects.toBeInstanceOf(CredentialRejected);
     expect(fetchMock).not.toHaveBeenCalled();
     for (const provider of ["google", "shopify"]) {

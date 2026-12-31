@@ -29,11 +29,11 @@ export const keepGithubShellCopies = (
   keepCopies(registry, saved, GITHUB_KINDS, {
     // The token files come first, so their readers need not wait on gh, which can take
     // seconds to log in.
-    async sync([{ material, profile }, ...others]) {
+    async sync([{ material, account }, ...others]) {
       if (!material) await clearGithubShellIntegrationForProvider("github");
       await syncProviderTokenFile("github", material ?? {});
       await syncOtherGithubTokenFiles(others);
-      if (material) await syncGithubShellIntegrationForProvider("github", material, profile);
+      if (material) await syncGithubShellIntegrationForProvider("github", material, account);
     },
     // gh is logged out only of the token that the file holds, so the file goes last.
     async clear() {
@@ -46,13 +46,13 @@ export const keepGithubShellCopies = (
 /** What an agent has to know to use each GitHub account with `gh` and `git`, by its
  *  connection's id. An account that needs no words is not in it. */
 export function githubShellUse(
-  connections: readonly Pick<Connection, "id" | "connectionKind" | "profile" | "state">[],
+  connections: readonly Pick<Connection, "id" | "connectionKind" | "account" | "state">[],
 ): Map<string, string> {
   const accounts = connections.filter(
     (each) => GITHUB_KINDS.has(each.connectionKind) && each.state() !== null,
   );
   const words = githubTokenUsage(
-    accounts.map((each) => ({ profile: each.profile, works: each.state() === "working" })),
+    accounts.map((each) => ({ account: each.account, works: each.state() === "working" })),
   );
   return new Map(accounts.flatMap(({ id }, index) => (words[index] ? [[id, words[index]]] : [])));
 }

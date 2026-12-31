@@ -89,10 +89,8 @@ export function registerBuiltinConnections(
   registry.register(makeTelegramDescriptor(), { messaging: telegramMessaging() });
   registry.register(
     makeDiscordDescriptor({
-      botOf: (connectionId) => {
-        const botId = registry.all().find(({ id }) => id === connectionId)?.profile.botId;
-        return typeof botId === "string" && botId ? botId : undefined;
-      },
+      botOf: (connectionId) =>
+        registry.all().find(({ id }) => id === connectionId)?.account?.id ?? undefined,
     }),
     {
       messaging: discordMessaging({

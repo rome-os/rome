@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import type { GrantRecord } from "./grant.js";
-import { domainOf, domainOfGrant, platformOf } from "./platform.js";
+import { domainOfGrant, platformOf } from "./platform.js";
 
 describe("platformOf", () => {
   it("puts a Feishu app on Lark only when its domain is lark", () => {
@@ -18,15 +18,6 @@ describe("platformOf", () => {
   });
 });
 
-describe("domainOf", () => {
-  it("reads a string domain and nothing else", () => {
-    expect(domainOf({ appId: "cli_1", domain: "lark" })).toBe("lark");
-    expect(domainOf({ domain: 1 })).toBeUndefined();
-    expect(domainOf({})).toBeUndefined();
-    expect(domainOf(undefined)).toBeUndefined();
-  });
-});
-
 describe("domainOfGrant", () => {
   const grant = (fields: Partial<GrantRecord>): GrantRecord => ({
     custody: "c1",
@@ -38,12 +29,7 @@ describe("domainOfGrant", () => {
     expiresAt: "never" as const,
   });
 
-  it("reads the profile first, then a pre-profile grant's inline material", () => {
-    expect(
-      domainOfGrant(
-        grant({ profile: { domain: "feishu" }, credential: inline({ domain: "lark" }) }),
-      ),
-    ).toBe("feishu");
+  it("reads the credential", () => {
     expect(domainOfGrant(grant({ credential: inline({ appId: "a", domain: "lark" }) }))).toBe(
       "lark",
     );

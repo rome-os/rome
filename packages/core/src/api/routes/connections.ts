@@ -281,7 +281,7 @@ function buildConnectionView(
     ...(descriptor?.added && descriptor.adapter
       ? {
           host: descriptor.added.host,
-          accountHost: new URL(addressOf(descriptor, conn.profile)).host,
+          accountHost: new URL(addressOf(descriptor, conn.account)).host,
           about: { lines: [...descriptor.added.lets] },
         }
       : {}),

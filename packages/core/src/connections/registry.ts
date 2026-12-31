@@ -34,6 +34,7 @@ import {
   reachedAccount,
   renewedGrant,
   sameAccount,
+  toPersisted,
 } from "./connection.js";
 import type { ConnectionEventHandler } from "./events.js";
 import type { ConnectionRecord, ConnectionsRepository } from "./repository.js";
@@ -93,7 +94,7 @@ export type SetupAdmission =
 export interface HeldGrant {
   readonly connectionId: ConnectionId;
   readonly material: SecretRecord;
-  readonly profile: ProfileRecord;
+  readonly account?: Account;
 }
 
 /** How {@link ConnectionRegistry.giveGrant} writes. */
@@ -459,7 +460,7 @@ export class ConnectionRegistry {
       const grant = await this.store.grantOf(id);
       if (!grant?.credential) continue;
       const { material } = fromPersisted(grant.credential);
-      held.push({ connectionId: id, material, profile: grant.profile ?? {} });
+      held.push({ connectionId: id, material, account: grant.account });
     }
     return held;
   }
@@ -711,7 +712,11 @@ export class ConnectionRegistry {
     }
     const account =
       registered && profile !== undefined ? accountIn(registered.descriptor, profile) : undefined;
-    const reaches = reachedAccount(connectionKind, { state: "authorized", profile, account });
+    const reaches = reachedAccount(connectionKind, {
+      state: "authorized",
+      credential: toPersisted(credential),
+      account,
+    });
     // A grant whose account is unknown may belong to any account of the kind, or
     // be one more. Only a connection addressed by id whose own
     // account is unknown too can take it.
@@ -780,7 +785,7 @@ export class ConnectionRegistry {
     // placeholder), the credential/profile, and the caller's participant.
     const origin = opts.origin?.();
     const from = origin ? { origin } : {};
-    const said = { profile, account, reaches };
+    const said = { account, reaches };
     const write = (tx: DrizzleTx) => {
       this.store.save(tx, { ...record, grant: grantValue });
       this.raise(
@@ -1301,7 +1306,7 @@ class ConnectionImpl implements Connection {
         this.connectionKind,
         Effect.flatMap(
           renewal(
-            () => access.renewAccess(cred, this.profile),
+            () => access.renewAccess(cred, this.account),
             this.registry.getBackoff().baseMs,
             () => this.machine.renewal === ticket,
           ),
@@ -1426,7 +1431,7 @@ class ConnectionImpl implements Connection {
     const takeBack = Effect.gen({ self: this }, function* () {
       const held = yield* Effect.promise(() => this.store.grantOf(this.id));
       if (!held?.credential) return;
-      yield* revokeAccess(fromPersisted(held.credential), held.profile ?? {});
+      yield* revokeAccess(fromPersisted(held.credential), held.account);
     });
     return Effect.andThen(
       ended,
@@ -1449,7 +1454,7 @@ class ConnectionImpl implements Connection {
       const held = yield* Effect.promise(() => this.store.grantOf(this.id));
       if (!held?.credential) return;
       const credential = fromPersisted(held.credential);
-      const address = addressOf(descriptor, held.profile ?? {});
+      const address = addressOf(descriptor, held.account);
       yield* end(this.id, (ask) =>
         Effect.acquireUseRelease(
           Effect.sync(() => adapter.createClient(address, credential, this.id)),
@@ -1625,7 +1630,7 @@ class ConnectionImpl implements Connection {
     const { descriptor } = this;
     if (kind === "messaging") return this.messaging!.createClient(credential, kit);
     return descriptor.adapter
-      ? descriptor.adapter.createClient(addressOf(descriptor, this.profile), credential, this.id)
+      ? descriptor.adapter.createClient(addressOf(descriptor, this.account), credential, this.id)
       : descriptor.capabilities!.actor!.build(credential, kit);
   }
 
@@ -1809,8 +1814,7 @@ class ConnectionImpl implements Connection {
   private makeKit(grantEpoch: string | null): RuntimeKit {
     return {
       connectionId: this.id,
-      accountId: this.account?.id ?? null,
-      profile: this.profile,
+      account: this.account,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),
       privateState: {
