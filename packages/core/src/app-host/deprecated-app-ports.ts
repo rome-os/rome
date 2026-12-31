@@ -21,6 +21,7 @@ import type {
   PolicyEngine,
 } from "@rome-os/app-runtime";
 import { renameGuardianIn } from "../access/application/members.js";
+import { OLDER_ACTIONS } from "../apps/actions/older-actions.js";
 import type { RomeAppRuntimeServices } from "../apps/context.js";
 import type { ConnectionKindOfChannel } from "../db/repositories/channel-records.js";
 import type { DrizzleDb } from "../db/index.js";
@@ -236,11 +237,9 @@ export function deprecatedRepositoriesFor(
   };
 }
 
-/** The Connector's actions that only pass a call on to core. */
-const FORWARDERS = new Set([
-  "connector:connector_github_subscribe",
-  "connector:connector_github_unsubscribe",
-]);
+/** The app whose older actions pass a call on to core's. Its own call is not
+ *  counted: an app that called the Connector is counted there. */
+const FORWARDER = "connector";
 
 /**
  * A `RomeAppRuntimeServices.forApp` over `services`: app `appId`'s
@@ -253,7 +252,7 @@ export function deprecatedPortsFor(
 ): NonNullable<RomeAppRuntimeServices["forApp"]> {
   return (appId) => ({
     onRunAction(name) {
-      if (FORWARDERS.has(name)) report(appId, name);
+      if (appId !== FORWARDER && OLDER_ACTIONS.has(name)) report(appId, name);
     },
     repositories: deprecatedRepositoriesFor(services.repositories, appId, report),
     // Each turn the app starts takes its tier from who is behind it

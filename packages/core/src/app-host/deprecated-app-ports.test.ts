@@ -314,7 +314,7 @@ export function createHook(deps) {
   });
 });
 
-it("reports an app that runs a Connector action which only passes the call on to core", async () => {
+it("reports an app that runs an older GitHub subscribe action, once when the Connector passes it on", async () => {
   const { uses, report } = recordedUses();
   const ran: string[] = [];
   const services = {
@@ -329,13 +329,24 @@ it("reports an app that runs a Connector action which only passes the call on to
     repositories: { settings: { get: async () => null, set: async () => {} } },
   } as unknown as RomeAppRuntimeServices;
   services.forApp = deprecatedPortsFor(services, report);
-  const context = createRomeAppContext(startedApp("code-review", "/nowhere"), services);
+  const app = createRomeAppContext(startedApp("code-review", "/nowhere"), services);
+  const connector = createRomeAppContext(startedApp("connector", "/nowhere"), services);
+  const target = { repo: "acme/widgets" };
 
-  await context.runAction("connector:connector_github_subscribe", { repo: "acme/widgets" });
-  await context.runAction("core:github_unsubscribe", { repo: "acme/widgets" });
+  await app.runAction("connector:connector_github_subscribe", target);
+  await connector.runAction("core:github_subscribe", target);
+  await app.runAction("connector:connector_github_unsubscribe", target);
+  await app.runAction("core:github_subscribe", target);
+  await app.runAction("core:github_unsubscribe", target);
+  await app.runAction("core:composio", {});
 
-  expect(ran).toHaveLength(2);
-  expect(uses).toEqual([["code-review", "connector:connector_github_subscribe"]]);
+  expect(ran).toHaveLength(6);
+  expect(uses).toEqual([
+    ["code-review", "connector:connector_github_subscribe"],
+    ["code-review", "connector:connector_github_unsubscribe"],
+    ["code-review", "core:github_subscribe"],
+    ["code-review", "core:github_unsubscribe"],
+  ]);
 });
 
 describe("a channel-message hook's deprecated uses", () => {
