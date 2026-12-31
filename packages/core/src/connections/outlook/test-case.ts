@@ -22,7 +22,6 @@ export const outlookCase: ServiceCase = {
     invalid: { from: "first@example.com", to: [], subject: "s", body: "hi" },
   },
   connectWith: "connect_service",
-  // Those that named a connection are in tools.test.ts.
   answers: () => Response.json({ mail: address("first"), value: [] }),
   refusesSignIn: () => Response.json({ error: { code: "x" } }, { status: 401 }),
   isFrom: ({ headers }, which) => headers.get("authorization") === `Bearer token-${which}`,

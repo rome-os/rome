@@ -87,7 +87,6 @@ function harness(
         };
       },
     },
-    capabilities: {},
   };
   const registry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(db),

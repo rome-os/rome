@@ -13,7 +13,7 @@ import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-o
 import type * as connections from "./messaging/message.js";
 import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
 import { Deferred, Effect, type Scope } from "effect";
-import type { ServiceClient } from "./service-adapter.js";
+import { followNothing, type ServiceAdapter, type ServiceClient } from "./service-adapter.js";
 import { actOf } from "./actor/act.js";
 import { type CredentialCopies, keepCopies } from "./credential-copies.js";
 import type { ConnectionRegistry } from "./registry.js";
@@ -27,7 +27,6 @@ import { receiveOn, settled } from "./actor/messaging-client.js";
 import type {
   Account,
   Act,
-  Actor,
   AuthScheme,
   ConnectionDescriptor,
   Credential,
@@ -35,8 +34,6 @@ import type {
   LiveMessagingClient,
   MailboxDelivery,
   MailboxRead,
-  OperationCall,
-  OperationResult,
   OutgoingMessage,
   ProfileRecord,
   RuntimeKit,
@@ -250,43 +247,44 @@ function answering<T extends object>(target: T): Answering<T> {
   }) as Answering<T>;
 }
 
-/** `actor` as its callers use it, with its stop, for a test without a registry. */
-export function acting(actor: Actor & Partial<ServiceClient>): Act & { stop(): Promise<void> } {
-  return { ...actOf(actor, (call) => call()), stop: async () => settled(actor.close) };
+/** `client` as its callers use it, with its stop, for a test without a registry. */
+export function acting(client: ServiceClient): Act & { stop(): Promise<void> } {
+  return { ...actOf(client, (call) => call()), stop: async () => settled(client.close) };
 }
 
 // Fake Actor
 
 export interface FakeActorState {
-  invocations: Array<{ call: OperationCall; cred: Credential }>;
-  /** If set, the next invoke() call will throw this error (then clear). */
-  nextInvokeError: Error | null;
+  calls: Array<{ name: string; cred: Credential }>;
+  /** If set, the next call will throw this error (then clear). */
+  nextCallError: CredentialRejected | null;
   stopCount: number;
 }
 
-export interface FakeActor extends Actor {
+export interface FakeActor extends ServiceClient {
   readonly state: FakeActorState;
 }
 
 export function makeFakeActor(cred: Credential): FakeActor {
   const state: FakeActorState = {
-    invocations: [],
-    nextInvokeError: null,
+    calls: [],
+    nextCallError: null,
     stopCount: 0,
   };
 
   const actor: FakeActor = {
     state,
-    invoke: (call: OperationCall): Effect.Effect<OperationResult, Error> =>
+    callTool: (name) =>
       Effect.suspend(() => {
-        if (state.nextInvokeError !== null) {
-          const err = state.nextInvokeError;
-          state.nextInvokeError = null;
+        if (state.nextCallError !== null) {
+          const err = state.nextCallError;
+          state.nextCallError = null;
           return Effect.fail(err);
         }
-        state.invocations.push({ call, cred });
-        return Effect.succeed({ ok: true });
+        state.calls.push({ name, cred });
+        return Effect.succeed({ content: [] });
       }),
+    followEvents: followNothing,
     close: Effect.sync(() => {
       state.stopCount++;
     }),
@@ -531,12 +529,31 @@ export function makePasteTalk(
   return { descriptor, messaging, talkerFactory, validCredential };
 }
 
+/** A service with no tools, whose clients are `actors`' and whose access is `scheme`'s. */
+export const fakeService = (
+  actors: Pick<FakeActorFactory, "build">,
+  scheme: AuthScheme,
+): Pick<
+  Extract<ConnectionDescriptor, { adapter: ServiceAdapter }>,
+  "adapter" | "serviceId" | "address"
+> => ({
+  serviceId: "fake-service",
+  address: "https://service.example",
+  adapter: {
+    requestAccess: scheme.setup ?? (() => Effect.die("no setup")),
+    renewAccess: (_address, credential) => scheme.renew(credential),
+    tools: () => [],
+    events: () => [],
+    createClient: (_address, credential) => actors.build(credential),
+  },
+});
+
 // Descriptor: botAll (discord-like)
 //
 // One pasted grant "bot" → talker + actor.
 
 export interface BotAllFixture {
-  descriptor: OwnKind;
+  descriptor: ConnectionDescriptor;
   /** Registered with the descriptor. */
   messaging: MessagingAdapter;
   talkerFactory: FakeTalkerFactory;
@@ -552,19 +569,12 @@ export function makeBotAll(): BotAllFixture {
 
   const botScheme = pasted();
 
-  const descriptor: OwnKind = {
+  const descriptor: ConnectionDescriptor = {
     connectionKind: "fake-discord",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
     grant: "bot",
-    auth: botScheme,
-    capabilities: {
-      actor: {
-        build(cred) {
-          return actorFactory.build(cred);
-        },
-      },
-    },
+    ...fakeService(actorFactory, botScheme),
   };
 
   const botCredential = (): Credential => ({
@@ -586,7 +596,7 @@ export function makeBotAll(): BotAllFixture {
 // Used to test: renew-once-then-degrade, and re-authorize after degrade.
 
 export interface RenewableActFixture {
-  descriptor: OwnKind;
+  descriptor: ConnectionDescriptor;
   actorFactory: FakeActorFactory;
   userScheme: FakeRenewableScheme;
   /** Valid credential for the "user" grant. */
@@ -599,19 +609,12 @@ export function makeRenewableAct(opts?: { successCount?: number }): RenewableAct
     successCount: opts?.successCount ?? 1,
   });
 
-  const descriptor: OwnKind = {
+  const descriptor: ConnectionDescriptor = {
     connectionKind: "fake-github",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
     grant: "user",
-    auth: userScheme,
-    capabilities: {
-      actor: {
-        build(cred) {
-          return actorFactory.build(cred);
-        },
-      },
-    },
+    ...fakeService(actorFactory, userScheme),
   };
 
   const userCredential = (): Credential => ({
@@ -688,7 +691,6 @@ export function makeCopiedGrant(opts?: { successCount?: number }): CopiedGrantFi
       email: undefined,
       avatarUrl: undefined,
     }),
-    capabilities: {},
   };
 
   const userCredential = (): Credential => ({

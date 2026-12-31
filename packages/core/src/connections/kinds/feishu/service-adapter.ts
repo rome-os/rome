@@ -26,16 +26,12 @@ export function feishuServiceAdapter(
     ...access,
     tools: () => tools,
     events: () => [],
-    createClient(address, { material }) {
+    createClient(_address, { material }) {
       const app = material as unknown as FeishuAppMaterial;
       const closed = Deferred.makeUnsafe<never, NoAnswer>();
       return {
         callTool: callerOf(tools, {
-          request: requestAs(
-            // A profile from before Rome stored the domain gives no sure address.
-            app.domain ? addressOf(app.domain) : address,
-            app,
-          ),
+          request: requestAs(addressOf(app.domain), app),
           closed: Deferred.await(closed),
         }),
         followEvents: followNothing,

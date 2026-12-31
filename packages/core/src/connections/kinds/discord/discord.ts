@@ -438,6 +438,14 @@ export class DiscordAdapter {
    * REST manager. This boundary pins the path to Discord API v10, rejects
    * caller-owned auth headers, and returns only serializable safe response data. */
   async executeApiRequest(request: ConnectionApiRequest): Promise<ConnectionApiResult> {
+    if (this.stopped) {
+      return {
+        error: {
+          type: "network",
+          message: "Rome is reconnecting to Discord. Try again shortly.",
+        },
+      };
+    }
     const path = normalizeDiscordEndpoint(request.path);
     for (const name of Object.keys(request.headers)) {
       if (isProtectedConnectionApiRequestHeader(name)) {

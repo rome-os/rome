@@ -87,7 +87,7 @@ describe("registry faults", () => {
     const fx = makeRenewableAct();
     let unavailable = true;
     let calls = 0;
-    fx.descriptor.auth.renew = renewsWith(async () => {
+    fx.userScheme.renew = renewsWith(async () => {
       calls++;
       if (unavailable) throw new Error("Cloud is offline");
       return { material: { token: "renewed" }, expiresAt: new Date(Date.now() + 3600_000) };
@@ -104,10 +104,8 @@ describe("registry faults", () => {
     expect(calls).toBe(4);
     expect(conn.auth.grants().user).toBe("authorized");
     for (let attempt = 1; attempt <= 2; attempt++) {
-      fx.actorFactory.instances.at(-1)!.state.nextInvokeError = new CredentialRejected();
-      await expect(conn.act!.invoke({ operation: "read" })).rejects.toBeInstanceOf(
-        CredentialRejected,
-      );
+      fx.actorFactory.instances.at(-1)!.state.nextCallError = new CredentialRejected();
+      await expect(conn.act!.callTool("read", {})).rejects.toBeInstanceOf(CredentialRejected);
       await until(() => calls === 4 + 4 * attempt);
       await flush();
       expect(conn.auth.grants().user).toBe("authorized");
@@ -212,9 +210,9 @@ describe("registry faults", () => {
 
       // First rejection: renew succeeds → epoch rebuilt with NEW credential.
       const boom = new CredentialRejected({ grant: "user" });
-      firstActor.state.nextInvokeError = boom;
+      firstActor.state.nextCallError = boom;
       // The caller sees the ORIGINAL error rethrown.
-      await expect(act.invoke({ operation: "op-1" })).rejects.toBe(boom);
+      await expect(act.callTool("op-1", {})).rejects.toBe(boom);
       await flush();
 
       // A new actor was built (epoch rebuilt); teardown stopped the old actor's
@@ -230,20 +228,20 @@ describe("registry faults", () => {
       // The new actor was built with the RENEWED material, not the original.
       // renew() hands out { token: "renewed-<n>" }; grant'd/imported was
       // "initial-user-token". Assert the build creds differ from the original.
-      const newCred = secondActor.state.invocations; // not yet invoked
+      const newCred = secondActor.state.calls; // not yet invoked
       expect(newCred.length).toBe(0);
       // Inspect the creds the second actor was constructed with via a probe call.
       const probe = conn.act as Act;
-      await probe.invoke({ operation: "probe" });
-      const usedMaterial = secondActor.state.invocations[0]?.cred.material;
+      await probe.callTool("probe", {});
+      const usedMaterial = secondActor.state.calls[0]?.cred.material;
       expect(typeof usedMaterial).toBe("object");
       expect((usedMaterial as Record<string, string>).token).toMatch(/^renewed-/);
       expect((usedMaterial as Record<string, string>).token).not.toBe("initial-user-token");
 
       // Second rejection: renewed flag is set (renewsRemaining now 0) → degrade.
       const boom2 = new CredentialRejected({ grant: "user" });
-      secondActor.state.nextInvokeError = boom2;
-      await expect(probe.invoke({ operation: "op-2" })).rejects.toBe(boom2);
+      secondActor.state.nextCallError = boom2;
+      await expect(probe.callTool("op-2", {})).rejects.toBe(boom2);
       await flush();
 
       expect(conn.auth.grants().user).toBe("degraded");
@@ -290,9 +288,9 @@ describe("registry faults", () => {
       process.on("unhandledRejection", onRejection);
       try {
         const boom = new CredentialRejected({ grant: "user" });
-        actor.state.nextInvokeError = boom;
+        actor.state.nextCallError = boom;
         // The caller still sees the original error rethrown synchronously.
-        await expect(act.invoke({ operation: "op" })).rejects.toBe(boom);
+        await expect(act.callTool("op", {})).rejects.toBe(boom);
         // Let the async degrade flow (whose ledger write throws) settle, plus a
         // microtask turn so any missing .catch would surface as unhandled.
         await flush();
@@ -318,8 +316,8 @@ describe("registry faults", () => {
       const actor2 = fx.actorFactory.instances.at(-1);
       if (!actor2) throw new Error("actor2 not built");
       const boom2 = new CredentialRejected({ grant: "user" });
-      actor2.state.nextInvokeError = boom2;
-      await expect(act.invoke({ operation: "op-2" })).rejects.toBe(boom2);
+      actor2.state.nextCallError = boom2;
+      await expect(act.callTool("op-2", {})).rejects.toBe(boom2);
       await flush();
       await flush();
 
@@ -384,8 +382,8 @@ describe("registry faults", () => {
       for (const operation of ["a", "b", "c"]) {
         const actor = fx.actorFactory.instances.at(-1);
         if (!actor) throw new Error("actor not built");
-        actor.state.nextInvokeError = new CredentialRejected({ grant: "user" });
-        await expect((conn.act as Act).invoke({ operation })).rejects.toBeInstanceOf(
+        actor.state.nextCallError = new CredentialRejected({ grant: "user" });
+        await expect((conn.act as Act).callTool(operation, {})).rejects.toBeInstanceOf(
           CredentialRejected,
         );
         await flush();
@@ -410,10 +408,8 @@ describe("registry faults", () => {
         if (token === "A") await parked;
         return { material: { token: `${token}+` }, expiresAt: new Date(Date.now() + 3_600_000) };
       };
-      registry.register({
-        ...fx.descriptor,
-        auth: { ...fx.descriptor.auth, renew: renewsWith(renew) },
-      });
+      fx.userScheme.renew = renewsWith(renew);
+      registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", {
         material: { token: "A" },
@@ -421,10 +417,8 @@ describe("registry faults", () => {
       });
       const actor = fx.actorFactory.instances.at(-1);
       if (!actor) throw new Error("actor not built");
-      actor.state.nextInvokeError = new CredentialRejected({ grant: "user" });
-      await expect((conn.act as Act).invoke({ operation: "a" })).rejects.toBeInstanceOf(
-        CredentialRejected,
-      );
+      actor.state.nextCallError = new CredentialRejected({ grant: "user" });
+      await expect((conn.act as Act).callTool("a", {})).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
       expect(asked).toEqual(["A"]);
 
@@ -452,10 +446,8 @@ describe("registry faults", () => {
         new Promise((resolve, reject) => {
           answers.push((answer) => (answer instanceof Error ? reject(answer) : resolve(answer)));
         });
-      registry.register({
-        ...fx.descriptor,
-        auth: { ...fx.descriptor.auth, renew: renewsWith(renew) },
-      });
+      fx.userScheme.renew = renewsWith(renew);
+      registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", {
         material: { token: "old" },
@@ -464,10 +456,8 @@ describe("registry faults", () => {
 
       const actor = fx.actorFactory.instances.at(-1);
       if (!actor) throw new Error("actor not built");
-      actor.state.nextInvokeError = new CredentialRejected({ grant: "user" });
-      await expect((conn.act as Act).invoke({ operation: "a" })).rejects.toBeInstanceOf(
-        CredentialRejected,
-      );
+      actor.state.nextCallError = new CredentialRejected({ grant: "user" });
+      await expect((conn.act as Act).callTool("a", {})).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
       expect(answers).toHaveLength(1);
 
@@ -527,7 +517,7 @@ describe("registry faults", () => {
   });
 
   // A talker reached through `useMessagingClient` reports a rejected credential the way
-  // `act.invoke` does: thrown or rejected, from `send` or from a feature.
+  // `act.callTool` does: thrown or rejected, from `send` or from a feature.
   describe("faults through useMessagingClient", () => {
     async function unlocked() {
       const registry = new ConnectionRegistry({ repository: makeLedger() });

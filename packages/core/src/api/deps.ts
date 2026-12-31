@@ -1,3 +1,4 @@
+import type { ConnectionApi } from "../apps/platform-requests.js";
 import type { AgentNameEvents } from "../app-host/agent-name-action.js";
 import type { AddedServices } from "../connections/added-services.js";
 import type { Connections } from "../connections/connection-layer/connections.js";
@@ -357,6 +358,8 @@ export interface ApiDeps {
   loginUsage: LoginUsageSink;
   /** Reports each listening session on a Rome Cloud transcription session. */
   transcriptionUsage?: TranscriptionUsageSink;
+  /** The REST API of each Discord bot the guardian brought, by its connection's id. */
+  discordApis?: ReadonlyMap<string, ConnectionApi>;
   /** Use-side registry. Present but with zero registered descriptors in
    *  this phase — later phases register real integrations and route through it. */
   connectionRegistry?: ConnectionRegistry;

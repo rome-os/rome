@@ -31,7 +31,7 @@ import type { ChannelRecordsRepository } from "../../db/repositories/channel-rec
 
 const log = createLogger("discord-cli-broker");
 
-type DiscordCliRouteDeps = Pick<ApiDeps, "connectionRegistry" | "setupManager"> & {
+type DiscordCliRouteDeps = Pick<ApiDeps, "connectionRegistry" | "discordApis" | "setupManager"> & {
   connections?: Pick<Connections, "callTool">;
   channelRecords?: Pick<ChannelRecordsRepository, "byId">;
 };
@@ -119,14 +119,13 @@ async function execute(
   let discordStatus: number | undefined;
   try {
     const { bot, candidates, includeNewAccount } = discordBotFor(deps, channel);
-    if (!bot?.act) return unavailableDiscordAuth(deps, candidates, includeNewAccount);
-    const result =
-      bot.connectionKind === DISCORD_APP_KIND
-        ? await callRomesBot(deps, request)
-        : ((await bot.act.invoke({
-            operation: "discord.api.request",
-            input: request,
-          })) as ConnectionApiResult);
+    const romes = bot?.connectionKind === DISCORD_APP_KIND;
+    const api = romes
+      ? (asked: ConnectionApiRequest) => callRomesBot(deps, asked)
+      : deps.discordApis?.get(bot?.id ?? "");
+    if (!bot?.isUnlocked("chat") || !api)
+      return unavailableDiscordAuth(deps, candidates, includeNewAccount);
+    const result = await api(request);
     if (result.error) return projectFailure(result);
 
     const responseEnvelope: DiscordBrokerEnvelope = {
@@ -237,7 +236,7 @@ function discordBotFor(
     return { bot: own, candidates: own ? [own] : [], includeNewAccount: false };
   }
   return {
-    bot: bots.find((bot) => bot.isUnlocked("act")) ?? bots[0],
+    bot: bots.find((bot) => bot.isUnlocked("chat")) ?? bots[0],
     candidates: null,
     includeNewAccount: true,
   };

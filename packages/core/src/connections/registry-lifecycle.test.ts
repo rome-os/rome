@@ -18,6 +18,7 @@ import {
   CredentialRejected,
   copying,
   makeCopiedGrant,
+  fakeService,
   makeFakeActor,
   makeFakeTalker,
   makePasteTalk,
@@ -27,7 +28,7 @@ import {
   takesBackWith,
 } from "./test-fixtures.js";
 import type { ConnectionsRepository } from "./repository.js";
-import type { Credential, RuntimeKit } from "./types.js";
+import type { AuthScheme, Credential, RuntimeKit } from "./types.js";
 
 // Ledger factory — a fresh drizzle-backed ledger per test
 
@@ -132,15 +133,12 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
   it("builds the client on the scopes the grant had when a renewal names none", async () => {
     const { db, close } = createTestDb();
     try {
-      const { descriptor } = makeRenewableAct({ successCount: 1 });
+      const { descriptor, actorFactory } = makeRenewableAct({ successCount: 1 });
       const built: Credential[] = [];
-      descriptor.capabilities = {
-        actor: {
-          build: (credential) => {
-            built.push(credential);
-            return makeFakeActor(credential);
-          },
-        },
+      const build = actorFactory.build;
+      actorFactory.build = (credential) => {
+        built.push(credential);
+        return build(credential);
       };
       const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
       registry.register(descriptor);
@@ -261,18 +259,17 @@ describe("Scenario 13 — a capability's own state", () => {
     const { ledger, close } = makeLedger();
     try {
       const kits: RuntimeKit[] = [];
-      const { descriptor } = makeRenewableAct({ successCount: 1 });
-      const actor = descriptor.capabilities!.actor!;
-      descriptor.capabilities = {
-        actor: {
-          build(cred, kit) {
-            kits.push(kit);
-            return actor.build(cred, kit);
-          },
-        },
-      };
+      const { descriptor } = makeCopiedGrant({ successCount: 1 });
       const registry = new ConnectionRegistry({ repository: ledger });
-      registry.register(descriptor);
+      registry.register(descriptor, {
+        messaging: uncheckedAdapter({
+          features: [],
+          createClient(cred, kit) {
+            kits.push(kit);
+            return makeFakeTalker(cred);
+          },
+        }),
+      });
       const conn = await registry.connect(descriptor.connectionKind);
       await registry.giveGrant(conn.connectionKind, conn.id, "user", {
         material: { token: "expiring" },
@@ -955,30 +952,33 @@ describe("disconnect takes back access at the platform", () => {
     }
   });
 
+  function serviceTakenBackBy(takeBack: () => Promise<void>, scheme: AuthScheme, stop: () => void) {
+    const build = (cred: Credential) => ({ ...makeFakeActor(cred), close: Effect.sync(stop) });
+    const { adapter, ...service } = fakeService({ build }, scheme);
+    const revokeAccess = () => Effect.promise(takeBack);
+    return { ...service, auth: undefined, adapter: { ...adapter, revokeAccess } };
+  }
+
   async function withTransport(
     stop: () => Promise<void>,
     events: string[],
     actorStop?: () => void,
   ) {
     const { ledger, close } = makeLedger();
-    const { descriptor, userCredential } = makeCopiedGrant();
+    const { descriptor, userScheme, userCredential } = makeCopiedGrant();
     const registry = new ConnectionRegistry({
       repository: ledger,
       backoff: { baseMs: 1, maxMs: 1 },
     });
+    const takeBack = async () => {
+      events.push("taken back");
+    };
     registry.register(
       {
         ...descriptor,
-        capabilities: actorStop
-          ? {
-              actor: {
-                build: (cred) => ({ ...makeFakeActor(cred), close: Effect.sync(actorStop) }),
-              },
-            }
-          : {},
-        onDisconnect: takesBackWith(async () => {
-          events.push("taken back");
-        }),
+        ...(actorStop
+          ? serviceTakenBackBy(takeBack, userScheme, actorStop)
+          : { onDisconnect: takesBackWith(takeBack) }),
       },
       {
         messaging: uncheckedAdapter({

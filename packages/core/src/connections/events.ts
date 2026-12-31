@@ -16,12 +16,11 @@ export interface ConnectionRef {
  *  it, so whatever another context records for it commits or rolls back with
  *  the connection.
  *
- *  - `connected`: the connection was saved for the first time. `profile`,
- *    `account` and `reaches` are the grant's, and absent when it was minted holding no grant;
- *    `granted` says it holds one. `origin` is where the connect started,
+ *  - `connected`: the connection was saved for the first time. `account` and `reaches`
+ *    are the grant's, and absent when it was minted holding no grant; `granted` says it holds one. `origin` is where the connect started,
  *    when the grant came from a setup.
  *  - `fixed`: a grant replaced the grant of a connection that already
- *    existed. `profile`, `account`, `reaches` and `origin` as for `connected`.
+ *    existed. `account`, `reaches` and `origin` as for `connected`.
  *  - `broken`: the platform stopped accepting the grant. The connection keeps
  *    its account, and Rome neither hears nor speaks through it until a fix.
  *  - `revoked`: the connection's grant was revoked, so it reaches no account
