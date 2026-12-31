@@ -21,7 +21,7 @@ async function connected() {
   const fx = makePasteTalk();
   registry.register(fx.descriptor, fx);
   const conn = await registry.connect("fake-telegram");
-  await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+  await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
   return { registry, fx, conn };
 }
 
@@ -40,7 +40,7 @@ describe("connection state", () => {
     await flush();
     expect(conn.state()).toBe("broken");
 
-    await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+    await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
     expect(conn.state()).toBe("working");
   });
 

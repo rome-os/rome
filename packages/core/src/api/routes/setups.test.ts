@@ -60,8 +60,10 @@ const setupFn: SetupFn = (interact) =>
     }
     interact.show({ title: "Almost there", body: ["Verifying…"], progress: true });
     return {
-      credential: { material: { token }, expiresAt: "never" },
-      account: { id: token, name: "rome", handle: "rome" },
+      access: {
+        credential: { material: { token }, expiresAt: "never" },
+        account: { id: token, name: "rome", handle: "rome" },
+      },
       summary: { title: "Connected", body: ["Your bot is live."] },
     };
   });
@@ -648,7 +650,7 @@ describe("a new connection of a connected kind", () => {
 // OAuth cutover (#1611): the Rome Cloud-brokered `redirect` mechanic
 // end-to-end through the generic surface — start suspends at `awaiting-redirect`
 // (broker authorize URL), `POST /setups/return` resumes the coroutine correlated
-// by the `state` param, the redeem runs in a `ctx.step`, and the terminal
+// by the `state` param, the redeem runs in a `person.step`, and the terminal
 // grant is the single durable write. Plus the return-leg edge cases the
 // spike called out: double-delivery, return-after-cancel, unknown/expired state,
 // denied consent.
@@ -917,7 +919,7 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
     });
     const { json } = await startOAuth(app);
     const ret = await deliverReturn(app, { state: "st-oauth-1", handoff: "h1" });
-    // The redeem runs in a ctx.step, so the return resolves at `presenting`; the
+    // The redeem runs in a person.step, so the return resolves at `presenting`; the
     // failure surfaces on the next poll.
     expect(ret.status).toBe(200);
     await rs.waitFor(

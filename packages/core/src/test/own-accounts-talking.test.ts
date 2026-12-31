@@ -125,8 +125,10 @@ beforeEach(async () => {
     await registry.giveGrant(
       KIND,
       undefined,
-      { material: telegramUserMaterialFromSettings(settings), expiresAt: "never" },
-      { id: userId, name: userId },
+      {
+        credential: { material: telegramUserMaterialFromSettings(settings), expiresAt: "never" },
+        account: { id: userId, name: userId },
+      },
       { newConnection: true },
     );
   }

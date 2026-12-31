@@ -89,7 +89,8 @@ export function describeMessagingAdapter(
       close();
     });
 
-    const signIn = () => registry.giveGrant(kind, connectionId, on.credential, on.account);
+    const signIn = () =>
+      registry.giveGrant(kind, connectionId, { credential: on.credential, account: on.account });
     const say = (text: string) => on.say!(text, { registry, connectionId });
 
     it("has exactly the features it names, each whole, also before the sign-in", async () => {

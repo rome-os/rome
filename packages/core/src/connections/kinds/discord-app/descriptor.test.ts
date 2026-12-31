@@ -104,13 +104,13 @@ describe("Rome's Discord bot connection", () => {
       ...people,
     });
     const grant = await runSetup(setup);
-    expect(grant.credential.material).toEqual({
+    expect(grant.access.credential.material).toEqual({
       depositKey: "key-1",
       botId: "1",
       botUsername: "Rome",
     });
-    expect(grant.account).toEqual({ id: "1", name: "Rome", displayName: "Rome" });
-    expect(grant.noSignIn).toBe(true);
+    expect(grant.access.account).toEqual({ id: "1", name: "Rome", displayName: "Rome" });
+    expect(grant.access.noSignIn).toBe(true);
   });
 
   it("says why it cannot connect yet, in the guardian's words", async () => {

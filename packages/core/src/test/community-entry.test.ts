@@ -151,8 +151,10 @@ describe("an account nobody holds, through the Slack app connection", () => {
     ports.inbound.subscribe(async (event) => heard(event));
     const connection = await registry.connect(SLACK_APP_KIND);
     await registry.giveGrant(connection.connectionKind, connection.id, {
-      material: { teamId: TEAM, botUserId: BOT, depositKey: DEPOSIT_KEY },
-      expiresAt: "never",
+      credential: {
+        material: { teamId: TEAM, botUserId: BOT, depositKey: DEPOSIT_KEY },
+        expiresAt: "never",
+      },
     });
     let seq = 0;
     return async (user: string, installation: string) => {

@@ -56,9 +56,6 @@ export function isDiscordAuthError(err: unknown): boolean {
  *  index.ts where the services exist. */
 export interface DiscordDeps {
   chatSettings: ChatSettingsPort;
-  /** The bot a connection is signed in to, or undefined for one whose bot
-   *  is not known. */
-  botOf: (connectionId: string) => string | undefined;
   /** The commands a Connection's bot offers as slash commands. Absent, it
    *  offers none. */
   commandsOf?: (connectionId: string) => Commands;
@@ -101,16 +98,15 @@ const noNewBot = () =>
   Effect.fail(new Error(`${LABEL} is deprecated, so Rome connects no new one.`));
 
 export function makeDiscordSetup(deps: {
-  botOf: DiscordDeps["botOf"];
   probeBotIdentity: (
     token: string,
     signal?: AbortSignal,
   ) => Promise<{ botId: string; botUsername: string }>;
 }): SetupFn {
-  return Effect.fnUntraced(function* (interact, ctx) {
-    if (!ctx.connectionId) return yield* noNewBot();
+  return Effect.fnUntraced(function* (person, on) {
+    if (!on.again) return yield* noNewBot();
     const { token, identity } = yield* askUntil(
-      interact,
+      person,
       {
         instructions:
           "Create a Discord bot in the Developer Portal, invite it to your server, then paste its token below.",
@@ -144,12 +140,14 @@ export function makeDiscordSetup(deps: {
           Effect.map((identity) => ({ token, identity })),
         ),
     );
-    const held = deps.botOf(ctx.connectionId);
+    const held = on.again.account.id;
     if (held && held !== identity.botId) return yield* noNewBot();
 
     return {
-      credential: { material: { token }, expiresAt: "never" },
-      account: { id: identity.botId, name: identity.botUsername, handle: identity.botUsername },
+      access: {
+        credential: { material: { token }, expiresAt: "never" },
+        account: { id: identity.botId, name: identity.botUsername, handle: identity.botUsername },
+      },
       summary: {
         title: "Discord connected",
         body: [
@@ -176,9 +174,7 @@ function snapshotCursor(cursor: string | undefined): { token: string; offset: st
  * dependencies (settings repo, agent lister) so the wire stage can thread them
  * from index.ts where the repos exist.
  */
-export function makeDiscordDescriptor(
-  deps: Pick<DiscordDeps, "botOf" | "probeBotIdentity">,
-): Service {
+export function makeDiscordDescriptor(deps: Pick<DiscordDeps, "probeBotIdentity"> = {}): Service {
   const probeBotIdentity = deps.probeBotIdentity ?? pingDiscordIdentity;
 
   return {
@@ -190,7 +186,7 @@ export function makeDiscordDescriptor(
       "The guardian's own Discord bot. Reads channels and sends messages as that bot, only in the servers and direct messages it is in.",
     // Finished on the dashboard: its setup asks for the bot's token in a form.
     finishesOn: "web",
-    signIn: makeDiscordSetup({ probeBotIdentity, botOf: deps.botOf }),
+    signIn: makeDiscordSetup({ probeBotIdentity }),
     // Only the guardian can give a new token.
     renew: guardianOnly,
   };

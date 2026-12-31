@@ -13,8 +13,10 @@ describe("a setup of a kind Rome Cloud connects", () => {
       const session = new SetupSession({
         fn: throughRomeCloud(() =>
           Effect.succeed({
-            credential: { material: {}, expiresAt: "never" },
-            account: { id: "1", name: "Yu" },
+            access: {
+              credential: { material: {}, expiresAt: "never" },
+              account: { id: "1", name: "Yu" },
+            },
           }),
         ),
         commit: async () => {},

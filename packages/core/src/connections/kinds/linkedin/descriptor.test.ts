@@ -59,7 +59,7 @@ describe("connecting LinkedIn", () => {
   it("connects at once when the browser is signed in already", async () => {
     const { outcome, show, openLoginTab } = connect(() => signedIn);
     expect(await outcome).toMatchObject({
-      grant: { account: { id: "12345", displayName: "Ada" } },
+      grant: { access: { account: { id: "12345", displayName: "Ada" } } },
     });
     expect(show).not.toHaveBeenCalled();
     expect(openLoginTab).not.toHaveBeenCalled();
@@ -75,7 +75,7 @@ describe("connecting LinkedIn", () => {
     await advance(time, 5_000);
     answer = signedIn;
     await advance(time, 5_000);
-    expect(await outcome).toMatchObject({ grant: { account: { handle: "ada" } } });
+    expect(await outcome).toMatchObject({ grant: { access: { account: { handle: "ada" } } } });
     expect(probes).toHaveBeenCalledTimes(4);
   });
 

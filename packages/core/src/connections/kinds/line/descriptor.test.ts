@@ -122,12 +122,12 @@ describe("LINE setup", () => {
     const grant = await result;
     expect(errors).toEqual([undefined, "LINE didn't accept this Channel ID and secret."]);
     expect(apis[1]?.endpoint).toBe("https://relay.test/h/a.b/line/Ubot");
-    expect(grant.credential.material).toEqual({
+    expect(grant.access.credential.material).toEqual({
       channelId: "123",
       channelSecret: "right",
       botUserId: "Ubot",
     });
-    expect(grant.account).toEqual({
+    expect(grant.access.account).toEqual({
       id: "Ubot",
       name: "@rome",
       handle: "@rome",
@@ -238,8 +238,13 @@ describe("the LINE kind", () => {
       const connection = await registry.giveGrant(
         "line",
         undefined,
-        { material: { channelId: "1", channelSecret: "right", botUserId }, expiresAt: "never" },
-        { id: botUserId, name: botUserId, displayName: botUserId },
+        {
+          credential: {
+            material: { channelId: "1", channelSecret: "right", botUserId },
+            expiresAt: "never",
+          },
+          account: { id: botUserId, name: botUserId, displayName: botUserId },
+        },
         { newConnection: true },
       );
       nameOf.set(connection.id, botUserId);

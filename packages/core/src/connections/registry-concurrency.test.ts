@@ -66,18 +66,14 @@ describe("one connection: grants land in the order asked", () => {
     copying(registry, copies);
     const conn = await registry.connect("fake-telegram");
 
-    const first = registry.giveGrant(
-      conn.connectionKind,
-      conn.id,
-      { material: { token: "tok1" }, expiresAt: "never" },
-      { id: "1", name: "one", handle: "one" },
-    );
-    const second = registry.giveGrant(
-      conn.connectionKind,
-      conn.id,
-      { material: { token: "tok2" }, expiresAt: "never" },
-      { id: "1", name: "two", handle: "two" },
-    );
+    const first = registry.giveGrant(conn.connectionKind, conn.id, {
+      credential: { material: { token: "tok1" }, expiresAt: "never" },
+      account: { id: "1", name: "one", handle: "one" },
+    });
+    const second = registry.giveGrant(conn.connectionKind, conn.id, {
+      credential: { material: { token: "tok2" }, expiresAt: "never" },
+      account: { id: "1", name: "two", handle: "two" },
+    });
 
     await flush(); // the first grant's caller parks on its copies
     release();
@@ -111,8 +107,12 @@ describe("different groups: no connection waits for another", () => {
     const connA = await registry.connect("fake-telegram");
     const connB = await registry.connect("fake-signal");
 
-    const aGrant = registry.giveGrant(connA.connectionKind, connA.id, fx.validCredential());
-    const bGrant = registry.giveGrant(connB.connectionKind, connB.id, fx.validCredential());
+    const aGrant = registry.giveGrant(connA.connectionKind, connA.id, {
+      credential: fx.validCredential(),
+    });
+    const bGrant = registry.giveGrant(connB.connectionKind, connB.id, {
+      credential: fx.validCredential(),
+    });
 
     // Connection B's grant completes while A's is still parked.
     await bGrant;
@@ -152,15 +152,19 @@ describe("work beside the mailbox: a renewal holds up no turn", () => {
     );
     const conn = await registry.connect("fake-telegram");
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { token: "expiring" },
-      expiresAt: new Date(Date.now() + 1_000),
+      credential: {
+        material: { token: "expiring" },
+        expiresAt: new Date(Date.now() + 1_000),
+      },
     });
     void registry.renewExpiring(60_000);
     await flush();
 
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { token: "regranted" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "regranted" },
+        expiresAt: "never",
+      },
     });
     answer({ material: { token: "late" }, expiresAt: "never" });
     await flush();
@@ -170,8 +174,10 @@ describe("work beside the mailbox: a renewal holds up no turn", () => {
     });
 
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { token: "expiring again" },
-      expiresAt: new Date(Date.now() + 1_000),
+      credential: {
+        material: { token: "expiring again" },
+        expiresAt: new Date(Date.now() + 1_000),
+      },
     });
     void registry.renewExpiring(60_000);
     await flush();
@@ -205,8 +211,10 @@ describe("stopping: Rome finishes what runs and starts nothing", () => {
     );
     const conn = await registry.connect("fake-telegram");
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { token: "expiring" },
-      expiresAt: new Date(Date.now() + 1_000),
+      credential: {
+        material: { token: "expiring" },
+        expiresAt: new Date(Date.now() + 1_000),
+      },
     });
 
     let done = false;

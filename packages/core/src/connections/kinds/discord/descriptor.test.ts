@@ -125,7 +125,6 @@ function flush(): Promise<void> {
 }
 
 const deps = {
-  botOf: () => undefined,
   chatSettings: {} as never,
 };
 
@@ -547,7 +546,7 @@ describe("discord Talker fault mapping", () => {
 describeMessagingAdapter("discord", () => {
   let id = 0;
   return {
-    descriptor: makeDiscordDescriptor(deps),
+    descriptor: makeDiscordDescriptor(),
     messaging: discordMessaging(deps),
     credential: validCred(),
     account: { id: "bot-1", name: "rome", handle: "rome" },

@@ -52,6 +52,7 @@ function person({
                 return key === undefined ? Effect.never : Effect.succeed({ key });
               }),
             show: () => {},
+            step: (wait) => wait,
             redirect: (page) =>
               Effect.sync(() => {
                 pages.push(page);
@@ -59,8 +60,7 @@ function person({
               }),
           },
           {
-            step: (_label, wait) => wait,
-            renewing,
+            ...(renewing && { again: heldAccount({ material: {}, expiresAt: "never" }) }),
             refused,
             adding,
           },

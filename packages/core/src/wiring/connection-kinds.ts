@@ -91,21 +91,15 @@ export function registerBuiltinConnections(
   deps: BuiltinConnectionDeps,
 ): void {
   registry.register(makeTelegramDescriptor(), { messaging: telegramMessaging() });
-  registry.register(
-    makeDiscordDescriptor({
-      botOf: (connectionId) =>
-        registry.all().find(({ id }) => id === connectionId)?.account?.id ?? undefined,
+  registry.register(makeDiscordDescriptor(), {
+    // From before Rome had a Discord app of its own, which has the id now.
+    savedAs: "discord",
+    messaging: discordMessaging({
+      chatSettings: deps.chatSettings,
+      apis: deps.discordApis,
+      ...(deps.discordCommandsOf ? { commandsOf: deps.discordCommandsOf } : {}),
     }),
-    {
-      // From before Rome had a Discord app of its own, which has the id now.
-      savedAs: "discord",
-      messaging: discordMessaging({
-        chatSettings: deps.chatSettings,
-        apis: deps.discordApis,
-        ...(deps.discordCommandsOf ? { commandsOf: deps.discordCommandsOf } : {}),
-      }),
-    },
-  );
+  });
   registry.register(makeTelegramUserDescriptor(), { messaging: telegramUserMessaging() });
   if (deps.slackApp) {
     registry.register(makeSlackAppDescriptor(deps.slackApp), {

@@ -23,7 +23,7 @@
 // Provisioning is setup-driven: the grant carries a
 // near-degenerate setup — the guardian's Connect click confirms, the
 // coroutine provisions the `<slug>@romeos.cc` inbox via
-// `MailProvider.provision()` (get-or-create) inside `ctx.step`, and the
+// `MailProvider.provision()` (get-or-create) inside `person.step`, and the
 // terminal grant is the single ledger write. The first
 // Rome Cloud sign-in, and the first boot of an older seat that never had email,
 // make the same write without the click (`autoConnectEmail`).
@@ -39,7 +39,7 @@ import type { SetupFn } from "../../setup/types.js";
 import { Disconnected, GrantNotWanted } from "../../errors.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
-import type { Account, Credential } from "../../types.js";
+import type { Access } from "../../types.js";
 import { EMAIL_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 /** The grant material (grant table): exactly the
@@ -91,11 +91,8 @@ async function enableEmail(settings: EmailSetupSettings): Promise<void> {
   await settings.set(EMAIL_SETTINGS_KEY, { ...config, enabled: true });
 }
 
-/** The terminal grant of a provisioned inbox. */
-function inboxGrant(inbox: EmailInboxMaterial): {
-  credential: Credential;
-  account: Account;
-} {
+/** The access a provisioned inbox gives. */
+function inboxAccess(inbox: EmailInboxMaterial): Access {
   return {
     credential: {
       material: { address: inbox.address, inboundSecret: inbox.inboundSecret },
@@ -107,6 +104,7 @@ function inboxGrant(inbox: EmailInboxMaterial): {
       handle: inbox.address,
       email: inbox.address,
     },
+    noSignIn: true,
   };
 }
 
@@ -114,9 +112,9 @@ function inboxGrant(inbox: EmailInboxMaterial): {
  * Build the Email setup. Near-degenerate: the
  * guardian's Connect click is the confirmation, so the coroutine is linear:
  *   1. show the provisioning progress view,
- *   2. `ctx.step("provision")` — the Rome Cloud mail provision (get-or-create;
+ *   2. `person.step` — the Rome Cloud mail provision (get-or-create;
  *      a cancel interrupts the wait and leaves zero durable state),
- *   3. persist the pure-config settings row (see `emailGrant`),
+ *   3. persist the pure-config settings row (see `enableEmail`),
  *   4. return the terminal grant: the provisioned coordinates as the
  *      `inbox` material + the address as the account.
  *
@@ -130,22 +128,16 @@ export function makeEmailSetup(deps: {
   provision: () => Promise<EmailInboxMaterial>;
   settings: EmailSetupSettings;
 }): SetupFn {
-  return Effect.fnUntraced(function* (interact, ctx) {
-    interact.show({
+  return Effect.fnUntraced(function* (person) {
+    person.show({
       title: "Setting up your Rome Email",
       body: ["Provisioning your Rome email address…"],
       progress: true,
     });
-    const inbox = yield* ctx.step(
-      "provision",
-      promised(() => deps.provision()),
-    );
+    const inbox = yield* person.step(promised(() => deps.provision()));
     yield* promised(() => enableEmail(deps.settings));
-    const { credential, account } = inboxGrant(inbox);
     return {
-      credential,
-      account,
-      noSignIn: true,
+      access: inboxAccess(inbox),
       summary: {
         title: "Your Rome Email is connected",
         body: [`Your agent's address is ${inbox.address}.`],
@@ -161,9 +153,8 @@ export interface EmailAutoConnectRegistry {
   giveGrant(
     connectionKind: string,
     connectionId: string | undefined,
-    credential: Credential,
-    account: Account,
-    opts: { noSignIn: true; wanted: () => Promise<boolean> },
+    access: Access,
+    opts: { wanted: () => Promise<boolean> },
   ): Promise<unknown>;
 }
 
@@ -190,13 +181,11 @@ export async function autoConnectEmail(deps: {
     (await deps.settings.get(EMAIL_SETTINGS_KEY)) !== null;
   if (await hasHadEmail()) return false;
   const inbox = await deps.provision();
-  const { credential, account } = inboxGrant(inbox);
   try {
     // The provision ran outside the grant's turn, so the guardian can have
     // connected, and even removed, email meanwhile: checked again in the turn
     // the setup's grant runs in, which writes the settings row only then.
-    await deps.registry.giveGrant("email", undefined, credential, account, {
-      noSignIn: true,
+    await deps.registry.giveGrant("email", undefined, inboxAccess(inbox), {
       wanted: async () => {
         if (await hasHadEmail()) return false;
         await enableEmail(deps.settings);

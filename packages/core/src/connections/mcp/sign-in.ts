@@ -17,7 +17,7 @@ import {
 } from "@modelcontextprotocol/client";
 import { Effect } from "effect";
 import { askUntil } from "../setup/ask-until.js";
-import type { SetupContext, SetupInteraction } from "../setup/types.js";
+import type { Person, SignIn } from "../setup/types.js";
 import type { Credential } from "../types.js";
 import { keyCredential, oauthCredential } from "./credential.js";
 import { fetchUntil, tryServer, SignInAsked, whyNotConnected } from "./server.js";
@@ -92,8 +92,8 @@ class PageSignIn implements OAuthClientProvider {
  *  with a message the person reads. */
 export const signIn = (
   { address, returnTo }: SignInTarget,
-  interact: SetupInteraction,
-  ctx: Pick<SetupContext, "step" | "renewing"> & {
+  person: Person,
+  on: Pick<SignIn, "again"> & {
     /** The server refused what Rome had for this address. */
     refused?: boolean;
     /** Another account than the one Rome has there. */
@@ -102,12 +102,11 @@ export const signIn = (
 ): Effect.Effect<SignedIn, Error> => {
   const { host } = new URL(address);
   const unusable = (error: unknown) => new Error(whyNotConnected(host, error));
-  const read = (token?: string) => ctx.step("mcp-read", tryServer(address, token));
+  const read = (token?: string) => person.step(tryServer(address, token));
 
   /** One look at what the server or its authorization server says of a sign-in. */
   const discover = <A>(ask: (fetchFn: FetchLike) => Promise<A>) =>
-    ctx.step(
-      "mcp-discover",
+    person.step(
       Effect.tryPromise((signal) => ask(fetchUntil(signal))).pipe(Effect.timeout(SIGN_IN_LIMIT_MS)),
     );
 
@@ -135,7 +134,7 @@ export const signIn = (
           }),
         ),
         Effect.flatMap((found) =>
-          !found && unanswered > 0 && (ctx.renewing || ctx.adding)
+          !found && unanswered > 0 && (on.again || on.adding)
             ? Effect.fail(
                 new Error(`The sign-in at ${host} cannot be reached now. Try again later.`),
               )
@@ -175,8 +174,7 @@ export const signIn = (
     const failed = new Error(`The sign-in at ${host} could not be completed`);
     /** One leg of the sign-in: to the page, then from its code to the tokens. */
     const leg = (signIn: PageSignIn, returned: { authorizationCode?: string; iss?: string } = {}) =>
-      ctx.step(
-        "mcp-sign-in",
+      person.step(
         Effect.tryPromise({
           try: (signal) =>
             auth(signIn, {
@@ -208,7 +206,7 @@ export const signIn = (
     if (!registered) return null;
     if (!page.page) return yield* Effect.fail(failed);
 
-    const { code, iss, error } = yield* interact.redirect(page.page.href);
+    const { code, iss, error } = yield* person.redirect(page.page.href);
     if (error === "access_denied")
       return yield* Effect.fail(new Error(`The sign-in at ${host} was declined`));
     if (error || !code) return yield* Effect.fail(failed);
@@ -232,7 +230,7 @@ export const signIn = (
   });
 
   const byKey = askUntil(
-    interact,
+    person,
     {
       instructions: `${host} asks for a key, which it may call an API key or an access token. Look for it in the settings of your account there, or on the page that gave you the URL.`,
       instructionsNeeded: true,
@@ -252,7 +250,7 @@ export const signIn = (
     },
   );
 
-  const wantsSignIn = interact
+  const wantsSignIn = person
     .prompt({
       id: "added_service_sign_in",
       instructions:
@@ -288,7 +286,7 @@ export const signIn = (
       return (yield* byPage(server, open)) ?? (yield* byKey);
     }
     const server = yield* offered;
-    if (!server && ctx.adding)
+    if (!server && on.adding)
       return yield* Effect.fail(
         new Error(`${host} works without a sign-in, so it has no other account to add.`),
       );
@@ -298,8 +296,7 @@ export const signIn = (
         credential: keyCredential(),
         ...(offerUnknown ? {} : { open: true as const }),
       };
-    if (!(ctx.refused || ctx.adding || (yield* wantsSignIn)))
-      return { credential: keyCredential() };
+    if (!(on.refused || on.adding || (yield* wantsSignIn))) return { credential: keyCredential() };
     // No key here, as the server never asked for one.
     return (
       (yield* byPage(server)) ??

@@ -92,7 +92,7 @@ describe.each(
     registry.register(oauthDescriptor(provider), { savedAs: provider });
     const conn = await registry.connect(provider);
 
-    await registry.giveGrant(conn.connectionKind, conn.id, credential(material));
+    await registry.giveGrant(conn.connectionKind, conn.id, { credential: credential(material) });
     expect(conn.grantState()).toBe("authorized");
   });
 
@@ -102,7 +102,7 @@ describe.each(
     const registry = new ConnectionRegistry({ repository: ledger });
     registry.register(oauthDescriptor(provider), { savedAs: provider });
     const conn = await registry.connect(provider);
-    await registry.giveGrant(conn.connectionKind, conn.id, credential(material));
+    await registry.giveGrant(conn.connectionKind, conn.id, { credential: credential(material) });
 
     // Second registry over the SAME ledger: boot rehydration restores the grant.
     const registry2 = new ConnectionRegistry({ repository: ledger });
@@ -123,8 +123,10 @@ describe.each(
     // A bundle that carried an explicit expiry, now past (google's tokens
     // always do; github only if the provider ever sends one).
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material,
-      expiresAt: new Date(Date.now() - 60_000),
+      credential: {
+        material,
+        expiresAt: new Date(Date.now() - 60_000),
+      },
     });
     expect(conn.grantState()).toBe("authorized");
 
@@ -232,8 +234,10 @@ describe.each([
     });
     const conn = await registry.connect(provider);
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { accessToken: "shpat_old", refreshToken: "shprt_old" },
-      expiresAt: new Date(Date.now() + expiresInMs),
+      credential: {
+        material: { accessToken: "shpat_old", refreshToken: "shprt_old" },
+        expiresAt: new Date(Date.now() + expiresInMs),
+      },
     });
     return { registry, conn };
   }
@@ -371,15 +375,12 @@ describe.each([
     const renewal = registry.renewExpiring(10 * 60_000);
     await rs.waitFor(() => expect(refresh).toHaveBeenCalled());
     // ...and the guardian reconnects in the meantime.
-    const reconnect = registry.giveGrant(
-      provider,
-      conn.id,
-      {
+    const reconnect = registry.giveGrant(provider, conn.id, {
+      credential: {
         material: { accessToken: "shpat_reconnected", refreshToken: "shprt_reconnected" },
         expiresAt: new Date(Date.now() + 60 * 60_000),
       },
-      undefined,
-    );
+    });
     finishRefresh();
     await Promise.all([renewal, reconnect]);
 

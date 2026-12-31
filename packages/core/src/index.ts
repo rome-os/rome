@@ -958,11 +958,11 @@ async function main() {
     db,
     registry: connectionRegistry,
     access: {
-      signIn: (address, interact, ctx) =>
+      signIn: (address, person, on) =>
         signInToMcp(
           { address, returnTo: new URL("/callback", getInstanceOrigin()).href },
-          interact,
-          ctx,
+          person,
+          on,
         ),
       ...remoteMcp,
     },

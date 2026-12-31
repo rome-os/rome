@@ -59,12 +59,14 @@ describe("ConnectionStore", () => {
       });
       registry.register(makePasteTalk().descriptor);
       copying(registry, copies);
-      const conn = await registry.giveGrant("fake-telegram", undefined, credential);
+      const conn = await registry.giveGrant("fake-telegram", undefined, { credential });
       copies.nextSyncError = new Error("disk full");
 
       await registry.giveGrant("fake-telegram", conn.id, {
-        material: { token: "t2" },
-        expiresAt: "never",
+        credential: {
+          material: { token: "t2" },
+          expiresAt: "never",
+        },
       });
 
       expect(copies.clears).toBe(1);
@@ -82,7 +84,7 @@ describe("ConnectionStore", () => {
       });
       registry.register(makePasteTalk().descriptor);
       copying(registry, copies);
-      const conn = await registry.giveGrant("fake-telegram", undefined, credential);
+      const conn = await registry.giveGrant("fake-telegram", undefined, { credential });
 
       await registry.getRepository().update(conn.id, (current) => ({
         ...current,
@@ -104,7 +106,7 @@ describe("ConnectionStore", () => {
       });
       registry.register(makePasteTalk().descriptor);
       copying(registry, copies);
-      const conn = await registry.giveGrant("fake-telegram", undefined, credential);
+      const conn = await registry.giveGrant("fake-telegram", undefined, { credential });
       const store = registry.getRepository();
       const kept = await store.get(conn.id);
       if (!kept) throw new Error("not kept");
@@ -132,7 +134,7 @@ describe("ConnectionStore", () => {
       });
       registry.register(makePasteTalk().descriptor);
       copying(registry, copies);
-      const conn = await registry.giveGrant("fake-telegram", undefined, credential);
+      const conn = await registry.giveGrant("fake-telegram", undefined, { credential });
       expect(copies.syncs).toHaveLength(1);
 
       await registry.remove(conn.id);
@@ -173,7 +175,7 @@ describe("ConnectionStore", () => {
       });
       first.register(makePasteTalk().descriptor);
       copying(first, makeCopiesRecorder());
-      await first.giveGrant("fake-telegram", undefined, credential);
+      await first.giveGrant("fake-telegram", undefined, { credential });
 
       const second = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
@@ -185,7 +187,7 @@ describe("ConnectionStore", () => {
       await second.load();
 
       expect(second.find("fake-telegram")[0].grantState()).toBe("authorized");
-      const other = await second.giveGrant("other", undefined, credential);
+      const other = await second.giveGrant("other", undefined, { credential });
       await second.disconnect(other.id);
     } finally {
       db.close();
@@ -218,7 +220,10 @@ describe("ConnectionStore", () => {
       });
       first.register(makePasteTalk().descriptor);
       copying(first, makeCopiesRecorder());
-      await first.giveGrant("fake-telegram", undefined, credential, { id: "1", name: "1" });
+      await first.giveGrant("fake-telegram", undefined, {
+        credential,
+        account: { id: "1", name: "1" },
+      });
 
       const copies = makeCopiesRecorder();
       const second = new ConnectionRegistry({
@@ -249,13 +254,19 @@ describe("ConnectionStore", () => {
       for (const connectionKind of ["one", "two"])
         registry.register({ ...makePasteTalk().descriptor, id: connectionKind });
       copying(registry, copies, ["one", "two"]);
-      const first = await registry.giveGrant("one", undefined, credential, {
-        id: "1",
-        name: "one",
+      const first = await registry.giveGrant("one", undefined, {
+        credential,
+        account: {
+          id: "1",
+          name: "one",
+        },
       });
-      const second = await registry.giveGrant("two", undefined, credential, {
-        id: "2",
-        name: "two",
+      const second = await registry.giveGrant("two", undefined, {
+        credential,
+        account: {
+          id: "2",
+          name: "two",
+        },
       });
       const [one, two] = ["1", "2"].map((id) => ({ id, name: id === "1" ? "one" : "two" }));
       const [a, b] = [one, two].map((account) => ({ material: { token: "t" }, account }));

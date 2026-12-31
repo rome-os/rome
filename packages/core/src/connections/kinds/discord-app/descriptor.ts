@@ -126,28 +126,30 @@ function withGrant<A, E>(effect: Effect.Effect<A, E>) {
 /** Connect, with no form: the Worker starts depositing into this instance's
  *  mailbox. The card then offers Add server. */
 export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
-  return Effect.fnUntraced(function* (_interact, ctx) {
+  return Effect.fnUntraced(function* (person) {
     const depositUrl = yield* promised(() => deps.depositUrl());
     if (!depositUrl)
       return yield* Effect.fail(
         new Error("Rome can't receive Discord messages yet. Try again in a minute."),
       );
-    const connected = yield* ctx.step("discord-app-connect", deps.cloud.connect(depositUrl));
+    const connected = yield* person.step(deps.cloud.connect(depositUrl));
     return {
-      credential: {
-        material: {
-          depositKey: connected.depositKey,
-          botId: connected.botId,
-          botUsername: connected.botUsername,
-        } satisfies DiscordAppMaterial,
-        expiresAt: "never",
+      access: {
+        credential: {
+          material: {
+            depositKey: connected.depositKey,
+            botId: connected.botId,
+            botUsername: connected.botUsername,
+          } satisfies DiscordAppMaterial,
+          expiresAt: "never",
+        },
+        account: {
+          id: connected.botId,
+          name: connected.botUsername,
+          displayName: connected.botUsername,
+        },
+        noSignIn: true,
       },
-      account: {
-        id: connected.botId,
-        name: connected.botUsername,
-        displayName: connected.botUsername,
-      },
-      noSignIn: true,
       summary: {
         title: "Discord connected",
         body: ["Add Rome to a server you manage, then mention it there."],

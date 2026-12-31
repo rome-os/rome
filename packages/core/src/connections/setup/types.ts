@@ -2,11 +2,11 @@
 //
 // A setup is a server-owned coroutine that walks a guardian through
 // connecting one grant of one connection kind. Builders write one linear Effect
-// (`setup(interact, ctx)`) suspended at interaction points; the runtime runs
+// (`signIn(person, on)`) suspended at interaction points; the runtime runs
 // it and clients poll the resulting state. The verb set is
 // deliberately closed — `prompt` (blocking input), `show` (non-blocking
 // presentation), `redirect` (blocking hand-off out and back) — and every
-// external-event wait flows through `ctx.step` so clients see the setup working
+// external-event wait flows through `person.step` so clients see the setup working
 // and (later) journal replay can resurrect a setup across restarts.
 //
 // Content payloads are the HARD RULE: they are semantically complete
@@ -16,8 +16,7 @@
 
 import type { Effect, Scope } from "effect";
 import type { DrizzleTx } from "../../db/index.js";
-import type { ServiceTool } from "../service-adapter.js";
-import type { Account, Credential, Held } from "../types.js";
+import type { Access, Held } from "../types.js";
 
 /** One selectable option on a `SetupFormField`: a bare value or a `{ value, label }` pair. */
 export type SetupFormFieldOption = string | { value: string; label: string };
@@ -88,7 +87,7 @@ export interface SetupForm {
  * richer justifies a custom renderer rather than widening this schema.
  * `progress: true` flags a view the standard renderer shows in its
  * progress/working flavor (rendered while the coroutine awaits an external
- * event inside `ctx.step`).
+ * event inside `Person.step`).
  */
 /** A view body paragraph: plain text, or a stable `id` + fallback `text` for localized clients. */
 export type SetupViewBodyItem = string | { id: string; text: string };
@@ -114,30 +113,11 @@ export interface SetupView {
 }
 
 /**
- * The one durable outcome a setup coroutine returns — the terminal
- * grant. The runtime performs a SINGLE ledger write from it (credential +
- * account), plus whatever a {@link ConnectParticipant} joins to it, only once
- * the coroutine returns; nothing half-granted is ever observable. Abandoning or
- * cancelling a setup runs no write at all.
+ * What a sign-in ends in. Rome writes the access once, when the sign-in returns it, so
+ * nothing half-granted is ever observable, and one abandoned or cancelled writes nothing.
  */
 export interface SetupGrant {
-  /** The proven credential for this grant. */
-  credential: Credential;
-  /** The account it reaches. A sign-in fails when its service names accounts and did
-   *  not name this one. */
-  account: Account;
-  /** Nobody signs in to the account: it is Rome's own, as its mail address, or the
-   *  service has no sign-in. So Rome holds no second one. */
-  noSignIn?: true;
-  /** What Rome keeps of a service the person added, written in the same
-   *  transaction as the credential. */
-  added?: {
-    /** May hold a key, so no error, log or view carries it. */
-    address: string;
-    /** Left out by a reconnect, which keeps the name. */
-    name?: string;
-    tools: readonly ServiceTool[];
-  };
+  access: Access;
   /** The success view the standard "done" renderer presents. */
   summary?: SetupView;
 }
@@ -145,7 +125,7 @@ export interface SetupGrant {
 /**
  * The poll-able setup state — exactly what `GET /api/setups/:cid`
  * returns. `presenting` is both the `show` result AND the snapshot rendered
- * while the coroutine awaits an external event inside `ctx.step` (the last
+ * while the coroutine awaits an external event inside `Person.step` (the last
  * shown view, or a default working view).
  */
 export type SetupState =
@@ -180,7 +160,7 @@ export interface SetupInteraction {
    */
   prompt(form: SetupForm & { error?: string }): Effect.Effect<Record<string, string>>;
   /** Non-blocking: present a view. The coroutine continues immediately; the view
-   *  becomes the snapshot rendered during subsequent `ctx.step` waits. */
+   *  becomes the snapshot rendered during subsequent `Person.step` waits. */
   show(view: SetupView): void;
   /**
    * Blocking: hand the guardian off to an external URL and answer the
@@ -191,42 +171,34 @@ export interface SetupInteraction {
   redirect(url: string): Effect.Effect<Record<string, string>>;
 }
 
-/** The runtime context handed to a setup coroutine alongside the verbs. */
-export interface SetupContext {
-  /**
-   * Wrap EVERY external-event wait: until it ends, clients see the last shown
-   * view. `label` is the future journal key.
-   */
-  step<A, E, R>(label: string, wait: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>;
-  /** The setup renews a connection that already names its account. Another
-   *  account would be refused, so a flow that
-   *  always creates a new account offers only the existing one's credentials
-   *  here. */
-  readonly renewing?: boolean;
-  /** The connection the setup fixes. Absent when it connects a new one. */
-  readonly connectionId?: string;
-  /** The Rome Cloud account of the person who started the setup, when they
-   *  signed in through Rome Cloud. Absent for a setup no such person started. */
-  readonly startedBy?: string;
-  /** The new address of a service the person added, when a reconnect changes
-   *  it. May hold a key, so no error, log or view carries it. */
+/** The person at the page of the sign-in. */
+export interface Person extends SetupInteraction {
+  /** Their Rome Cloud account, when they signed in to Rome through Rome Cloud. */
+  readonly romeCloudAccount?: string;
+  /** Wraps every wait for something outside Rome: until it ends, the page shows the last
+   *  view. */
+  step<A, E, R>(wait: Effect.Effect<A, E, R>): Effect.Effect<A, E, R>;
+}
+
+/** What Rome has where the person signs in. */
+export interface SignIn {
+  /** The account that is signed in to again, as it was when the sign-in started. Absent when
+   *  a new one is connected. */
+  readonly again?: Held;
+  /** The new address of a service the person added, when a reconnect changes it. May hold a
+   *  key, so no error, log or view carries it. */
   readonly address?: string;
-  /** The accounts of the service Rome has at the moment it is asked. The one the setup
-   *  fixes comes first. */
+  /** The accounts of the service Rome has at the moment it is asked. The one signed in to
+   *  again comes first. */
   held(): Promise<readonly Held[]>;
 }
 
 /**
- * A builder-written setup coroutine: one Effect that suspends at the verbs and
- * answers its terminal grant. A cancel interrupts it, and it fails with a
- * message the guardian reads. What it acquires in its scope is released once
- * the setup has ended, after the grant is written. Lives on the integration
- * descriptor next to the grant it grants.
+ * Has a person give Rome access to one account: one Effect that suspends at what it asks
+ * them. A cancel interrupts it, and it fails with a message the person reads. What it
+ * acquires in its scope is released once the setup has ended, after the access is written.
  */
-export type SetupFn = (
-  interact: SetupInteraction,
-  ctx: SetupContext,
-) => Effect.Effect<SetupGrant, Error, Scope.Scope>;
+export type SetupFn = (person: Person, on: SignIn) => Effect.Effect<SetupGrant, Error, Scope.Scope>;
 
 /** What a setup's terminal write made: the connection it wrote. */
 export interface SetupCommitted {

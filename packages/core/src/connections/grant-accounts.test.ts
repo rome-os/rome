@@ -72,12 +72,10 @@ describe("recordGrantAccounts", () => {
       await registry.disconnect(ids[0]!);
       const third = await registry.connectAnother(SERVICE);
 
-      const fixed = await registry.giveGrant(
-        SERVICE,
-        third.id,
-        { material: { token: "t-3" }, expiresAt: "never" },
-        { id: "100", name: "100" },
-      );
+      const fixed = await registry.giveGrant(SERVICE, third.id, {
+        credential: { material: { token: "t-3" }, expiresAt: "never" },
+        account: { id: "100", name: "100" },
+      });
 
       expect(fixed.id).toBe(ids[1]);
     } finally {

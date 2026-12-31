@@ -3,6 +3,7 @@ import { describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { SetupSession } from "../../setup/session.js";
 import type { SetupForm, SetupGrant, SetupView } from "../../setup/types.js";
+import { heldAccount } from "../../test-fixtures.js";
 import { FeishuSetupFailed, makeFeishuSetup } from "./descriptor.js";
 
 describe("Feishu credential setup", () => {
@@ -38,7 +39,7 @@ describe("Feishu credential setup", () => {
         fetchBotName: () => Effect.succeed(null),
       }),
       commit,
-      renewing: true,
+      on: { again: heldAccount({ material: {}, expiresAt: "never" }), held: async () => [] },
     });
     await session.started();
     const form = session.state;
@@ -46,7 +47,7 @@ describe("Feishu credential setup", () => {
     await session.provideInput({ domain: "lark" });
     await session.provideInput({ appId: "app", appSecret: "secret" });
     await rs.waitFor(() => expect(session.state.status).toBe("done"));
-    expect(commit.mock.calls[0][0].account).toMatchObject({ id: "app" });
+    expect(commit.mock.calls[0][0].access.account).toMatchObject({ id: "app" });
   });
 
   it("records the bot's name, which the account then shows", async () => {
@@ -63,7 +64,7 @@ describe("Feishu credential setup", () => {
     await session.provideInput({ mode: "manual", domain: "feishu" });
     await session.provideInput({ appId: "app", appSecret: "secret" });
     await rs.waitFor(() => expect(session.state.status).toBe("done"));
-    expect(commit.mock.calls[0][0].account).toEqual({
+    expect(commit.mock.calls[0][0].access.account).toEqual({
       id: "app",
       name: "Rome Helper (app)",
       displayName: "Rome Helper",
@@ -85,7 +86,7 @@ describe("Feishu credential setup", () => {
     await session.provideInput({ mode: "manual", domain: "feishu" });
     await session.provideInput({ appId: "app", appSecret: "secret" });
     await rs.waitFor(() => expect(session.state.status).toBe("done"));
-    expect(commit.mock.calls[0][0].account).toMatchObject({ id: "app", name: "app" });
+    expect(commit.mock.calls[0][0].access.account).toMatchObject({ id: "app", name: "app" });
   });
 
   it("commits nothing when cancelled while the bot's name is read", async () => {
@@ -332,7 +333,7 @@ describe("Feishu credential setup", () => {
         fetchBotName: () => Effect.succeed(null),
       }),
       commit: async () => {},
-      renewing: true,
+      on: { again: heldAccount({ material: {}, expiresAt: "never" }), held: async () => [] },
     });
     await renewSession.started();
     expect(renewSession.state.status).toBe("awaiting-input");

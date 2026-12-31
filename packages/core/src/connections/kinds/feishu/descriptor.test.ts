@@ -247,7 +247,7 @@ describe("feishu talk lifecycle", () => {
     const conn = await registry.connect("feishu");
     expect(conn.status().chat).toEqual({ state: "needs-auth" });
 
-    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, { credential: validCred() });
     await flush();
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     expect(channel.connected).toBe(true);
@@ -430,7 +430,7 @@ describe("feishu app-auth fault drives renew-once-then-degrade", () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(makeDescriptor(channel), { messaging: messagingOf(channel) });
     const conn = await registry.connect("feishu");
-    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, { credential: validCred() });
     await flush();
     expect(conn.status().chat).toEqual({ state: "unlocked" });
 
@@ -447,8 +447,10 @@ describe("feishu app-auth fault drives renew-once-then-degrade", () => {
     });
     channel.connectError = null;
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { appId: "cli_x", appSecret: "fresh", domain: "feishu" },
-      expiresAt: "never",
+      credential: {
+        material: { appId: "cli_x", appSecret: "fresh", domain: "feishu" },
+        expiresAt: "never",
+      },
     });
     await flush();
     expect(conn.status().chat).toEqual({ state: "unlocked" });

@@ -208,7 +208,7 @@ describe("telegram descriptor shape", () => {
     const factory = new FaultBotFactory(true);
     const registry = setup(factory);
     const conn = await registry.connect("telegram");
-    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, { credential: validCred() });
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     const received: string[] = [];
@@ -411,7 +411,7 @@ describe("telegram send-401 drives renew-once-then-degrade", () => {
     factory.sendMessage = () => ({ ok: false, error_code: 401, description: "Unauthorized" });
     const registry = setup(factory);
     const conn = await registry.connect("telegram");
-    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, { credential: validCred() });
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     // The send() 401 surfaces to the caller as CredentialRejected AND triggers
@@ -432,8 +432,10 @@ describe("telegram send-401 drives renew-once-then-degrade", () => {
       reUnlocked = c;
     });
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { token: "fresh-token" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "fresh-token" },
+        expiresAt: "never",
+      },
     });
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     expect(reUnlocked).not.toBeNull();

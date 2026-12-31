@@ -47,6 +47,7 @@ import {
 } from "./errors.js";
 import { DeliveryRefused, RecordingStopped } from "./types.js";
 import type {
+  Access,
   Act,
   Capability,
   CapabilityStatus,
@@ -83,6 +84,9 @@ export type SetupAdmission =
   | { admitted: true }
   | { admitted: false; why: "gone" | "disconnecting" | "stuck" | "held" };
 
+/** The access of a sign-in, its account left out by one that did not say whose it is. */
+export type GivenAccess = Omit<Access, "account"> & Partial<Pick<Access, "account">>;
+
 /** How {@link ConnectionRegistry.giveGrant} writes. */
 export interface GiveGrantOptions {
   /** A participant run in the grant's transaction (an own-account connect's write),
@@ -92,8 +96,6 @@ export interface GiveGrantOptions {
    *  first one. Only read when no connection id is addressed. A kind that
    *  holds one account takes none while it holds a connection. */
   newConnection?: boolean;
-  /** Nobody signs in to the account (`GrantValue.noSignIn`). */
-  noSignIn?: true;
   /** The grant comes from signing in to Rome. A sign-in never disturbs a
    *  connection (docs/adrs/sign-in-links-separate-from-provider-connections.md),
    *  so one that reaches another account grants nothing and leaves the
@@ -593,12 +595,11 @@ export class ConnectionRegistry {
   async giveGrant(
     connectionKind: string,
     connectionId: ConnectionId | undefined,
-    credential: Credential,
-    account?: Account,
+    access: GivenAccess,
     opts: GiveGrantOptions = {},
   ): Promise<Connection> {
     const conn = await this.command(connectionKind, () =>
-      this.giveGrantInTurn(connectionKind, connectionId, credential, account, opts),
+      this.giveGrantInTurn(connectionKind, connectionId, access, opts),
     );
     await this.store.settledFor(connectionKind);
     return conn;
@@ -694,8 +695,7 @@ export class ConnectionRegistry {
   private async giveGrantInTurn(
     connectionKind: string,
     connectionId: ConnectionId | undefined,
-    credential: Credential,
-    account: Account | undefined,
+    { credential, account, noSignIn }: GivenAccess,
     opts: GiveGrantOptions,
   ): Promise<Connection> {
     if (opts.wanted && !(await opts.wanted())) throw new GrantNotWanted();
@@ -764,7 +764,7 @@ export class ConnectionRegistry {
     const createdAt = this.clock();
     const grantValue: GrantValue = {
       ...givenGrant(this.now(), credential, crypto.randomUUID(), account, reaches),
-      ...(opts.noSignIn && { noSignIn: true }),
+      ...(noSignIn && { noSignIn: true }),
     };
     const record: ConnectionRecord = conn?.record ?? {
       id,

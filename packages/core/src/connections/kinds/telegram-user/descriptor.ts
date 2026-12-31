@@ -132,7 +132,7 @@ type OpenTelegramUserLogin = (
 /**
  * Build the Telegram user-account setup. A linear coroutine:
  *   1. prompt the API ID / API hash / phone number (re-prompt on invalid input),
- *   2. `ctx.step("send-code")` — connect a throwaway client and request the code,
+ *   2. `person.step` — connect a throwaway client and request the code,
  *   3. prompt the phone code and sign in (re-prompt on an invalid/expired code),
  *   4. when Telegram asks for 2FA, prompt the cloud password with the wrong-
  *      password re-prompt loop (`prompt(form, { error })`),
@@ -142,10 +142,10 @@ type OpenTelegramUserLogin = (
  * cancel/abandon stops the login client and writes nothing.
  */
 export function makeTelegramUserSetup(deps: { openLogin: OpenTelegramUserLogin }): SetupFn {
-  return Effect.fnUntraced(function* (interact, ctx) {
+  return Effect.fnUntraced(function* (person) {
     // 1. Collect + validate the API credentials and phone number.
     const creds = yield* askUntil(
-      interact,
+      person,
       {
         instructionsNeeded: true,
         instructions:
@@ -169,13 +169,13 @@ export function makeTelegramUserSetup(deps: { openLogin: OpenTelegramUserLogin }
       Effect.gen(function* () {
         const login = yield* deps.openLogin(creds.apiId, creds.apiHash);
 
-        // 2. Send the phone code (external event → ctx.step).
-        const { isCodeViaApp } = yield* ctx.step("send-code", login.sendCode(creds.phoneNumber));
+        // 2. Send the phone code (external event → person.step).
+        const { isCodeViaApp } = yield* person.step(login.sendCode(creds.phoneNumber));
 
         // 3. Collect the phone code and sign in (re-prompt on an invalid code). A
         //    SESSION_PASSWORD_NEEDED result routes to the 2FA prompt below.
         const outcome = yield* askUntil(
-          interact,
+          person,
           {
             instructionsNeeded: true,
             instructions: isCodeViaApp
@@ -183,14 +183,14 @@ export function makeTelegramUserSetup(deps: { openLogin: OpenTelegramUserLogin }
               : "Telegram sent a login code by SMS. Enter it below.",
             fields: [{ name: "code", label: "Login code", secret: false }],
           },
-          ({ code }) => ctx.step("submit-code", login.submitCode((code ?? "").trim())),
+          ({ code }) => person.step(login.submitCode((code ?? "").trim())),
         );
         if (outcome.status === "connected") return outcome.account;
 
         // 4. Two-step verification: prompt the cloud password, re-prompting on a
         //    wrong one until it is accepted (or the guardian cancels).
         return yield* askUntil(
-          interact,
+          person,
           {
             instructionsNeeded: true,
             instructions: outcome.passwordHint
@@ -198,15 +198,17 @@ export function makeTelegramUserSetup(deps: { openLogin: OpenTelegramUserLogin }
               : "Enter your Telegram two-step verification password.",
             fields: [{ name: "password", label: "Password", secret: true }],
           },
-          ({ password }) => ctx.step("submit-password", login.submitPassword(password ?? "")),
+          ({ password }) => person.step(login.submitPassword(password ?? "")),
         );
       }),
     );
 
     // 5. Return the terminal grant.
     return {
-      credential: { material: telegramUserMaterialFromSettings(account), expiresAt: "never" },
-      account: accountOf(account),
+      access: {
+        credential: { material: telegramUserMaterialFromSettings(account), expiresAt: "never" },
+        account: accountOf(account),
+      },
       summary: {
         title: "Telegram account connected",
         body: [

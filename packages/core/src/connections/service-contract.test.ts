@@ -7,6 +7,7 @@
 import { expect, it } from "@rstest/core";
 import type { Service, ServiceClient } from "./service-adapter.js";
 import type { SetupGrant } from "./setup/types.js";
+import type { Access, Credential } from "./types.js";
 
 /** Every member of `T`, each arm of a union included. */
 type Members<T> = Record<T extends unknown ? keyof T : never, true>;
@@ -31,21 +32,17 @@ const CONTRACT = {
     followEvents: true,
     close: true,
   } satisfies Members<ServiceClient>,
-  SetupGrant: {
+  Access: {
     credential: true,
     account: true,
     noSignIn: true,
-    summary: true,
-    added: true,
-  } satisfies Members<SetupGrant>,
-  "SetupGrant.credential": {
+  } satisfies Members<Access>,
+  Credential: {
     material: true,
     expiresAt: true,
     scopes: true,
-  } satisfies Members<SetupGrant["credential"]>,
-  "SetupGrant.added": { address: true, name: true, tools: true } satisfies Members<
-    NonNullable<SetupGrant["added"]>
-  >,
+  } satisfies Members<Credential>,
+  SetupGrant: { access: true, summary: true } satisfies Members<SetupGrant>,
 };
 
 it("lists every member of the contract", () => {

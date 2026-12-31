@@ -164,11 +164,10 @@ const pairDevice = Effect.fn("WhatsApp.pair")(function* (
  * nothing.
  */
 export function makeWhatsAppSetup(deps: WhatsAppDescriptorDeps): SetupFn {
-  return Effect.fnUntraced(function* (interact, ctx) {
-    interact.show(whatsappPreparingView());
-    const { selfJid, material } = yield* ctx.step(
-      "paired",
-      pairDevice(deps, (view) => interact.show(view)).pipe(
+  return Effect.fnUntraced(function* (person) {
+    person.show(whatsappPreparingView());
+    const { selfJid, material } = yield* person.step(
+      pairDevice(deps, (view) => person.show(view)).pipe(
         Effect.mapError(
           (error) =>
             new Error(
@@ -183,8 +182,7 @@ export function makeWhatsAppSetup(deps: WhatsAppDescriptorDeps): SetupFn {
     const account = accountOf(selfJid);
     if (!account) return yield* Effect.fail(accountNotNamed(LABEL));
     return {
-      credential: { material, expiresAt: "never" },
-      account,
+      access: { credential: { material, expiresAt: "never" }, account },
       summary: {
         title: "WhatsApp connected",
         body: [`${account.name} is linked.`],

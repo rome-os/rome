@@ -338,7 +338,7 @@ describe("whatsapp descriptor over a real registry", () => {
   it("unlocks talk once the session is imported and round-trips send()", async () => {
     const { registry, sockets } = setup();
     const conn = await registry.connect("whatsapp");
-    await registry.giveGrant(conn.connectionKind, conn.id, sessionCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, { credential: sessionCred() });
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     await rs.waitFor(() => expect(sockets).toHaveLength(1));

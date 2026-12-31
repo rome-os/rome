@@ -8,7 +8,7 @@
 // placeholder that has no row yet). A duplicate start on
 // a live setup re-attaches to it; `force` cancels-and-replaces (explicit cancel
 // then start begins fresh). Sessions do NOT survive a process restart
-// (resurrection is deferred — `ctx.step` keeps the door open). A finished setup
+// (resurrection is deferred — `Person.step` keeps the door open). A finished setup
 // stays reachable by `cid` for a final poll, but no longer counts as the grant's
 // active setup, so the next start begins fresh.
 //
@@ -30,7 +30,7 @@ import type { AddedServices } from "../added-services.js";
 import type { ConnectOrigin } from "../connect-origins.js";
 import type { GiveGrantOptions, SetupAdmission } from "../registry.js";
 import type { MessagingAdapter } from "../messaging/adapter.js";
-import type { Account, Connection, Credential, Held } from "../types.js";
+import type { Access, Connection, Held } from "../types.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
 import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from "./types.js";
 
@@ -45,8 +45,7 @@ export interface SetupRegistry {
   giveGrant(
     connectionKind: string,
     connectionId: string | undefined,
-    credential: Credential,
-    account: Account,
+    access: Access,
     opts?: GiveGrantOptions,
   ): Promise<Connection>;
   /** What each connection of the kind holds. */
@@ -62,7 +61,7 @@ export interface SetupManagerDeps {
   registry: SetupRegistry;
   /** Joins each connect signed in as the account that gave the access. */
   participant?: ConnectParticipant;
-  /** Saves what a grant keeps of a service the person added. */
+  /** Saves what Rome keeps of a service the person added. */
   addedServices?: Pick<AddedServices, "save">;
 }
 
@@ -209,6 +208,10 @@ export class SetupManager {
   ): Promise<{ managed: Managed; reattached: boolean }> {
     if (this.#stopped) throw new SetupRefusedError("stopping", target.connectionKind);
     const admission = await this.#deps.registry.admitSetup(target);
+    const readHeld = () => this.#deps.registry.heldOf(target.connectionKind);
+    const isFixed = (it: Held) => it.connection === target.connectionId;
+    const again =
+      admission.admitted && target.connectionId ? (await readHeld()).find(isFixed) : undefined;
     // Checked after the await: `stop()` runs outside the mailbox, and from
     // here to the session's install nothing awaits, so a stop either sees the
     // session or this start sees the stop.
@@ -246,14 +249,14 @@ export class SetupManager {
     const session = new SetupSession({
       fn: service.signIn,
       commit: (given, signal) => this.#commit(managed, given, signal),
-      renewing: target.connectionId !== undefined,
-      ...(target.connectionId ? { connectionId: target.connectionId } : {}),
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
-      ...(opts.address ? { address: opts.address } : {}),
-      held: async () => {
-        const accounts = await this.#deps.registry.heldOf(target.connectionKind);
-        const isFixed = (it: Held) => it.connection === target.connectionId;
-        return [...accounts.filter(isFixed), ...accounts.filter((it) => !isFixed(it))];
+      on: {
+        ...(again ? { again } : {}),
+        ...(opts.address ? { address: opts.address } : {}),
+        held: async () => {
+          const accounts = await readHeld();
+          return [...accounts.filter(isFixed), ...accounts.filter((it) => !isFixed(it))];
+        },
       },
     });
     const managed: Managed = {
@@ -459,10 +462,14 @@ export class SetupManager {
    *  a cancel that lands before that turn leaves nothing behind. The
    *  participant prepares from async reads BEFORE the turn, and its write runs
    *  as a synchronous participant inside the transaction. */
-  async #commit(managed: Managed, given: SetupGrant, signal: AbortSignal): Promise<SetupCommitted> {
+  async #commit(
+    managed: Managed,
+    { access }: SetupGrant,
+    signal: AbortSignal,
+  ): Promise<SetupCommitted> {
     const { target } = managed;
     if (signal.aborted) throw new SetupAbortError();
-    const ownAccount = ownAccountOf(this.#deps.registry, target.connectionKind, given);
+    const ownAccount = ownAccountOf(this.#deps.registry, target.connectionKind, access);
     const joined =
       ownAccount && this.#deps.participant
         ? await this.#deps.participant.prepare({
@@ -470,21 +477,16 @@ export class SetupManager {
             accountId: ownAccount,
           })
         : undefined;
-    const { added } = given;
-    const { addedServices } = this.#deps;
-    if (added && !addedServices) throw new Error("This Rome keeps no added services.");
     const connection = await this.#deps.registry.giveGrant(
       target.connectionKind,
       target.connectionId,
-      given.credential,
-      given.account,
+      access,
       {
         inTx: (tx, connectionId) => {
           joined?.(tx);
-          if (added) addedServices?.save(tx, target.connectionKind, connectionId, added);
+          this.#deps.addedServices?.save(tx, target.connectionKind, connectionId, access);
         },
         ...(target.connectionId ? {} : { newConnection: true }),
-        ...(given.noSignIn && { noSignIn: true }),
         wanted: () => managed.session.takeGrant(),
         origin: () => managed.origin,
       },
@@ -502,7 +504,7 @@ export class SetupManager {
 function ownAccountOf(
   registry: Pick<SetupRegistry, "messagingOf">,
   kind: string,
-  grant: SetupGrant,
+  { account }: Access,
 ): string | null {
-  return registry.messagingOf(kind)?.whose === "person" ? grant.account.id : null;
+  return registry.messagingOf(kind)?.whose === "person" ? account.id : null;
 }

@@ -73,9 +73,14 @@ describe.each(SERVICE_CASES.map((service) => ({ kind: service.kind, service })))
     const { registry, connections } = start();
     const connect = async (which: "first" | "second") => {
       const { credential, account } = service.account(which);
-      const connection = await registry.giveGrant(kind, undefined, credential, account, {
-        newConnection: true,
-      });
+      const connection = await registry.giveGrant(
+        kind,
+        undefined,
+        { credential, account },
+        {
+          newConnection: true,
+        },
+      );
       return connection.id;
     };
     const run = (over: Partial<ToolCall> = {}) =>

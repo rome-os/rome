@@ -3,7 +3,7 @@
 // real ConnectionRegistry (no network: fake MailProvider).
 //
 // Seams under test:
-//   1. makeEmailSetup's coroutine — show progress → `ctx.step("provision")` →
+//   1. makeEmailSetup's coroutine — show progress → `person.step` →
 //      pure-config settings write → terminal grant — observed via the
 //      session's poll-able state and the single commit call.
 //   2. The cutover surface — enable via POST
@@ -100,12 +100,14 @@ describe("makeEmailSetup (coroutine)", () => {
     await rs.waitFor(() => expect(session.state.status).toBe("done"));
     expect(commit).toHaveBeenCalledTimes(1);
     expect(commit.mock.calls[0][0]).toEqual({
-      credential: {
-        material: { address: EMAIL_ADDRESS, inboundSecret: EMAIL_SECRET },
-        expiresAt: "never",
+      access: {
+        credential: {
+          material: { address: EMAIL_ADDRESS, inboundSecret: EMAIL_SECRET },
+          expiresAt: "never",
+        },
+        account: expect.objectContaining({ id: EMAIL_ADDRESS, email: EMAIL_ADDRESS }),
+        noSignIn: true,
       },
-      account: expect.objectContaining({ id: EMAIL_ADDRESS, email: EMAIL_ADDRESS }),
-      noSignIn: true,
       summary: {
         title: "Your Rome Email is connected",
         body: [`Your agent's address is ${EMAIL_ADDRESS}.`],

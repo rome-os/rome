@@ -437,7 +437,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
       messaging: emailMessaging(makeDeps(provider)),
     });
     const conn = await registry.connect("email");
-    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, { credential: validCred() });
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     const received: ChannelMessage[] = [];
@@ -463,7 +463,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
       messaging: emailMessaging(makeDeps(provider)),
     });
     const conn = await registry.connect("email");
-    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, { credential: validCred() });
     const raw = JSON.stringify(buildEvent());
     const result = await registry.ingest(conn.id, {
       rawBody: raw,

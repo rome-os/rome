@@ -78,7 +78,7 @@ const VALID_CREDS = {
 };
 
 /** Wait until the coroutine parks at a prompt whose first field is `name`. After
- *  a `provideInput`, the coroutine first passes through the `ctx.step`
+ *  a `provideInput`, the coroutine first passes through the `person.step`
  *  `presenting` snapshot before it reaches the next prompt, so the next input
  *  must wait for that prompt rather than fire against the transient state. */
 async function waitForField(session: SetupSession, name: string): Promise<void> {
@@ -123,8 +123,10 @@ describe("makeTelegramUserSetup", () => {
 
     expect(commit).toHaveBeenCalledTimes(1);
     expect(commit.mock.calls[0][0]).toEqual({
-      credential: { material: telegramUserMaterialFromSettings(ACCOUNT), expiresAt: "never" },
-      account: expect.objectContaining({ id: ACCOUNT.userId, displayName: "Guardian" }),
+      access: {
+        credential: { material: telegramUserMaterialFromSettings(ACCOUNT), expiresAt: "never" },
+        account: expect.objectContaining({ id: ACCOUNT.userId, displayName: "Guardian" }),
+      },
       summary: {
         title: "Telegram account connected",
         body: ["Guardian is connected and can send and read messages as you."],

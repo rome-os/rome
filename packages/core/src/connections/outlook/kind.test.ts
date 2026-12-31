@@ -6,7 +6,7 @@ import { oauthDescriptor } from "../oauth/test-descriptor.js";
 import { accessFromBundle, importProviderBundle } from "../providers-import.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
-import type { SetupContext, SetupInteraction } from "../setup/types.js";
+import type { Person as AtThePage, SignIn } from "../setup/types.js";
 import type { Account } from "../types.js";
 
 const fetch = rs.fn();
@@ -34,15 +34,16 @@ const setup = (person: Person) =>
     })(
       {
         show: () => {},
+        step: (wait: unknown) => wait,
         redirect: () => Effect.succeed({ handoff: "h", state: "s" }),
-      } as unknown as SetupInteraction,
-      { step: (_name: string, work: unknown) => work } as unknown as SetupContext,
+      } as unknown as AtThePage,
+      { held: async () => [] } satisfies SignIn,
     ),
   );
 
 /** What Rome keeps of an account, for each way a sign-in is finished. */
 const FINISHES: [string, (person: Person) => Promise<Account | undefined>][] = [
-  ["its setup", async (person) => (await Effect.runPromise(setup(person))).account],
+  ["its setup", async (person) => (await Effect.runPromise(setup(person))).access.account],
   [
     "a redeem, as after a restart",
     async (person) => {

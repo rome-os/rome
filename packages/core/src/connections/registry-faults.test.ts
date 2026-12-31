@@ -89,8 +89,10 @@ describe("registry faults", () => {
     registry.register(fx.descriptor);
     const conn = await registry.connect("fake-github");
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { token: "expired" },
-      expiresAt: new Date(0),
+      credential: {
+        material: { token: "expired" },
+        expiresAt: new Date(0),
+      },
     });
     // Each renewal tries once and again three times before it counts as
     // unavailable.
@@ -137,7 +139,7 @@ describe("registry faults", () => {
       });
       const conn = await registry.connect("fake-discord");
       expect(conn.mail?.open()).toBeNull();
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.botCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.botCredential() });
 
       expect(conn.act).not.toBeNull();
       expect(conn.isUnlocked("chat")).toBe(true);
@@ -178,7 +180,7 @@ describe("registry faults", () => {
       },
     });
     const conn = await registry.connect("fake-discord");
-    await registry.giveGrant(conn.connectionKind, conn.id, fx.botCredential());
+    await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.botCredential() });
     const reading = conn.mail!.open()!.read(["m1"], new AbortController().signal);
     const ended = expect(reading).rejects.toBeInstanceOf(Error);
     await registry.disconnect(conn.id);
@@ -194,7 +196,7 @@ describe("registry faults", () => {
       const fx = makeRenewableAct({ successCount: 1 });
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.userCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.userCredential() });
 
       expect(conn.act).not.toBeNull();
       const act = conn.act as Act;
@@ -269,7 +271,7 @@ describe("registry faults", () => {
       const fx = makeRenewableAct({ successCount: 0 });
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.userCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.userCredential() });
 
       const act = conn.act as Act;
       const actor = fx.actorFactory.instances.at(-1);
@@ -342,7 +344,7 @@ describe("registry faults", () => {
       // The import's authorize write throws → the call rejects.
       failImport = true;
       await expect(
-        registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential()),
+        registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() }),
       ).rejects.toThrow(/LEDGER_WRITE_FAILED/);
 
       // Mirror untouched: grant still unauthorized, no epoch built, status agrees,
@@ -357,7 +359,7 @@ describe("registry faults", () => {
 
       // With the ledger healthy, the same import now succeeds and unlocks talk.
       failImport = false;
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
       expect(conn.grantState()).toBe("authorized");
       expect(conn.isUnlocked("chat")).toBe(true);
     });
@@ -371,7 +373,7 @@ describe("registry faults", () => {
       const fx = makeRenewableAct({ successCount: 100 });
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.userCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.userCredential() });
 
       for (const operation of ["a", "b", "c"]) {
         const actor = fx.actorFactory.instances.at(-1);
@@ -406,8 +408,10 @@ describe("registry faults", () => {
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, {
-        material: { token: "A" },
-        expiresAt: "never",
+        credential: {
+          material: { token: "A" },
+          expiresAt: "never",
+        },
       });
       const actor = fx.actorFactory.instances.at(-1);
       if (!actor) throw new Error("actor not built");
@@ -417,8 +421,10 @@ describe("registry faults", () => {
       expect(asked).toEqual(["A"]);
 
       await registry.giveGrant(conn.connectionKind, conn.id, {
-        material: { token: "B" },
-        expiresAt: new Date(Date.now() + 60_000),
+        credential: {
+          material: { token: "B" },
+          expiresAt: new Date(Date.now() + 60_000),
+        },
       });
       await registry.renewExpiring(10 * 60_000);
       release();
@@ -444,8 +450,10 @@ describe("registry faults", () => {
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, {
-        material: { token: "old" },
-        expiresAt: new Date(Date.now() + 60_000),
+        credential: {
+          material: { token: "old" },
+          expiresAt: new Date(Date.now() + 60_000),
+        },
       });
 
       const actor = fx.actorFactory.instances.at(-1);
@@ -482,7 +490,7 @@ describe("registry faults", () => {
       const fx = makePasteTalk();
       registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
 
       expect(conn.isUnlocked("chat")).toBe(true);
       const heard: connections.Message[] = [];
@@ -494,7 +502,7 @@ describe("registry faults", () => {
       if (!oldTalker) throw new Error("talker not built");
 
       // A new grant → a NEW talker. What the old one had read by then is still heard.
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
       expect(conn.isUnlocked("chat")).toBe(true);
       const newTalker = fx.talkerFactory.instances.at(-1);
       if (!newTalker) throw new Error("talker not rebuilt");
@@ -518,7 +526,7 @@ describe("registry faults", () => {
       const fx = makePasteTalk();
       registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
       const talker = fx.talkerFactory.instances.at(-1);
       if (!talker) throw new Error("talker not built");
       return { registry, fx, conn, talker };
@@ -567,7 +575,7 @@ describe("registry faults", () => {
       };
       const pending = calling(conn, (live) => live.chats!.list({ limit: 1 }));
 
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
       reject(new CredentialRejected());
       await expect(pending).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
@@ -588,13 +596,15 @@ describe("registry faults", () => {
       const fx = makePasteTalk();
       registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
       const oldFault = fx.talkerFactory.instances[0].state.fault;
 
       // New material → new epoch; the old instance was discarded.
       await registry.giveGrant(conn.connectionKind, conn.id, {
-        material: { token: "rotated-token" },
-        expiresAt: "never",
+        credential: {
+          material: { token: "rotated-token" },
+          expiresAt: "never",
+        },
       });
       expect(conn.grantState()).toBe("authorized");
 
@@ -635,13 +645,15 @@ describe("registry faults", () => {
       };
 
       // First authorize builds instance 0.
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
       expect(order).toEqual(["build:0"]);
 
       // Re-authorize with DIFFERENT material → epoch rebuild: stop old, build new.
       await registry.giveGrant(conn.connectionKind, conn.id, {
-        material: { token: "different-token" },
-        expiresAt: "never",
+        credential: {
+          material: { token: "different-token" },
+          expiresAt: "never",
+        },
       });
 
       // Ordering: instance 0 is stopped BEFORE instance 1 is built.
@@ -669,7 +681,7 @@ describe("registry faults", () => {
       const unlocks: Connection[] = [];
       registry.onUnlocked("chat", (c) => unlocks.push(c));
 
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
       expect(unlocks.length).toBe(1); // initial unlock only
 
       const instance0 = fx.talkerFactory.instances.at(-1);
@@ -731,7 +743,7 @@ describe("registry faults", () => {
       const fx = makePasteTalk();
       registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
 
       const inst0 = fx.talkerFactory.instances.at(-1);
       if (!inst0) throw new Error("inst0 not built");
@@ -774,11 +786,13 @@ describe("registry faults", () => {
       const slowDescriptor = { ...slow.descriptor, id: "fake-slow" };
       registry.register(slowDescriptor, slow);
       const first = await registry.connect("fake-slow");
-      await registry.giveGrant(first.connectionKind, first.id, slow.validCredential());
+      await registry.giveGrant(first.connectionKind, first.id, {
+        credential: slow.validCredential(),
+      });
       const fx = makePasteTalk();
       registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
       fx.talkerFactory.instances[0]!.state.fault?.(new Disconnected());
       await flush();
 
@@ -830,7 +844,7 @@ describe("registry faults", () => {
 
       // Authorize → buildEpoch fires onUnlocked (handler registers) → start()
       // (flushes the buffered message into the now-wired handler).
-      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.validCredential() });
       await flush();
 
       // Before the fix (start before onUnlocked) the buffered message dropped
@@ -880,8 +894,10 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     });
     const conn = await registry.connect("fake-session-svc");
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { token: "tok-old" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "tok-old" },
+        expiresAt: "never",
+      },
     });
     const epochATalker = talkerFactory.instances.at(-1);
     if (!epochATalker) throw new Error("epoch A talker not built");
@@ -895,8 +911,10 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
 
     // A re-login completes mid-flow: fresh credential, fresh epoch (A torn down).
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { token: "tok-fresh" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "tok-fresh" },
+        expiresAt: "never",
+      },
     });
     expect(conn.grantState()).toBe("authorized");
     const epochBTalker = talkerFactory.instances.at(-1);
@@ -975,8 +993,10 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     });
     const conn = await registry.connect("fake-session-svc");
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { token: "tok-old" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "tok-old" },
+        expiresAt: "never",
+      },
     });
     const epochATalker = talkerFactory.instances.at(-1);
     if (!epochATalker) throw new Error("epoch A talker not built");
@@ -990,8 +1010,10 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     // A re-login arrives during the parked write. It waits for the lock, so
     // nothing it builds can be torn down by the break.
     const relogin = registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { token: "tok-fresh" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "tok-fresh" },
+        expiresAt: "never",
+      },
     });
     await flush();
     expect(talkerFactory.instances.at(-1)).toBe(epochATalker);
@@ -1031,8 +1053,10 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     );
     const conn = await registry.connect("fake-session-svc");
     await registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { token: "tok-old" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "tok-old" },
+        expiresAt: "never",
+      },
     });
     const epochATalker = talkerFactory.instances.at(-1);
     if (!epochATalker) throw new Error("epoch A talker not built");
@@ -1044,8 +1068,10 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
 
     // A re-login arrives during the parked write and waits for the lock.
     const relogin = registry.giveGrant(conn.connectionKind, conn.id, {
-      material: { token: "tok-fresh" },
-      expiresAt: "never",
+      credential: {
+        material: { token: "tok-fresh" },
+        expiresAt: "never",
+      },
     });
     await flush();
 

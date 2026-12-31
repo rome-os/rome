@@ -84,9 +84,9 @@ export function makeTelegramSetup(deps: {
     signal?: AbortSignal,
   ) => Promise<{ botId: string; botUsername: string }>;
 }): SetupFn {
-  return Effect.fnUntraced(function* (interact) {
+  return Effect.fnUntraced(function* (person) {
     const { token, identity } = yield* askUntil(
-      interact,
+      person,
       {
         instructions: "Create a Telegram bot with @BotFather, then paste its token below.",
         steps: [
@@ -108,11 +108,13 @@ export function makeTelegramSetup(deps: {
     );
 
     return {
-      credential: { material: { token }, expiresAt: "never" },
-      account: {
-        id: String(identity.botId),
-        name: identity.botUsername,
-        handle: identity.botUsername,
+      access: {
+        credential: { material: { token }, expiresAt: "never" },
+        account: {
+          id: String(identity.botId),
+          name: identity.botUsername,
+          handle: identity.botUsername,
+        },
       },
       summary: {
         title: "Telegram connected",
