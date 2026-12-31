@@ -11,7 +11,7 @@ export interface Service {
   readonly id: string;
   readonly name: string;
   /** One sentence or two for agents: what Rome can do with it and what it cannot. */
-  readonly agentSummary?: string;
+  readonly agentSummary: string;
   /** Where the sign-in can be finished, when not on every client: `"web"` for one that asks for a
    *  form, `"computer"` for one that needs a device apart from the phone, as a QR code. */
   readonly finishesOn?: FinishesOn;

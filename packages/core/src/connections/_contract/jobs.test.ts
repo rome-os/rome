@@ -9,7 +9,7 @@ const tool = { name: "send", inputSchema: {} };
 function mail(log: string[]) {
   const next: { who: string; expiresAt?: Date; renewable?: boolean } = { who: "yu" };
   const s: Service = {
-    id: "gmail", name: "Gmail",
+    id: "gmail", name: "Gmail", agentSummary: "",
     signIn: () => Effect.sync((): { access: Access } => ({ access: { credential: { material: { token: next.who }, expiresAt: next.expiresAt ?? "never" }, account: { id: next.who, name: `${next.who}@acme.com` } } })),
     renew: ({ credential: c }) => next.renewable ? Effect.succeed({ material: { token: `${c.material.token}+` }, expiresAt: "never" as const }) : Effect.fail(new CredentialRejected({})),
     revoke: ({ credential: c }) => Effect.sync(() => void log.push(`revoked ${c.material.token}`)),
@@ -46,7 +46,7 @@ describe("jobs over the contract", () => {
   });
   it("holds a remote server whose accounts each have tools and no id", async () => {
     const log: string[] = [];
-    const s: Service = { id: "mcp-x", name: "Linear", renew: () => Effect.fail(new CredentialRejected({})),
+    const s: Service = { id: "mcp-x", name: "Linear", agentSummary: "", renew: () => Effect.fail(new CredentialRejected({})),
       signIn: (_p, on) => Effect.sync(() => { const name = on.again?.account.name ?? `acct${on.held().length + 1}`;
         return { access: { credential: { material: {}, expiresAt: "never" as const }, account: { id: null, name } } }; }),
       open: ({ tools = [], address, account }) => ({ listTools: () => Effect.succeed([{ name: `t${account.name}`, inputSchema: {} }]), callTool: (name) => Effect.sync(() => { log.push(`${name} at ${address} known ${tools.some((t) => t.name === name)}`); return { content: [] }; }), close: Effect.void }) };
