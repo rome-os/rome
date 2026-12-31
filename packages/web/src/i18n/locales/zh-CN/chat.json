@@ -79,7 +79,6 @@
     "messageDetails": "消息详情",
     "draftFolders": "话题工作目录",
     "addWorkingFolder": "添加工作目录",
-    "addFiles": "添加文件",
     "placeholder": "发消息",
     "placeholderIn": "在「{{name}}」中发消息",
     "activity": {
@@ -560,7 +559,9 @@
       "search": "{{shortcut}} 搜索对话",
       "sendWhileWorking": "agent 工作时也可以继续发消息"
     },
-    "uploadFiles": "上传文件",
+    "addMenu": "添加到消息",
+    "addFiles": "添加文件或照片",
+    "slashCommands": "斜杠命令",
     "dropFiles": "拖放文件以上传",
     "removeFile": "移除 {{name}}",
     "zoomIn": "放大",

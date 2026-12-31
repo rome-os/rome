@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowUp, Paperclip, X } from "lucide-react";
+import { ArrowUp, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import type {
@@ -31,6 +31,7 @@ import {
   pasteFiles,
   TEXTAREA_MAX_HEIGHT,
 } from "./composer-field";
+import { ComposerAddMenu } from "./ComposerAddMenu";
 import { ReplyBar } from "../reply/ReplyBar";
 import { carriesFiles, useReplyDraft } from "../reply/reply-draft";
 import { PendingUploadsList } from "./PendingUploadsList";
@@ -83,7 +84,7 @@ export interface ConciergeComposerProps {
    */
   voiceControlsHidden?: boolean;
   /**
-   * A box for plain text only, as a visitor chat's: no files, `/`
+   * A box for plain text only, as a visitor chat's: no `+` menu, files, `/`
    * skills, `@` devices or voice conversation. Dictation stays, where the person may use it.
    */
   textOnly?: boolean;
@@ -94,10 +95,10 @@ export interface ConciergeComposerProps {
 }
 
 /**
- * The Concierge chat's composer: one line of text between a paperclip and Send,
+ * The Concierge chat's composer: one line of text between a `+` and Send,
  * which shows once there is something to send. A voice conversation, started
  * from the chat's header, has its controls there; the box stays as it is.
- * The paperclip opens the file picker. The chat's model is in the quick bar
+ * The `+` menu adds files or a slash command. The chat's model is in the quick bar
  * below. It sends what `ChatComposer` sends, so the chat posts its turns the
  * same way.
  */
@@ -473,33 +474,25 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
             )}
           >
             {textOnly ? null : (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
+              <ComposerAddMenu
+                textareaRef={textareaRef}
                 disabled={uploadInFlight}
-                aria-label={t("concierge.addFiles")}
-                title={t("concierge.addFiles")}
-                className="touch-target"
-                // Keep focus in the textarea: on a phone, losing it brings the quick
-                // bar back under the finger, and the tap would end on it.
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Paperclip aria-hidden />
-              </Button>
+                slashDisabled={voice.active}
+                onAddFiles={() => fileInputRef.current?.click()}
+                onSlashCommands={skillPicker.typeSlash}
+              />
             )}
             {/* At least as tall as the buttons beside it, with one line of text
                 centered, so the text sits on their center line until it wraps.
                 `--row-h` follows the buttons: `icon-sm`, raised to the touch
                 floor where `touch-target` applies it. On its own row while
-                voice input is on, the text starts where the paperclip below
-                draws: it is centered in a `--row-h` wide button and its strokes
-                begin about 5px left of that center. */}
+                voice input is on, the text starts where the + below draws:
+                it is centered in a `--row-h` wide button and its strokes begin
+                about 4px left of that center. */}
             <div
               className={cn(
                 "relative flex min-w-0 flex-1 items-center [--row-h:var(--control-h-sm)] [@media(hover:none)]:[--row-h:max(var(--control-h-sm),var(--rome-size-44,2.75rem))]",
-                voice.active && "order-first basis-full pl-[calc(var(--row-h)/2-0.3125rem)]",
+                voice.active && "order-first basis-full pl-[calc(var(--row-h)/2-0.25rem)]",
               )}
               style={{ minHeight: "var(--row-h)" }}
             >

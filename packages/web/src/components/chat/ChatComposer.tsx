@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { ArrowUp, Lock, Paperclip, X } from "lucide-react";
+import { ArrowUp, Lock, X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -46,6 +46,7 @@ import {
   TEXTAREA_MAX_HEIGHT,
 } from "./composer/composer-field";
 import { AgentMentionChip } from "./composer/AgentMentionChip";
+import { ComposerAddMenu } from "./composer/ComposerAddMenu";
 import { useChatDraft, useSaveDraftField } from "./composer/use-chat-draft";
 import { AgentMentionMenu } from "./composer/AgentMentionMenu";
 import { ModelSelectorMenu } from "./composer/ModelSelectorMenu";
@@ -1131,6 +1132,16 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
               voice.active && "hidden",
             )}
           >
+            {textOnly ? null : (
+              <ComposerAddMenu
+                textareaRef={textareaRef}
+                // The menu renders outside the box, so a lock has to close it.
+                disabled={uploadInFlight || locked}
+                slashDisabled={voice.active}
+                onAddFiles={() => fileInputRef.current?.click()}
+                onSlashCommands={skillPicker.typeSlash}
+              />
+            )}
             {showProjectSelector && (
               <ProjectSelector
                 ref={projectMenuRef}
@@ -1180,20 +1191,6 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
               />
             )}
             {projectCreator.connectDialog}
-            {textOnly ? null : (
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploadInFlight}
-                aria-label={t("composer.uploadFiles")}
-                title={t("composer.uploadFiles")}
-                className="touch-target"
-              >
-                <Paperclip aria-hidden />
-              </Button>
-            )}
             {taskRunsAt ? (
               <TaskRunsAt
                 model={taskRunsAt.model ?? runsOnModel(chatModelSelection?.value, autoModelName, t)}
