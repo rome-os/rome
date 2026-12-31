@@ -23,7 +23,7 @@ import type {
 import type { ServiceAdapter, ServiceTool, ToolResult, ServiceClient } from "./service-adapter.js";
 import type { OldCalls } from "./connection-layer/old-calls.js";
 import type { Message } from "./messaging/message.js";
-import type { AccountStatus, AnyMessagingClient, MessagingAdapter } from "./messaging/adapter.js";
+import type { AccountStatus, AnyMessagingClient } from "./messaging/adapter.js";
 import type { Pull } from "./pull.js";
 
 export type ConnectionId = string; // opaque; minted with crypto.randomUUID()
@@ -459,8 +459,7 @@ interface KindDeclaration {
    *  such as two bots of one name. Unique within the service. Absent, it is the
    *  name the profile shows. */
   accountText?(record: ProfileRecord): string | undefined;
-  capabilities: Partial<{
-    messaging: MessagingAdapter;
+  capabilities?: Partial<{
     actor: {
       build(cred: Credential, kit: RuntimeKit): Actor;
     };

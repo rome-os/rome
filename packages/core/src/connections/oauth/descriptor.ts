@@ -209,6 +209,5 @@ export function makeOAuthProviderDescriptor(
       gatewayUrl,
     ),
     address: kind.address,
-    capabilities: {},
   };
 }

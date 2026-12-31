@@ -11,7 +11,7 @@ import { CredentialRejected } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
 import { guardianOnly } from "../../schemes.js";
 import { accountUrlOf, headerOf } from "../../mailbox.js";
-import { messagingAdapter } from "../../messaging/adapter.js";
+import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import { promised } from "../../promised.js";
 import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
@@ -310,10 +310,6 @@ function lineScheme(): AuthScheme {
 }
 
 export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescriptor {
-  const apiOf = apiMaker(deps);
-  const call = calls(deps.clock);
-  const run = runner(deps.clock);
-  const now = () => deps.clock?.currentTimeMillisUnsafe() ?? Date.now();
   const scheme = lineScheme();
   scheme.setup = makeLineSetup(deps);
   return {
@@ -329,130 +325,136 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
       typeof record.botUserId === "string" && record.botUserId ? record.botUserId : null,
     grant: "bot",
     auth: scheme,
-    capabilities: {
-      messaging: messagingAdapter({
-        whose: "rome",
-        chatRules: SESSION_RESET_ONLY_CHAT_RULES,
-        features: ["typing", "attachments", "directChats"],
-        createClient(cred, kit) {
-          const material = materialOf(cred.material);
-          const api = apiOf(material);
-          const adapter = new LineAdapter({
-            api,
-            channelSecret: material.channelSecret,
-            botUserId: material.botUserId,
-          });
-          let tellRejected: ((fault: CredentialRejected) => void) | null = null;
-          /** The receiving's, null while it is stopped. */
-          let scope: Scope.Scope | null = null;
-
-          let webhookOff = false;
-          let basicId: string | null = null;
-          let lastRead = Number.NEGATIVE_INFINITY;
-          let reading = false;
-
-          // The mailbox's address can change, and an account set up before
-          // accounts had their own path posts to the kind's endpoint, so each
-          // start points LINE at the account's own path when it is elsewhere.
-          // Later reads leave the endpoint alone. The guardian can turn Use
-          // webhook off in LINE at any time, so it is read again from time to
-          // time (docs/design/connections.md).
-          const readWebhook = (point: boolean) =>
-            Effect.suspend(() => (reading ? Effect.void : readOnce(point)));
-          const readOnce = (point: boolean) =>
-            Effect.gen(function* () {
-              reading = true;
-              lastRead = yield* Clock.currentTimeMillis;
-              const endpoint = yield* Effect.tryPromise({
-                try: () => deps.webhookUrl(),
-                catch: (error) => error,
-              });
-              if (!endpoint) return;
-              const webhookUrl = accountUrlOf(endpoint, material.botUserId);
-              let current = yield* api.webhookEndpoint();
-              if (point && current?.endpoint !== webhookUrl) {
-                yield* api.setWebhookEndpoint(webhookUrl);
-                current = yield* api.webhookEndpoint();
-              }
-              webhookOff = current?.active === false;
-              if (webhookOff && basicId === null) basicId = (yield* api.botInfo()).basicId;
-            }).pipe(
-              // Anything but a stop, a bug in reading LINE's answer included,
-              // is logged, and the next read runs on time.
-              catchFailure((error) =>
-                Effect.sync(() => {
-                  if (error instanceof LineCredentialRefused) {
-                    tellRejected?.(new CredentialRejected({ grant: "bot", cause: error }));
-                    return;
-                  }
-                  log.warn("line webhook check failed", { error: describe(error) });
-                }),
-              ),
-              Effect.ensuring(Effect.sync(() => (reading = false))),
-            );
-
-          return {
-            // Every message comes through the mailbox, read here and
-            // delivered by Connections, which tells the mailbox only once
-            // Chats has it on record (connections/mailbox.ts).
-            receive: (_deliver, rejected) =>
-              call(
-                Effect.gen(function* () {
-                  tellRejected = rejected;
-                  yield* Effect.acquireRelease(
-                    Effect.sync(() => deps.claimMailbox?.()),
-                    (release) => Effect.sync(() => release?.()),
-                  );
-                  yield* kit.registerMailboxReader((request) =>
-                    call(
-                      adapter.read(
-                        request.body ?? new Uint8Array(0),
-                        headerOf(request.headers, LINE_SIGNATURE_HEADER) ?? "",
-                      ),
-                    ),
-                  );
-                  scope = yield* Effect.scope;
-                  yield* Effect.addFinalizer(() => Effect.sync(() => (scope = null)));
-                  yield* readWebhook(true);
-                  return yield* Effect.sleep(WEBHOOK_REREAD_MS).pipe(
-                    Effect.andThen(readWebhook(false)),
-                    Effect.forever,
-                  );
-                }),
-              ),
-            status: {
-              settingsToCheck: () => lineSettingsToCheck(basicIdOf(kit.profile)),
-              chatLink() {
-                const named = basicIdOf(kit.profile);
-                return named ? lineChatLink(named) : null;
-              },
-              neededSettings(): NeededSetting[] {
-                if (!webhookOff) return [];
-                // While it is off, someone may be turning it on: read it again
-                // soon, so the fix shows within about the dashboard's refresh.
-                if (scope && now() - lastRead > WEBHOOK_RECHECK_MS) {
-                  void run(Effect.asVoid(Effect.forkIn(readWebhook(false), scope)));
-                }
-                return [
-                  {
-                    id: "line.webhook",
-                    params: {},
-                    text: "In Response settings, turn on Webhook",
-                    page: "Response settings",
-                    url: managerPage(basicId, "response"),
-                  },
-                ];
-              },
-            },
-            typing: { show: (chatId) => call(adapter.showTyping(chatId)) },
-            attachments: {
-              save: (message) => call(adapter.saveIncomingAttachments(message)),
-            },
-            directChats: { find: (userId) => Effect.succeed(directChatOf(userId)) },
-            send: (chatId, message) => call(adapter.send(chatId, message)),
-          };
-        },
-      }),
-    },
   };
+}
+
+/** LINE's messaging, on an official account. */
+export function lineMessaging(deps: LineDescriptorDeps): MessagingAdapter {
+  const apiOf = apiMaker(deps);
+  const call = calls(deps.clock);
+  const run = runner(deps.clock);
+  const now = () => deps.clock?.currentTimeMillisUnsafe() ?? Date.now();
+  return messagingAdapter({
+    whose: "rome",
+    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
+    features: ["typing", "attachments", "directChats"],
+    createClient(cred, kit) {
+      const material = materialOf(cred.material);
+      const api = apiOf(material);
+      const adapter = new LineAdapter({
+        api,
+        channelSecret: material.channelSecret,
+        botUserId: material.botUserId,
+      });
+      let tellRejected: ((fault: CredentialRejected) => void) | null = null;
+      /** The receiving's, null while it is stopped. */
+      let scope: Scope.Scope | null = null;
+
+      let webhookOff = false;
+      let basicId: string | null = null;
+      let lastRead = Number.NEGATIVE_INFINITY;
+      let reading = false;
+
+      // The mailbox's address can change, and an account set up before
+      // accounts had their own path posts to the kind's endpoint, so each
+      // start points LINE at the account's own path when it is elsewhere.
+      // Later reads leave the endpoint alone. The guardian can turn Use
+      // webhook off in LINE at any time, so it is read again from time to
+      // time (docs/design/connections.md).
+      const readWebhook = (point: boolean) =>
+        Effect.suspend(() => (reading ? Effect.void : readOnce(point)));
+      const readOnce = (point: boolean) =>
+        Effect.gen(function* () {
+          reading = true;
+          lastRead = yield* Clock.currentTimeMillis;
+          const endpoint = yield* Effect.tryPromise({
+            try: () => deps.webhookUrl(),
+            catch: (error) => error,
+          });
+          if (!endpoint) return;
+          const webhookUrl = accountUrlOf(endpoint, material.botUserId);
+          let current = yield* api.webhookEndpoint();
+          if (point && current?.endpoint !== webhookUrl) {
+            yield* api.setWebhookEndpoint(webhookUrl);
+            current = yield* api.webhookEndpoint();
+          }
+          webhookOff = current?.active === false;
+          if (webhookOff && basicId === null) basicId = (yield* api.botInfo()).basicId;
+        }).pipe(
+          // Anything but a stop, a bug in reading LINE's answer included,
+          // is logged, and the next read runs on time.
+          catchFailure((error) =>
+            Effect.sync(() => {
+              if (error instanceof LineCredentialRefused) {
+                tellRejected?.(new CredentialRejected({ grant: "bot", cause: error }));
+                return;
+              }
+              log.warn("line webhook check failed", { error: describe(error) });
+            }),
+          ),
+          Effect.ensuring(Effect.sync(() => (reading = false))),
+        );
+
+      return {
+        // Every message comes through the mailbox, read here and
+        // delivered by Connections, which tells the mailbox only once
+        // Chats has it on record (connections/mailbox.ts).
+        receive: (_deliver, rejected) =>
+          call(
+            Effect.gen(function* () {
+              tellRejected = rejected;
+              yield* Effect.acquireRelease(
+                Effect.sync(() => deps.claimMailbox?.()),
+                (release) => Effect.sync(() => release?.()),
+              );
+              yield* kit.registerMailboxReader((request) =>
+                call(
+                  adapter.read(
+                    request.body ?? new Uint8Array(0),
+                    headerOf(request.headers, LINE_SIGNATURE_HEADER) ?? "",
+                  ),
+                ),
+              );
+              scope = yield* Effect.scope;
+              yield* Effect.addFinalizer(() => Effect.sync(() => (scope = null)));
+              yield* readWebhook(true);
+              return yield* Effect.sleep(WEBHOOK_REREAD_MS).pipe(
+                Effect.andThen(readWebhook(false)),
+                Effect.forever,
+              );
+            }),
+          ),
+        status: {
+          settingsToCheck: () => lineSettingsToCheck(basicIdOf(kit.profile)),
+          chatLink() {
+            const named = basicIdOf(kit.profile);
+            return named ? lineChatLink(named) : null;
+          },
+          neededSettings(): NeededSetting[] {
+            if (!webhookOff) return [];
+            // While it is off, someone may be turning it on: read it again
+            // soon, so the fix shows within about the dashboard's refresh.
+            if (scope && now() - lastRead > WEBHOOK_RECHECK_MS) {
+              void run(Effect.asVoid(Effect.forkIn(readWebhook(false), scope)));
+            }
+            return [
+              {
+                id: "line.webhook",
+                params: {},
+                text: "In Response settings, turn on Webhook",
+                page: "Response settings",
+                url: managerPage(basicId, "response"),
+              },
+            ];
+          },
+        },
+        typing: { show: (chatId) => call(adapter.showTyping(chatId)) },
+        attachments: {
+          save: (message) => call(adapter.saveIncomingAttachments(message)),
+        },
+        directChats: { find: (userId) => Effect.succeed(directChatOf(userId)) },
+        send: (chatId, message) => call(adapter.send(chatId, message)),
+      };
+    },
+  });
 }

@@ -1,3 +1,4 @@
+import type { MessagingAdapter } from "../connections/messaging/adapter.js";
 import { accessOf } from "../connections/access.js";
 import { Effect } from "effect";
 import { CredentialRejected } from "../connections/errors.js";
@@ -64,7 +65,7 @@ function registerEveryKind(registry: ConnectionRegistry): void {
     discordApp({} as unknown as Parameters<typeof discordApp>[0]),
   ];
   for (const kind of mounted) {
-    if (kind.descriptor) registry.register(kind.descriptor);
+    if (kind.descriptor) registry.register(kind.descriptor, kind);
   }
 }
 
@@ -262,7 +263,9 @@ describe("registerBuiltinConnections", () => {
   // these kinds, so all three must agree.
   it("links an agent to exactly the kinds that take one", () => {
     const registered = everyKind();
-    const linkOf = accountLinkOf({ getDescriptor: (kind) => registered.get(kind) ?? null });
+    const linkOf = accountLinkOf({
+      messagingOf: (kind) => registered.get(kind)?.messaging ?? null,
+    });
     const links = Object.fromEntries(
       [...registered.keys()].flatMap((kind) => {
         const link = linkOf(kind);
@@ -292,7 +295,7 @@ describe("registerBuiltinConnections", () => {
 
   it("starts a new account with the Concierge only for Rome's Slack and Discord apps", () => {
     const kinds = everyKind();
-    const agentOf = agentOfKindIn({ getDescriptor: (kind) => kinds.get(kind) ?? null });
+    const agentOf = agentOfKindIn({ messagingOf: (kind) => kinds.get(kind)?.messaging ?? null });
 
     expect([...kinds.keys()].filter((kind) => agentOf(kind) === "core:concierge")).toEqual([
       "slack_app",
@@ -339,15 +342,36 @@ describe("connection about", () => {
 // Core owns the rules; each kind only declares which it offers and fixes the
 // values of the rest (docs/domains/chats.md#chat-rule).
 
-/** Every registered kind, by its id. */
-function everyKind(): Map<string, ConnectionDescriptor> {
-  const registered = new Map<string, ConnectionDescriptor>();
+/** Every registered kind and its messaging, by its id. */
+function everyKind() {
+  const registered = new Map<
+    string,
+    { descriptor: ConnectionDescriptor; messaging?: MessagingAdapter }
+  >();
   registerEveryKind({
-    register: (descriptor: ConnectionDescriptor) =>
-      registered.set(descriptor.connectionKind, descriptor),
+    register: (descriptor: ConnectionDescriptor, given: { messaging?: MessagingAdapter } = {}) =>
+      registered.set(descriptor.connectionKind, { descriptor, messaging: given.messaging }),
   } as unknown as ConnectionRegistry);
   return registered;
 }
+
+// Messaging is optional at a registration, so a chat app that leaves it out
+// still compiles, and would have no chats.
+it("registers every chat app with its messaging", () => {
+  const chatApps = [...everyKind()].filter(([, kind]) => kind.messaging).map(([kind]) => kind);
+  expect(chatApps.sort()).toEqual([
+    "agents",
+    "discord",
+    "discord_app",
+    "email",
+    "feishu",
+    "linkedin",
+    "slack_app",
+    "telegram",
+    "telegram_user",
+    "whatsapp",
+  ]);
+});
 
 /** The rules each kind offered, and how the wake gate read the others, before
  *  kinds declared their rules: the table in chat-settings/support.ts and
@@ -442,13 +466,10 @@ function storedCombinations(rules: readonly ChatRuleName[]): ChatSettingsOverrid
   return combos.map(storedOf);
 }
 
-const HEARS_MESSAGES = (descriptor: ConnectionDescriptor) =>
-  descriptor.capabilities.messaging !== undefined;
-
 describe("chat rules", () => {
   it("offers no chat rules for the official Slack and Discord apps, so their chats run at the defaults", () => {
     for (const kind of ["slack_app", "discord_app"]) {
-      const rules = everyKind().get(kind)?.capabilities.messaging?.chatRules;
+      const rules = everyKind().get(kind)?.messaging?.chatRules;
       expect(rules).toEqual({ offers: [] });
       for (const place of ["direct", "group"] as const) {
         expect(chatRulesOf(rules!, place).offers).toEqual([]);
@@ -459,7 +480,7 @@ describe("chat rules", () => {
   // An email thread is a direct message, so the Email page showed a group
   // chats' default and an "Add chat" that had nothing to set.
   it("offers no chat rules for email, whose every email still wakes the agent", () => {
-    const rules = everyKind().get("email")?.capabilities.messaging?.chatRules;
+    const rules = everyKind().get("email")?.messaging?.chatRules;
     expect(rules?.offers).toEqual([]);
     const stored = storedOf({ "session.reset": { mode: "none" } });
     for (const place of ["direct", "group"] as const) {
@@ -479,8 +500,8 @@ describe("chat rules", () => {
   });
 
   it("no kind both offers and fixes a rule, or names one twice", () => {
-    for (const descriptor of everyKind().values()) {
-      const rules = descriptor.capabilities.messaging?.chatRules;
+    for (const { descriptor, messaging } of everyKind().values()) {
+      const rules = messaging?.chatRules;
       if (!rules) continue;
       const fixed = Object.keys(rules.fixed ?? {});
       expect({
@@ -495,9 +516,8 @@ describe("chat rules", () => {
   // every chat runs on the same values, for every value a guardian could
   // store through the dashboard or an in-chat command.
   it.each(["direct", "group"] as const)("keeps every kind's %s chats as they were", (place) => {
-    for (const descriptor of everyKind().values()) {
-      const { messaging } = descriptor.capabilities;
-      if (!messaging || !HEARS_MESSAGES(descriptor)) continue;
+    for (const { descriptor, messaging } of everyKind().values()) {
+      if (!messaging) continue;
       const kind = descriptor.connectionKind;
       if (DECLARED_FROM_THE_START.has(kind) || NARROWED_SINCE.has(kind)) continue;
       const rules = chatRulesOf(messaging.chatRules, place);
@@ -563,8 +583,7 @@ const RULE_CASES: { [R in ChatRuleName]: readonly RuleCase<R>[] } = {
 
 describe("chat rule conformance", () => {
   // A kind that offers a rule runs it as Core does for every other kind.
-  for (const descriptor of everyKind().values()) {
-    const { messaging } = descriptor.capabilities;
+  for (const { descriptor, messaging } of everyKind().values()) {
     if (!messaging) continue;
     for (const rule of messaging.chatRules.offers) {
       it(`${descriptor.connectionKind} runs ${rule} as stored`, () => {

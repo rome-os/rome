@@ -20,7 +20,7 @@ const CONCIERGE_ANSWERS_ON: ReadonlySet<string> = new Set(["slack_app", "discord
  * a kind that takes no agent. Rome decides, and nobody picks.
  */
 export function agentOfKindIn(
-  registry: Pick<ConnectionRegistry, "getDescriptor"> | undefined,
+  registry: Pick<ConnectionRegistry, "messagingOf"> | undefined,
 ): (kind: string) => string | null {
   const linkOf = accountLinkOf(registry);
   return (kind) => {

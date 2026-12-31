@@ -15,7 +15,7 @@ import { CredentialRejected, Disconnected } from "../../errors.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import {
-  agentsMessagingAdapter,
+  agentsMessaging,
   makeAgentsDescriptor,
   makeAgentsSetup,
   ownAccountAgentOf,
@@ -45,7 +45,7 @@ function envelope(overrides: Partial<AgentMessageEnvelope> = {}): AgentMessageEn
 /** The kind's messaging client over `client`, as Connections runs it. */
 function drivenOver(client: AgentMessagingClient) {
   const credential = { material: {}, expiresAt: "never" as const };
-  return driven(agentsMessagingAdapter(client).createClient(credential, fakeKit().kit));
+  return driven(agentsMessaging(client).createClient(credential, fakeKit().kit));
 }
 
 function fakeClient(pages: AgentMessageEnvelope[][]): AgentMessagingClient & {
@@ -331,7 +331,7 @@ describe("agents channel", () => {
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(createTestDb().db),
     });
-    registry.register(makeAgentsDescriptor(client));
+    registry.register(makeAgentsDescriptor(client), { messaging: agentsMessaging(client) });
     const conn = await registry.connect("agents");
     await registry.giveGrant(
       conn.connectionKind,
@@ -414,15 +414,17 @@ describeMessagingAdapter("agents", () => {
   const pages: AgentMessageEnvelope[][] = [];
   const client = fakeClient([]);
   let id = 0;
+  const deps: AgentMessagingClient = {
+    ...client,
+    // Cloud's poll waits until there is something to say.
+    poll: async () => {
+      while (pages.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
+      return { self: HOME, messages: pages.splice(0).flat() };
+    },
+  };
   return {
-    descriptor: makeAgentsDescriptor({
-      ...client,
-      // Cloud's poll waits until there is something to say.
-      poll: async () => {
-        while (pages.length === 0) await new Promise((resolve) => setTimeout(resolve, 1));
-        return { self: HOME, messages: pages.splice(0).flat() };
-      },
-    }),
+    descriptor: makeAgentsDescriptor(deps),
+    messaging: agentsMessaging(deps),
     credential: { material: {}, expiresAt: "never" },
     profile: { agentId: HOME.agentId, name: HOME.name },
     chatId: ATLAS as ChatId,

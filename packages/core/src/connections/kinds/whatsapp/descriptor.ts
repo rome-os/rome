@@ -31,7 +31,7 @@
 
 import { Deferred, Effect, FiberHandle } from "effect";
 import { z } from "zod";
-import { messagingAdapter } from "../../messaging/adapter.js";
+import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import type { ChatId } from "../../types.js";
 import { createLogger } from "../../../logger.js";
 import {
@@ -271,63 +271,65 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
     accountIdOf: (record) => (typeof record.jid === "string" && record.jid) || null,
     grant: "session",
     auth: sessionScheme,
-    capabilities: {
-      messaging: messagingAdapter({
-        whose: "person",
-        // Today's behaviour, stated: chats wake on every message the platform
-        // delivers, and only the session reset is the guardian's to set.
-        chatRules: SESSION_RESET_ONLY_CHAT_RULES,
-        features: ["attachments", "directChats"],
-        createClient(cred, kit: RuntimeKit) {
-          const material = asSessionMaterial(cred.material as SecretRecord);
-          const adapter = new WhatsAppAdapter({ ...deps, accountId: kit.accountId });
-          // One auth state for the whole link: every socket (initial + each
-          // reconnect) reads the SAME live record. It starts from the session
-          // this grant's capability last saved as its own state, else from the
-          // one the grant was given, and every mutation is written through to
-          // that state; the grant never changes with it.
-          const link = Effect.gen(function* () {
-            const saved = yield* Effect.mapError(
-              kit.privateState.load,
-              (cause) => new WhatsAppUnavailable({ message: describeCause(cause), cause }),
-            );
-            const auth = createWhatsAppAuthState(
-              (saved && asSessionMaterial(saved)) ?? material,
-              (next) =>
-                Effect.mapError(
-                  kit.privateState.save(next),
-                  (cause) => new WhatsAppSessionUnsaved({ message: describeCause(cause), cause }),
-                ),
-            );
-            // Once the socket has ended, so no key changes after it.
-            return yield* Effect.ensuring(
-              adapter.run(auth),
-              Effect.catch(auth.flush, (error) =>
-                Effect.sync(() =>
-                  log.error("failed to save the session on stop", { error: error.message }),
-                ),
-              ),
-            );
-          });
-
-          return {
-            attachments: {
-              save: (message) => adapter.saveIncomingAttachments(message),
-            },
-            // A WhatsApp direct chat is addressed by the contact's own JID,
-            // so the address is already the conversation.
-            directChats: {
-              find: (address) => Effect.succeed((address.trim() as ChatId) || null),
-            },
-            receive: (deliver) =>
-              Effect.suspend(() => {
-                adapter.onInbound(deliver);
-                return Effect.mapError(link, faultOf);
-              }),
-            send: (chatId, message) => adapter.send(chatId, message),
-          };
-        },
-      }),
-    },
   };
+}
+
+/** WhatsApp's messaging, on the person's own account. */
+export function whatsappMessaging(deps: WhatsAppDescriptorDeps): MessagingAdapter {
+  return messagingAdapter({
+    whose: "person",
+    // Today's behaviour, stated: chats wake on every message the platform
+    // delivers, and only the session reset is the guardian's to set.
+    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
+    features: ["attachments", "directChats"],
+    createClient(cred, kit: RuntimeKit) {
+      const material = asSessionMaterial(cred.material as SecretRecord);
+      const adapter = new WhatsAppAdapter({ ...deps, accountId: kit.accountId });
+      // One auth state for the whole link: every socket (initial + each
+      // reconnect) reads the SAME live record. It starts from the session
+      // this grant's capability last saved as its own state, else from the
+      // one the grant was given, and every mutation is written through to
+      // that state; the grant never changes with it.
+      const link = Effect.gen(function* () {
+        const saved = yield* Effect.mapError(
+          kit.privateState.load,
+          (cause) => new WhatsAppUnavailable({ message: describeCause(cause), cause }),
+        );
+        const auth = createWhatsAppAuthState(
+          (saved && asSessionMaterial(saved)) ?? material,
+          (next) =>
+            Effect.mapError(
+              kit.privateState.save(next),
+              (cause) => new WhatsAppSessionUnsaved({ message: describeCause(cause), cause }),
+            ),
+        );
+        // Once the socket has ended, so no key changes after it.
+        return yield* Effect.ensuring(
+          adapter.run(auth),
+          Effect.catch(auth.flush, (error) =>
+            Effect.sync(() =>
+              log.error("failed to save the session on stop", { error: error.message }),
+            ),
+          ),
+        );
+      });
+
+      return {
+        attachments: {
+          save: (message) => adapter.saveIncomingAttachments(message),
+        },
+        // A WhatsApp direct chat is addressed by the contact's own JID,
+        // so the address is already the conversation.
+        directChats: {
+          find: (address) => Effect.succeed((address.trim() as ChatId) || null),
+        },
+        receive: (deliver) =>
+          Effect.suspend(() => {
+            adapter.onInbound(deliver);
+            return Effect.mapError(link, faultOf);
+          }),
+        send: (chatId, message) => adapter.send(chatId, message),
+      };
+    },
+  });
 }
