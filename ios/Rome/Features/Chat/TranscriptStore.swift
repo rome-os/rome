@@ -1195,7 +1195,7 @@ final class TranscriptStore {
     /// keeps no draft: its original stays on the instance, and shows again
     /// with its Retry if the copy is lost.
     private func send(_ text: String, images: [ComposerImage], fromComposer: Bool = false, keepsDraft: Bool, reply: ReplyTarget?, comments: [CommentDraft] = []) -> String? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = DeviceLink.sent(text.trimmingCharacters(in: .whitespacesAndNewlines))
         // A message of comments alone is a message too.
         guard !trimmed.isEmpty || !images.isEmpty || !comments.isEmpty else { return nil }
         let inputId = UUID().uuidString.lowercased()

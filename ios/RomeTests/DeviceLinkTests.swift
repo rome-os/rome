@@ -66,8 +66,16 @@ import UIKit
         #expect(DeviceLink.starts(in: "😀@", at: 2))
         #expect(!DeviceLink.starts(in: "ray@", at: 3))
         #expect(!DeviceLink.starts(in: "a_@", at: 2))
+        #expect(!DeviceLink.starts(in: "/@", at: 1))
+        #expect(!DeviceLink.starts(in: "https://example.com/@", at: 20))
         #expect(!DeviceLink.starts(in: "a", at: 0))
         #expect(!DeviceLink.starts(in: "", at: 0))
+    }
+
+    @Test func aDeviceRightAfterAnExclamationMarkIsNotSentAsAnImage() {
+        let mac = "[@Mac](#rome-device=a)"
+        #expect(DeviceLink.sent("Use this!\(mac) and that!!\(mac)") == "Use this! \(mac) and that!! \(mac)")
+        for text in ["Use \(mac)!", "Hi! \(mac)\(mac)", "![cat](cat.png)", "Hi!@Mac"] { #expect(DeviceLink.sent(text) == text) }
     }
 
     @Test func listsThisPhoneThenTheConnectedOnes() {

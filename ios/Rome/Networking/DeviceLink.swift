@@ -52,6 +52,13 @@ enum DeviceLink {
         return pieces
     }
 
+    /// The text as it is sent. Markdown reads a `!` right before a link as an
+    /// image, so a space parts them.
+    static func sent(_ text: String) -> String {
+        guard text.contains(prefix) else { return text }
+        return text.replacingOccurrences(of: "!(?=\(pattern.pattern))", with: "! ", options: .regularExpression)
+    }
+
     /// The text with each device link as `@name`: what a copy holds, and what a
     /// text from outside the message field becomes.
     static func plain(_ text: String) -> String {
@@ -64,12 +71,13 @@ enum DeviceLink {
     }
 
     /// Whether the `@` at `at` (UTF-16) starts a device's name: not inside a
-    /// word, as in a mail address. Text around it needs no space, as in Chinese.
+    /// word, as in a mail address, nor after a slash, as in a web address. Text
+    /// around it needs no space, as in Chinese.
     static func starts(in text: String, at: Int) -> Bool {
         let source = text as NSString
         guard at >= 0, at < source.length, source.character(at: at) == 0x40 else { return false }
         guard at > 0, let before = Unicode.Scalar(source.character(at: at - 1)) else { return true }
-        return !(before.isASCII && (before.properties.isAlphabetic || ("0"..."9").contains(before) || before == "_"))
+        return !(before.isASCII && (before.properties.isAlphabetic || ("0"..."9").contains(before) || before == "_" || before == "/"))
     }
 }
 
