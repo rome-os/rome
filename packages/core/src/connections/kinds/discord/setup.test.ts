@@ -3,11 +3,18 @@ import { SetupSession } from "../../setup/session.js";
 import type { SetupGrant } from "../../setup/types.js";
 import { makeDiscordSetup } from "./descriptor.js";
 
+/** The bot of the connection the setups below fix. */
+const botOf = () => "42";
+
 describe("discord credential setup", () => {
   it("grants validated credentials without consuming inbound messages or mapping an account", async () => {
     const probeBotIdentity = rs.fn(async () => ({ botId: "42", botUsername: "rome_bot" }));
     const commit = rs.fn(async (_value: SetupGrant) => {});
-    const session = new SetupSession({ fn: makeDiscordSetup({ probeBotIdentity }), commit });
+    const session = new SetupSession({
+      fn: makeDiscordSetup({ probeBotIdentity, botOf }),
+      connectionId: "c1",
+      commit,
+    });
     await session.started();
     expect(session.state.status).toBe("awaiting-input");
     await session.provideInput({ token: "good-token" });
@@ -22,7 +29,8 @@ describe("discord credential setup", () => {
   it("keeps its steps in a dialog that leaves out how-to copy, Message Content Intent among them", async () => {
     const probeBotIdentity = rs.fn(async () => ({ botId: "42", botUsername: "rome_bot" }));
     const session = new SetupSession({
-      fn: makeDiscordSetup({ probeBotIdentity }),
+      fn: makeDiscordSetup({ probeBotIdentity, botOf }),
+      connectionId: "c1",
       commit: async () => {},
     });
     await session.started();
@@ -40,7 +48,11 @@ describe("discord credential setup", () => {
       return { botId: "42", botUsername: "rome_bot" };
     });
     const commit = rs.fn(async (_value: SetupGrant) => {});
-    const session = new SetupSession({ fn: makeDiscordSetup({ probeBotIdentity }), commit });
+    const session = new SetupSession({
+      fn: makeDiscordSetup({ probeBotIdentity, botOf }),
+      connectionId: "c1",
+      commit,
+    });
     await session.started();
     await session.provideInput({ token: "bad" });
     expect(session.state.status).toBe("awaiting-input");
@@ -57,12 +69,52 @@ describe("discord credential setup", () => {
         }),
     );
     const commit = rs.fn(async (_value: SetupGrant) => {});
-    const session = new SetupSession({ fn: makeDiscordSetup({ probeBotIdentity }), commit });
+    const session = new SetupSession({
+      fn: makeDiscordSetup({ probeBotIdentity, botOf }),
+      connectionId: "c1",
+      commit,
+    });
     await session.started();
     const input = session.provideInput({ token: "good" });
     await rs.waitFor(() => expect(probeBotIdentity).toHaveBeenCalled());
     await session.cancel();
     await input;
     expect(commit).not.toHaveBeenCalled();
+  });
+
+  it("connects no new bot: neither from Connect nor by signing in to another one", async () => {
+    const probeBotIdentity = rs.fn(async () => ({ botId: "7", botUsername: "other_bot" }));
+    const commit = rs.fn(async (_value: SetupGrant) => {});
+    const fn = makeDiscordSetup({ probeBotIdentity, botOf });
+    const refused = {
+      status: "failed",
+      reason: "Discord (legacy) is deprecated, so Rome connects no new one.",
+    };
+
+    const connect = new SetupSession({ fn, commit });
+    await connect.started();
+    expect(connect.state).toEqual(refused);
+
+    const fix = new SetupSession({ fn, commit, connectionId: "c1" });
+    await fix.started();
+    await fix.provideInput({ token: "other-token" });
+    await rs.waitFor(() => expect(fix.state).toEqual(refused));
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it("signs in to a connection that never recorded its bot", async () => {
+    const commit = rs.fn(async (_value: SetupGrant) => {});
+    const session = new SetupSession({
+      fn: makeDiscordSetup({
+        probeBotIdentity: async () => ({ botId: "42", botUsername: "rome_bot" }),
+        botOf: () => undefined,
+      }),
+      commit,
+      connectionId: "c1",
+    });
+    await session.started();
+    await session.provideInput({ token: "good-token" });
+    await rs.waitFor(() => expect(session.state.status).toBe("done"));
+    expect(commit).toHaveBeenCalledTimes(1);
   });
 });

@@ -55,7 +55,7 @@ import { ChannelRecordsRepository } from "../../db/repositories/channel-records.
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
 import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
-import { offersKind } from "../../connections/offered-kinds.js";
+import { isUnlisted, offersKind } from "../offered-kinds.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
 import { requireConnectionRegistry } from "../helpers.js";
@@ -585,7 +585,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
           return addsByUrl && has && !added.open;
         },
         finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
-      }).filter((entry) => registry.getDescriptor(entry.kind)?.unlisted !== true),
+      }).filter((entry) => !isUnlisted(entry.kind)),
       ...(await otherKinds).flat(),
     ];
     // What each kind does is written here, in the reader's language, so no

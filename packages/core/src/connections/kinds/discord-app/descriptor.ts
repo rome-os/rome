@@ -11,6 +11,7 @@ import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { headerOf } from "../../mailbox.js";
 import { type MessagingClient, messagingAdapter } from "../../messaging/adapter.js";
+import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type {
@@ -196,7 +197,7 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     serviceId: "discord",
     adapter: discordAppServiceAdapter(
       {
-        requestAccess: makeDiscordAppSetup(deps),
+        requestAccess: throughRomeCloud(makeDiscordAppSetup(deps)),
         // Access comes through the setup only. A refused token needs the setup again.
         renewAccess: (_address, credential) => guardianOnly(credential),
         // Every binding of this instance goes at the Worker, and the bot leaves

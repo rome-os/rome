@@ -38,6 +38,7 @@ import { type OpenSlack, slackTools } from "./tools.js";
 import { inWorkspace, type SlackAppClient, SlackWorkspace } from "./web-api.js";
 import { callerOf } from "../../built-in-tool.js";
 import { followNothing, type ServiceAdapter } from "../../service-adapter.js";
+import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type {
   ConnectionDescriptor,
@@ -266,7 +267,7 @@ const needsApproval = () =>
 
 function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
   return {
-    requestAccess: makeSlackAppSetup(deps),
+    requestAccess: throughRomeCloud(makeSlackAppSetup(deps)),
     // A workspace the Worker let go needs the same sign-in again.
     renewAccess: (_address, credential) => guardianOnly(credential),
     // The Worker revokes the workspace's token at Slack and lets go of it, so

@@ -15,6 +15,8 @@ import { linkedin, type LinkedInDescriptorDeps } from "../connections/kinds/link
 import { discordApp } from "../connections/kinds/discord-app/index.js";
 import { line, type LineDescriptorDeps } from "../connections/kinds/line/index.js";
 import { DEVICE_INTROS } from "../device-abilities/intros.js";
+import { SetupSession } from "../connections/setup/session.js";
+import type { SetupFn } from "../connections/setup/types.js";
 import type { ConnectionIntro } from "../connections/intro.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import type { ConnectionsRepository, StoredConnection } from "../connections/repository.js";
@@ -79,18 +81,51 @@ describe("kinds whose account is Rome's own", () => {
   });
 });
 
+describe("kinds Rome Cloud connects", () => {
+  afterEach(() => {
+    rs.unstubAllEnvs();
+  });
+
+  it("refuse a setup by themselves on a Rome not linked to it", async () => {
+    rs.stubEnv("PANTHEON_BASE_ORIGIN", "");
+    rs.stubEnv("PANTHEON_DOMAIN", "");
+    const setups = new Map<string, SetupFn | undefined>();
+    registerEveryKind({
+      register: (descriptor: ConnectionDescriptor) => {
+        if (descriptor.needsRomeCloud)
+          setups.set(descriptor.connectionKind, accessOf(descriptor).requestAccess);
+      },
+    } as unknown as ConnectionRegistry);
+
+    expect([...setups.keys()].sort()).toEqual(["agents", "discord_app", "email", "slack_app"]);
+    for (const [kind, fn] of setups) {
+      if (!fn) throw new Error(`${kind} has no setup`);
+      const session = new SetupSession({ fn, commit: async () => {} });
+      await session.started();
+      expect([kind, session.state]).toEqual([
+        kind,
+        {
+          status: "failed",
+          reason: "This Rome is not connected to Rome Cloud, which connects this service.",
+        },
+      ]);
+    }
+  });
+});
+
 describe("what agents read of a service", () => {
   it("is written by every kind that Settings offers", () => {
     const silent: string[] = [];
     registerEveryKind({
-      register: ({ connectionKind, agentSummary, unlisted, deprecated }: ConnectionDescriptor) => {
-        if (!agentSummary && !unlisted && !deprecated) silent.push(connectionKind);
+      register: ({ connectionKind, agentSummary }: ConnectionDescriptor) => {
+        if (!agentSummary) silent.push(connectionKind);
       },
     } as unknown as ConnectionRegistry);
     // Registered only behind its gate.
     if (!line({} as unknown as LineDescriptorDeps).descriptor?.agentSummary) silent.push("line");
 
-    expect(silent).toEqual([]);
+    // Agents is in no list, and the older Discord bot is offered to nobody.
+    expect(silent.sort()).toEqual(["agents", "discord"]);
   });
 });
 

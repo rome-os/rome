@@ -405,11 +405,6 @@ interface KindDeclaration {
     material: SecretRecord;
     profile: ProfileRecord;
   }): Effect.Effect<void, NotTakenBack>;
-  /** True when Rome no longer offers this kind: Add lists no placeholder for
-   *  it and a grant that would start a new connection of it is refused, while
-   *  a connection already made keeps working until it is disconnected.
-   *  Vocabulary: docs/design/connections.md. */
-  deprecated?: boolean;
   /** Present for a service the person added by its address, with the one part
    *  of the address that may be shown. Rome offers it nowhere, so nothing lists
    *  it while it has no connection. */
@@ -421,11 +416,6 @@ interface KindDeclaration {
      *  account. */
     readonly open: boolean;
   };
-  /** True when the Connections list (`GET /connections`'s `kinds`) leaves
-   *  this kind out, with any account of it, while a connection already made
-   *  keeps working. Clients draw the list as core answers it and filter
-   *  nothing. Vocabulary: docs/design/connections.md. */
-  unlisted?: boolean;
   /** Where connecting this kind is finished when not every client can:
    *  `"web"` when only the dashboard finishes it, as a setup that asks for a
    *  form or Rome's browser, or an account of use only after a step on the

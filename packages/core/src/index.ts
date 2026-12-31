@@ -11,7 +11,7 @@ import {
   readConnectionsHeader,
   registryServices,
 } from "./core/connections-header.js";
-import { canStartConnecting, offersKind } from "./connections/offered-kinds.js";
+import { canStartConnecting, offersKind } from "./api/offered-kinds.js";
 import { kindOffered } from "./api/kinds-on-trial.js";
 import { installedAppsBlock } from "./core/installed-apps.js";
 import { createRenewalHandoffs } from "./core/renewal-handoffs.js";
