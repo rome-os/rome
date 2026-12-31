@@ -30,41 +30,29 @@ describe("Rome Cloud OAuth brokering", () => {
   });
 
   describe("createRomeCloudOAuthStartUrl", () => {
-    it("is available, as a same-origin relative path", () => {
-      const link = createRomeCloudOAuthStartUrl("github");
-      expect(link.available).toBe(true);
-      expect(link.connectUrl).toBe("/api/oauth/github/start");
+    it("is a same-origin relative path", () => {
+      expect(createRomeCloudOAuthStartUrl("github")).toBe("/api/oauth/github/start");
     });
 
     it("asks the start route to repair a broken connection when told to reconnect", () => {
-      expect(createRomeCloudOAuthStartUrl("github", { reconnect: true }).connectUrl).toBe(
+      expect(createRomeCloudOAuthStartUrl("github", { reconnect: true })).toBe(
         "/api/oauth/github/start?reconnect=1",
       );
-      expect(createRomeCloudOAuthStartUrl("github", { reconnect: false }).connectUrl).toBe(
+      expect(createRomeCloudOAuthStartUrl("github", { reconnect: false })).toBe(
         "/api/oauth/github/start",
       );
     });
 
     it("leaves Shopify's install link alone on a reconnect", () => {
-      expect(createRomeCloudOAuthStartUrl("shopify", { reconnect: true }).connectUrl).toBe(
-        createRomeCloudOAuthStartUrl("shopify").connectUrl,
+      expect(createRomeCloudOAuthStartUrl("shopify", { reconnect: true })).toBe(
+        createRomeCloudOAuthStartUrl("shopify"),
       );
     });
 
     it("sends Shopify to Shopify's install link, which asks for the store", () => {
-      const link = createRomeCloudOAuthStartUrl("shopify");
-      expect(link.available).toBe(true);
-      expect(link.connectUrl).toBe(
+      expect(createRomeCloudOAuthStartUrl("shopify")).toBe(
         "https://admin.shopify.com/oauth/install?client_id=c7248430857716e104a01db512ed40ed",
       );
-    });
-
-    it("is unavailable when Rome Cloud is not configured", () => {
-      delete process.env.PANTHEON_BASE_ORIGIN;
-      delete process.env.PANTHEON_DOMAIN;
-      const link = createRomeCloudOAuthStartUrl("github");
-      expect(link.available).toBe(false);
-      expect(link.connectUrl).toBeNull();
     });
   });
 

@@ -30,6 +30,8 @@ describe("a channel's Connection across epochs", () => {
     }> = [];
     const descriptor: ConnectionDescriptor = {
       connectionKind: "discord",
+      agentSummary: "A service for tests.",
+      needsRomeCloud: false,
       grant: "bot",
       auth: pasted(),
       capabilities: {
@@ -148,6 +150,8 @@ describe("a channel's Connection across epochs", () => {
     });
     registry.register({
       connectionKind: "telegram",
+      agentSummary: "A service for tests.",
+      needsRomeCloud: false,
       grant: "bot",
       auth: pasted(),
       capabilities: {

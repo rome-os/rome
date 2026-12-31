@@ -26,7 +26,10 @@ import {
   startAddedServiceSetup,
   startConnectionSetup,
 } from "../../connections/index.js";
-import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
+import {
+  createRomeCloudOAuthStartUrl,
+  romeCloudUnavailableReason,
+} from "../../connections/oauth/rome-cloud-oauth.js";
 import type { ApiDeps } from "../deps.js";
 import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
 import { requireSetupManager, requireConnectionRegistry } from "../helpers.js";
@@ -161,16 +164,12 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     if (!descriptor) return c.json({ error: `Unknown connection "${idOrKind}".` }, 404);
     // Shopify starts at its install page, which asks for the store itself.
     if (kind === "shopify") {
-      const link = createRomeCloudOAuthStartUrl(kind, {
-        reconnect: account?.state() === "broken",
-      });
-      if (!link.available || !link.connectUrl) {
-        return c.json({ error: link.unavailableReason ?? "This Rome cannot connect it." }, 409);
-      }
+      const unavailable = romeCloudUnavailableReason();
+      if (unavailable) return c.json({ error: unavailable }, 409);
       c.header("Cache-Control", "no-store");
       return c.json({
         connectionKind: kind,
-        state: { status: "awaiting-redirect", url: link.connectUrl },
+        state: { status: "awaiting-redirect", url: createRomeCloudOAuthStartUrl(kind) },
       });
     }
     return start(c, idOrKind, descriptor.grant);

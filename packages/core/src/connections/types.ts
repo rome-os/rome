@@ -371,7 +371,7 @@ interface KindDeclaration {
   /** One sentence or two in English for agents, on the kind's line of the
    *  `<connections>` header, connected or not: what Rome can do with it and what
    *  it cannot. The words people read are `about` and `intro`. */
-  agentSummary?: string;
+  agentSummary: string;
   /** The name of the connection's one grant: the key the dashboard, the setup
    *  routes and the ledger know it by. */
   grant: GrantName;
@@ -426,7 +426,7 @@ interface KindDeclaration {
   finishesOn?: FinishesOn;
   /** True when Rome Cloud connects this kind, so a Rome not linked to Rome Cloud
    *  cannot connect it and the list says why. */
-  needsRomeCloud?: boolean;
+  needsRomeCloud: boolean;
   /** True when the kind's account is Rome's own, such as Rome's mail address, and
    *  nobody signs in to it. Rome holds one. The guardian can add any number of
    *  accounts of every other kind, each with its own Connection and channel.
