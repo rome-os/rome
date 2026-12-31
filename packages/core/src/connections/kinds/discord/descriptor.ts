@@ -243,11 +243,11 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
     reviveProfile: (record) => reviveDiscordProfile(record),
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
     grant: "bot",
-    chatRules: DISCORD_CHAT_RULES,
     auth: botScheme,
     capabilities: {
       messaging: messagingAdapter({
         whose: "rome",
+        chatRules: DISCORD_CHAT_RULES,
         features: ["working", "attachments", "chats", "history", "directChats", "privateReplies"],
         createClient(cred, kit) {
           const token = cred.material as { token: string };

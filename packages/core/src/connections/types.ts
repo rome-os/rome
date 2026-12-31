@@ -26,7 +26,6 @@ import type { OldCalls } from "./connection-layer/old-calls.js";
 import type { Message } from "./messaging/message.js";
 import type { AccountStatus, AnyMessagingClient, MessagingAdapter } from "./messaging/adapter.js";
 import type { Pull, Puller } from "./pull.js";
-import type { KindChatRules } from "../chat-settings/rules.js";
 
 export type ConnectionId = string; // opaque; minted with crypto.randomUUID()
 export type GrantName = string;
@@ -448,18 +447,6 @@ interface KindDeclaration {
    *  `signedIn`, is the same account all the same. For a kind that came to read
    *  the id from something else, so an account connected before is known again. */
   knowsAgain?(recorded: ProfileRecord, signedIn: ProfileRecord): boolean;
-  /** True when a newly connected own account of this kind starts with the
-   *  Concierge as its agent, so it answers from its first message. Absent, it
-   *  starts with none until the guardian links one. */
-  startsWithConcierge?: boolean;
-  /** The chat rules the kind's chats offer the guardian, and the values it
-   *  fixes for the rules it does not offer. Core owns the rules and runs
-   *  them. A kind that hears messages declares it: one that leaves it unset
-   *  runs as Core's undeclared rules, the session reset alone with every
-   *  message waking the agent. A kind that offers nothing, as an official app,
-   *  declares `{ offers: [] }`, so every rule runs at its default.
-   *  Vocabulary: docs/domains/chats.md#chat-rule. */
-  chatRules?: KindChatRules;
   /** What Rome follows for the person by itself once they connect a new
    *  account of the kind, such as Gmail's new mail. */
   autoFollow?: AutoFollow;

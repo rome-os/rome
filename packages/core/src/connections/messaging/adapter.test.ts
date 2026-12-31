@@ -17,6 +17,7 @@ describe("messagingAdapter", () => {
   it("compiles when the client has exactly the features named", () => {
     const adapter = messagingAdapter({
       whose: "rome",
+      chatRules: { offers: [] },
       features: ["typing"],
       createClient: () => ({ ...base, typing }),
     });
@@ -27,6 +28,7 @@ describe("messagingAdapter", () => {
   it("does not compile when a named feature is missing", () => {
     messagingAdapter({
       whose: "rome",
+      chatRules: { offers: [] },
       features: ["typing"],
       // @ts-expect-error the client has no typing
       createClient: () => ({ ...base }),
@@ -36,6 +38,7 @@ describe("messagingAdapter", () => {
   it("does not compile when the client has a feature that is not named", () => {
     messagingAdapter({
       whose: "rome",
+      chatRules: { offers: [] },
       features: [],
       // @ts-expect-error typing is not named
       createClient: () => ({ ...base, typing }),
@@ -51,6 +54,7 @@ describe("messagingAdapter", () => {
   it("does not compile when a feature lacks a method", () => {
     messagingAdapter({
       whose: "rome",
+      chatRules: { offers: [] },
       features: ["typing"],
       // @ts-expect-error typing has no show
       createClient: () => ({ ...base, typing: {} }),

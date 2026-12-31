@@ -8,6 +8,7 @@
 //
 // All factories produce plain objects — no singletons, safe to call per test.
 
+import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import type { Attachment, ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
 import type * as connections from "./messaging/message.js";
 import { CredentialRejected, Disconnected, NotTakenBack, RenewalUnavailable } from "./errors.js";
@@ -185,8 +186,9 @@ export type DrivenTalker = AnsweringTalker & {
  *  client changes under it. A kind uses `messagingAdapter`. */
 export const uncheckedAdapter = (
   adapter: Pick<MessagingAdapter, "features" | "receives" | "createClient"> &
-    Partial<Pick<MessagingAdapter, "whose">>,
-): MessagingAdapter => ({ whose: "rome", ...adapter }) as MessagingAdapter;
+    Partial<Pick<MessagingAdapter, "whose" | "chatRules">>,
+): MessagingAdapter =>
+  ({ whose: "rome", chatRules: SESSION_RESET_ONLY_CHAT_RULES, ...adapter }) as MessagingAdapter;
 
 /** `talker` as the registry drives it. */
 export function driven(talker: AnyMessagingClient): DrivenTalker {
