@@ -126,12 +126,13 @@ export async function answers(db: DrizzleDb) {
     ),
     /** What each routine calls, and the connection its account and its trigger's reach. */
     routines: Object.fromEntries(
-      routines.map(({ id, name, actionName, account, args, trigger }) => {
+      routines.map(({ id, name, enabled, actionName, account, args, trigger }) => {
         const { service, account: heard } = trigger as Record<string, unknown>;
         return [
           id,
           {
             name,
+            enabled,
             actionName,
             account,
             args,
