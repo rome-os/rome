@@ -38,8 +38,8 @@ import {
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
+import type { Service } from "../../service-adapter.js";
 import type { SetupFn } from "../../setup/types.js";
-import type { AuthScheme, ConnectionDescriptor } from "../../types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 const log = createLogger("agents-channel");
@@ -148,22 +148,6 @@ export function makeAgentsSetup(client: AgentMessagingClient): SetupFn {
       },
     };
   });
-}
-
-function agentsScheme(client: AgentMessagingClient): AuthScheme {
-  return {
-    // The instance token is the real credential and Cloud renews nothing here.
-    // A token Cloud still refuses needs the guardian, so renewal only confirms
-    // it works; returning it unchanged would rebuild a client that faults again.
-    renew: ({ credential }) =>
-      promised(() => client.agents()).pipe(
-        Effect.as(credential),
-        Effect.catch((error) =>
-          isRejectedToken(error) ? guardianOnly() : Effect.succeed(credential),
-        ),
-      ),
-    setup: throughRomeCloud(makeAgentsSetup(client)),
-  };
 }
 
 /** Takes one page of the messages Cloud holds, delivers and acknowledges them,
@@ -294,12 +278,22 @@ export const agentsMessaging = (client: AgentMessagingClient) =>
     }),
   });
 
-export function makeAgentsDescriptor(client: AgentMessagingClient): ConnectionDescriptor {
+export function makeAgentsDescriptor(client: AgentMessagingClient): Service {
   return {
-    connectionKind: AGENTS_KIND,
+    id: AGENTS_KIND,
     needsRomeCloud: true,
-    label: "Agents",
+    name: "Agents",
     agentSummary: "Messages between Rome and the guardian's other agents, through Rome Cloud.",
-    auth: agentsScheme(client),
+    signIn: throughRomeCloud(makeAgentsSetup(client)),
+    // The instance token is the real credential and Cloud renews nothing here.
+    // A token Cloud still refuses needs the guardian, so renewal only confirms
+    // it works; returning it unchanged would rebuild a client that faults again.
+    renew: ({ credential }) =>
+      promised(() => client.agents()).pipe(
+        Effect.as(credential),
+        Effect.catch((error) =>
+          isRejectedToken(error) ? guardianOnly() : Effect.succeed(credential),
+        ),
+      ),
   };
 }

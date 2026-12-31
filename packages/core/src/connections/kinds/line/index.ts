@@ -9,5 +9,5 @@ export type { LineDescriptorDeps } from "./descriptor.js";
 export { LINE_KIND } from "./webhook.js";
 
 export function line(deps: LineDescriptorDeps): KindMount {
-  return { descriptor: createLineDescriptor(deps), messaging: lineMessaging(deps) };
+  return { service: createLineDescriptor(deps), messaging: lineMessaging(deps) };
 }

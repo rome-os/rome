@@ -25,19 +25,19 @@
 
 import { randomUUID } from "node:crypto";
 import { platformOf } from "@rome/api-types/platform";
+import type { Service } from "../service-adapter.js";
 import type { AddedServices } from "../added-services.js";
 import type { ConnectOrigin } from "../connect-origins.js";
 import type { GiveGrantOptions, SetupAdmission } from "../registry.js";
-import { accessOf } from "../access.js";
 import type { MessagingAdapter } from "../messaging/adapter.js";
-import type { Account, Connection, ConnectionDescriptor, Credential, Held } from "../types.js";
+import type { Account, Connection, Credential, Held } from "../types.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
 import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from "./types.js";
 
 /** The narrow registry surface the manager drives — every real
  *  `ConnectionRegistry` satisfies it structurally, and tests fake it directly. */
 export interface SetupRegistry {
-  getDescriptor(connectionKind: string): ConnectionDescriptor | null;
+  wholeService(connectionKind: string): Pick<Service, "name" | "signIn"> | null;
   messagingOf(connectionKind: string): MessagingAdapter | null;
   /** The atomic terminal grant: resolve/mint the addressed connection,
    *  persist the credential + account, and run `opts.inTx` (a joined write)
@@ -78,11 +78,11 @@ export interface SetupTarget {
  *  guardian back to. */
 export type SetupReturnOutcome = SetupInputOutcome & { returnOrigin?: string };
 
-/** Raised when a start targets a kind whose descriptor declares no setup. */
-export class NoSetupError extends Error {
+/** Raised when a start targets a kind that no service is registered as. */
+export class UnknownKindError extends Error {
   constructor(readonly connectionKind: string) {
-    super(`No setup for connection kind "${connectionKind}".`);
-    this.name = "NoSetupError";
+    super(`No connection kind "${connectionKind}".`);
+    this.name = "UnknownKindError";
   }
 }
 
@@ -216,14 +216,13 @@ export class SetupManager {
       throw new SetupRefusedError("stopping", target.connectionKind);
     }
     if (!admission.admitted) {
-      const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
-      throw new SetupRefusedError(admission.why, descriptor?.label ?? target.connectionKind);
+      const service = this.#deps.registry.wholeService(target.connectionKind);
+      throw new SetupRefusedError(admission.why, service?.name ?? target.connectionKind);
     }
     // Read before a live setup ends: the kind of a service being added is
     // registered only while a setup of it runs.
-    const descriptor = this.#deps.registry.getDescriptor(target.connectionKind);
-    const fn = descriptor ? accessOf(descriptor).requestAccess : undefined;
-    if (!fn) throw new NoSetupError(target.connectionKind);
+    const service = this.#deps.registry.wholeService(target.connectionKind);
+    if (!service) throw new UnknownKindError(target.connectionKind);
     const key = keyOf(target);
     const existing = this.#byKey.get(key);
     if (existing && !existing.session.isTerminal) {
@@ -245,7 +244,7 @@ export class SetupManager {
 
     const cid = randomUUID();
     const session = new SetupSession({
-      fn,
+      fn: service.signIn,
       commit: (given, signal) => this.#commit(managed, given, signal),
       renewing: target.connectionId !== undefined,
       ...(target.connectionId ? { connectionId: target.connectionId } : {}),

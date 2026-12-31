@@ -9,6 +9,7 @@
 // therefore push the fault, then `await flush()` (a macrotask) so the renewal /
 // backoff flow settles before asserting.
 
+import type { Service } from "./service-adapter.js";
 import { promised } from "./promised.js";
 import { Effect } from "effect";
 import { describe, expect, it } from "@rstest/core";
@@ -20,16 +21,10 @@ import { DrizzleConnectionsRepository } from "./repository-db.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository, StoredConnection } from "./repository.js";
 import { ConnectionRegistry } from "./registry.js";
-import type {
-  Act,
-  AuthScheme,
-  Connection,
-  ConnectionDescriptor,
-  ConnectionId,
-  Credential,
-} from "./types.js";
+import type { Act, Connection, ConnectionId, Credential } from "./types.js";
 import { RecordingStopped } from "./types.js";
 import {
+  cannotSignIn,
   uncheckedAdapter,
   CredentialRejected,
   Disconnected,
@@ -776,7 +771,7 @@ describe("registry faults", () => {
             drained = resolve;
           }),
       });
-      const slowDescriptor = { ...slow.descriptor, connectionKind: "fake-slow" };
+      const slowDescriptor = { ...slow.descriptor, id: "fake-slow" };
       registry.register(slowDescriptor, slow);
       const first = await registry.connect("fake-slow");
       await registry.giveGrant(first.connectionKind, first.id, slow.validCredential());
@@ -865,17 +860,17 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       releaseRenew = resolve;
     });
     let renewStarted = false;
-    const descriptor: ConnectionDescriptor = {
-      connectionKind: "fake-session-svc",
+    const descriptor: Service = {
+      id: "fake-session-svc",
+      name: "fake-session-svc",
       agentSummary: "A service for tests.",
       needsRomeCloud: false,
-      auth: {
-        renew: renewsWith(async () => {
-          renewStarted = true;
-          await renewGate;
-          throw new CredentialRejected();
-        }),
-      },
+      ...cannotSignIn,
+      renew: renewsWith(async () => {
+        renewStarted = true;
+        await renewGate;
+        throw new CredentialRejected();
+      }),
     };
     registry.register(descriptor, {
       messaging: uncheckedAdapter({
@@ -956,14 +951,14 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     return { ledger: new GatedLedger(createTestDb().db), release };
   }
 
-  function makeSessionDescriptor(renew: AuthScheme["renew"]): ConnectionDescriptor {
+  function makeSessionDescriptor(renew: Service["renew"]): Service {
     return {
-      connectionKind: "fake-session-svc",
+      id: "fake-session-svc",
+      name: "fake-session-svc",
       agentSummary: "A service for tests.",
       needsRomeCloud: false,
-      auth: {
-        renew,
-      },
+      ...cannotSignIn,
+      renew,
     };
   }
 

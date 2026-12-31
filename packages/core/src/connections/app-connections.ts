@@ -441,11 +441,11 @@ function dataOf({ structuredContent, isError }: ToolResult): unknown {
 }
 
 export function appAccessibleOperations(
-  registry: Pick<ConnectionRegistry, "getDescriptor">,
+  registry: Pick<ConnectionRegistry, "wholeService">,
   connection: Pick<Connection, "connectionKind" | "tools">,
 ): AppConnectionBrokerResult<readonly OperationDescriptor[]> {
-  const descriptor = registry.getDescriptor(connection.connectionKind);
-  if (!descriptor?.adapter) {
+  const service = registry.wholeService(connection.connectionKind);
+  if (!service?.open) {
     return failure("capability_unavailable", "This connection cannot act.");
   }
   const declared: readonly OperationDescriptor[] = connection.tools.map(
@@ -453,7 +453,7 @@ export function appAccessibleOperations(
       ...tool,
       // On this path an app names a tool with its service, as `docs.pages.read`.
       // It goes with the path, in milestone 5 of rome-os/rome#4034.
-      name: `${descriptor.serviceId}.${tool.name}`,
+      name: `${service.id}.${tool.name}`,
       description,
       appAccess: rome?.appAccess,
     }),

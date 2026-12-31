@@ -77,24 +77,20 @@ function world(real?: AddedServiceAccess) {
           ...(key === "none" ? { open: true } : {}),
         };
       }),
-    adapterOf: (its) => ({
-      ...its,
-      renewAccess: () => Effect.fail(new CredentialRejected({})),
-      events: () => [],
-      createClient: ({ address, credential }) => ({
-        callTool: (name) =>
-          Effect.sync(() => {
-            called.push(`${name} ${address} ${credential.material.key}`);
-            return service.result;
-          }),
-        listTools: () =>
-          Effect.suspend(() => {
-            service.reads++;
-            return service.list(credential.material.key as string);
-          }),
-        followEvents: followNothing,
-        close: Effect.void,
-      }),
+    renew: () => Effect.fail(new CredentialRejected({})),
+    open: ({ address, credential }) => ({
+      callTool: (name) =>
+        Effect.sync(() => {
+          called.push(`${name} ${address} ${credential.material.key}`);
+          return service.result;
+        }),
+      listTools: () =>
+        Effect.suspend(() => {
+          service.reads++;
+          return service.list(credential.material.key as string);
+        }),
+      followEvents: followNothing,
+      close: Effect.void,
     }),
   };
 
@@ -549,7 +545,7 @@ it("asks nothing after a sign-in on the server's page, and keeps the account at 
     const w = world({
       signIn: (address, interact, ctx) =>
         signIn({ address, returnTo: "http://localhost:3000/callback" }, interact, ctx),
-      adapterOf: remoteMcp,
+      ...remoteMcp,
     });
     const rome = await w.start();
     const signInOnPage = async (setup: string) => {
@@ -728,7 +724,7 @@ it("offers no other account at a service that works without a sign-in", async ()
     const w = world({
       signIn: (address, interact, ctx) =>
         signIn({ address, returnTo: "http://localhost:3000/callback" }, interact, ctx),
-      adapterOf: remoteMcp,
+      ...remoteMcp,
     });
     const rome = await w.start();
     expect(await rome.ended((await rome.add(server.address, "Docs")).body.cid)).toMatchObject({
@@ -871,7 +867,7 @@ it("asks about a sign-in again while the service works, and signs in once it ref
     const w = world({
       signIn: (address, interact, ctx) =>
         signIn({ address, returnTo: "http://localhost:3000/callback" }, interact, ctx),
-      adapterOf: remoteMcp,
+      ...remoteMcp,
     });
     const rome = await w.start();
     const { cid } = (await rome.add(server.address, "Docs")).body;
@@ -939,7 +935,7 @@ it("says what the tools of a service do", async () => {
     "Delete",
   ]);
   // Agents read a few names, none that is a sentence or a long text.
-  expect(rome.registry.getDescriptor(kind)?.agentSummary).toBe(
+  expect(rome.registry.wholeService(kind)?.agentSummary).toBe(
     "A service the guardian added. Tools across its accounts: search, list_openIssues, x, share, delete, 2 more.",
   );
 });

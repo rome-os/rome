@@ -8,9 +8,9 @@ import { heldAccount } from "../test-fixtures.js";
 
 const ID = "0123456789abcdef0123456789abcdef";
 const DASHED = "01234567-89ab-cdef-0123-456789abcdef";
-const adapter = oauthDescriptor("notion").adapter!;
+const service = oauthDescriptor("notion");
 const open = () =>
-  adapter.createClient(
+  service.open!(
     heldAccount({
       material: { accessToken: "ntn_test" },
       expiresAt: "never",
@@ -521,7 +521,7 @@ describe("Notion text a guardian recognizes", () => {
 });
 
 describe("the approval card of a Notion change", () => {
-  const { approval } = adapter.tools!.find(({ name }) => name === "write")!.rome!;
+  const { approval } = service.tools!.find(({ name }) => name === "write")!.rome!;
   const card = (args: Record<string, unknown>) => approval!.card(args, "Acme");
 
   it("shows the exact change", () => {

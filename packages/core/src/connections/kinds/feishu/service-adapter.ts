@@ -1,9 +1,9 @@
-// The adapter of Feishu (service-adapter.ts at the Connections root): the tools of one
+// What Rome does on a Feishu account: the tools of one
 // Feishu or Lark app, for apps through the App SDK.
 
 import { Deferred, Effect } from "effect";
 import { callerOf } from "../../built-in-tool.js";
-import { followNothing, NoAnswer, type ServiceAdapter } from "../../service-adapter.js";
+import { followNothing, NoAnswer, type Service } from "../../service-adapter.js";
 import { calendarOperations, messagesList } from "./calendar-im.js";
 import { dataOperations, scopesList } from "./data-operations.js";
 import type { FeishuAppMaterial } from "./descriptor.js";
@@ -18,15 +18,12 @@ const tools = [
   messagesList,
 ];
 
-export function feishuServiceAdapter(
-  access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
+export function feishuWorks(
   requestAs: typeof createFeishuRequest = createFeishuRequest,
-): ServiceAdapter {
+): Pick<Service, "tools" | "open"> {
   return {
-    ...access,
     tools,
-    events: () => [],
-    createClient({ credential }) {
+    open({ credential }) {
       const app = credential.material as unknown as FeishuAppMaterial;
       const closed = Deferred.makeUnsafe<never, NoAnswer>();
       return {

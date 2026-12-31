@@ -9,7 +9,6 @@
 //   4. end-to-end over the real ConnectionRegistry: a bad-signature deposit
 //      leaves the inbox grant and the connection as they were.
 
-import { accessOf } from "../../access.js";
 import { Effect } from "effect";
 import { heldAccount, fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChannelMessage } from "@rome-os/app-runtime";
@@ -165,9 +164,9 @@ const validCred = (material: Partial<EmailInboxMaterial> = {}) => ({
 describe("email descriptor shape", () => {
   it("renew() always refuses", async () => {
     const desc = makeEmailDescriptor(makeDeps(makeProvider()));
-    await expect(
-      Effect.runPromise(accessOf(desc).renewAccess(heldAccount(validCred()))),
-    ).rejects.toBeInstanceOf(CredentialRejected);
+    await expect(Effect.runPromise(desc.renew(heldAccount(validCred())))).rejects.toBeInstanceOf(
+      CredentialRejected,
+    );
   });
 });
 

@@ -3,10 +3,9 @@
 // connect card does in the chat. Vocabulary: docs/design/connections.md.
 
 import { type AddedServices, alreadyConnectedAs } from "../added-services.js";
-import { accessOf } from "../access.js";
 import type { ConnectionRegistry } from "../registry.js";
 import {
-  NoSetupError,
+  UnknownKindError,
   type SetupManager,
   SetupRefusedError,
   type SetupStart,
@@ -98,17 +97,11 @@ export async function startConnectionSetup(
   const { idOrKind, force = false, startedBy, returnOrigin } = request;
   const target = resolveTarget(registry, idOrKind);
   if (!target) return refused(404, "Unknown connection.");
-  // Checked before anything below touches the account, so a start for a
-  // kind with no setup changes nothing.
-  const descriptor = registry.getDescriptor(target.connectionKind);
   if (!target.connectionId) {
     const offered = registry.isAdded(target.connectionKind)
       ? await deps.addByUrlOffered?.()
       : await deps.offered(target.connectionKind);
     if (!offered) return refused(404, "This kind of connection is not offered yet.");
-  }
-  if (!descriptor || !accessOf(descriptor).requestAccess) {
-    return refused(404, "This kind of connection has no setup.");
   }
   let address: string | undefined;
   if (request.address !== undefined) {
@@ -132,8 +125,8 @@ export async function startConnectionSetup(
     });
     return { status: "started", started };
   } catch (err) {
-    if (err instanceof NoSetupError) {
-      return refused(404, "This kind of connection has no setup.");
+    if (err instanceof UnknownKindError) {
+      return refused(404, "Unknown connection.");
     }
     // An account that connects again starts fresh, so the card of a
     // disconnected account offers no setup into it. Its card goes on the next

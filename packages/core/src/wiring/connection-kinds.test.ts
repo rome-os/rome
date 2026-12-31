@@ -1,5 +1,5 @@
+import type { Service } from "../connections/service-adapter.js";
 import type { MessagingAdapter } from "../connections/messaging/adapter.js";
-import { accessOf } from "../connections/access.js";
 import { Effect } from "effect";
 import { CredentialRejected } from "../connections/errors.js";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
@@ -26,7 +26,7 @@ import { MAIL_FOLLOWED, MAIL_NOT_FOLLOWED } from "../concierge/mail-intro.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import type { ConnectionsRepository, StoredConnection } from "../connections/repository.js";
 import type { Logger } from "../logger.js";
-import type { ConnectionDescriptor, RuntimeKit } from "../connections/types.js";
+import type { RuntimeKit } from "../connections/types.js";
 import { type BuiltinConnectionDeps, registerBuiltinConnections } from "./connection-kinds.js";
 import type {
   ChatSettingField,
@@ -66,17 +66,24 @@ function registerEveryKind(registry: ConnectionRegistry): void {
     discordApp({} as unknown as Parameters<typeof discordApp>[0]),
   ];
   for (const kind of mounted) {
-    if (kind.descriptor) registry.register(kind.descriptor, kind);
+    if (kind.service) registry.register(kind.service, kind);
   }
 }
 
-it("registers a reader of mail for the services that keep mail, and for no other", () => {
-  const readers: string[] = [];
+type Contracts = NonNullable<Parameters<ConnectionRegistry["register"]>[1]>;
+
+/** Every registered service with what stands beside it, by its kind. */
+function everyKind(): Map<string, { service: Service } & Contracts> {
+  const registered = new Map<string, { service: Service } & Contracts>();
   registerEveryKind({
-    register: ({ connectionKind }, contracts) => {
-      if (contracts?.mailReader) readers.push(connectionKind);
-    },
-  } as Pick<ConnectionRegistry, "register"> as ConnectionRegistry);
+    register: (service: Service, contracts: Contracts = {}) =>
+      void registered.set(contracts.savedAs ?? service.id, { service, ...contracts }),
+  } as unknown as ConnectionRegistry);
+  return registered;
+}
+
+it("registers a reader of mail for the services that keep mail, and for no other", () => {
+  const readers = [...everyKind()].flatMap(([kind, { mailReader }]) => (mailReader ? [kind] : []));
   expect(readers).toEqual(["google", "microsoft"]);
   // Following new mail reads it.
   for (const { kind } of MAILBOXES) expect(readers).toContain(kind);
@@ -88,12 +95,9 @@ describe("kinds Rome Cloud connects", () => {
   });
 
   it("are Rome's own apps and accounts, and every service with an OAuth sign-in", () => {
-    const needing: string[] = [];
-    registerEveryKind({
-      register: ({ connectionKind, needsRomeCloud }: ConnectionDescriptor) => {
-        if (needsRomeCloud) needing.push(connectionKind);
-      },
-    } as unknown as ConnectionRegistry);
+    const needing = [...everyKind()].flatMap(([kind, { service }]) =>
+      service.needsRomeCloud ? [kind] : [],
+    );
     expect(needing.sort()).toEqual([
       "agents",
       "discord_app",
@@ -111,18 +115,13 @@ describe("kinds Rome Cloud connects", () => {
   it("refuse a setup by themselves on a Rome not linked to it", async () => {
     rs.stubEnv("PANTHEON_BASE_ORIGIN", "");
     rs.stubEnv("PANTHEON_DOMAIN", "");
-    const setups = new Map<string, SetupFn | undefined>();
-    registerEveryKind({
-      register: (descriptor: ConnectionDescriptor) => {
-        // An OAuth kind fails where its start route makes the redirect.
-        if (descriptor.needsRomeCloud && !isOAuthProvider(descriptor.connectionKind))
-          setups.set(descriptor.connectionKind, accessOf(descriptor).requestAccess);
-      },
-    } as unknown as ConnectionRegistry);
+    // An OAuth kind fails where its start route makes the redirect.
+    const setups = [...everyKind()].flatMap(([kind, { service }]) =>
+      service.needsRomeCloud && !isOAuthProvider(kind) ? [[kind, service.signIn] as const] : [],
+    );
 
-    expect(setups.size).toBeGreaterThan(0);
+    expect(setups.length).toBeGreaterThan(0);
     for (const [kind, fn] of setups) {
-      if (!fn) throw new Error(`${kind} has no setup`);
       const session = new SetupSession({ fn, commit: async () => {} });
       await session.started();
       expect([kind, session.state]).toEqual([
@@ -141,16 +140,12 @@ describe("kinds Rome Cloud connects", () => {
 // registered only behind its gate, is checked in its own descriptor's test.
 describe("kinds finished on the web", () => {
   it("are the ones whose setup only the dashboard shows", () => {
-    const registered = new Map<string, ConnectionDescriptor>();
-    registerEveryKind({
-      register: (descriptor: ConnectionDescriptor) =>
-        registered.set(descriptor.connectionKind, descriptor),
-    } as unknown as ConnectionRegistry);
+    const registered = everyKind();
 
     const finishedOn = (where: string) =>
-      [...registered.values()]
-        .filter((descriptor) => descriptor.finishesOn === where)
-        .map((descriptor) => descriptor.connectionKind)
+      [...registered]
+        .filter(([, { service }]) => service.finishesOn === where)
+        .map(([kind]) => kind)
         .sort();
     expect(finishedOn("web")).toEqual([
       "discord",
@@ -187,22 +182,14 @@ describe("registerBuiltinConnections", () => {
       });
     });
     rs.stubGlobal("fetch", fetchMock);
-    const registered = new Map<string, ConnectionDescriptor>();
-    const registry = {
-      register: (descriptor: ConnectionDescriptor) =>
-        registered.set(descriptor.connectionKind, descriptor),
-    } as unknown as ConnectionRegistry;
-    registerBuiltinConnections(registry, {
-      listAgents: () => [],
-      gatewayUrls: {},
-    } as unknown as BuiltinConnectionDeps);
+    const registered = everyKind();
 
     const expired = {
       material: { accessToken: "ya29.old", refreshToken: "1//refresh" },
       expiresAt: new Date(0),
     };
     const renew = (kind: string) =>
-      Effect.runPromise(accessOf(registered.get(kind)!).renewAccess(heldAccount(expired)));
+      Effect.runPromise(registered.get(kind)!.service.renew(heldAccount(expired)));
     await expect(renew("github")).rejects.toBeInstanceOf(CredentialRejected);
     expect(fetchMock).not.toHaveBeenCalled();
     for (const provider of ["google", "shopify"]) {
@@ -292,15 +279,7 @@ describe("registerBuiltinConnections", () => {
 // a kind added without its words shows a bare page on every client.
 describe("connection about", () => {
   it("says what every kind lets the agent do", () => {
-    const registered = new Map<string, ConnectionDescriptor>();
-    const registry = {
-      register: (descriptor: ConnectionDescriptor) =>
-        registered.set(descriptor.connectionKind, descriptor),
-    } as unknown as ConnectionRegistry;
-
-    registerEveryKind(registry);
-
-    const unsaid = [...registered.keys()].filter((kind) => !kindAbout(kind, "en")?.lines.length);
+    const unsaid = [...everyKind().keys()].filter((kind) => !kindAbout(kind, "en")?.lines.length);
     expect(unsaid).toEqual([]);
   });
 });
@@ -308,19 +287,6 @@ describe("connection about", () => {
 // ── Chat rules ──────────────────────────────────────────────────────────────
 // Core owns the rules; each kind only declares which it offers and fixes the
 // values of the rest (docs/domains/chats.md#chat-rule).
-
-/** Every registered kind and its messaging, by its id. */
-function everyKind() {
-  const registered = new Map<
-    string,
-    { descriptor: ConnectionDescriptor; messaging?: MessagingAdapter }
-  >();
-  registerEveryKind({
-    register: (descriptor: ConnectionDescriptor, given: { messaging?: MessagingAdapter } = {}) =>
-      registered.set(descriptor.connectionKind, { descriptor, messaging: given.messaging }),
-  } as unknown as ConnectionRegistry);
-  return registered;
-}
 
 // Messaging is optional at a registration, so a chat app that leaves it out
 // still compiles, and would have no chats.
@@ -467,14 +433,14 @@ describe("chat rules", () => {
   });
 
   it("no kind both offers and fixes a rule, or names one twice", () => {
-    for (const { descriptor, messaging } of everyKind().values()) {
+    for (const [kind, { messaging }] of everyKind()) {
       const rules = messaging?.chatRules;
       if (!rules) continue;
       const fixed = Object.keys(rules.fixed ?? {});
       expect({
-        kind: descriptor.connectionKind,
+        kind,
         both: rules.offers.filter((r) => fixed.includes(r)),
-      }).toEqual({ kind: descriptor.connectionKind, both: [] });
+      }).toEqual({ kind, both: [] });
       expect(new Set(rules.offers).size).toBe(rules.offers.length);
     }
   });
@@ -483,9 +449,8 @@ describe("chat rules", () => {
   // every chat runs on the same values, for every value a guardian could
   // store through the dashboard or an in-chat command.
   it.each(["direct", "group"] as const)("keeps every kind's %s chats as they were", (place) => {
-    for (const { descriptor, messaging } of everyKind().values()) {
+    for (const [kind, { messaging }] of everyKind()) {
       if (!messaging) continue;
-      const kind = descriptor.connectionKind;
       if (DECLARED_FROM_THE_START.has(kind) || NARROWED_SINCE.has(kind)) continue;
       const rules = chatRulesOf(messaging.chatRules, place);
       expect({ kind, offers: [...rules.offers].sort() }).toEqual({
@@ -550,10 +515,10 @@ const RULE_CASES: { [R in ChatRuleName]: readonly RuleCase<R>[] } = {
 
 describe("chat rule conformance", () => {
   // A kind that offers a rule runs it as Core does for every other kind.
-  for (const { descriptor, messaging } of everyKind().values()) {
+  for (const [kind, { messaging }] of everyKind()) {
     if (!messaging) continue;
     for (const rule of messaging.chatRules.offers) {
-      it(`${descriptor.connectionKind} runs ${rule} as stored`, () => {
+      it(`${kind} runs ${rule} as stored`, () => {
         const rules = chatRulesOf(messaging.chatRules, "group");
         for (const c of RULE_CASES[rule] as readonly RuleCase<typeof rule>[]) {
           const stored = storedOf({ [rule]: c.value });
@@ -563,12 +528,12 @@ describe("chat rule conformance", () => {
           const gate = chatSettingsWake({
             ...chatRules({ effective: asChatSettings(effective) } as ChatSettingsSnapshot),
             policies: [],
-            connectionKindOf: () => descriptor.connectionKind,
+            connectionKindOf: () => kind,
           });
           const decision = gate({
             connectionId: "c1",
             chatId: "chat-1",
-            channel: descriptor.connectionKind,
+            channel: kind,
             place: "group",
             ...c.message,
           });

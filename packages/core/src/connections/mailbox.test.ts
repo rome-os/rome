@@ -166,7 +166,7 @@ describe("the connection that reaches an account a path names", () => {
   };
   const kindRegistry = (ids: string[]) => ({
     find: (kind: string) => (kind === "k" ? (ids.map((id) => ({ id })) as never) : []),
-    getDescriptor: () => descriptor as never,
+    wholeService: () => descriptor as never,
   });
 
   it("routes a recorded account's request without reading any grant", async () => {
@@ -180,7 +180,7 @@ describe("the connection that reaches an account a path names", () => {
     };
     const r = {
       ...registry({ c1: "taken", c2: "taken" }),
-      getDescriptor: () => descriptor as never,
+      wholeService: () => descriptor as never,
     };
     const holderOf = accountHolder(store, r, "k");
     expect(await receiveForKind(r, "k", { ...request, path: ["U1"] }, { holderOf })).toBe("taken");

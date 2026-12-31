@@ -10,7 +10,6 @@ import { accountOfOlder } from "./older-profiles.js";
 import type { GrantValue } from "./grant.js";
 import type { ConnectionsRepository } from "./repository.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { ConnectionDescriptor } from "./types.js";
 
 const log = createLogger("connections");
 
@@ -53,12 +52,9 @@ function withMaterial(grant: GrantValue): GrantValue {
 
 /** The account that the profile names. An earlier version changes the profile and
  *  leaves the account as it was, so the profile stands over it. */
-function withAccount(
-  grant: GrantValue,
-  { connectionKind, label }: ConnectionDescriptor,
-): GrantValue {
+function withAccount(grant: GrantValue, connectionKind: string, service: string): GrantValue {
   if (!grant.profile) return grant;
-  const account = accountOfOlder(connectionKind, grant.profile, label ?? connectionKind);
+  const account = accountOfOlder(connectionKind, grant.profile, service);
   // As they are stored, where a field without a value is left out.
   return JSON.stringify(account) === JSON.stringify(grant.account) ? grant : { ...grant, account };
 }
@@ -66,13 +62,17 @@ function withAccount(
 /** Saves each grant of the older form in today's. */
 export async function convertOlderGrants(
   store: Pick<ConnectionsRepository, "all" | "update">,
-  registry: Pick<ConnectionRegistry, "getDescriptor">,
+  registry: Pick<ConnectionRegistry, "serviceOf">,
 ): Promise<void> {
   for (const { id, connectionKind, grant } of await store.all()) {
-    const descriptor = registry.getDescriptor(connectionKind);
-    if (!descriptor) continue;
+    const service = registry.serviceOf(connectionKind);
+    if (!service) continue;
     const today = (older: GrantValue) =>
-      withAccount(withNoSignIn(withMaterial(withScopes(older)), connectionKind), descriptor);
+      withAccount(
+        withNoSignIn(withMaterial(withScopes(older)), connectionKind),
+        connectionKind,
+        service.name,
+      );
     if (today(grant) === grant) continue;
     try {
       await store.update(id, (current) => ({ ...current, grant: today(current.grant) }));

@@ -8,10 +8,9 @@ import { GroupActors } from "./actor/group-actor.js";
 import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { actOf } from "./actor/act.js";
-import { accessOf } from "./access.js";
 import { type MailReader, pullFrom } from "./mail-reader.js";
 import type { Pull } from "./pull.js";
-import type { ServiceClient, ServiceTool } from "./service-adapter.js";
+import type { Service, ServiceClient, ServiceTool } from "./service-adapter.js";
 import { receiveOn, type Settled, settled } from "./actor/messaging-client.js";
 import { promised } from "./promised.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
@@ -49,12 +48,10 @@ import {
 import { DeliveryRefused, RecordingStopped } from "./types.js";
 import type {
   Act,
-  AuthScheme,
   Capability,
   CapabilityStatus,
   Connection,
   ConnectionState,
-  ConnectionDescriptor,
   ConnectionId,
   Credential,
   GrantState,
@@ -204,17 +201,20 @@ interface CapabilitySlot {
   epoch: Epoch | null;
 }
 
-/** A connection kind as it was registered. */
-interface RegisteredDescriptor extends Contracts {
-  readonly descriptor: ConnectionDescriptor;
+/** A service as it was registered. */
+interface Registered extends Contracts {
+  readonly service: Service;
 }
 
-/** What a kind implements for a part of Rome above the connections, which declares it. */
+/** What stands beside a service at its registration, most of it for a part of Rome above the
+ *  connections, which declares it. */
 interface Contracts {
-  /** How Rome talks on the kind's accounts. Absent for a kind with no chats. */
+  /** The kind its connections are saved as. Its id when left out. */
+  readonly savedAs?: string;
+  /** How Rome talks on its accounts. Absent for a service with no chats. */
   readonly messaging?: MessagingAdapter;
   readonly mailReader?: MailReader;
-  /** What Rome keeps of an account beside its grant, for a kind the person added. */
+  /** What Rome keeps of an account beside its grant, for a service the person added. */
   readonly kept?: (id: ConnectionId) => Pick<Held, "address" | "tools"> | undefined;
 }
 
@@ -256,7 +256,7 @@ export class ConnectionRegistry {
    *  inside the transaction that saved it. */
   readonly raise: ConnectionEventHandler;
 
-  private readonly descriptors = new Map<string, RegisteredDescriptor>();
+  private readonly services = new Map<string, Registered>();
   private readonly connections = new Map<ConnectionId, ConnectionImpl>();
   private readonly unlockHandlers: Record<Capability, Array<(conn: Connection) => void>> = {
     chat: [],
@@ -289,16 +289,14 @@ export class ConnectionRegistry {
     this.raise = deps.onEvent ?? (() => {});
   }
 
-  /** Declare a connection kind, before {@link load}. Only the kind of a service
-   *  the person added may come later, as it has no connection to load. Validates
-   *  that the connection kind is unique. */
-  register(desc: ConnectionDescriptor, contracts: Contracts = {}): void {
-    if (this.descriptors.has(desc.connectionKind)) {
-      throw new Error(
-        `duplicate connection descriptor for connection kind "${desc.connectionKind}"`,
-      );
+  /** Declare a service, before {@link load}. Only one the person added may come
+   *  later, as it has no connection to load. Two cannot be saved as one kind. */
+  register(service: Service, contracts: Contracts = {}): void {
+    const connectionKind = contracts.savedAs ?? service.id;
+    if (this.services.has(connectionKind)) {
+      throw new Error(`duplicate service for connection kind "${connectionKind}"`);
     }
-    this.descriptors.set(desc.connectionKind, { ...contracts, descriptor: desc });
+    this.services.set(connectionKind, { ...contracts, service });
   }
 
   /** Forget a connection kind that has no connection. Its caller makes sure that
@@ -308,60 +306,54 @@ export class ConnectionRegistry {
     if (this.find(connectionKind).length > 0) {
       throw new Error(`connection kind "${connectionKind}" still has a connection`);
     }
-    this.descriptors.delete(connectionKind);
+    this.services.delete(connectionKind);
   }
 
-  /** True iff a descriptor has been registered for `connectionKind`. Lets callers
+  /** True iff a service has been registered for `connectionKind`. Lets callers
    *  skip connection kinds this registry does not know about — e.g. a test that
    *  registers only a subset. */
   isRegistered(connectionKind: string): boolean {
-    return this.descriptors.has(connectionKind);
+    return this.services.has(connectionKind);
   }
 
   /** Whether a registered kind is a service the person added by its address:
    *  only one of those keeps an address and tools per account. */
   isAdded(connectionKind: string): boolean {
-    return this.descriptors.get(connectionKind)?.kept !== undefined;
+    return this.services.get(connectionKind)?.kept !== undefined;
   }
 
   /** The service a kind connects, for code above the connections. */
   serviceOf(connectionKind: string): ServiceInfo | null {
-    const descriptor = this.getDescriptor(connectionKind);
-    if (!descriptor) return null;
-    const { serviceId, label, agentSummary, needsRomeCloud, finishesOn } = descriptor;
-    return {
-      id: serviceId ?? connectionKind,
-      name: label ?? connectionKind,
-      agentSummary,
-      needsRomeCloud,
-      ...(finishesOn && { finishesOn }),
-    };
+    const service = this.wholeService(connectionKind);
+    if (!service) return null;
+    const { id, name, agentSummary, needsRomeCloud, finishesOn } = service;
+    return { id, name, agentSummary, needsRomeCloud, ...(finishesOn && { finishesOn }) };
   }
 
   /** What `Connection.status` will say once a kind has a connection, before its sign-in. */
   statusOf(connectionKind: string): Record<Capability, CapabilityStatus> {
-    const { messaging, descriptor } = this.descriptors.get(connectionKind) ?? {};
+    const { messaging, service } = this.services.get(connectionKind) ?? {};
     const status = (has: unknown): CapabilityStatus => ({
       state: has ? "needs-auth" : "unsupported",
     });
-    return { chat: status(messaging), act: status(descriptor?.adapter) };
+    return { chat: status(messaging), act: status(service?.open) };
   }
 
-  /** The kind as its service registered it. Only the connections read it. */
-  getDescriptor(connectionKind: string): ConnectionDescriptor | null {
-    return this.descriptors.get(connectionKind)?.descriptor ?? null;
+  /** The service itself. Only the connections read it. */
+  wholeService(connectionKind: string): Service | null {
+    return this.services.get(connectionKind)?.service ?? null;
   }
 
   /** How Rome talks on the accounts of a kind, or null for one with no chats
    *  or not registered. */
   messagingOf(connectionKind: string): MessagingAdapter | null {
-    return this.descriptors.get(connectionKind)?.messaging ?? null;
+    return this.services.get(connectionKind)?.messaging ?? null;
   }
 
   /** Every registered connection kind — the offerable catalog. Lets the connections
    *  API list connection kinds a guardian could connect that have no connection row yet. */
   registeredKinds(): string[] {
-    return Array.from(this.descriptors.keys());
+    return Array.from(this.services.keys());
   }
 
   /** Reconstruct every persisted connection at boot. Reads the repository, rebuilds
@@ -374,9 +366,9 @@ export class ConnectionRegistry {
   async load(options: { deferCapabilities?: boolean } = {}): Promise<void> {
     this.capabilityActivationPaused = options.deferCapabilities ?? false;
     const stored = await this.store.all();
-    void this.store.restore(this.descriptors.keys());
+    void this.store.restore(this.services.keys());
     for (const rec of stored) {
-      const registered = this.descriptors.get(rec.connectionKind);
+      const registered = this.services.get(rec.connectionKind);
       if (!registered) {
         this.log.warn("Skipping connection for unregistered connectionKind", {
           connectionId: rec.id,
@@ -410,7 +402,7 @@ export class ConnectionRegistry {
     return !this.capabilityActivationPaused;
   }
 
-  /** Mint a new Connection from a registered descriptor. Persists the record
+  /** Mint a new Connection from a registered service. Persists the record
    *  and makes sure its grant row exists ("unauthorized"). Refuses a connection kind
    *  that already holds a Connection; a grant asked for a new connection
    *  (`giveGrant` with `newConnection`) adds a second. */
@@ -435,9 +427,9 @@ export class ConnectionRegistry {
   }
 
   private async mint(connectionKind: string, label: string | undefined): Promise<Connection> {
-    const registered = this.descriptors.get(connectionKind);
+    const registered = this.services.get(connectionKind);
     if (!registered)
-      throw new Error(`no registered descriptor for connection kind "${connectionKind}"`);
+      throw new Error(`no registered service for connection kind "${connectionKind}"`);
     const id = crypto.randomUUID();
     const createdAt = this.clock();
     const record = { id, connectionKind, label: label ?? connectionKind, createdAt };
@@ -648,7 +640,7 @@ export class ConnectionRegistry {
   }
 
   private groupOf(connectionKind: string): string {
-    return this.descriptors.get(connectionKind)?.descriptor.serviceId ?? connectionKind;
+    return this.services.get(connectionKind)?.service.id ?? connectionKind;
   }
 
   /** Run `work` as a turn of the mailbox of `connectionKind`'s group, once
@@ -707,16 +699,16 @@ export class ConnectionRegistry {
     opts: GiveGrantOptions,
   ): Promise<Connection> {
     if (opts.wanted && !(await opts.wanted())) throw new GrantNotWanted();
-    const registered = this.descriptors.get(connectionKind);
-    const label = (kind: string) => this.descriptors.get(kind)?.descriptor.label ?? kind;
+    const registered = this.services.get(connectionKind);
+    const label = (kind: string) => this.services.get(kind)?.service.name ?? kind;
     // A sign-in to Rome connects a service only while it has no connection, by any kind.
-    const service = registered?.descriptor.serviceId;
+    const service = registered?.service.id;
     const beside = [...this.connections.values()].find(
       (other) =>
         service !== undefined &&
         other.connectionKind !== connectionKind &&
         other.phase !== "unauthorized" &&
-        this.descriptors.get(other.connectionKind)?.descriptor.serviceId === service,
+        this.services.get(other.connectionKind)?.service.id === service,
     );
     if (opts.signIn && beside) return beside;
     const beingDisconnected = new Error(
@@ -762,12 +754,12 @@ export class ConnectionRegistry {
     }
     const minting = !conn;
     if (minting && !registered) {
-      throw new Error(`no registered descriptor for connection kind "${connectionKind}"`);
+      throw new Error(`no registered service for connection kind "${connectionKind}"`);
     }
 
     const id = conn?.id ?? crypto.randomUUID();
     if (registered && reaches) {
-      await this.refuseAccountHeldElsewhere(registered.descriptor, id, reaches);
+      await this.refuseAccountHeldElsewhere(connectionKind, id, reaches);
     }
     const createdAt = this.clock();
     const grantValue: GrantValue = {
@@ -822,13 +814,13 @@ export class ConnectionRegistry {
    *  another kind on the same platform can, and the store's unique index on
    *  the account refuses the later write. */
   private async refuseAccountHeldElsewhere(
-    descriptor: ConnectionDescriptor,
+    connectionKind: string,
     connectionId: ConnectionId,
     account: GrantAccount,
   ): Promise<void> {
     const other = await this.reaching(account, connectionId);
     if (other) {
-      throw new AccountAlreadyConnectedError(descriptor.connectionKind, account.accountId, other);
+      throw new AccountAlreadyConnectedError(connectionKind, account.accountId, other);
     }
   }
 
@@ -1059,7 +1051,7 @@ class ConnectionImpl implements Connection {
   readonly connectionKind: string;
   readonly label: string;
   readonly createdAt: Date;
-  readonly descriptor: ConnectionDescriptor;
+  readonly service: Service;
   readonly mail?: Connection["mail"];
   private readonly messaging: MessagingAdapter | undefined;
   private readonly kept: () => Pick<Held, "address" | "tools"> | undefined;
@@ -1067,10 +1059,10 @@ class ConnectionImpl implements Connection {
   constructor(
     /** What this connection is apart from its grant, as it is kept. */
     readonly record: ConnectionRecord,
-    { descriptor, messaging, mailReader, kept }: RegisteredDescriptor,
+    { service, messaging, mailReader, kept }: Registered,
     private readonly registry: ConnectionRegistry,
   ) {
-    this.descriptor = descriptor;
+    this.service = service;
     this.messaging = messaging;
     this.kept = () => kept?.(record.id);
     if (mailReader) this.mail = { open: () => this.openMail(mailReader) };
@@ -1080,7 +1072,7 @@ class ConnectionImpl implements Connection {
     this.createdAt = record.createdAt;
     for (const cap of ["chat", "act"] as const) {
       const kind = KIND_OF[cap];
-      if (!(kind === "messaging" ? messaging : descriptor.adapter)) continue;
+      if (!(kind === "messaging" ? messaging : service.open)) continue;
       this.slots.set(cap, {
         cap,
         kind,
@@ -1115,7 +1107,7 @@ class ConnectionImpl implements Connection {
   }
 
   get tools(): readonly ServiceTool[] {
-    return this.descriptor.adapter?.tools ?? this.kept()?.tools ?? [];
+    return this.service.tools ?? this.kept()?.tools ?? [];
   }
 
   /** The account, as its service is handed it with `credential`. */
@@ -1128,7 +1120,7 @@ class ConnectionImpl implements Connection {
       credential,
       account: account ?? {
         id: null,
-        name: this.descriptor.label ?? this.connectionKind,
+        name: this.service.name,
       },
       ...(noSignIn && { noSignIn }),
       broken: this.machine.phase === "broken",
@@ -1144,11 +1136,12 @@ class ConnectionImpl implements Connection {
 
   /** `followEvents` on a client of its own, which ends with it. */
   followOnce(account: Held): ServiceClient["followEvents"] {
-    const { adapter } = this.descriptor;
-    if (!adapter) return () => Effect.never;
+    const { service } = this;
+    if (!service.open) return () => Effect.never;
+    const open = service.open.bind(service);
     return (ask) =>
       Effect.acquireUseRelease(
-        Effect.sync(() => adapter.createClient(account)),
+        Effect.sync(() => open(account)),
         (client) => client.followEvents(ask),
         (client) => client.close,
       );
@@ -1314,7 +1307,6 @@ class ConnectionImpl implements Connection {
    *  with `ticket`. Settles once the answer's turn has run. */
   private startRenewal(ticket: number): Promise<void> {
     const cred = this.cred;
-    const access = accessOf(this.descriptor);
     if (!cred) throw new Error("renewal started with no credential in use");
     const answer = (outcome: RenewalOutcome) =>
       this.registry
@@ -1330,7 +1322,7 @@ class ConnectionImpl implements Connection {
         this.connectionKind,
         Effect.flatMap(
           renewal(
-            () => access.renewAccess(this.heldWith(cred)),
+            () => this.service.renew(this.heldWith(cred)),
             this.registry.getBackoff().baseMs,
             () => this.machine.renewal === ticket,
           ),
@@ -1441,8 +1433,8 @@ class ConnectionImpl implements Connection {
    *  business: a gateway may let go of every token it gave this instance.
    *  Answers why the last try failed, or null. */
   private disconnectOperation(): Effect.Effect<string | null> {
-    const { revokeAccess } = accessOf(this.descriptor);
-    if (!revokeAccess && !this.descriptor.adapter) return Effect.succeed(null);
+    const { service } = this;
+    if (!service.revoke && !service.open) return Effect.succeed(null);
     const drained = Effect.promise(async () => {
       if (!(await within(Promise.all([...this.retiring]), DRAIN_TIMEOUT_MS))) {
         this.log.warn("a transport did not stop in time; taking back access anyway", {
@@ -1451,10 +1443,10 @@ class ConnectionImpl implements Connection {
       }
     });
     const ended = Effect.andThen(drained, this.endEvents());
-    if (!revokeAccess) return Effect.as(ended, null);
+    if (!service.revoke) return Effect.as(ended, null);
     const takeBack = Effect.gen({ self: this }, function* () {
       const held = yield* Effect.promise(() => this.held());
-      if (held) yield* revokeAccess(held);
+      if (held) yield* service.revoke!(held);
     });
     return Effect.andThen(
       ended,
@@ -1470,7 +1462,7 @@ class ConnectionImpl implements Connection {
   /** Has the service send no more events, while there is still a credential to ask it with. */
   private endEvents(): Effect.Effect<void> {
     const end = this.registry.endEvents;
-    if (!end || !this.descriptor.adapter) return Effect.void;
+    if (!end || !this.service.open) return Effect.void;
     return Effect.gen({ self: this }, function* () {
       const held = yield* Effect.promise(() => this.held());
       if (held) yield* end(this.id, this.followOnce(held));
@@ -1642,11 +1634,9 @@ class ConnectionImpl implements Connection {
   /** The capability of `slot`, on `credential`. An account acts through the client its
    *  kind's adapter creates. */
   private build({ kind }: CapabilitySlot, credential: Credential, kit: RuntimeKit) {
-    const { descriptor } = this;
     const account = this.heldWith(credential);
     if (kind === "messaging") return this.messaging!.createClient(account, kit);
-    if (!descriptor.adapter) throw new Error(`${descriptor.connectionKind} has no service.`);
-    return descriptor.adapter.createClient(account);
+    return this.service.open!(account);
   }
 
   /** Hands `msg` to whoever receives for every connection. Settles once it is

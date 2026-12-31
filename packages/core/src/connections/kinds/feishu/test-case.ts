@@ -34,6 +34,7 @@ const overFetch: Parameters<typeof createFeishuRequest>[2] = async (config) => {
 };
 
 export const feishuCase: ServiceCase = {
+  kind: "feishu",
   descriptor: () =>
     createFeishuDescriptor({
       chatSettings: {} as never,

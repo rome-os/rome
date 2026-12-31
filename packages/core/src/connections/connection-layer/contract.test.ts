@@ -19,9 +19,10 @@ import { heldConnections } from "../held-connections.js";
 import { type NotRun, RomeConnections, type ToolCall } from "./connections.js";
 import { signsIn } from "../test-fixtures.js";
 
-describe.each(
-  SERVICE_CASES.map((service) => ({ kind: service.descriptor().connectionKind, service })),
-)("$kind", ({ kind, service }) => {
+describe.each(SERVICE_CASES.map((service) => ({ kind: service.kind, service })))("$kind", ({
+  kind,
+  service,
+}) => {
   const { call } = service;
   const [first, second] = [service.account("first"), service.account("second")];
   let asked: { url: URL; headers: Headers }[] = [];
@@ -59,7 +60,7 @@ describe.each(
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(test.db),
       });
-      registry.register(descriptor);
+      registry.register(descriptor, { savedAs: kind });
       const connections = new RomeConnections({
         events: NO_EVENTS,
         held: heldConnections(registry),

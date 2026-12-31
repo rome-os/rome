@@ -14,7 +14,7 @@ import { z } from "zod";
 import { callerOf, defineTool, toolData, toolError } from "../../built-in-tool.js";
 import { CredentialRejected } from "../../errors.js";
 import { httpCallSchema } from "../../http-call.js";
-import { followNothing, type ServiceAdapter } from "../../service-adapter.js";
+import { followNothing, type Service } from "../../service-adapter.js";
 import type { DiscordAppCloud } from "./worker.js";
 
 const queryValue = z.union([z.string(), z.number(), z.boolean()]);
@@ -82,14 +82,9 @@ const tools = [call];
 
 /** Rome's bot, which acts with this Rome's own token: Discord's service knows
  *  by it which servers and direct messages the bot may reach. */
-export const discordAppServiceAdapter = (
-  access: Pick<ServiceAdapter, "requestAccess" | "renewAccess" | "revokeAccess">,
-  cloud: DiscordAppCloud,
-): ServiceAdapter => ({
-  ...access,
+export const discordAppWorks = (cloud: DiscordAppCloud): Pick<Service, "tools" | "open"> => ({
   tools,
-  events: () => [],
-  createClient: () => ({
+  open: () => ({
     callTool: callerOf(tools, cloud),
     followEvents: followNothing,
     close: Effect.void,

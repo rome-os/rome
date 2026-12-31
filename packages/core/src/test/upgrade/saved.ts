@@ -93,13 +93,13 @@ export function savedDatabase(rows: Rows = readJson("./saved.json")): {
 }
 
 /** Rome started over `db`, with a stand-in for each platform. */
-export async function started(db: DrizzleDb, cases = SAVED_CASES, adapterOf = remoteMcp) {
+export async function started(db: DrizzleDb, cases = SAVED_CASES, server = remoteMcp) {
   const world = connectionsWorld(db, cases);
   const added = new RomeAddedServices({
     db,
     registry: world.registry,
     access: {
-      adapterOf,
+      ...server,
       signIn: () => {
         throw new Error("no service is added here");
       },

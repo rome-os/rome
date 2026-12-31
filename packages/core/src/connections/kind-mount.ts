@@ -4,13 +4,15 @@
 
 import type { Hono } from "hono";
 import type { MessagingAdapter } from "./messaging/adapter.js";
-import type { ConnectionDescriptor } from "./types.js";
+import type { Service } from "./service-adapter.js";
 
 /** One kind of connection, ready to mount. Leaving the kind out is not building this. */
 export interface KindMount {
   /** Registered on the connection registry before it loads. Null when this
    *  Rome offers no connection of the kind, as when its config is off. */
-  descriptor: ConnectionDescriptor | null;
+  service: Service | null;
+  /** The kind its connections are saved as, when that is not the service's id. */
+  savedAs?: string;
   /** How Rome talks on its accounts, registered with it. Absent for a kind with no chats. */
   messaging?: MessagingAdapter;
   /** Routes for the dashboard and apps, mounted under /api. */

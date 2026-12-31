@@ -294,12 +294,7 @@ it("a worker reaches a service's tool on the account it names, while that is con
       all: () => (connected ? [{ ...store, tools: [tool, send], state: () => "working" }] : []),
       registeredKinds: () => ["shopify"],
       isAdded: () => false,
-      getDescriptor: () => ({
-        label: "Shopify",
-        connectionKind: "shopify",
-        serviceId: "shopify",
-        adapter: { events: () => [] },
-      }),
+      wholeService: () => ({ id: "shopify", name: "Shopify", open: () => ({}) }),
     } as unknown as ConnectionRegistry),
     claimApproval: () => claim(),
     offersCard: () => true,

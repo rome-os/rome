@@ -107,7 +107,7 @@ describe("different groups: no connection waits for another", () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register(fx.descriptor, fx);
     copying(registry, copies);
-    registry.register({ ...fx.descriptor, connectionKind: "fake-signal" }, fx);
+    registry.register({ ...fx.descriptor, id: "fake-signal" }, fx);
     const connA = await registry.connect("fake-telegram");
     const connB = await registry.connect("fake-signal");
 
@@ -140,16 +140,13 @@ describe("work beside the mailbox: a renewal holds up no turn", () => {
     registry.register(
       {
         ...fx.descriptor,
-        auth: {
-          ...fx.descriptor.auth,
-          renew: renewsWith(
-            () =>
-              new Promise((resolve) => {
-                asked += 1;
-                answer = resolve;
-              }),
-          ),
-        },
+        renew: renewsWith(
+          () =>
+            new Promise((resolve) => {
+              asked += 1;
+              answer = resolve;
+            }),
+        ),
       },
       fx,
     );
@@ -199,13 +196,10 @@ describe("stopping: Rome finishes what runs and starts nothing", () => {
     registry.register(
       {
         ...fx.descriptor,
-        auth: {
-          ...fx.descriptor.auth,
-          renew: renewsWith(async () => {
-            asked += 1;
-            return { material: { token: "renewed" }, expiresAt: "never" };
-          }),
-        },
+        renew: renewsWith(async () => {
+          asked += 1;
+          return { material: { token: "renewed" }, expiresAt: "never" };
+        }),
       },
       fx,
     );

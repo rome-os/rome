@@ -38,6 +38,7 @@ import { createRomeCloudAgentsClient } from "../connections/kinds/agents/rome-cl
 import type { PostedEvents } from "../connections/posted-events.js";
 import {
   makeSlackAppDescriptor,
+  SLACK_APP_KIND,
   type SlackAppDescriptorDeps,
   slackAppMessaging,
 } from "../connections/kinds/slack-app/descriptor.js";
@@ -96,6 +97,8 @@ export function registerBuiltinConnections(
         registry.all().find(({ id }) => id === connectionId)?.account?.id ?? undefined,
     }),
     {
+      // From before Rome had a Discord app of its own, which has the id now.
+      savedAs: "discord",
       messaging: discordMessaging({
         chatSettings: deps.chatSettings,
         apis: deps.discordApis,
@@ -106,6 +109,7 @@ export function registerBuiltinConnections(
   registry.register(makeTelegramUserDescriptor(), { messaging: telegramUserMessaging() });
   if (deps.slackApp) {
     registry.register(makeSlackAppDescriptor(deps.slackApp), {
+      savedAs: SLACK_APP_KIND,
       messaging: slackAppMessaging(deps.slackApp),
     });
   }
@@ -175,7 +179,7 @@ export function registerBuiltinConnections(
         deps.postedEvents,
         deps.gatewayUrls[provider],
       ),
-      { mailReader: oauthKindOf(provider).mailReader },
+      { savedAs: provider, mailReader: oauthKindOf(provider).mailReader },
     );
   }
 }

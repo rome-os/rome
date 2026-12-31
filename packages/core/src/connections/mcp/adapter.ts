@@ -1,5 +1,5 @@
-// The adapter of a remote MCP server. What keeps its name and its account gives
-// `requestAccess`.
+// What a remote MCP server gives of a service. What keeps its name and its account
+// gives the rest.
 
 import {
   InsufficientScopeError,
@@ -14,12 +14,11 @@ import { neverSent } from "../http-call.js";
 import {
   followNothing,
   NoAnswer,
-  type ServiceAdapter,
   type ServiceClient,
   type ToolResult,
 } from "../service-adapter.js";
 import type { Held } from "../types.js";
-import { renewAccess, tokenOf } from "./credential.js";
+import { renew, tokenOf } from "./credential.js";
 import {
   CALL_LIMIT_MS,
   type OpenServer,
@@ -30,12 +29,7 @@ import {
   whyUnusable,
 } from "./server.js";
 
-export const remoteMcp = (its: Pick<ServiceAdapter, "requestAccess">): ServiceAdapter => ({
-  ...its,
-  renewAccess,
-  events: () => [],
-  createClient: makeClient,
-});
+export const remoteMcp = { renew, open: makeClient };
 
 /** A request that came to nothing. */
 class Failed extends Data.TaggedError("Failed")<{

@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { accountOf, type OAuthKind, type SignedIn } from "../oauth/oauth-kind.js";
 import { promised } from "../promised.js";
-import { notion } from "./adapter.js";
+import { keepingLasting, notion } from "./adapter.js";
 
 /** The part of Notion's answer to a sign-in that says whose access to what it is. */
 const answerSchema = z.object({
@@ -46,8 +46,9 @@ const accessOf = Effect.fnUntraced(function* ({ credential, person, answer, held
 
 export const notionKind: OAuthKind = {
   accessOf,
-  serviceId: "notion",
+  id: "notion",
   agentSummary:
     "Reads and edits the pages and databases shared with it. Deleting, commenting and changes that can lose data need the guardian's approval.",
-  adapter: notion,
+  renewing: keepingLasting,
+  works: notion,
 };

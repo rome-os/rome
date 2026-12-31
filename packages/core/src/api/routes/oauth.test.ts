@@ -92,7 +92,7 @@ function makeRegistry(): ConnectionRegistry {
   const registry = new ConnectionRegistry({ repository });
   keepGithubShellCopies(registry, repository);
   for (const provider of ["github", "google"] as const) {
-    registry.register(oauthDescriptor(provider));
+    registry.register(oauthDescriptor(provider), { savedAs: provider });
   }
   return registry;
 }

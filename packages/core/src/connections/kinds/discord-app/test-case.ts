@@ -7,6 +7,7 @@ import { romeCloudDiscordApp } from "./worker.js";
 const TOKEN = "romeinst_test";
 
 export const discordAppCase: ServiceCase = {
+  kind: "discord_app",
   descriptor: () => {
     setInstanceTokenInMemory(TOKEN);
     return createDiscordAppDescriptor({

@@ -8,7 +8,7 @@ import { createActionEngineRepos, createTestDb } from "../test/db.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
 import { followNothing, NoAnswer, type ServiceTool } from "./service-adapter.js";
-import type { ConnectionDescriptor } from "./types.js";
+import type { Service } from "./service-adapter.js";
 import { AppConnectionBroker, retireConnectionApprovals } from "./app-connections.js";
 
 const operations: readonly ServiceTool[] = [
@@ -50,34 +50,29 @@ function harness(
 ) {
   const { db, close } = createTestDb();
   const invocations: Array<{ token: string; tool: string }> = [];
-  const descriptor: ConnectionDescriptor = {
-    connectionKind: "fake-docs",
+  const descriptor: Service = {
+    id: "fake-docs",
+    name: "fake-docs",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    serviceId: "fake-docs",
-    adapter: {
-      requestAccess: () => Effect.never,
-      renewAccess: ({ credential }) => Effect.succeed(credential),
-      tools: options.operations ?? operations,
-      events: () => [],
-      createClient({ credential }) {
-        const { token } = credential.material;
-        if (token === "broken-token") throw new Error("the service failed to open");
-        return {
-          callTool: (tool, args) =>
-            Effect.suspend(() => {
-              invocations.push({ token, tool });
-              if (args.title === "uncertain") return Effect.fail(new NoAnswer({}));
-              if (args.documentId === "typed-output")
-                return Effect.succeed(
-                  toolData({ fetchedAt: new Date("2026-10-26T00:00:00.000Z") }),
-                );
-              return Effect.succeed(toolData({ secretResult: "not-for-audit", operation: tool }));
-            }),
-          followEvents: followNothing,
-          close: Effect.void,
-        };
-      },
+    signIn: () => Effect.never,
+    renew: ({ credential }) => Effect.succeed(credential),
+    tools: options.operations ?? operations,
+    open({ credential }) {
+      const { token } = credential.material;
+      if (token === "broken-token") throw new Error("the service failed to open");
+      return {
+        callTool: (tool, args) =>
+          Effect.suspend(() => {
+            invocations.push({ token, tool });
+            if (args.title === "uncertain") return Effect.fail(new NoAnswer({}));
+            if (args.documentId === "typed-output")
+              return Effect.succeed(toolData({ fetchedAt: new Date("2026-10-26T00:00:00.000Z") }));
+            return Effect.succeed(toolData({ secretResult: "not-for-audit", operation: tool }));
+          }),
+        followEvents: followNothing,
+        close: Effect.void,
+      };
     },
   };
   const registry = new ConnectionRegistry({

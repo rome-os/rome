@@ -2,6 +2,7 @@
 // and Rome mints its own access tokens and points the account's webhook at
 // this instance's relay mailbox. Vocabulary: docs/design/connections.md.
 
+import type { Service } from "../../service-adapter.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import { Clock, Effect, type Scope } from "effect";
 import { z } from "zod";
@@ -18,7 +19,7 @@ import type { SetupFn, SetupView, SetupViewStep } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
 import type { ChatLink } from "@rome/api-types/connection-kinds";
 import QRCode from "qrcode";
-import type { Account, AuthScheme, ConnectionDescriptor, SecretRecord } from "../../types.js";
+import type { Account, SecretRecord } from "../../types.js";
 import { LineAdapter } from "./adapter.js";
 import { type LineApi, type LineCredentials, lineApi } from "./api.js";
 import { LineCredentialRefused } from "./errors.js";
@@ -271,25 +272,18 @@ export function makeLineSetup(deps: LineDescriptorDeps): SetupFn {
   });
 }
 
-function lineScheme(): AuthScheme {
+export function createLineDescriptor(deps: LineDescriptorDeps): Service {
   return {
-    // A refused id and secret need the guardian to paste them again.
-    renew: guardianOnly,
-  };
-}
-
-export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescriptor {
-  const scheme = lineScheme();
-  scheme.setup = makeLineSetup(deps);
-  return {
-    connectionKind: LINE_KIND,
-    label: "LINE",
+    id: LINE_KIND,
+    name: "LINE",
     needsRomeCloud: false,
     agentSummary:
       "An official account that people message, and Rome answers. It cannot read the guardian's own LINE chats.",
     // Finished on the dashboard: its setup asks for the channel's id and secret in a form.
     finishesOn: "web",
-    auth: scheme,
+    signIn: makeLineSetup(deps),
+    // A refused id and secret need the guardian to paste them again.
+    renew: guardianOnly,
   };
 }
 

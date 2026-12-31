@@ -3,6 +3,7 @@ import { oauthDescriptor } from "../oauth/test-descriptor.js";
 
 const githubCase = (kind: "github" | "github_app"): ServiceCase => ({
   // Without the shell's sign-in, which would ask github.com about a fake token.
+  kind,
   descriptor: () => oauthDescriptor(kind),
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },

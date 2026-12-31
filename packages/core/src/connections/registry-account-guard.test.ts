@@ -2,6 +2,7 @@
 // Connection of the service already holds, directly and through a SetupManager
 // setup. Observed through the ledger and the setup state.
 
+import type { Service } from "./service-adapter.js";
 import { Effect } from "effect";
 import { describe, expect, it } from "@rstest/core";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
@@ -13,17 +14,14 @@ import { ConnectionRegistry } from "./registry.js";
 import { SetupManager } from "./setup/manager.js";
 import type { SetupFn } from "./setup/types.js";
 import { makePasteTalk, updateGrant } from "./test-fixtures.js";
-import type { ConnectionDescriptor, Credential } from "./types.js";
+import type { Credential } from "./types.js";
 
 const SERVICE = "fake-telegram";
 
 /** The paste-talk descriptor, whose accounts are bots. */
-function botIdDescriptor(setup?: SetupFn): ConnectionDescriptor {
+function botIdDescriptor(setup?: SetupFn): Service {
   const { descriptor } = makePasteTalk();
-  return {
-    ...descriptor,
-    auth: setup ? { ...descriptor.auth, setup } : descriptor.auth,
-  };
+  return setup ? { ...descriptor, signIn: setup } : descriptor;
 }
 
 const credentialFor = (token: string): Credential => ({
@@ -452,8 +450,8 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
         repository: new DrizzleConnectionsRepository(db.db),
       });
       const { descriptor, messaging } = makePasteTalk();
-      registry.register({ ...descriptor, connectionKind: "telegram" }, { messaging });
-      registry.register({ ...descriptor, connectionKind: "telegram_user" }, { messaging });
+      registry.register({ ...descriptor, id: "telegram" }, { messaging });
+      registry.register({ ...descriptor, id: "telegram_user" }, { messaging });
       const bot = await registry.connect("telegram");
       await registry.giveGrant("telegram", bot.id, credentialFor("t-1"), {
         id: "100",
@@ -482,7 +480,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
         repository: new DrizzleConnectionsRepository(db.db),
       });
       const { descriptor, messaging } = makePasteTalk();
-      registry.register({ ...descriptor, connectionKind: "feishu" }, { messaging });
+      registry.register({ ...descriptor, id: "feishu" }, { messaging });
       const feishu = await registry.connect("feishu");
       await registry.giveGrant("feishu", feishu.id, credentialFor("t-1"), {
         id: "100",

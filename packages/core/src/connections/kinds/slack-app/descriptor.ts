@@ -40,10 +40,10 @@ import { SlackChats } from "./chats.js";
 import { type OpenSlack, slackTools } from "./tools.js";
 import { inWorkspace, type SlackAppClient, SlackWorkspace } from "./web-api.js";
 import { callerOf } from "../../built-in-tool.js";
-import { followNothing, type ServiceAdapter } from "../../service-adapter.js";
+import { followNothing, type Service } from "../../service-adapter.js";
 import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
-import type { Account, ConnectionDescriptor, SecretRecord } from "../../types.js";
+import type { Account, SecretRecord } from "../../types.js";
 
 const log = createLogger("slack-app");
 
@@ -232,18 +232,23 @@ const needsApproval = () =>
     cause: new SlackCredentialRefused({ code: "not_authed", message: REAPPROVE_FOR_GATEWAY }),
   });
 
-function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
+export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Service {
   return {
-    requestAccess: throughRomeCloud(makeSlackAppSetup(deps)),
+    id: "slack",
+    needsRomeCloud: true,
+    name: "Slack",
+    agentSummary:
+      "Reads channels and threads and sends messages as Rome's own Slack app, only in the channels it was added to and its direct messages.",
+    signIn: throughRomeCloud(makeSlackAppSetup(deps)),
     // A workspace the Worker let go needs the same sign-in again.
-    renewAccess: guardianOnly,
+    renew: guardianOnly,
     // The Worker revokes the workspace's token at Slack and lets go of it, so
     // another Rome may connect it; the other workspaces stay. Removing the app
     // in Slack does neither on the instance's side, so a fix through the same
     // sign-in returns the same connection. A grant from before the Worker
     // also holds a token of its own, revoked here at Slack; the token goes
     // with the grant whatever Slack answers.
-    revokeAccess: Effect.fnUntraced(function* ({ credential: { material } }) {
+    revoke: Effect.fnUntraced(function* ({ credential: { material } }) {
       const legacy = legacyBotToken(material);
       if (legacy) {
         const failed = yield* Effect.promise((signal) =>
@@ -263,8 +268,7 @@ function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
       );
     }),
     tools: slackTools,
-    events: () => [],
-    createClient({ credential }) {
+    open({ credential }) {
       const material = materialOf(credential.material);
       if (!material)
         return {
@@ -300,18 +304,6 @@ function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
         close: Effect.andThen(Deferred.succeed(closed, undefined), Scope.close(scope, Exit.void)),
       };
     },
-  };
-}
-
-export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): ConnectionDescriptor {
-  return {
-    connectionKind: SLACK_APP_KIND,
-    needsRomeCloud: true,
-    label: "Slack",
-    serviceId: "slack",
-    agentSummary:
-      "Reads channels and threads and sends messages as Rome's own Slack app, only in the channels it was added to and its direct messages.",
-    adapter: slackServiceAdapter(deps),
   };
 }
 

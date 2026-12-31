@@ -5,7 +5,7 @@ import { settled } from "../../actor/messaging-client.js";
 import type { FeishuAppMaterial } from "./descriptor.js";
 import type { FeishuAdapter } from "./feishu.js";
 import { feishuRuntime } from "./run.js";
-import { feishuServiceAdapter } from "./service-adapter.js";
+import { feishuWorks } from "./service-adapter.js";
 import { addressOf, type FeishuRequest } from "./transport.js";
 import { heldAccount } from "../../test-fixtures.js";
 
@@ -15,11 +15,7 @@ export function openFeishu(
   material: FeishuAppMaterial,
   ask?: (endpoint: Parameters<FeishuRequest>[0]) => ReturnType<FeishuRequest>,
 ) {
-  const adapter = feishuServiceAdapter(
-    {
-      requestAccess: () => Effect.never,
-      renewAccess: ({ credential }) => Effect.succeed(credential),
-    },
+  const { tools, open } = feishuWorks(
     ask &&
       (() => (endpoint, leaving) =>
         Effect.suspend(() => {
@@ -27,7 +23,7 @@ export function openFeishu(
           return ask(endpoint);
         })),
   );
-  const client = adapter.createClient(
+  const client = open!(
     heldAccount({
       material: { ...material },
       expiresAt: "never",
@@ -36,7 +32,7 @@ export function openFeishu(
   const callTool = (name: string, args: Record<string, unknown>) =>
     settled(client.callTool(name, args));
   return {
-    tools: adapter.tools!,
+    tools: tools!,
     callTool,
     /** The tool's data. A failed result is thrown, with the reason an app gets. */
     async invoke(name: string, args: Record<string, unknown>): Promise<unknown> {

@@ -5,6 +5,7 @@
 // find()[0]), and which connects the participant joins — never reaching into
 // the manager internals.
 
+import type { Service } from "../service-adapter.js";
 import { promised } from "../promised.js";
 import { Effect } from "effect";
 import { describe, expect, it, rs } from "@rstest/core";
@@ -22,8 +23,13 @@ import {
   takesBackWith,
   uncheckedAdapter,
 } from "../test-fixtures.js";
-import type { Connection, ConnectionDescriptor, Credential, Account } from "../types.js";
-import { NoSetupError, SetupManager, SetupRefusedError, type SetupRegistry } from "./manager.js";
+import type { Connection, Credential, Account } from "../types.js";
+import {
+  UnknownKindError,
+  SetupManager,
+  SetupRefusedError,
+  type SetupRegistry,
+} from "./manager.js";
 import { startConnectionSetup } from "./start.js";
 import type { SetupFn } from "./types.js";
 
@@ -83,19 +89,12 @@ function fakeRegistry(
     connected = [...connected, conn];
     return conn;
   });
-  const descriptor = {
-    connectionKind: "discord",
-    auth: {
-      renew: guardianOnly,
-      ...(setup ? { setup } : {}),
-    },
-  } as unknown as ConnectionDescriptor;
   // One mailbox for the kind, as the real registry's: each turn runs once
   // every turn posted before it has finished.
   let turns: Promise<unknown> = Promise.resolve();
   const disconnecting = new Set<string>();
   const registry: SetupRegistry = {
-    getDescriptor: () => descriptor,
+    wholeService: () => (setup ? { name: "Discord", signIn: setup } : null),
     messagingOf: () => uncheckedAdapter({ whose, features: [], createClient: () => ({}) as never }),
     admitSetup: async ({ connectionId }) => {
       if (!connectionId) return { admitted: true };
@@ -716,10 +715,10 @@ describe("SetupManager", () => {
     expect(admitting).not.toHaveBeenCalled();
   });
 
-  it("throws NoSetupError when the grant declares no setup", async () => {
+  it("throws UnknownKindError for a kind that is not registered", async () => {
     const { registry } = fakeRegistry(undefined);
     const mgr = new SetupManager({ registry });
-    await expect(mgr.start(PLACEHOLDER)).rejects.toBeInstanceOf(NoSetupError);
+    await expect(mgr.start(PLACEHOLDER)).rejects.toBeInstanceOf(UnknownKindError);
   });
 });
 
@@ -735,23 +734,20 @@ describe("SetupManager over the registry's mailbox", () => {
     registry.register(
       {
         ...descriptor,
-        onDisconnect: takesBackWith(() => farewell),
-        auth: {
-          ...descriptor.auth,
-          setup: (interact) =>
-            Effect.gen(function* () {
-              const { token } = yield* interact.prompt({
-                fields: [{ name: "token", label: "T", secret: true }],
-              });
-              return { credential: { material: { token }, expiresAt: "never" }, account: ACCOUNT };
-            }),
-        },
+        revoke: takesBackWith(() => farewell),
+        signIn: (interact) =>
+          Effect.gen(function* () {
+            const { token } = yield* interact.prompt({
+              fields: [{ name: "token", label: "T", secret: true }],
+            });
+            return { credential: { material: { token }, expiresAt: "never" }, account: ACCOUNT };
+          }),
       },
       { messaging },
     );
     const mgr = new SetupManager({ registry });
     const deps = { registry, manager: mgr, offered: async () => true };
-    return { db, registry, mgr, deps, kind: descriptor.connectionKind };
+    return { db, registry, mgr, deps, kind: descriptor.id };
   }
 
   it("refuses a start by kind while Rome's own account of it is being disconnected", async () => {
@@ -761,7 +757,7 @@ describe("SetupManager over the registry's mailbox", () => {
         release = resolve;
       }),
     );
-    signsIn(registry.getDescriptor(kind)!, false);
+    signsIn(registry.wholeService(kind)!, false);
     try {
       const first = await mgr.start({ connectionKind: kind });
       await mgr.provideInput(first.cid, { token: "abc" });
@@ -784,7 +780,7 @@ describe("SetupManager over the registry's mailbox", () => {
 
   it("connects a new connection by kind, which a kind of Rome's own account takes only while it holds none", async () => {
     const { db, registry, mgr, kind } = pasteRegistry();
-    signsIn(registry.getDescriptor(kind)!, false);
+    signsIn(registry.wholeService(kind)!, false);
     try {
       // Two people connect the kind while it holds none.
       const one = await mgr.start({ connectionKind: kind }, { startedBy: "a" });
@@ -887,24 +883,21 @@ describe("SetupManager over the registry's mailbox", () => {
       registry.register(
         {
           ...descriptor,
-          auth: {
-            ...descriptor.auth,
-            setup: (interact) =>
-              Effect.gen(function* () {
-                const { token } = yield* interact.prompt({
-                  fields: [{ name: "token", label: "T", secret: true }],
-                });
-                return {
-                  credential: { material: { token }, expiresAt: "never" },
-                  account: ACCOUNT,
-                };
-              }),
-          },
+          signIn: (interact) =>
+            Effect.gen(function* () {
+              const { token } = yield* interact.prompt({
+                fields: [{ name: "token", label: "T", secret: true }],
+              });
+              return {
+                credential: { material: { token }, expiresAt: "never" },
+                account: ACCOUNT,
+              };
+            }),
         },
         { messaging },
       );
       const mgr = new SetupManager({ registry });
-      const kind = descriptor.connectionKind;
+      const kind = descriptor.id;
       const started = await mgr.start({ connectionKind: kind });
       let release!: () => void;
       const gate = new Promise<void>((resolve) => {
@@ -932,24 +925,21 @@ describe("SetupManager over the registry's mailbox", () => {
       registry.register(
         {
           ...descriptor,
-          auth: {
-            ...descriptor.auth,
-            setup: (interact) =>
-              Effect.gen(function* () {
-                const { token } = yield* interact.prompt({
-                  fields: [{ name: "token", label: "T", secret: true }],
-                });
-                return {
-                  credential: { material: { token }, expiresAt: "never" },
-                  account: ACCOUNT,
-                };
-              }),
-          },
+          signIn: (interact) =>
+            Effect.gen(function* () {
+              const { token } = yield* interact.prompt({
+                fields: [{ name: "token", label: "T", secret: true }],
+              });
+              return {
+                credential: { material: { token }, expiresAt: "never" },
+                account: ACCOUNT,
+              };
+            }),
         },
         { messaging },
       );
       const mgr = new SetupManager({ registry });
-      const kind = descriptor.connectionKind;
+      const kind = descriptor.id;
       const first = await mgr.start({ connectionKind: kind });
       await mgr.provideInput(first.cid, { token: "abc" });
       const [connection] = registry.find(kind);

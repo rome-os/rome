@@ -10,7 +10,7 @@ export type { SlackAppAccountLink } from "./slack-app.js";
 
 export function slackAppTeam(deps: SlackAppRoutesDeps): KindMount {
   return {
-    descriptor: null,
+    service: null,
     routes: slackAppRoutes(deps),
     installations: async () => {
       const connected = await deps.connected();

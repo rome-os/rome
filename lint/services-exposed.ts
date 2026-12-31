@@ -6,7 +6,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const WHOLE_SERVICE = /\b(?:getDescriptor|ConnectionDescriptor)\b/;
+/** The registry's reader of a whole service, and an import of its type from connections/. */
+const WHOLE_SERVICE =
+  /\bwholeService\b|\bimport\s+(?:type\s+)?\{[^}]*\bService\b[^}]*\}\s*from\s*["'][^"']*\bconnections\/|\bconnections\/[^"'\n]*["']\)\.Service\b/g;
 
 /** Each line under `coreDir` that takes a service whole where none may. */
 export function checkServicesExposed(coreDir: string): string[] {
@@ -14,14 +16,11 @@ export function checkServicesExposed(coreDir: string): string[] {
   for (const path of readdirSync(coreDir, { recursive: true, encoding: "utf8" }).sort()) {
     const file = path.replaceAll("\\", "/");
     if (!/(?<!\.test)\.tsx?$/.test(file) || /^(?:connections|test)\//.test(file)) continue;
-    readFileSync(join(coreDir, file), "utf8")
-      .split("\n")
-      .forEach((line, index) => {
-        if (WHOLE_SERVICE.test(line))
-          found.push(
-            `${file}:${index + 1} takes a service whole. Code outside connections/ reads what it needs of a service with \`registry.serviceOf\`, and of an account from its connection.`,
-          );
-      });
+    const text = readFileSync(join(coreDir, file), "utf8");
+    for (const { index } of text.matchAll(WHOLE_SERVICE))
+      found.push(
+        `${file}:${text.slice(0, index).split("\n").length} takes a service whole. Code outside connections/ reads what it needs of a service with \`registry.serviceOf\`, and of an account from its connection.`,
+      );
   }
   return found;
 }

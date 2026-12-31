@@ -21,9 +21,9 @@ const withAddress = Effect.fnUntraced(function* ({ credential, person }: SignedI
 
 export const outlookKind: OAuthKind = {
   accessOf: withAddress,
-  serviceId: "outlook",
+  id: "outlook",
   agentSummary:
     "Reads mail. Sends new mail, each message approved by the guardian. It cannot change, move or delete mail, and has no attachments, drafts, calendar or contacts.",
-  adapter: outlook,
+  works: outlook,
   mailReader: outlookReader,
 };

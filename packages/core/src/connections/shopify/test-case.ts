@@ -4,6 +4,7 @@ import { oauthDescriptor } from "../oauth/test-descriptor.js";
 const domain = (which: string) => `${which}.myshopify.com`;
 
 export const shopifyCase: ServiceCase = {
+  kind: "shopify",
   descriptor: () => oauthDescriptor("shopify"),
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },

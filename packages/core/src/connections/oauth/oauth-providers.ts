@@ -16,7 +16,7 @@ export interface OAuthProviderDescriptor {
   label: string;
   description: string;
   /** Where connecting it is finished when not every client can
-   *  (`ConnectionDescriptor.finishesOn`). */
+   *  (`ServiceInfo.finishesOn`). */
   finishesOn?: FinishesOn;
 }
 

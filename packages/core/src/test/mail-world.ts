@@ -107,7 +107,7 @@ export function mailWorld({ kind, service, topic, scopes, gateway, answer }: Mai
         posted,
         gateway,
       ),
-      { mailReader: oauthKindOf(kind).mailReader },
+      { savedAs: kind, mailReader: oauthKindOf(kind).mailReader },
     );
     const connections = new RomeConnections({
       held,

@@ -180,7 +180,7 @@ describe("ConnectionStore", () => {
       });
       // A copy whose tool never answers, as `gh` checking a token on a cut network.
       second.register(makePasteTalk().descriptor);
-      second.register({ ...makePasteTalk().descriptor, connectionKind: "other" });
+      second.register({ ...makePasteTalk().descriptor, id: "other" });
       copying(second, { sync: () => new Promise<void>(() => {}), clear: async () => {} });
       await second.load();
 
@@ -247,7 +247,7 @@ describe("ConnectionStore", () => {
         repository: new DrizzleConnectionsRepository(db.db),
       });
       for (const connectionKind of ["one", "two"])
-        registry.register({ ...makePasteTalk().descriptor, connectionKind });
+        registry.register({ ...makePasteTalk().descriptor, id: connectionKind });
       copying(registry, copies, ["one", "two"]);
       const first = await registry.giveGrant("one", undefined, credential, {
         id: "1",

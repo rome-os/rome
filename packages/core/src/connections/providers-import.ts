@@ -27,7 +27,7 @@ const log = createLogger("providers-import");
  * Expiry: the credential's `expiresAt` mirrors the bundle's. GitHub tokens are
  * non-expiring, so an absent expiry becomes `"never"` and the
  * credential is renewed only once GitHub refused it. Shopify and Google tokens DO expire — the
- * expiry flows through, and `romeCloudOAuth.renew()` refreshes them through Rome
+ * expiry flows through, and `renewThroughRomeCloud` refreshes them through Rome
  * Cloud with the material's refresh token. A grant Rome Cloud can't refresh
  * (Google today) degrades once it expires, until the guardian reconnects.
  */

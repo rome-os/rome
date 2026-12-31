@@ -8,7 +8,7 @@ import type { ActionEngine } from "../apps/actions/engine.js";
 import { heldConnections } from "../connections/held-connections.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
-import type { ConnectionDescriptor } from "../connections/types.js";
+import type { Service } from "../connections/service-adapter.js";
 import { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
 import { RoutineRunsRepository } from "../db/repositories/routine-runs.js";
 import { RoutinesRepository } from "../db/repositories/routines.js";
@@ -23,24 +23,20 @@ import { nameOnlyAccount } from "./only-account-calls.js";
 const PUSH = "provider:event:forge.push";
 const manual: Trigger = { type: "manual" };
 
-const forge: ConnectionDescriptor = {
-  connectionKind: "forge",
+const forge: Service = {
+  id: "forge",
+  name: "Forge",
   agentSummary: "A service for tests.",
   needsRomeCloud: false,
-  label: "Forge",
-  serviceId: "forge",
-  adapter: {
-    requestAccess: () => Effect.never,
-    renewAccess: ({ credential }) => Effect.succeed(credential),
-    revokeAccess: () => Effect.void,
-    tools: [],
-    events: () => [],
-    createClient: () => ({
-      callTool: () => Effect.die("not called"),
-      followEvents: () => Effect.never,
-      close: Effect.void,
-    }),
-  },
+  signIn: () => Effect.never,
+  renew: ({ credential }) => Effect.succeed(credential),
+  revoke: () => Effect.void,
+  tools: [],
+  open: () => ({
+    callTool: () => Effect.die("not called"),
+    followEvents: () => Effect.never,
+    close: Effect.void,
+  }),
 };
 
 /** Calls whichever service its arguments name, and takes the account there too. */

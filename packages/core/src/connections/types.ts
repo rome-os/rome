@@ -14,13 +14,8 @@ import type {
 } from "@rome-os/app-runtime";
 import type { Community, FinishesOn } from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
-import type {
-  CredentialRejected,
-  Disconnected,
-  NotTakenBack,
-  RenewalUnavailable,
-} from "./errors.js";
-import type { ServiceAdapter, ServiceTool, ToolResult, ServiceClient } from "./service-adapter.js";
+import type { CredentialRejected, Disconnected } from "./errors.js";
+import type { ServiceTool, ToolResult, ServiceClient } from "./service-adapter.js";
 import type { Message } from "./messaging/message.js";
 import type { AccountStatus, AnyMessagingClient } from "./messaging/adapter.js";
 import type { Pull } from "./pull.js";
@@ -118,27 +113,6 @@ export interface Held {
   /** What the client's `listTools` answered last, for a service whose accounts differ in
    *  tools. The connection layer reads it before it saves a sign-in, and again every hour. */
   readonly tools?: readonly ServiceTool[];
-}
-
-/** What a builder supplies per grant. */
-export interface AuthScheme {
-  /**
-   * the guardian-facing setup for this grant. When present,
-   * the generic setup surface (`POST
-   * /api/connections/:id/grants/:name/setup`) drives it: a server-owned
-   * coroutine that prompts/shows/redirects and returns a terminal grant
-   * (credential + account + an optional joined write). Absent for grants with
-   * no dashboard setup (headless imports, OAuth redirect routes). Kept
-   * `unknown`-free by importing the setup type lazily to avoid a cycle: see
-   * `./setup/types.ts`.
-   */
-  setup?: import("./setup/types.js").SetupFn;
-  /** Renews without the guardian. `CredentialRejected` breaks the grant: the
-   *  platform refused, or only the guardian can give a new credential
-   *  (`guardianOnly` in schemes.ts). `RenewalUnavailable`, like a throw, says
-   *  nothing about the credential: it is retried and the grant is kept. An
-   *  interrupt ends it when its time is up. */
-  renew(account: Held): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
 }
 
 /** A live capability can remain unlocked while its provider transport is
@@ -312,74 +286,17 @@ export type ChatSettingsPort = ChatSettingsControl & {
 
 /** What code above the connections may know of a service. */
 export interface ServiceInfo {
-  /** Leads the name of its tools. Two kinds that reach one service have the same one. */
+  /** Leads the name of its tools, and never changes, as routines store it. */
   readonly id: string;
   readonly name: string;
+  /** One sentence or two in English for agents, connected or not: what Rome can do with it
+   *  and what it cannot. The words people read are its `about`. */
   readonly agentSummary: string;
+  /** Rome Cloud connects it, so a Rome not linked to Rome Cloud cannot. */
   readonly needsRomeCloud: boolean;
+  /** Where connecting it is finished when not every client can: `"web"` when only the
+   *  dashboard does, as with a form or Rome's browser; `"computer"` when the dashboard must
+   *  be on a device apart from the phone, as with a QR code that the phone scans. The iOS app
+   *  neither starts a sign-in it cannot finish nor disconnects what it cannot connect. */
   readonly finishesOn?: FinishesOn;
-}
-
-/** A connection kind declaration. Its members are listed in service-contract.test.ts, which
- *  refuses a new one. */
-export type ConnectionDescriptor = KindDeclaration &
-  (
-    | {
-        /** The outside service the kind connects, for a kind whose accounts have
-         *  tools. It says how to connect and renew, so the kind has no `auth`. */
-        adapter: ServiceAdapter;
-        /** The service's id, which leads the name of each of its tools.
-         *  Never changes, as routines store it. Two kinds that reach one service
-         *  have the same one. */
-        serviceId: string;
-        auth?: undefined;
-      }
-    | {
-        /** How the guardian gives access. A connection holds one grant
-         *  (docs/design/connections.md). Read it through `accessOf`. */
-        auth: AuthScheme;
-        adapter?: undefined;
-        /** Only for one whose kind is the id of another service. */
-        serviceId?: string;
-      }
-  );
-
-interface KindDeclaration {
-  connectionKind: string;
-  /** The kind's display name, as a person reads it. A connection's
-   *  own `label` is the kind id until someone renames it, so surfaces that name
-   *  a service read this instead. A kind that leaves it unset shows its id. */
-  label?: string;
-  /** One sentence or two in English for agents, on the kind's line of the
-   *  `<connections>` header, connected or not: what Rome can do with it and what
-   *  it cannot. The words people read are its `about`. */
-  agentSummary: string;
-  /**
-   * Take back at the platform what the grant gave, when the guardian
-   * disconnects: revoke a token, release a binding. It runs before the
-   * connection is deleted, and only for
-   * a disconnect the guardian asked for, never when a grant degrades. A
-   * failure of the last try does not stop the disconnect: the
-   * connection still ends, and the reason comes back to the guardian, since
-   * the access may still be live at the platform. It is tried up to three
-   * times, and runs again after a restart, so a run must finish what is left
-   * and answer as done when the platform holds nothing of Rome's any more.
-   * Omitted by kinds with nothing to take back.
-   * An interrupt ends a try that runs out of time, after which another try
-   * or the delete follows, so an interrupted run must change nothing more at
-   * the platform.
-   */
-  onDisconnect?(account: Held): Effect.Effect<void, NotTakenBack>;
-  /** Where connecting this kind is finished when not every client can:
-   *  `"web"` when only the dashboard finishes it, as a setup that asks for a
-   *  form or Rome's browser, or an account of use only after a step on the
-   *  dashboard's page; `"computer"` when the dashboard must be on a device
-   *  apart from the phone, as a QR code the phone's own app scans. The
-   *  Connections list says so on the kind, so the iOS app neither starts a
-   *  setup it cannot finish nor disconnects what it cannot connect. Absent,
-   *  any client finishes it. Vocabulary: docs/design/connections.md. */
-  finishesOn?: FinishesOn;
-  /** True when Rome Cloud connects this kind, so a Rome not linked to Rome Cloud
-   *  cannot connect it and the list says why. */
-  needsRomeCloud: boolean;
 }

@@ -25,6 +25,7 @@
 
 import { randomUUID } from "node:crypto";
 import { Clock, Effect, Schedule } from "effect";
+import type { Service } from "../../service-adapter.js";
 import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import {
@@ -42,7 +43,7 @@ import { accountNotNamed, CredentialRejected, NotTakenBack } from "../../errors.
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import type { SetupFn } from "../../setup/types.js";
-import type { AuthScheme, ConnectionDescriptor, Credential, SecretRecord } from "../../types.js";
+import type { Credential, SecretRecord } from "../../types.js";
 import { createLogger } from "../../../logger.js";
 import { refuseAttachments, refuseReplies, textToSend } from "../../outbound/send-refusals.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
@@ -68,8 +69,6 @@ function refusing<A, E>(effect: Effect.Effect<A, E>) {
   );
 }
 
-// ── auth scheme ───────────────────────────────────────────────────────────
-
 /** The custody marker the ledger stores in place of a secret: which browser is
  *  signed in, or none named for Rome's own. */
 function browserSessionCredential(browser: string | null): Credential {
@@ -80,26 +79,6 @@ function browserSessionCredential(browser: string | null): Credential {
 }
 
 const browserOf = (material: SecretRecord): string | null => material.browser ?? null;
-
-/**
- * The `session` scheme. Grant is driven by the setup below. renew()
- * re-probes the browser session: still signed in → the credential is still
- * good verbatim; definitely signed out → refused. A transient probe
- * failure (Chrome restarting, CDP briefly unreachable) also keeps the
- * credential — degrading the grant on a probe blip would demand a pointless
- * re-login, and a genuinely dead session re-faults on the next poll tick.
- */
-export function linkedinSessionScheme(browsers: LinkedInBrowsers): AuthScheme {
-  return {
-    renew: ({ credential }) =>
-      whoami(browsers.runOn(browserOf(credential.material))).pipe(
-        Effect.as(credential),
-        Effect.catch((error) =>
-          error instanceof OpencliAuthError ? guardianOnly() : Effect.succeed(credential),
-        ),
-      ),
-  };
-}
 
 // ── setup ───────────────────────────────────────────────────────
 
@@ -247,25 +226,29 @@ export interface LinkedInDescriptorDeps {
   clock?: Clock.Clock;
 }
 
-export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): ConnectionDescriptor {
+export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Service {
   const { browsers } = deps;
-  const sessionScheme = linkedinSessionScheme(browsers);
-  sessionScheme.setup = makeLinkedInSetup({
-    browsers,
-    clock: deps.clock,
-  });
 
   return {
-    connectionKind: "linkedin",
-    label: LABEL,
+    id: "linkedin",
+    name: LABEL,
     needsRomeCloud: false,
     agentSummary:
       "Reads the guardian's LinkedIn inbox and replies there. It cannot publish posts, which the connector's linkedin toolkit can.",
     // Finished on the dashboard: its setup signs in to LinkedIn in Rome's browser.
     finishesOn: "web",
-    auth: sessionScheme,
+    signIn: makeLinkedInSetup({ browsers, clock: deps.clock }),
+    // Looks at the browser again. A look that fails keeps the credential: Chrome restarting
+    // must not cost a new sign-in, and a session that ended shows at the next poll.
+    renew: ({ credential }) =>
+      whoami(browsers.runOn(browserOf(credential.material))).pipe(
+        Effect.as(credential),
+        Effect.catch((error) =>
+          error instanceof OpencliAuthError ? guardianOnly() : Effect.succeed(credential),
+        ),
+      ),
     // Rome's own browser stays as it is, and so does the sign-in in it.
-    onDisconnect: ({ credential }) => {
+    revoke: ({ credential }) => {
       const browser = browserOf(credential.material);
       return browser === null
         ? Effect.void

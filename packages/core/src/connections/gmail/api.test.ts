@@ -12,7 +12,7 @@ const message = {
 };
 const open = () =>
   acting(
-    oauthDescriptor("google").adapter!.createClient(
+    oauthDescriptor("google").open!(
       heldAccount({
         material: { accessToken: "test-token" },
         expiresAt: "never",

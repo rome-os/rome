@@ -18,20 +18,20 @@ import { UnheardSpaces } from "../connections/messaging/unheard-spaces.js";
 import type { LiveMessagingClient } from "../connections/types.js";
 import { promised } from "../connections/promised.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
-import type { Connection, ConnectionDescriptor } from "../connections/types.js";
+import type { Connection } from "../connections/types.js";
 import type { DrizzleDb } from "../db/index.js";
 import { createTestDb } from "./db.js";
 
 /** What Messaging and the channel ports read of a registry. */
 export type HeldRegistry = Pick<
   ConnectionRegistry,
-  "all" | "find" | "getDescriptor" | "messagingOf" | "registeredKinds" | "receiveAll"
+  "all" | "find" | "messagingOf" | "registeredKinds" | "receiveAll"
 >;
 
 /** Messaging over `registry`, where Rome listens in every space until a test turns
  *  one off. `db` keeps those turned off. */
 export const messagingOver = (
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "messagingOf" | "receiveAll">,
+  registry: Pick<ConnectionRegistry, "all" | "messagingOf" | "receiveAll">,
   accountOf: (connectionId: string) => Account | null = () => null,
   db: DrizzleDb = createTestDb().db,
 ) => connectionMessaging(registry, accountOf, new UnheardSpaces(db), accountLinkOf(registry));
@@ -116,10 +116,6 @@ export function fakeRegistry(connections: readonly FakeConnection[]): HeldRegist
     all,
     get,
     find: (kind) => all().filter((connection) => connection.connectionKind === kind),
-    getDescriptor: (kind) =>
-      connections.some((each) => each.connectionKind === kind)
-        ? ({ connectionKind: kind, auth: {} } as unknown as ConnectionDescriptor)
-        : null,
     messagingOf: (kind) => {
       const connection = connections.find((each) => each.connectionKind === kind);
       if (!connection) return null;

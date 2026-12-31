@@ -58,8 +58,8 @@ export const shopifyKind: OAuthKind = {
   // Rome Cloud keeps one own Shopify app for each person, so saving a second ends the first
   // store's renewal. Its form is not shown; before it is, Rome Cloud must keep one for each store.
   asksFirst: askStore,
-  serviceId: "shopify",
+  id: "shopify",
   agentSummary:
     "Reads and updates products and inventory, and reads orders. It can do nothing else in the store.",
-  adapter: shopify,
+  works: shopify,
 };

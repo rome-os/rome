@@ -4,6 +4,7 @@ import { oauthDescriptor } from "../oauth/test-descriptor.js";
 const address = (which: string) => `${which}@example.com`;
 
 export const gmailCase: ServiceCase = {
+  kind: "google",
   descriptor: () => oauthDescriptor("google"),
   account: (which) => ({
     credential: {

@@ -5,9 +5,7 @@
 import { hostOfAddedServiceId } from "./added-service-id.js";
 import type { HeldConnections } from "./connection-layer/connections.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { Connection, ConnectionDescriptor } from "./types.js";
-
-const labelOf = (descriptor: ConnectionDescriptor) => descriptor.label ?? descriptor.connectionKind;
+import type { Connection } from "./types.js";
 
 /** Whether the sign-in left out a permission that a tool of the kind needs, so
  *  that its calls are refused until the person signs in again and allows it. */
@@ -17,26 +15,26 @@ export const lacksPermission = ({
 }: Pick<Connection, "tools" | "scopes">): boolean =>
   tools.some(({ rome }) => rome?.permission?.granted(scopes) === false);
 
-/** The connections of `registry` whose kinds have an adapter, read each time. */
+/** The connections of `registry` that reach a service with tools, read each time. */
 export function heldConnections(
   registry: Pick<
     ConnectionRegistry,
-    "all" | "getDescriptor" | "isAdded" | "receiveEvents" | "registeredKinds"
+    "all" | "wholeService" | "isAdded" | "receiveEvents" | "registeredKinds"
   >,
 ): HeldConnections {
   return {
     addedAt: hostOfAddedServiceId,
     all: () =>
       registry.all().flatMap((connection) => {
-        const descriptor = registry.getDescriptor(connection.connectionKind);
-        if (!descriptor?.adapter || connection.state() === null) return [];
+        const service = registry.wholeService(connection.connectionKind);
+        if (!service?.open || connection.state() === null) return [];
         return [
           {
             connectionId: connection.id,
             kind: connection.connectionKind,
-            service: descriptor.serviceId,
-            label: labelOf(descriptor),
-            account: connection.account?.name ?? labelOf(descriptor),
+            service: service.id,
+            label: service.name,
+            account: connection.account?.name ?? service.name,
             scopes: connection.scopes ?? [],
             tools: connection.tools,
             callTool: connection.act?.callTool,
@@ -47,17 +45,17 @@ export function heldConnections(
       }),
     services: () =>
       registry.registeredKinds().flatMap((kind) => {
-        const descriptor = registry.getDescriptor(kind);
-        if (!descriptor?.adapter) return [];
+        const service = registry.wholeService(kind);
+        if (!service?.open) return [];
         // One being connected for the first time is no service of Rome's yet.
         if (registry.isAdded(kind) && !registry.all().some((each) => each.connectionKind === kind))
           return [];
         return [
           {
-            id: descriptor.serviceId,
-            label: labelOf(descriptor),
+            id: service.id,
+            label: service.name,
             kind,
-            events: descriptor.adapter.events(),
+            events: service.events ?? [],
           },
         ];
       }),

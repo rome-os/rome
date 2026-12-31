@@ -5,6 +5,7 @@ import { oauthDescriptor } from "../oauth/test-descriptor.js";
 const person = (which: string) => `${which}@example.com`;
 
 export const notionCase: ServiceCase = {
+  kind: "notion",
   descriptor: () => oauthDescriptor("notion"),
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },

@@ -3,7 +3,7 @@
 // Each provider is brokered by Rome Cloud OAuth: the guardian delegates access by
 // clicking Connect, Rome Cloud runs the provider authorization, and the instance
 // redeems a handoff for an OAuthTokenBundle. Grant is route-driven
-// (`romeCloudOAuth` — see schemes.ts). Google, Shopify, Microsoft and Notion
+// (`renewThroughRomeCloud`, schemes.ts). Google, Shopify, Microsoft and Notion
 // renew through Cloud.
 //
 // What one provider alone needs is in its own folder (`<provider>/kind.ts`).
@@ -21,10 +21,11 @@ import {
   OAUTH_PROVIDER_DESCRIPTORS,
   type OAuthProvider,
 } from "./oauth-providers.js";
-import { romeCloudOAuth } from "../schemes.js";
+import { renewThroughRomeCloud } from "../schemes.js";
 import type { PostedEvents } from "../posted-events.js";
 import { promised } from "../promised.js";
-import type { Account, ConnectionDescriptor, Credential } from "../types.js";
+import type { Service } from "../service-adapter.js";
+import type { Account, Credential } from "../types.js";
 
 /** Every provider, each written in its own folder. The credential stays in Core,
  *  so approval-gated operations (mail sends, Notion trash and comments) and each
@@ -125,28 +126,24 @@ export function makeOAuthProviderSetup(
   });
 }
 
-/**
- * Build one Rome Cloud-OAuth grant.
- *
- * `setupDeps` lets the setup reach the DB, from index.ts at boot.
- */
+/** The service of one provider. `setupDeps` lets its sign-in reach the DB, from the wiring. */
 export function makeOAuthProviderDescriptor(
   provider: OAuthProvider,
   setupDeps: OAuthProviderSetupDeps,
   posted: PostedEvents,
   gatewayUrl?: string,
-): ConnectionDescriptor {
-  const { renew } = romeCloudOAuth({ refresh: setupDeps.refresh });
-  const setup = makeOAuthProviderSetup(provider, setupDeps);
+): Service {
   const kind = oauthKindOf(provider);
-  const definition = OAUTH_PROVIDER_DESCRIPTORS[provider];
+  const { label, finishesOn } = OAUTH_PROVIDER_DESCRIPTORS[provider];
+  const renew = renewThroughRomeCloud(setupDeps.refresh);
   return {
-    connectionKind: provider,
-    label: OAUTH_PROVIDER_DESCRIPTORS[provider].label,
-    ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
-    serviceId: kind.serviceId,
+    id: kind.id,
+    name: label,
+    ...(finishesOn ? { finishesOn } : {}),
     agentSummary: kind.agentSummary,
     needsRomeCloud: true,
-    adapter: kind.adapter({ requestAccess: setup, renewAccess: renew }, posted, gatewayUrl),
+    signIn: makeOAuthProviderSetup(provider, setupDeps),
+    renew: kind.renewing?.(renew) ?? renew,
+    ...kind.works(posted, gatewayUrl),
   };
 }

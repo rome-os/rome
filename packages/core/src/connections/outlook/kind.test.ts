@@ -51,7 +51,7 @@ const FINISHES: [string, (person: Person) => Promise<Account | undefined>][] = [
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(test.db),
       });
-      registry.register(oauthDescriptor("microsoft"));
+      registry.register(oauthDescriptor("microsoft"), { savedAs: "microsoft" });
       await importProviderBundle(registry, "microsoft", { accessToken: "token" }, person);
       return registry.find("microsoft")[0].account;
     },

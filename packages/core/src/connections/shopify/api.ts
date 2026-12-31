@@ -3,7 +3,7 @@ import { callerOf, defineTool, toolData, toolError } from "../built-in-tool.js";
 import { CredentialRejected } from "../errors.js";
 import { exchange, httpCallSchema } from "../http-call.js";
 import { normalizeShopifyShopDomain } from "../oauth/oauth-providers.js";
-import { followNothing, type ServiceAdapter } from "../service-adapter.js";
+import { followNothing, type Service } from "../service-adapter.js";
 
 const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -90,13 +90,9 @@ const call = defineTool({
 const tools = [call];
 
 /** A store's token stays in Core and goes only to that store's GraphQL Admin API. */
-export const shopify = (
-  access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
-): ServiceAdapter => ({
-  ...access,
+export const shopify = (): Pick<Service, "tools" | "open"> => ({
   tools,
-  events: () => [],
-  createClient: ({ account, credential }) => ({
+  open: ({ account, credential }) => ({
     callTool: callerOf(tools, {
       domain: account.id ?? "",
       token: credential.material.accessToken?.trim() ?? "",

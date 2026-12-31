@@ -41,6 +41,7 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
         },
         NO_POSTED_EVENTS,
       ),
+      { savedAs: "google" },
     );
     const connection = await registry.connect("google");
     await registry.giveGrant(

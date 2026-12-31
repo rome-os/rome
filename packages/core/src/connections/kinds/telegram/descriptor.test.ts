@@ -415,7 +415,7 @@ describe("telegram send-401 drives renew-once-then-degrade", () => {
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     // The send() 401 surfaces to the caller as CredentialRejected AND triggers
-    // the async grant flow: pasted().renew() → refused → degrade "bot".
+    // the async grant flow: guardianOnly() → refused → degrade "bot".
     await expect(sendTo(conn, "999" as ChatId, { text: "hi" })).rejects.toBeInstanceOf(
       CredentialRejected,
     );
