@@ -66,10 +66,6 @@ const NAMED: Readonly<Record<string, readonly string[]>> = {
     "*  Feishu grant from before profiles names its domain only in its material. */",
   ],
   "platform.ts": ["/** The domain a grant's profile names, which `platformOf` reads for a Feishu"],
-  "service-adapter.ts": [
-    "/** Reads mail that is there already, such as for a search or Dream. Only Gmail and",
-    "*  Outlook have it. */",
-  ],
   "types.ts": ["*  account of the kind, such as Gmail's new mail. */"],
 };
 

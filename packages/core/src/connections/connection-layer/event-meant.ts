@@ -7,8 +7,6 @@ import { validateActionArgs } from "../../apps/actions/validate-action-args.js";
 import type { ServiceEventType } from "../service-adapter.js";
 import { EVERY_EVENT, type HeldConnections, type Source } from "./connections.js";
 
-type IsOf = ReturnType<HeldConnections["services"]>[number]["isOf"];
-
 export interface EventAsked {
   service?: string;
   event?: string;
@@ -40,21 +38,18 @@ export function eventMeant(
    *  more than one argument. */
   const targetIn = (
     conditions: readonly EventFilterCondition[],
-    { inputSchema }: ServiceEventType,
-    isOf: IsOf,
+    type: ServiceEventType,
   ): Record<string, unknown> | undefined =>
-    Object.keys(inputSchema.properties ?? {})
+    Object.keys(type.inputSchema.properties ?? {})
       .flatMap((target) => conditions.map(({ equals }) => ({ [target]: equals })))
       .find(
         (given) =>
-          validateActionArgs("args", given, inputSchema) === null &&
-          isOf?.(dataWith(conditions), given),
+          validateActionArgs("args", given, type.inputSchema) === null &&
+          type.isOf?.(dataWith(conditions), given),
       );
   /** The conditions that the service does not already hold an event of `args` to. */
-  const besides = (id: string, given: Record<string, unknown>) => {
-    const isOf = services.find((each) => each.id === id)?.isOf;
-    return filter.filter((each) => !isOf?.(dataWith([each]), given));
-  };
+  const besides = (type: ServiceEventType, given: Record<string, unknown>) =>
+    filter.filter((each) => !type.isOf?.(dataWith([each]), given));
   if (service !== undefined || event !== undefined || args !== undefined) {
     if (!service || !event)
       return { error: "An event of a service is named by its service and its event together." };
@@ -73,9 +68,9 @@ export function eventMeant(
     const invalid = validateActionArgs(`${service}.${event}`, given, type.inputSchema);
     if (invalid) return { error: invalid };
     for (const each of filter) {
-      const other = targetIn([each], type, known?.isOf);
+      const other = targetIn([each], type);
       const clash = Object.keys(other ?? {}).some((key) => key in given);
-      if (clash && !known?.isOf?.(dataWith([each]), given))
+      if (clash && !type.isOf?.(dataWith([each]), given))
         return {
           error: `args and filter name different places: ${JSON.stringify(given)}, and ${each.field} "${each.equals}". Change both, or leave that condition out.`,
         };
@@ -83,7 +78,7 @@ export function eventMeant(
     return {
       eventName: topic,
       source: { service, event, args: given },
-      filter: besides(service, given),
+      filter: besides(type, given),
     };
   }
   if (!named)
@@ -91,15 +86,15 @@ export function eventMeant(
       error:
         "Name the event: service, event and args from a result of system:search_event_catalog, or the eventName of any other event.",
     };
-  for (const { id, events, isOf } of services) {
+  for (const { id, events } of services) {
     const type = events.find(({ name }) => name !== EVERY_EVENT && topicOf(id, name) === named);
     if (!type) continue;
     const source = { service: id, event: type.name };
     if (validateActionArgs(named, {}, type.inputSchema) === null)
       return { eventName: named, source: { ...source, args: {} }, filter: [...filter] };
-    const given = targetIn(filter, type, isOf);
+    const given = targetIn(filter, type);
     if (given)
-      return { eventName: named, source: { ...source, args: given }, filter: besides(id, given) };
+      return { eventName: named, source: { ...source, args: given }, filter: besides(type, given) };
     return {
       eventName: named,
       lacks: `${named} does not say where. Wait for it with service "${id}", event "${type.name}" and, in args, ${Object.keys(type.inputSchema.properties ?? {}).join(" or ")}.`,
