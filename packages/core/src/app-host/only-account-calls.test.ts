@@ -120,9 +120,9 @@ beforeEach(async () => {
           actions: { get: (name) => actions.get(name) },
         },
         tx,
-        { ...event.connection, platform: event.account?.platform },
+        { ...event.connection, platform: event.reaches?.platform },
       );
-      channels.claim(tx, { ...event.connection, account: event.account }, new Date());
+      channels.claim(tx, { ...event.connection, account: event.reaches }, new Date());
       afterNaming();
     },
   });

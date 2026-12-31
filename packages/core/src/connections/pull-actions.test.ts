@@ -54,6 +54,7 @@ function run(name: string, args: Record<string, unknown>, broken = false) {
       {
         id: connectionId,
         connectionKind: "google",
+        account: { email: "Me@x.io" },
         state: () => (broken ? "broken" : "working"),
         act: broken ? null : act,
         scopes,
@@ -62,7 +63,6 @@ function run(name: string, args: Record<string, unknown>, broken = false) {
     ],
     getDescriptor: (kind: string) =>
       kind === "google" ? google : { label: "Telegram", capabilities: {} },
-    grantOf: async () => ({ profile: { email: "Me@x.io" } }),
   } as unknown as ConnectionRegistry);
   return actions.get(name)!.execute(args);
 }

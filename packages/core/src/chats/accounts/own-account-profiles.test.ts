@@ -55,7 +55,7 @@ describe("own account profiles", () => {
       onEvent: (tx, event) => {
         if (event.kind !== "connected" && event.kind !== "fixed") return;
         accounts.add(tx, event.connection.id);
-        rememberOwnAccountProfile(profiles, tx, descriptor, event.account, event.profile);
+        rememberOwnAccountProfile(profiles, tx, event);
       },
     });
     registry.register(descriptor);
@@ -126,7 +126,7 @@ describe("own account profiles", () => {
     });
     expect(accounts.all()).toMatchObject([{ name: null }]);
 
-    backfillOwnAccountProfiles(profiles, db, await ledger.all(), () => descriptor);
+    backfillOwnAccountProfiles(profiles, db, await ledger.all());
     await registry.disconnect(conn.id);
 
     expect(accounts.all()).toMatchObject([
@@ -135,7 +135,7 @@ describe("own account profiles", () => {
   });
 
   it("keeps a name a message taught after the grant when it backfills at boot", async () => {
-    const { db, ledger, profiles, descriptor, registry } = setup();
+    const { db, ledger, profiles, registry } = setup();
     const conn = await registry.connect(SERVICE);
     await registry.giveGrant(SERVICE, conn.id, "bot", credential, {
       botId: "100",
@@ -146,7 +146,7 @@ describe("own account profiles", () => {
       { displayName: null, handle: "sales_desk_bot", avatarUrl: null },
     );
 
-    backfillOwnAccountProfiles(profiles, db, await ledger.all(), () => descriptor);
+    backfillOwnAccountProfiles(profiles, db, await ledger.all());
 
     const [profile] = await profiles.profilesOf([{ platform: SERVICE, id: "100" }]);
     expect(profile?.handle).toBe("sales_desk_bot");

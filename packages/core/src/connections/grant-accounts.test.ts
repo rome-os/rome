@@ -1,13 +1,15 @@
 import { describe, expect, it } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
 import { recordGrantAccounts } from "./grant-accounts.js";
+import { convertOlderGrants } from "./older-grants.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
 import { makePasteTalk } from "./test-fixtures.js";
 
 const SERVICE = "fake-telegram";
 
-/** A ledger whose grants were granted before grants named their account. */
+/** A ledger whose grants were given before grants named their account, as the
+ *  conversion of older grants leaves them. */
 async function earlierGrants(botIds: string[]) {
   const db = createTestDb();
   const ledger = new DrizzleConnectionsRepository(db.db);
@@ -32,6 +34,7 @@ async function earlierGrants(botIds: string[]) {
     });
     ids.push(id);
   }
+  await convertOlderGrants(registry);
   return { ...db, ledger, registry, ids };
 }
 
@@ -40,7 +43,7 @@ describe("recordGrantAccounts", () => {
     const { ledger, registry, ids, close } = await earlierGrants(["100", "200"]);
     try {
       expect(await recordGrantAccounts(registry)).toBe(2);
-      expect((await ledger.grantOf(ids[1]!))?.account).toEqual({
+      expect((await ledger.grantOf(ids[1]!))?.reaches).toEqual({
         platform: SERVICE,
         accountId: "200",
       });
@@ -54,8 +57,8 @@ describe("recordGrantAccounts", () => {
     const { ledger, registry, ids, close } = await earlierGrants(["100", "100"]);
     try {
       expect(await recordGrantAccounts(registry)).toBe(1);
-      expect((await ledger.grantOf(ids[0]!))?.account?.accountId).toBe("100");
-      expect((await ledger.grantOf(ids[1]!))?.account).toBeUndefined();
+      expect((await ledger.grantOf(ids[0]!))?.reaches?.accountId).toBe("100");
+      expect((await ledger.grantOf(ids[1]!))?.reaches).toBeUndefined();
     } finally {
       close();
     }

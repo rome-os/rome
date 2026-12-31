@@ -59,7 +59,7 @@ export async function recordChannelAccounts(
   const accounts = await Promise.all(
     unknown.map(async (record) => {
       const grant = await grants.grantOf(record.connectionId!);
-      return grant && grant.state !== "unauthorized" ? grant.account : undefined;
+      return grant && grant.state !== "unauthorized" ? grant.reaches : undefined;
     }),
   );
   db.transaction((tx) => {

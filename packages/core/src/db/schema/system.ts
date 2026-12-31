@@ -1705,8 +1705,9 @@ export const connectionGrants = sqliteTable(
     lastRenewedAt: integer("last_renewed_at", { mode: "timestamp" }),
     degradedAt: integer("degraded_at", { mode: "timestamp" }),
     degradedReason: text("degraded_reason"),
-    // The account the grant reaches, read from its profile: the platform and
-    // the platform's own id for the account. Null when the profile names none.
+    account: text("account", { mode: "json" }), // Account | null: what the sign-in said of it
+    // The account the grant reaches: the platform and the platform's own id for
+    // the account. Null when the account has no id.
     platform: text("platform"),
     accountId: text("account_id"),
     // What the grant's capabilities keep for themselves while they run, such

@@ -100,6 +100,7 @@ function run(name: string, args: Record<string, unknown>) {
       id: gmailId,
       connectionKind: "google",
       act: gmailAct,
+      account: { email: "Me@x.io" },
     },
     {
       id: "outlook",
@@ -125,7 +126,6 @@ function run(name: string, args: Record<string, unknown>) {
       label: kind === "google" ? "Gmail" : "Outlook",
       adapter: { pulls: { granted: () => true } },
     }),
-    grantOf: async () => ({ profile: { email: "Me@x.io" } }),
   } as unknown as ConnectionRegistry);
   return actions.get(name)!.execute(args);
 }

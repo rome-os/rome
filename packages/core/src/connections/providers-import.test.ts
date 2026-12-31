@@ -309,7 +309,7 @@ describe("which Notion account signed in", () => {
   });
   const reach = async (registry: ConnectionRegistry) =>
     Promise.all(
-      registry.find("notion").map(async ({ id }) => (await registry.grantOf(id))?.account),
+      registry.find("notion").map(async ({ id }) => (await registry.grantOf(id))?.reaches),
     );
 
   it("is the same one when the workspace is connected again as another bot", async () => {
@@ -422,7 +422,7 @@ describe("Shopify holds several stores", () => {
     expect(registry.find("shopify")).toHaveLength(2);
     expect(await registry.grantOf(acme.id)).toEqual(before);
     expect(await registry.grantOf(globex.id)).toMatchObject({
-      account: { accountId: "globex.myshopify.com" },
+      reaches: { accountId: "globex.myshopify.com" },
       credential: { material: { record: { accessToken: "g-2" } } },
     });
   });

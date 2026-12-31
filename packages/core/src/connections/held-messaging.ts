@@ -27,15 +27,9 @@ export interface ConnectionMessaging extends Messaging {
   connectionOf(account: Account): Connection | null;
 }
 
-/** What Settings shows the account as, or null for a profile that does not read. */
-function shownName(descriptor: ConnectionDescriptor, { profile }: Connection): string | null {
-  try {
-    const shown = descriptor.reviveProfile?.(profile);
-    return shown?.displayName ?? shown?.handle ?? null;
-  } catch {
-    return null;
-  }
-}
+/** What Settings shows the account as, or null for one it has no name for. */
+const shownName = ({ account }: Connection): string | null =>
+  account?.displayName ?? account?.handle ?? null;
 
 /** `recorded` is the account a connection's grant named, or null. */
 export function connectionMessaging(
@@ -67,7 +61,7 @@ export function connectionMessaging(
         const account = heldBy(connection);
         if (!account || descriptor?.link !== "own_account" || connection.state() === null)
           return [];
-        const name = shownName(descriptor, connection);
+        const name = shownName(connection);
         return [{ ...account, account: accountOf(connection), name }];
       }),
     receive: (hear) =>

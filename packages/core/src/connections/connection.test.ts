@@ -3,12 +3,13 @@ import { brokenGrant, givenGrant, renewedGrant } from "./connection.js";
 
 const now = new Date("2026-10-26T00:00:00Z");
 const credential = { material: { token: "t" }, expiresAt: "never" as const };
-const account = { platform: "telegram", accountId: "100" };
+const account = { id: "100", name: "@rome_bot" };
+const reaches = { platform: "telegram", accountId: "100" };
 const grantEpoch = "grant-1";
 
 describe("connection rules", () => {
   it("breaks a grant in place, keeping its credential and account", () => {
-    const held = givenGrant(now, credential, grantEpoch, { id: 100 }, account);
+    const held = givenGrant(now, credential, grantEpoch, { id: 100 }, account, reaches);
     const broken = brokenGrant(held, "rejected", now);
 
     expect(broken).toMatchObject({
@@ -16,6 +17,7 @@ describe("connection rules", () => {
       degraded: { at: now, reason: "rejected" },
       credential: held.credential,
       account,
+      reaches,
     });
   });
 

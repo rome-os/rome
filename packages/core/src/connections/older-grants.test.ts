@@ -1,5 +1,16 @@
 import { afterEach, expect, it } from "@rstest/core";
 import { createTestDb } from "../test/db.js";
+import { createDiscordAppDescriptor } from "./kinds/discord-app/descriptor.js";
+import { makeDiscordDescriptor } from "./kinds/discord/descriptor.js";
+import { makeEmailDescriptor } from "./kinds/email/descriptor.js";
+import { createFeishuDescriptor } from "./kinds/feishu/descriptor.js";
+import { createLineDescriptor } from "./kinds/line/descriptor.js";
+import { createLinkedInDescriptor } from "./kinds/linkedin/descriptor.js";
+import { makeSlackAppDescriptor } from "./kinds/slack-app/descriptor.js";
+import { makeTelegramDescriptor } from "./kinds/telegram/descriptor.js";
+import { makeTelegramUserDescriptor } from "./kinds/telegram-user/descriptor.js";
+import { createWhatsAppDescriptor } from "./kinds/whatsapp/descriptor.js";
+import type { Account, ConnectionDescriptor } from "./types.js";
 import type { PersistedCredential } from "./grant.js";
 import { lacksPermission } from "./held-connections.js";
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
@@ -7,15 +18,148 @@ import { convertOlderGrants } from "./older-grants.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 
+// The factories only keep what they are given.
+const stub = {} as never;
 const SCOPES = ["gmail.readonly", "gmail.send"].map((s) => `https://www.googleapis.com/auth/${s}`);
 const profile = { subject: "me", email: "me@example.com" };
 let close = () => {};
 afterEach(() => close());
 
+const at = "2026-01-01T00:00:00.000Z";
+const person = { displayName: "Yu", email: "yu@acme.com", avatarUrl: "https://a/y.png" };
+
+/** For each kind, the profile an earlier version saved and the account it is. The
+ *  name is what routines have stored, so it never changes. */
+const OLDER: [ConnectionDescriptor, Record<string, unknown>, Account][] = [
+  [
+    oauthDescriptor("github"),
+    { subject: "42", login: "yu", ...person },
+    { id: "42", name: "yu", handle: "yu", ...person },
+  ],
+  [
+    oauthDescriptor("github_app"),
+    { subject: "42", login: "yu" },
+    { id: "42", name: "yu", handle: "yu" },
+  ],
+  [
+    oauthDescriptor("google"),
+    { subject: "s", ...person },
+    { id: "s", name: "yu@acme.com", ...person },
+  ],
+  [
+    oauthDescriptor("microsoft"),
+    { subject: "s", email: "yu@acme.com" },
+    { id: "s", name: "yu@acme.com", email: "yu@acme.com" },
+  ],
+  [
+    oauthDescriptor("shopify"),
+    { login: "acme.myshopify.com", displayName: "Acme" },
+    {
+      id: "acme.myshopify.com",
+      name: "acme.myshopify.com",
+      handle: "acme.myshopify.com",
+      displayName: "Acme",
+    },
+  ],
+  [
+    oauthDescriptor("notion"),
+    { subject: "bot", workspaceId: "w", userId: "u", login: "Acme", ...person },
+    { id: "w:u", name: "Acme (yu@acme.com)", handle: "Acme", ...person },
+  ],
+  [
+    oauthDescriptor("notion"),
+    { subject: "bot", login: "Acme", displayName: "Yu" },
+    { id: "bot", name: "Acme (Yu)", handle: "Acme", displayName: "Yu" },
+  ],
+  [
+    makeSlackAppDescriptor(stub),
+    { teamId: "T1", botUserId: "U1", workspaceName: "Acme" },
+    { id: "T1/U1", name: "Acme (T1)", displayName: "Rome (Acme)" },
+  ],
+  [
+    createDiscordAppDescriptor(stub),
+    { botId: "9", botUsername: "Rome" },
+    { id: "9", name: "Rome", displayName: "Rome" },
+  ],
+  [
+    makeDiscordDescriptor(stub),
+    { botId: "9", botUsername: "rome" },
+    { id: "9", name: "rome", handle: "rome" },
+  ],
+  [
+    makeTelegramDescriptor(),
+    { botId: "42", botUsername: "@rome_bot" },
+    { id: "42", name: "@rome_bot", handle: "@rome_bot" },
+  ],
+  [
+    makeTelegramUserDescriptor(),
+    { userId: "7", username: "@yu", displayName: "Yu", phoneNumber: "+1555", connectedAt: at },
+    { id: "7", name: "@yu", handle: "@yu", displayName: "Yu" },
+  ],
+  [
+    makeTelegramUserDescriptor(),
+    { userId: "7", displayName: "Yu" },
+    { id: "7", name: "Yu", displayName: "Yu" },
+  ],
+  [
+    createFeishuDescriptor(stub),
+    { appId: "cli_a", domain: "lark", botName: "Rome" },
+    { id: "cli_a", name: "Rome (cli_a)", handle: "cli_a", displayName: "Rome" },
+  ],
+  [
+    createLineDescriptor(stub),
+    { botUserId: "U2", basicId: "@rome", displayName: "Rome" },
+    { id: "U2", name: "@rome", handle: "@rome", displayName: "Rome" },
+  ],
+  [
+    createLinkedInDescriptor(stub),
+    { plainId: "11", publicId: "yu-z", displayName: "Yu", connectedAt: at },
+    { id: "11", name: "yu-z", handle: "yu-z", displayName: "Yu" },
+  ],
+  [
+    createWhatsAppDescriptor(stub),
+    { jid: "1555@s.whatsapp.net", phoneNumber: "1555" },
+    { id: "1555@s.whatsapp.net", name: "+1555", handle: "+1555" },
+  ],
+  [
+    makeEmailDescriptor(stub),
+    { address: "me@romeos.cc" },
+    { id: "me@romeos.cc", name: "me@romeos.cc", handle: "me@romeos.cc", email: "me@romeos.cc" },
+  ],
+];
+
+it.each(
+  OLDER.map(
+    ([descriptor, stored, account]) =>
+      [descriptor.connectionKind, { descriptor, stored, account }] as const,
+  ),
+)("a %s account keeps its id and its name, also where its record has a field unknown now", async (_kind, {
+  descriptor,
+  stored,
+  account,
+}) => {
+  const { saved } = await boot({ profile: stored }, "authorized", descriptor);
+  expect(saved.account).toEqual(account);
+  close();
+  const odd = await boot({ profile: { ...stored, unknown: 1 } }, "authorized", descriptor);
+  expect(odd.saved.account?.id).toBe(account.id);
+});
+
+it("takes the account an earlier version signed in to again", async () => {
+  const { store, registry } = await boot({ profile });
+  await store.update("mail", (current) => ({
+    ...current,
+    grant: { ...current.grant, profile: { ...profile, displayName: "Yu" } },
+  }));
+  await convertOlderGrants(registry);
+  expect((await store.grantOf("mail"))?.account?.displayName).toBe("Yu");
+});
+
 /** A Rome that boots on a grant an earlier version saved. */
 async function boot(
   grant: { profile: Record<string, unknown>; scopes?: string[] },
   state: "authorized" | "degraded" = "authorized",
+  descriptor = oauthDescriptor("google"),
 ) {
   const test = createTestDb();
   close = test.close;
@@ -27,19 +171,21 @@ async function boot(
   };
   store.save(test.db, {
     id: "mail",
-    connectionKind: "google",
+    connectionKind: descriptor.connectionKind,
     label: "Gmail",
     createdAt: new Date(0),
     grant: { state, credential, profile: grant.profile },
   });
-  await convertOlderGrants(store);
   const registry = new ConnectionRegistry({ repository: store });
-  registry.register(oauthDescriptor("google"));
-  await registry.load();
+  registry.register(descriptor);
+  await convertOlderGrants(registry);
+  await registry.load({ deferCapabilities: true });
   return {
+    store,
+    registry,
     connection: registry.get("mail"),
     saved: (await store.grantOf("mail"))!,
-    lacks: lacksPermission(registry.getDescriptor("google")!, registry.get("mail")),
+    lacks: lacksPermission(descriptor, registry.get("mail")),
   };
 }
 

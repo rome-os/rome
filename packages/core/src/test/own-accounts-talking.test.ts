@@ -103,7 +103,7 @@ beforeEach(async () => {
     repository: new DrizzleConnectionsRepository(db),
     onEvent: (tx, event) => {
       if (event.kind === "connected") {
-        records.claim(tx, { ...event.connection, account: event.account }, new Date());
+        records.claim(tx, { ...event.connection, account: event.reaches }, new Date());
       }
     },
   });

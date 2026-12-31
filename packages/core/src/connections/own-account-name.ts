@@ -1,51 +1,43 @@
 import type { ChannelSummary } from "@rome-os/app-runtime";
 import { accountTitle } from "@rome/api-types/connection-kinds";
 import type { ConnectionRegistry } from "./registry.js";
-import type { ConnectionDescriptor, ProfileDisplay } from "./types.js";
 
-type Held = Pick<ConnectionRegistry, "all" | "grantOf" | "getDescriptor">;
+type Held = Pick<ConnectionRegistry, "all" | "getDescriptor">;
 
-/** The kind of a connection and what its grant's profile shows. Null for a
- *  connection Rome does not know; no profile where none can be read. */
-async function shown(
-  registry: Held,
-  connectionId: string,
-): Promise<{ descriptor: ConnectionDescriptor | null; profile?: ProfileDisplay } | null> {
+/** The kind of a connection and the account it reaches. Null for a connection
+ *  Rome does not know. */
+function shown(registry: Held, connectionId: string) {
   const connection = registry.all().find((c) => c.id === connectionId);
   if (!connection) return null;
-  const descriptor = registry.getDescriptor(connection.connectionKind);
-  const grant = await registry.grantOf(connection.id);
-  if (!grant?.profile || !descriptor?.reviveProfile) return { descriptor };
-  try {
-    return { descriptor, profile: descriptor.reviveProfile(grant.profile) };
-  } catch {
-    return { descriptor };
-  }
+  return {
+    descriptor: registry.getDescriptor(connection.connectionKind),
+    account: connection.account,
+  };
 }
 
-/** The name a mention of Rome's account behind a connection shows, from its
- *  grant's profile: the field its kind names (`mentionedBy`), the handle by
- *  default, without a leading `@`. Null for a connection Rome does not know or
- *  a profile without that field. */
+/** The name a mention of Rome's account behind a connection shows: the
+ *  field its kind names (`mentionedBy`), the handle by default, without a
+ *  leading `@`. Null for a connection Rome does not know or an account without
+ *  that field. */
 export function ownAccountNames(registry: Held): (connectionId: string) => Promise<string | null> {
   return async (connectionId) => {
-    const found = await shown(registry, connectionId);
-    const profile = found?.profile;
+    const found = shown(registry, connectionId);
+    const account = found?.account;
     const name =
-      found?.descriptor?.mentionedBy === "displayName" ? profile?.displayName : profile?.handle;
+      found?.descriptor?.mentionedBy === "displayName" ? account?.displayName : account?.handle;
     return name?.trim().replace(/^@/, "") || null;
   };
 }
 
 /** What the Connections page calls the service and the account of a connection.
- *  Undefined for one Rome does not know or cannot read now. */
+ *  Undefined for one Rome does not know. */
 export function ownAccountsShown(
   registry: Held,
 ): (connectionId: string) => Promise<ChannelSummary["shownAs"]> {
   return async (connectionId) => {
-    const found = await shown(registry, connectionId).catch(() => null);
+    const found = shown(registry, connectionId);
     if (!found?.descriptor?.label) return undefined;
-    const { displayName, handle, email } = found.profile ?? {};
+    const { displayName, handle, email } = found.account ?? {};
     return {
       service: found.descriptor.label,
       account: accountTitle({ name: displayName ?? null, handle: handle ?? email ?? null }),

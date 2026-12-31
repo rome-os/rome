@@ -210,8 +210,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     }
     const supported = this.supportedOperations(connection, input.identity);
     if (!supported.ok) return supported;
-    const identity = this.describeIdentity(connection, input.identity, grant);
-    if (!identity.ok) return identity;
+    const identity = this.describeIdentity(input.identity, grant);
     return {
       ok: true,
       value: {
@@ -412,17 +411,8 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     return { ok: true, value: true };
   }
 
-  private describeIdentity(connection: Connection, identity: string, grant: GrantValue) {
-    let profile: ProfileDisplay | undefined;
-    if (grant.profile) {
-      const revive = this.registry.getDescriptor(connection.connectionKind)?.reviveProfile;
-      if (!revive) return failure("identity_not_found", "The identity has no safe profile.");
-      try {
-        profile = revive(grant.profile);
-      } catch {
-        return failure("identity_not_found", "The identity profile is invalid.");
-      }
-    }
+  private describeIdentity(identity: string, grant: GrantValue) {
+    const { account } = grant;
     return {
       ok: true as const,
       value: {
@@ -433,7 +423,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
             : grant.state === "degraded"
               ? ("unhealthy" as const)
               : ("needs_authorization" as const),
-        ...(profile ? { profile: compactProfile(profile) } : {}),
+        ...(account ? { profile: compactProfile(account) } : {}),
       },
     };
   }
@@ -508,7 +498,7 @@ export function describeAct(connection: Connection): AppConnectionDescription["a
   return { state: "available" };
 }
 
-function compactProfile(profile: ProfileDisplay) {
+function compactProfile(profile: Partial<ProfileDisplay>) {
   return {
     ...(profile.displayName ? { displayName: profile.displayName } : {}),
     ...(profile.handle ? { handle: profile.handle } : {}),

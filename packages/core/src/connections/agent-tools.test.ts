@@ -11,7 +11,6 @@ import {
   stopTrustingCommunity,
   trustCommunity,
 } from "./agent-tools.js";
-import { notionKind } from "./notion/kind.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { makeCustodyGrant } from "./test-fixtures.js";
@@ -284,10 +283,10 @@ describe("disconnecting a connection", () => {
             ({
               id,
               connectionKind: "notion",
-              profile: { subject: id, login: "Acme", email, displayName: "Yu Zhang" },
+              account: { id, name: `Acme (${email})`, displayName: "Yu Zhang" },
             }) as unknown as Connection,
         ),
-      getDescriptor: () => ({ label: "Notion", accountText: notionKind.accountText }) as never,
+      getDescriptor: () => ({ label: "Notion" }) as never,
       disconnect: async () => ({}),
     };
     const { ops } = operations({ connections: async () => listed, registry });

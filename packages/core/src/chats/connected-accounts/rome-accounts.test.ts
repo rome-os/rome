@@ -7,11 +7,11 @@ import { romeAccounts } from "./rome-accounts.js";
 
 const TG = { platform: "telegram", id: "8123" };
 
-function held(account?: { platform: string; accountId: string }): GrantValue {
+function held(reaches?: { platform: string; accountId: string }): GrantValue {
   return {
     state: "authorized",
     credential: { material: { kind: "inline", record: { token: "t" } }, expiresAt: "never" },
-    ...(account ? { account } : {}),
+    ...(reaches ? { reaches } : {}),
   };
 }
 

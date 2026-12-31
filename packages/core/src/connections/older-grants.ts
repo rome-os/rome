@@ -3,11 +3,13 @@
 // saves the older form again.
 //
 // TODO: delete this file once no supported upgrade starts from a version that
-// kept the scopes in the grant's profile (#4387).
+// kept only the profile of a grant's account (#4387).
 
 import { createLogger } from "../logger.js";
+import { accountIn } from "./connection.js";
 import type { GrantValue } from "./grant.js";
-import type { ConnectionsRepository } from "./repository.js";
+import type { ConnectionRegistry } from "./registry.js";
+import type { ConnectionDescriptor } from "./types.js";
 
 const log = createLogger("connections");
 
@@ -20,14 +22,27 @@ function withScopes(grant: GrantValue): GrantValue {
   return { ...grant, credential: { ...credential, scopes } };
 }
 
+/** The account that the profile names. An earlier version changes the profile and
+ *  leaves the account as it was, so the profile stands over it. */
+function withAccount(grant: GrantValue, descriptor: ConnectionDescriptor): GrantValue {
+  if (!grant.profile) return grant;
+  const account = accountIn(descriptor, grant.profile);
+  // As they are stored, where a field without a value is left out.
+  return JSON.stringify(account) === JSON.stringify(grant.account) ? grant : { ...grant, account };
+}
+
 /** Saves each grant of the older form in today's. */
 export async function convertOlderGrants(
-  store: Pick<ConnectionsRepository, "all" | "update">,
+  registry: Pick<ConnectionRegistry, "getDescriptor" | "getRepository">,
 ): Promise<void> {
-  for (const { id, grant } of await store.all()) {
-    if (withScopes(grant) === grant) continue;
+  const store = registry.getRepository();
+  for (const { id, connectionKind, grant } of await store.all()) {
+    const descriptor = registry.getDescriptor(connectionKind);
+    if (!descriptor) continue;
+    const today = withAccount(withScopes(grant), descriptor);
+    if (today === grant) continue;
     try {
-      await store.update(id, (current) => ({ ...current, grant: withScopes(current.grant) }));
+      await store.update(id, (current) => ({ ...current, grant: today }));
     } catch (error) {
       // One grant must not keep Rome from starting.
       log.warn("could not convert an older grant", { id, error });

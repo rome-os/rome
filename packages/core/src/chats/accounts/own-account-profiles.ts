@@ -1,6 +1,6 @@
 // What the platform said about Rome's own account when the guardian connected
 // or fixed it, kept in the account profile cache
-// (docs/domains/chats.md#account-profile). The grant's profile goes with its
+// (docs/domains/chats.md#account-profile). The grant's account goes with its
 // connection, and the cache is what still names the account after a
 // disconnect.
 
@@ -9,36 +9,22 @@ import type {
   AccountProfile,
   AccountProfilesRepository,
 } from "../../db/repositories/account-profiles.js";
-import type { GrantAccount } from "../../connections/index.js";
+import type { GrantValue } from "../../connections/grant.js";
 import type { StoredConnection } from "../../connections/repository.js";
-import type { ConnectionDescriptor, ProfileRecord } from "../../connections/types.js";
+import type { Account } from "../../connections/types.js";
 import { createLogger } from "../../logger.js";
 
 const log = createLogger("account-profiles");
 
-type Descriptors = (connectionKind: string) => ConnectionDescriptor | null | undefined;
-
-/** The account profile a grant's profile states, or null when it states no
- *  name, handle or avatar, or no longer matches the kind's schema. */
-function profileOf(
-  descriptor: ConnectionDescriptor | null | undefined,
-  record: ProfileRecord,
-): AccountProfile | null {
-  if (!descriptor?.reviveProfile) return null;
-  let display: ReturnType<NonNullable<ConnectionDescriptor["reviveProfile"]>>;
-  try {
-    display = descriptor.reviveProfile(record);
-  } catch {
-    // A profile that fails its schema names nothing here, and the grant it came
-    // with must not fail over a cache.
-    return null;
-  }
-  const profile = {
-    displayName: display.displayName ?? null,
-    handle: display.handle ?? null,
-    avatarUrl: display.avatarUrl ?? null,
+/** The account profile of `account`, or null when the sign-in gave no name,
+ *  handle or avatar. */
+function profileOf({ displayName, handle, avatarUrl }: Account): AccountProfile | null {
+  if (!displayName && !handle && !avatarUrl) return null;
+  return {
+    displayName: displayName ?? null,
+    handle: handle ?? null,
+    avatarUrl: avatarUrl ?? null,
   };
-  return profile.displayName || profile.handle || profile.avatarUrl ? profile : null;
 }
 
 /** Copy the name a grant reports for the account it reaches into the account
@@ -46,20 +32,18 @@ function profileOf(
 export function rememberOwnAccountProfile(
   repo: Pick<AccountProfilesRepository, "fromConnection" | "fillFromConnection">,
   exec: DrizzleDb | DrizzleTx,
-  descriptor: ConnectionDescriptor | null | undefined,
-  account: GrantAccount | undefined,
-  record: ProfileRecord | undefined,
+  { account, reaches }: Pick<GrantValue, "account" | "reaches">,
   opts: { onlyIfMissing?: boolean } = {},
 ): void {
-  if (!account || !record) return;
-  const profile = profileOf(descriptor, record);
+  if (!account || !reaches) return;
+  const profile = profileOf(account);
   if (!profile) return;
   const write = opts.onlyIfMissing ? repo.fillFromConnection : repo.fromConnection;
   try {
-    write.call(repo, exec, { platform: account.platform, id: account.accountId }, profile);
+    write.call(repo, exec, { platform: reaches.platform, id: reaches.accountId }, profile);
   } catch (err) {
     log.warn("could not keep a connected account's name in the account profile cache", {
-      platform: account.platform,
+      platform: reaches.platform,
       error: err instanceof Error ? err.message : String(err),
     });
   }
@@ -73,16 +57,8 @@ export function backfillOwnAccountProfiles(
   repo: Pick<AccountProfilesRepository, "fromConnection" | "fillFromConnection">,
   db: DrizzleDb,
   connections: StoredConnection[],
-  descriptorOf: Descriptors,
 ): void {
   for (const connection of connections) {
-    rememberOwnAccountProfile(
-      repo,
-      db,
-      descriptorOf(connection.connectionKind),
-      connection.grant.account,
-      connection.grant.profile,
-      { onlyIfMissing: true },
-    );
+    rememberOwnAccountProfile(repo, db, connection.grant, { onlyIfMissing: true });
   }
 }

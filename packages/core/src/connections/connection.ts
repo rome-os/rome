@@ -2,9 +2,16 @@
 // touches the store or a live capability. Vocabulary:
 // docs/design/connections.md.
 
-import { domainOf, domainOfGrant, platformOf } from "./platform.js";
+import { domainOfGrant, platformOf } from "./platform.js";
 import type { GrantAccount, GrantValue, PersistedCredential } from "./grant.js";
-import type { ConnectionDescriptor, ConnectionId, Credential, ProfileRecord } from "./types.js";
+import type {
+  Account,
+  ConnectionDescriptor,
+  ConnectionId,
+  Credential,
+  ProfileDisplay,
+  ProfileRecord,
+} from "./types.js";
 
 /** Persist a live Credential's envelope. */
 export function toPersisted(cred: Credential): PersistedCredential {
@@ -12,29 +19,39 @@ export function toPersisted(cred: Credential): PersistedCredential {
   return { material: { kind: "inline", record: material }, expiresAt, ...(scopes && { scopes }) };
 }
 
-/** The account `profile` names: the platform and the platform's own id for
- *  it, or undefined when the connection kind names none. `domain` is the
- *  Feishu app's domain, which `platformOf` reads. */
-export function accountOf(
-  descriptor: ConnectionDescriptor,
-  profile: ProfileRecord,
-  domain: string | undefined = domainOf(profile),
-): GrantAccount | undefined {
-  const accountId = descriptor.accountIdOf?.(profile);
-  if (!accountId) return undefined;
-  return { platform: platformOf(descriptor.connectionKind, domain), accountId };
+/** The account `profile` names. A profile its kind no longer reads still gives
+ *  the id, and shows as the kind. */
+export function accountIn(descriptor: ConnectionDescriptor, profile: ProfileRecord): Account {
+  const id = descriptor.accountIdOf?.(profile) ?? null;
+  const label = descriptor.label ?? descriptor.connectionKind;
+  let shown: ProfileDisplay | undefined;
+  let text: string | undefined;
+  try {
+    text = descriptor.accountText?.(profile);
+    shown = descriptor.reviveProfile?.(profile);
+  } catch {
+    // Shown as far as it read.
+  }
+  const name =
+    text ||
+    (shown?.[descriptor.mentionedBy ?? "handle"] ??
+      shown?.handle ??
+      shown?.email ??
+      shown?.displayName) ||
+    label;
+  return { id, name, ...shown };
 }
 
-/** The account `record` reaches: the stored one, or the one its profile names
- *  when none was stored, as for a grant the boot pass left without one. A
- *  Feishu grant from before profiles names its domain only in its material. */
+/** The account `record` reaches: the one it holds, or the one its account names
+ *  where another connection holds that one. */
 export function reachedAccount(
-  descriptor: ConnectionDescriptor,
+  connectionKind: string,
   record: GrantValue,
 ): GrantAccount | undefined {
-  if (record.account) return record.account;
-  if (!record.profile) return undefined;
-  return accountOf(descriptor, record.profile, domainOfGrant(record));
+  if (record.reaches) return record.reaches;
+  const accountId = record.account?.id;
+  if (!accountId) return undefined;
+  return { platform: platformOf(connectionKind, domainOfGrant(record)), accountId };
 }
 
 /** The grant a grant leaves: a fresh credential and the profile and
@@ -44,13 +61,15 @@ export function givenGrant(
   cred: Credential,
   grantEpoch: string,
   profile?: ProfileRecord,
-  account?: GrantAccount,
+  account?: Account,
+  reaches?: GrantAccount,
 ): GrantValue {
   return {
     state: "authorized",
     credential: toPersisted(cred),
     profile,
     account,
+    reaches,
     grantedAt: now,
     grantEpoch,
   };
