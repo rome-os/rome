@@ -45,14 +45,16 @@ import type {
   Capability,
   CapabilityStatus,
   Connection,
-  ConnectionDescriptor,
   ConnectionState,
+  ServiceInfo,
   GrantState,
 } from "../../connections/types.js";
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { agentOfKindIn } from "../../concierge/on-connection.js";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
 import { remoteMcpOffered, kindOffered } from "../kinds-on-trial.js";
+import { hostOfAddedServiceId } from "../../connections/added-service-id.js";
+import { whatItDoes } from "../../connections/added-services.js";
 import { isUnlisted, offersKind } from "../offered-kinds.js";
 import type { ApiDeps } from "../deps.js";
 import { requestRomeCloudAccount } from "./setups.js";
@@ -209,11 +211,11 @@ interface GrantDetailView {
 }
 
 function connectHint(
-  descriptor: ConnectionDescriptor | null,
+  service: ServiceInfo | null,
   connectionKind: string,
   state: ConnectionState | null,
 ): ConnectHint | null {
-  const unavailableReason = descriptor?.needsRomeCloud ? romeCloudUnavailableReason() : null;
+  const unavailableReason = service?.needsRomeCloud ? romeCloudUnavailableReason() : null;
   if (unavailableReason) return { url: null, available: false, unavailableReason };
   if (!isOAuthProvider(connectionKind)) return null;
   // A broken connection is repaired, not started over: the link says so. Beside an
@@ -250,6 +252,22 @@ function chatRuleDefaultsOfKind(messaging: MessagingAdapter | null): ChatSetting
   return messaging ? asChatSettings(effectiveChatRules(messaging.chatRules, {})) : null;
 }
 
+/** What a service the person added shows: its host, and what its tools do. */
+function addedServiceView(registry: ConnectionRegistry, conn: Connection) {
+  const { connectionKind } = conn;
+  if (!registry.isAdded(connectionKind)) return {};
+  const accounts = registry.find(connectionKind);
+  // The host of the oldest account, as the next one signs in there.
+  const host = accounts[0]?.host ?? hostOfAddedServiceId(connectionKind);
+  // Once for a tool that several accounts have.
+  const tools = new Map(accounts.flatMap((each) => each.tools.map((tool) => [tool.name, tool])));
+  return {
+    host,
+    accountHost: conn.host ?? host,
+    about: { lines: [...tools.values()].map(whatItDoes) },
+  };
+}
+
 function buildConnectionView(
   registry: ConnectionRegistry,
   conn: Connection,
@@ -260,7 +278,7 @@ function buildConnectionView(
 ): ConnectionViewBase {
   const link = accountLinkOf(registry)(conn.connectionKind);
   const account = accountView(conn.connectionKind, record);
-  const descriptor = registry.getDescriptor(conn.connectionKind);
+  const service = registry.serviceOf(conn.connectionKind);
 
   const said = record?.account;
   const display: GrantDisplayView | null = said
@@ -276,23 +294,13 @@ function buildConnectionView(
     id: conn.id,
     connectionKind: conn.connectionKind,
     label: conn.label,
-    kindLabel: registry.getDescriptor(conn.connectionKind)?.label ?? conn.connectionKind,
-    ...(descriptor?.added
-      ? {
-          host: descriptor.added.host,
-          accountHost: conn.host ?? descriptor.added.host,
-          about: { lines: [...descriptor.added.lets] },
-        }
-      : {}),
+    kindLabel: service?.name ?? conn.connectionKind,
+    ...addedServiceView(registry, conn),
     state: conn.state(),
     grants: byGrant(conn.grantState()),
     display: byGrant(display),
     capabilities: wireCapabilities(conn.status()),
-    connect: connectHint(
-      registry.getDescriptor(conn.connectionKind) ?? null,
-      conn.connectionKind,
-      conn.state(),
-    ),
+    connect: connectHint(service, conn.connectionKind, conn.state()),
     connectsThrough: connectsThrough(conn.connectionKind),
     setups: activeSetups(setupOf, conn.id),
     channel: channel?.id ?? null,
@@ -342,29 +350,21 @@ async function serializeConnection(
 function placeholderView(
   registry: ConnectionRegistry,
   connectionKind: string,
-  descriptor: ConnectionDescriptor,
   setupOf: SetupLookup,
 ): ConnectionViewBase {
   const messaging = registry.messagingOf(connectionKind);
 
-  const capStatus = (has: unknown): CapabilityStatus => {
-    if (!has) return { state: "unsupported" };
-    return { state: "needs-auth" };
-  };
-
+  const service = registry.serviceOf(connectionKind);
   return {
     id: null,
     connectionKind,
     label: connectionKind,
-    kindLabel: descriptor.label ?? connectionKind,
+    kindLabel: service?.name ?? connectionKind,
     state: null,
     grants: byGrant<GrantState>("unauthorized"),
     display: byGrant(null),
-    capabilities: wireCapabilities({
-      chat: capStatus(messaging),
-      act: capStatus(descriptor.adapter),
-    }),
-    connect: connectHint(descriptor, connectionKind, null),
+    capabilities: wireCapabilities(registry.statusOf(connectionKind)),
+    connect: connectHint(service, connectionKind, null),
     connectsThrough: connectsThrough(connectionKind),
     setups: activeSetups(setupOf, connectionKind),
     channel: null,
@@ -392,11 +392,7 @@ async function placeholderViews(
   const offered = await Promise.all(kinds.map(kindOffered));
   return kinds
     .filter((_, index) => offered[index])
-    .map((connectionKind) => {
-      const descriptor = registry.getDescriptor(connectionKind);
-      return descriptor ? placeholderView(registry, connectionKind, descriptor, setupOf) : null;
-    })
-    .filter((view): view is ConnectionViewBase => view !== null);
+    .map((connectionKind) => placeholderView(registry, connectionKind, setupOf));
 }
 
 /**
@@ -551,11 +547,11 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
         offers: (kind) => {
           const held = registry.find(kind).filter((each) => each.state() !== null);
           if (held[0]?.noSignIn) return false;
-          if (!registry.getDescriptor(kind)?.added) return offersKind(registry, kind);
+          if (!registry.isAdded(kind)) return offersKind(registry, kind);
           // One that is being disconnected takes no other account.
           return addsByUrl && held.length > 0;
         },
-        finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
+        finishesOn: (kind) => registry.serviceOf(kind)?.finishesOn,
       }).filter((entry) => !isUnlisted(entry.kind)),
       ...(await otherKinds).flat(),
     ];

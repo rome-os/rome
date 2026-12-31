@@ -15,29 +15,17 @@ function write(path: string, text: string): void {
   writeFileSync(join(root, path), text);
 }
 
-it("refuses a new line that takes a service whole, by its value or by its type", () => {
-  write("chats/a.ts", "const label = registry.getDescriptor(kind)?.label;");
+it("refuses a line that takes a service whole, by its value or by its type", () => {
+  write("chats/a.ts", "\nconst label = registry.getDescriptor(kind)?.label;");
   write("core/b.ts", "import type { ConnectionDescriptor } from '../connections/types.js';");
-  expect(checkServicesExposed(root, {}).more).toEqual([
-    expect.stringMatching(/^chats\/a\.ts takes a service whole on 1 lines, and 0 are allowed/),
-    expect.stringMatching(/^core\/b\.ts takes/),
-  ]);
-  expect(checkServicesExposed(root, { "chats/a.ts": 1, "core/b.ts": 1 })).toEqual({
-    more: [],
-    fewer: [],
-  });
-});
-
-it("asks for the lower number once a line is gone", () => {
-  write("chats/a.ts", "registry.getDescriptor(kind);");
-  expect(checkServicesExposed(root, { "chats/a.ts": 2, "gone.ts": 1 }).fewer).toEqual([
-    expect.stringContaining("on 1 lines now. Put that number in EXPOSED"),
-    expect.stringContaining("gone.ts takes a service whole on 0 lines now"),
+  expect(checkServicesExposed(root)).toEqual([
+    expect.stringMatching(/^chats\/a\.ts:2 takes a service whole/),
+    expect.stringMatching(/^core\/b\.ts:1 takes a service whole/),
   ]);
 });
 
 it("allows connections/, tests, and the help for tests", () => {
   for (const file of ["connections/registry.ts", "chats/a.test.ts", "test/kit.ts"])
     write(file, "registry.getDescriptor(kind);");
-  expect(checkServicesExposed(root, {})).toEqual({ more: [], fewer: [] });
+  expect(checkServicesExposed(root)).toEqual([]);
 });

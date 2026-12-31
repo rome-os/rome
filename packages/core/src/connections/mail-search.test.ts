@@ -129,8 +129,8 @@ function run(name: string, args: Record<string, unknown>) {
     });
   registerMailActions({ register: (action) => void actions.set(action.config.name, action) }, {
     all: () => connections,
-    getDescriptor: (kind: string) => ({
-      label: kind === "google" ? "Gmail" : "Outlook",
+    serviceOf: (kind: string) => ({
+      name: kind === "google" ? "Gmail" : "Outlook",
     }),
   } as unknown as ConnectionRegistry);
   return actions.get(name)!.execute(args);

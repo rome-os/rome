@@ -293,6 +293,7 @@ it("a worker reaches a service's tool on the account it names, while that is con
     held: heldConnections({
       all: () => (connected ? [{ ...store, tools: [tool, send], state: () => "working" }] : []),
       registeredKinds: () => ["shopify"],
+      isAdded: () => false,
       getDescriptor: () => ({
         label: "Shopify",
         connectionKind: "shopify",

@@ -54,7 +54,7 @@ export interface ConnectionToolDeps {
   };
   /** The spaces of Rome's own accounts, and in which of them it listens. */
   messaging: Pick<ConnectionMessaging, "spaces" | "setListening" | "connectionOf">;
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "disconnect">;
+  registry: Pick<ConnectionRegistry, "all" | "serviceOf" | "disconnect">;
   /** The setups, so a disconnect ends one still running on the connection. */
   setups?: Pick<SetupManager, "endSetupsOf">;
 }
@@ -123,7 +123,7 @@ export const disconnectService = agentTool({
     return {
       connectionId: connection.id,
       kind: connection.connectionKind,
-      name: deps.registry.getDescriptor(connection.connectionKind)?.label ?? connection.label,
+      name: deps.registry.serviceOf(connection.connectionKind)?.name ?? connection.label,
       disconnected: true,
       ...(warning ? { warning } : {}),
     };

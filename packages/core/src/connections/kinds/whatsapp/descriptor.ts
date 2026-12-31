@@ -52,7 +52,6 @@ import type {
   Credential,
   ProfileDisplay,
   ProfileRecord,
-  RuntimeKit,
   SecretRecord,
 } from "../../types.js";
 import { createWhatsAppAuthState, type WhatsAppAuthMaterial } from "./auth-state.js";

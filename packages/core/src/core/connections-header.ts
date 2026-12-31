@@ -7,7 +7,7 @@
 // (connections/connection-required.ts).
 
 import { isUnlisted } from "../api/offered-kinds.js";
-import type { Account } from "../connections/types.js";
+import type { Account, ServiceInfo } from "../connections/types.js";
 import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { createLogger } from "../logger.js";
 
@@ -33,7 +33,7 @@ export interface ListedService {
   service?: string;
   /** How to connect it, for one that is not connected. */
   connect?: string;
-  /** What Rome can do with it and what it cannot (`ConnectionDescriptor.agentSummary`). */
+  /** What Rome can do with it and what it cannot (`ServiceInfo.agentSummary`). */
   summary?: string;
   /** The channel the account is. Named only beside another account on its platform,
    *  where the platform alone does not say which one a message goes out from. */
@@ -120,11 +120,7 @@ export interface HeaderRegistry {
     readonly account?: Partial<Account>;
     state(): "working" | "broken" | null;
   }[];
-  getDescriptor(kind: string): {
-    label?: string;
-    serviceId?: string;
-    agentSummary?: string;
-  } | null;
+  serviceOf(kind: string): Pick<ServiceInfo, "id" | "name" | "agentSummary"> | null;
 }
 
 /**
@@ -153,19 +149,19 @@ export async function registryServices(
     connections.map(async (connection): Promise<ListedService | null> => {
       const state = connection.state();
       if (state === null) return null;
-      const descriptor = registry.getDescriptor(connection.connectionKind);
+      const about = registry.serviceOf(connection.connectionKind);
       if (isUnlisted(connection.connectionKind)) return null;
       const { account } = connection;
       const held = heldAs(connection.id);
       const channel = sharedChannel(connection.id);
       return {
         kind: connection.connectionKind,
-        label: descriptor?.label ?? connection.connectionKind,
+        label: about?.name ?? connection.connectionKind,
         state,
         account: held?.account ?? account?.email ?? account?.handle ?? account?.displayName ?? null,
         ...(channel ? { channel } : {}),
         ...(held ? { service: held.service } : {}),
-        ...(descriptor?.agentSummary ? { summary: descriptor.agentSummary } : {}),
+        ...(about?.agentSummary ? { summary: about.agentSummary } : {}),
         ...(usage.has(connection.id) ? { usage: usage.get(connection.id) } : {}),
       };
     }),
@@ -181,16 +177,11 @@ export async function registryServices(
  * not at all while either way is connected.
  */
 export async function notConnectedServices(
-  registry: Pick<HeaderRegistry, "all" | "getDescriptor"> & { registeredKinds(): string[] },
+  registry: Pick<HeaderRegistry, "all" | "serviceOf"> & { registeredKinds(): string[] },
   /** Whether this Rome can connect the kind (api/offered-kinds.ts). */
   offers: (kind: string) => boolean | Promise<boolean>,
 ): Promise<ListedService[]> {
-  // Kinds of one service have its id. Discord's old bot has none, so it stays apart
-  // from Rome's Discord app, whose service id is the old bot's kind.
-  const serviceOf = (kind: string) => {
-    const serviceId = registry.getDescriptor(kind)?.serviceId;
-    return serviceId ? `service:${serviceId}` : `kind:${kind}`;
-  };
+  const serviceOf = (kind: string) => registry.serviceOf(kind)?.id;
   const listed = new Set(
     registry
       .all()
@@ -199,19 +190,19 @@ export async function notConnectedServices(
   );
   const services: ListedService[] = [];
   for (const kind of registry.registeredKinds().sort((a, b) => a.localeCompare(b))) {
-    const descriptor = registry.getDescriptor(kind);
-    if (isUnlisted(kind) || listed.has(serviceOf(kind)) || !(await offers(kind))) continue;
-    listed.add(serviceOf(kind));
+    const about = registry.serviceOf(kind);
+    if (isUnlisted(kind) || listed.has(about?.id) || !(await offers(kind))) continue;
+    listed.add(about?.id);
     services.push({
       kind,
-      label: descriptor?.label ?? kind,
+      label: about?.name ?? kind,
       state: "not connected",
       // The Concierge's connect_service takes every kind, a task's only a sign-in,
       // and both read this line.
       connect: isOAuthProvider(kind)
         ? "connect with connect_service"
         : "connect with connect_service if it takes this kind, else in Settings → Connections",
-      ...(descriptor?.agentSummary ? { summary: descriptor.agentSummary } : {}),
+      ...(about?.agentSummary ? { summary: about.agentSummary } : {}),
     });
   }
   return services;

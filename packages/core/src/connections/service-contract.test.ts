@@ -18,16 +18,12 @@ const CONTRACT = {
     label: true,
     agentSummary: true,
     onDisconnect: true,
-    added: true,
     finishesOn: true,
     needsRomeCloud: true,
     adapter: true,
     serviceId: true,
     auth: true,
   } satisfies Members<ConnectionDescriptor>,
-  "ConnectionDescriptor.added": { host: true, lets: true } satisfies Members<
-    NonNullable<ConnectionDescriptor["added"]>
-  >,
   AuthScheme: { setup: true, renew: true } satisfies Members<AuthScheme>,
   ServiceAdapter: {
     requestAccess: true,
@@ -47,8 +43,8 @@ const CONTRACT = {
     credential: true,
     account: true,
     noSignIn: true,
-    added: true,
     summary: true,
+    added: true,
   } satisfies Members<SetupGrant>,
   "SetupGrant.credential": {
     material: true,

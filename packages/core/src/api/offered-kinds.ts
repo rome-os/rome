@@ -3,7 +3,7 @@
 
 import { isEnabledOAuthProvider, isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { romeCloudUnavailableReason } from "../connections/oauth/rome-cloud-oauth.js";
-import type { ConnectionDescriptor } from "../connections/types.js";
+import type { ServiceInfo } from "../connections/types.js";
 
 /** Kinds Rome holds back. `deprecated`: no new account, and one already connected is listed. `unlisted`: neither list
  *  has the kind, connected or not. Vocabulary: docs/design/connections.md. */
@@ -19,21 +19,19 @@ export const isUnlisted = (connectionKind: string): boolean =>
 /** Whether this Rome offers a kind for a new account: not deprecated, not
  *  one the person added by its address, and not a provider turned off here. */
 export function offersKind(
-  registry: { getDescriptor(kind: string): Pick<ConnectionDescriptor, "added"> | null },
+  registry: { isAdded(kind: string): boolean },
   connectionKind: string,
 ): boolean {
   if (WITHHELD[connectionKind] === "deprecated") return false;
-  if (registry.getDescriptor(connectionKind)?.added) return false;
+  if (registry.isAdded(connectionKind)) return false;
   return !isOAuthProvider(connectionKind) || isEnabledOAuthProvider(connectionKind);
 }
 
 /** Whether connecting a kind this Rome offers could start now. Settings lists one
  *  that could not and says why, and the header leaves it out. */
 export function canStartConnecting(
-  registry: {
-    getDescriptor(kind: string): Pick<ConnectionDescriptor, "needsRomeCloud"> | null;
-  },
+  registry: { serviceOf(kind: string): Pick<ServiceInfo, "needsRomeCloud"> | null },
   connectionKind: string,
 ): boolean {
-  return !registry.getDescriptor(connectionKind)?.needsRomeCloud || !romeCloudUnavailableReason();
+  return !registry.serviceOf(connectionKind)?.needsRomeCloud || !romeCloudUnavailableReason();
 }

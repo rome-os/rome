@@ -158,8 +158,8 @@ export function setupsRoutes(deps: ApiDeps): Hono {
     const registry = requireConnectionRegistry(deps);
     const account = registry.all().find((conn) => conn.id === idOrKind);
     const kind = account?.connectionKind ?? idOrKind;
-    const descriptor = registry.getDescriptor(kind);
-    if (!descriptor) return c.json({ error: `Unknown connection "${idOrKind}".` }, 404);
+    if (!registry.isRegistered(kind))
+      return c.json({ error: `Unknown connection "${idOrKind}".` }, 404);
     // Shopify starts at its install page, which asks for the store itself.
     if (kind === "shopify") {
       const unavailable = romeCloudUnavailableReason();

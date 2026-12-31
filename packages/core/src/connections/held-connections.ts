@@ -19,7 +19,10 @@ export const lacksPermission = ({
 
 /** The connections of `registry` whose kinds have an adapter, read each time. */
 export function heldConnections(
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "receiveEvents" | "registeredKinds">,
+  registry: Pick<
+    ConnectionRegistry,
+    "all" | "getDescriptor" | "isAdded" | "receiveEvents" | "registeredKinds"
+  >,
 ): HeldConnections {
   return {
     addedAt: hostOfAddedServiceId,
@@ -47,7 +50,7 @@ export function heldConnections(
         const descriptor = registry.getDescriptor(kind);
         if (!descriptor?.adapter) return [];
         // One being connected for the first time is no service of Rome's yet.
-        if (descriptor.added && !registry.all().some((each) => each.connectionKind === kind))
+        if (registry.isAdded(kind) && !registry.all().some((each) => each.connectionKind === kind))
           return [];
         return [
           {

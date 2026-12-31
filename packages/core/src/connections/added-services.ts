@@ -166,7 +166,7 @@ const SENTENCE_END = /(?<=[.!?])(?<!\b(?:e\.g|i\.e)\.)\s|\n|(?<=[。！？])/i;
 
 /** What a tool does, for the guardian: the first sentence the service says of it,
  *  or its name where that is too long for a line. */
-function whatItDoes({ name, title, description = "" }: ServiceTool): string {
+export function whatItDoes({ name, title, description = "" }: ServiceTool): string {
   const [sentence = ""] = description.trim().split(SENTENCE_END);
   const line = sentence.trim().replace(/[.。]$/, "");
   if (line && line.length <= MAX_LINE) return line;
@@ -208,6 +208,9 @@ const toolsAt = (adapter: ServiceAdapter, address: string, credential: Credentia
     (client) => client.listTools?.() ?? Effect.succeed([]),
     (client) => client.close,
   ).pipe(
+    Effect.tapError((error) =>
+      Effect.sync(() => log.warn("a signed-in service did not list its tools", { host, error })),
+    ),
     Effect.mapError(
       () => new Error(`${host} let Rome sign in, but did not say what it can do. Try again.`),
     ),
@@ -229,7 +232,13 @@ export class RomeAddedServices implements AddedServices {
       db: DrizzleDb;
       registry: Pick<
         ConnectionRegistry,
-        "register" | "unregister" | "isRegistered" | "registeredKinds" | "getDescriptor" | "find"
+        | "register"
+        | "unregister"
+        | "isRegistered"
+        | "isAdded"
+        | "registeredKinds"
+        | "serviceOf"
+        | "find"
       >;
       access: AddedServiceAccess;
     },
@@ -299,7 +308,7 @@ export class RomeAddedServices implements AddedServices {
   }
 
   remove(tx: DrizzleTx, id: string): void {
-    if (!this.deps.registry.getDescriptor(id)?.added) return;
+    if (!this.deps.registry.isAdded(id)) return;
     const left = tx.select().from(connections).where(eq(connections.connectionKind, id)).get();
     if (!left) tx.delete(addedServices).where(eq(addedServices.id, id)).run();
     this.#changed(id);
@@ -482,8 +491,7 @@ export class RomeAddedServices implements AddedServices {
     if (refused) return refused;
     const { registry } = this.deps;
     const builtIn = registry.registeredKinds().flatMap((kind) => {
-      const descriptor = registry.getDescriptor(kind);
-      return descriptor?.added ? [] : [descriptor?.label ?? kind];
+      return registry.isAdded(kind) ? [] : [registry.serviceOf(kind)?.name ?? kind];
     });
     const others = exec
       .select({ id: addedServices.id, name: addedServices.name })
@@ -575,14 +583,6 @@ export class RomeAddedServices implements AddedServices {
       needsRomeCloud: false,
       get agentSummary() {
         return summaryOf(toolsOfAll());
-      },
-      added: {
-        get host() {
-          return new URL(firstAddress()).host;
-        },
-        get lets() {
-          return toolsOfAll().map(whatItDoes);
-        },
       },
       get label() {
         return record()?.name ?? url.host;

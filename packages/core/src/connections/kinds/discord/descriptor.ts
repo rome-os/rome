@@ -185,6 +185,8 @@ export function makeDiscordDescriptor(
 
   return {
     connectionKind: "discord",
+    // "discord" is the id of Rome's Discord app.
+    serviceId: "discord_bot",
     label: LABEL,
     needsRomeCloud: false,
     agentSummary:
