@@ -172,6 +172,30 @@ class ConversationControllerTest {
         assertTrue(phone.log.isEmpty())
     }
 
+    /** Its card shows while the system asks, with nothing running that could take sound. */
+    @Test fun aCallThatWaitsForThePermissionStartsOrGoesAway() = runTest {
+        val calls = controller()
+        calls.waits("a", ConversationConnection.Asking)
+        assertTrue(calls.call.value.runsIn("a"))
+        assertTrue(sockets.isEmpty())
+        // The guardian's End, then the chat's page closing: nothing stays behind.
+        calls.end()
+        assertFalse(calls.call.value.active)
+        calls.waits("a", ConversationConnection.Asking)
+        calls.left("b")
+        assertTrue(calls.call.value.active)
+        calls.left("a")
+        assertFalse(calls.call.value.active)
+        calls.waits("a", ConversationConnection.Asking)
+        calls.start("a")
+        runCurrent()
+        assertEquals(ConversationConnection.Connecting, calls.call.value.connection)
+        // One that runs goes on as its page closes.
+        calls.left("a")
+        assertTrue(calls.call.value.active)
+        assertEquals(listOf("show"), phone.log)
+    }
+
     @Test fun anotherAppThatKeepsTheAudioEndsIt() = runTest {
         val calls = started()
         phone.interruptions.began()

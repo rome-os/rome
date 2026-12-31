@@ -910,11 +910,12 @@
     <string name="voice_conversation_in_progress">Voice conversation in progress</string>
     <string name="voice_conversation_connecting">Connecting</string>
     <string name="voice_conversation_reconnecting">Reconnecting</string>
-    <!-- Under the call card's red button. -->
-    <string name="voice_conversation_hang_up">End</string>
+    <string name="voice_conversation_allow_microphone">Allow microphone</string>
     <string name="voice_conversation_fold">Fold the call</string>
     <string name="voice_conversation_show">Show the call</string>
     <string name="voice_conversation_muted">Muted</string>
+    <!-- In the call card: "Muted · 3:42". -->
+    <string name="voice_conversation_muted_at">Muted · %1$s</string>
     <string name="voice_conversation_unavailable">Voice conversation is not available right now</string>
     <string name="voice_conversation_listening_failed">Rome could not listen. The voice conversation ended</string>
     <string name="voice_conversation_speaking_failed">Rome could not speak. The voice conversation ended</string>

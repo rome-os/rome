@@ -220,6 +220,12 @@ internal fun FloatingChatHeader(
     // End can take the fold button's place, and the phone takes End's: the second tap of a double tap does nothing there.
     val gaveWay = remember { longArrayOf(-SendPlace.DOUBLE_TAP_MS) }
     val takesTap = { SystemClock.uptimeMillis() - gaveWay[0] >= SendPlace.DOUBLE_TAP_MS }
+    // The avatar and the card's middle take each other's place too: a double tap opens the card, or folds it, once.
+    val turnedAt = remember { longArrayOf(-SendPlace.DOUBLE_TAP_MS) }
+    val turns = {
+        val now = SystemClock.uptimeMillis()
+        (now - turnedAt[0] >= SendPlace.DOUBLE_TAP_MS).also { if (it) turnedAt[0] = now }
+    }
     val phone = when {
         folded != null -> HeaderPhone(hangsUp = true) {
             if (takesTap()) {
@@ -227,18 +233,24 @@ internal fun FloatingChatHeader(
                 folded.end()
             }
         }
-        onCall != null -> HeaderPhone(hangsUp = false) { if (takesTap()) onCall() }
+        onCall != null -> HeaderPhone(hangsUp = false) {
+            if (takesTap()) {
+                // The card opens over the phone too.
+                turnedAt[0] = SystemClock.uptimeMillis()
+                onCall()
+            }
+        }
         else -> null
     }
     var cardHeight by remember { mutableIntStateOf(0) }
     val cardShown by remember(motion) { derivedStateOf { motion.growth > 0f } }
     Box(modifier.fillMaxWidth()) {
-    // Rows fade out before the card: beside it they would show in strips.
+    // Beside the agent the page is solid. Rows slip under the bar's lower half, and are clear at its foot.
     Spacer(
         Modifier.matchParentSize().drawBehind {
             if (motion.growth == 0f) return@drawBehind
-            val foot = cardHeight.toFloat()
-            val fade = Brush.verticalGradient(listOf(page, page.copy(alpha = 0f)), startY = foot - CallCard.GAP.toPx(), endY = foot)
+            val foot = cardHeight - CallCard.GAP.toPx()
+            val fade = Brush.verticalGradient(listOf(page, page.copy(alpha = 0f)), startY = foot - CallCard.BAR.toPx() / 2, endY = foot)
             drawRect(fade, size = Size(size.width, foot), alpha = motion.growth)
         },
     )
@@ -247,7 +259,7 @@ internal fun FloatingChatHeader(
         Spacer(
             Modifier
                 .layout { measurable, constraints ->
-                    val rows = measurable.measure(Constraints.fixed(constraints.maxWidth, cardHeight))
+                    val rows = measurable.measure(Constraints.fixed(constraints.maxWidth, (cardHeight - CallCard.GAP.roundToPx()).coerceAtLeast(0)))
                     layout(rows.width, 0) { rows.place(0, 0) }
                 }
                 .pointerInput(Unit) { detectTapGestures { } },
@@ -299,7 +311,7 @@ internal fun FloatingChatHeader(
                     call = folded?.now,
                     covered = open,
                     grown = { motion.growth },
-                    onOpen = if (folded != null) ({ folded.setFolded(false) }) else onOpenApp ?: { onAgent(AgentTab.Tasks) },
+                    onOpen = if (folded != null) ({ if (turns()) folded.setFolded(false) }) else onOpenApp ?: { onAgent(AgentTab.Tasks) },
                 )
             }
             Box(Modifier.width(SIDE).height(ROW), contentAlignment = Alignment.CenterEnd) {
@@ -326,7 +338,7 @@ internal fun FloatingChatHeader(
                 }
                 .onSizeChanged { if (it.height > 0) cardHeight = it.height }
                 .statusBarsPadding()
-                .padding(start = CallCard.SIDE_ROOM, end = CallCard.SIDE_ROOM, top = 4.dp, bottom = CallCard.GAP),
+                .padding(start = CallCard.SIDE, end = CallCard.SIDE, top = 4.dp, bottom = CallCard.GAP),
             contentAlignment = Alignment.TopCenter,
         ) {
             VoiceCallCard(
@@ -335,8 +347,10 @@ internal fun FloatingChatHeader(
                 open,
                 motion,
                 onFold = {
-                    gaveWay[0] = SystemClock.uptimeMillis()
-                    shown.setFolded(true)
+                    if (turns()) {
+                        gaveWay[0] = SystemClock.uptimeMillis()
+                        shown.setFolded(true)
+                    }
                 },
                 tile = tile,
             )
@@ -407,7 +421,7 @@ internal fun ChatIdentity(
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
-            .clickable(role = Role.Button, interactionSource = null, indication = null) {
+            .clickable(enabled = !covered, role = Role.Button, interactionSource = null, indication = null) {
                 if (call == null) pokes += 1
                 onOpen()
             }
@@ -424,7 +438,8 @@ internal fun ChatIdentity(
     ) {
         Box {
             Spacer(Modifier.matchParentSize().agentZoomSource(zoomSource))
-            val avatar = Modifier.agentAvatar(zoomSource).shadow(3.dp, CircleShape)
+            // A call's card starts as this disc and leaves its place.
+            val avatar = Modifier.graphicsLayer { alpha = if (grown() > 0f) 0f else 1f }.agentAvatar(zoomSource).shadow(3.dp, CircleShape)
             if (tile != null) {
                 AppAvatar(AgentZoom.avatarSize, avatar, tile)
             } else {
