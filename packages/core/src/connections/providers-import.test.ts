@@ -150,8 +150,8 @@ describe("a malformed grant fails loudly and stores nothing", () => {
 
 async function grantProfile(registry: ConnectionRegistry, provider: OAuthProvider) {
   const conn = registry.find(provider)[0];
-  const rec = await registry.grantOf(conn.id);
-  return rec;
+  const [held] = await registry.heldOf(provider);
+  return { ...(await registry.grantOf(conn.id)), credential: held?.credential };
 }
 
 describe("importProviderBundle records the account", () => {
@@ -191,7 +191,7 @@ describe("importProviderBundle records the account", () => {
       email: "new@example.com",
     });
     expect(rec?.credential).toMatchObject({
-      material: { kind: "inline", record: { accessToken: "gho_2" } },
+      material: { accessToken: "gho_2" },
       scopes: ["repo", "gist"],
     });
   });
@@ -410,16 +410,17 @@ describe("Shopify holds several stores", () => {
     await importProviderBundle(registry, "shopify", ...store("globex", "g-1"));
     const [acme, globex] = registry.find("shopify");
     if (!acme || !globex) throw new Error("expected two stores");
-    const before = await registry.grantOf(acme.id);
+    const before = [await registry.grantOf(acme.id), (await registry.heldOf("shopify"))[0]];
 
     await importProviderBundle(registry, "shopify", ...store("globex", "g-2"));
 
     expect(registry.find("shopify")).toHaveLength(2);
-    expect(await registry.grantOf(acme.id)).toEqual(before);
+    const [first, second] = await registry.heldOf("shopify");
+    expect([await registry.grantOf(acme.id), first]).toEqual(before);
     expect(await registry.grantOf(globex.id)).toMatchObject({
       reaches: { accountId: "globex.myshopify.com" },
-      credential: { material: { record: { accessToken: "g-2" } } },
     });
+    expect(second?.credential.material).toMatchObject({ accessToken: "g-2" });
   });
 });
 
@@ -455,7 +456,7 @@ describe("a sign-in fix that reaches another account", () => {
     expect(registry.find("github").map((connection) => connection.id)).toEqual([first!.id]);
     const rec = await grantProfile(registry, "github");
     expect(rec?.account).toMatchObject({ id: "42" });
-    expect(rec?.credential?.material).toMatchObject({ kind: "inline" });
+    expect(rec?.credential?.material).toMatchObject({ accessToken: "gho-1" });
   });
 
   it("lets a sign-in to Rome through that does not say whose account it is", async () => {

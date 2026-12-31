@@ -101,11 +101,13 @@ describe("registry faults", () => {
     expect(conn.grantState()).toBe("authorized");
     for (let attempt = 1; attempt <= 2; attempt++) {
       fx.actorFactory.instances.at(-1)!.state.nextCallError = new CredentialRejected();
-      await expect(conn.act!.callTool("read", {})).rejects.toBeInstanceOf(CredentialRejected);
+      await expect(
+        registry.wholeConnection(conn.id).act!.callTool("read", {}),
+      ).rejects.toBeInstanceOf(CredentialRejected);
       await until(() => calls === 4 + 4 * attempt);
       await flush();
       expect(conn.grantState()).toBe("authorized");
-      expect(conn.act).not.toBeNull();
+      expect(registry.wholeConnection(conn.id).act).not.toBeNull();
     }
     unavailable = false;
     await registry.renewExpiring(60_000);
@@ -141,7 +143,7 @@ describe("registry faults", () => {
       expect(conn.mail?.open()).toBeNull();
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.botCredential() });
 
-      expect(conn.act).not.toBeNull();
+      expect(registry.wholeConnection(conn.id).act).not.toBeNull();
       expect(conn.isUnlocked("chat")).toBe(true);
 
       // A reading of its mail is refused → a pasted grant cannot renew → degrade.
@@ -154,7 +156,7 @@ describe("registry faults", () => {
       expect(conn.grantState()).toBe("degraded");
       await expect(pull()).rejects.toThrow("relocked");
       expect(heard).toEqual(["connected", "fixed", "broken"]);
-      expect(conn.act).toBeNull();
+      expect(registry.wholeConnection(conn.id).act).toBeNull();
       expect(conn.mail?.open()).toBeNull();
       expect(conn.isUnlocked("chat")).toBe(false);
       expect(conn.status()).toEqual({
@@ -198,8 +200,8 @@ describe("registry faults", () => {
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.userCredential() });
 
-      expect(conn.act).not.toBeNull();
-      const act = conn.act as Act;
+      expect(registry.wholeConnection(conn.id).act).not.toBeNull();
+      const act = registry.wholeConnection(conn.id).act as Act;
       const firstActor = fx.actorFactory.instances.at(-1);
       if (!firstActor) throw new Error("first actor not built");
       const buildsBefore = fx.actorFactory.instances.length;
@@ -219,7 +221,7 @@ describe("registry faults", () => {
       if (!secondActor) throw new Error("second actor not built");
       expect(secondActor).not.toBe(firstActor);
       expect(conn.grantState()).toBe("authorized");
-      expect(conn.act).not.toBeNull();
+      expect(registry.wholeConnection(conn.id).act).not.toBeNull();
 
       // The new actor was built with the RENEWED material, not the original.
       // renew() hands out { token: "renewed-<n>" }; grant'd/imported was
@@ -227,7 +229,7 @@ describe("registry faults", () => {
       const newCred = secondActor.state.calls; // not yet invoked
       expect(newCred.length).toBe(0);
       // Inspect the creds the second actor was constructed with via a probe call.
-      const probe = conn.act as Act;
+      const probe = registry.wholeConnection(conn.id).act as Act;
       await probe.callTool("probe", {});
       const usedMaterial = secondActor.state.calls[0]?.cred.material;
       expect(typeof usedMaterial).toBe("object");
@@ -241,7 +243,7 @@ describe("registry faults", () => {
       await flush();
 
       expect(conn.grantState()).toBe("degraded");
-      expect(conn.act).toBeNull();
+      expect(registry.wholeConnection(conn.id).act).toBeNull();
       expect(conn.status().act).toEqual({ state: "needs-auth" });
       expect(secondActor.state.stopCount).toBe(1);
 
@@ -273,7 +275,7 @@ describe("registry faults", () => {
       const conn = await registry.connect("fake-github");
       await registry.giveGrant(conn.connectionKind, conn.id, { credential: fx.userCredential() });
 
-      const act = conn.act as Act;
+      const act = registry.wholeConnection(conn.id).act as Act;
       const actor = fx.actorFactory.instances.at(-1);
       if (!actor) throw new Error("actor not built");
 
@@ -300,7 +302,7 @@ describe("registry faults", () => {
       // (b) Ledger-first: the failed degrade write left the grant authorized in
       // memory with a live capability (epoch intact) — no split-brain relock.
       expect(conn.grantState()).toBe("authorized");
-      expect(conn.act).not.toBeNull();
+      expect(registry.wholeConnection(conn.id).act).not.toBeNull();
       // And the ledger row is unchanged — still authorized, not degraded.
       const rec = await failing.grantOf(conn.id);
       expect(rec?.state).toBe("authorized");
@@ -318,7 +320,7 @@ describe("registry faults", () => {
       await flush();
 
       expect(conn.grantState()).toBe("degraded");
-      expect(conn.act).toBeNull();
+      expect(registry.wholeConnection(conn.id).act).toBeNull();
       const rec2 = await failing.grantOf(conn.id);
       expect(rec2?.state).toBe("degraded");
       expect(rec2?.degraded?.reason).toBeTruthy();
@@ -379,12 +381,12 @@ describe("registry faults", () => {
         const actor = fx.actorFactory.instances.at(-1);
         if (!actor) throw new Error("actor not built");
         actor.state.nextCallError = new CredentialRejected();
-        await expect((conn.act as Act).callTool(operation, {})).rejects.toBeInstanceOf(
-          CredentialRejected,
-        );
+        await expect(
+          (registry.wholeConnection(conn.id).act as Act).callTool(operation, {}),
+        ).rejects.toBeInstanceOf(CredentialRejected);
         await flush();
         expect(conn.grantState()).toBe("authorized");
-        expect(conn.act).not.toBeNull();
+        expect(registry.wholeConnection(conn.id).act).not.toBeNull();
       }
       expect(fx.actorFactory.instances).toHaveLength(4);
     });
@@ -416,7 +418,9 @@ describe("registry faults", () => {
       const actor = fx.actorFactory.instances.at(-1);
       if (!actor) throw new Error("actor not built");
       actor.state.nextCallError = new CredentialRejected();
-      await expect((conn.act as Act).callTool("a", {})).rejects.toBeInstanceOf(CredentialRejected);
+      await expect(
+        (registry.wholeConnection(conn.id).act as Act).callTool("a", {}),
+      ).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
       expect(asked).toEqual(["A"]);
 
@@ -459,7 +463,9 @@ describe("registry faults", () => {
       const actor = fx.actorFactory.instances.at(-1);
       if (!actor) throw new Error("actor not built");
       actor.state.nextCallError = new CredentialRejected();
-      await expect((conn.act as Act).callTool("a", {})).rejects.toBeInstanceOf(CredentialRejected);
+      await expect(
+        (registry.wholeConnection(conn.id).act as Act).callTool("a", {}),
+      ).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
       expect(answers).toHaveLength(1);
 

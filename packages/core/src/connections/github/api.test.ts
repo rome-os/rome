@@ -174,7 +174,7 @@ describe("a refused GitHub token", () => {
       },
     });
     const args = { path: "/repos/o/r", method: "GET" };
-    const call = () => connection.act!.callTool!("call", args);
+    const call = () => registry.wholeConnection(connection.id).act!.callTool!("call", args);
     await expect(call()).rejects.toBeInstanceOf(CredentialRejected);
     await rs.waitFor(async () =>
       expect((await registry.grantOf(connection.id))?.lastRenewedAt).toBeDefined(),

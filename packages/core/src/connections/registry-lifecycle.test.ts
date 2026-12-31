@@ -189,7 +189,7 @@ describe("Scenario 12 — rehydration (drizzle ledger only)", () => {
       const connB = registryB.get(connAId);
       expect(connB.grantState()).toBe("authorized");
       await registryB.renewExpiring(60_000);
-      expect(connB.act).toBeNull();
+      expect(registryB.wholeConnection(connB.id).act).toBeNull();
       expect(connB.status().act).toEqual({ state: "needs-auth" });
       expect(connB.grantState()).toBe("degraded");
     } finally {

@@ -90,7 +90,7 @@ function fakeRegistry(
   let turns: Promise<unknown> = Promise.resolve();
   const disconnecting = new Set<string>();
   const registry: SetupRegistry = {
-    wholeService: () => (setup ? { name: "Discord", signIn: setup } : null),
+    wholeService: () => (setup ? { name: "Discord", needsRomeCloud: false, signIn: setup } : null),
     messagingOf: () => uncheckedAdapter({ whose, features: [], createClient: () => ({}) as never }),
     admitSetup: async ({ connectionId }) => {
       if (!connectionId) return { admitted: true };

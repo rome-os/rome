@@ -7,7 +7,7 @@ export * from "./schemes.js";
 export * from "./grant.js";
 export * from "./events.js";
 export * from "./repository.js";
-export { DrizzleConnectionsRepository } from "./repository-db.js";
+export { DrizzleConnectionsRepository, firstAccountOf } from "./repository-db.js";
 export { settled } from "./actor/messaging-client.js";
 export {
   connectionMessaging,
@@ -18,7 +18,6 @@ export {
 export { ConnectionRegistry, type ConnectionRegistryDeps } from "./registry.js";
 export type { ConnectParticipant } from "./setup/types.js";
 export type { Command, CommandOptionSpec, CommandSpec, Commands } from "./command.js";
-export { reachedAccount } from "./connection.js";
 export { disconnectConnection } from "./disconnect.js";
 export { startExpiringCredentialRenewal } from "./expiring-renewal.js";
 export { SetupManager } from "./setup/manager.js";

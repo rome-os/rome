@@ -9,8 +9,7 @@ import type {
   AccountProfile,
   AccountProfilesRepository,
 } from "../../db/repositories/account-profiles.js";
-import type { GrantValue } from "../../connections/index.js";
-import type { StoredConnection } from "../../connections/repository.js";
+import type { GrantView } from "../../connections/index.js";
 import type { Account } from "../../connections/types.js";
 import { createLogger } from "../../logger.js";
 
@@ -32,7 +31,7 @@ function profileOf({ displayName, handle, avatarUrl }: Account): AccountProfile 
 export function rememberOwnAccountProfile(
   repo: Pick<AccountProfilesRepository, "fromConnection" | "fillFromConnection">,
   exec: DrizzleDb | DrizzleTx,
-  { account, reaches }: Pick<GrantValue, "account" | "reaches">,
+  { account, reaches }: Pick<GrantView, "account" | "reaches">,
   opts: { onlyIfMissing?: boolean } = {},
 ): void {
   if (!account || !reaches) return;
@@ -56,9 +55,9 @@ export function rememberOwnAccountProfile(
 export function backfillOwnAccountProfiles(
   repo: Pick<AccountProfilesRepository, "fromConnection" | "fillFromConnection">,
   db: DrizzleDb,
-  connections: StoredConnection[],
+  grants: readonly Pick<GrantView, "account" | "reaches">[],
 ): void {
-  for (const connection of connections) {
-    rememberOwnAccountProfile(repo, db, connection.grant, { onlyIfMissing: true });
+  for (const grant of grants) {
+    rememberOwnAccountProfile(repo, db, grant, { onlyIfMissing: true });
   }
 }

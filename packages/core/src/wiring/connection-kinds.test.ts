@@ -17,8 +17,7 @@ import { linkedin, type LinkedInDeps } from "../connections/kinds/linkedin/index
 import { discordApp } from "../connections/kinds/discord-app/index.js";
 import { line, type LineDeps } from "../connections/kinds/line/index.js";
 import { DEVICE_INTROS } from "../device-abilities/intros.js";
-import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
-import { SetupSession } from "../connections/setup/session.js";
+import { SetupManager } from "../connections/setup/manager.js";
 import type { SetupFn } from "../connections/setup/types.js";
 import type { ConnectionIntro } from "../concierge/intro.js";
 import { MAILBOXES } from "../concierge/new-mail.js";
@@ -115,16 +114,24 @@ describe("kinds Rome Cloud connects", () => {
   it("refuse a setup by themselves on a Rome not linked to it", async () => {
     rs.stubEnv("PANTHEON_BASE_ORIGIN", "");
     rs.stubEnv("PANTHEON_DOMAIN", "");
-    // An OAuth kind fails where its start route makes the redirect.
     const setups = [...everyKind()].flatMap(([kind, { service }]) =>
-      service.needsRomeCloud && !isOAuthProvider(kind) ? [[kind, service.signIn] as const] : [],
+      service.needsRomeCloud ? [[kind, service] as const] : [],
     );
 
     expect(setups.length).toBeGreaterThan(0);
-    for (const [kind, fn] of setups) {
-      const session = new SetupSession({ fn, commit: async () => {} });
-      await session.started();
-      expect([kind, session.state]).toEqual([
+    for (const [kind, service] of setups) {
+      const manager = new SetupManager({
+        registry: {
+          wholeService: () => service,
+          messagingOf: () => null,
+          heldOf: async () => [],
+          inGroup: async (_kind, work) => work(),
+          admitSetup: async () => ({ admitted: true }),
+          giveGrant: async () => Promise.reject(new Error("nothing to give")),
+        },
+      });
+      const { state } = await manager.start({ connectionKind: kind });
+      expect([kind, state]).toEqual([
         kind,
         {
           status: "failed",

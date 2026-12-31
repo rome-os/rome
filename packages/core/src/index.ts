@@ -197,7 +197,6 @@ import { backfillQuestionCards } from "./webchat/question-card-backfill.js";
 import { turnVoiceTermsOnOnce } from "./voice-input/voice-terms.js";
 import { backfillDirectMessageOwners } from "./sessions/direct-message-owners.js";
 import { accountEntry } from "./access/application/account-entry.js";
-import { domainOfGrant } from "./connections/platform.js";
 import { runningSendersOn } from "./connections/send.js";
 import type { MessagingFeature } from "./connections/messaging/adapter.js";
 import { UnheardSpaces } from "./connections/messaging/unheard-spaces.js";
@@ -903,7 +902,7 @@ async function main() {
     repository: connectionsRepository,
     onEvent: (tx, event) => {
       const { connection } = event;
-      if (connection.connectionKind === "google" || connection.connectionKind === "microsoft") {
+      if (MAILBOXES.some(({ kind }) => kind === connection.connectionKind)) {
         if (event.kind === "disconnected") queueMicrotask(() => mailCollectionChanged());
         if (event.kind === "connected" || event.kind === "fixed") mailToOpen.add(connection.id);
       }
@@ -3139,10 +3138,9 @@ async function main() {
       requester: requestRomeCloudAccount,
       connected: async () =>
         new Map(
-          (await connectionRegistry.heldOf(SLACK_APP_KIND)).map(({ account }) => [
-            slackAppTeamOf(account),
-            account?.id,
-          ]),
+          connectionRegistry
+            .find(SLACK_APP_KIND)
+            .flatMap(({ account }) => (account ? [[slackAppTeamOf(account), account.id]] : [])),
         ),
       isTrusted: (installationId) => createAccess(db).isTrusted(installationId),
       person: async () => ownBrowserPerson(db, await currentSessionActor()),
@@ -3393,7 +3391,14 @@ async function main() {
   backfillOwnAccountProfiles(
     accountProfilesRepo,
     db,
-    (await connectionsRepository.all()).filter((c) => talks(c.connectionKind)),
+    (
+      await Promise.all(
+        connectionRegistry
+          .all()
+          .filter((c) => talks(c.connectionKind))
+          .map((c) => connectionRegistry.grantOf(c.id)),
+      )
+    ).filter((grant) => grant !== null),
   );
   // Agent links the move to account keys could not place go to the accounts
   // their connections now reach.
@@ -3405,7 +3410,7 @@ async function main() {
     channelRecords,
     connectedAccounts,
     connectionRegistry.all().filter((c) => talks(c.connectionKind)),
-    async (id) => domainOfGrant(await connectionRegistry.grantOf(id)),
+    async (id) => (await connectionRegistry.grantOf(id))?.domain,
   );
   // A channel recorded before channels knew their account learns it from its
   // connection's grant.

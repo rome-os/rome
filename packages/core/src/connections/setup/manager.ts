@@ -29,16 +29,17 @@ import type { Service } from "../service.js";
 import type { AddedServices } from "../added-services.js";
 import type { ConnectOrigin } from "../connect-origins.js";
 import type { GiveGrantOptions, SetupAdmission } from "../registry.js";
-import type { MessagingAdapter } from "../messaging/adapter.js";
+import type { MessagingFacts } from "../messaging/adapter.js";
 import type { Access, Connection, Held } from "../types.js";
+import { throughRomeCloud } from "./through-rome-cloud.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
 import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from "./types.js";
 
 /** The narrow registry surface the manager drives — every real
  *  `ConnectionRegistry` satisfies it structurally, and tests fake it directly. */
 export interface SetupRegistry {
-  wholeService(connectionKind: string): Pick<Service, "name" | "signIn"> | null;
-  messagingOf(connectionKind: string): MessagingAdapter | null;
+  wholeService(connectionKind: string): Pick<Service, "name" | "needsRomeCloud" | "signIn"> | null;
+  messagingOf(connectionKind: string): MessagingFacts | null;
   /** The atomic terminal grant: resolve/mint the addressed connection,
    *  persist the credential + account, and run `opts.inTx` (a joined write)
    *  in ONE transaction, then start the adapter. See `ConnectionRegistry.giveGrant`. */
@@ -247,7 +248,7 @@ export class SetupManager {
 
     const cid = randomUUID();
     const session = new SetupSession({
-      fn: service.signIn,
+      fn: service.needsRomeCloud ? throughRomeCloud(service.signIn) : service.signIn,
       commit: (given, signal) => this.#commit(managed, given, signal),
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
       on: {

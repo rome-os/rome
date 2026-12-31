@@ -62,6 +62,15 @@ export interface GrantRecord {
  *  Vocabulary: docs/design/connections.md. */
 export type GrantValue = Omit<GrantRecord, "custody">;
 
+/** A grant as anything but the connection itself reads it: all but its credential. */
+export interface GrantView extends Omit<GrantValue, "credential" | "profile"> {
+  expiresAt?: Date | "never";
+  /** The account it reaches, also where another connection holds that one. */
+  reached?: GrantAccount;
+  /** The platform's domain that the access is for, where one kind has two (`platformOf`). */
+  domain?: string;
+}
+
 /** What a connection holds when no grant fills it. */
 export const NO_GRANT: GrantValue = { state: "unauthorized" };
 

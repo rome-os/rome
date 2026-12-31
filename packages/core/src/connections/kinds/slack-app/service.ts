@@ -41,7 +41,6 @@ import { type OpenSlack, slackTools } from "./tools.js";
 import { inWorkspace, type SlackAppClient, SlackWorkspace } from "./web-api.js";
 import { callerOf } from "../../built-in-tool.js";
 import { followNothing, type Service } from "../../service.js";
-import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { Account, SecretRecord } from "../../types.js";
 
@@ -237,7 +236,7 @@ export function slackAppService(deps: SlackAppDeps): Service {
     name: "Slack",
     agentSummary:
       "Reads channels and threads and sends messages as Rome's own Slack app, only in the channels it was added to and its direct messages.",
-    signIn: throughRomeCloud(makeSlackAppSetup(deps)),
+    signIn: makeSlackAppSetup(deps),
     // A workspace the Worker let go needs the same sign-in again.
     renew: guardianOnly,
     // The Worker revokes the workspace's token at Slack and lets go of it, so

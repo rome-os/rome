@@ -48,7 +48,7 @@ describe("scenario 1: chat unlocked by its grant", () => {
     await reg.giveGrant(conn.connectionKind, conn.id, { credential: validCredential() });
 
     expect(conn.isUnlocked("chat")).toBe(true);
-    expect(conn.act).toBeNull();
+    expect(reg.wholeConnection(conn.id).act).toBeNull();
     expect(talkerFactory.instances).toHaveLength(1);
   });
 
@@ -155,7 +155,7 @@ describe("scenario 2: needs-auth precision", () => {
     await reg.giveGrant(conn.connectionKind, conn.id, { credential: botCredential() });
 
     expect(conn.isUnlocked("chat")).toBe(true);
-    expect(conn.act).not.toBeNull();
+    expect(reg.wholeConnection(conn.id).act).not.toBeNull();
   });
 });
 

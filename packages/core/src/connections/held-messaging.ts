@@ -36,7 +36,7 @@ const shownName = ({ account }: Connection): string | null =>
  *  kind of link an agent has to the accounts of a kind, or null. Only an own
  *  account has spaces. */
 export function connectionMessaging(
-  registry: Pick<ConnectionRegistry, "all" | "messagingOf" | "receiveAll">,
+  registry: Pick<ConnectionRegistry, "all" | "wholeConnection" | "messagingOf" | "receiveAll">,
   recorded: (connectionId: string) => Account | null,
   unheard: UnheardSpaces,
   linkOf: (connectionKind: string) => AccountLink | null,
@@ -50,9 +50,11 @@ export function connectionMessaging(
     }) ?? null;
   const heldBy = (connection: Connection): HeldAccount | null => {
     const adapter = registry.messagingOf(connection.connectionKind);
-    return adapter
-      ? { features: adapter.features, use: (call) => connection.useMessagingClient(call) }
-      : null;
+    if (!adapter) return null;
+    // Read once: the registry no longer knows it after a disconnect, and a feature
+    // held since before then still fails with `AccountNotConnected`.
+    const whole = registry.wholeConnection(connection.id);
+    return { features: adapter.features, use: (call) => whole.useMessagingClient(call) };
   };
   const held: HeldAccounts = {
     find(account) {

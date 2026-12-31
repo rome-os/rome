@@ -292,6 +292,7 @@ it("a worker reaches a service's tool on the account it names, while that is con
     events: NO_EVENTS,
     held: heldConnections({
       all: () => (connected ? [{ ...store, tools: [tool, send], state: () => "working" }] : []),
+      wholeConnection: () => store,
       registeredKinds: () => ["shopify"],
       isAdded: () => false,
       wholeService: () => ({ id: "shopify", name: "Shopify", open: () => ({}) }),

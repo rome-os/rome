@@ -12,10 +12,9 @@ import { resetFeatureGates, setGateOverride } from "@rome-os/libs/feature-flags"
 import { KIND_GATES } from "../kinds-on-trial.js";
 import { ownAccountConnected } from "../../access/application/own-account-connect.js";
 import { Hono } from "hono";
-import { afterEach, describe, expect, it, rs } from "@rstest/core";
+import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 
-import { domainOfGrant } from "../../connections/platform.js";
 import { SetupManager } from "../../connections/setup/manager.js";
 import type { SetupFn, SetupState } from "../../connections/setup/types.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
@@ -39,7 +38,12 @@ import { NO_POSTED_EVENTS } from "../../test/no-posted-events.js";
 const SAME_ORIGIN = { "content-type": "application/json", "sec-fetch-site": "same-origin" };
 
 const openDbs: Array<() => void> = [];
+// Without Rome Cloud no service it connects starts.
+beforeEach(() => {
+  rs.stubEnv("PANTHEON_BASE_ORIGIN", "https://cloud.example.test");
+});
 afterEach(() => {
+  rs.unstubAllEnvs();
   while (openDbs.length) openDbs.pop()?.();
 });
 
@@ -389,7 +393,7 @@ describe("Feishu setup through the generic routes (#1607)", () => {
     const grant = await registry.grantOf(conn.id);
     expect(grant?.state).toBe("authorized");
     expect(grant?.account).toMatchObject({ id: "cli_abc" });
-    expect(domainOfGrant(grant)).toBe("lark");
+    expect(grant?.domain).toBe("lark");
     expect(joined).not.toHaveBeenCalled();
   });
 
@@ -439,7 +443,7 @@ describe("Feishu setup through the generic routes (#1607)", () => {
     const grant = await registry.grantOf(conn.id);
     expect(grant?.state).toBe("authorized");
     expect(grant?.account).toMatchObject({ id: "cli_minted" });
-    expect(domainOfGrant(grant)).toBe("lark");
+    expect(grant?.domain).toBe("lark");
   });
 
   it("cancel mid-agent-ready interrupts the wait and leaves zero durable state", async () => {
@@ -743,10 +747,8 @@ describe("OAuth redirect setup + return leg (#1611)", () => {
     expect(conn).toBeDefined();
     const grant = await registry.grantOf(conn.id);
     expect(grant?.state).toBe("authorized");
-    // Stored as the inline-custody envelope (`toPersisted`).
-    expect(
-      (grant?.credential as { material?: { record?: Record<string, string> } })?.material?.record,
-    ).toMatchObject({ accessToken: "tok-h1" });
+    const [held] = await registry.heldOf("github");
+    expect(held?.credential.material).toMatchObject({ accessToken: "tok-h1" });
     expect(grant?.account).toMatchObject({ handle: "octocat" });
   });
 

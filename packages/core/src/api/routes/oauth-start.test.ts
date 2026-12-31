@@ -199,7 +199,8 @@ describe("GET /oauth/shopify/start", () => {
     expect(conn?.grantState()).toBe("authorized");
     const grant = await registry.grantOf(conn!.id);
     expect(grant?.account).toMatchObject({ handle: "acme.myshopify.com" });
-    expect(grant?.credential?.scopes).toEqual(["read_products", "write_products"]);
+    const [held] = await registry.heldOf(conn!.connectionKind);
+    expect(held?.credential.scopes).toEqual(["read_products", "write_products"]);
   });
 });
 

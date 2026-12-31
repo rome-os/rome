@@ -15,7 +15,13 @@ import { receiveOn, type Settled, settled } from "./actor/messaging-client.js";
 import { promised } from "./promised.js";
 import { isUnconnectedAccount } from "./unconnected-accounts.js";
 import { ConnectionStore } from "./connection-store.js";
-import { type GrantAccount, type GrantValue, NO_GRANT, type PersistedCredential } from "./grant.js";
+import {
+  type GrantAccount,
+  type GrantValue,
+  type GrantView,
+  NO_GRANT,
+  type PersistedCredential,
+} from "./grant.js";
 import {
   type Action,
   decide,
@@ -30,6 +36,7 @@ import {
   disconnectingGrant,
   givenGrant,
   reachedAccount,
+  viewOfGrant,
   renewedGrant,
   sameAccount,
   toPersisted,
@@ -52,6 +59,7 @@ import type {
   Capability,
   CapabilityStatus,
   Connection,
+  WholeConnection,
   ConnectionState,
   ConnectionId,
   Credential,
@@ -68,6 +76,7 @@ import type {
   AccountStatus,
   AnyMessagingClient,
   MessagingAdapter,
+  MessagingFacts,
   ReceiveFault,
 } from "./messaging/adapter.js";
 
@@ -348,7 +357,7 @@ export class ConnectionRegistry {
 
   /** How Rome talks on the accounts of a kind, or null for one with no chats
    *  or not registered. */
-  messagingOf(connectionKind: string): MessagingAdapter | null {
+  messagingOf(connectionKind: string): MessagingFacts | null {
     return this.services.get(connectionKind)?.messaging ?? null;
   }
 
@@ -455,6 +464,11 @@ export class ConnectionRegistry {
     const conn = this.connections.get(id);
     if (!conn) throw new Error(`unknown connection "${id}"`);
     return conn;
+  }
+
+  /** A connection with its live clients. Only the connections read it. */
+  wholeConnection(id: ConnectionId): WholeConnection {
+    return this.get(id) as ConnectionImpl;
   }
 
   all(): Connection[] {
@@ -995,8 +1009,9 @@ export class ConnectionRegistry {
 
   /** The grant connection `id` holds, or null when Rome holds no
    *  connection `id`. */
-  grantOf(id: ConnectionId): Promise<GrantValue | null> {
-    return this.store.grantOf(id);
+  async grantOf(id: ConnectionId): Promise<GrantView | null> {
+    const kept = await this.store.get(id);
+    return kept && viewOfGrant(kept.connectionKind, kept.grant);
   }
 
   /** The store a Connection saves itself to.
@@ -1026,7 +1041,7 @@ export class ConnectionRegistry {
  * actions. Work that waits on a platform runs beside the mailbox and posts its
  * result back with the ticket it was started with.
  */
-class ConnectionImpl implements Connection {
+class ConnectionImpl implements WholeConnection {
   /** The grant's state and the tickets of the work it waits for. */
   private machine: MachineState = { phase: "unauthorized" };
   /** The credential in use, while the grant is working or renewing. */

@@ -144,7 +144,8 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     expect(conn.grantState()).toBe("authorized");
     const grant = await registry.grantOf(conn.id);
     expect(grant?.account).toEqual({ id: "7", name: "octocat", handle: "octocat" });
-    expect(grant?.credential?.scopes).toEqual(["repo", "read:org"]);
+    const [held] = await registry.heldOf("github");
+    expect(held?.credential.scopes).toEqual(["repo", "read:org"]);
     // The copies were written off the grant transition (not the route), driven by the grant's
     // secret material and account.
     expect(syncProviderTokenFile).toHaveBeenCalledWith("github", { accessToken: "gho_redeemed" });

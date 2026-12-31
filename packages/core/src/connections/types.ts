@@ -173,6 +173,18 @@ export interface Connection {
   /** Whether `cap` is built and live now. `status()` reads the grants; this
    *  reads whether the capability's instance exists. */
   isUnlocked(cap: Capability): boolean;
+  /** What the live messaging client last read about its account, and nothing
+   *  while there is none. */
+  accountStatus(): AccountStatus;
+  /** Present when the kind keeps mail that Rome can read, also while the connection is
+   *  broken. `open` answers null while it is, and when the person did not allow the reading. */
+  readonly mail?: { open(): Pull | null };
+}
+
+/** A connection with its live clients. A call here asks no approval and checks no
+ *  argument, so only the connections read it: others call a tool through `Connections`
+ *  (connection-layer/) and talk through Messaging. */
+export interface WholeConnection extends Connection {
   /**
    * Runs `call` on the messaging client that is live when the Effect starts, and
    * fails with `AccountNotConnected` when none is. A `CredentialRejected` runs
@@ -182,14 +194,8 @@ export interface Connection {
   useMessagingClient<A>(
     call: (client: LiveMessagingClient) => Effect.Effect<A, Error>,
   ): Effect.Effect<A, Error>;
-  /** What the live messaging client last read about its account, and nothing
-   *  while there is none. */
-  accountStatus(): AccountStatus;
   /** A typed handle iff unlocked, else null — presence IS the runtime check. */
   get act(): Act | null;
-  /** Present when the kind keeps mail that Rome can read, also while the connection is
-   *  broken. `open` answers null while it is, and when the person did not allow the reading. */
-  readonly mail?: { open(): Pull | null };
 }
 
 /** What every push from the remote service looks like. Raw bytes + headers stay intact
