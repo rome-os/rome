@@ -2843,16 +2843,6 @@
         }
       }
     },
-    "End" : {
-      "localizations" : {
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "结束"
-          }
-        }
-      }
-    },
     "End the voice conversation" : {
       "localizations" : {
         "zh-Hans" : {
