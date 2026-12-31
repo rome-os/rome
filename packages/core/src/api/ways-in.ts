@@ -52,19 +52,12 @@ const PUBLIC_API_PATHS = [
 ];
 
 /**
- * Decide whether the original request (carried in `X-Forwarded-Uri`) is
- * reachable from the public edge without a session cookie.
- *
- * Non-`/api/*` paths — SPA routes (`/dashboard`, `/login`, …), Vite
- * assets, root-mounted surfaces like `/webhooks/*` (X-API-Key auth) and
- * `/app-assets/*` (static) — are all public. The SPA itself handles
- * redirect-to-login on the client when it sees no session.
- *
- * `/api/*` paths default to private; only those listed in
- * `PUBLIC_API_PATHS` are waved through.
+ * Whether a path is public regardless of app sharing. The dashboard shell
+ * is public, but each installed app's bundle follows that app's permissions.
  */
 export function isPublicPath(forwardedUri: string): boolean {
   const path = forwardedUri.split("?")[0];
+  if (path === "/app-assets" || path.startsWith("/app-assets/")) return false;
   if (!path.startsWith("/api/")) return true;
   for (const pattern of PUBLIC_API_PATHS) {
     if (pattern.endsWith("/*")) {
@@ -77,15 +70,17 @@ export function isPublicPath(forwardedUri: string): boolean {
   return false;
 }
 
-/** The app whose dashboard surface a path is on, or null for a path that is Rome's own. */
+/** The app that owns a dashboard route or web asset, or null for Rome's own paths. */
 export function dashboardAppId(forwardedUri: string): string | null {
   const path = forwardedUri.split("?")[0];
   // Host-owned paths must not inherit either public or app-scoped email access.
   const match = path.match(/^\/api\/apps\/([^/]+)\/(.+)$/);
-  if (!match || /^publish\/?$/.test(match[2])) return null;
+  if (match && /^publish\/?$/.test(match[2])) return null;
+  const rawId = match?.[1] ?? path.match(/^\/app-assets\/([^/]+)/)?.[1];
+  if (!rawId) return null;
 
   try {
-    return decodeAppIdPathSegment(match[1]);
+    return decodeAppIdPathSegment(rawId);
   } catch (err) {
     if (err instanceof InvalidAppApiPathError) return null;
     throw err;

@@ -491,6 +491,48 @@ describe("/api/auth/verify", () => {
     expect(res.status).toBe(204);
   });
 
+  it("requires dashboard access for private assets even when the app has a public API", async () => {
+    const host = buildHost(
+      await stubDeps([buildResolvedApp("notes", true, { web: true })], {
+        dashboardEmailAccess: ["ada@example.com"],
+      }),
+    );
+    const uri = "/app-assets/notes/abcdef123456/entry.js";
+    expect((await verifyRequest(host, uri)).status).toBe(401);
+    expect(
+      (await verifyRequest(host, uri, validVisitorCookieHeader("lin@example.com"))).status,
+    ).toBe(403);
+    expect(
+      (await verifyRequest(host, uri, validVisitorCookieHeader("ada@example.com"))).status,
+    ).toBe(204);
+    expect((await verifyRequest(host, uri, validCookieHeader())).status).toBe(204);
+  });
+
+  it("serves public app assets without sign-in even with a saved email list", async () => {
+    const host = buildHost(
+      await stubDeps([buildResolvedApp("notes", false, { web: true })], {
+        allowedApps: ["notes"],
+        cloudEmailAccess: { notes: ["ada@example.com"] },
+      }),
+    );
+    const res = await verifyRequest(host, "/app-assets/notes/abcdef123456/entry.js");
+    expect(res.status).toBe(204);
+  });
+
+  it("refuses an unlisted visitor for email-restricted assets", async () => {
+    const host = buildHost(
+      await stubDeps([buildResolvedApp("restricted", false)], {
+        cloudEmailAccess: { restricted: ["ada@example.com"] },
+      }),
+    );
+    const res = await verifyRequest(
+      host,
+      "/app-assets/restricted/v1/entry.js",
+      validVisitorCookieHeader("lin@example.com"),
+    );
+    expect(res.status).toBe(403);
+  });
+
   it("returns 401 for cloud-email app assets without a visitor cookie", async () => {
     const host = buildHost(
       await stubDeps([buildResolvedApp("restricted", false)], {

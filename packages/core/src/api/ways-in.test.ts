@@ -21,6 +21,8 @@ describe("appApiPath", () => {
 describe("dashboardAppId", () => {
   it.each([
     ["/api/apps/notes/api/list", "notes"],
+    ["/app-assets/notes/v1/entry.js?theme=dark", "notes"],
+    ["/app-assets/%zz/v1/entry.js", null],
     ["/api/apps/notes/publish", null],
     ["/api/apps/notes/publish/", null],
     ["/api/apps/notes", null],
@@ -34,6 +36,8 @@ describe("dashboardAppId", () => {
 describe("isPublicPath", () => {
   it.each([
     ["/dashboard", true],
+    ["/app-assets/notes/v1/entry.js", false],
+    ["/app-assets/%zz/v1/entry.js", false],
     ["/api/health", true],
     ["/api/health/live?x=1", true],
     ["/api/setups/return", true],

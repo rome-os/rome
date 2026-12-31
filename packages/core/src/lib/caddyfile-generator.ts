@@ -108,13 +108,9 @@ handle @nonCanonicalPath {
   //
   //   - `@dynamic` (`/api/*`, `/webhooks/*`, `/app-assets/*`, `/app-og/*`,
   //     `/app-manifest/*`, `/app-icon/*`) goes through `forward_auth` — the
-  //     verify endpoint (`/api/auth/verify`) reads `X-Forwarded-Uri` and
-  //     gates `/api/*` on a cookie. Non-`/api/*` paths (webhooks have their
-  //     own X-API-Key; app bundles, social card images and home-screen
-  //     manifests/icons are public) get a 204, so this is a pass-through
-  //     for them.
-  //   - SPA routes / static assets are public anyway (verify 204s every
-  //     non-`/api/*` path), so serving them from Caddy drops a pointless
+  //     verify endpoint checks app bundles and APIs against app sharing.
+  //     Webhooks check their own key. Social cards, manifests and icons are public.
+  //   - The SPA shell and its own static assets are public. Caddy saves a
   //     double round-trip to Hono with zero change to the auth posture.
   //     Unknown paths fall back to `index.html` for the client router.
   //     Hono keeps its own copy for loopback callers that reach
