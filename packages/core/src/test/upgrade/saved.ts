@@ -9,7 +9,8 @@
 // - slack_app-first: Slack's own token, from before Rome Cloud kept it.
 // - line-second, github-second and whatsapp-second: a sign-in that broke.
 // - docs-first and docs-second: a service added by its address, which holds a key.
-// - routines: under a service's old tool names, and under today's with an account.
+// - routines: under a service's old tool names, one of them paused, under today's with an
+//   account, and one that hears mail by the older name of its event.
 //
 // answered.json: what that version answered. It never changes. A difference that is
 // agreed on goes to DIFFERENCES in connections/upgrade.test.ts. It also holds words
@@ -25,11 +26,14 @@ import { drizzle } from "drizzle-orm/better-sqlite3";
 import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { accountLinkOf } from "../../chats/connected-accounts/account-links.js";
 import { RomeAddedServices } from "../../connections/added-services.js";
+import { eventMeant } from "../../connections/connection-layer/event-meant.js";
 import { remoteMcp } from "../../connections/mcp/adapter.js";
+import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import type { DrizzleDb } from "../../db/index.js";
 import { ChannelRecordsRepository } from "../../db/repositories/channel-records.js";
 import { RoutinesRepository } from "../../db/repositories/routines.js";
 import * as schema from "../../db/schema.js";
+import { nameStoredSources } from "../../routines/event-source.js";
 import { loadConnections } from "../../wiring/boot.js";
 import { ACCOUNT_CASES } from "../account-cases.js";
 import { connectionsWorld } from "../connections-world.js";
@@ -61,7 +65,10 @@ export function savedDatabase(rows: Rows = readJson("./saved.json")): {
     });
 
   const then = mkdtempSync(join(tmpdir(), "rome-migrations-"));
-  cpSync(MIGRATIONS, then, { recursive: true });
+  cpSync(MIGRATIONS, then, {
+    recursive: true,
+    filter: (file) => !file.endsWith("_snapshot.json"),
+  });
   const journalFile = join(then, "meta/_journal.json");
   const journal = JSON.parse(readFileSync(journalFile, "utf8"));
   const last = journal.entries.findIndex(
@@ -99,7 +106,9 @@ export async function started(db: DrizzleDb) {
     },
   });
   added.registerAll();
-  await loadConnections(world.registry, world.held, new RoutinesRepository(db));
+  const routines = new RoutinesRepository(db);
+  await loadConnections(new DrizzleConnectionsRepository(db), world.registry, world.held, routines);
+  await nameStoredSources(routines, (asked) => eventMeant(world.held, asked));
   return world;
 }
 

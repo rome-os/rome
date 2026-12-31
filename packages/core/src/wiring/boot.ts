@@ -8,6 +8,7 @@ import type { HeldConnections } from "../connections/connection-layer/connection
 import { currentCallOf } from "../connections/connection-layer/old-calls.js";
 import { recordGrantAccounts } from "../connections/grant-accounts.js";
 import type { ConnectionRegistry } from "../connections/index.js";
+import { convertOlderGrants } from "../connections/older-grants.js";
 import { removeUnconnectedAccounts } from "../connections/unconnected-accounts.js";
 import type { DrizzleDb } from "../db/index.js";
 import type { ChannelRecordsRepository } from "../db/repositories/channel-records.js";
@@ -23,10 +24,12 @@ const log = createLogger("startup");
  * what is saved belongs here, so that connections/upgrade.test.ts runs it.
  */
 export async function loadConnections(
+  grants: Parameters<typeof convertOlderGrants>[0],
   registry: ConnectionRegistry,
   held: HeldConnections,
   routines: Pick<RoutinesRepository, "deprecatedRewriteCalls">,
 ): Promise<void> {
+  await convertOlderGrants(grants);
   await registry.load({ deferCapabilities: true });
   // An account exists only while connected, so one an earlier version left
   // unconnected goes before any channel is recorded for it.

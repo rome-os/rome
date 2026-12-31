@@ -3393,7 +3393,7 @@ async function main() {
 
   // Hydrate connection/grant state without starting provider transports, so
   // the boot passes below finish before any Talk epoch can admit messages.
-  await loadConnections(connectionRegistry, held, routinesRepo);
+  await loadConnections(connectionsRepository, connectionRegistry, held, routinesRepo);
   // The account profile cache learns each held chat grant's account name, as
   // a connect does, so an account connected before it learned from grants
   // keeps its name after a disconnect.

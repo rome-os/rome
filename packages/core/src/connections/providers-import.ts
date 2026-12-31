@@ -17,7 +17,8 @@ import type { Credential, ProfileRecord, SecretRecord } from "./types.js";
  * caller treats it as a no-op).
  *
  * Material shape per provider (flat `SecretRecord`, mirroring the grant table):
- * `{ accessToken, refreshToken?, expiresAt? }`, for every provider.
+ * `{ accessToken, refreshToken?, expiresAt? }`, for every provider. The scopes
+ * the bundle names stand beside it.
  *
  * Expiry: the credential's `expiresAt` mirrors the bundle's. GitHub tokens are
  * non-expiring, so an absent expiry becomes `"never"` and the
@@ -34,16 +35,18 @@ export function credentialFromBundle(bundle: OAuthTokenBundle): Credential | nul
   if (bundle.refreshToken) material.refreshToken = bundle.refreshToken;
   if (bundle.expiresAt) material.expiresAt = bundle.expiresAt;
 
+  const scopes = normalizeScopes(bundle.scope);
   return {
     material,
     expiresAt: bundle.expiresAt ? new Date(bundle.expiresAt) : "never",
+    // A bundle that names none does not say, which is not the same as none.
+    ...(scopes.length > 0 && { scopes }),
   };
 }
 
 /**
  * What the grant records of the account: the raw identity Rome Cloud's redeem
- * hands over, read by the provider's own kind, with the bundle's scopes and raw
- * answer. The
+ * hands over, read by the provider's own kind with the bundle's raw answer. The
  * redeem's `metadata` bag is dropped here and never reaches the ledger. A value
  * the kind refuses throws, and fails the grant before anything is saved.
  */
@@ -52,7 +55,7 @@ export function grantProfileFromBundle(
   bundle: OAuthTokenBundle,
   account: unknown,
 ): ProfileRecord {
-  return oauthKindOf(provider).profile.read(account, normalizeScopes(bundle.scope), bundle.raw);
+  return oauthKindOf(provider).profile.read(account, bundle.raw);
 }
 
 /**
@@ -70,7 +73,7 @@ export function grantProfileFromBundle(
  *
  * `account` is the redeem side's non-secret identity as a RAW JSON object.
  * When supplied (live grant), the connection kind parses it against its own schema
- * and the grant records the parsed profile (identity + scopes)
+ * and the grant records the parsed profile
  * in the SAME write as the credential — a parse rejection throws before
  * anything is persisted. When omitted, no profile is written.
  */

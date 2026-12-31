@@ -60,12 +60,9 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
       {
         material: { accessToken: "test-expired", refreshToken: "test-stable" },
         expiresAt: new Date(0),
-      },
-      {
-        subject: "test-user",
-        email: "guardian@example.com",
         scopes: ["https://www.googleapis.com/auth/gmail.readonly"],
       },
+      { subject: "test-user", email: "guardian@example.com" },
     );
     await registry.renewExpiring(60_000);
     const fetch = rs

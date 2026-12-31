@@ -6,14 +6,14 @@ const address = (which: string) => `${which}@example.com`;
 export const gmailCase: ServiceCase = {
   descriptor: () => oauthDescriptor("google"),
   account: (which) => ({
-    credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },
-    profile: {
-      subject: `google-${which}`,
-      email: address(which),
+    credential: {
+      material: { accessToken: `token-${which}` },
+      expiresAt: "never",
       scopes: ["gmail.readonly", "gmail.send"].map(
         (each) => `https://www.googleapis.com/auth/${each}`,
       ),
     },
+    profile: { subject: `google-${which}`, email: address(which) },
     name: address(which),
   }),
   id: "gmail",
