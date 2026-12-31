@@ -49,7 +49,6 @@ function directoryKind(
     connectionKind: service,
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    grant: "bot",
     auth: pasted(),
   };
   return [
@@ -85,7 +84,7 @@ function directoryKind(
 /** Connects `kind` and gives it access, so its Talk is live. */
 async function connectLive(registry: ConnectionRegistry, kind: string) {
   const connection = await registry.connect(kind);
-  await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+  await registry.giveGrant(connection.connectionKind, connection.id, {
     material: { token: "token" },
     expiresAt: "never",
   });

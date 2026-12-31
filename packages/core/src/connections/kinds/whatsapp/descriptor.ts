@@ -1,6 +1,6 @@
 // WhatsApp connection integration. Channel contract: docs/architecture/channels.md.
 //
-// WhatsApp is a messaging client with a single `session` grant: a linked-device session
+// WhatsApp is a messaging client with a single grant: a linked-device session
 // (Baileys auth state) that comes from scanning a linking QR on the phone. The
 // transport core — the inbound `Message`, address-book sync, media
 // download, the reconnect loop — is `WhatsAppAdapter`
@@ -27,7 +27,7 @@
 //
 // Fault mapping: the link reopens a dropped socket itself; only its failure
 // reaches `fault`. WhatsAppLoggedOut (device unlinked)
-// → CredentialRejected{ grant: "session" }; any other → Disconnected.
+// → CredentialRejected; any other → Disconnected.
 
 import { Deferred, Effect, FiberHandle } from "effect";
 import { z } from "zod";
@@ -247,7 +247,7 @@ function asSessionMaterial(material: SecretRecord): WhatsAppAuthMaterial | null 
 /** The fault a link that ended with `error` is reported as. */
 function faultOf(error: WhatsAppLinkError): CredentialRejected | Disconnected {
   return error instanceof WhatsAppLoggedOut
-    ? new CredentialRejected({ grant: "session", cause: error.cause })
+    ? new CredentialRejected({ cause: error.cause })
     : new Disconnected(error);
 }
 
@@ -269,7 +269,6 @@ export function createWhatsAppDescriptor(deps: WhatsAppDescriptorDeps): Connecti
     finishesOn: "computer",
     reviveProfile: (record) => reviveWhatsAppProfile(record),
     accountIdOf: (record) => (typeof record.jid === "string" && record.jid) || null,
-    grant: "session",
     auth: sessionScheme,
   };
 }

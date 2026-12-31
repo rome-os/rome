@@ -46,7 +46,6 @@ it("recovers a Gmail read rejected during a Cloud renewal outage without reconne
     await registry.giveGrant(
       "google",
       connection.id,
-      "user",
       {
         material: { accessToken: "test-expired", refreshToken: "test-stable" },
         expiresAt: new Date(0),

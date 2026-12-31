@@ -54,7 +54,6 @@ function harness(
     connectionKind: "fake-docs",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    grant: "account",
     reviveProfile: (profile) => ({
       displayName: String(profile.displayName),
       handle: undefined,
@@ -109,7 +108,6 @@ async function connect(h: ReturnType<typeof harness>, label: string, another = f
   await h.registry.giveGrant(
     "fake-docs",
     connection.id,
-    "account",
     { material: { token: `${label}-token` }, expiresAt: "never" },
     { displayName: label },
   );
@@ -131,7 +129,7 @@ describe("App connection broker", () => {
           expect(
             await facade.invoke({
               connectionId: connection.id,
-              identity: "account",
+              identity: "app",
               operation: "fake-docs.documents.get",
               input: { workspaceId: "one", documentId: "doc" },
             }),
@@ -155,7 +153,7 @@ describe("App connection broker", () => {
       const connection = await connect(h, "docs");
       const request = {
         connectionId: connection.id,
-        identity: "account",
+        identity: "app",
         operation: "fake-docs.documents.create",
         requestId: "request-direct-write",
         input: { workspaceId: "one", title: "Direct", body: "body" },
@@ -178,12 +176,12 @@ describe("App connection broker", () => {
     try {
       const connection = await connect(h, "broken");
       const app = h.broker.forApp("app-a");
-      const described = await app.describe({ connectionId: connection.id, identity: "account" });
+      const described = await app.describe({ connectionId: connection.id, identity: "app" });
       expect(described.act.state).toBe("unhealthy");
       await expect(
         app.invoke({
           connectionId: connection.id,
-          identity: "account",
+          identity: "app",
           operation: "fake-docs.documents.get",
           input: { workspaceId: "one", documentId: "doc" },
         }),
@@ -208,7 +206,7 @@ describe("App connection broker", () => {
       await expect(
         h.broker.forApp("app-a").invoke({
           connectionId: connection.id,
-          identity: "account",
+          identity: "app",
           operation: "fake-docs.documents.create",
           requestId: "request-disabled-write",
           input: { workspaceId: "one", title: "Late", body: "body" },
@@ -238,7 +236,7 @@ describe("App connection broker", () => {
       expect(
         await facade.invoke({
           connectionId: connection.id,
-          identity: "account",
+          identity: "app",
           operation: "fake-docs.notes.append",
           requestId: "request-note-append",
           input: {},
@@ -257,7 +255,7 @@ describe("App connection broker", () => {
       const facade = h.broker.forApp("app-a");
       expect((await facade.list()).connections).toEqual([]);
       await expect(
-        facade.describe({ connectionId: connection.id, identity: "account" }),
+        facade.describe({ connectionId: connection.id, identity: "app" }),
       ).rejects.toMatchObject({ detail: { code: "capability_unavailable" } });
     } finally {
       h.close();
@@ -279,7 +277,7 @@ describe("App connection broker", () => {
       await expect(
         facade.invoke({
           connectionId: connection.id,
-          identity: "account",
+          identity: "app",
           operation: "fake-docs.documents.create",
           requestId: "after-removal",
           input: { workspaceId: "one", title: "Late", body: "body" },
@@ -301,7 +299,7 @@ describe("App connection broker", () => {
       await expect(
         h.broker.forApp("app-a").invoke({
           connectionId: connection.id,
-          identity: "account",
+          identity: "app",
           operation: "fake-docs.documents.get",
           input: { workspaceId: "one", documentId: "doc" },
         }),
@@ -354,7 +352,7 @@ describe("App connection broker", () => {
       const connection = await connect(h, "docs");
       const page = await h.broker.forApp("app-a").operations({
         connectionId: connection.id,
-        identity: "account",
+        identity: "app",
       });
       expect(page.operations).toEqual([
         expect.objectContaining({ name: "fake-docs.documents.create", sideEffects: "write" }),
@@ -383,7 +381,7 @@ describe("App connection broker", () => {
       const invoke = (input: Record<string, unknown>, tool = "documents.get") =>
         h.broker.forApp("app-a").invoke({
           connectionId: connection.id,
-          identity: "account",
+          identity: "app",
           operation: `fake-docs.${tool}`,
           input,
         });
@@ -418,7 +416,7 @@ describe("App connection broker", () => {
       await expect(
         facade.invoke({
           connectionId: connection.id,
-          identity: "account",
+          identity: "app",
           operation: "fake-docs.documents.get",
           input: { documentId: "doc-1" },
         }),
@@ -426,7 +424,7 @@ describe("App connection broker", () => {
       await expect(
         facade.invoke({
           connectionId: connection.id,
-          identity: "account",
+          identity: "app",
           operation: "fake-docs.documents.get",
           input: { workspaceId: { hidden: "allowed" }, documentId: "doc-1" },
         }),
@@ -445,7 +443,7 @@ describe("App connection broker", () => {
       await expect(
         h.broker.forApp("app-a").invoke({
           connectionId: connection.id,
-          identity: "account",
+          identity: "app",
           operation: "fake-docs.documents.get",
           input: { workspaceId: "one", documentId: "typed-output" },
         }),
@@ -466,7 +464,7 @@ describe("App connection broker", () => {
       await expect(
         facade.invoke({
           connectionId: connection.id,
-          identity: "account",
+          identity: "app",
           operation: "fake-docs.documents.create",
           input: { workspaceId: "one", title: "missing id", body: "body" },
         }),
@@ -474,7 +472,7 @@ describe("App connection broker", () => {
       expect(
         await facade.invoke({
           connectionId: connection.id,
-          identity: "account",
+          identity: "app",
           operation: "fake-docs.documents.create",
           requestId: "request-uncertain",
           input: { workspaceId: "one", title: "uncertain", body: "body" },
@@ -503,7 +501,7 @@ describe("App connection broker", () => {
       do {
         const page = await h.broker.forApp("app-a").operations({
           connectionId: connection.id,
-          identity: "account",
+          identity: "app",
           limit: 1,
           cursor,
         });

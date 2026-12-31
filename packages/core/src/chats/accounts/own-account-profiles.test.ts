@@ -65,7 +65,7 @@ describe("own account profiles", () => {
   it("names a bot by its grant's profile after it is disconnected", async () => {
     const { accounts, registry } = setup();
     const conn = await registry.connect(SERVICE);
-    await registry.giveGrant(SERVICE, conn.id, "bot", credential, {
+    await registry.giveGrant(SERVICE, conn.id, credential, {
       botId: "100",
       username: "sales_bot",
     });
@@ -80,12 +80,12 @@ describe("own account profiles", () => {
   it("takes the name a fix reports for the same bot", async () => {
     const { accounts, registry } = setup();
     const conn = await registry.connect(SERVICE);
-    await registry.giveGrant(SERVICE, conn.id, "bot", credential, {
+    await registry.giveGrant(SERVICE, conn.id, credential, {
       botId: "100",
       username: "sales_bot",
     });
 
-    await registry.giveGrant(SERVICE, conn.id, "bot", credential, {
+    await registry.giveGrant(SERVICE, conn.id, credential, {
       botId: "100",
       username: "sales_desk_bot",
     });
@@ -97,7 +97,7 @@ describe("own account profiles", () => {
     const { accounts, registry } = setup();
     const conn = await registry.connect(SERVICE);
 
-    await registry.giveGrant(SERVICE, conn.id, "bot", credential, { botId: "100" });
+    await registry.giveGrant(SERVICE, conn.id, credential, { botId: "100" });
 
     expect(accounts.all()).toMatchObject([{ accountId: "100", connectionId: conn.id, name: null }]);
   });
@@ -120,7 +120,7 @@ describe("own account profiles", () => {
     });
     registry.register(descriptor);
     const conn = await registry.connect(SERVICE);
-    await registry.giveGrant(SERVICE, conn.id, "bot", credential, {
+    await registry.giveGrant(SERVICE, conn.id, credential, {
       botId: "100",
       username: "sales_bot",
     });
@@ -137,7 +137,7 @@ describe("own account profiles", () => {
   it("keeps a name a message taught after the grant when it backfills at boot", async () => {
     const { db, ledger, profiles, registry } = setup();
     const conn = await registry.connect(SERVICE);
-    await registry.giveGrant(SERVICE, conn.id, "bot", credential, {
+    await registry.giveGrant(SERVICE, conn.id, credential, {
       botId: "100",
       username: "sales_bot",
     });

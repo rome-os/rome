@@ -230,14 +230,9 @@ describe("two Slack workspaces on one Rome", () => {
       ) => {
         approveNext(teamId, botUserId);
         const { credential, profile } = await runSetup(makeSlackAppSetup(deps), { show() {} });
-        const conn = await registry.giveGrant(
-          SLACK_APP_KIND,
-          reconnecting,
-          "bot",
-          credential,
-          profile,
-          { newConnection: !reconnecting },
-        );
+        const conn = await registry.giveGrant(SLACK_APP_KIND, reconnecting, credential, profile, {
+          newConnection: !reconnecting,
+        });
         const channel = channels.find(({ name }) => name === records.idOf(conn.id));
         if (!channel) throw new Error(`no channel for ${teamId}`);
         return { id: conn.id, channel };

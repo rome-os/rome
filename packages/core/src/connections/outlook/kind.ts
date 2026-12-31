@@ -34,7 +34,6 @@ const withAddress = Effect.fnUntraced(function* (record: ProfileRecord, accessTo
 });
 
 export const outlookKind: OAuthKind = {
-  grant: "user",
   profile: accountProfile(schema, (profile) => ({
     displayName: profile.displayName,
     handle: undefined,

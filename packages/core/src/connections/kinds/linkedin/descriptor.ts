@@ -1,6 +1,6 @@
 // LinkedIn connection integration. Channel contract: docs/architecture/channels.md.
 //
-// LinkedIn has a single `session` grant, and the grant
+// LinkedIn has a single grant, and the grant
 // is custody-external: the signed-in session lives in the profile of a
 // server-side Chrome that opencli drives over CDP (linkedin-browsers.ts says
 // which account has which), so the ledger holds only a
@@ -72,9 +72,7 @@ function onClock<A, E>(effect: Effect.Effect<A, E>, clock?: Clock.Clock): Effect
 /** `effect` with a signed-out session read as a refused credential. */
 function refusing<A, E>(effect: Effect.Effect<A, E>) {
   return Effect.mapError(effect, (error) =>
-    error instanceof OpencliAuthError
-      ? new CredentialRejected({ grant: "session", cause: error })
-      : error,
+    error instanceof OpencliAuthError ? new CredentialRejected({ cause: error }) : error,
   );
 }
 
@@ -330,7 +328,6 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
     finishesOn: "web",
     reviveProfile: (record) => reviveLinkedInProfile(record),
     accountIdOf: linkedinAccountIdOf,
-    grant: "session",
     auth: sessionScheme,
     // Rome's own browser stays as it is, and so does the sign-in in it.
     onDisconnect: ({ material }) => {
@@ -396,7 +393,7 @@ export function linkedinMessaging({ browsers, ...deps }: LinkedInDescriptorDeps)
         // inbound path.
         receive: (_deliver, rejected) =>
           onClock(
-            poller.run((cause) => rejected(new CredentialRejected({ grant: "session", cause }))),
+            poller.run((cause) => rejected(new CredentialRejected({ cause }))),
             deps.clock,
           ),
         send: (chatId, msg) =>

@@ -117,7 +117,7 @@ function calls(clock: Clock.Clock | undefined) {
     effect.pipe(
       Effect.mapError((error) =>
         error instanceof LineCredentialRefused
-          ? new CredentialRejected({ grant: "bot", cause: error })
+          ? new CredentialRejected({ cause: error })
           : (error as Exclude<E, LineCredentialRefused>),
       ),
       clock ? Effect.provideService(Clock.Clock, clock) : (self) => self,
@@ -323,7 +323,6 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
     reviveProfile: toLineDisplay,
     accountIdOf: (record) =>
       typeof record.botUserId === "string" && record.botUserId ? record.botUserId : null,
-    grant: "bot",
     auth: scheme,
   };
 }
@@ -386,7 +385,7 @@ export function lineMessaging(deps: LineDescriptorDeps): MessagingAdapter {
           catchFailure((error) =>
             Effect.sync(() => {
               if (error instanceof LineCredentialRefused) {
-                tellRejected?.(new CredentialRejected({ grant: "bot", cause: error }));
+                tellRejected?.(new CredentialRejected({ cause: error }));
                 return;
               }
               log.warn("line webhook check failed", { error: describe(error) });

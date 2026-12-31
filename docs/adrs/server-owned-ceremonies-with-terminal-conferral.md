@@ -55,3 +55,7 @@ Future diffs must respect the [connection setup invariants](../architecture/chan
 - A mutating request settles before it responds, and a finished setup is never observable before its ledger write lands.
 - The return leg correlates through the brokered attempt's own opaque, single-use, provider-bound, expiring value, and resumes only a setup parked at its hand-off. The setup id is never that value.
 - Every external wait stays labeled and cancellable, so a replay runtime can land underneath it without changing integration code.
+
+## Amendment (2026-12-31): a setup is addressed by its connection
+
+A connection has one grant, so naming the grant beside the connection said nothing. A setup is addressed by the connection it fixes, or by the kind it connects a new account of. At most one is active for each, and a second start re-attaches to it. The rejection above of a setup per connection was for a connection with two independent conferrals, and none exists.

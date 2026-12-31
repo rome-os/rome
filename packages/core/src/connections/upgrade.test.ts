@@ -51,6 +51,18 @@ const DIFFERENCES: readonly { says: string; from(answered: Answered): void }[] =
         connections[id].capabilities.act = { state: "unsupported" };
     },
   },
+  {
+    // Clients read the key from the answer, and send it back to a route that takes any.
+    says: "every service's one grant is under the same key",
+    from({ connections }) {
+      for (const each of Object.values(connections)) {
+        for (const field of ["grants", "display"] as const)
+          each[field] = { access: Object.values(each[field])[0] } as never;
+        for (const capability of Object.values(each.capabilities))
+          if (capability.state === "needs-auth") capability.missingGrants = ["access"];
+      }
+    },
+  },
 ];
 
 let saved: ReturnType<typeof savedDatabase>;

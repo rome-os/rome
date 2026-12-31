@@ -324,10 +324,10 @@ function hasActiveDiscordSetup(
 ): boolean {
   const manager = deps.setupManager;
   if (!manager) return false;
-  if (includeNewAccount && DISCORD_KINDS.some((kind) => manager.activeFor(kind, "bot"))) {
+  if (includeNewAccount && DISCORD_KINDS.some((kind) => manager.activeFor(kind))) {
     return true;
   }
-  return bots.some((connection) => Boolean(manager.activeFor(connection.id, "bot")));
+  return bots.some((connection) => Boolean(manager.activeFor(connection.id)));
 }
 
 function errorEnvelope(error: DiscordBrokerError): DiscordBrokerEnvelope {

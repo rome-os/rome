@@ -25,7 +25,6 @@ const stub = {} as never;
 interface ChannelCase {
   connectionKind: string;
   descriptor: ConnectionDescriptor;
-  grant: string;
   full: ProfileRecord;
   expectedDisplay: {
     displayName: string | undefined;
@@ -41,7 +40,6 @@ const CASES: ChannelCase[] = [
   {
     connectionKind: "telegram",
     descriptor: makeTelegramDescriptor(),
-    grant: "bot",
     full: { botId: "42", botUsername: "@rome_bot" },
     expectedDisplay: {
       displayName: undefined,
@@ -54,7 +52,6 @@ const CASES: ChannelCase[] = [
   {
     connectionKind: "discord",
     descriptor: makeDiscordDescriptor({ botOf: () => undefined }),
-    grant: "bot",
     full: { botId: "999", botUsername: "rome" },
     expectedDisplay: {
       displayName: undefined,
@@ -70,7 +67,6 @@ const CASES: ChannelCase[] = [
       chatSettings: stub,
       listAgents: () => [],
     }),
-    grant: "app",
     full: { appId: "cli_abc", domain: "lark", appType: "manual" },
     expectedDisplay: {
       displayName: undefined,
@@ -86,7 +82,6 @@ const CASES: ChannelCase[] = [
       provider: stub,
       settingsRepo: stub,
     }),
-    grant: "inbox",
     full: { address: "slug@romeos.cc" },
     expectedDisplay: {
       displayName: undefined,
@@ -99,7 +94,6 @@ const CASES: ChannelCase[] = [
   {
     connectionKind: "telegram_user",
     descriptor: makeTelegramUserDescriptor(),
-    grant: "session",
     full: {
       userId: "42",
       username: "@guardian",

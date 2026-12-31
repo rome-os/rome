@@ -190,7 +190,7 @@ describe("a Slack app backlog, end to end", () => {
     });
     const connection = await registry.connect(SLACK_APP_KIND);
     const grant = async () => {
-      await registry.giveGrant(connection.connectionKind, connection.id, "bot", {
+      await registry.giveGrant(connection.connectionKind, connection.id, {
         material: { teamId: TEAM, botUserId: BOT, depositKey: DEPOSIT_KEY },
         expiresAt: "never",
       });

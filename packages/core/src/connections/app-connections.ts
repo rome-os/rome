@@ -178,12 +178,8 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     const usable = this.registry
       .all()
       .filter((connection) => connection.id > page.value.after)
-      .flatMap((connection) => {
-        const identity = this.registry.getDescriptor(connection.connectionKind)?.grant;
-        return identity && this.supportedOperations(connection, identity).ok
-          ? [summary(connection, identity)]
-          : [];
-      })
+      .filter((connection) => this.supportedOperations(connection).ok)
+      .map(summary)
       .sort((a, b) => compareStrings(a.connectionId, b.connectionId));
     const selected = usable.slice(0, page.value.limit);
     return {
@@ -208,13 +204,13 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     if (!connection || !grant) {
       return failure("connection_not_found", "The connection is unavailable.");
     }
-    const supported = this.supportedOperations(connection, input.identity);
+    const supported = this.supportedOperations(connection);
     if (!supported.ok) return supported;
-    const identity = this.describeIdentity(input.identity, grant);
+    const identity = this.describeIdentity(grant);
     return {
       ok: true,
       value: {
-        connection: summary(connection, input.identity),
+        connection: summary(connection),
         identity: identity.value,
         act: describeAct(connection),
       },
@@ -232,7 +228,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     const described = await this.describe(appId, input);
     if (!described.ok) return described;
     const connection = this.findConnection(input.connectionId)!;
-    const supported = this.supportedOperations(connection, input.identity);
+    const supported = this.supportedOperations(connection);
     if (!supported.ok) return supported;
     const operations = supported.value
       .map(
@@ -274,7 +270,7 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     if (grant.state === "degraded") {
       return failure("connection_unhealthy", "The connection is not healthy.");
     }
-    const supported = this.supportedOperations(connection, input.identity);
+    const supported = this.supportedOperations(connection);
     if (!supported.ok) return supported;
     const operation = supported.value.find((candidate) => candidate.name === input.operation);
     if (!operation) {
@@ -382,9 +378,8 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
 
   private supportedOperations(
     connection: Connection,
-    identity: string,
   ): AppConnectionBrokerResult<readonly OperationDescriptor[]> {
-    return appAccessibleOperations(this.registry, connection, identity);
+    return appAccessibleOperations(this.registry, connection);
   }
 
   private validateInput(
@@ -411,12 +406,12 @@ export class AppConnectionBroker implements AppConnectionBrokerPort, AppConnecti
     return { ok: true, value: true };
   }
 
-  private describeIdentity(identity: string, grant: GrantValue) {
+  private describeIdentity(grant: GrantValue) {
     const { account } = grant;
     return {
       ok: true as const,
       value: {
-        name: identity,
+        name: IDENTITY,
         state:
           grant.state === "authorized"
             ? ("authorized" as const)
@@ -448,24 +443,21 @@ function dataOf({ structuredContent, isError }: ToolResult): unknown {
 export function appAccessibleOperations(
   registry: Pick<ConnectionRegistry, "getDescriptor">,
   connection: Pick<Connection, "id" | "connectionKind">,
-  identity: string,
 ): AppConnectionBrokerResult<readonly OperationDescriptor[]> {
   const descriptor = registry.getDescriptor(connection.connectionKind);
   if (!descriptor?.adapter) {
     return failure("capability_unavailable", "This connection cannot act.");
   }
-  if (descriptor.grant !== identity) {
-    return failure("identity_not_found", "The identity cannot be isolated for App access.");
-  }
-  const declared: readonly OperationDescriptor[] =
-    descriptor.adapter.tools(connection.id).map(({ rome, description = "", ...tool }) => ({
+  const declared: readonly OperationDescriptor[] = descriptor.adapter
+    .tools(connection.id)
+    .map(({ rome, description = "", ...tool }) => ({
       ...tool,
       // On this path an app names a tool with its service, as `docs.pages.read`.
       // It goes with the path, in milestone 5 of rome-os/rome#4034.
       name: `${descriptor.serviceId}.${tool.name}`,
       description,
       appAccess: rome?.appAccess,
-    })) ?? [];
+    }));
   const operations = declared.filter((operation) => operation.appAccess !== undefined);
   if (operations.length === 0) {
     return failure("capability_unavailable", "This connection offers Apps no operations.");
@@ -473,12 +465,16 @@ export function appAccessibleOperations(
   return { ok: true, value: operations };
 }
 
-function summary(connection: Connection, identity: string) {
+/** What an App is told a connection's one identity is called. An App may have kept another
+ *  name from an earlier Rome, so whatever name it sends means this one. */
+const IDENTITY = "app";
+
+function summary(connection: Connection) {
   return {
     connectionId: connection.id,
     connectionKind: connection.connectionKind,
     label: connection.label,
-    identity,
+    identity: IDENTITY,
     health:
       connection.state() === "working"
         ? ("working" as const)

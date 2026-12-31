@@ -4,7 +4,7 @@
 //      (same seam as test/kit/fake-telegram.ts) answers getMe/getUpdates/
 //      sendMessage with canned wire JSON, so grammy's own client turns an
 //      { ok: false, error_code } into a real GrammyError. We assert those
-//      surface as CredentialRejected{ grant: "bot" } (401) or Disconnected
+//      surface as CredentialRejected (401) or Disconnected
 //      (network), and drive the send-401 → renew-once-then-degrade flow
 //      end-to-end over the real ConnectionRegistry.
 
@@ -200,7 +200,7 @@ describe("telegram descriptor shape", () => {
     const factory = new FaultBotFactory(true);
     const registry = setup(factory);
     const conn = await registry.connect("telegram");
-    expect(conn.status().chat).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
+    expect(conn.status().chat).toEqual({ state: "needs-auth" });
     expect(conn.isUnlocked("chat")).toBe(false);
   });
 
@@ -208,7 +208,7 @@ describe("telegram descriptor shape", () => {
     const factory = new FaultBotFactory(true);
     const registry = setup(factory);
     const conn = await registry.connect("telegram");
-    await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     const received: string[] = [];
@@ -323,7 +323,7 @@ function buildTalker(factory: FaultBotFactory): {
 }
 
 describe("telegram Talker fault mapping", () => {
-  it("maps a 401 at start (getMe/init) to CredentialRejected{ grant: 'bot' }", async () => {
+  it("maps a 401 at start (getMe/init) to CredentialRejected", async () => {
     const factory = new FaultBotFactory(/* skipInit */ false);
     factory.getMe = () => ({ ok: false, error_code: 401, description: "Unauthorized" });
     const h = buildTalker(factory);
@@ -333,10 +333,9 @@ describe("telegram Talker fault mapping", () => {
 
     expect(h.faults).toHaveLength(1);
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
-    expect((h.faults[0] as CredentialRejected).grant).toBe("bot");
   });
 
-  it("maps a 401 from the getUpdates poll to CredentialRejected{ grant: 'bot' }", async () => {
+  it("maps a 401 from the getUpdates poll to CredentialRejected", async () => {
     const factory = new FaultBotFactory(/* skipInit */ true);
     factory.getUpdatesError = () => ({ ok: false, error_code: 401, description: "Unauthorized" });
     const h = buildTalker(factory);
@@ -346,7 +345,6 @@ describe("telegram Talker fault mapping", () => {
 
     expect(h.faults).toHaveLength(1);
     expect(h.faults[0]).toBeInstanceOf(CredentialRejected);
-    expect((h.faults[0] as CredentialRejected).grant).toBe("bot");
   });
 
   it("starts no poll when it is stopped while Telegram still checks the token", async () => {
@@ -385,7 +383,7 @@ describe("telegram Talker fault mapping", () => {
     expect(h.faults[0]).not.toBeInstanceOf(CredentialRejected);
   });
 
-  it("throws CredentialRejected{ grant: 'bot' } from send() on a 401", async () => {
+  it("throws CredentialRejected from send() on a 401", async () => {
     const factory = new FaultBotFactory(/* skipInit */ true);
     factory.sendMessage = () => ({ ok: false, error_code: 401, description: "Unauthorized" });
     const h = buildTalker(factory);
@@ -393,7 +391,6 @@ describe("telegram Talker fault mapping", () => {
 
     const addr = "999" as ChatId;
     await expect(h.talker.send(addr, { text: "hi" })).rejects.toBeInstanceOf(CredentialRejected);
-    await expect(h.talker.send(addr, { text: "hi" })).rejects.toMatchObject({ grant: "bot" });
   });
 
   it("passes a rate limit on send() on as it is, not as a refused credential", async () => {
@@ -414,7 +411,7 @@ describe("telegram send-401 drives renew-once-then-degrade", () => {
     factory.sendMessage = () => ({ ok: false, error_code: 401, description: "Unauthorized" });
     const registry = setup(factory);
     const conn = await registry.connect("telegram");
-    await registry.giveGrant(conn.connectionKind, conn.id, "bot", validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     // The send() 401 surfaces to the caller as CredentialRejected AND triggers
@@ -426,15 +423,15 @@ describe("telegram send-401 drives renew-once-then-degrade", () => {
 
     // Talk relocked; bot grant degraded (a pasted grant cannot renew).
     expect(conn.isUnlocked("chat")).toBe(false);
-    expect(conn.status().chat).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
-    expect(conn.auth.grants().bot).toBe("degraded");
+    expect(conn.status().chat).toEqual({ state: "needs-auth" });
+    expect(conn.grantState()).toBe("degraded");
 
     // Re-importing a credential re-unlocks talk (fix path).
     let reUnlocked: Connection | null = null;
     registry.onUnlocked("chat", (c) => {
       reUnlocked = c;
     });
-    await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
+    await registry.giveGrant(conn.connectionKind, conn.id, {
       material: { token: "fresh-token" },
       expiresAt: "never",
     });

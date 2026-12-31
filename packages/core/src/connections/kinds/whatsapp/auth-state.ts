@@ -31,7 +31,7 @@ const baileys =
   requireOnFirstUse<typeof import("@whiskeysockets/baileys")>("@whiskeysockets/baileys");
 
 /**
- * The serialized WhatsApp `session` grant material. Both fields are
+ * The serialized WhatsApp grant material. Both fields are
  * `BufferJSON`-encoded JSON strings so binary key material survives a round trip
  * through the ledger's string-only {@link SecretRecord}.
  *   - `creds`: the `AuthenticationCreds` object.

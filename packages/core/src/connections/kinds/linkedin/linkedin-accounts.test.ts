@@ -107,7 +107,7 @@ describe("several LinkedIn accounts", () => {
     /** Connects, or reconnects `connectionId`, as `account` when asked to sign in. */
     const connect = async (account: Account | null, connectionId?: string) => {
       fake.person.signsInAs = account;
-      const { cid } = await manager.start({ connectionKind: "linkedin", connectionId }, "session");
+      const { cid } = await manager.start({ connectionKind: "linkedin", connectionId });
       return rs.waitFor(() => {
         const state = manager.state(cid);
         if (state?.status !== "done" && state?.status !== "failed") throw new Error("still going");

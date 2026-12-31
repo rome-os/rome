@@ -26,7 +26,6 @@ export async function mailAccount(
   const connection = await registry.giveGrant(
     kind,
     undefined,
-    "user",
     { material: { accessToken: "test-token" }, expiresAt: "never", scopes },
     { subject: "me", email: "guardian@example.com" },
   );

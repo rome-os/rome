@@ -326,7 +326,7 @@ describe("Email cutover — generic setup routes + registry-native teardown", ()
     expect(provisionMock).toHaveBeenCalledTimes(1);
 
     const conn = registry.find("email")[0];
-    expect(conn.auth.grants().inbox).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
     expect(conn.isUnlocked("chat")).toBe(true);
 
     // The provisioned address renders from the grant profile.
@@ -338,7 +338,7 @@ describe("Email cutover — generic setup routes + registry-native teardown", ()
       }>;
     };
     const email = connections.find((c) => c.connectionKind === "email");
-    expect(email?.display.inbox?.email).toBe(EMAIL_ADDRESS);
+    expect(email?.display.access?.email).toBe(EMAIL_ADDRESS);
 
     // The settings row is pure config — no credential fields ever landed there.
     expect(await settingsRepo.get("email")).toEqual({ enabled: true });
@@ -366,7 +366,7 @@ describe("Email cutover — generic setup routes + registry-native teardown", ()
 
     await runSetup(app);
     const conn = registry.find("email")[0];
-    expect(conn.auth.grants().inbox).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
 
     const del = await app.request(`/connections/${conn.id}`, {
       method: "DELETE",
@@ -388,7 +388,7 @@ describe("Email cutover — generic setup routes + registry-native teardown", ()
     expect(provisionMock).toHaveBeenCalledTimes(2);
     const [again] = registry.find("email");
     expect(again.id).not.toBe(conn.id);
-    expect(again.auth.grants().inbox).toBe("authorized");
+    expect(again.grantState()).toBe("authorized");
     expect(again.isUnlocked("chat")).toBe(true);
   });
 
@@ -399,14 +399,14 @@ describe("Email cutover — generic setup routes + registry-native teardown", ()
     const failed = await runSetup(app);
     expect(failed.state.status).toBe("failed");
     const conn = registry.find("email")[0];
-    expect(conn?.auth.grants().inbox ?? "unauthorized").toBe("unauthorized");
+    expect(conn?.grantState() ?? "unauthorized").toBe("unauthorized");
     expect(conn?.isUnlocked("chat") ?? false).toBe(false);
 
     // The failed setup is terminal, so the next start begins fresh and lands.
     const retried = await runSetup(app);
     expect(retried.state.status).toBe("done");
     const after = registry.find("email")[0];
-    expect(after.auth.grants().inbox).toBe("authorized");
+    expect(after.grantState()).toBe("authorized");
     expect(after.isUnlocked("chat")).toBe(true);
   });
 });
@@ -423,7 +423,7 @@ describe("autoConnectEmail", () => {
     expect(provision).toHaveBeenCalledTimes(1);
     const conns = registry.find("email");
     expect(conns).toHaveLength(1);
-    expect(conns[0].auth.grants().inbox).toBe("authorized");
+    expect(conns[0].grantState()).toBe("authorized");
     expect(conns[0].isUnlocked("chat")).toBe(true);
     expect(await settingsRepo.get("email")).toEqual({ enabled: true });
   });
@@ -474,7 +474,7 @@ describe("autoConnectEmail", () => {
     expect(
       await autoConnectEmail({ registry, provision: async () => inbox, settings: settingsRepo }),
     ).toBe(true);
-    expect(registry.find("email")[0].auth.grants().inbox).toBe("authorized");
+    expect(registry.find("email")[0].grantState()).toBe("authorized");
   });
 
   it("yields to a Connect click that commits while the provision is in flight", async () => {

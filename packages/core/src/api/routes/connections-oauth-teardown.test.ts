@@ -98,12 +98,12 @@ describe("OAuth teardown via /connections DELETE routes", () => {
   });
 
   it.each([
-    ["github", "user"],
-    ["google", "user"],
-  ] as const)("disconnecting %s ends the connection, and clears the copies only GitHub has", async (provider, grant) => {
+    "github",
+    "google",
+  ] as const)("disconnecting %s ends the connection, and clears the copies only GitHub has", async (provider) => {
     const registry = await makeAuthorizedRegistry(provider);
     const conn = registry.find(provider)[0];
-    expect(conn.auth.grants()[grant]).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
     clearProviderTokenFile.mockClear();
     clearGithubShellIntegrationForProvider.mockClear();
 

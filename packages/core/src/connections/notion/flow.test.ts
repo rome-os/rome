@@ -161,7 +161,7 @@ async function connectedRome() {
   );
   const connection = await registry.connect("notion");
   notion.validTokens.add("ntn_first");
-  await registry.giveGrant("notion", connection.id, "workspace", credential("ntn_first", "r1"));
+  await registry.giveGrant("notion", connection.id, credential("ntn_first", "r1"));
   rome.actionRegistry.provide(
     new ConnectionActions(
       new RomeConnections({
@@ -239,7 +239,7 @@ describe("Rome's own Notion connection, end to end in Core", () => {
     await settle();
 
     expect(refreshed).toEqual(["r1"]);
-    expect(registry.find("notion")[0].auth.grants().workspace).toBe("authorized");
+    expect(registry.find("notion")[0].grantState()).toBe("authorized");
     const retry = await run(CALL, { path: `/v1/pages/${PAGE}` });
     expect(retry.status).toBe("ok");
   });
@@ -257,7 +257,7 @@ describe("Rome's own Notion connection, end to end in Core", () => {
     await run(CALL, { path: `/v1/pages/${PAGE}` });
     await settle();
 
-    expect(registry.find("notion")[0].auth.grants().workspace).toBe("degraded");
+    expect(registry.find("notion")[0].grantState()).toBe("degraded");
     const next = await run(CALL, { path: `/v1/pages/${PAGE}` });
     expect(next).toMatchObject({
       status: "error",

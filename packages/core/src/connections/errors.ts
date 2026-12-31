@@ -8,7 +8,7 @@
 // answered with backoff + rebuild, and never touch grant state.
 
 import { Data } from "effect";
-import type { ConnectionId, GrantName } from "./types.js";
+import type { ConnectionId } from "./types.js";
 
 /** A connection kind that has more than one connection, with the offending connection
  *  IDs so an operator can resolve the duplicate explicitly. */
@@ -73,17 +73,12 @@ export class AccountAlreadyConnectedError extends Error {
 
 /**
  * Signals a refused credential (use → auth), from a capability or from a
- * renewer whose platform refused to renew. The optional `grant` pins which
- * grant was refused when a capability needs several; without it, the runtime
- * treats every grant the capability needs as suspect.
+ * renewer whose platform refused to renew.
  */
 export class CredentialRejected extends Error {
-  readonly grant?: GrantName;
-
-  constructor(opts?: { grant?: GrantName; cause?: unknown }) {
+  constructor(opts?: { cause?: unknown }) {
     super("credential rejected", opts?.cause !== undefined ? { cause: opts.cause } : undefined);
     this.name = "CredentialRejected";
-    this.grant = opts?.grant;
   }
 }
 

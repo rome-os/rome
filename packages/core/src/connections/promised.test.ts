@@ -25,7 +25,7 @@ it("stops a transport whose start throws halfway", async () => {
 });
 
 it("goes on after a refused credential, and ends with a lost connection", async () => {
-  const refused = new CredentialRejected({ grant: "bot" });
+  const refused = new CredentialRejected();
   const lost = new Disconnected();
   const heard: CredentialRejected[] = [];
   let tell: (fault: ReceiveFault) => void = () => {};

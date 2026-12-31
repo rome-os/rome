@@ -567,7 +567,7 @@ describe("an event on the connect card core owns", () => {
     const res = await fire("m", { name: "connect", context: { kind: "github" } });
     expect(await res.json()).toEqual({ open: "https://cloud.example/authorize?state=s1" });
     // The setup names the chat the card is in, which Rome tells once it connects.
-    expect(setups).toEqual([{ idOrKind: "github", grant: "user", force: false, fromChat: "c1" }]);
+    expect(setups).toEqual([{ idOrKind: "github", force: false, fromChat: "c1" }]);
     expect(forwarded).toEqual([]);
   });
 
@@ -593,12 +593,11 @@ describe("an event on the connect card core owns", () => {
     expect(setups).toEqual([
       {
         idOrKind: "github",
-        grant: "user",
         force: false,
         returnOrigin: "http://127.0.0.1:4141",
         fromChat: "c1",
       },
-      { idOrKind: "github", grant: "user", force: false, fromChat: "c1" },
+      { idOrKind: "github", force: false, fromChat: "c1" },
     ]);
   });
 
@@ -626,7 +625,7 @@ describe("an event on the connect card core owns", () => {
       github("broken", link, "conn-1"),
     );
     await fire("m", { name: "connect", context: { kind: "github" } });
-    expect(setups).toEqual([{ idOrKind: "conn-1", grant: "user", force: true, fromChat: "c1" }]);
+    expect(setups).toEqual([{ idOrKind: "conn-1", force: true, fromChat: "c1" }]);
   });
 
   it("opens Shopify's install page, as the page does, and starts no setup", async () => {

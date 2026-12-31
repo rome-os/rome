@@ -39,7 +39,7 @@ function setupRegistry() {
     order,
     releaseClear: () => releaseClear(),
     grantOf: (kind: Github, subject: string, opts: { signIn?: boolean } = {}) =>
-      registry.giveGrant(kind, undefined, "user", credential, { subject, login: subject }, opts),
+      registry.giveGrant(kind, undefined, credential, { subject, login: subject }, opts),
     granted: (kind: Github) =>
       registry.find(kind).filter((connection) => connection.state() !== null).length,
   };

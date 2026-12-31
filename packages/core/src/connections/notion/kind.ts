@@ -51,7 +51,6 @@ function accountText(record: ProfileRecord): string | undefined {
 }
 
 export const notionKind: OAuthKind = {
-  grant: "workspace",
   profile: {
     ...profile,
     read(raw, answer) {

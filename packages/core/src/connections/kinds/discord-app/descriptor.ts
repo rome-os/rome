@@ -137,7 +137,7 @@ const shownNames = (cloud: DiscordAppCloud) =>
     Effect.orElseSucceed((): Community[] => []),
   );
 
-const refusedCredential = (cause: unknown) => new CredentialRejected({ grant: "bot", cause });
+const refusedCredential = (cause: unknown) => new CredentialRejected({ cause });
 
 /** A call made with the grant: a refusal of this Rome's token is a refused
  *  credential. */
@@ -191,7 +191,6 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
     reviveProfile: (record) => toDiscordAppDisplay(discordAppGrantProfileSchema.parse(record)),
     accountIdOf: (record: ProfileRecord) =>
       typeof record.botId === "string" && record.botId ? record.botId : null,
-    grant: "bot",
     address: DISCORD_WORKER_ORIGIN,
     serviceId: "discord",
     adapter: discordAppServiceAdapter(

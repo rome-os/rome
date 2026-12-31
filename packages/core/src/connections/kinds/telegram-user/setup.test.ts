@@ -270,18 +270,18 @@ describe("Telegram-user setup discovery", () => {
       registry: makeRegistry(),
     });
 
-    const started = await manager.start({ connectionKind: "telegram_user" }, "session");
+    const started = await manager.start({ connectionKind: "telegram_user" });
     expect(started.reattached).toBe(false);
     expect(started.state.status).toBe("awaiting-input");
-    expect(manager.activeFor("telegram_user", "session")).toBe(started.cid);
+    expect(manager.activeFor("telegram_user")).toBe(started.cid);
 
     // Feed the credentials: the setup advances (the login is now in flight) and
     // stays discoverable at its current state.
     await manager.provideInput(started.cid, VALID_CREDS);
-    expect(manager.activeFor("telegram_user", "session")).toBe(started.cid);
+    expect(manager.activeFor("telegram_user")).toBe(started.cid);
 
     // A duplicate start re-attaches instead of spawning a second login client.
-    const again = await manager.start({ connectionKind: "telegram_user" }, "session");
+    const again = await manager.start({ connectionKind: "telegram_user" });
     expect(again.reattached).toBe(true);
     expect(again.cid).toBe(started.cid);
   });

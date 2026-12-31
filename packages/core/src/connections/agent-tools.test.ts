@@ -47,7 +47,7 @@ const github = {
   display: { oauth: null },
   capabilities: {
     chat: unsupported,
-    act: { state: "needs-auth", missingGrants: ["oauth"] },
+    act: { state: "needs-auth" },
     watch: unsupported,
   },
 } as ListedConnection;
@@ -217,7 +217,7 @@ describe("disconnecting a connection", () => {
       registry.register(descriptor);
       copying(registry, copies);
       const conn = await registry.connect("fake-oauth-provider");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, userCredential());
       const deps = { ...operations().deps, connections: async () => [], registry };
 
       const result = await callTool(disconnectService, deps, { connectionId: conn.id });

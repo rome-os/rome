@@ -1,7 +1,7 @@
 // The Email descriptor. Email is push-driven (no live transport
 // loop), so its fault mapping is exercised through the out-of-band signal
 // documented in descriptor.ts:
-//   1. descriptor shape — one `inbox` grant, a talker needing it.
+//   1. descriptor shape — one grant, a talker needing it.
 //   2. registry-level: import unlocks talk; send()/ingestInbound() round-trip
 //      through the wrapped EmailAdapter.
 //   3. fault mapping: ingestInbound's bad_signature verdict is no fault; adapter.start() rejecting (Rome Cloud outage) →
@@ -427,7 +427,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
       messaging: emailMessaging(makeDeps(makeProvider())),
     });
     const conn = await registry.connect("email");
-    expect(conn.status().chat).toEqual({ state: "needs-auth", missingGrants: ["inbox"] });
+    expect(conn.status().chat).toEqual({ state: "needs-auth" });
     expect(conn.isUnlocked("chat")).toBe(false);
   });
 
@@ -438,7 +438,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
       messaging: emailMessaging(makeDeps(provider)),
     });
     const conn = await registry.connect("email");
-    await registry.giveGrant(conn.connectionKind, conn.id, "inbox", validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
     const received: ChannelMessage[] = [];
@@ -464,7 +464,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
       messaging: emailMessaging(makeDeps(provider)),
     });
     const conn = await registry.connect("email");
-    await registry.giveGrant(conn.connectionKind, conn.id, "inbox", validCred());
+    await registry.giveGrant(conn.connectionKind, conn.id, validCred());
     const raw = JSON.stringify(buildEvent());
     const result = await registry.ingest(conn.id, {
       rawBody: raw,
@@ -474,7 +474,7 @@ describe("email descriptor over a real ConnectionRegistry", () => {
     await flush();
 
     expect(conn.status().chat).toEqual({ state: "unlocked" });
-    expect(conn.auth.grants().inbox).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
 
     const next = (await registry.ingest(conn.id, { rawBody: raw, signature: sign(raw) })) as {
       status: string;

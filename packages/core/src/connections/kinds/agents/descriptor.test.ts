@@ -293,7 +293,6 @@ describe("agents channel", () => {
     );
     await until(() => faults.length > 0);
     expect(faults[0]).toBeInstanceOf(CredentialRejected);
-    expect((faults[0] as CredentialRejected).grant).toBe("cloud");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(calls).toBe(1);
     await talker.stop();
@@ -336,11 +335,10 @@ describe("agents channel", () => {
     await registry.giveGrant(
       conn.connectionKind,
       conn.id,
-      "cloud",
       { material: HOME, expiresAt: "never" },
       HOME,
     );
-    await until(() => conn.auth.grants().cloud === "degraded");
+    await until(() => conn.grantState() === "degraded");
     expect(conn.isUnlocked("chat")).toBe(false);
   });
 

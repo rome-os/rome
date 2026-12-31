@@ -1,7 +1,7 @@
 // Telegram user-account connection integration. Channel contract: docs/architecture/channels.md.
 //
 // Unlike the bot channel (kinds/telegram/descriptor.ts), this is a *user* session:
-// a single `session` grant holding a GramJS StringSession plus the account
+// a single grant holding a GramJS StringSession plus the account
 // identity fields (apiId/apiHash/phoneNumber/userId/…). The grant comes from
 // the setup coroutine (`makeTelegramUserSetup`
 // below): API credentials + phone number → phone code → optional 2FA password,
@@ -16,7 +16,7 @@
 // GramJS owns transient reconnection (connectionRetries); only TERMINAL failures
 // reach `fault`:
 //   - a 401 / AUTH_KEY_UNREGISTERED / SESSION_REVOKED (at start, or observed by
-//     the in-epoch session probe) → CredentialRejected{ grant: "session" } →
+//     the in-epoch session probe) → CredentialRejected →
 //     only a new sign-in fixes it, so the grant degrades.
 //   - any other terminal transport failure → Disconnected → runtime backs off
 //     and rebuilds.
@@ -59,7 +59,7 @@ import type {
 import { directoryCursorOffset, directoryPage } from "../../directory-page.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
-// The `session` grant's profile — the non-secret half of the user-account login
+// The grant's profile — the non-secret half of the user-account login
 // (who the account is, its phone, when it connected). Declared next to the
 // material serializer; parse-then-store, same schema re-runs on revive
 // (fail-closed). The session string / apiHash are credential material, never
@@ -311,9 +311,7 @@ export interface TelegramUserDeps {
 
 /** `error`, as a refused credential when Telegram refused the session. */
 const refusalOr = (error: Error): Error =>
-  isTelegramUserSessionRejected(error)
-    ? new CredentialRejected({ grant: "session", cause: error })
-    : error;
+  isTelegramUserSessionRejected(error) ? new CredentialRejected({ cause: error }) : error;
 
 /** Build the Telegram-user descriptor. */
 export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): ConnectionDescriptor {
@@ -330,7 +328,6 @@ export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): Connect
     finishesOn: "web",
     reviveProfile: (record) => reviveTelegramUserProfile(record),
     accountIdOf: (record) => (typeof record.userId === "string" && record.userId) || null,
-    grant: "session",
     auth: session,
   };
 }

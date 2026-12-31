@@ -27,7 +27,6 @@ import type {
   ConnectionDescriptor,
   ConnectionId,
   Credential,
-  GrantName,
 } from "./types.js";
 import { RecordingStopped } from "./types.js";
 import {
@@ -94,7 +93,7 @@ describe("registry faults", () => {
     });
     registry.register(fx.descriptor);
     const conn = await registry.connect("fake-github");
-    await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+    await registry.giveGrant(conn.connectionKind, conn.id, {
       material: { token: "expired" },
       expiresAt: new Date(0),
     });
@@ -102,18 +101,18 @@ describe("registry faults", () => {
     // unavailable.
     await registry.renewExpiring(60_000);
     expect(calls).toBe(4);
-    expect(conn.auth.grants().user).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
     for (let attempt = 1; attempt <= 2; attempt++) {
       fx.actorFactory.instances.at(-1)!.state.nextCallError = new CredentialRejected();
       await expect(conn.act!.callTool("read", {})).rejects.toBeInstanceOf(CredentialRejected);
       await until(() => calls === 4 + 4 * attempt);
       await flush();
-      expect(conn.auth.grants().user).toBe("authorized");
+      expect(conn.grantState()).toBe("authorized");
       expect(conn.act).not.toBeNull();
     }
     unavailable = false;
     await registry.renewExpiring(60_000);
-    expect(conn.auth.grants().user).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
     expect(calls).toBe(13);
     expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
       kind: "inline",
@@ -134,7 +133,7 @@ describe("registry faults", () => {
         onEvent: (_tx, event) => heard.push(event.kind),
       });
       const fx = makeBotAll();
-      const refused = Effect.fail(new CredentialRejected({ grant: "bot" }));
+      const refused = Effect.fail(new CredentialRejected());
       registry.register(fx.descriptor, {
         messaging: fx.messaging,
         mailReader: {
@@ -143,7 +142,7 @@ describe("registry faults", () => {
       });
       const conn = await registry.connect("fake-discord");
       expect(conn.mail?.open()).toBeNull();
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.botCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.botCredential());
 
       expect(conn.act).not.toBeNull();
       expect(conn.isUnlocked("chat")).toBe(true);
@@ -155,15 +154,15 @@ describe("registry faults", () => {
       await expect(pull()).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
 
-      expect(conn.auth.grants().bot).toBe("degraded");
+      expect(conn.grantState()).toBe("degraded");
       await expect(pull()).rejects.toThrow("relocked");
       expect(heard).toEqual(["connected", "fixed", "broken"]);
       expect(conn.act).toBeNull();
       expect(conn.mail?.open()).toBeNull();
       expect(conn.isUnlocked("chat")).toBe(false);
       expect(conn.status()).toEqual({
-        chat: { state: "needs-auth", missingGrants: ["bot"] },
-        act: { state: "needs-auth", missingGrants: ["bot"] },
+        chat: { state: "needs-auth" },
+        act: { state: "needs-auth" },
       });
       const talker = fx.talkerFactory.instances.at(-1);
       if (!talker) throw new Error("talker not built");
@@ -184,7 +183,7 @@ describe("registry faults", () => {
       },
     });
     const conn = await registry.connect("fake-discord");
-    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.botCredential());
+    await registry.giveGrant(conn.connectionKind, conn.id, fx.botCredential());
     const reading = conn.mail!.open()!.read(["m1"], new AbortController().signal);
     const ended = expect(reading).rejects.toBeInstanceOf(Error);
     await registry.disconnect(conn.id);
@@ -200,7 +199,7 @@ describe("registry faults", () => {
       const fx = makeRenewableAct({ successCount: 1 });
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", fx.userCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.userCredential());
 
       expect(conn.act).not.toBeNull();
       const act = conn.act as Act;
@@ -209,7 +208,7 @@ describe("registry faults", () => {
       const buildsBefore = fx.actorFactory.instances.length;
 
       // First rejection: renew succeeds → epoch rebuilt with NEW credential.
-      const boom = new CredentialRejected({ grant: "user" });
+      const boom = new CredentialRejected();
       firstActor.state.nextCallError = boom;
       // The caller sees the ORIGINAL error rethrown.
       await expect(act.callTool("op-1", {})).rejects.toBe(boom);
@@ -222,7 +221,7 @@ describe("registry faults", () => {
       const secondActor = fx.actorFactory.instances.at(-1);
       if (!secondActor) throw new Error("second actor not built");
       expect(secondActor).not.toBe(firstActor);
-      expect(conn.auth.grants().user).toBe("authorized");
+      expect(conn.grantState()).toBe("authorized");
       expect(conn.act).not.toBeNull();
 
       // The new actor was built with the RENEWED material, not the original.
@@ -239,14 +238,14 @@ describe("registry faults", () => {
       expect((usedMaterial as Record<string, string>).token).not.toBe("initial-user-token");
 
       // Second rejection: renewed flag is set (renewsRemaining now 0) → degrade.
-      const boom2 = new CredentialRejected({ grant: "user" });
+      const boom2 = new CredentialRejected();
       secondActor.state.nextCallError = boom2;
       await expect(probe.callTool("op-2", {})).rejects.toBe(boom2);
       await flush();
 
-      expect(conn.auth.grants().user).toBe("degraded");
+      expect(conn.grantState()).toBe("degraded");
       expect(conn.act).toBeNull();
-      expect(conn.status().act).toEqual({ state: "needs-auth", missingGrants: ["user"] });
+      expect(conn.status().act).toEqual({ state: "needs-auth" });
       expect(secondActor.state.stopCount).toBe(1);
 
       // Degrade reason is persisted in the ledger.
@@ -275,7 +274,7 @@ describe("registry faults", () => {
       const fx = makeRenewableAct({ successCount: 0 });
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", fx.userCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.userCredential());
 
       const act = conn.act as Act;
       const actor = fx.actorFactory.instances.at(-1);
@@ -287,7 +286,7 @@ describe("registry faults", () => {
       };
       process.on("unhandledRejection", onRejection);
       try {
-        const boom = new CredentialRejected({ grant: "user" });
+        const boom = new CredentialRejected();
         actor.state.nextCallError = boom;
         // The caller still sees the original error rethrown synchronously.
         await expect(act.callTool("op", {})).rejects.toBe(boom);
@@ -303,7 +302,7 @@ describe("registry faults", () => {
       expect(rejections).toEqual([]);
       // (b) Ledger-first: the failed degrade write left the grant authorized in
       // memory with a live capability (epoch intact) — no split-brain relock.
-      expect(conn.auth.grants().user).toBe("authorized");
+      expect(conn.grantState()).toBe("authorized");
       expect(conn.act).not.toBeNull();
       // And the ledger row is unchanged — still authorized, not degraded.
       const rec = await failing.grantOf(conn.id);
@@ -315,13 +314,13 @@ describe("registry faults", () => {
       failDegrade = false;
       const actor2 = fx.actorFactory.instances.at(-1);
       if (!actor2) throw new Error("actor2 not built");
-      const boom2 = new CredentialRejected({ grant: "user" });
+      const boom2 = new CredentialRejected();
       actor2.state.nextCallError = boom2;
       await expect(act.callTool("op-2", {})).rejects.toBe(boom2);
       await flush();
       await flush();
 
-      expect(conn.auth.grants().user).toBe("degraded");
+      expect(conn.grantState()).toBe("degraded");
       expect(conn.act).toBeNull();
       const rec2 = await failing.grantOf(conn.id);
       expect(rec2?.state).toBe("degraded");
@@ -341,21 +340,21 @@ describe("registry faults", () => {
       const conn = await registry.connect("fake-telegram");
 
       // Prior state: unauthorized, no talk handle.
-      expect(conn.auth.grants().bot).toBe("unauthorized");
+      expect(conn.grantState()).toBe("unauthorized");
       expect(conn.isUnlocked("chat")).toBe(false);
       const buildsBefore = fx.talkerFactory.instances.length;
 
       // The import's authorize write throws → the call rejects.
       failImport = true;
       await expect(
-        registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential()),
+        registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential()),
       ).rejects.toThrow(/LEDGER_WRITE_FAILED/);
 
       // Mirror untouched: grant still unauthorized, no epoch built, status agrees,
       // and the ledger row is unchanged (still unauthorized).
-      expect(conn.auth.grants().bot).toBe("unauthorized");
+      expect(conn.grantState()).toBe("unauthorized");
       expect(conn.isUnlocked("chat")).toBe(false);
-      expect(conn.status().chat).toEqual({ state: "needs-auth", missingGrants: ["bot"] });
+      expect(conn.status().chat).toEqual({ state: "needs-auth" });
       expect(fx.talkerFactory.instances.length).toBe(buildsBefore);
       const rec = await failing.grantOf(conn.id);
       expect(rec?.state).toBe("unauthorized");
@@ -363,8 +362,8 @@ describe("registry faults", () => {
 
       // With the ledger healthy, the same import now succeeds and unlocks talk.
       failImport = false;
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
-      expect(conn.auth.grants().bot).toBe("authorized");
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      expect(conn.grantState()).toBe("authorized");
       expect(conn.isUnlocked("chat")).toBe(true);
     });
   });
@@ -377,17 +376,17 @@ describe("registry faults", () => {
       const fx = makeRenewableAct({ successCount: 100 });
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", fx.userCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.userCredential());
 
       for (const operation of ["a", "b", "c"]) {
         const actor = fx.actorFactory.instances.at(-1);
         if (!actor) throw new Error("actor not built");
-        actor.state.nextCallError = new CredentialRejected({ grant: "user" });
+        actor.state.nextCallError = new CredentialRejected();
         await expect((conn.act as Act).callTool(operation, {})).rejects.toBeInstanceOf(
           CredentialRejected,
         );
         await flush();
-        expect(conn.auth.grants().user).toBe("authorized");
+        expect(conn.grantState()).toBe("authorized");
         expect(conn.act).not.toBeNull();
       }
       expect(fx.actorFactory.instances).toHaveLength(4);
@@ -411,18 +410,18 @@ describe("registry faults", () => {
       fx.userScheme.renew = renewsWith(renew);
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+      await registry.giveGrant(conn.connectionKind, conn.id, {
         material: { token: "A" },
         expiresAt: "never",
       });
       const actor = fx.actorFactory.instances.at(-1);
       if (!actor) throw new Error("actor not built");
-      actor.state.nextCallError = new CredentialRejected({ grant: "user" });
+      actor.state.nextCallError = new CredentialRejected();
       await expect((conn.act as Act).callTool("a", {})).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
       expect(asked).toEqual(["A"]);
 
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+      await registry.giveGrant(conn.connectionKind, conn.id, {
         material: { token: "B" },
         expiresAt: new Date(Date.now() + 60_000),
       });
@@ -449,14 +448,14 @@ describe("registry faults", () => {
       fx.userScheme.renew = renewsWith(renew);
       registry.register(fx.descriptor);
       const conn = await registry.connect("fake-github");
-      await registry.giveGrant(conn.connectionKind, conn.id, "user", {
+      await registry.giveGrant(conn.connectionKind, conn.id, {
         material: { token: "old" },
         expiresAt: new Date(Date.now() + 60_000),
       });
 
       const actor = fx.actorFactory.instances.at(-1);
       if (!actor) throw new Error("actor not built");
-      actor.state.nextCallError = new CredentialRejected({ grant: "user" });
+      actor.state.nextCallError = new CredentialRejected();
       await expect((conn.act as Act).callTool("a", {})).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
       expect(answers).toHaveLength(1);
@@ -472,7 +471,7 @@ describe("registry faults", () => {
       await flush();
 
       expect(answers).toHaveLength(1);
-      expect(conn.auth.grants().user).toBe("authorized");
+      expect(conn.grantState()).toBe("authorized");
       expect((await ledger.grantOf(conn.id))?.credential?.material).toEqual({
         kind: "inline",
         record: { token: "new" },
@@ -488,7 +487,7 @@ describe("registry faults", () => {
       const fx = makePasteTalk();
       registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
 
       expect(conn.isUnlocked("chat")).toBe(true);
       const heard: connections.Message[] = [];
@@ -500,7 +499,7 @@ describe("registry faults", () => {
       if (!oldTalker) throw new Error("talker not built");
 
       // A new grant → a NEW talker. What the old one had read by then is still heard.
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
       expect(conn.isUnlocked("chat")).toBe(true);
       const newTalker = fx.talkerFactory.instances.at(-1);
       if (!newTalker) throw new Error("talker not rebuilt");
@@ -524,7 +523,7 @@ describe("registry faults", () => {
       const fx = makePasteTalk();
       registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
       const talker = fx.talkerFactory.instances.at(-1);
       if (!talker) throw new Error("talker not built");
       return { registry, fx, conn, talker };
@@ -533,7 +532,7 @@ describe("registry faults", () => {
     it("degrades the grant when a feature call fails with CredentialRejected", async () => {
       const { conn, talker } = await unlocked();
       talker.chats = {
-        list: () => Effect.fail(new CredentialRejected({ grant: "bot" })),
+        list: () => Effect.fail(new CredentialRejected()),
       };
 
       await expect(calling(conn, (live) => live.chats!.list({ limit: 1 }))).rejects.toBeInstanceOf(
@@ -541,7 +540,7 @@ describe("registry faults", () => {
       );
       await flush();
 
-      expect(conn.auth.grants().bot).toBe("degraded");
+      expect(conn.grantState()).toBe("degraded");
       expect(conn.isUnlocked("chat")).toBe(false);
     });
 
@@ -550,12 +549,12 @@ describe("registry faults", () => {
 
       await expect(
         calling(conn, () => {
-          throw new CredentialRejected({ grant: "bot" });
+          throw new CredentialRejected();
         }),
       ).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
 
-      expect(conn.auth.grants().bot).toBe("degraded");
+      expect(conn.grantState()).toBe("degraded");
       expect(conn.isUnlocked("chat")).toBe(false);
     });
 
@@ -573,12 +572,12 @@ describe("registry faults", () => {
       };
       const pending = calling(conn, (live) => live.chats!.list({ limit: 1 }));
 
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
-      reject(new CredentialRejected({ grant: "bot" }));
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
+      reject(new CredentialRejected());
       await expect(pending).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
 
-      expect(conn.auth.grants().bot).toBe("authorized");
+      expect(conn.grantState()).toBe("authorized");
       expect(conn.isUnlocked("chat")).toBe(true);
     });
   });
@@ -594,21 +593,21 @@ describe("registry faults", () => {
       const fx = makePasteTalk();
       registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
       const oldFault = fx.talkerFactory.instances[0].state.fault;
 
       // New material → new epoch; the old instance was discarded.
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
+      await registry.giveGrant(conn.connectionKind, conn.id, {
         material: { token: "rotated-token" },
         expiresAt: "never",
       });
-      expect(conn.auth.grants().bot).toBe("authorized");
+      expect(conn.grantState()).toBe("authorized");
 
-      oldFault!(new CredentialRejected({ grant: "bot" }));
+      oldFault!(new CredentialRejected());
       await new Promise((r) => setTimeout(r, 0));
 
       // Still authorized: the stale fault neither renewed nor degraded.
-      expect(conn.auth.grants().bot).toBe("authorized");
+      expect(conn.grantState()).toBe("authorized");
       expect((await ledger.grantOf(conn.id))?.state).toBe("authorized");
     });
   });
@@ -641,11 +640,11 @@ describe("registry faults", () => {
       };
 
       // First authorize builds instance 0.
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
       expect(order).toEqual(["build:0"]);
 
       // Re-authorize with DIFFERENT material → epoch rebuild: stop old, build new.
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
+      await registry.giveGrant(conn.connectionKind, conn.id, {
         material: { token: "different-token" },
         expiresAt: "never",
       });
@@ -675,12 +674,11 @@ describe("registry faults", () => {
       const unlocks: Connection[] = [];
       registry.onUnlocked("chat", (c) => unlocks.push(c));
 
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
       expect(unlocks.length).toBe(1); // initial unlock only
 
       const instance0 = fx.talkerFactory.instances.at(-1);
       if (!instance0) throw new Error("instance0 not built");
-      const grantsBefore = { ...conn.auth.grants() };
 
       // First Disconnected fault → stop, sleep(base=100), rebuild same epoch.
       instance0.state.fault?.(new Disconnected());
@@ -717,8 +715,7 @@ describe("registry faults", () => {
       expect(sleep.durations).toEqual([100, 200, 400]);
 
       // Grant state never touched by Disconnected; no onUnlocked re-fire.
-      expect(conn.auth.grants()).toEqual(grantsBefore);
-      expect(conn.auth.grants().bot).toBe("authorized");
+      expect(conn.grantState()).toBe("authorized");
       expect(unlocks.length).toBe(1);
 
       // Wrapper still usable after the whole backoff run.
@@ -739,7 +736,7 @@ describe("registry faults", () => {
       const fx = makePasteTalk();
       registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
 
       const inst0 = fx.talkerFactory.instances.at(-1);
       if (!inst0) throw new Error("inst0 not built");
@@ -782,11 +779,11 @@ describe("registry faults", () => {
       const slowDescriptor = { ...slow.descriptor, connectionKind: "fake-slow" };
       registry.register(slowDescriptor, slow);
       const first = await registry.connect("fake-slow");
-      await registry.giveGrant(first.connectionKind, first.id, "bot", slow.validCredential());
+      await registry.giveGrant(first.connectionKind, first.id, slow.validCredential());
       const fx = makePasteTalk();
       registry.register(fx.descriptor, fx);
       const conn = await registry.connect("fake-telegram");
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
       fx.talkerFactory.instances[0]!.state.fault?.(new Disconnected());
       await flush();
 
@@ -838,7 +835,7 @@ describe("registry faults", () => {
 
       // Authorize → buildEpoch fires onUnlocked (handler registers) → start()
       // (flushes the buffered message into the now-wired handler).
-      await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.validCredential());
+      await registry.giveGrant(conn.connectionKind, conn.id, fx.validCredential());
       await flush();
 
       // Before the fix (start before onUnlocked) the buffered message dropped
@@ -872,7 +869,6 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       connectionKind: "fake-session-svc",
       agentSummary: "A service for tests.",
       needsRomeCloud: false,
-      grant: "session",
       auth: {
         renew: renewsWith(async () => {
           renewStarted = true;
@@ -888,7 +884,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       }),
     });
     const conn = await registry.connect("fake-session-svc");
-    await registry.giveGrant(conn.connectionKind, conn.id, "session", {
+    await registry.giveGrant(conn.connectionKind, conn.id, {
       material: { token: "tok-old" },
       expiresAt: "never",
     });
@@ -897,17 +893,17 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
 
     // Epoch A's live stream reports a refused credential; the flow starts and
     // parks inside scheme.renew.
-    epochATalker.state.fault?.(new CredentialRejected({ grant: "session" }));
+    epochATalker.state.fault?.(new CredentialRejected());
     await flush();
     expect(renewStarted).toBe(true);
-    expect(conn.auth.grants().session).toBe("authorized"); // not yet degraded
+    expect(conn.grantState()).toBe("authorized"); // not yet degraded
 
     // A re-login completes mid-flow: fresh credential, fresh epoch (A torn down).
-    await registry.giveGrant(conn.connectionKind, conn.id, "session", {
+    await registry.giveGrant(conn.connectionKind, conn.id, {
       material: { token: "tok-fresh" },
       expiresAt: "never",
     });
-    expect(conn.auth.grants().session).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
     const epochBTalker = talkerFactory.instances.at(-1);
     expect(epochBTalker).not.toBe(epochATalker);
 
@@ -917,7 +913,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     await flush();
     await flush();
 
-    expect(conn.auth.grants().session).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
     expect(conn.isUnlocked("chat")).toBe(true);
     const grant = await ledger.grantOf(conn.id);
     expect(grant?.state).toBe("authorized");
@@ -965,7 +961,6 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       connectionKind: "fake-session-svc",
       agentSummary: "A service for tests.",
       needsRomeCloud: false,
-      grant: "session",
       auth: {
         renew,
       },
@@ -984,7 +979,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       }),
     });
     const conn = await registry.connect("fake-session-svc");
-    await registry.giveGrant(conn.connectionKind, conn.id, "session", {
+    await registry.giveGrant(conn.connectionKind, conn.id, {
       material: { token: "tok-old" },
       expiresAt: "never",
     });
@@ -993,13 +988,13 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
 
     // Fault → the renewal is refused → degradeGrant starts its write under
     // the grant's lock and parks inside it.
-    epochATalker.state.fault?.(new CredentialRejected({ grant: "session" }));
+    epochATalker.state.fault?.(new CredentialRejected());
     await flush();
-    expect(conn.auth.grants().session).toBe("authorized"); // write parked, nothing applied
+    expect(conn.grantState()).toBe("authorized"); // write parked, nothing applied
 
     // A re-login arrives during the parked write. It waits for the lock, so
     // nothing it builds can be torn down by the break.
-    const relogin = registry.giveGrant(conn.connectionKind, conn.id, "session", {
+    const relogin = registry.giveGrant(conn.connectionKind, conn.id, {
       material: { token: "tok-fresh" },
       expiresAt: "never",
     });
@@ -1012,7 +1007,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     const epochBTalker = talkerFactory.instances.at(-1);
     expect(epochBTalker).not.toBe(epochATalker);
 
-    expect(conn.auth.grants().session).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
     expect(conn.isUnlocked("chat")).toBe(true);
     expect(epochBTalker?.state.stopCount).toBe(0);
     const grant = await ledger.grantOf(conn.id);
@@ -1040,7 +1035,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
       },
     );
     const conn = await registry.connect("fake-session-svc");
-    await registry.giveGrant(conn.connectionKind, conn.id, "session", {
+    await registry.giveGrant(conn.connectionKind, conn.id, {
       material: { token: "tok-old" },
       expiresAt: "never",
     });
@@ -1049,11 +1044,11 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
 
     // Fault → renew succeeds → the authorized+renewed write parks under the
     // grant's lock.
-    epochATalker.state.fault?.(new CredentialRejected({ grant: "session" }));
+    epochATalker.state.fault?.(new CredentialRejected());
     await flush();
 
     // A re-login arrives during the parked write and waits for the lock.
-    const relogin = registry.giveGrant(conn.connectionKind, conn.id, "session", {
+    const relogin = registry.giveGrant(conn.connectionKind, conn.id, {
       material: { token: "tok-fresh" },
       expiresAt: "never",
     });
@@ -1068,7 +1063,7 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     await flush();
     await flush();
 
-    expect(conn.auth.grants().session).toBe("authorized");
+    expect(conn.grantState()).toBe("authorized");
     expect(conn.isUnlocked("chat")).toBe(true);
     expect(epochBTalker?.state.stopCount).toBe(0);
     expect(talkerFactory.instances.length).toBe(buildsAfterRelogin); // nothing rebuilt after

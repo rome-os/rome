@@ -28,7 +28,6 @@ const forge: ConnectionDescriptor = {
   agentSummary: "A service for tests.",
   needsRomeCloud: false,
   label: "Forge",
-  grant: "account",
   accountIdOf: ({ login }) => String(login),
   accountText: ({ login }) => String(login),
   address: "https://forge.example",
@@ -141,7 +140,6 @@ const connect = (login: string) =>
   registry.giveGrant(
     "forge",
     undefined,
-    "account",
     { material: { token: login }, expiresAt: "never" },
     { login },
     { newConnection: true },

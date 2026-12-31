@@ -11,9 +11,9 @@
 //
 // `:id` is a connection id, to fix that connection, or a bare connection kind,
 // to connect a new one, which the terminal grant mints. A kind that holds one
-// account connects a new one only while it holds none. The setup is keyed by
-// (connection id or kind, grant); the manager keeps one active setup for each
-// and re-attaches a duplicate start by the same person.
+// account connects a new one only while it holds none. The manager keeps one
+// active setup for each `:id` and re-attaches a duplicate start by the same person.
+// `:name` is from when a grant had a name; any will do.
 
 import { Hono, type Context } from "hono";
 import { currentChatOwner, currentSessionActor } from "../../access/session-actor.js";
@@ -128,29 +128,27 @@ export const setupStartDeps = (deps: ApiDeps): SetupStartDeps => ({
 export function setupsRoutes(deps: ApiDeps): Hono {
   const app = new Hono();
 
-  const start = async (c: Context, idOrKind: string, grant: string) => {
+  const start = async (c: Context, idOrKind: string) => {
     const body = await startBody(c);
     const outcome = await startConnectionSetup(setupStartDeps(deps), {
       ...(await starterOf(c, body)),
       idOrKind,
-      grant,
       force: body.force === true,
       ...(body.address === undefined ? {} : { address: textOf(body.address) }),
     });
     return answerStart(c, outcome);
   };
 
-  // Start or re-attach a setup for one grant. `force` cancels the live one and
-  // starts over.
+  // Start or re-attach a setup. `force` cancels the live one and starts over. A
+  // connection has one grant, so whatever name the client sends means it.
   app.post("/connections/:id/grants/:name/setup", async (c) => {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
-    return start(c, c.req.param("id"), c.req.param("name"));
+    return start(c, c.req.param("id"));
   });
 
   // Connect what `GET /api/connections` lists: a kind, for a new connection,
-  // or a connection, to fix it. The kind's descriptor
-  // names the grant, so a client starts from the path it was given.
+  // or a connection, to fix it.
   app.post("/connections/:idOrKind/start", async (c) => {
     const blocked = crossOriginBlocked(c);
     if (blocked) return blocked;
@@ -172,7 +170,7 @@ export function setupsRoutes(deps: ApiDeps): Hono {
         state: { status: "awaiting-redirect", url: createRomeCloudOAuthStartUrl(kind) },
       });
     }
-    return start(c, idOrKind, descriptor.grant);
+    return start(c, idOrKind);
   });
 
   // Connect a service by its address, for a new connection. The address may hold
