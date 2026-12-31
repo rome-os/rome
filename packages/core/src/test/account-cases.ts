@@ -1,6 +1,7 @@
 // Every kind of connection that boot registers, each over a stand-in for its
-// platform. connections/upgrade.test.ts signs in to those an older version knew, and
-// a suite over all of them comes next (rome-os/rome#4387, V3).
+// platform. connections/connection-layer/accounts.test.ts signs in to all of them, so a
+// new kind adds its case here. connections/upgrade.test.ts signs in to those an older
+// version knew.
 
 import { Effect } from "effect";
 import type { ChatSettingsPort, ConnectionDescriptor, GrantCustody } from "../connections/types.js";
@@ -73,10 +74,11 @@ export interface Platform {
   readonly takenBack: string[];
 }
 
-/** What a person reads of an account in Settings, and what an agent reads. */
+/** What a person reads of an account in Settings, and what an agent reads, unless the
+ *  header leaves the service out. */
 interface Shown {
   settings: { displayName?: string; handle?: string; email?: string };
-  agents: string;
+  agents?: string;
 }
 
 export interface AccountCase {
@@ -478,7 +480,7 @@ const agents: AccountCase = {
         return { self: { agentId: "id", name: "Rome" }, agents: [] };
       },
     } as unknown as AgentMessagingClient),
-  shown: both(() => ({ settings: { handle: "Rome" }, agents: "Rome" })),
+  shown: both(() => ({ settings: { handle: "Rome" } })),
   one: true,
   renews: true,
 };

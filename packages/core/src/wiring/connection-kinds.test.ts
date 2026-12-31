@@ -12,9 +12,7 @@ import { setInstanceTokenInMemory } from "../instance/instance-identity.js";
 import { accountLinkOf } from "../chats/connected-accounts/account-links.js";
 import { agentOfKindIn } from "../concierge/on-connection.js";
 import { BUILTIN_ACCOUNT_LINKS } from "../test/db.js";
-import { feishu, type FeishuDescriptorDeps } from "../connections/kinds/feishu/index.js";
-import { linkedin, type LinkedInDescriptorDeps } from "../connections/kinds/linkedin/index.js";
-import { discordApp } from "../connections/kinds/discord-app/index.js";
+import { registerEveryKind } from "../test/every-kind.js";
 import { line, type LineDescriptorDeps } from "../connections/kinds/line/index.js";
 import { DEVICE_INTROS } from "../device-abilities/intros.js";
 import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
@@ -43,31 +41,6 @@ import {
   effectiveChatRules,
 } from "../chat-settings/rules.js";
 import { chatRules, chatSettingsWake, type WakeMessage } from "../participation/wake-gate/index.js";
-
-/**
- * Registers what boot registers: the built-in kinds, then each kind the wiring
- * mounts on its own. A kind that moves to connections/kinds/ joins the list
- * here too, so the checks over every kind keep covering it.
- */
-function registerEveryKind(registry: ConnectionRegistry): void {
-  registerBuiltinConnections(registry, {
-    listAgents: () => [],
-    gatewayUrls: {},
-    slackApp: {
-      api: {},
-      cloud: {},
-      openMailbox: () => ({ stop() {}, attempts: 4 }),
-    },
-  } as unknown as BuiltinConnectionDeps);
-  const mounted = [
-    feishu({ listAgents: () => [] } as unknown as FeishuDescriptorDeps),
-    linkedin({} as unknown as LinkedInDescriptorDeps),
-    discordApp({} as unknown as Parameters<typeof discordApp>[0]),
-  ];
-  for (const kind of mounted) {
-    if (kind.descriptor) registry.register(kind.descriptor, kind);
-  }
-}
 
 it("registers a reader of mail for the services that keep mail, and for no other", () => {
   const readers: string[] = [];
