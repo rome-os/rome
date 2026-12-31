@@ -106,7 +106,7 @@ Each of Rome's accounts has the [agent](../concepts/agents.md) its kind of conne
 
 ## Connection setup
 
-Every channel is connected through **one server-owned setup protocol** ([decision record](../adrs/server-owned-ceremonies-with-terminal-conferral.md)) — not a per-service connect flow. Per-service knowledge (which credentials a channel needs, how it probes them, what the guardian must do) lives in the integration descriptor the server drives. The client only pumps generic setup states and renders them.
+Every channel is connected through **one server-owned setup protocol** ([decision record](../adrs/server-owned-ceremonies-with-terminal-conferral.md)) — not a per-service connect flow. Per-service knowledge (which credentials a channel needs, how it probes them, what the guardian must do) lives in the service's sign-in (`signIn`), which the server drives. The client only pumps generic setup states and renders them.
 
 ### Invariants
 

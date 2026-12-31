@@ -46,7 +46,7 @@ The costs land on builders and on the guardian in flight. Proving a credential n
 
 Future diffs must respect the [connection setup invariants](../architecture/channels.md#connection-setup):
 
-- A new integration expresses its connect flow as a setup on the grant's auth scheme in its descriptor. No connect, pairing, or status route is added per service, and no per-service connect card.
+- A new integration expresses its connect flow as the `signIn` of its service. No connect, pairing, or status route is added per service, and no per-service connect card.
 - The verb set stays closed. Growing it is a protocol change with its own record, not a convenience patch inside one integration.
 - No setup reaches the client except through a payload the standard renderer could display. A custom component overrides presentation for one service and state, and adds no interaction the verbs do not model.
 - The conferral is the setup's last act and its only write to the grant ledger. Minting a never-connected service's row, the credential, the profile, and any guardian mapping land in one transaction or not at all.
