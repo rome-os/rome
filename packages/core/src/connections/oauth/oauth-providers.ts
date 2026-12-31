@@ -1,7 +1,4 @@
 import type { FinishesOn } from "@rome/api-types/connection-kinds";
-import { GITHUB_APP_INTRO, GITHUB_INTRO } from "../github/intro.js";
-import type { AutoFollow, ConnectionIntro } from "../intro.js";
-import { MAIL_AUTO_FOLLOW } from "../mail-intro.js";
 
 export const OAUTH_PROVIDERS = [
   "google",
@@ -18,10 +15,6 @@ export interface OAuthProviderDescriptor {
   id: OAuthProvider;
   label: string;
   description: string;
-  /** What Rome follows by itself once it is connected. */
-  autoFollow?: AutoFollow;
-  /** What Rome says once it is connected. */
-  intro?: ConnectionIntro;
   /** Where connecting it is finished when not every client can
    *  (`ConnectionDescriptor.finishesOn`). */
   finishesOn?: FinishesOn;
@@ -34,20 +27,17 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     label: "Gmail",
     description:
       "Find and read your mail, send mail and replies you approve, and tell you when important mail arrives.",
-    autoFollow: MAIL_AUTO_FOLLOW,
   },
   github: {
     id: "github",
     label: "GitHub",
     description: "Repositories, pull requests, issues, and GitHub identity.",
-    intro: GITHUB_INTRO,
   },
   github_app: {
     id: "github_app",
     label: "GitHub (by repository)",
     description:
       "Only the repositories where you install Rome's GitHub App, with access that expires every 8 hours and renews by itself.",
-    intro: GITHUB_APP_INTRO,
   },
   shopify: {
     id: "shopify",
@@ -63,7 +53,6 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     label: "Outlook",
     description:
       "Find and read your mail, send new mail you approve, and tell you when important mail arrives.",
-    autoFollow: MAIL_AUTO_FOLLOW,
   },
   notion: {
     id: "notion",

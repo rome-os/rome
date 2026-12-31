@@ -4,10 +4,6 @@ import type { TranscriptPart } from "@rome/api-types/chat";
 
 const intro = (content: string) => ({ type: "text", content }) as TranscriptPart;
 
-export const INTRO_GITHUB = intro(
-  "GitHub 已连接。装了 Rome GitHub App 的仓库都可以直接问我，比如「汇总一下我还没合并的 PR」。",
-);
-
 export const INTRO_HEALTH = intro(
   "Apple 健康 已连接。想每天收健康总结，就说「每天早上 9 点给我健康总结」。",
 );
