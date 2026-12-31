@@ -59,13 +59,48 @@ function ServiceProblem({ socket, m }: { socket: NodeSocket; m: NodeUiMessages }
 }
 
 /** "3 days ago", "5 minutes ago", in `locale`. A time ahead of now reads as now. */
-function ago(iso: string, locale: string | undefined): string {
+export function ago(iso: string, locale: string | undefined): string {
   const seconds = Math.min(0, Math.round((Date.parse(iso) - Date.now()) / 1_000));
   const rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
   if (seconds > -60) return rtf.format(seconds, "second");
   if (seconds > -3_600) return rtf.format(Math.ceil(seconds / 60), "minute");
   if (seconds > -86_400) return rtf.format(Math.ceil(seconds / 3_600), "hour");
   return rtf.format(Math.ceil(seconds / 86_400), "day");
+}
+
+/**
+ * The devices with the computer the host page runs on as its app knows it: the app knows its
+ * state before Rome Cloud does, and has it before Rome Cloud lists it.
+ */
+export function withThisDevice(
+  devices: readonly NodeDevice[],
+  thisDevice: NodeThisDevice | null | undefined,
+): NodeDevice[] {
+  if (!thisDevice) return [...devices];
+  const { id, name, platform, state } = thisDevice;
+  const status = state === "connected" ? "connected" : "not_connected";
+  const isSelf = (device: NodeDevice) => device.id.toLowerCase() === id.toLowerCase();
+  return devices.some(isSelf)
+    ? devices.map((device) => (isSelf(device) ? { ...device, status } : device))
+    : [...devices, { id, name, platform, status }];
+}
+
+/** The devices in the order a list opens with: this computer, the connected ones, then the
+ *  rest, each by name. */
+export function inDeviceOrder(
+  devices: readonly NodeDevice[],
+  thisDevice: Pick<NodeThisDevice, "id"> | null | undefined,
+  locale: string | undefined,
+): NodeDevice[] {
+  const self = thisDevice?.id.toLowerCase();
+  const isSelf = (device: NodeDevice) => device.id.toLowerCase() === self;
+  const connected = (device: NodeDevice) => device.status === "connected";
+  return [...devices].sort(
+    (a, b) =>
+      Number(!isSelf(a)) - Number(!isSelf(b)) ||
+      Number(!connected(a)) - Number(!connected(b)) ||
+      a.name.localeCompare(b.name, locale),
+  );
 }
 
 /**
@@ -322,27 +357,14 @@ export function NodeDevices({
   const byPeer = useMemo(() => (stats ? statsByPeer(stats) : new Map()), [stats]);
 
   // Only the account's devices show, so a removed device leaves even with recent activity.
-  // This computer shows before Rome Cloud lists it, under the name the app knows.
   const self = thisDevice?.id.toLowerCase();
-  const listed: NodeDevice[] =
-    thisDevice && !devices.some((device) => device.id.toLowerCase() === self)
-      ? [...devices, { id: thisDevice.id, name: thisDevice.name, platform: thisDevice.platform }]
-      : devices;
+  const listed = withThisDevice(devices, thisDevice);
   const showSetup = setup && ready && listed.length === 0;
   const statsOf = (device: NodeDevice): DeviceStats | undefined =>
     byPeer.get(device.id.toLowerCase());
   const selfOf = (device: NodeDevice) =>
     device.id.toLowerCase() === self ? thisDevice : undefined;
-  const connected = (device: NodeDevice) =>
-    selfOf(device) ? thisDevice!.state === "connected" : device.status === "connected";
-  const current = useFirstOrder(listed, ready, (list) =>
-    [...list].sort(
-      (a, b) =>
-        Number(!selfOf(a)) - Number(!selfOf(b)) ||
-        Number(!connected(a)) - Number(!connected(b)) ||
-        a.name.localeCompare(b.name, locale),
-    ),
-  );
+  const current = useFirstOrder(listed, ready, (list) => inDeviceOrder(list, thisDevice, locale));
 
   return (
     <Section

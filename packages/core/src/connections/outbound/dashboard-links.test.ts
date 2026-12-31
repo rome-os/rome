@@ -34,6 +34,12 @@ describe("dashboardLinks", () => {
     ).toBe("Flights: plan, notes\n\n[n]: /memory/notes.md");
   });
 
+  it("keeps only a device link's text, with a public address or without", () => {
+    const markdown = "Saved on [@Macbook](#rome-device=24674d86).";
+    expect(dashboardLinks(markdown, origin)).toBe("Saved on @Macbook.");
+    expect(dashboardLinks(markdown, null)).toBe("Saved on @Macbook.");
+  });
+
   it("leaves external links, other hosts, other fragments and code samples as written", () => {
     const markdown = [
       "[docs](https://example.com/docs) [cdn](//cdn.example/x) [top](#top)",

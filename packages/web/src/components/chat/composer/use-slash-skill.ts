@@ -26,7 +26,8 @@ export function useSlashSkill({
     (skill: SkillSelection) => {
       if (uploadInFlightRef.current) return;
       const cursor = textareaRef.current?.selectionEnd ?? inputText.length;
-      setInputText(inputText.slice(cursor).replace(/^\s+/, ""));
+      // Not an em space: a device in the field starts with one (`DeviceBlocks`).
+      setInputText(inputText.slice(cursor).replace(/^[^\S\u2003]+/, ""));
       requestAnimationFrame(() => {
         const el = textareaRef.current;
         if (!el) return;

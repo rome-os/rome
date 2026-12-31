@@ -122,6 +122,15 @@ describe("ChatLink and the chat's outputs", () => {
     await waitFor(() => expect(opened).toEqual([path]));
   });
 
+  it("draws a device link as a chip with its name that opens nothing", () => {
+    withOutputs(<ChatLink href="#rome-device=24674d86">@Macbook</ChatLink>, []);
+    const chip = screen.getByText("Macbook").closest("[data-device-link]");
+    expect(chip?.getAttribute("data-device-link")).toBe("24674d86");
+    // The hidden @ is what a copy of the message takes along.
+    expect(chip?.textContent).toBe("@Macbook");
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
   it("follows an absolute path that is none of the outputs as before", async () => {
     function Where() {
       return <span data-testid="where">{useLocation().pathname}</span>;

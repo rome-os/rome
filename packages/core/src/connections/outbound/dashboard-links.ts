@@ -4,8 +4,10 @@
 // docs/domains/chats.md#task-link). A platform or a mail client has no
 // dashboard page to resolve them against, so outbound text gets this
 // instance's public address in front, or only the link's text where the
-// instance has none.
+// instance has none. A device link (`#rome-device=…`,
+// docs/domains/chats.md#device-link) opens nothing, so it is always its text.
 
+import { DEVICE_LINK_HREF } from "@rome/api-types/device-link";
 import { TASK_LINK_HREF } from "@rome/api-types/task-link";
 import { marked, type Tokens } from "marked";
 
@@ -28,7 +30,7 @@ function dashboardRoute(href: string): string | null {
  * `markdown` with each link to a dashboard route, a task link or a
  * root-relative href, opening on `origin`, this instance's public address.
  * Without one, such a link becomes its text, and a definition stays as
- * written. Only the lexer's link and definition tokens are candidates, so code
+ * written. A device link becomes its text with or without one. Only the lexer's link and definition tokens are candidates, so code
  * never is. A token is rewritten by replacing its source text, which is exact
  * only while every occurrence of that text is the token itself: text that also
  * appears inside a code sample stays as written.
@@ -39,18 +41,20 @@ export function dashboardLinks(markdown: string, origin: string | null): string 
   marked.walkTokens(marked.lexer(markdown, MARKDOWN_OPTIONS), (token) => {
     if (token.type !== "link" && token.type !== "def") return;
     const link = token as Tokens.Link | Tokens.Def;
-    const route = dashboardRoute(link.href);
-    if (route === null) return;
+    const device = link.href.startsWith(DEVICE_LINK_HREF);
+    const route = device ? null : dashboardRoute(link.href);
+    if (!device && route === null) return;
     const seen = links.get(link.raw);
     if (seen) {
       seen.count++;
       return;
     }
-    const resolved = origin
-      ? withDestination(link, origin + route)
-      : link.type === "link"
-        ? link.text
-        : null;
+    const resolved =
+      origin && route !== null
+        ? withDestination(link, origin + route)
+        : link.type === "link"
+          ? link.text
+          : null;
     links.set(link.raw, { resolved, count: 1 });
   });
   let text = markdown;

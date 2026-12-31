@@ -691,6 +691,12 @@
     "pinnedTitle": "你正在和 {{agent}} 對話",
     "draftTitle": "下一則訊息會發給 {{agent}}"
   },
+  "deviceMention": {
+    "menuLabel": "裝置",
+    "pageTitle": "選擇裝置",
+    "cancel": "取消",
+    "thisDevice": "此裝置"
+  },
   "slashSkill": {
     "menuTitle": "選擇要使用的技能",
     "loading": "正在載入技能…",

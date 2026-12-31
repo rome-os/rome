@@ -1,0 +1,38 @@
+[
+  {
+    "case": "two devices in a sentence without spaces",
+    "text": "[@Macbook](#rome-device=24674d86) 桌面上的 report.key 转成 PDF，放到[@macmini](#rome-device=461b6b0a)",
+    "parts": [
+      { "id": "24674d86", "name": "Macbook" },
+      " 桌面上的 report.key 转成 PDF，放到",
+      { "id": "461b6b0a", "name": "macmini" }
+    ],
+    "plain": "@Macbook 桌面上的 report.key 转成 PDF，放到@macmini"
+  },
+  {
+    "case": "two devices with one name, side by side",
+    "text": "[@Pixel](#rome-device=a)[@Pixel](#rome-device=b)",
+    "parts": [{ "id": "a", "name": "Pixel" }, { "id": "b", "name": "Pixel" }],
+    "plain": "@Pixel@Pixel"
+  },
+  {
+    "case": "a typed name next to a picked one stays text",
+    "text": "[@iPhone](#rome-device=a) or @iPhone 17 Pro\n@iPhone",
+    "parts": [{ "id": "a", "name": "iPhone" }, " or @iPhone 17 Pro\n@iPhone"],
+    "plain": "@iPhone or @iPhone 17 Pro\n@iPhone"
+  },
+  {
+    "case": "an encoded id",
+    "text": "on [@客厅 Mac-mini](#rome-device=a%20b)",
+    "parts": ["on ", { "id": "a b", "name": "客厅 Mac-mini" }],
+    "plain": "on @客厅 Mac-mini"
+  },
+  {
+    "case": "other links and broken ones stay text",
+    "text": "[Flights](#rome-task=1) [Mac](#rome-device=a) [@Mac](#rome-device=) [@Mac] (#rome-device=a)",
+    "parts": [
+      "[Flights](#rome-task=1) [Mac](#rome-device=a) [@Mac](#rome-device=) [@Mac] (#rome-device=a)"
+    ],
+    "plain": "[Flights](#rome-task=1) [Mac](#rome-device=a) [@Mac](#rome-device=) [@Mac] (#rome-device=a)"
+  }
+]

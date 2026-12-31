@@ -54,6 +54,7 @@
     "./assistants": "./src/assistants.ts",
     "./platform": "./src/platform.ts",
     "./devices": "./src/devices.ts",
+    "./device-link": "./src/device-link.ts",
     "./voice-input": "./src/voice-input.ts",
     "./voice-conversation": "./src/voice-conversation.ts",
     "./node-console": "./src/node-console.ts",

@@ -578,6 +578,13 @@ describe("the Concierge agent", () => {
       expect(prompt).toContain(`\`${kept}\``);
   });
 
+  it("uses the device a message's device link names, and no other", () => {
+    const device = line("- A link `[@name](#rome-device=DEVICE_ID)`");
+    expect(device).toContain("its id is the `account` of the `device:` actions");
+    expect(device).toContain("In a brief, paste the link as it is");
+    expect(device).toContain("never use another one instead");
+  });
+
   it("says a task started as its link in one short sentence, never as a plan", () => {
     const start = line("- The line that starts a task");
     expect(start).toContain("is the task's link in one short, natural sentence");

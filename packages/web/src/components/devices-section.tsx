@@ -1,5 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { devicesStatusSchema, lastDevicesSchema } from "@rome/api-types/devices";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { NODE_CONSOLE_PATH } from "@rome/api-types/node-console";
 import { NodeDeviceCard, NodeDevices, type NodeNavigation } from "@rome-os/node-ui";
 import { Measure } from "@rome-os/ui/page";
@@ -12,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { useRememberedCount } from "@/hooks/use-remembered-count";
 import { useDeviceManage } from "@/hooks/use-device-manage";
+import { useDevicesQuery } from "@/hooks/use-devices-query";
 import { useThisDevice } from "@/hooks/use-this-device";
 import { StatusIndicator } from "@/lib/connection-status";
 import { fetchJson } from "@/lib/fetch-json";
@@ -26,41 +26,6 @@ export function deviceHref(deviceId: string | null, commandId?: number): string 
   if (deviceId === null) return "/settings/devices";
   const path = `/settings/devices/${encodeURIComponent(deviceId)}`;
   return commandId === undefined ? path : `${path}?command=${commandId}`;
-}
-
-/**
- * The linked devices and the service's connection, read every 15 seconds. A read waits until the
- * devices say whether they are online, so until the first one ends `devices` are those of the
- * server's last read. Undefined while there are none to show.
- */
-export function useDevicesQuery() {
-  const { t } = useTranslation("settings");
-  const query = useQuery({
-    queryKey: ["node-devices"],
-    refetchInterval: 15_000,
-    retry: false,
-    queryFn: async ({ signal }) =>
-      devicesStatusSchema.parse(
-        await fetchJson<unknown>("/api/devices", { signal, fallback: t("devices.loadFailed") }),
-      ),
-  });
-  const last = useQuery({
-    queryKey: ["node-devices", "last"],
-    enabled: query.isPending,
-    // Only for the first draw: a later visit reads it anew.
-    gcTime: 0,
-    retry: false,
-    queryFn: async ({ signal }) =>
-      lastDevicesSchema.parse(
-        await fetchJson<unknown>("/api/devices/last", {
-          signal,
-          fallback: t("devices.loadFailed"),
-        }),
-      ),
-  });
-  // An empty last list may only mean that none was read, so it does not say there are no devices.
-  const lastDevices = last.data?.devices.length ? last.data.devices : undefined;
-  return { ...query, devices: query.data?.devices ?? (query.isPending ? lastDevices : undefined) };
 }
 
 export function DevicesSection() {
