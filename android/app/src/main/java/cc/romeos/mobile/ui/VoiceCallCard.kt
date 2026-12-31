@@ -129,8 +129,8 @@ internal class CallCardMotion {
 
 /** The card's measures, the same as iOS's. */
 internal object CallCard {
-    /** The card's bar is as long as the message field, up to this. */
-    val WIDTH = 400.dp
+    /** The card's bar is as long as the message field on a phone. On a wider screen the field runs on, and the bar keeps Mute and End close. */
+    val WIDTH = 440.dp
     val SIDE = 16.dp
     /** The bar's top under the avatar's: the figure stands on it, between the header's buttons. */
     val BAR_TOP = 62.dp
