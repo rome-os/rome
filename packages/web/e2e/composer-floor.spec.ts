@@ -5,8 +5,8 @@ import { installIosVisualViewport, setIosKeyboardTop } from "./ios-visual-viewpo
  * On a phone, the transcript does not show through the composer floor. A
  * reader scrolled up into history sees canvas beside and below the composer
  * box, not table rows, and a tap there does not land on a hidden link. From
- * the md breakpoint up the floor takes no pointer events, and a fade hides the
- * transcript behind it.
+ * the md breakpoint up a fade hides the transcript behind the floor and takes
+ * the clicks there.
  */
 
 // An iPhone's height with Safari's toolbars showing. The seeded table sits
@@ -153,7 +153,7 @@ test.describe("on a phone", () => {
 test.describe("on a desktop", () => {
   test.use({ viewport: DESKTOP });
 
-  test("the fade ends at the composer and leaves the floor to the pointer", async ({ page }) => {
+  test("the fade ends at the composer and takes the clicks behind it", async ({ page }) => {
     await openChat(page);
 
     const floor = page.locator(FLOOR);
@@ -162,6 +162,7 @@ test.describe("on a desktop", () => {
     const geometry = await measureFloor(page);
     expect(geometry.fadeAboveBox).toBe(16);
     expect(geometry.fadeBelowFloor).toBe(0);
+    expect(geometry.belowHitsFloor).toBe(true);
   });
 
   test("history scrolled under the composer does not color it", async ({ page }) => {

@@ -271,7 +271,7 @@ function AssistantChat({
             side gutters and bottom padding sit outside the box's blur, and on a
             phone a transparent strip there shows the transcript beside and
             below the box, and lets a tap land on a link it hides. From md up
-            only ChatFloorFade paints, which leaves the scrollbar in reach. */}
+            ChatFloorFade does this, and leaves the scrollbar in reach. */}
         <div
           data-chat-floor
           className="pointer-events-none sticky bottom-0 z-10 px-3 pb-[calc(var(--rome-safe-area-bottom)+1rem)] max-md:pointer-events-auto max-md:bg-chat-canvas md:px-6 md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]"
