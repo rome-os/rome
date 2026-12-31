@@ -1,68 +1,53 @@
-import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
+import { afterAll, afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { Action } from "../apps/actions/types.js";
 import { GMAIL_READ_SCOPE } from "./gmail/api.js";
-import { oauthDescriptor } from "./oauth/test-descriptor.js";
+import { mailAccount } from "./mail-test-account.js";
 import {
   PULL_LIST_ACTION,
   PULL_READ_ACTION,
   PULL_SOURCES_ACTION,
   registerPullActions,
 } from "./pull-actions.js";
-import type { ConnectionRegistry } from "./registry.js";
 import type { Act } from "./types.js";
-import { acting } from "./test-fixtures.js";
 
-const google = oauthDescriptor("google");
+let account: Awaited<ReturnType<typeof mailAccount>>;
 let connectionId = "";
 let act: Act;
 let refuse: number | null;
 let fetched: string[];
-let scopes: string[];
 
-beforeEach(() => {
-  connectionId = crypto.randomUUID();
-  act = acting(
-    google.adapter!.createClient(
-      "https://gmail.googleapis.com",
-      {
-        material: { accessToken: "test-token" },
-        expiresAt: "never",
-      },
-      "c1",
-    ),
-  );
+async function connect(scopes = [GMAIL_READ_SCOPE], kind: "google" | "microsoft" = "google") {
+  account?.close();
+  account = await mailAccount(kind, scopes);
+  connectionId = account.connection.id;
+  act = account.connection.act!;
+}
+
+beforeEach(async () => {
   refuse = null;
   fetched = [];
-  scopes = [GMAIL_READ_SCOPE];
   rs.stubGlobal("fetch", async (url: URL) => {
     if (url.pathname.endsWith("/profile")) return Response.json({ emailAddress: "me@x.io" });
+    if (refuse === 401) return Response.json({}, { status: 401 });
     if (refuse !== null && fetched.length >= refuse)
       return Response.json({}, { status: refuse === 0 ? 500 : 429 });
     const id = url.pathname.split("/").at(-1) ?? "";
     fetched.push(id);
     return Response.json({ id, internalDate: "1000", payload: { headers: [] } });
   });
+  await connect();
 });
 afterEach(() => {
   rs.unstubAllGlobals();
 });
+afterAll(() => account.close());
 
-function run(name: string, args: Record<string, unknown>, broken = false) {
+function run(name: string, args: Record<string, unknown>) {
   const actions = new Map<string, Action>();
-  registerPullActions({ register: (action) => void actions.set(action.config.name, action) }, {
-    all: () => [
-      {
-        id: connectionId,
-        connectionKind: "google",
-        state: () => (broken ? "broken" : "working"),
-        act: broken ? null : act,
-      },
-      { id: "chat", connectionKind: "telegram", state: () => "working", act: null },
-    ],
-    getDescriptor: (kind: string) =>
-      kind === "google" ? google : { label: "Telegram", capabilities: {} },
-    grantOf: async () => ({ profile: { email: "Me@x.io", scopes } }),
-  } as unknown as ConnectionRegistry);
+  registerPullActions(
+    { register: (action) => void actions.set(action.config.name, action) },
+    account.registry,
+  );
   return actions.get(name)!.execute(args);
 }
 /** Uses up units of the mailbox's limit, as whoever reads threads does. */
@@ -80,20 +65,42 @@ const ids = (count: number) => Array.from({ length: count }, (_, index) => `m${i
 
 describe("pull actions", () => {
   it("lists a broken connection as a source that does not work", async () => {
-    expect(await run(PULL_SOURCES_ACTION, {}, true)).toEqual({
+    refuse = 401;
+    const refused = await run(PULL_READ_ACTION, { connectionId, ids: ["m1"] });
+    expect(refused.status).toBe("error");
+    await rs.waitFor(() => expect(account.connection.state()).toBe("broken"));
+    expect(await run(PULL_SOURCES_ACTION, {})).toEqual({
       status: "ok",
       data: {
         sources: [
-          { connectionId, kind: "google", label: "Gmail", account: "me@x.io", working: false },
+          {
+            connectionId,
+            kind: "google",
+            label: "Gmail",
+            account: "guardian@example.com",
+            working: false,
+          },
         ],
       },
     });
-    const read = await run(PULL_READ_ACTION, { connectionId, ids: ["m1"] }, true);
+    const read = await run(PULL_READ_ACTION, { connectionId, ids: ["m1"] });
     expect(read).toMatchObject({ status: "error", error: expect.stringMatching(/^not_working:/) });
   });
 
+  it("can be read by who hears that a new sign-in unlocked the account", async () => {
+    refuse = 401;
+    await run(PULL_READ_ACTION, { connectionId, ids: ["m1"] });
+    const { registry, connection } = account;
+    await rs.waitFor(() => expect(connection.state()).toBe("broken"));
+    const heard: unknown[] = [];
+    registry.onUnlocked("act", ({ id, mail }) => heard.push([id, mail?.open() != null]));
+    const credential = { material: { accessToken: "new" }, expiresAt: "never" as const };
+    await registry.giveGrant("google", connectionId, "user", credential, connection.profile);
+    expect(heard).toEqual([[connectionId, true]]);
+  });
+
   it("counts a mailbox Rome was not allowed to read as one that does not work", async () => {
-    scopes = ["https://www.googleapis.com/auth/gmail.send"];
+    await connect(["https://www.googleapis.com/auth/gmail.send"]);
     expect(await run(PULL_SOURCES_ACTION, {})).toMatchObject({
       data: { sources: [{ connectionId, working: false }] },
     });
@@ -154,5 +161,12 @@ describe("pull actions", () => {
       await run(PULL_READ_ACTION, { connectionId, ids: ["m1"] }),
     ])
       expect(answer).toEqual({ status: "error", error: "Gmail could not be read: HTTP 500" });
+  });
+});
+
+it("counts an Outlook account that may be read as a source that works", async () => {
+  await connect(["Mail.Read"], "microsoft");
+  expect(await run(PULL_SOURCES_ACTION, {})).toMatchObject({
+    data: { sources: [{ connectionId, kind: "microsoft", working: true }] },
   });
 });

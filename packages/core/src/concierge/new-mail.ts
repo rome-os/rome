@@ -187,7 +187,7 @@ export class NewMail {
   }
 
   async #statusOf(connectionId: string, label: string, name: string): Promise<MailStatus> {
-    const pull = await pullOf(this.deps.mailboxes, connectionId);
+    const pull = pullOf(this.deps.mailboxes, connectionId);
     if (!pull)
       return name === label
         ? this.#notConnected(label)

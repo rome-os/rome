@@ -1,6 +1,6 @@
 # Pull
 
-How Rome reads what a service holds now, such as the mail of the last two days or every mail from one sender, without keeping a copy. The code is in [`pull.ts`](../../packages/core/src/connections/pull.ts). Gmail and Outlook pull today.
+How Rome reads what a service holds now, such as the mail of the last two days or every mail from one sender, without keeping a copy. The shapes are in [`pull.ts`](../../packages/core/src/connections/pull.ts). A service that can be read has a `MailReader` ([`mail-reader.ts`](../../packages/core/src/connections/mail-reader.ts)), registered beside its adapter. Gmail and Outlook have one today, and `mail` on a connection says so, also while the connection is broken.
 
 ## A connection lists and reads
 
@@ -49,7 +49,7 @@ Each service searches with its own search, so the two differ a little.
 
 Gmail allows each person [6,000 units a minute](https://developers.google.com/workspace/gmail/api/reference/quota). A mail's headers cost 20 and its full text costs 60.
 
-- Main makes every Gmail call, so it counts the units of the last minute for each connection, whoever asked. A renewed sign-in, about once an hour, starts the count again.
+- Main makes every Gmail call, so it counts the units of the last minute for each connection, whoever asked. The count goes on when the sign-in is renewed, as Gmail's limit does.
 - `core:pull_read` serves a reader that nobody waits for. It stops when the count would pass 4,000, and answers what is left and how long to wait. The count takes in a group of mails as its read starts, so several such readers at once stop at the same line as one.
 - `Pull.read` itself never waits. A read that somebody waits for, such as a mail that just arrived or a lookup, calls it or `gmail:read` and goes at once.
 - The caller waits, not main, so no call between processes stays open for a minute.

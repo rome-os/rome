@@ -116,7 +116,7 @@ async function searchMailbox(
   const { connectionId, label, account } = source;
   const mailbox = { connectionId, service: label, ...(account ? { account } : {}) };
   const failed = (error: string) => ({ ...mailbox, error });
-  const pull = await pullOf(connections, connectionId);
+  const pull = pullOf(connections, connectionId);
   if (!pull) return failed(needsReconnecting(source));
   const signal = AbortSignal.timeout(CALL_MS);
   try {
@@ -183,7 +183,7 @@ async function read(connections: PullConnections, key: string): Promise<ActionRe
   const [connectionId, id] = named;
   const source = (await sourcesOf(connections)).find((each) => each.connectionId === connectionId);
   if (!source) return failure("mail_not_connected: This mail's mailbox is no longer connected.");
-  const pull = await pullOf(connections, connectionId);
+  const pull = pullOf(connections, connectionId);
   if (!pull) return failure(needsReconnecting(source));
   try {
     const [found] = await pull.read([id], AbortSignal.timeout(CALL_MS), { body: true });

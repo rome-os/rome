@@ -3,7 +3,7 @@ import { z } from "zod";
 import { accountProfile, identityField, type OAuthKind, scopesField } from "../oauth/oauth-kind.js";
 import type { ProfileRecord } from "../types.js";
 import { Mailbox, OUTLOOK_ADDRESS, outlookSenderAddress } from "./api.js";
-import { outlook } from "./adapter.js";
+import { outlook, outlookReader } from "./adapter.js";
 
 /** Microsoft's grant profile: OIDC identity from the ID token. Like Google,
  *  no handle; Microsoft serves no avatar URL. */
@@ -58,6 +58,7 @@ export const outlookKind: OAuthKind = {
   agentSummary:
     "Reads mail. Sends new mail, each message approved by the guardian. It cannot change, move or delete mail, and has no attachments, drafts, calendar or contacts.",
   adapter: outlook,
+  mailReader: outlookReader,
   address: OUTLOOK_ADDRESS,
   oldCalls: {
     "core:outlook_read": to("read"),

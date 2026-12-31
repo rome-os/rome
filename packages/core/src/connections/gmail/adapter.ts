@@ -1,8 +1,9 @@
 import { callerOf } from "../built-in-tool.js";
 import { newMail, newMessageOf } from "../mail-events.js";
+import type { MailReader } from "../mail-reader.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
-import { GMAIL_READ_SCOPE, Mailbox } from "./api.js";
+import { GMAIL_ADDRESS, GMAIL_READ_SCOPE, Mailbox } from "./api.js";
 import { gmailMail, readGmailRequest } from "./events.js";
 import { gmailPull } from "./pull.js";
 import { gmailTools } from "./tools.js";
@@ -16,15 +17,20 @@ export const gmail = (
   ...access,
   tools: () => gmailTools,
   events: () => [newMessageOf("Gmail")],
-  pulls: { granted: (scopes) => scopes.includes(GMAIL_READ_SCOPE) },
   followWhileBroken: (connectionId) => posted.followWhileBroken(connectionId, readGmailRequest),
   createClient(address, credential, connectionId) {
-    const mailbox = new Mailbox(address, credential.material.accessToken?.trim() ?? "");
+    const mailbox = new Mailbox(address, credential, connectionId);
     return {
       callTool: callerOf(gmailTools, mailbox),
-      pull: gmailPull(mailbox),
       followEvents: posted.follow("gmail", connectionId, newMail(gmailMail(mailbox, gatewayUrl))),
       close: mailbox.close,
     };
   },
 });
+
+export const gmailReader: MailReader = {
+  open: ({ connection, credential, scopes }) =>
+    scopes.includes(GMAIL_READ_SCOPE)
+      ? gmailPull(new Mailbox(GMAIL_ADDRESS, credential, connection))
+      : null,
+};

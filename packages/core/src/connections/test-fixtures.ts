@@ -262,7 +262,7 @@ export interface FakeActorState {
   stopCount: number;
 }
 
-export interface FakeActor extends Actor, Pick<ServiceClient, "pull"> {
+export interface FakeActor extends Actor {
   readonly state: FakeActorState;
 }
 
@@ -285,11 +285,6 @@ export function makeFakeActor(cred: Credential): FakeActor {
         state.invocations.push({ call, cred });
         return Effect.succeed({ ok: true });
       }),
-    pull: {
-      address: () => Effect.as(actor.invoke!({ operation: "pull" }), "me@x.io"),
-      list: () => Effect.as(actor.invoke!({ operation: "pull" }), { refs: [] }),
-      read: () => Effect.succeed([]),
-    },
     close: Effect.sync(() => {
       state.stopCount++;
     }),
