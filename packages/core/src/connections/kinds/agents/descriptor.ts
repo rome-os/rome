@@ -276,6 +276,9 @@ const poll = Effect.fnUntraced(function* (
 export const agentsMessagingAdapter = (client: AgentMessagingClient) =>
   messagingAdapter({
     whose: "rome",
+    // Today's behaviour, stated: chats wake on every message the platform
+    // delivers, and only the session reset is the guardian's to set.
+    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     features: ["attachments", "directChats"],
     createClient: () => ({
       attachments,
@@ -336,9 +339,6 @@ export function makeAgentsDescriptor(
     // The agent Rome Cloud assigned this Rome.
     accountIdOf: (record) => (typeof record.agentId === "string" && record.agentId) || null,
     grant: "cloud",
-    // Today's behaviour, stated: chats wake on every message the platform
-    // delivers, and only the session reset is the guardian's to set.
-    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: agentsScheme(client),
     capabilities: {
       messaging: agentsMessagingAdapter(client),

@@ -206,13 +206,13 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
     reviveProfile: (record) => reviveTelegramProfile(record),
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
     grant: "bot",
-    // Today's behaviour, stated: chats wake on every message the platform
-    // delivers, and only the session reset is the guardian's to set.
-    chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     auth: botScheme,
     capabilities: {
       messaging: messagingAdapter({
         whose: "rome",
+        // Today's behaviour, stated: chats wake on every message the platform
+        // delivers, and only the session reset is the guardian's to set.
+        chatRules: SESSION_RESET_ONLY_CHAT_RULES,
         features: ["attachments", "directChats"],
         createClient(cred) {
           const token = cred.material as { token: string };

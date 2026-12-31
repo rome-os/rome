@@ -1,4 +1,4 @@
-import { type AccountLink, MAIN_AGENT_ID } from "@rome/api-types/account-agents";
+import { MAIN_AGENT_ID } from "@rome/api-types/account-agents";
 import type { ThreadContext } from "@rome-os/app-runtime";
 import { accountLinkOf } from "../chats/connected-accounts/account-links.js";
 import type { ConnectionRegistry } from "../connections/index.js";
@@ -11,24 +11,22 @@ import { CONCIERGE_AGENT_ID, isConciergeAgent } from "../webchat/privacy.js";
 // sends to the platform, and a tool that needs a card says so in its answer,
 // so the Concierge says it in words instead (docs/architecture/concierge.md).
 
-/**
- * The agent that answers on an account of a kind of connection that takes
- * one: the Concierge, the guardian's, for one of Rome's own accounts of a kind
- * that asks for it, such as Rome's Slack app, and main for every other. Null
- * for a kind that takes no agent. The kind decides, and nobody picks.
- */
-export function agentOfKind(link: AccountLink | null, startsWithConcierge: boolean): string | null {
-  if (link === null) return null;
-  return startsWithConcierge && link === "own_account" ? CONCIERGE_AGENT_ID : MAIN_AGENT_ID;
-}
+/** The kinds of connection the guardian's Concierge answers on. */
+const CONCIERGE_ANSWERS_ON: ReadonlySet<string> = new Set(["slack_app", "discord_app"]);
 
-/** {@link agentOfKind} for each kind `registry` declares, read on each call. */
+/**
+ * The agent that answers on an account of each kind of connection: the
+ * Concierge on {@link CONCIERGE_ANSWERS_ON}, and main on every other. Null for
+ * a kind that takes no agent. Rome decides, and nobody picks.
+ */
 export function agentOfKindIn(
   registry: Pick<ConnectionRegistry, "getDescriptor"> | undefined,
 ): (kind: string) => string | null {
   const linkOf = accountLinkOf(registry);
-  return (kind) =>
-    agentOfKind(linkOf(kind), registry?.getDescriptor(kind)?.startsWithConcierge === true);
+  return (kind) => {
+    if (linkOf(kind) === null) return null;
+    return CONCIERGE_ANSWERS_ON.has(kind) ? CONCIERGE_AGENT_ID : MAIN_AGENT_ID;
+  };
 }
 
 /**

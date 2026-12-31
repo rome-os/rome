@@ -347,11 +347,6 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     // installation of it, whichever bot user a reinstall gives.
     knowsAgain: (recorded, signedIn) => !!recorded.teamId && recorded.teamId === signedIn.teamId,
     accountText: slackAppAccountText,
-    // A new workspace answers as the guardian's Concierge from its first
-    // message (docs/adrs/channels-and-connectors-are-one-connection.md).
-    startsWithConcierge: true,
-    // An official app offers no chat rules: every chat runs at the defaults.
-    chatRules: { offers: [] },
     grant: "bot",
     serviceId: "slack",
     agentSummary:
@@ -362,6 +357,8 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     capabilities: {
       messaging: messagingAdapter({
         whose: "rome",
+        // An official app offers no chat rules: every chat runs at the defaults.
+        chatRules: { offers: [] },
         features: ["reactions", "history", "chats", "directChats", "privateReplies"],
         createClient(cred, kit) {
           const material = materialOf(cred.material);

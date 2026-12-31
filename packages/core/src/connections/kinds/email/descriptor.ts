@@ -286,12 +286,12 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
     reviveProfile: (record) => reviveEmailProfile(record),
     accountIdOf: (record) => (typeof record.address === "string" && record.address) || null,
     grant: "inbox",
-    // Every email wakes the agent, and no rule is the guardian's to set.
-    chatRules: EMAIL_CHAT_RULES,
     auth: inboxScheme,
     capabilities: {
       messaging: messagingAdapter({
         whose: "rome",
+        // Every email wakes the agent, and no rule is the guardian's to set.
+        chatRules: EMAIL_CHAT_RULES,
         features: ["attachments"],
         createClient(cred, kit) {
           const material = cred.material as unknown as EmailInboxMaterial;

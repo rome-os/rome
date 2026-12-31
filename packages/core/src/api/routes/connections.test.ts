@@ -419,7 +419,6 @@ describe("GET /connections", () => {
       account: null,
       link: "own_account",
       status: null,
-      // A kind that declares no chat rules offers the session reset alone.
       chatRules: ["session.reset"],
       chatRuleDefaults: expect.objectContaining({
         activation: { mode: "all", botMessages: "all", whenOthersMentioned: "respond" },
@@ -430,9 +429,10 @@ describe("GET /connections", () => {
   it("lists the chat rules each kind offers, in the dashboard's order, and none for a kind with no chats", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     const telegram = makePasteTalkWithProfile();
-    telegram.descriptor.chatRules = { offers: ["session.reset", "enabled"] };
+    Object.assign(telegram.descriptor.capabilities.messaging!, {
+      chatRules: { offers: ["session.reset", "enabled"] },
+    });
     const discord = makeBotAll();
-    discord.descriptor.chatRules = { offers: [] };
     delete (discord.descriptor.capabilities as { messaging?: unknown }).messaging;
     registry.register(telegram.descriptor);
     registry.register(discord.descriptor);
@@ -1105,13 +1105,9 @@ describe("GET /connections accounts", () => {
       },
     });
     registry.register({ ...telegram.descriptor, connectionKind: "telegram" });
-    registry.register({
-      ...telegram.descriptor,
-      connectionKind: "concierge_bot",
-      startsWithConcierge: true,
-    });
+    registry.register({ ...telegram.descriptor, connectionKind: "slack_app" });
     const conn = await registry.connect("telegram");
-    const concierge = await registry.connect("concierge_bot");
+    const concierge = await registry.connect("slack_app");
     const channel = records.idOf(conn.id) as string;
 
     const { connections } = await (await makeApp(registry, { db }).request("/connections")).json();
