@@ -27,7 +27,6 @@ const CONTRACT = {
     romesOwnAccount: true,
     accountIdOf: true,
     knowsAgain: true,
-    oldCalls: true,
     accountText: true,
     capabilities: true,
     adapter: true,

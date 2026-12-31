@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { parseConnectionRequired } from "../connection-required.js";
-import { currentCallOf } from "../connection-layer/old-calls.js";
 import type { NotRun } from "../connection-layer/connections.js";
 import { mailAccount } from "../mail-test-account.js";
 
@@ -163,46 +162,6 @@ describe("Gmail tools", () => {
     await connect();
     // The profile read may take 30 seconds and the upload 150.
     expect(account.connectionActions.callMs("gmail:send")).toBeGreaterThan(180_000);
-  });
-
-  const saved = (name: string, args: Record<string, unknown>) =>
-    currentCallOf(
-      account.accounts,
-      (kind) => account.registry.getDescriptor(kind)?.oldCalls,
-      name,
-      args,
-    );
-
-  it("keeps a saved send that names only an address with that address", async () => {
-    await connect();
-    const from = "other@example.com";
-    const send = saved("core:gmail_send", { ...message, from });
-    expect(send).toEqual({ actionName: "gmail:send", account: from, args: { ...message, from } });
-    expect(await refused("send", send!.args, send!.account)).toMatchObject({
-      reason: "not_connected",
-      message: expect.stringContaining(from),
-    });
-    expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it("keeps a saved call with the connection it named, whatever address it gave", async () => {
-    await connect();
-    const { id: connectionId } = account.connection;
-    const alias = { ...message, from: "alias@example.com" };
-    expect(saved("core:gmail_send", { connectionId, ...alias })).toEqual({
-      actionName: "gmail:send",
-      account: FROM,
-      args: alias,
-    });
-    expect(saved("core:gmail_send", { connectionId: "gone", ...alias })).toBeUndefined();
-    const download = (id: string) =>
-      saved("core:gmail_download_attachment", { connectionId: id, ...FILE });
-    expect(download(connectionId)).toEqual({
-      actionName: "gmail:download",
-      account: FROM,
-      args: FILE,
-    });
-    expect(download("gone")).toBeUndefined();
   });
 
   it("takes a page that is no answer of Gmail's for no answer, not for mail that is not there", async () => {
