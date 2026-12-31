@@ -14,16 +14,15 @@ export const notion = (
 ): ServiceAdapter => ({
   ...access,
   // The renewed token comes without the id Rome knows the account by.
-  renewAccess: (address, credential) =>
-    Effect.map(access.renewAccess(address, credential), (renewed) => {
-      const { lasting } = credential.material;
+  renewAccess: (account) =>
+    Effect.map(access.renewAccess(account), (renewed) => {
+      const { lasting } = account.credential.material;
       return lasting ? { ...renewed, material: { ...renewed.material, lasting } } : renewed;
     }),
   tools: () => tools,
   events: () => [],
-  createClient: (address, credential) => {
+  createClient: ({ credential }) => {
     const workspace: Workspace = {
-      address,
       token: credential.material.accessToken?.trim() ?? "",
       closed: Deferred.makeUnsafe(),
     };

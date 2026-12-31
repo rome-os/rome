@@ -29,7 +29,7 @@ import {
 
 /** The Worker that holds Rome's Discord bot. Part of the product, so not
  *  configuration: there is one, for every Rome. */
-export const DISCORD_WORKER_ORIGIN = "https://discord.romeos.io";
+const DISCORD_WORKER_ORIGIN = "https://discord.romeos.io";
 
 const SNOWFLAKE = /^\d{1,20}$/;
 
@@ -108,11 +108,10 @@ export interface DiscordAppCloud {
   /** Stops a Discord account's direct messages coming to this Rome. Answers
    *  whether they came here. */
   removeUser(userId: string): Effect.Effect<{ removed: boolean }, DiscordAppError>;
-  /** One Discord REST call through the proxy at `address`, already validated.
+  /** One Discord REST call through the proxy, already validated.
    *  Discord's answer, or the proxy's refusal, comes back as it is. A call that
    *  was sent finishes even when its fiber is stopped: it may be a write. */
   api(
-    address: string,
     call: Omit<DiscordBrokerRequest, "version">,
   ): Effect.Effect<HttpResponse, DiscordAppCredentialRefused | NotSent | NoAnswer>;
   /** One GET of Discord's REST API as the bot, through the Worker's proxy, as
@@ -340,7 +339,7 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
       const search = query?.toString();
       return worker(`/v1/discord${route}${search ? `?${search}` : ""}`, "GET");
     },
-    api: Effect.fn("DiscordAppCloud.api")(function* (address, call) {
+    api: Effect.fn("DiscordAppCloud.api")(function* (call) {
       const token = yield* Effect.tryPromise({
         try: () => cloudBearer(),
         catch: (error) =>
@@ -350,7 +349,7 @@ export function romeCloudDiscordApp(fetchImpl: typeof fetch = globalThis.fetch):
           }),
       });
       if (!token) return yield* credentialRefusal("not_enrolled", 0);
-      const url = new URL(`/v1/discord${call.endpoint}`, address);
+      const url = new URL(`/v1/discord${call.endpoint}`, DISCORD_WORKER_ORIGIN);
       for (const [name, value] of call.query) url.searchParams.append(name, value);
       const hasBody = call.body !== null && call.body !== undefined;
       const answer = yield* exchange(

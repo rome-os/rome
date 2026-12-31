@@ -236,14 +236,14 @@ function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
   return {
     requestAccess: throughRomeCloud(makeSlackAppSetup(deps)),
     // A workspace the Worker let go needs the same sign-in again.
-    renewAccess: (_address, credential) => guardianOnly(credential),
+    renewAccess: guardianOnly,
     // The Worker revokes the workspace's token at Slack and lets go of it, so
     // another Rome may connect it; the other workspaces stay. Removing the app
     // in Slack does neither on the instance's side, so a fix through the same
     // sign-in returns the same connection. A grant from before the Worker
     // also holds a token of its own, revoked here at Slack; the token goes
     // with the grant whatever Slack answers.
-    revokeAccess: Effect.fnUntraced(function* (_address, { material }) {
+    revokeAccess: Effect.fnUntraced(function* ({ credential: { material } }) {
       const legacy = legacyBotToken(material);
       if (legacy) {
         const failed = yield* Effect.promise((signal) =>
@@ -264,7 +264,7 @@ function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
     }),
     tools: () => slackTools,
     events: () => [],
-    createClient(_address, credential) {
+    createClient({ credential }) {
       const material = materialOf(credential.material);
       if (!material)
         return {
@@ -312,8 +312,6 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     agentSummary:
       "Reads channels and threads and sends messages as Rome's own Slack app, only in the channels it was added to and its direct messages.",
     adapter: slackServiceAdapter(deps),
-    // Reached through the Worker, which holds the workspace's token.
-    address: "https://slack.com/api",
   };
 }
 

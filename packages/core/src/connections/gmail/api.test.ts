@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { oauthDescriptor } from "../oauth/test-descriptor.js";
-import { acting } from "../test-fixtures.js";
+import { heldAccount, acting } from "../test-fixtures.js";
 
 const FROM = "guardian@example.com";
 const message = {
@@ -13,12 +13,10 @@ const message = {
 const open = () =>
   acting(
     oauthDescriptor("google").adapter!.createClient(
-      "https://gmail.googleapis.com",
-      {
+      heldAccount({
         material: { accessToken: "test-token" },
         expiresAt: "never",
-      },
-      "c1",
+      }),
     ),
   );
 const refused = { isError: true };

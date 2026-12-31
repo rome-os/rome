@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "@rstest/core";
 import { Effect } from "effect";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
 import { settled } from "../../actor/messaging-client.js";
-import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
+import { heldAccount, fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import {
   type CardActionEvent,
@@ -177,7 +177,7 @@ describe("where the tools reach an app", () => {
     { kept: undefined, reached: "https://open.feishu.cn" },
   ])("credential $kept: $reached", ({ kept, reached }) => {
     const asked: string[] = [];
-    const { adapter, address } = createFeishuDescriptor({
+    const { adapter } = createFeishuDescriptor({
       chatSettings: {} as never,
       listAgents: () => [],
       requestAs: (to) => {
@@ -186,12 +186,10 @@ describe("where the tools reach an app", () => {
       },
     });
     adapter!.createClient(
-      address as string,
-      {
+      heldAccount({
         material: { appId: "cli_a", appSecret: "synthetic-only", ...(kept && { domain: kept }) },
         expiresAt: "never",
-      },
-      "c1",
+      }),
     );
     expect(asked).toEqual([reached]);
   });

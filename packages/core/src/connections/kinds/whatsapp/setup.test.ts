@@ -159,7 +159,7 @@ describe("WhatsApp setup discovery", () => {
       // Never reached: no phone scans the QR in the discovery test,
       // so the setup never grants. Present only to satisfy SetupRegistry.
       giveGrant: async () => ({ id: "conn-wa" }) as unknown as Connection,
-      grantsOf: async () => [],
+      heldOf: async () => [],
       inGroup: (_kind, work) => work(),
       admitSetup: async () => ({ admitted: true }),
     };

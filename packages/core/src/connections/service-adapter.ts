@@ -5,38 +5,29 @@
 import { Data, Effect } from "effect";
 import type { CredentialRejected, NotTakenBack, RenewalUnavailable } from "./errors.js";
 import type { SetupFn } from "./setup/types.js";
-import type { Credential, OperationDescriptor } from "./types.js";
+import type { Credential, Held, OperationDescriptor } from "./types.js";
 
-/** The adapter of one service. An address says where the service is, such as
- *  `https://api.example.com` or `https://acme.example.com`, and a credential is
- *  the access Rome has there. It knows no account and keeps nothing. */
+/** The adapter of one service. It keeps nothing: each use hands it the account whole. */
 export interface ServiceAdapter {
   /** Asks the service for access, through forms, views and pages where the
    *  person has a part in it. Making the connection is left to the layer above. */
   requestAccess: SetupFn;
   /** A new credential without the person. */
-  renewAccess(
-    address: string,
-    credential: Credential,
-  ): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
+  renewAccess(account: Held): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
   /** Has the service end the access. Absent where Rome cannot. */
-  revokeAccess?(address: string, credential: Credential): Effect.Effect<void, NotTakenBack>;
+  revokeAccess?(account: Held): Effect.Effect<void, NotTakenBack>;
   /** What a connection can do, known also while it needs a new sign-in. The
    *  connections of one service differ only where the service gives its tools itself. */
   tools(connectionId: string): readonly ServiceTool[];
   /** What can happen at the service. */
   events(): readonly ServiceEventType[];
-  /** A client that uses `credential` until it is closed. `connectionId` tells the
-   *  connections of one service apart where the service itself has to, such as in
-   *  the URL it posts events to. */
-  createClient(address: string, credential: Credential, connectionId: string): ServiceClient;
-  /** `ServiceClient.followEvents` while the connection has no client, as when it needs a new
-   *  sign-in: it takes what the service sends by itself, and asks the service nothing. Absent
-   *  where nothing comes without a sign-in, as for a service that Rome polls. */
-  followWhileBroken?(connectionId: string): ServiceClient["followEvents"];
+  /** A client for the account's calls and events, until it is closed. A renewed credential
+   *  takes another. While the account is broken only `followEvents` is used: it takes what the
+   *  service sends by itself, and asks the service nothing. */
+  createClient(account: Held): ServiceClient;
 }
 
-/** Calls the service for one connection. A renewed credential takes another. */
+/** Calls the service for one connection. */
 export interface ServiceClient {
   callTool(
     name: string,

@@ -47,6 +47,7 @@ function bank() {
     account: name,
     scopes: ["move"],
     tools,
+    receiveEvents: () => Effect.never,
     callTool: async (tool, args) => {
       calls.push({ from: name, name: tool, args });
       return { content: [{ type: "text", text: "done" }] };

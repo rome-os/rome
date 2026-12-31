@@ -15,6 +15,7 @@ import {
 } from "../identity/application/account-codes.js";
 import { createIdentity } from "../identity/identity.js";
 import { createTestDb } from "./db.js";
+import { heldAccount } from "../connections/test-fixtures.js";
 
 it.each([
   ["read_channel", {}],
@@ -42,12 +43,10 @@ it.each([
       readBack: accountCodeReadBack({ codes }).messages,
     });
     const client = adapter!.createClient(
-      "https://slack.com/api",
-      {
+      heldAccount({
         material: { teamId: "T_A", botUserId: "U_BOT", depositKey: "key" },
         expiresAt: "never",
-      },
-      "c1",
+      }),
     );
 
     const page = await Effect.runPromise(client.callTool(tool, { channel: "C1", ...args }));

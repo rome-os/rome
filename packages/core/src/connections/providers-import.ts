@@ -99,7 +99,7 @@ export async function importProviderBundle(
   if (!registry.isRegistered(provider)) return false;
   let access: Awaited<ReturnType<typeof accessFromBundle>>;
   try {
-    access = await accessFromBundle(provider, bundle, person, () => registry.grantsOf(provider));
+    access = await accessFromBundle(provider, bundle, person, () => registry.heldOf(provider));
   } catch (error) {
     if (!opts.signIn) throw error;
     // The person is signed in to Rome all the same.

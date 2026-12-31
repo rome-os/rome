@@ -102,6 +102,21 @@ export interface Account extends Partial<ProfileDisplay> {
   name: string;
 }
 
+/** An account Rome has. The connection layer hands it back whole with each use. */
+export interface Held {
+  readonly connection: ConnectionId;
+  readonly credential: Credential;
+  /** One that no sign-in ever named has no id and goes by the service's name. */
+  readonly account: Account;
+  /** Nobody signs in to the account, so the service has no second one. */
+  readonly noSignIn?: true;
+  /** It needs a new sign-in. */
+  readonly broken: boolean;
+  /** The address the person gave, for a service they added. It may hold a key, so only its
+   *  host is shown. */
+  readonly address?: string;
+}
+
 /** What a builder supplies per grant. */
 export interface AuthScheme {
   /**
@@ -120,7 +135,7 @@ export interface AuthScheme {
    *  (`guardianOnly` in schemes.ts). `RenewalUnavailable`, like a throw, says
    *  nothing about the credential: it is retried and the grant is kept. An
    *  interrupt ends it when its time is up. */
-  renew(cred: Credential): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
+  renew(account: Held): Effect.Effect<Credential, CredentialRejected | RenewalUnavailable>;
 }
 
 /** A live capability can remain unlocked while its provider transport is
@@ -156,6 +171,8 @@ export interface Connection {
   readonly noSignIn?: true;
   /** What its sign-in allowed, for a service that says. Kept while broken. */
   readonly scopes?: readonly string[];
+  /** Where the service is, for one the person added. */
+  readonly host?: string;
   /** When it was made. A disconnect ends it, and connecting again makes another. */
   readonly createdAt: Date;
   grantState(): GrantState;
@@ -303,8 +320,6 @@ export type ConnectionDescriptor = KindDeclaration &
          *  Never changes, as routines store it. Two kinds that reach one service
          *  have the same one. */
         serviceId: string;
-        /** Where that service is reached, or how the account says it. */
-        address: string | ((account: Account | undefined) => string);
         auth?: undefined;
       }
     | {
@@ -313,7 +328,6 @@ export type ConnectionDescriptor = KindDeclaration &
         auth: AuthScheme;
         adapter?: undefined;
         serviceId?: undefined;
-        address?: undefined;
       }
   );
 
@@ -330,7 +344,7 @@ interface KindDeclaration {
   /**
    * Take back at the platform what the grant gave, when the guardian
    * disconnects: revoke a token, release a binding. It runs before the
-   * connection is deleted, with the grant's material, and only for
+   * connection is deleted, and only for
    * a disconnect the guardian asked for, never when a grant degrades. A
    * failure of the last try does not stop the disconnect: the
    * connection still ends, and the reason comes back to the guardian, since
@@ -342,7 +356,7 @@ interface KindDeclaration {
    * or the delete follows, so an interrupted run must change nothing more at
    * the platform.
    */
-  onDisconnect?(grant: { material: SecretRecord }): Effect.Effect<void, NotTakenBack>;
+  onDisconnect?(account: Held): Effect.Effect<void, NotTakenBack>;
   /** Present for a service the person added by its address, with the one part
    *  of the address that may be shown. Rome offers it nowhere, so nothing lists
    *  it while it has no connection. */

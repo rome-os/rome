@@ -69,11 +69,10 @@ function rome() {
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
     label: "Forge",
-    address: "https://forge.example",
     serviceId: "forge",
     adapter: {
       requestAccess: () => Effect.never,
-      renewAccess: (_address, credential) => Effect.suspend(() => service.renew(credential)),
+      renewAccess: ({ credential }) => Effect.suspend(() => service.renew(credential)),
       revokeAccess: () => Effect.sync(() => void steps.push("access taken back")),
       tools: () => [],
       events: () => [
@@ -89,13 +88,14 @@ function rome() {
           isOf: ({ repo }, args) => repo === args.repo,
         },
       ],
-      createClient: (_address, { material }, connectionId) => ({
+      createClient: ({ credential: { material }, connection: connectionId, broken }) => ({
         callTool: () => Effect.die("not called"),
         followEvents: (ask) =>
           Effect.suspend(() => {
-            const run = { ...ask, token: material.token, connectionId, over: false };
+            const token = broken ? "none" : material.token;
+            const run = { ...ask, token, connectionId, over: false };
             runs.push(run);
-            return service.follow(run).pipe(
+            return (broken ? Effect.never : service.follow(run)).pipe(
               Effect.ensuring(
                 Effect.sync(() => {
                   run.over = true;
@@ -105,12 +105,6 @@ function rome() {
           }),
         close: Effect.void,
       }),
-      followWhileBroken: (connectionId) => (ask) =>
-        Effect.suspend(() => {
-          const run = { ...ask, token: "none", connectionId, over: false };
-          runs.push(run);
-          return Effect.never.pipe(Effect.ensuring(Effect.sync(() => void (run.over = true))));
-        }),
     },
   };
   const store = new EventSubscriptionsRepository(db);

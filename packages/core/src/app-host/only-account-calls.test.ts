@@ -28,11 +28,10 @@ const forge: ConnectionDescriptor = {
   agentSummary: "A service for tests.",
   needsRomeCloud: false,
   label: "Forge",
-  address: "https://forge.example",
   serviceId: "forge",
   adapter: {
     requestAccess: () => Effect.never,
-    renewAccess: (_address, credential) => Effect.succeed(credential),
+    renewAccess: ({ credential }) => Effect.succeed(credential),
     revokeAccess: () => Effect.void,
     tools: () => [],
     events: () => [],

@@ -8,5 +8,4 @@ export const gmailKind: OAuthKind = {
     "Reads mail and downloads attachments. Sends mail, each message approved by the guardian. It cannot change, delete or label mail, and has no drafts.",
   adapter: gmail,
   mailReader: gmailReader,
-  address: GMAIL_ADDRESS,
 };

@@ -21,7 +21,7 @@ import type { ConnectionRegistry } from "./registry.js";
 import type { ServiceAdapter, ServiceTool } from "./service-adapter.js";
 import { askUntil } from "./setup/ask-until.js";
 import type { SetupContext, SetupGrant, SetupInteraction } from "./setup/types.js";
-import type { ConnectionDescriptor, Account, Credential } from "./types.js";
+import type { ConnectionDescriptor, Credential } from "./types.js";
 
 const log = createLogger("connections");
 
@@ -217,7 +217,7 @@ export class RomeAddedServices implements AddedServices {
   registerAll(): void {
     for (const { id } of this.deps.db.select({ id: addedServices.id }).from(addedServices).all()) {
       const address = oldestAddress(this.#record(id));
-      if (address) this.deps.registry.register(this.#describe(id, new URL(address)));
+      if (address) this.#register(id, new URL(address));
     }
   }
 
@@ -394,7 +394,7 @@ export class RomeAddedServices implements AddedServices {
     trying.tries++;
     if (name !== undefined) trying.name = name;
     this.#trying.set(id, trying);
-    if (!this.deps.registry.isRegistered(id)) this.deps.registry.register(this.#describe(id, url));
+    if (!this.deps.registry.isRegistered(id)) this.#register(id, url);
     let released = false;
     return () => {
       if (released) return;
@@ -499,20 +499,22 @@ export class RomeAddedServices implements AddedServices {
     );
   }
 
+  #register(id: string, url: URL): void {
+    this.deps.registry.register(this.#describe(id, url), {
+      addressOf: (connectionId) => this.#record(id)?.accounts.get(connectionId)?.address,
+    });
+  }
+
   /** The kind of `id`, which reaches `url` until its record says otherwise. */
   #describe(id: string, url: URL): ConnectionDescriptor {
     const { access, registry } = this.deps;
     const record = () => this.#record(id);
     const firstAddress = () => oldestAddress(record()) ?? url.href;
-    const addressOf = (account: Account | undefined) => {
-      const its = registry.find(id).find((each) => each.account?.name === account?.name);
-      return (its && record()?.accounts.get(its.id)?.address) ?? firstAddress();
-    };
     const connect = Effect.fnUntraced(
       { self: this },
       function* (interact: SetupInteraction, ctx: SetupContext) {
         const renewed = registry.find(id).find((each) => each.id === ctx.connectionId);
-        const kept = renewed ? addressOf(renewed.account) : firstAddress();
+        const kept = record()?.accounts.get(ctx.connectionId ?? "")?.address ?? firstAddress();
         const address = ctx.address ?? kept;
         yield* Effect.acquireRelease(
           Effect.sync(() => this.#try(id, new URL(address))),
@@ -563,7 +565,6 @@ export class RomeAddedServices implements AddedServices {
         return record()?.name ?? url.host;
       },
       finishesOn: "web",
-      address: addressOf,
       adapter: access.adapterOf({
         requestAccess: connect,
         tools: (connectionId) => record()?.accounts.get(connectionId)?.tools ?? [],

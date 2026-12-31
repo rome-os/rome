@@ -7,6 +7,7 @@ import type { Credential } from "../types.js";
 import { renewAccess } from "./credential.js";
 import { signIn } from "./sign-in.js";
 import { type StandInMcpServer, standInMcpServer, type StandInOptions } from "./stand-in-server.js";
+import { heldAccount } from "../test-fixtures.js";
 
 const RETURN_TO = "https://rome.test/callback";
 // Rome's web server replaces the global `Response`, and does so here too.
@@ -82,7 +83,7 @@ async function failureOf(who: ReturnType<typeof person>, address?: string) {
 }
 
 const renewed = (credential: Credential) =>
-  Effect.runPromise(Effect.result(renewAccess(server.address, credential)));
+  Effect.runPromise(Effect.result(renewAccess(heldAccount(credential))));
 
 describe("a server without a sign-in", () => {
   it("connects at once, with its tools", async () => {

@@ -13,6 +13,7 @@ import type { CredentialRejected } from "./errors.js";
 import type { NotSent } from "./http-call.js";
 import { accountUrlOf, type MailboxAnswer, type MailboxDelivery } from "./mailbox.js";
 import type { EventSource, NoAnswer, Progress, ServiceClient } from "./service-adapter.js";
+import type { Held } from "./types.js";
 
 const log = createLogger("posted-events");
 
@@ -201,9 +202,10 @@ export class PostedEvents {
   /** `ServiceClient.followEvents` of a connection of `service`. */
   follow<Data>(
     service: string,
-    connectionId: string,
+    { connection: connectionId, broken }: Pick<Held, "connection" | "broken">,
     { read, sync }: PostingService<Data>,
   ): ServiceClient["followEvents"] {
+    if (broken) return this.#receiveOnly(connectionId, read);
     const urlNow = Effect.promise(async () => {
       const mailbox = await this.deps.mailboxUrl();
       return mailbox && accountUrlOf(mailbox, service);
@@ -306,9 +308,9 @@ export class PostedEvents {
       }).pipe(Effect.scoped);
   }
 
-  /** `ServiceAdapter.followWhileBroken` of a service whose requests `read` reads. What only says
-   *  that something is new is noted, so that `follow` reads it once there is a sign-in. */
-  followWhileBroken<Data>(
+  /** {@link follow} of an account whose sign-in is broken: it takes the requests `read` reads.
+   *  What only says that something is new is noted, and is read once there is a sign-in. */
+  #receiveOnly<Data>(
     connectionId: string,
     read: ReadWebhookRequest<Data>,
   ): ServiceClient["followEvents"] {

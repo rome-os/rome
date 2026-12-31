@@ -27,10 +27,10 @@ import { randomUUID } from "node:crypto";
 import { platformOf } from "@rome/api-types/platform";
 import type { AddedServices } from "../added-services.js";
 import type { ConnectOrigin } from "../connect-origins.js";
-import type { GiveGrantOptions, HeldGrant, SetupAdmission } from "../registry.js";
+import type { GiveGrantOptions, SetupAdmission } from "../registry.js";
 import { accessOf } from "../access.js";
 import type { MessagingAdapter } from "../messaging/adapter.js";
-import type { Account, Connection, ConnectionDescriptor, Credential } from "../types.js";
+import type { Account, Connection, ConnectionDescriptor, Credential, Held } from "../types.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
 import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from "./types.js";
 
@@ -50,7 +50,7 @@ export interface SetupRegistry {
     opts?: GiveGrantOptions,
   ): Promise<Connection>;
   /** What each connection of the kind holds. */
-  grantsOf(connectionKind: string): Promise<readonly HeldGrant[]>;
+  heldOf(connectionKind: string): Promise<readonly Held[]>;
   /** Runs `work` as a turn of the mailbox of `connectionKind`'s group. */
   inGroup<T>(connectionKind: string, work: () => Promise<T>): Promise<T>;
   /** In a turn: whether the connection a setup for `target` grants into
@@ -252,8 +252,8 @@ export class SetupManager {
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
       ...(opts.address ? { address: opts.address } : {}),
       held: async () => {
-        const accounts = await this.#deps.registry.grantsOf(target.connectionKind);
-        const isFixed = (it: HeldGrant) => it.connectionId === target.connectionId;
+        const accounts = await this.#deps.registry.heldOf(target.connectionKind);
+        const isFixed = (it: Held) => it.connection === target.connectionId;
         return [...accounts.filter(isFixed), ...accounts.filter((it) => !isFixed(it))];
       },
     });

@@ -259,7 +259,7 @@ describe("Telegram-user setup discovery", () => {
       // Never reached in this test: the login parks at the code prompt and never
       // grants. Present only to satisfy SetupRegistry.
       giveGrant: async () => ({ id: "conn-tgu" }) as unknown as Connection,
-      grantsOf: async () => [],
+      heldOf: async () => [],
       inGroup: (_kind, work) => work(),
       admitSetup: async () => ({ admitted: true }),
     };

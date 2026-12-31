@@ -91,11 +91,11 @@ const browserOf = (material: SecretRecord): string | null => material.browser ??
  */
 export function linkedinSessionScheme(browsers: LinkedInBrowsers): AuthScheme {
   return {
-    renew: (cred) =>
-      whoami(browsers.runOn(browserOf(cred.material))).pipe(
-        Effect.as(cred),
+    renew: ({ credential }) =>
+      whoami(browsers.runOn(browserOf(credential.material))).pipe(
+        Effect.as(credential),
         Effect.catch((error) =>
-          error instanceof OpencliAuthError ? guardianOnly(cred) : Effect.succeed(cred),
+          error instanceof OpencliAuthError ? guardianOnly() : Effect.succeed(credential),
         ),
       ),
   };
@@ -149,7 +149,7 @@ export function makeLinkedInSetup(deps: {
     const accounts = promised(() => ctx.held());
     const browsersInUse = Effect.map(
       accounts,
-      (held) => new Set(held.flatMap(({ material }) => browserOf(material) ?? [])),
+      (held) => new Set(held.flatMap(({ credential }) => browserOf(credential.material) ?? [])),
     );
     const signIn = Effect.fnUntraced(function* (browser: LinkedInBrowser) {
       const found = yield* ctx.step("probe-session", call(probe(browser)));
@@ -176,8 +176,8 @@ export function makeLinkedInSetup(deps: {
 
     let browserId: string | null = null;
     const held = yield* accounts;
-    const fixed = held.find(({ connectionId }) => connectionId === ctx.connectionId);
-    if (fixed) browserId = browserOf(fixed.material);
+    const fixed = held.find(({ connection }) => connection === ctx.connectionId);
+    if (fixed) browserId = browserOf(fixed.credential.material);
     else if (held.length > 0) browserId = randomUUID();
     // Runs after the browsers opened below have closed.
     yield* Effect.addFinalizer(() =>
@@ -265,8 +265,8 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
     finishesOn: "web",
     auth: sessionScheme,
     // Rome's own browser stays as it is, and so does the sign-in in it.
-    onDisconnect: ({ material }) => {
-      const browser = browserOf(material);
+    onDisconnect: ({ credential }) => {
+      const browser = browserOf(credential.material);
       return browser === null
         ? Effect.void
         : Effect.mapError(

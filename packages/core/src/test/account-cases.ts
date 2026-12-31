@@ -88,7 +88,7 @@ export interface AccountCase {
   kind: string;
   descriptor(
     platform: Platform,
-    registry: Pick<ConnectionRegistry, "get" | "grantsOf">,
+    registry: Pick<ConnectionRegistry, "get" | "heldOf">,
   ): ConnectionDescriptor;
   /** What a chat app is registered with beside its descriptor. Its client never
    *  starts here, so it has nothing to reach its platform with. */

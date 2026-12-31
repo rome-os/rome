@@ -33,7 +33,6 @@ import {
   githubAppSettings,
   withGithubAppInstall,
 } from "../../connections/github-app/install.js";
-import { addressOf } from "../../connections/access.js";
 import { lacksPermission } from "../../connections/held-connections.js";
 import type { NotionPages } from "../../connections/notion/pages.js";
 import {
@@ -278,10 +277,10 @@ function buildConnectionView(
     connectionKind: conn.connectionKind,
     label: conn.label,
     kindLabel: registry.getDescriptor(conn.connectionKind)?.label ?? conn.connectionKind,
-    ...(descriptor?.added && descriptor.adapter
+    ...(descriptor?.added
       ? {
           host: descriptor.added.host,
-          accountHost: new URL(addressOf(descriptor, conn.account)).host,
+          accountHost: conn.host ?? descriptor.added.host,
           about: { lines: [...descriptor.added.lets] },
         }
       : {}),

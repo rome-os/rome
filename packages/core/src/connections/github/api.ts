@@ -13,7 +13,7 @@ import type { PostedEvents } from "../posted-events.js";
 import type { NoAnswer, ServiceAdapter } from "../service-adapter.js";
 import type { Credential } from "../types.js";
 import { GITHUB_EVENTS, keyOf, targetOf } from "./events.js";
-import { followGithub, readGithubRequest } from "./follow.js";
+import { followGithub } from "./follow.js";
 import type { AskGithub } from "./webhooks.js";
 
 // Under the 65 seconds a caller waits for a tool (CALL_TIMEOUT_MS).
@@ -23,29 +23,29 @@ const CONFIRM_TIMEOUT_MS = 10_000;
 // A subscribe waits 30 seconds, and lists the webhooks before it changes one.
 const WEBHOOK_TIMEOUT_MS = 10_000;
 
-/** GitHub's API, and the token of the account that uses it. */
+const GITHUB_API = "https://api.github.com";
+
+/** The account that uses GitHub's API. */
 interface Api {
-  address: string;
   token: string;
 }
 
-const apiOf = (address: string, credential: Credential): Api => ({
-  address,
+const apiOf = (credential: Credential): Api => ({
   token: credential.material.accessToken?.trim() ?? "",
 });
 
 /** Where a call goes, or why it may not: GitHub's token goes only to github.com
  *  and its subdomains. */
-function endpointOf({ address }: Api, { path, host }: HttpCall): URL | string {
+function endpointOf({ path, host }: HttpCall): URL | string {
   if (!path.startsWith("/")) return `path must begin with "/"; got "${path}".`;
-  const text = `${host === undefined ? address : `https://${host}`}${path}`;
+  const text = `${host === undefined ? GITHUB_API : `https://${host}`}${path}`;
   if (!URL.canParse(text)) return `"${text}" is not a valid URL.`;
   const url = new URL(text);
   // `host` has the port, and a login in the address would never be sent.
   const isGithub = url.host === "github.com" || url.host.endsWith(".github.com");
   return isGithub && !url.username && !url.password
     ? url
-    : `"${host ?? address}" is not a GitHub host.`;
+    : `"${host ?? GITHUB_API}" is not a GitHub host.`;
 }
 
 /** Whether GitHub refused the token itself. Its other 401s are about the
@@ -71,11 +71,11 @@ const send = (url: URL, call: HttpCall, { token }: Api, timeoutMs: number) =>
 
 /** Asks GitHub whether it still takes a token that cannot be renewed. GitHub may
  *  refuse a good token for a moment, and only the guardian can replace this one. */
-const confirm = Effect.fnUntraced(function* (address: string, credential: Credential) {
+const confirm = Effect.fnUntraced(function* (credential: Credential) {
   const answer = yield* send(
-    new URL("/user", address),
+    new URL("/user", GITHUB_API),
     { path: "/user", method: "GET" },
-    apiOf(address, credential),
+    apiOf(credential),
     CONFIRM_TIMEOUT_MS,
   ).pipe(
     Effect.mapError(
@@ -111,7 +111,7 @@ const call = defineTool({
   input: httpCallSchema,
   run: Effect.fnUntraced(function* (api: Api, input) {
     if (!api.token) return toolError("The GitHub connection has no token. Reconnect GitHub.");
-    const url = endpointOf(api, input);
+    const url = endpointOf(input);
     if (typeof url === "string") return toolError(`Refusing to proxy: ${url}`);
     // It would make the call as another account.
     if (Object.keys(input.headers ?? {}).some((name) => name.toLowerCase() === "authorization"))
@@ -134,7 +134,7 @@ const tools = [call];
 const askWith =
   (api: Api) =>
   (call: HttpCall): ReturnType<AskGithub<CredentialRejected | NoAnswer | NotSent>> =>
-    send(new URL(call.path, api.address), call, api, WEBHOOK_TIMEOUT_MS).pipe(
+    send(new URL(call.path, GITHUB_API), call, api, WEBHOOK_TIMEOUT_MS).pipe(
       Effect.flatMap((answer) =>
         refusesToken(answer) ? Effect.fail(rejected(answer)) : Effect.succeed(answer),
       ),
@@ -151,27 +151,26 @@ export const github = (
   const shared = sharedFollows();
   return {
     ...access,
-    renewAccess: (address, credential) =>
-      credential.expiresAt === "never" && !credential.material.refreshToken
-        ? confirm(address, credential)
-        : access.renewAccess(address, credential),
+    renewAccess: (account) =>
+      account.credential.expiresAt === "never" && !account.credential.material.refreshToken
+        ? confirm(account.credential)
+        : access.renewAccess(account),
     tools: () => tools,
     events: () => GITHUB_EVENTS,
-    followWhileBroken: (connectionId) => posted.followWhileBroken(connectionId, readGithubRequest),
-    createClient(address, credential, connectionId) {
-      const api = apiOf(address, credential);
+    createClient(account) {
+      const api = apiOf(account.credential);
       return {
         callTool: callerOf(tools, api),
         followEvents: posted.follow(
           "github",
-          connectionId,
+          account,
           followGithub(
             askWith(api),
             () => posted.connectionsTo("github"),
             gatewayUrl
               ? shared(githubGateway(gatewayUrl, api.token), (repo) =>
                   posted
-                    .wantedBeside("github_app", connectionId)
+                    .wantedBeside("github_app", account.connection)
                     .some((source) => keyOf(targetOf(source)) === keyOf({ repo })),
                 )
               : undefined,

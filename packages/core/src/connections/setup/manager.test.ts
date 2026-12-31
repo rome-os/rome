@@ -15,7 +15,13 @@ import { GrantNotWanted } from "../errors.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { guardianOnly } from "../schemes.js";
-import { makePasteTalk, signsIn, takesBackWith, uncheckedAdapter } from "../test-fixtures.js";
+import {
+  heldAccount,
+  makePasteTalk,
+  signsIn,
+  takesBackWith,
+  uncheckedAdapter,
+} from "../test-fixtures.js";
 import type { Connection, ConnectionDescriptor, Credential, Account } from "../types.js";
 import { NoSetupError, SetupManager, SetupRefusedError, type SetupRegistry } from "./manager.js";
 import { startConnectionSetup } from "./start.js";
@@ -98,7 +104,7 @@ function fakeRegistry(
         ? { admitted: true }
         : { admitted: false, why: "gone" };
     },
-    grantsOf: async () => [],
+    heldOf: async () => [],
     inGroup: (_kind, work) => {
       const turn = turns.then(work);
       turns = turn.catch(() => {});
@@ -178,12 +184,13 @@ describe("SetupManager", () => {
     const { registry } = fakeRegistry(
       (interact, ctx) =>
         Effect.gen(function* () {
-          seen = (yield* promised(() => ctx.held())).map(({ connectionId }) => connectionId);
+          seen = (yield* promised(() => ctx.held())).map(({ connection }) => connection);
           return yield* discordSetup(interact, ctx);
         }),
       seed,
     );
-    registry.grantsOf = async () => seed.map(({ id }) => ({ connectionId: id, material: {} }));
+    registry.heldOf = async () =>
+      seed.map(({ id }) => heldAccount({ material: {}, expiresAt: "never" }, { connection: id }));
     await new SetupManager({ registry }).start({ connectionKind: "discord", connectionId: "two" });
     await expect.poll(() => seen).toEqual(["two", "one"]);
   });

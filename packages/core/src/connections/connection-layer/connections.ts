@@ -166,8 +166,9 @@ export interface HeldConnection extends ConnectionRef {
   ) => Promise<ToolResult>;
   /** Absent while it needs reconnecting. */
   followEvents?: ServiceClient["followEvents"];
-  /** For when `followEvents` is absent. See `ServiceAdapter.followWhileBroken`. */
-  followWhileBroken?: ServiceClient["followEvents"];
+  /** Takes what the service sends by itself, and asks it nothing: for while `followEvents` is
+   *  absent, or its sign-in was just refused. */
+  receiveEvents: ServiceClient["followEvents"];
 }
 
 /** The connections Rome has, and the services it knows. */

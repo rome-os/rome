@@ -7,8 +7,7 @@ import type { MailReader } from "../mail-reader.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import type { SetupInteraction } from "../setup/types.js";
-import type { HeldGrant } from "../registry.js";
-import type { Account, ConnectionDescriptor, Credential } from "../types.js";
+import type { Account, ConnectionDescriptor, Credential, Held } from "../types.js";
 
 export interface OAuthKind {
   /** What the sign-in gives, for a provider that says more of the account or the
@@ -29,8 +28,6 @@ export interface OAuthKind {
   ): ServiceAdapter;
   /** Reads the mail of its accounts, for a service that keeps mail. */
   mailReader?: MailReader;
-  /** Where it is reached (`ConnectionDescriptor.address`). */
-  address: NonNullable<ConnectionDescriptor["address"]>;
 }
 
 /** What Rome Cloud hands over of a sign-in. */
@@ -41,7 +38,7 @@ export interface SignedIn {
   /** What Rome Cloud keeps of the provider's own answer, if anything. */
   answer?: unknown;
   /** The accounts of the provider Rome has. */
-  held(): Promise<readonly HeldGrant[]>;
+  held(): Promise<readonly Held[]>;
 }
 
 const field = z.string().min(1).optional();

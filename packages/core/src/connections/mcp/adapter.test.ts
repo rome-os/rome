@@ -8,6 +8,7 @@ import { NoAnswer, type ServiceClient } from "../service-adapter.js";
 import { keyCredential } from "./credential.js";
 import { remoteMcp } from "./adapter.js";
 import { type StandInMcpServer, standInMcpServer } from "./stand-in-server.js";
+import { heldAccount } from "../test-fixtures.js";
 
 let server: StandInMcpServer;
 let client: ServiceClient;
@@ -15,7 +16,7 @@ const open = (key?: string) =>
   remoteMcp({
     requestAccess: () => Effect.die("not used"),
     tools: () => server.tools,
-  }).createClient(`${server.address}?key=secret`, keyCredential(key), "c1");
+  }).createClient(heldAccount(keyCredential(key), { address: `${server.address}?key=secret` }));
 
 beforeEach(async () => {
   server = await standInMcpServer();

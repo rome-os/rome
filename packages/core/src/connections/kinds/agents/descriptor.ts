@@ -155,11 +155,11 @@ function agentsScheme(client: AgentMessagingClient): AuthScheme {
     // The instance token is the real credential and Cloud renews nothing here.
     // A token Cloud still refuses needs the guardian, so renewal only confirms
     // it works; returning it unchanged would rebuild a client that faults again.
-    renew: (cred) =>
+    renew: ({ credential }) =>
       promised(() => client.agents()).pipe(
-        Effect.as(cred),
+        Effect.as(credential),
         Effect.catch((error) =>
-          isRejectedToken(error) ? guardianOnly(cred) : Effect.succeed(cred),
+          isRejectedToken(error) ? guardianOnly() : Effect.succeed(credential),
         ),
       ),
     setup: throughRomeCloud(makeAgentsSetup(client)),

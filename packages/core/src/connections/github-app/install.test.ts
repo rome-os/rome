@@ -6,6 +6,7 @@ import { oauthDescriptor } from "../oauth/test-descriptor.js";
 import type { ConnectionRegistry } from "../registry.js";
 import { NoAnswer } from "../service-adapter.js";
 import { githubAppInstall } from "./install.js";
+import { heldAccount } from "../test-fixtures.js";
 
 const GATEWAY = "https://github.gateway.test";
 const INSTALL_URL = "https://github.com/apps/rome-os-dev/installations/new";
@@ -171,12 +172,10 @@ describe("githubAppInstall", () => {
       // The account's real tool, so that the limit has to reach the request.
       const { callTool } = actOf(
         oauthDescriptor("github_app").adapter!.createClient(
-          "https://api.github.com",
-          {
+          heldAccount({
             material: { accessToken: "ghu_x" },
             expiresAt: "never",
-          },
-          "c1",
+          }),
         ),
         (call) => call(),
       );

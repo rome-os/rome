@@ -1,5 +1,5 @@
 import { accessOf } from "../../access.js";
-import { runSetup, driven, type DrivenTalker } from "../../test-fixtures.js";
+import { heldAccount, runSetup, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChatId } from "@rome-os/app-runtime";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect, Scope } from "effect";
@@ -142,7 +142,7 @@ describe("renewing the LinkedIn session", () => {
           maxIntervalMs: 60_000,
           browsers: sharedBrowser(fakeOpencli(async () => answer)),
         }),
-      ).renewAccess(cred, undefined),
+      ).renewAccess(heldAccount(cred)),
     );
 
   it("needs a new sign-in only when the browser is signed out", async () => {

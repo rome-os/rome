@@ -4,6 +4,7 @@ import { setInstanceTokenInMemory } from "../../../instance/instance-identity.js
 import { CredentialRejected } from "../../errors.js";
 import { NoAnswer } from "../../service-adapter.js";
 import { discordAppCase } from "./test-case.js";
+import { heldAccount } from "../../test-fixtures.js";
 
 let sent: Array<{ url: string; method: string; headers: Headers; body: unknown }> = [];
 let answer: (signal: AbortSignal) => Response | Promise<Response>;
@@ -28,9 +29,7 @@ afterEach(() => {
 const call = (args: Record<string, unknown>) => {
   const { credential } = discordAppCase.account("first");
   const { adapter } = discordAppCase.descriptor();
-  return adapter!
-    .createClient("https://discord.romeos.io", credential, "c1")
-    .callTool("call", args);
+  return adapter!.createClient(heldAccount(credential)).callTool("call", args);
 };
 const MESSAGES = "/channels/444444444444444444/messages";
 

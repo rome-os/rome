@@ -232,7 +232,7 @@ describe("two Slack workspaces on one Rome", () => {
         const { credential, account } = await runSetup(
           makeSlackAppSetup(deps),
           { show() {} },
-          { held: () => registry.grantsOf(SLACK_APP_KIND) },
+          { held: () => registry.heldOf(SLACK_APP_KIND) },
         );
         const conn = await registry.giveGrant(SLACK_APP_KIND, reconnecting, credential, account, {
           newConnection: !reconnecting,
