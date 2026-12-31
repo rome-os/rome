@@ -379,7 +379,7 @@ function placeholderView(
     display,
     capabilities: wireCapabilities({
       chat: capStatus(messaging),
-      act: capStatus(descriptor.capabilities?.actor ?? descriptor.adapter),
+      act: capStatus(descriptor.adapter),
     }),
     connect: connectHint(descriptor, connectionKind, null),
     connectsThrough: connectsThrough(connectionKind),

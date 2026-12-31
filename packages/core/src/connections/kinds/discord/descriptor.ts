@@ -27,6 +27,7 @@ import { DiscordAdapter, type GuildChannelInfo } from "./discord.js";
 import type { Commands } from "../../command.js";
 import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn } from "../../setup/types.js";
+import type { ConnectionApi } from "../../../apps/platform-requests.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { promised, promisedTransport } from "../../promised.js";
 import { pasted } from "../../schemes.js";
@@ -116,6 +117,8 @@ export interface DiscordDeps {
   /** The commands a Connection's bot offers as slash commands. Absent, it
    *  offers none. */
   commandsOf?: (connectionId: string) => Commands;
+  /** Given each bot's REST API, by its connection's id, for the Discord CLI. */
+  apis?: Map<string, ConnectionApi>;
   /** Injectable identity probe for the setup: validates the pasted
    *  token AND returns the bot's `users/@me` identity in one call. Production
    *  hits the Discord REST API (honoring the setup's abort signal so a cancel
@@ -250,39 +253,12 @@ export function makeDiscordDescriptor(
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
     grant: "bot",
     auth: botScheme,
-    capabilities: {
-      actor: {
-        build(cred) {
-          const token = cred.material as { token: string };
-          const adapter = new DiscordAdapter({ botToken: token.token });
-          return {
-            invoke: (call) =>
-              promised(async () => {
-                if (call.operation !== "discord.api.request") {
-                  throw new Error(`Unknown Discord operation "${call.operation}"`);
-                }
-                const result = await adapter.executeApiRequest(
-                  call.input as import("../../../apps/platform-requests.js").ConnectionApiRequest,
-                );
-                if (result.response?.status === 401) {
-                  throw new CredentialRejected({
-                    grant: "bot",
-                    cause: new Error("Discord REST API rejected the bot credential"),
-                  });
-                }
-                return result;
-              }),
-            close: Effect.promise(() => adapter.stop()),
-          };
-        },
-      },
-    },
   };
 }
 
 /** Discord's messaging, on a bot the guardian made. */
 export function discordMessaging(
-  deps: Pick<DiscordDeps, "chatSettings" | "commandsOf">,
+  deps: Pick<DiscordDeps, "apis" | "chatSettings" | "commandsOf">,
 ): MessagingAdapter {
   return messagingAdapter({
     whose: "rome",
@@ -315,6 +291,17 @@ export function discordMessaging(
             : new Disconnected(err),
         );
       };
+
+      deps.apis?.set(kit.connectionId, async (request) => {
+        const result = await adapter.executeApiRequest(request);
+        if (result.response?.status !== 401) return result;
+        const refused = new CredentialRejected({
+          grant: "bot",
+          cause: new Error("Discord REST API rejected the bot credential"),
+        });
+        faultSink?.(refused);
+        throw refused;
+      });
 
       // A listing of archived threads reads every archive from Discord,
       // so later pages read the first page's snapshot instead of reading

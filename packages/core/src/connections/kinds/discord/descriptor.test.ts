@@ -12,10 +12,14 @@
 
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { DiscordjsError, DiscordjsErrorCodes } from "discord.js";
-import { fakeKit, acting, driven, type DrivenTalker } from "../../test-fixtures.js";
+import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
 import type { ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
 import type * as connections from "../../messaging/message.js";
-import type { ConnectionApiRequest, ConnectionApiResult } from "../../../apps/platform-requests.js";
+import type {
+  ConnectionApi,
+  ConnectionApiRequest,
+  ConnectionApiResult,
+} from "../../../apps/platform-requests.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
@@ -393,11 +397,7 @@ describe("discord descriptor shape", () => {
     ).rejects.toThrow("This Discord listing has expired");
   });
 
-  it("exposes Discord REST through Act", async () => {
-    const desc = makeDiscordDescriptor(deps);
-    const actor = acting(
-      desc.capabilities!.actor!.build(validCred(), fakeKit({ connectionId: "discord-test" }).kit),
-    );
+  describe("the bot's REST API, for the Discord CLI", () => {
     const request: ConnectionApiRequest = {
       method: "GET",
       path: "/users/@me",
@@ -406,40 +406,37 @@ describe("discord descriptor shape", () => {
       body: null,
       timeoutMs: 30_000,
     };
-    await expect(
-      actor.invoke({ operation: "discord.api.request", input: request }),
-    ).resolves.toEqual({
-      response: { status: 200, headers: {}, body: { ok: true } },
-    });
-    expect(fakeState.apiRequests).toEqual([request]);
-  });
-
-  it("rejects a Discord REST 401 as a credential fault and tears down actor work", async () => {
-    fakeState.apiResult = {
-      response: { status: 401, headers: {}, body: { message: "Unauthorized" } },
+    const running = () => {
+      const apis = new Map<string, ConnectionApi>();
+      const talker = driven(
+        discordMessaging({ ...deps, apis }).createClient(
+          validCred(),
+          fakeKit({ connectionId: "discord-test" }).kit,
+        ),
+      );
+      const faults: ReceiveFault[] = [];
+      talker.start(
+        () => {},
+        (fault) => faults.push(fault),
+      );
+      return { ask: () => apis.get("discord-test")!(request), faults };
     };
-    const actor = acting(
-      makeDiscordDescriptor(deps).capabilities!.actor!.build(
-        validCred(),
-        fakeKit({ connectionId: "discord-test" }).kit,
-      ),
-    );
 
-    const request = actor.invoke({
-      operation: "discord.api.request",
-      input: {
-        method: "GET",
-        path: "/users/@me",
-        query: [],
-        headers: {},
-        body: null,
-        timeoutMs: 30_000,
-      } satisfies ConnectionApiRequest,
+    it("answers a request", async () => {
+      await expect(running().ask()).resolves.toEqual({
+        response: { status: 200, headers: {}, body: { ok: true } },
+      });
+      expect(fakeState.apiRequests).toEqual([request]);
     });
 
-    await expect(request).rejects.toMatchObject({ name: "CredentialRejected", grant: "bot" });
-    await actor.stop?.();
-    expect(fakeState.stopCalls).toBe(1);
+    it("reports a 401 as a refused credential, to the caller and the connection", async () => {
+      fakeState.apiResult = {
+        response: { status: 401, headers: {}, body: { message: "Unauthorized" } },
+      };
+      const { ask, faults } = running();
+      await expect(ask()).rejects.toMatchObject({ name: "CredentialRejected", grant: "bot" });
+      expect(faults).toEqual([expect.objectContaining({ name: "CredentialRejected" })]);
+    });
   });
 });
 

@@ -33,7 +33,6 @@ const forge: ConnectionDescriptor = {
   accountText: ({ login }) => String(login),
   address: "https://forge.example",
   serviceId: "forge",
-  capabilities: {},
   adapter: {
     requestAccess: () => Effect.never,
     renewAccess: (_address, credential) => Effect.succeed(credential),

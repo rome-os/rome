@@ -36,7 +36,7 @@ function harness(answer?: (endpoint: Endpoint) => unknown) {
   const registry = new ConnectionRegistry({
     repository: new DrizzleConnectionsRepository(db),
   });
-  registry.register({ ...full, capabilities: {} });
+  registry.register(full);
   const connections = new RomeConnections({
     events: NO_EVENTS,
     held: heldConnections(registry),

@@ -49,7 +49,6 @@ import {
 import { DeliveryRefused, RecordingStopped } from "./types.js";
 import type {
   Act,
-  Actor,
   AuthScheme,
   AuthState,
   Capability,
@@ -175,7 +174,7 @@ interface Epoch {
   /** Holds what follows events on the instance. It is closed before the instance is. */
   readonly scope: Scope.Closeable;
   /** The current built instance (swapped by backoff rebuild). */
-  instance: AnyMessagingClient | Actor | ServiceClient;
+  instance: AnyMessagingClient | ServiceClient;
   /** Stops the client's receiving; absent for an actor. */
   stopReceiving?: () => Promise<void>;
   /** True once the epoch has been torn down; wrapper calls then throw. */
@@ -1083,9 +1082,7 @@ class ConnectionImpl implements Connection {
     this.createdAt = record.createdAt;
     for (const cap of ["chat", "act"] as const) {
       const kind = KIND_OF[cap];
-      const has =
-        kind === "messaging" ? messaging : (descriptor.capabilities?.actor ?? descriptor.adapter);
-      if (!has) continue;
+      if (!(kind === "messaging" ? messaging : descriptor.adapter)) continue;
       this.slots.set(cap, {
         cap,
         kind,
@@ -1562,7 +1559,11 @@ class ConnectionImpl implements Connection {
           Effect.sync(() => this.handleThrownFault(slot, err, epoch)),
         ),
       );
-    return actOf(epoch.instance as Actor, (call) => this.guarded(slot, epoch, call), following);
+    return actOf(
+      epoch.instance as ServiceClient,
+      (call) => this.guarded(slot, epoch, call),
+      following,
+    );
   }
 
   private assertLive(epoch: Epoch): void {
@@ -1608,14 +1609,14 @@ class ConnectionImpl implements Connection {
     if (slot.kind === "actor") this.registry.clientChanged(this.id);
   }
 
-  /** The capability of `slot`, on `credential`. A kind with an adapter acts
-   *  through the client its adapter creates. */
+  /** The capability of `slot`, on `credential`. An account acts through the client its
+   *  kind's adapter creates. */
   private build({ kind }: CapabilitySlot, credential: Credential, kit: RuntimeKit) {
     const { descriptor } = this;
     if (kind === "messaging") return this.messaging!.createClient(credential, kit);
-    return descriptor.adapter
-      ? descriptor.adapter.createClient(addressOf(descriptor, this.profile), credential, this.id)
-      : descriptor.capabilities!.actor!.build(credential, kit);
+    if (!descriptor.adapter) throw new Error(`${descriptor.connectionKind} has no service.`);
+    const address = addressOf(descriptor, this.profile);
+    return descriptor.adapter.createClient(address, credential, this.id);
   }
 
   /** Hands `msg` to whoever receives for every connection. Settles once it is
@@ -1737,7 +1738,7 @@ class ConnectionImpl implements Connection {
         ? settled(
             Effect.andThen(
               Scope.close(epoch.scope, Exit.void),
-              (epoch.instance as Actor).close ?? Effect.void,
+              (epoch.instance as ServiceClient).close,
             ),
           )
         : epoch.stopReceiving?.());
@@ -1834,7 +1835,7 @@ class ConnectionImpl implements Connection {
     this.reportRejected(source.token);
   }
 
-  /** Faults thrown from act.invoke or a messaging call. The caller still gets
+  /** Faults thrown from a tool call or a messaging call. The caller still gets
    *  the original error; the grant hears the rejection in a turn. Any other
    *  thrown error is a plain application error. */
   private handleThrownFault(_slot: CapabilitySlot, err: unknown, source: Epoch): void {

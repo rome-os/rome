@@ -136,6 +136,7 @@ import { conciergeChatGuard } from "./concierge/automated-input.js";
 import { taskChatSendGuard } from "./routines/task-chat-sends.js";
 import { describeApp } from "./api/routes/apps.js";
 import { resolveAutomatedSender } from "./api/routes/chat-senders.js";
+import type { ConnectionApi } from "./apps/platform-requests.js";
 import { actionExecutionContext } from "./apps/actions/context.js";
 import {
   CONCIERGE_AGENT_ID,
@@ -3050,7 +3051,9 @@ async function main() {
     mailboxReceivers.set(service, postedEvents.receiver(service));
   mailboxReceivers.set("github", githubReceiver(formerGithubUrls, postedEvents.receiver("github")));
   keepGithubShellCopies(connectionRegistry, connectionsRepository);
+  const discordApis = new Map<string, ConnectionApi>();
   registerBuiltinConnections(connectionRegistry, {
+    discordApis,
     postedEvents,
     gatewayUrls: {
       google: config.googleGatewayUrl,
@@ -3677,6 +3680,7 @@ async function main() {
   let internalApi: ApiHandle | undefined;
   try {
     const apiDeps: ApiDeps = {
+      discordApis,
       connections,
       agentNameEvents,
       personalData: personalDataRepo,

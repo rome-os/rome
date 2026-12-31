@@ -42,6 +42,14 @@ const DIFFERENCES: readonly { says: string; from(answered: Answered): void }[] =
       });
     },
   },
+  {
+    // It has no tools. No client reads this of it.
+    says: "the older Discord bot has nothing for agents to call",
+    from({ connections }) {
+      for (const id of ["discord-first", "discord-second"])
+        connections[id].capabilities.act = { state: "unsupported" };
+    },
+  },
 ];
 
 let saved: ReturnType<typeof savedDatabase>;

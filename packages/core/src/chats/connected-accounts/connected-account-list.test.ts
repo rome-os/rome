@@ -2,7 +2,12 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { ChannelMessage, ChatId, InboundEvent } from "@rome-os/app-runtime";
 import type * as connections from "../../connections/messaging/message.js";
-import { uncheckedAdapter, legacyMessage } from "../../connections/test-fixtures.js";
+import {
+  fakeService,
+  legacyMessage,
+  makeFakeActorFactory,
+  uncheckedAdapter,
+} from "../../connections/test-fixtures.js";
 import { ConnectionRegistry } from "../../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../../connections/repository-db.js";
 import { pasted } from "../../connections/schemes.js";
@@ -126,10 +131,7 @@ describe("channelList", () => {
       agentSummary: "A service for tests.",
       needsRomeCloud: false,
       grant: "user",
-      auth: pasted(),
-      capabilities: {
-        actor: { build: () => ({ operations: () => [], invoke: () => Effect.succeed(null) }) },
-      },
+      ...fakeService(makeFakeActorFactory(), pasted()),
     };
     const { channels } = setup([
       talkKind("whatsapp"),

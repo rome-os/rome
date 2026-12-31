@@ -24,7 +24,6 @@ export const gmailCase: ServiceCase = {
     invalid: { from: "first@example.com", to: [], subject: "s", body: "hi" },
   },
   connectWith: "connect_service",
-  // Those that named a connection are in tools.test.ts.
   answers: () =>
     Response.json({
       // Each call reads what it needs of the one answer.
