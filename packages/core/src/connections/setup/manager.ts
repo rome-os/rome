@@ -17,7 +17,7 @@
 // that first checks the setup was not cancelled. `grant` resolves the ADDRESSED connection (never
 // blindly `find()[0]`, which could clobber a different connection of the same
 // connection kind), mints the placeholder for the offerable flow, persists the
-// credential + profile, and runs the write a `ConnectParticipant` joins to an
+// credential + account, and runs the write a `ConnectParticipant` joins to an
 // own-account connect — ALL in
 // one DB transaction. A failed joined write rolls the credential and the mint
 // back with it, so a failed grant leaves zero residual state instead of a
@@ -27,10 +27,10 @@ import { randomUUID } from "node:crypto";
 import { platformOf } from "@rome/api-types/platform";
 import type { AddedServices } from "../added-services.js";
 import type { ConnectOrigin } from "../connect-origins.js";
-import type { GiveGrantOptions, SetupAdmission } from "../registry.js";
+import type { GiveGrantOptions, HeldGrant, SetupAdmission } from "../registry.js";
 import { accessOf } from "../access.js";
 import type { MessagingAdapter } from "../messaging/adapter.js";
-import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
+import type { Account, Connection, ConnectionDescriptor, Credential } from "../types.js";
 import { SetupAbortError, SetupSession, type SetupInputOutcome } from "./session.js";
 import type { ConnectParticipant, SetupCommitted, SetupGrant, SetupState } from "./types.js";
 
@@ -40,15 +40,17 @@ export interface SetupRegistry {
   getDescriptor(connectionKind: string): ConnectionDescriptor | null;
   messagingOf(connectionKind: string): MessagingAdapter | null;
   /** The atomic terminal grant: resolve/mint the addressed connection,
-   *  persist the credential + profile, and run `opts.inTx` (a joined write)
+   *  persist the credential + account, and run `opts.inTx` (a joined write)
    *  in ONE transaction, then start the adapter. See `ConnectionRegistry.giveGrant`. */
   giveGrant(
     connectionKind: string,
     connectionId: string | undefined,
     credential: Credential,
-    profile: ProfileRecord | undefined,
+    account: Account,
     opts?: GiveGrantOptions,
   ): Promise<Connection>;
+  /** What each connection of the kind holds. */
+  grantsOf(connectionKind: string): Promise<readonly HeldGrant[]>;
   /** Runs `work` as a turn of the mailbox of `connectionKind`'s group. */
   inGroup<T>(connectionKind: string, work: () => Promise<T>): Promise<T>;
   /** In a turn: whether the connection a setup for `target` grants into
@@ -249,6 +251,11 @@ export class SetupManager {
       ...(target.connectionId ? { connectionId: target.connectionId } : {}),
       ...(opts.startedBy ? { startedBy: opts.startedBy } : {}),
       ...(opts.address ? { address: opts.address } : {}),
+      held: async () => {
+        const accounts = await this.#deps.registry.grantsOf(target.connectionKind);
+        const isFixed = (it: HeldGrant) => it.connectionId === target.connectionId;
+        return [...accounts.filter(isFixed), ...accounts.filter((it) => !isFixed(it))];
+      },
     });
     const managed: Managed = {
       cid,
@@ -445,7 +452,7 @@ export class SetupManager {
   }
 
   /** The terminal write: hand the setup's grant to `registry.giveGrant`, which mints
-   *  the addressed placeholder if needed, persists the credential + profile, and
+   *  the addressed placeholder if needed, persists the credential + account, and
    *  runs the participant's write — ALL in one transaction, so a failed joined
    *  write rolls the credential (and the mint) back with it rather than leaving a
    *  credential authorized while the setup reports `failed`. The grant is a turn
@@ -471,7 +478,7 @@ export class SetupManager {
       target.connectionKind,
       target.connectionId,
       given.credential,
-      given.profile,
+      given.account,
       {
         inTx: (tx, connectionId) => {
           joined?.(tx);
@@ -494,10 +501,9 @@ export class SetupManager {
 /** The account a grant reaches when it is the person's own, as for a signed-in
  *  user session, or null for one made for Rome, such as a bot. */
 function ownAccountOf(
-  registry: Pick<SetupRegistry, "getDescriptor" | "messagingOf">,
+  registry: Pick<SetupRegistry, "messagingOf">,
   kind: string,
   grant: SetupGrant,
 ): string | null {
-  if (registry.messagingOf(kind)?.whose !== "person" || !grant.profile) return null;
-  return registry.getDescriptor(kind)?.accountIdOf?.(grant.profile) || null;
+  return registry.messagingOf(kind)?.whose === "person" ? grant.account.id : null;
 }

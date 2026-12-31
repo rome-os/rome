@@ -35,9 +35,8 @@ export interface GrantRecord {
   custody: string; // connectionId
   state: StoredGrantState;
   credential?: PersistedCredential; // present ⇔ state !== "unauthorized"
-  /** The non-secret half of the grant outcome, written in the
-   *  SAME update as `credential` — never through a separate setter. Absent until
-   *  a grant supplies one; degrade preserves it (no wipe), revoke clears it. */
+  /** @deprecated Where an earlier version kept the account, in the service's own
+   *  form. Only older-grants.ts reads it. */
   profile?: ProfileRecord;
   /** The account the sign-in said, written in the same update as the credential
    *  and cleared with it. Every reader of an account reads this. */

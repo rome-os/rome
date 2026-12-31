@@ -447,7 +447,7 @@ describeMessagingAdapter("telegram", () => {
     descriptor: makeTelegramDescriptor({ createBot: factory.createBot }),
     messaging: telegramMessaging({ createBot: factory.createBot }),
     credential: validCred(),
-    profile: { botId: "424242", botUsername: "fault_bot" },
+    account: { id: "424242", name: "fault_bot", handle: "fault_bot" },
     chatId: "999" as ChatId,
     heardIn: { chatId: "999", accountId: "111" },
     say: async (text) => {

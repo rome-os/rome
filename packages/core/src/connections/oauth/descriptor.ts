@@ -14,7 +14,7 @@ import { gmailKind } from "../gmail/kind.js";
 import { notionKind } from "../notion/kind.js";
 import { outlookKind } from "../outlook/kind.js";
 import { shopifyKind } from "../shopify/kind.js";
-import type { SetupFn } from "../setup/types.js";
+import type { SetupContext, SetupFn } from "../setup/types.js";
 import type { OAuthKind } from "./oauth-kind.js";
 import {
   connectCardLabel,
@@ -24,7 +24,7 @@ import {
 import { romeCloudOAuth } from "../schemes.js";
 import type { PostedEvents } from "../posted-events.js";
 import { promised } from "../promised.js";
-import type { ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
+import type { Account, ConnectionDescriptor, Credential } from "../types.js";
 
 /** Every provider, each written in its own folder. The credential stays in Core,
  *  so approval-gated operations (mail sends, Notion trash and comments) and each
@@ -49,13 +49,16 @@ export interface OAuthProviderSetupDeps {
    *  handed off to. Its `state` query param is the return-leg correlation.
    *  `shop` names the store for Shopify, which authorizes per store. */
   beginRedirect: (opts?: { shop?: string }) => Promise<string>;
-  /** Redeem the return-leg handoff into a proven credential + parsed grant
-   *  profile. Throws when the bundle carries no usable credential (fail-closed:
-   *  the setup fails and nothing is written). */
+  /** Redeem the return-leg handoff into a proven credential and the account it
+   *  reaches. Throws when the bundle carries no usable credential or names no
+   *  account (fail-closed: the setup fails and nothing is written). */
   redeem: (
     handoff: string,
     state: string,
-  ) => Promise<{ credential: Credential; profile?: ProfileRecord }>;
+    held: SetupContext["held"],
+    /** Aborted when the setup is cancelled. */
+    signal: AbortSignal,
+  ) => Promise<{ credential: Credential; account: Account }>;
   /** Exchange the grant's refresh token for a renewed credential through Rome
    *  Cloud. Lets an expiring grant (Shopify's hourly token) renew without the
    *  guardian; it throws when Rome Cloud can't refresh it. */
@@ -70,9 +73,9 @@ export interface OAuthProviderSetupDeps {
  *   2. `interact.redirect(url)` hands the guardian off to the broker and
  *      suspends until the return leg (the browser navigates fully away and back;
  *      the setup route resumes this coroutine, correlated by the `state` param),
- *   3. `ctx.step` redeems the handoff into a credential + profile (cancellable),
+ *   3. `ctx.step` redeems the handoff into a credential + account (cancellable),
  *   4. return the terminal grant — the single durable write of credential +
- *      profile lands only once the redeem proves the grant, via the manager's
+ *      account lands only once the redeem proves the grant, via the manager's
  *      `registry.giveGrant`. Abandoning at any point writes nothing.
  */
 export function makeOAuthProviderSetup(
@@ -106,20 +109,14 @@ export function makeOAuthProviderSetup(
       body: [`Finishing the connection to ${label}…`],
       progress: true,
     });
-    const { complete } = oauthKindOf(provider);
-    const { credential, profile } = yield* ctx.step(
+    const { credential, account } = yield* ctx.step(
       "oauth-redeem",
-      Effect.gen(function* () {
-        const redeemed = yield* promised(() => deps.redeem(handoff, state));
-        if (!complete) return redeemed;
-        const token = redeemed.credential.material.accessToken ?? "";
-        return { ...redeemed, profile: yield* complete(redeemed.profile ?? {}, token) };
-      }),
+      promised((signal) => deps.redeem(handoff, state, ctx.held, signal)),
     );
 
     return {
       credential,
-      profile,
+      account,
       summary: {
         title: `${label} connected`,
         body: [`Your ${label} account is linked.`],
@@ -142,18 +139,10 @@ export function makeOAuthProviderDescriptor(
   const { renew } = romeCloudOAuth({ refresh: setupDeps.refresh });
   const setup = makeOAuthProviderSetup(provider, setupDeps);
   const kind = oauthKindOf(provider);
-  const { profile, accountText, accountIdOf, knowsAgain } = kind;
   const definition = OAUTH_PROVIDER_DESCRIPTORS[provider];
   return {
     connectionKind: provider,
     label: OAUTH_PROVIDER_DESCRIPTORS[provider].label,
-    reviveProfile: profile.revive,
-    ...(accountText ? { accountText } : {}),
-    // The provider's own id for the signed-in identity: the user, or for
-    // Shopify the store.
-    accountIdOf:
-      accountIdOf ?? ((record) => (typeof record.subject === "string" && record.subject) || null),
-    ...(knowsAgain ? { knowsAgain } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
     serviceId: kind.serviceId,
     agentSummary: kind.agentSummary,

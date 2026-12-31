@@ -510,8 +510,6 @@ export function makePasteTalk(
     connectionKind: "fake-telegram",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    // Names its account by the profile's `botId`, as Telegram does.
-    accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
     auth: pasted(),
   };
   const messaging = uncheckedAdapter({
@@ -691,12 +689,6 @@ export function makeCopiedGrant(opts?: { successCount?: number }): CopiedGrantFi
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
     auth: userScheme,
-    reviveProfile: ({ login }) => ({
-      displayName: undefined,
-      handle: typeof login === "string" ? login : undefined,
-      email: undefined,
-      avatarUrl: undefined,
-    }),
   };
 
   const userCredential = (): Credential => ({
@@ -728,9 +720,13 @@ export function updateGrant(
 export function runSetup(
   setup: SetupFn,
   interact: Partial<SetupInteraction> = {},
-  { signal, ...ctx }: Omit<SetupContext, "step"> & { signal?: AbortSignal } = {},
+  { signal, ...ctx }: Partial<Omit<SetupContext, "step">> & { signal?: AbortSignal } = {},
 ): Promise<SetupGrant> {
-  const effect = setup(interact as SetupInteraction, { ...ctx, step: (_label, wait) => wait });
+  const effect = setup(interact as SetupInteraction, {
+    held: async () => [],
+    ...ctx,
+    step: (_label, wait) => wait,
+  });
   return Effect.runPromise(Effect.scoped(effect), { signal });
 }
 

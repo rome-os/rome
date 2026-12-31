@@ -4,7 +4,6 @@
 
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../../../lib/mutation-origin.js";
-import { slackAppAccountId } from "../descriptor.js";
 import { RomeCloudUnavailable, SlackRefused } from "../errors.js";
 import type { SlackAppCloud } from "../rome-cloud.js";
 import { runSlackEffect } from "../run.js";
@@ -18,9 +17,9 @@ export interface SlackAccountSeen {
 
 export interface SlackAppRoutesDeps {
   cloud: Pick<SlackAppCloud, "workspaces" | "accountLinkUrl">;
-  /** The workspaces with a connection on this Rome, by team id. Rome Cloud can
-   *  hold more: one approved after its setup ended has none. */
-  connected: () => Promise<ReadonlySet<unknown>>;
+  /** The account of each workspace with a connection on this Rome, by team id. Rome
+   *  Cloud can hold more: one approved after its setup ended has none. */
+  connected: () => Promise<ReadonlyMap<string | undefined, string | null | undefined>>;
   /** Whether someone trusts the installation. Trust lives outside
    *  Connections, so this comes in. */
   isTrusted: (installationId: string) => Promise<boolean>;
@@ -76,7 +75,7 @@ export function slackAppRoutes(deps: SlackAppRoutesDeps): Hono {
     const workspaces = await Promise.all(
       held
         .filter(({ teamId }) => connected.has(teamId))
-        .map(async ({ teamId, teamName, botUserId, installationId }) => {
+        .map(async ({ teamId, teamName, installationId }) => {
           const [you, members, guardian, trusted] = await Promise.all([
             personId ? deps.accounts.of(personId, teamId) : null,
             deps.accounts.teamNames(teamId),
@@ -86,7 +85,7 @@ export function slackAppRoutes(deps: SlackAppRoutesDeps): Hono {
           return {
             teamId,
             teamName,
-            accountId: slackAppAccountId({ teamId, botUserId }),
+            accountId: connected.get(teamId) ?? null,
             installationId: installationId ?? null,
             trusted,
             you,

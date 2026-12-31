@@ -285,23 +285,6 @@ describe("registerBuiltinConnections", () => {
       "discord_app",
     ]);
   });
-
-  // A grant names the account it reaches, and every kind with a platform has
-  // accounts (docs/design/connections.md).
-  it("names the account for every kind", () => {
-    const registered = new Map<string, ConnectionDescriptor>();
-    const registry = {
-      register: (descriptor: ConnectionDescriptor) =>
-        registered.set(descriptor.connectionKind, descriptor),
-    } as unknown as ConnectionRegistry;
-
-    registerEveryKind(registry);
-
-    const unnamed = [...registered.values()]
-      .filter((descriptor) => !descriptor.accountIdOf)
-      .map((descriptor) => descriptor.connectionKind);
-    expect(unnamed).toEqual([]);
-  });
 });
 
 // Every kind's page says what it lets the agent do, and core writes it, so

@@ -3,7 +3,6 @@
 
 import type { Community } from "@rome/api-types/connection-kinds";
 import { Clock, Effect, Latch } from "effect";
-import { z } from "zod";
 import { createLogger } from "../../../logger.js";
 import { CredentialRejected, NotTakenBack } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
@@ -18,13 +17,7 @@ import {
 import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import type { NeededSetting } from "../../status.js";
-import type {
-  ConnectionDescriptor,
-  Credential,
-  ProfileDisplay,
-  ProfileRecord,
-  SecretRecord,
-} from "../../types.js";
+import type { ConnectionDescriptor, SecretRecord } from "../../types.js";
 import {
   DIRECT_MESSAGES_SPACE,
   DISCORD_SIGNATURE_HEADER,
@@ -57,15 +50,6 @@ export const ADD_TO_SERVER: NeededSetting = {
   url: null,
 };
 
-/** The grant's profile: the bot, as the Worker names it. */
-const discordAppGrantProfileSchema = z
-  .object({
-    botId: z.string().min(1),
-    botUsername: z.string().min(1),
-  })
-  .strict();
-type DiscordAppGrantProfile = z.infer<typeof discordAppGrantProfileSchema>;
-
 /** The grant's material: the key the Worker signs this instance's deposits
  *  with, and the bot it answers as, kept beside it for the transport. */
 interface DiscordAppMaterial extends SecretRecord {
@@ -89,15 +73,6 @@ function materialOf(material: unknown): DiscordAppMaterial {
     botUsername:
       typeof record.botUsername === "string" && record.botUsername ? record.botUsername : "Rome",
   };
-}
-
-function toDiscordAppDisplay(profile: DiscordAppGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: profile.botUsername,
-    handle: undefined,
-    email: undefined,
-    avatarUrl: undefined,
-  });
 }
 
 function describe(error: unknown): string {
@@ -166,10 +141,11 @@ export function makeDiscordAppSetup(deps: DiscordAppDescriptorDeps): SetupFn {
         } satisfies DiscordAppMaterial,
         expiresAt: "never",
       },
-      profile: discordAppGrantProfileSchema.parse({
-        botId: connected.botId,
-        botUsername: connected.botUsername,
-      }),
+      account: {
+        id: connected.botId,
+        name: connected.botUsername,
+        displayName: connected.botUsername,
+      },
       noSignIn: true,
       summary: {
         title: "Discord connected",
@@ -188,9 +164,6 @@ export function createDiscordAppDescriptor(deps: DiscordAppDescriptorDeps): Conn
       "Reads channels and sends messages as Rome's own bot, only in the servers and direct messages it is in.",
     // Finished on the dashboard: the bot is of use only once it is in a server, and only the dashboard's page adds it to one.
     finishesOn: "web",
-    reviveProfile: (record) => toDiscordAppDisplay(discordAppGrantProfileSchema.parse(record)),
-    accountIdOf: (record: ProfileRecord) =>
-      typeof record.botId === "string" && record.botId ? record.botId : null,
     address: DISCORD_WORKER_ORIGIN,
     serviceId: "discord",
     adapter: discordAppServiceAdapter(

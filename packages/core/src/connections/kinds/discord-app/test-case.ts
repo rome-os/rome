@@ -26,7 +26,7 @@ export const discordAppCase: ServiceCase = {
       material: { depositKey: `key-${which}`, botId: which, botUsername: `Rome ${which}` },
       expiresAt: "never",
     },
-    profile: { botId: which, botUsername: `Rome ${which}` },
+    account: { id: which, name: `Rome ${which}`, displayName: `Rome ${which}` },
     name: `Rome ${which}`,
   }),
   id: "discord",

@@ -16,7 +16,7 @@ import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { guardianOnly } from "../schemes.js";
 import { makePasteTalk, signsIn, takesBackWith, uncheckedAdapter } from "../test-fixtures.js";
-import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
+import type { Connection, ConnectionDescriptor, Credential, Account } from "../types.js";
 import { NoSetupError, SetupManager, SetupRefusedError, type SetupRegistry } from "./manager.js";
 import { startConnectionSetup } from "./start.js";
 import type { SetupFn } from "./types.js";
@@ -25,9 +25,10 @@ import type { SetupFn } from "./types.js";
 const FAKE_TX = {} as unknown as DrizzleTx;
 
 const CRED: Credential = { material: { token: "t" }, expiresAt: "never" };
+const ACCOUNT: Account = { id: "bot-1", name: "rome" };
 
 /** The Discord-shaped setup used across these tests: prompt a token, then
- *  grant credential + profile, naming the account that gave the access. A bot
+ *  grant credential + account, naming the account that gave the access. A bot
  *  is not that account. */
 const discordSetup: SetupFn = (interact) =>
   Effect.gen(function* () {
@@ -36,7 +37,7 @@ const discordSetup: SetupFn = (interact) =>
     });
     return {
       credential: { material: { token }, expiresAt: "never" },
-      profile: { botUsername: "rome" },
+      account: ACCOUNT,
     };
   });
 
@@ -48,7 +49,7 @@ const ownAccountSetup: SetupFn = (interact) =>
     });
     return {
       credential: CRED,
-      profile: { accountId: "guardian-1" },
+      account: { id: "guardian-1", name: "guardian" },
     };
   });
 
@@ -68,7 +69,7 @@ function fakeRegistry(
   const imports: Array<{
     id: string;
     credential: Credential;
-    profile?: ProfileRecord;
+    account?: Account;
   }> = [];
   let connected: Connection[] = [...seed];
   const mint = rs.fn((service: string): Connection => {
@@ -82,8 +83,6 @@ function fakeRegistry(
       renew: guardianOnly,
       ...(setup ? { setup } : {}),
     },
-    accountIdOf: (profile: ProfileRecord) =>
-      typeof profile.accountId === "string" ? profile.accountId : null,
   } as unknown as ConnectionDescriptor;
   // One mailbox for the kind, as the real registry's: each turn runs once
   // every turn posted before it has finished.
@@ -99,12 +98,13 @@ function fakeRegistry(
         ? { admitted: true }
         : { admitted: false, why: "gone" };
     },
+    grantsOf: async () => [],
     inGroup: (_kind, work) => {
       const turn = turns.then(work);
       turns = turn.catch(() => {});
       return turn;
     },
-    giveGrant: (service, connectionId, credential, profile, opts) =>
+    giveGrant: (service, connectionId, credential, account, opts) =>
       registry.inGroup(service, async () => {
         // The grant's turn reads `wanted` first, as the real one does.
         if (opts?.wanted && !(await opts.wanted())) throw new GrantNotWanted();
@@ -117,7 +117,7 @@ function fakeRegistry(
         if (!conn) conn = mint(service);
         // The atomic write: record the credential, then run the joined write
         // exactly as the real `grant` does inside its transaction.
-        imports.push({ id: conn.id, credential, profile });
+        imports.push({ id: conn.id, credential, account });
         origins.push(opts?.origin?.());
         opts?.inTx?.(FAKE_TX, "c1");
         return conn;
@@ -172,6 +172,22 @@ describe("SetupManager", () => {
     expect(seen).toBe("acct-member");
   });
 
+  it("tells the setup of the connection it fixes before the others", async () => {
+    let seen: string[] = [];
+    const seed = [mkConn("one", "discord"), mkConn("two", "discord")];
+    const { registry } = fakeRegistry(
+      (interact, ctx) =>
+        Effect.gen(function* () {
+          seen = (yield* promised(() => ctx.held())).map(({ connectionId }) => connectionId);
+          return yield* discordSetup(interact, ctx);
+        }),
+      seed,
+    );
+    registry.grantsOf = async () => seed.map(({ id }) => ({ connectionId: id, material: {} }));
+    await new SetupManager({ registry }).start({ connectionKind: "discord", connectionId: "two" });
+    await expect.poll(() => seen).toEqual(["two", "one"]);
+  });
+
   it("starts afresh for a different person, and re-attaches the same person", async () => {
     const { registry } = fakeRegistry(discordSetup);
     const mgr = new SetupManager({ registry });
@@ -215,7 +231,7 @@ describe("SetupManager", () => {
       {
         id: "conn-discord",
         credential: { material: { token: "abc" }, expiresAt: "never" },
-        profile: { botUsername: "rome" },
+        account: ACCOUNT,
       },
     ]);
     expect(joined).toEqual([]);
@@ -316,7 +332,7 @@ describe("SetupManager", () => {
           });
           answered.push(`${step}=${value}`);
         }
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       }),
     );
     const mgr = new SetupManager({ registry });
@@ -338,7 +354,7 @@ describe("SetupManager", () => {
           });
           answered.push(`${step}=${value}`);
         }
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       }),
     );
     const mgr = new SetupManager({ registry });
@@ -370,7 +386,7 @@ describe("SetupManager", () => {
     const { registry } = fakeRegistry((interact) =>
       Effect.gen(function* () {
         yield* interact.redirect("https://broker.example/authorize?state=s1");
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       }),
     );
     const mgr = new SetupManager({ registry });
@@ -429,7 +445,7 @@ describe("SetupManager", () => {
         const n = ++made;
         yield* promised(() => new Promise<void>((resolve) => opens.push(resolve)));
         yield* interact.redirect(`https://broker.example/authorize?state=s${n}`);
-        return { credential: { material: { token: "t" }, expiresAt: "never" } };
+        return { credential: { material: { token: "t" }, expiresAt: "never" }, account: ACCOUNT };
       });
     /** Releases the link of the `i`th setup once that setup asks for it. */
     const open = async (i: number) => {
@@ -493,7 +509,7 @@ describe("SetupManager", () => {
       Effect.gen(function* () {
         yield* interact.redirect("https://broker.example/authorize?state=s1");
         yield* interact.prompt({ fields: [{ name: "name", label: "Name", secret: false }] });
-        return { credential: CRED };
+        return { credential: CRED, account: ACCOUNT };
       }),
     );
     const mgr = new SetupManager({ registry });
@@ -551,7 +567,7 @@ describe("SetupManager", () => {
         });
         // An optional lookup that fails, which the setup gets past.
         yield* Effect.ignore(ctx.step("look up a name", Effect.fail(new Error("no name"))));
-        return { credential: { material: { token }, expiresAt: "never" } };
+        return { credential: { material: { token }, expiresAt: "never" }, account: ACCOUNT };
       }),
     );
     const mgr = new SetupManager({ registry });
@@ -590,7 +606,7 @@ describe("SetupManager", () => {
             }),
           );
       return waiting.pipe(
-        Effect.as({ credential: CRED }),
+        Effect.as({ credential: CRED, account: ACCOUNT }),
         Effect.ensuring(
           Effect.sync(() => {
             cleanedUp[ctx.renewing ? "fixing" : "pairing"] = true;
@@ -720,7 +736,7 @@ describe("SetupManager over the registry's mailbox", () => {
               const { token } = yield* interact.prompt({
                 fields: [{ name: "token", label: "T", secret: true }],
               });
-              return { credential: { material: { token }, expiresAt: "never" } };
+              return { credential: { material: { token }, expiresAt: "never" }, account: ACCOUNT };
             }),
         },
       },
@@ -871,7 +887,10 @@ describe("SetupManager over the registry's mailbox", () => {
                 const { token } = yield* interact.prompt({
                   fields: [{ name: "token", label: "T", secret: true }],
                 });
-                return { credential: { material: { token }, expiresAt: "never" } };
+                return {
+                  credential: { material: { token }, expiresAt: "never" },
+                  account: ACCOUNT,
+                };
               }),
           },
         },
@@ -913,7 +932,10 @@ describe("SetupManager over the registry's mailbox", () => {
                 const { token } = yield* interact.prompt({
                   fields: [{ name: "token", label: "T", secret: true }],
                 });
-                return { credential: { material: { token }, expiresAt: "never" } };
+                return {
+                  credential: { material: { token }, expiresAt: "never" },
+                  account: ACCOUNT,
+                };
               }),
           },
         },

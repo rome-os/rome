@@ -107,7 +107,7 @@ describe("Rome's Discord bot connection", () => {
       botId: "1",
       botUsername: "Rome",
     });
-    expect(grant.profile).toEqual({ botId: "1", botUsername: "Rome" });
+    expect(grant.account).toEqual({ id: "1", name: "Rome", displayName: "Rome" });
     expect(grant.noSignIn).toBe(true);
   });
 
@@ -139,7 +139,6 @@ describe("Rome's Discord bot connection", () => {
     const descriptor = createDiscordAppDescriptor(deps);
     expect(descriptor).toMatchObject({ connectionKind: "discord_app", label: "Discord" });
     expect(discordAppMessaging(deps).chatRules).toEqual({ offers: [] });
-    expect(descriptor.accountIdOf?.({ botId: "1", botUsername: "Rome" })).toBe("1");
     await Effect.runPromise(
       accessOf(descriptor).revokeAccess!({ material: {}, expiresAt: "never" }, undefined),
     );
@@ -522,7 +521,7 @@ describeMessagingAdapter("discord_app", () => {
       material: { depositKey: "key-1", botId: "1", botUsername: "Rome" },
       expiresAt: "never",
     },
-    profile: { botId: "1", botUsername: "Rome" },
+    account: { id: "1", name: "Rome", handle: "Rome" },
     chatId: "444444444444444444" as ChatId,
     heardIn: { chatId: "444444444444444444", accountId: "222222222222222222" },
     say: (text, { registry, connectionId }) => {

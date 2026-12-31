@@ -13,6 +13,12 @@ export const notion = (
   access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
 ): ServiceAdapter => ({
   ...access,
+  // The renewed token comes without the id Rome knows the account by.
+  renewAccess: (address, credential) =>
+    Effect.map(access.renewAccess(address, credential), (renewed) => {
+      const { lasting } = credential.material;
+      return lasting ? { ...renewed, material: { ...renewed.material, lasting } } : renewed;
+    }),
   tools: () => tools,
   events: () => [],
   createClient: (address, credential) => {

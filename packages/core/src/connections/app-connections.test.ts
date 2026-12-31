@@ -54,12 +54,6 @@ function harness(
     connectionKind: "fake-docs",
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
-    reviveProfile: (profile) => ({
-      displayName: String(profile.displayName),
-      handle: undefined,
-      email: undefined,
-      avatarUrl: undefined,
-    }),
     address: "https://docs.example",
     serviceId: "fake-docs",
     adapter: {
@@ -109,7 +103,7 @@ async function connect(h: ReturnType<typeof harness>, label: string, another = f
     "fake-docs",
     connection.id,
     { material: { token: `${label}-token` }, expiresAt: "never" },
-    { displayName: label },
+    { id: label, name: label, displayName: label },
   );
   return connection;
 }

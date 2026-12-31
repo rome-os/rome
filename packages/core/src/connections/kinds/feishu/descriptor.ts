@@ -32,7 +32,6 @@ import {
   type FeishuConfig,
   isFeishuAuthError,
 } from "./feishu.js";
-import { z } from "zod";
 import { feishuServiceAdapter } from "./service-adapter.js";
 import { addressOf, type createFeishuRequest } from "./transport.js";
 import { CredentialRejected } from "../../errors.js";
@@ -42,12 +41,7 @@ import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn, SetupForm, SetupFormFieldOption, SetupView } from "../../setup/types.js";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import type { ChatId } from "../../types.js";
-import type {
-  ConnectionDescriptor,
-  ProfileDisplay,
-  ProfileRecord,
-  SecretRecord,
-} from "../../types.js";
+import type { ConnectionDescriptor, ProfileDisplay, SecretRecord } from "../../types.js";
 import { directoryPage } from "../../directory-page.js";
 import { createLogger } from "../../../logger.js";
 import { FEISHU_CHAT_RULES } from "@rome/api-types/chat-rules";
@@ -63,67 +57,6 @@ export interface FeishuAppMaterial {
   domain?: "feishu" | "lark";
   /** Reserved for future custom-vs-store distinction; carried through opaquely. */
   appType?: string;
-}
-
-// The grant's profile — the non-secret half of the custom-app identity
-// (appId, the bot's name, which tenant domain, app type). Declared next to the
-// material shape; parse-then-store, and the same schema re-runs on revive
-// (fail-closed). `botName` and `appId` are the display fields; `domain`/`appType`
-// stay owner-side. All optional so a bridge-era grant with no captured identity
-// stays sparse-but-valid.
-export const feishuGrantProfileSchema = z
-  .object({
-    appId: z.string().min(1).optional(),
-    botName: z.string().min(1).optional(),
-    domain: z.enum(["feishu", "lark"]).optional(),
-    appType: z.string().min(1).optional(),
-  })
-  .strict();
-export type FeishuGrantProfile = z.infer<typeof feishuGrantProfileSchema>;
-
-/** Pure display projection: the bot's name reads as the display name and the
- *  appId as the handle. `domain`/`appType` are owner-side and never widen the
- *  display surface. */
-export function toFeishuDisplay(profile: FeishuGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: profile.botName,
-    handle: profile.appId,
-    email: undefined,
-    avatarUrl: undefined,
-  });
-}
-
-/** Revive a stored feishu profile: re-parse with the schema, then map through the
- *  pure display function (fail-closed on a record that no longer matches). */
-export function reviveFeishuProfile(record: ProfileRecord): ProfileDisplay {
-  return toFeishuDisplay(feishuGrantProfileSchema.parse(record));
-}
-
-/** The identity fields the feishu settings row carries. `domain` is untrusted
- *  persisted JSON — typed `unknown` so a wrong-typed value reaches the strict
- *  enum parse instead of being dropped before it. */
-export interface FeishuProfileSource {
-  appId?: string;
-  botName?: string;
-  domain?: unknown;
-  appType?: string;
-}
-
-/** Build the parsed grant profile from the settings row, or null when the row
- *  carries no identity to record (null / undefined / "" are the absent cases).
- *  Every other present value flows through untouched so the strict parse — not
- *  this picker — decides validity: a wrong-typed value fails loudly, never
- *  silently dropped or coerced. */
-export function feishuProfileFromSettings(
-  settings: FeishuProfileSource,
-): FeishuGrantProfile | null {
-  const raw: Record<string, unknown> = {};
-  if (settings.appId != null && settings.appId !== "") raw.appId = settings.appId;
-  if (settings.botName != null && settings.botName !== "") raw.botName = settings.botName;
-  if (settings.domain != null && settings.domain !== "") raw.domain = settings.domain;
-  if (settings.appType != null && settings.appType !== "") raw.appType = settings.appType;
-  if (Object.keys(raw).length === 0) return null;
-  return feishuGrantProfileSchema.parse(raw);
 }
 
 /**
@@ -325,8 +258,6 @@ export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
       );
     }
 
-    // Domain (and appType) are duplicated into material and profile by the one
-    // atomic write, so the two halves cannot disagree.
     const material: SecretRecord = {
       appId: pending.appId,
       appSecret: pending.appSecret,
@@ -353,16 +284,15 @@ export function makeFeishuSetup(deps: FeishuSetupDeps): SetupFn {
       ),
     );
     const botName = (yield* ctx.step("bot-name", readBotName)) ?? undefined;
-    const profile =
-      feishuProfileFromSettings({
-        appId: pending.appId,
-        botName,
-        domain: pending.domain,
-        appType,
-      }) ?? undefined;
     return {
       credential: { material, expiresAt: "never" },
-      profile,
+      account: {
+        id: pending.appId,
+        // Every app Rome creates is named "Rome", so the name alone does not tell two apart.
+        name: botName ? `${botName} (${pending.appId})` : pending.appId,
+        handle: pending.appId,
+        displayName: botName,
+      },
       summary: {
         id: "feishu.connected",
         params: { appId: pending.appId },
@@ -515,7 +445,7 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
   const fetchBotName = deps.fetchBotName ?? fetchFeishuBotName;
   // The Feishu setup: mode + domain prompt, then either the manual credential
   // probe or the agent-ready registerApp QR dance, before the single terminal
-  // write of credential and profile.
+  // write of credential and account.
   const connect = makeFeishuSetup({ probeCredentials, registerAgentApp, fetchBotName });
 
   return {
@@ -526,13 +456,6 @@ export function createFeishuDescriptor(deps: FeishuDescriptorDeps): ConnectionDe
       "Answers messages as a bot in Feishu or Lark. Reads the documents, sheets, wikis and calendars its app can open, and writes documents and events.",
     // Finished on the dashboard: its setup asks how to connect, then shows a QR code or asks for the app's id and secret.
     finishesOn: "web",
-    reviveProfile: (record) => reviveFeishuProfile(record),
-    // Every app Rome creates is named "Rome", so the name alone does not tell two apart.
-    accountText: (record) => {
-      const { appId, botName } = feishuGrantProfileSchema.parse(record);
-      return appId && botName ? `${botName} (${appId})` : appId;
-    },
-    accountIdOf: (record) => (typeof record.appId === "string" && record.appId) || null,
     serviceId: "feishu",
     adapter: feishuServiceAdapter(
       { requestAccess: connect, renewAccess: (_address, credential) => guardianOnly(credential) },

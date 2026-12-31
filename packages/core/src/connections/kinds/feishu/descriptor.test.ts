@@ -228,11 +228,6 @@ describe("feishu descriptor shape", () => {
     ).toEqual(["document.create", "document.update", "calendar.event.create"]);
   });
 
-  it("names an app without a known name by its id", () => {
-    const { accountText } = makeDescriptor(new FakeLarkChannel());
-    expect(accountText?.({ appId: "cli_a", domain: "feishu" })).toBe("cli_a");
-  });
-
   it("describes its tools without another tool's name, which an app writes in another way", () => {
     const tools = makeDescriptor(new FakeLarkChannel()).adapter!.tools("c1");
     const said = tools.map(({ description, inputSchema }) =>
@@ -471,7 +466,7 @@ describeMessagingAdapter("feishu", () => {
     descriptor: makeDescriptor(channel),
     messaging: messagingOf(channel),
     credential: validCred(),
-    profile: { appId: "cli_x", domain: "feishu", botOpenId: "ou_bot" },
+    account: { id: "cli_x", name: "cli_x", handle: "cli_x" },
     chatId: "oc_chat" as ChatId,
     heardIn: { chatId: "oc_chat", accountId: "ou_alice" },
     say: async (text) => {

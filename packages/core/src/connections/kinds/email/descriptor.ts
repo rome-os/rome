@@ -33,57 +33,13 @@ import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter
 import { EMAIL_SETTINGS_KEY, EmailAdapter, type EmailInboxCoordinates } from "./email.js";
 import type { SettingsRepository } from "../../../db/repositories/settings.js";
 import type { MailProvider } from "./rome-cloud-mail.js";
-import { z } from "zod";
 import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
 import { Disconnected, GrantNotWanted } from "../../errors.js";
 import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
-import type {
-  AuthScheme,
-  ConnectionDescriptor,
-  Credential,
-  ProfileDisplay,
-  ProfileRecord,
-} from "../../types.js";
+import type { Account, AuthScheme, ConnectionDescriptor, Credential } from "../../types.js";
 import { EMAIL_CHAT_RULES } from "@rome/api-types/chat-rules";
-
-// The grant's profile — the non-secret provisioned identity (the
-// `<slug>@romeos.cc` address Rome Cloud minted). Declared next to the material
-// shape; parse-then-store, same schema re-runs on revive (fail-closed). The
-// address is the display email; the inbound HMAC secret is credential material,
-// never profile. Optional so a not-yet-provisioned grant stays sparse-but-valid.
-export const emailGrantProfileSchema = z
-  .object({
-    address: z.string().min(1).optional(),
-  })
-  .strict();
-export type EmailGrantProfile = z.infer<typeof emailGrantProfileSchema>;
-
-/** Pure display projection: the provisioned address IS the identity — it reads as
- *  both the display email and the handle. */
-export function toEmailDisplay(profile: EmailGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: undefined,
-    handle: profile.address,
-    email: profile.address,
-    avatarUrl: undefined,
-  });
-}
-
-/** Revive a stored email profile: re-parse with the schema, then map through the
- *  pure display function (fail-closed on a record that no longer matches). */
-export function reviveEmailProfile(record: ProfileRecord): ProfileDisplay {
-  return toEmailDisplay(emailGrantProfileSchema.parse(record));
-}
-
-/** Parse the provisioned address into the grant profile — the pure
- *  non-secret identity recorded alongside the credential in the SAME
- *  grant write. The connect route calls this with the
- *  freshly provisioned address; a wrong-typed value throws (fail-closed). */
-export function emailGrantProfile(address: string): EmailGrantProfile {
-  return emailGrantProfileSchema.parse({ address });
-}
 
 /** The grant material (grant table): exactly the
  *  Rome Cloud-provisioned coordinates the connect route grants. `guardianEmail`
@@ -149,14 +105,19 @@ async function enableEmail(settings: EmailSetupSettings): Promise<void> {
 /** The terminal grant of a provisioned inbox. */
 function inboxGrant(inbox: EmailInboxMaterial): {
   credential: Credential;
-  profile: EmailGrantProfile;
+  account: Account;
 } {
   return {
     credential: {
       material: { address: inbox.address, inboundSecret: inbox.inboundSecret },
       expiresAt: "never",
     },
-    profile: emailGrantProfile(inbox.address),
+    account: {
+      id: inbox.address,
+      name: inbox.address,
+      handle: inbox.address,
+      email: inbox.address,
+    },
   };
 }
 
@@ -168,7 +129,7 @@ function inboxGrant(inbox: EmailInboxMaterial): {
  *      a cancel interrupts the wait and leaves zero durable state),
  *   3. persist the pure-config settings row (see `emailGrant`),
  *   4. return the terminal grant: the provisioned coordinates as the
- *      `inbox` material + the address as the grant profile.
+ *      `inbox` material + the address as the account.
  *
  * The old connect route compensated the config write when its grant threw;
  * this setup deliberately doesn't. `enabled: true` over no grant is benign and
@@ -191,10 +152,10 @@ export function makeEmailSetup(deps: {
       promised(() => deps.provision()),
     );
     yield* promised(() => enableEmail(deps.settings));
-    const { credential, profile } = inboxGrant(inbox);
+    const { credential, account } = inboxGrant(inbox);
     return {
       credential,
-      profile,
+      account,
       noSignIn: true,
       summary: {
         title: "Your Rome Email is connected",
@@ -212,7 +173,7 @@ export interface EmailAutoConnectRegistry {
     connectionKind: string,
     connectionId: string | undefined,
     credential: Credential,
-    profile: ProfileRecord | undefined,
+    account: Account,
     opts: { noSignIn: true; wanted: () => Promise<boolean> },
   ): Promise<unknown>;
 }
@@ -240,12 +201,12 @@ export async function autoConnectEmail(deps: {
     (await deps.settings.get(EMAIL_SETTINGS_KEY)) !== null;
   if (await hasHadEmail()) return false;
   const inbox = await deps.provision();
-  const { credential, profile } = inboxGrant(inbox);
+  const { credential, account } = inboxGrant(inbox);
   try {
     // The provision ran outside the grant's turn, so the guardian can have
     // connected, and even removed, email meanwhile: checked again in the turn
     // the setup's grant runs in, which writes the settings row only then.
-    await deps.registry.giveGrant("email", undefined, credential, profile, {
+    await deps.registry.giveGrant("email", undefined, credential, account, {
       noSignIn: true,
       wanted: async () => {
         if (await hasHadEmail()) return false;
@@ -269,7 +230,7 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
   const inboxScheme = emailInboxScheme();
   // The one-click provision setup: confirm (the Connect click) →
   // provision the Rome Cloud inbox → single terminal write of the provisioned
-  // coordinates + address profile.
+  // coordinates + account.
   inboxScheme.setup = throughRomeCloud(
     makeEmailSetup({
       provision: () => deps.provider.provision(),
@@ -283,8 +244,6 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
     label: "Rome Email",
     agentSummary:
       "Rome's own address, which people write to and Rome answers. It is not the guardian's mailbox.",
-    reviveProfile: (record) => reviveEmailProfile(record),
-    accountIdOf: (record) => (typeof record.address === "string" && record.address) || null,
     auth: inboxScheme,
   };
 }

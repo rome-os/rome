@@ -425,7 +425,7 @@ describeMessagingAdapter("whatsapp", () => {
     descriptor: createWhatsAppDescriptor({ syncSinkOf: () => noSync, openSocket }),
     messaging: whatsappMessaging({ syncSinkOf: () => noSync, openSocket }),
     credential: sessionCred(),
-    profile: { jid: "15550002222@s.whatsapp.net" },
+    account: { id: "15550002222@s.whatsapp.net", name: "+15550002222" },
     chatId: "15550001111@s.whatsapp.net" as ChatId,
     heardIn: { chatId: "15550001111@s.whatsapp.net", accountId: "15550001111@s.whatsapp.net" },
     say: async (text) => {

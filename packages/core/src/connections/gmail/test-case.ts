@@ -13,7 +13,7 @@ export const gmailCase: ServiceCase = {
         (each) => `https://www.googleapis.com/auth/${each}`,
       ),
     },
-    profile: { subject: `google-${which}`, email: address(which) },
+    account: { id: `google-${which}`, name: address(which), email: address(which) },
     name: address(which),
   }),
   id: "gmail",

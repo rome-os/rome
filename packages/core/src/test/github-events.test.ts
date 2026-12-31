@@ -255,7 +255,7 @@ async function rome({ kind = "github" as Kind, older = false, watched = [] as st
       kind,
       undefined,
       { material: { accessToken: "gho_1" }, expiresAt: "never" },
-      { subject: `id-${login}`, login },
+      { id: `id-${login}`, name: login, handle: login },
       { newConnection: true },
     );
   const connection = await connect();

@@ -45,7 +45,7 @@ function harness(offered: (connectionKind: string) => Promise<boolean> = async (
         beginRedirect: async () => AUTHORIZE_URL,
         redeem: async () => ({
           credential: { material: { accessToken: "tok" }, expiresAt: "never" },
-          profile: { login: "octocat" },
+          account: { id: "octocat", name: "octocat", handle: "octocat" },
         }),
       },
       NO_POSTED_EVENTS,

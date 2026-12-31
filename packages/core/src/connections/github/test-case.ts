@@ -6,7 +6,7 @@ const githubCase = (kind: "github" | "github_app"): ServiceCase => ({
   descriptor: () => oauthDescriptor(kind),
   account: (which) => ({
     credential: { material: { accessToken: `token-${which}` }, expiresAt: "never" },
-    profile: { subject: `id-${which}`, login: which, email: `${which}@example.com` },
+    account: { id: `id-${which}`, name: which, handle: which, email: `${which}@example.com` },
     name: which,
   }),
   id: "github",

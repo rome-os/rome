@@ -6,7 +6,7 @@
 // the setup coroutine (`makeTelegramUserSetup`
 // below): API credentials + phone number → phone code → optional 2FA password,
 // whose terminal return is the single ledger write of credential material +
-// identity profile. The transport core — connect, NewMessage streaming, the
+// account. The transport core — connect, NewMessage streaming, the
 // inbound `Message`, media download, send — is
 // `TelegramUserAdapter` (packages/core/src/connections/kinds/telegram-user/telegram-user.ts), wrapped
 // here so the runtime's grant-epoch lifecycle and fault→grant-state mapping
@@ -35,7 +35,6 @@
 // epoch and the old epoch's in-flight probe fault is discarded).
 
 import { Effect, type Scope } from "effect";
-import { z } from "zod";
 import { messagingAdapter, type MessagingAdapter } from "../../messaging/adapter.js";
 import {
   isTelegramUserSessionRejected,
@@ -49,85 +48,21 @@ import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { askUntil } from "../../setup/ask-until.js";
 import type { SetupFn } from "../../setup/types.js";
-import type {
-  AuthScheme,
-  ConnectionDescriptor,
-  ProfileDisplay,
-  ProfileRecord,
-  SecretRecord,
-} from "../../types.js";
+import type { Account, AuthScheme, ConnectionDescriptor, SecretRecord } from "../../types.js";
 import { directoryCursorOffset, directoryPage } from "../../directory-page.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
-// The grant's profile — the non-secret half of the user-account login
-// (who the account is, its phone, when it connected). Declared next to the
-// material serializer; parse-then-store, same schema re-runs on revive
-// (fail-closed). The session string / apiHash are credential material, never
-// profile. `displayName`/`username` are the display fields; `userId`/
-// `phoneNumber`/`connectedAt` stay owner-side. All optional so a bridge-era grant
-// stays sparse-but-valid.
-export const telegramUserGrantProfileSchema = z
-  .object({
-    /** Telegram numeric user id (owner-side identity). */
-    userId: z.string().min(1).optional(),
-    /** `@handle`, when the account set one. */
-    username: z.string().min(1).optional(),
-    displayName: z.string().min(1).optional(),
-    phoneNumber: z.string().min(1).optional(),
-    /** ISO timestamp the login completed (owner-side). */
-    connectedAt: z.string().min(1).optional(),
-  })
-  .strict();
-export type TelegramUserGrantProfile = z.infer<typeof telegramUserGrantProfileSchema>;
+const LABEL = "Telegram account";
 
-/** Pure display projection: the account name is the display name, the @handle the
- *  handle. `userId`/`phoneNumber`/`connectedAt` are owner-side and never widen the
- *  display surface. */
-export function toTelegramUserDisplay(profile: TelegramUserGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: profile.displayName,
-    handle: profile.username,
-    email: undefined,
-    avatarUrl: undefined,
-  });
-}
-
-/** Revive a stored telegram-user profile: re-parse with the schema, then map
- *  through the pure display function (fail-closed on a record that no longer
- *  matches). */
-export function reviveTelegramUserProfile(record: ProfileRecord): ProfileDisplay {
-  return toTelegramUserDisplay(telegramUserGrantProfileSchema.parse(record));
-}
-
-/** The identity fields the telegram-user settings row carries (login output). */
-export interface TelegramUserProfileSource {
-  userId?: string;
-  username?: string | null;
-  displayName?: string;
-  phoneNumber?: string;
-  connectedAt?: string;
-}
-
-/** Build the parsed grant profile from the settings row, or null when the row
- *  carries no identity to record. */
-export function telegramUserProfileFromSettings(
-  settings: TelegramUserProfileSource,
-): TelegramUserGrantProfile | null {
-  const raw: Record<string, unknown> = {};
-  const fields = {
-    userId: settings.userId,
-    username: settings.username,
-    displayName: settings.displayName,
-    phoneNumber: settings.phoneNumber,
-    connectedAt: settings.connectedAt,
+/** The account a login is of, by its @handle where it has one. */
+function accountOf({ userId, username, displayName }: TelegramUserSettings): Account {
+  const handle = username || undefined;
+  return {
+    id: userId,
+    name: handle ?? (displayName || LABEL),
+    handle,
+    displayName: displayName || undefined,
   };
-  for (const [key, value] of Object.entries(fields)) {
-    // null / undefined / "" are absent; every other present value flows through
-    // untouched so the strict parse — not this picker — decides validity.
-    if (value != null && value !== "") raw[key] = value;
-  }
-  if (Object.keys(raw).length === 0) return null;
-  return telegramUserGrantProfileSchema.parse(raw);
 }
 
 /**
@@ -213,7 +148,7 @@ type OpenTelegramUserLogin = (
  *   4. when Telegram asks for 2FA, prompt the cloud password with the wrong-
  *      password re-prompt loop (`prompt(form, { error })`),
  *   5. stop the login client, then return the terminal grant: the serialized
- *      session material + identity profile.
+ *      session material + its account.
  * The runtime performs the single durable write from the returned grant;
  * cancel/abandon stops the login client and writes nothing.
  */
@@ -282,7 +217,7 @@ export function makeTelegramUserSetup(deps: { openLogin: OpenTelegramUserLogin }
     // 5. Return the terminal grant.
     return {
       credential: { material: telegramUserMaterialFromSettings(account), expiresAt: "never" },
-      profile: telegramUserProfileFromSettings(account) ?? undefined,
+      account: accountOf(account),
       summary: {
         title: "Telegram account connected",
         body: [
@@ -317,17 +252,15 @@ const refusalOr = (error: Error): Error =>
 export function makeTelegramUserDescriptor(deps: TelegramUserDeps = {}): ConnectionDescriptor {
   const session = telegramUserSession();
   // The phone-code + optional 2FA login coroutine. Its terminal return
-  // is the single ledger write (credential material + identity profile).
+  // is the single ledger write (credential material + account).
   session.setup = makeTelegramUserSetup({ openLogin: deps.openLogin ?? openTelegramUserLogin });
   return {
     connectionKind: "telegram_user",
-    label: "Telegram account",
+    label: LABEL,
     needsRomeCloud: false,
     agentSummary: "Reads the guardian's own Telegram chats and groups, and sends messages as them.",
     // Finished on the dashboard: its setup asks for the app's id, a phone number and a login code in forms.
     finishesOn: "web",
-    reviveProfile: (record) => reviveTelegramUserProfile(record),
-    accountIdOf: (record) => (typeof record.userId === "string" && record.userId) || null,
     auth: session,
   };
 }

@@ -16,7 +16,7 @@ import {
   redeemRomeCloudOAuthHandoff,
   refreshRomeCloudOAuthGrant,
 } from "../connections/oauth/rome-cloud-oauth.js";
-import { credentialFromBundle, grantProfileFromBundle } from "../connections/providers-import.js";
+import { accessFromBundle, credentialFromBundle } from "../connections/providers-import.js";
 import type { ConnectionRegistry } from "../connections/index.js";
 import type { Commands } from "../connections/command.js";
 import { agentsMessaging, makeAgentsDescriptor } from "../connections/kinds/agents/descriptor.js";
@@ -144,22 +144,21 @@ export function registerBuiltinConnections(
               reconnect: true,
               intent: "connect",
             }),
-          redeem: async (handoff, state) => {
+          redeem: async (handoff, state, held, signal) => {
             const redeemed = await redeemRomeCloudOAuthHandoff(deps.db, handoff, state);
-            const credential = credentialFromBundle(redeemed.tokens);
-            if (!credential) {
+            const access = await accessFromBundle(
+              redeemed.provider,
+              redeemed.tokens,
+              redeemed.profile,
+              held,
+              signal,
+            );
+            if (!access) {
               throw new Error(
                 "OAuth redemption produced no usable credential for the grant ledger.",
               );
             }
-            const profile = grantProfileFromBundle(
-              redeemed.provider,
-              redeemed.tokens,
-              redeemed.profile ?? {},
-            );
-            // Omit an empty profile so the grant records no `{}` identity outcome
-            // (parity with the redeem route's sparse-profile handling).
-            return { credential, profile: Object.keys(profile).length > 0 ? profile : undefined };
+            return access;
           },
           refresh: ROME_CLOUD_REFRESHABLE_PROVIDERS.has(provider)
             ? async (refreshToken) => {

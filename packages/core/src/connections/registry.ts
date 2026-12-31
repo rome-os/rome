@@ -27,7 +27,6 @@ import {
   type Write,
 } from "./grant-machine.js";
 import {
-  accountIn,
   brokenGrant,
   disconnectingGrant,
   givenGrant,
@@ -63,7 +62,6 @@ import type {
   MailboxContents,
   MailboxDelivery,
   Account,
-  ProfileRecord,
   RuntimeKit,
   SecretRecord,
 } from "./types.js";
@@ -541,7 +539,7 @@ export class ConnectionRegistry {
   }
 
   /** The terminal grant write: authorize `grant` with a proven
-   *  credential + profile, minting the addressed placeholder connection when it
+   *  credential + account, minting the addressed placeholder connection when it
    *  has no row yet, and running the caller's participant (`opts.inTx` — the
    *  guardian channel mapping) — ALL inside ONE transaction. A participant
    *  failure rolls back the credential AND the mint together, so a failed
@@ -559,10 +557,10 @@ export class ConnectionRegistry {
    *  connection of the kind. Where the kind holds several accounts, the account the
    *  grant reaches decides over all of these: the connection that has it is fixed, and
    *  an account no connection has gets a new one. So the answer may be another
-   *  connection than the one addressed, which then stays as it was. A grant whose
-   *  account cannot be read is refused once such a kind has a connection (a
-   *  sign-in then grants nothing), unless it addresses one whose own account is
-   *  unknown. A sign-in also grants nothing while another kind connects the service.
+   *  connection than the one addressed, which then stays as it was. A grant with no
+   *  account is not refused here: a sign-in whose service names its accounts fails by
+   *  itself when it is told none. A sign-in grants nothing while another kind connects
+   *  the service.
    *  Refused while the
    *  connection is still disconnecting (a sign-in
    *  then grants nothing and is not refused), and, where the kind holds one
@@ -571,11 +569,11 @@ export class ConnectionRegistry {
     connectionKind: string,
     connectionId: ConnectionId | undefined,
     credential: Credential,
-    profile?: ProfileRecord,
+    account?: Account,
     opts: GiveGrantOptions = {},
   ): Promise<Connection> {
     const conn = await this.command(connectionKind, () =>
-      this.giveGrantInTurn(connectionKind, connectionId, credential, profile, opts),
+      this.giveGrantInTurn(connectionKind, connectionId, credential, account, opts),
     );
     await this.store.settledFor(connectionKind);
     return conn;
@@ -672,7 +670,7 @@ export class ConnectionRegistry {
     connectionKind: string,
     connectionId: ConnectionId | undefined,
     credential: Credential,
-    profile: ProfileRecord | undefined,
+    account: Account | undefined,
     opts: GiveGrantOptions,
   ): Promise<Connection> {
     if (opts.wanted && !(await opts.wanted())) throw new GrantNotWanted();
@@ -706,40 +704,17 @@ export class ConnectionRegistry {
     if (connectionId && !conn) {
       throw new Error(`Connection "${connectionId}" no longer exists; setup cannot grant.`);
     }
-    const account =
-      registered && profile !== undefined ? accountIn(registered.descriptor, profile) : undefined;
     const reaches = reachedAccount(connectionKind, {
       state: "authorized",
       credential: toPersisted(credential),
       account,
     });
-    // A grant whose account is unknown may belong to any account of the kind, or
-    // be one more. Only a connection addressed by id whose own
-    // account is unknown too can take it.
-    if (registered?.descriptor.accountIdOf && !opts.noSignIn && !reaches) {
-      const connected = (this.find(connectionKind) as ConnectionImpl[]).find(
-        (other) => other.phase !== "unauthorized",
-      );
-      const nothingToMatch =
-        connectionId &&
-        conn &&
-        !reachedAccount(connectionKind, (await this.store.grantOf(conn.id)) ?? NO_GRANT);
-      if (connected && !nothingToMatch) {
-        if (opts.signIn) return connected;
-        throw new Error(
-          `Rome could not tell which ${label(connectionKind)} account signed in, so nothing changed. Connect it again.`,
-        );
-      }
-    }
     // A connection's account never changes (docs/design/connections.md).
     if (registered && reaches) {
-      const { descriptor } = registered;
       const held =
         conn && reachedAccount(connectionKind, (await this.store.grantOf(conn.id)) ?? NO_GRANT);
       if (!held || !sameAccount(held, reaches)) {
-        const known =
-          (await this.ofKindReaching(connectionKind, reaches)) ??
-          (await this.knownAgain(descriptor, conn, profile));
+        const known = await this.ofKindReaching(connectionKind, reaches);
         if (known) conn = known;
         else if (conn && held) {
           if (opts.signIn) return conn;
@@ -763,7 +738,7 @@ export class ConnectionRegistry {
     }
     const createdAt = this.clock();
     const grantValue: GrantValue = {
-      ...givenGrant(this.now(), credential, crypto.randomUUID(), profile, account, reaches),
+      ...givenGrant(this.now(), credential, crypto.randomUUID(), account, reaches),
       ...(opts.noSignIn && { noSignIn: true }),
     };
     const record: ConnectionRecord = conn?.record ?? {
@@ -774,7 +749,7 @@ export class ConnectionRegistry {
     };
 
     // One transaction spanning every durable write of the grant: mint (if a
-    // placeholder), the credential/profile, and the caller's participant.
+    // placeholder), the credential/account, and the caller's participant.
     const origin = opts.origin?.();
     const from = origin ? { origin } : {};
     const said = { account, reaches };
@@ -832,23 +807,6 @@ export class ConnectionRegistry {
     const id = await this.reaching(account);
     const conn = id === null ? undefined : this.connections.get(id);
     return conn?.connectionKind === connectionKind ? conn : undefined;
-  }
-
-  /** The connection whose account the kind knows again as the one `profile` names
-   *  (`knowsAgain`), `first` before any other. */
-  private async knownAgain(
-    { connectionKind, knowsAgain }: ConnectionDescriptor,
-    first: ConnectionImpl | undefined,
-    profile: ProfileRecord = {},
-  ): Promise<ConnectionImpl | undefined> {
-    if (!knowsAgain) return undefined;
-    const others = (this.find(connectionKind) as ConnectionImpl[]).filter((conn) => conn !== first);
-    for (const conn of first ? [first, ...others] : others) {
-      const grant = await this.store.grantOf(conn.id);
-      if (!grant?.profile || grant.state === "unauthorized") continue;
-      if (knowsAgain(grant.profile, profile)) return conn;
-    }
-    return undefined;
   }
 
   /** The Connection, of any kind and other than `exceptId`, that reaches `account`. */
@@ -1050,7 +1008,6 @@ class ConnectionImpl implements Connection {
   private cred: Credential | undefined;
   /** The grant held, which the capabilities' own state belongs to. */
   private grantEpoch: string | null = null;
-  profile: ProfileRecord = {};
   account: Account | undefined;
   scopes: readonly string[] | undefined;
   noSignIn: true | undefined;
@@ -1127,7 +1084,6 @@ class ConnectionImpl implements Connection {
    *  capability and fire onUnlocked, as the table's boot says. Runs at
    *  connect() (no grant held) and at load(). */
   hydrate(rec: GrantValue): void {
-    this.profile = rec.profile ?? {};
     this.account = rec.account;
     this.scopes = rec.credential?.scopes;
     this.noSignIn = rec.noSignIn;
@@ -1231,7 +1187,6 @@ class ConnectionImpl implements Connection {
           save();
           this.cred = credential;
           this.grantEpoch = grant.grantEpoch ?? null;
-          this.profile = grant.profile ?? {};
           this.account = grant.account;
           this.scopes = credential.scopes;
           this.noSignIn = grant.noSignIn;

@@ -2,7 +2,7 @@
 //
 // The grant ledger is now the SOLE OAuth store. Redeem makes one direct write:
 // import the redeemed bundle into the provider's grant (credential + the
-// service-parsed profile in one update). The registry tells of the changed credential,
+// account in one update). The registry tells of the changed credential,
 // and github/shell-copies.ts writes the tmpfs token file + gh/git shell auth —
 // the route never touches those artifacts. The import is fail-closed: a missing
 // registry, or a bundle that yields no usable credential, or a ledger write that
@@ -125,10 +125,10 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     while (openDbs.length) openDbs.pop()?.();
   });
 
-  it("github: writes the ledger only; grant authorized with profile; the copies follow the transition", async () => {
+  it("github: writes the ledger only; grant authorized with its account; the copies follow the transition", async () => {
     redeemRomeCloudOAuthHandoff.mockResolvedValueOnce({
       provider: "github",
-      profile: { login: "octocat" },
+      profile: { subject: "7", login: "octocat" },
       tokens: { accessToken: "gho_redeemed", scope: "repo,read:org" },
       metadata: null,
     });
@@ -143,7 +143,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     expect(conn).toBeDefined();
     expect(conn.grantState()).toBe("authorized");
     const grant = await registry.grantOf(conn.id);
-    expect(grant?.profile).toEqual({ login: "octocat" });
+    expect(grant?.account).toEqual({ id: "7", name: "octocat", handle: "octocat" });
     expect(grant?.credential?.scopes).toEqual(["repo", "read:org"]);
     // The copies were written off the grant transition (not the route), driven by the grant's
     // secret material and account.
@@ -162,7 +162,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
   it("google: imports the expiring bundle into the user grant (env gating does not apply)", async () => {
     redeemRomeCloudOAuthHandoff.mockResolvedValueOnce({
       provider: "google",
-      profile: "default",
+      profile: { subject: "s" },
       tokens: {
         accessToken: "ya29.redeemed",
         refreshToken: "1//refresh",
@@ -259,7 +259,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
   it("fails the redeem when the ledger import throws — nothing reports connected", async () => {
     redeemRomeCloudOAuthHandoff.mockResolvedValueOnce({
       provider: "github",
-      profile: { login: "octocat" },
+      profile: { subject: "7", login: "octocat" },
       tokens: { accessToken: "gho_redeemed" },
       metadata: null,
     });
@@ -280,7 +280,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
   it("fails the redeem when the redeemed bundle carries no usable token", async () => {
     redeemRomeCloudOAuthHandoff.mockResolvedValueOnce({
       provider: "github",
-      profile: { login: "octocat" },
+      profile: { subject: "7", login: "octocat" },
       tokens: { accessToken: "   " },
       metadata: null,
     });
@@ -296,7 +296,7 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
   it("fails the redeem when no registry is wired (ledger is the sole store)", async () => {
     redeemRomeCloudOAuthHandoff.mockResolvedValueOnce({
       provider: "github",
-      profile: { login: "octocat" },
+      profile: { subject: "7", login: "octocat" },
       tokens: { accessToken: "gho_redeemed" },
       metadata: null,
     });

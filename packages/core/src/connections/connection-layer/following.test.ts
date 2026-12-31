@@ -69,8 +69,6 @@ function rome() {
     agentSummary: "A service for tests.",
     needsRomeCloud: false,
     label: "Forge",
-    accountIdOf: ({ login }) => String(login),
-    accountText: ({ login }) => String(login),
     address: "https://forge.example",
     serviceId: "forge",
     adapter: {
@@ -151,7 +149,7 @@ function rome() {
         "forge",
         over.id,
         { material: { token: over.token ?? login }, expiresAt: "never" },
-        { login },
+        { id: login, name: login, handle: login },
         over.id ? {} : { newConnection: true },
       );
     const ask = async (id: string, to: Parameters<typeof connections.subscribe>[1]) => {

@@ -19,7 +19,6 @@ import { type ChatId, SendRefused } from "@rome-os/app-runtime";
 import { saveIncomingAttachmentPayloads } from "../../inbound/attachment-files.js";
 import type * as connections from "../../messaging/message.js";
 import { messageAsText, refuseUnshownParts } from "../../outbound/send-refusals.js";
-import { z } from "zod";
 import {
   type AgentMessageEnvelope,
   type AgentMessagingClient,
@@ -40,13 +39,7 @@ import { promised } from "../../promised.js";
 import { guardianOnly } from "../../schemes.js";
 import { throughRomeCloud } from "../../setup/through-rome-cloud.js";
 import type { SetupFn } from "../../setup/types.js";
-import type {
-  AuthScheme,
-  ConnectionDescriptor,
-  Credential,
-  ProfileDisplay,
-  ProfileRecord,
-} from "../../types.js";
+import type { AuthScheme, ConnectionDescriptor } from "../../types.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 const log = createLogger("agents-channel");
@@ -56,28 +49,6 @@ const POLL_INTERVAL_MS = 10_000;
 const MAX_BACKOFF_MS = 5 * 60_000;
 /** Cloud returns at most this many messages per poll; a full page polls again at once. */
 const POLL_PAGE_SIZE = 50;
-
-export const agentsGrantProfileSchema = z
-  .object({ agentId: z.string().min(1), name: z.string().min(1) })
-  .strict();
-
-/** A grant made before Cloud keyed agents by id records only a name, under
- *  `name` or `endpoint`. It shows that name rather than failing the
- *  Connections page, until the guardian connects Agents again. */
-function earlierGrantName(record: ProfileRecord): string | undefined {
-  const name = record.name ?? record.endpoint;
-  return typeof name === "string" ? name : undefined;
-}
-
-export function reviveAgentsProfile(record: ProfileRecord): ProfileDisplay {
-  const parsed = agentsGrantProfileSchema.safeParse(record);
-  return Object.freeze({
-    displayName: undefined,
-    handle: parsed.success ? parsed.data.name : earlierGrantName(record),
-    email: undefined,
-    avatarUrl: undefined,
-  });
-}
 
 /**
  * The sender's agent id when Rome Cloud says the agent is in this Rome's own
@@ -164,13 +135,9 @@ export function makeAgentsSetup(client: AgentMessagingClient): SetupFn {
       "register",
       promised(() => client.agents()),
     );
-    const profile = agentsGrantProfileSchema.parse({
-      agentId: self.agentId,
-      name: self.name,
-    });
     return {
       credential: { material: {}, expiresAt: "never" },
-      profile,
+      account: { id: self.agentId, name: self.name, handle: self.name },
       noSignIn: true,
       summary: {
         title: "Agents connected",
@@ -333,9 +300,6 @@ export function makeAgentsDescriptor(client: AgentMessagingClient): ConnectionDe
     needsRomeCloud: true,
     label: "Agents",
     agentSummary: "Messages between Rome and the guardian's other agents, through Rome Cloud.",
-    reviveProfile: (record) => reviveAgentsProfile(record),
-    // The agent Rome Cloud assigned this Rome.
-    accountIdOf: (record) => (typeof record.agentId === "string" && record.agentId) || null,
     auth: agentsScheme(client),
   };
 }

@@ -178,9 +178,6 @@ export function oauthRoutes(deps: ApiDeps): Hono {
       if (!deps.connectionRegistry) {
         throw new Error("Connection registry is unavailable; cannot record the grant.");
       }
-      // Default to an empty profile when the provider returned no identity, so the
-      // grant still records a grant outcome — scopes and Slack's teamId come
-      // from the token bundle even when the identity fields are sparse.
       // A redeem either connects a provider or signs in to Rome. Signing in
       // never disturbs a connection, so one that reaches another account
       // grants nothing. The attempt says which it was started for, so a
@@ -195,7 +192,7 @@ export function oauthRoutes(deps: ApiDeps): Hono {
         deps.connectionRegistry,
         redeemed.provider,
         redeemed.tokens,
-        redeemed.profile ?? {},
+        redeemed.profile,
         { signIn: !connecting },
       );
       if (!imported) {

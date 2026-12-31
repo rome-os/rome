@@ -1,6 +1,5 @@
 import { Effect } from "effect";
-import { z } from "zod";
-import { accountProfile, identityField, type OAuthKind, scopesField } from "../oauth/oauth-kind.js";
+import { accountOf, type OAuthKind, type SignedIn } from "../oauth/oauth-kind.js";
 import { normalizeShopifyShopDomain } from "../oauth/oauth-providers.js";
 import { askUntil } from "../setup/ask-until.js";
 import type { SetupInteraction } from "../setup/types.js";
@@ -41,52 +40,23 @@ function askStore(interact: SetupInteraction): Effect.Effect<{ shop: string }> {
   });
 }
 
-/** Shopify's grant profile: the connected store. A store has no handle of its
- *  own beyond its domain, so `login` is the `<store>.myshopify.com` domain. */
-const schema = z
-  .object({
-    /** The store's `.myshopify.com` domain, which Shopify never changes. */
-    subject: identityField,
-    /** Also the `.myshopify.com` domain: the one Admin API host its token may
-     *  go to, and the store's label in Settings. */
-    login: identityField,
-    /** The store's name. */
-    displayName: identityField,
-    /** The store owner's email. */
-    email: identityField,
-    scopes: scopesField,
-  })
-  .strict();
-
-const profile = accountProfile(schema, (profile) => ({
-  displayName: profile.displayName,
-  /** The `.myshopify.com` domain reads as Shopify's handle. */
-  handle: profile.login,
-  email: profile.email,
-  // Shopify has no store avatar.
-  avatarUrl: undefined,
-}));
+/** The store. `login` is its `<store>.myshopify.com` domain, which Shopify never
+ *  changes: the id, the handle, and the one host its token may go to. Without it the
+ *  connection would look fine and never be of use. */
+function storeOf({ credential, person }: SignedIn) {
+  const { login = "" } = person;
+  if (!login || normalizeShopifyShopDomain(login) !== login)
+    return Effect.fail(
+      new Error("Rome Cloud did not name the Shopify store's myshopify.com domain."),
+    );
+  const account = accountOf({ ...person, subject: person.subject ?? login }, "Shopify");
+  return Effect.succeed({ credential, account });
+}
 
 export const shopifyKind: OAuthKind = {
-  profile: {
-    ...profile,
-    read(raw) {
-      const record = profile.read(raw);
-      const domain = String(record.login ?? "");
-      // `login` is the store's domain, the one host its token may go to. Without
-      // it the connection would look fine and never be of use.
-      if (!domain || normalizeShopifyShopDomain(domain) !== domain)
-        throw new Error("Rome Cloud did not name the Shopify store's myshopify.com domain.");
-      return record;
-    },
-  },
+  accessOf: storeOf,
   // Rome Cloud keeps one own Shopify app for each person, so saving a second ends the first
   // store's renewal. Its form is not shown; before it is, Rome Cloud must keep one for each store.
-  // Both are the store's domain, and `read` lets no record through without `login`.
-  accountIdOf: ({ subject, login }) => {
-    const domain = subject ?? login;
-    return typeof domain === "string" ? domain : null;
-  },
   asksFirst: askStore,
   serviceId: "shopify",
   agentSummary:

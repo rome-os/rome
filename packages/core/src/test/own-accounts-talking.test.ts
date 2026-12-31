@@ -126,7 +126,7 @@ beforeEach(async () => {
       KIND,
       undefined,
       { material: telegramUserMaterialFromSettings(settings), expiresAt: "never" },
-      { userId },
+      { id: userId, name: userId },
       { newConnection: true },
     );
   }

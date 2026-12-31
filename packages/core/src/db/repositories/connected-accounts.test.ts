@@ -37,7 +37,6 @@ describe("ConnectedAccountsRepository", () => {
                 { material: { token: "t" } } as unknown as Credential,
                 "epoch",
                 undefined,
-                undefined,
                 {
                   platform: "telegram",
                   accountId: reaching,

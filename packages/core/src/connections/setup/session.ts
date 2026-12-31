@@ -67,6 +67,8 @@ export interface SetupSessionDeps {
   startedBy?: string;
   /** The new address the setup connects an added service to. */
   address?: string;
+  /** As in {@link SetupContext}. */
+  held?: SetupContext["held"];
 }
 
 type PendingKind = "input" | "redirect";
@@ -246,6 +248,7 @@ export class SetupSession {
       ...(this.#deps.connectionId ? { connectionId: this.#deps.connectionId } : {}),
       ...(this.#deps.startedBy ? { startedBy: this.#deps.startedBy } : {}),
       ...(this.#deps.address ? { address: this.#deps.address } : {}),
+      held: this.#deps.held ?? (async () => []),
     };
     // In a later turn: a setup that asks nothing may commit before its maker
     // holds the session.

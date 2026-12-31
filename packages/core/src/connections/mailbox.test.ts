@@ -163,7 +163,6 @@ describe("the connection that reaches an account a path names", () => {
   const ACCOUNT = { id: "U2", name: "Rome" };
   const descriptor = {
     connectionKind: "k",
-    accountIdOf: (p: { botUserId?: string }) => p.botUserId,
   };
   const kindRegistry = (ids: string[]) => ({
     find: (kind: string) => (kind === "k" ? (ids.map((id) => ({ id })) as never) : []),

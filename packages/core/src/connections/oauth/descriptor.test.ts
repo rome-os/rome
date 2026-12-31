@@ -30,6 +30,8 @@ import type { Credential } from "../types.js";
 import { makeOAuthProviderDescriptor, makeOAuthProviderSetup } from "./descriptor.js";
 import { NO_POSTED_EVENTS } from "../../test/no-posted-events.js";
 
+const ACCOUNT = { id: "42", name: "yu" };
+
 function credential(material: Record<string, string>): Credential {
   return { material, expiresAt: "never" };
 }
@@ -58,130 +60,6 @@ describe("OAuth connection kinds' display labels", () => {
         (provider) => oauthDescriptor(provider).label,
       ),
     ).toEqual(["GitHub", "Gmail", "Shopify", "Outlook", "Notion"]);
-  });
-});
-
-describe("OAuth profile revival", () => {
-  it("revives GitHub's stored schema: login is the handle, committer identity fields survive", () => {
-    const revive = oauthDescriptor("github").reviveProfile;
-    expect(revive).toBeDefined();
-    const display = revive?.({
-      subject: "12345",
-      login: "octocat",
-      displayName: "The Octocat",
-      email: "octo@example.com",
-      avatarUrl: "https://example.com/octo.png",
-      scopes: ["repo", "read:user"],
-    });
-    expect(display?.displayName).toBe("The Octocat");
-    expect(display?.handle).toBe("octocat");
-    expect(display?.email).toBe("octo@example.com");
-    expect(display?.avatarUrl).toBe("https://example.com/octo.png");
-    // subject/scopes are owner-side profile data, not display surface.
-    expect(display && Object.keys(display)).not.toContain("subject");
-  });
-
-  it("revives Google's stored schema: OIDC identity with no handle", () => {
-    const revive = oauthDescriptor("google").reviveProfile;
-    const display = revive?.({
-      subject: "sub-789",
-      displayName: "Ada Lovelace",
-      email: "ada@example.com",
-      avatarUrl: "https://example.com/ada.png",
-    });
-    expect(display?.displayName).toBe("Ada Lovelace");
-    expect(display?.email).toBe("ada@example.com");
-    expect(display?.avatarUrl).toBe("https://example.com/ada.png");
-    expect(display?.handle).toBeUndefined();
-  });
-
-  it.each(CASES)("keeps a sparse but valid %s profile sparse", (provider) => {
-    const revive = oauthDescriptor(provider).reviveProfile;
-    const display = revive?.({ email: "ada@example.com" });
-    expect(display?.email).toBe("ada@example.com");
-    expect(display?.displayName).toBeUndefined();
-    expect(display?.handle).toBeUndefined();
-    expect(display?.avatarUrl).toBeUndefined();
-
-    const empty = revive?.({});
-    expect(empty?.displayName).toBeUndefined();
-    expect(empty?.handle).toBeUndefined();
-  });
-
-  it.each(
-    CASES,
-  )("rejects reviving a %s record whose values no longer match the schema — never a silently sparse display", (provider) => {
-    const revive = oauthDescriptor(provider).reviveProfile;
-    expect(() => revive?.({ displayName: 42 })).toThrow();
-    expect(() => revive?.({ email: "" })).toThrow();
-  });
-
-  it("revives Shopify's stored schema: the myshopify.com domain is the handle", () => {
-    const revive = oauthDescriptor("shopify").reviveProfile;
-    const display = revive?.({
-      subject: "acme.myshopify.com",
-      login: "acme.myshopify.com",
-      displayName: "Acme Goods",
-      email: "owner@example.com",
-      scopes: ["read_products"],
-    });
-    expect(display?.displayName).toBe("Acme Goods");
-    expect(display?.handle).toBe("acme.myshopify.com");
-    expect(display?.email).toBe("owner@example.com");
-    expect(display?.avatarUrl).toBeUndefined();
-    // A store has no avatar: the schema refuses one.
-    expect(() => revive?.({ avatarUrl: "https://example.com/a.png" })).toThrow();
-  });
-
-  it("revives Microsoft's stored schema: OIDC identity, no handle or avatar", () => {
-    const revive = oauthDescriptor("microsoft").reviveProfile;
-    const display = revive?.({
-      subject: "pairwise-subject",
-      displayName: "Ada Lovelace",
-      email: "ada@example.com",
-      scopes: ["Mail.Read", "Mail.Send"],
-    });
-    expect(display?.displayName).toBe("Ada Lovelace");
-    expect(display?.email).toBe("ada@example.com");
-    expect(display?.handle).toBeUndefined();
-    expect(() => revive?.({ avatarUrl: "https://example.com/a.png" })).toThrow();
-  });
-
-  it("revives Notion's stored schema: the workspace name is the handle", () => {
-    const revive = oauthDescriptor("notion").reviveProfile;
-    const display = revive?.({
-      subject: "bot-1",
-      login: "Acme",
-      displayName: "Ada Lovelace",
-      email: "ada@example.com",
-      avatarUrl: "https://example.com/ada.png",
-    });
-    expect(display).toEqual({
-      displayName: "Ada Lovelace",
-      handle: "Acme",
-      email: "ada@example.com",
-      avatarUrl: "https://example.com/ada.png",
-    });
-    expect(() => revive?.({ teamId: "T1" })).toThrow();
-  });
-
-  it("names a Notion account by the workspace and who connected it", () => {
-    const text = (record: Record<string, string>) =>
-      oauthDescriptor("notion").accountText?.({ subject: "bot-1", ...record });
-    const ada = { login: "Acme", displayName: "Ada Lovelace" };
-    expect(text({ ...ada, email: "ada@example.com" })).toBe("Acme (ada@example.com)");
-    // Notion gives an email only to an integration that may read it.
-    expect(text(ada)).toBe("Acme (Ada Lovelace)");
-    expect(text({ login: "Acme" })).toBe("Acme");
-    expect(text({ email: "ada@example.com" })).toBeUndefined();
-  });
-
-  it("rejects reviving a stored record carrying keys outside the connectionKind's schema", () => {
-    const github = oauthDescriptor("github").reviveProfile;
-    expect(() => github?.({ login: "octocat", teamId: "T123" })).toThrow();
-    // `login` is a GitHub/Shopify key; Google's schema deliberately has no handle.
-    const google = oauthDescriptor("google").reviveProfile;
-    expect(() => google?.({ login: "octocat" })).toThrow();
   });
 });
 
@@ -285,6 +163,7 @@ describe("OAuth setup", () => {
       beginRedirect,
       redeem: async () => ({
         credential: { material: { accessToken: "t" }, expiresAt: "never" as const },
+        account: ACCOUNT,
       }),
     };
   }
@@ -327,7 +206,7 @@ describe.each([
 
   const setupDeps = (refresh: (refreshToken: string) => Promise<Credential>) => ({
     beginRedirect: async () => "https://broker/authorize",
-    redeem: async () => ({ credential: credential({ accessToken: "t" }) }),
+    redeem: async () => ({ credential: credential({ accessToken: "t" }), account: ACCOUNT }),
     refresh,
   });
 

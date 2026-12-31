@@ -31,7 +31,6 @@ import {
   makeTelegramUserDescriptor,
   makeTelegramUserSetup,
   telegramUserMaterialFromSettings,
-  telegramUserProfileFromSettings,
 } from "./descriptor.js";
 
 const ACCOUNT: TelegramUserSettings = {
@@ -125,7 +124,7 @@ describe("makeTelegramUserSetup", () => {
     expect(commit).toHaveBeenCalledTimes(1);
     expect(commit.mock.calls[0][0]).toEqual({
       credential: { material: telegramUserMaterialFromSettings(ACCOUNT), expiresAt: "never" },
-      profile: telegramUserProfileFromSettings(ACCOUNT),
+      account: expect.objectContaining({ id: ACCOUNT.userId, displayName: "Guardian" }),
       summary: {
         title: "Telegram account connected",
         body: ["Guardian is connected and can send and read messages as you."],
@@ -260,6 +259,7 @@ describe("Telegram-user setup discovery", () => {
       // Never reached in this test: the login parks at the code prompt and never
       // grants. Present only to satisfy SetupRegistry.
       giveGrant: async () => ({ id: "conn-tgu" }) as unknown as Connection,
+      grantsOf: async () => [],
       inGroup: (_kind, work) => work(),
       admitSetup: async () => ({ admitted: true }),
     };

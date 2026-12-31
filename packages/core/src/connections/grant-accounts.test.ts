@@ -29,7 +29,7 @@ async function earlierGrants(botIds: string[]) {
           material: { kind: "inline", record: { token: `t-${i}` } },
           expiresAt: "never",
         },
-        profile: { botId },
+        account: { id: botId, name: botId },
       },
     });
     ids.push(id);
@@ -76,7 +76,7 @@ describe("recordGrantAccounts", () => {
         SERVICE,
         third.id,
         { material: { token: "t-3" }, expiresAt: "never" },
-        { botId: "100" },
+        { id: "100", name: "100" },
       );
 
       expect(fixed.id).toBe(ids[1]);

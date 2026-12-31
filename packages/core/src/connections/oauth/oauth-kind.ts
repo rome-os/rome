@@ -7,18 +7,14 @@ import type { MailReader } from "../mail-reader.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import type { SetupInteraction } from "../setup/types.js";
-import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord } from "../types.js";
+import type { HeldGrant } from "../registry.js";
+import type { Account, ConnectionDescriptor, Credential } from "../types.js";
 
 export interface OAuthKind {
-  profile: AccountProfile;
-  /** The record with what the sign-in left out of it, asked of the provider.
-   *  Fails when it cannot be had, which fails the grant before anything is
-   *  saved. */
-  complete?(record: ProfileRecord, accessToken: string): Effect.Effect<ProfileRecord, Error>;
-  accountText?: ConnectionDescriptor["accountText"];
-  /** The record's `subject` where a kind gives none. */
-  accountIdOf?: ConnectionDescriptor["accountIdOf"];
-  knowsAgain?: ConnectionDescriptor["knowsAgain"];
+  /** What the sign-in gives, for a provider that says more of the account or the
+   *  credential than `accountOf` reads. A failure fails the sign-in before
+   *  anything is saved. */
+  accessOf?(signedIn: SignedIn): Effect.Effect<{ credential: Credential; account: Account }, Error>;
   /** Asks what the provider needs before the guardian can be sent to it. */
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
   serviceId: NonNullable<ConnectionDescriptor["serviceId"]>;
@@ -37,37 +33,42 @@ export interface OAuthKind {
   address: NonNullable<ConnectionDescriptor["address"]>;
 }
 
-/** What a connection records of the provider's account. */
-export interface AccountProfile {
-  /** The record from the raw account Rome Cloud hands over. Throws when it does
-   *  not fit, which fails the grant before anything is saved. `answer` is what
-   *  Rome Cloud keeps of the provider's own answer to the sign-in, if anything. */
-  read(raw: unknown, answer?: unknown): ProfileRecord;
-  /** What people see of a stored record. Throws when the record no longer
-   *  fits, in place of showing it sparsely. */
-  revive(record: ProfileRecord): ProfileDisplay;
+/** What Rome Cloud hands over of a sign-in. */
+export interface SignedIn {
+  credential: Credential;
+  /** Who signed in, as Rome Cloud names them. */
+  person: Person;
+  /** What Rome Cloud keeps of the provider's own answer, if anything. */
+  answer?: unknown;
+  /** The accounts of the provider Rome has. */
+  held(): Promise<readonly HeldGrant[]>;
 }
 
-/** A present identity value: a non-empty string. Absent keys are the sparse
- *  case; null / "" never land ({@link accountProfile} makes them absent). */
-export const identityField = z.string().min(1).optional();
-/** On a record from before the credential kept the scopes. */
-export const scopesField = z.array(z.string().min(1)).optional();
+const field = z.string().min(1).optional();
+const personSchema = z.object({
+  /** The provider's own id for the user or the store. */
+  subject: field,
+  /** The handle, where the provider has one. */
+  login: field,
+  displayName: field,
+  email: field,
+  avatarUrl: field,
+});
+export type Person = z.infer<typeof personSchema>;
 
-/** An {@link AccountProfile} whose records are what `schema` parses. */
-export function accountProfile<Shape extends z.ZodRawShape>(
-  schema: z.ZodObject<Shape>,
-  display: (profile: z.infer<z.ZodObject<Shape>>) => ProfileDisplay,
-): AccountProfile {
-  return {
-    read(raw) {
-      const source = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
-      // Only an empty value is dropped here: a wrong one must fail the parse.
-      const present = Object.keys(schema.shape).flatMap((key) =>
-        key === "scopes" || source[key] == null || source[key] === "" ? [] : [[key, source[key]]],
-      );
-      return schema.parse(Object.fromEntries(present)) as ProfileRecord;
-    },
-    revive: (record) => Object.freeze(display(schema.parse(record))),
-  };
+/** The person in what Rome Cloud hands over. Only an empty value is left out: a wrong one
+ *  throws. */
+export function personIn(raw: unknown): Person {
+  const present = Object.entries((raw && typeof raw === "object" ? raw : {}) as object).filter(
+    ([, value]) => value != null && value !== "",
+  );
+  return personSchema.parse(Object.fromEntries(present));
 }
+
+/** The account of `person`, named by the handle, else by the address. */
+export const accountOf = ({ subject, login, ...shown }: Person, service: string): Account => ({
+  id: subject ?? null,
+  name: login ?? shown.email ?? shown.displayName ?? service,
+  handle: login,
+  ...shown,
+});

@@ -28,7 +28,11 @@ export const slackCase: ServiceCase = {
     const { teamId, botUserId, workspaceName } = workspace(which);
     return {
       credential: { material: { teamId, botUserId, depositKey: "key" }, expiresAt: "never" },
-      profile: { teamId, botUserId, workspaceName },
+      account: {
+        id: `${teamId}/${botUserId}`,
+        name: `${workspaceName} (${teamId})`,
+        displayName: `Rome (${workspaceName})`,
+      },
       name: `${workspaceName} (${teamId})`,
     };
   },

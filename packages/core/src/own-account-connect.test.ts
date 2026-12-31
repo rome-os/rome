@@ -37,7 +37,7 @@ function setupReaching(reached?: string): SetupFn {
       });
       return {
         credential: { material: { token: "t" }, expiresAt: "never" },
-        profile: { botId: reached ?? id },
+        account: { id: reached ?? id, name: reached ?? id },
       };
     });
 }
@@ -59,7 +59,6 @@ describe("ownAccountConnected", () => {
     registry.register(
       {
         ...descriptor,
-        accountIdOf: (profile) => (typeof profile.botId === "string" ? profile.botId : null),
         auth: { ...descriptor.auth, setup },
       },
       { messaging },
@@ -155,7 +154,6 @@ describe("a LinkedIn connect", () => {
         syncSinkOf: () => ({}) as LinkedInSyncSink,
         minIntervalMs: 60_000,
         maxIntervalMs: 60_000,
-        grants: () => registry!.grantsOf("linkedin"),
         browsers: sharedBrowser(
           fakeOpencli(async () => ({
             code: 0,
@@ -169,7 +167,6 @@ describe("a LinkedIn connect", () => {
           syncSinkOf: () => ({}) as LinkedInSyncSink,
           minIntervalMs: 60_000,
           maxIntervalMs: 60_000,
-          grants: () => registry!.grantsOf("linkedin"),
           browsers: sharedBrowser(
             fakeOpencli(async () => ({
               code: 0,
@@ -181,9 +178,9 @@ describe("a LinkedIn connect", () => {
       },
     );
     const manager = new SetupManager({ registry, participant: ownAccountConnected() });
-    const run = async (connectionId?: string) => {
+    const run = async (connectionId?: string, ends = "done") => {
       const started = await manager.start({ connectionKind: "linkedin", connectionId });
-      await rs.waitFor(() => expect(manager.state(started.cid)?.status).toBe("done"));
+      await rs.waitFor(() => expect(manager.state(started.cid)?.status).toBe(ends));
     };
     return { members, guardian, store, registry, whoami, run };
   }
@@ -198,14 +195,13 @@ describe("a LinkedIn connect", () => {
     expect(connection && store.accountOf(connection.id)).toEqual(account);
   });
 
-  it("gives the guardian nothing when LinkedIn names only the public id", async () => {
-    const { members, guardian, store, registry, whoami, run } = await linkedIn();
+  it("connects nothing when LinkedIn names only the public id", async () => {
+    const { members, guardian, registry, whoami, run } = await linkedIn();
     whoami.current = publicIdOnly;
-    await run();
+    await run(undefined, "failed");
 
     expect(await members.identity.accountsOf(guardian.id)).toEqual([]);
-    const [connection] = registry.find("linkedin");
-    expect(connection && store.accountOf(connection.id)).toBeNull();
+    expect(registry.find("linkedin")).toEqual([]);
   });
 
   it("keeps the connection when a fix names no member id", async () => {

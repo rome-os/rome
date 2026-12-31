@@ -547,7 +547,7 @@ describeMessagingAdapter("discord", () => {
     descriptor: makeDiscordDescriptor(deps),
     messaging: discordMessaging(deps),
     credential: validCred(),
-    profile: { botId: "bot-1", botUsername: "rome" },
+    account: { id: "bot-1", name: "rome", handle: "rome" },
     chatId: "channel-1" as ChatId,
     heardIn: { chatId: "channel-1", accountId: "user-1" },
     say: (text) =>

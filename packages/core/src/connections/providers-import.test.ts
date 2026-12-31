@@ -18,8 +18,8 @@ import type { OAuthTokenBundle } from "./oauth/oauth-token-bundle.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
 import { ConnectionRegistry } from "./registry.js";
 import {
+  accessFromBundle,
   credentialFromBundle,
-  grantProfileFromBundle,
   importProviderBundle,
 } from "./providers-import.js";
 import { oauthKindOf } from "./oauth/descriptor.js";
@@ -74,91 +74,65 @@ describe("credentialFromBundle", () => {
   });
 });
 
-describe("grantProfileFromBundle", () => {
-  it("github: identity fields", () => {
-    const profile = grantProfileFromBundle(
-      "github",
-      { accessToken: "gho" },
-      {
-        subject: "42",
-        login: "octocat",
-        displayName: "Octo Cat",
-        email: "o@example.com",
-        avatarUrl: "https://a/o.png",
-      },
-    );
-    expect(profile).toEqual({
-      subject: "42",
-      login: "octocat",
-      displayName: "Octo Cat",
-      email: "o@example.com",
-      avatarUrl: "https://a/o.png",
-    });
+describe("the account a sign-in reaches", () => {
+  const PERSON = {
+    subject: "42",
+    login: "octocat",
+    displayName: "Octo Cat",
+    email: "o@example.com",
+    avatarUrl: "https://a/o.png",
+  };
+  const { subject: id, login: handle, ...shown } = PERSON;
+  const signIn = (
+    provider: OAuthProvider,
+    person: Record<string, unknown>,
+    bundle: OAuthTokenBundle = {},
+  ) => accessFromBundle(provider, { accessToken: "t", ...bundle }, person, async () => []);
+
+  it.each([
+    ["github", PERSON, { id, name: "octocat", handle, ...shown }],
+    // Google and Microsoft give no handle.
+    ["google", { subject: "s", email: "u@g.com" }, { id: "s", name: "u@g.com", email: "u@g.com" }],
+    ["google", { subject: "s", displayName: "Ada" }, { id: "s", name: "Ada", displayName: "Ada" }],
+    ["google", { subject: "s" }, { id: "s", name: "Gmail" }],
+    // Notion gives an email only to an integration that may read it.
+    [
+      "notion",
+      { subject: "bot", login: "Acme", displayName: "Ada" },
+      { id: "bot", name: "Acme (Ada)", handle: "Acme", displayName: "Ada" },
+    ],
+    ["notion", { subject: "bot", login: "Acme" }, { id: "bot", name: "Acme", handle: "Acme" }],
+  ] as const)("%s: %j", async (provider, person, account) => {
+    expect((await signIn(provider, person))?.account).toEqual(account);
   });
 
-  it("shopify: the store's identity lands on the profile; the refresh token stays material", () => {
-    const bundle: OAuthTokenBundle = {
-      accessToken: "shpat_live",
-      refreshToken: "shprt_live",
-      expiresAt: "2026-10-21T04:00:00.000Z",
-      scope: ["read_products"],
-      raw: { shop: "acme.myshopify.com" },
-    };
-    const profile = grantProfileFromBundle("shopify", bundle, {
-      subject: "acme.myshopify.com",
-      login: "acme.myshopify.com",
+  it("is a Shopify store by its domain", async () => {
+    const domain = "acme.myshopify.com";
+    const { account } = (await signIn("shopify", {
+      subject: domain,
+      login: domain,
       displayName: "Acme Goods",
-      email: "owner@example.com",
       avatarUrl: null,
-    });
-    expect(profile).toEqual({
-      subject: "acme.myshopify.com",
-      login: "acme.myshopify.com",
+    }))!;
+    expect(account).toEqual({
+      id: domain,
+      name: domain,
+      handle: domain,
       displayName: "Acme Goods",
-      email: "owner@example.com",
     });
-    expect(credentialFromBundle(bundle)).toEqual({
-      material: {
-        accessToken: "shpat_live",
-        refreshToken: "shprt_live",
-        expiresAt: "2026-10-21T04:00:00.000Z",
-      },
-      expiresAt: new Date("2026-10-21T04:00:00.000Z"),
-      scopes: ["read_products"],
-    });
+    for (const person of [{ displayName: "Acme" }, { login: "acme.example.com" }])
+      await expect(signIn("shopify", person)).rejects.toThrow(/myshopify\.com/);
   });
 
-  it("shopify: fails the grant when Rome Cloud doesn't name the store's domain", () => {
-    const bundle: OAuthTokenBundle = { accessToken: "shpat_live", raw: {} };
-    expect(() => grantProfileFromBundle("shopify", bundle, { displayName: "Acme" })).toThrow(
-      /myshopify\.com/,
+  it("fails when the provider does not say whose it is, or says it in another form", async () => {
+    await expect(signIn("github", { login: "", email: null })).rejects.toThrow(
+      "Rome could not tell which GitHub account signed in",
     );
-    expect(() => grantProfileFromBundle("shopify", bundle, { login: "acme.example.com" })).toThrow(
-      /myshopify\.com/,
-    );
+    await expect(signIn("github", { subject: "42", login: 42 })).rejects.toThrow();
   });
 
-  it("omits empty identity fields — sparse but typed", () => {
-    expect(grantProfileFromBundle("github", { accessToken: "gho" }, {})).toEqual({});
-    expect(
-      grantProfileFromBundle("github", { accessToken: "gho" }, { login: "", email: null }),
-    ).toEqual({});
-  });
-
-  it("carries only the OAuth profile keys — no handoff metadata bag reaches the ledger", () => {
-    const profile = grantProfileFromBundle(
-      "google",
-      { accessToken: "ya29", scope: ["email"] },
-      { email: "u@g.com" },
-    );
-    expect(Object.keys(profile)).toEqual(["email"]);
-  });
-
-  it("rejects a raw payload whose values fail the service schema — nothing is coerced", () => {
-    expect(() => grantProfileFromBundle("github", { accessToken: "gho" }, { login: 42 })).toThrow();
-    expect(() =>
-      grantProfileFromBundle("google", { accessToken: "ya29" }, { displayName: ["a"] }),
-    ).toThrow();
+  it("is none without a token", async () => {
+    expect(await signIn("github", PERSON, { accessToken: " " })).toBeNull();
   });
 });
 
@@ -178,30 +152,22 @@ async function grantProfile(registry: ConnectionRegistry, provider: OAuthProvide
   return rec;
 }
 
-describe("importProviderBundle records the grant profile", () => {
-  it("writes the typed profile on the grant in the same import as the credential", async () => {
+describe("importProviderBundle records the account", () => {
+  it("writes the account on the grant in the same import as the credential", async () => {
     const registry = makeRegistry(freshDb());
     await importProviderBundle(
       registry,
       "github",
       { accessToken: "gho_a", scope: ["repo"] },
-      { login: "ada", email: "ada@example.com" },
+      { subject: "1", login: "ada", email: "ada@example.com" },
     );
     const rec = await grantProfile(registry, "github");
     expect(rec?.state).toBe("authorized");
-    expect(rec?.profile).toEqual({ login: "ada", email: "ada@example.com" });
+    expect(rec?.account).toEqual({ id: "1", name: "ada", handle: "ada", email: "ada@example.com" });
     expect(rec?.credential?.scopes).toEqual(["repo"]);
   });
 
-  it("records no profile on the boot path (no account supplied)", async () => {
-    const registry = makeRegistry(freshDb());
-    await importProviderBundle(registry, "github", { accessToken: "gho" });
-    const rec = await grantProfile(registry, "github");
-    expect(rec?.state).toBe("authorized");
-    expect(rec?.profile).toBeUndefined();
-  });
-
-  it("fix replaces both the profile and the credential", async () => {
+  it("fix replaces both the account and the credential", async () => {
     const registry = makeRegistry(freshDb());
     await importProviderBundle(
       registry,
@@ -216,9 +182,10 @@ describe("importProviderBundle records the grant profile", () => {
       { subject: "42", login: "new", email: "new@example.com" },
     );
     const rec = await grantProfile(registry, "github");
-    expect(rec?.profile).toEqual({
-      subject: "42",
-      login: "new",
+    expect(rec?.account).toEqual({
+      id: "42",
+      name: "new",
+      handle: "new",
       email: "new@example.com",
     });
     expect(rec?.credential).toMatchObject({
@@ -227,10 +194,10 @@ describe("importProviderBundle records the grant profile", () => {
     });
   });
 
-  it("refreshes the profile on fix even when the token is byte-identical", async () => {
+  it("refreshes the account on fix even when the token is byte-identical", async () => {
     const registry = makeRegistry(freshDb());
     // Same access token both times, but the identity changed (renamed login,
-    // broader scopes) — the profile must still land, or the grant keeps a stale one.
+    // broader scopes) — the account must still land, or the grant keeps a stale one.
     await importProviderBundle(
       registry,
       "github",
@@ -244,15 +211,16 @@ describe("importProviderBundle records the grant profile", () => {
       { subject: "42", login: "after", email: "after@example.com" },
     );
     const rec = await grantProfile(registry, "github");
-    expect(rec?.profile).toEqual({
-      subject: "42",
-      login: "after",
+    expect(rec?.account).toEqual({
+      id: "42",
+      name: "after",
+      handle: "after",
       email: "after@example.com",
     });
     expect(rec?.credential?.scopes).toEqual(["repo", "gist"]);
   });
 
-  it("keeps the profile of the grant that degraded — no wipe on degrade", async () => {
+  it("keeps the account of the grant that degraded — no wipe on degrade", async () => {
     const db = freshDb();
     const registry = makeRegistry(db);
     // A google token that has already expired, granted with an identity.
@@ -264,7 +232,7 @@ describe("importProviderBundle records the grant profile", () => {
         scope: ["email"],
         expiresAt: new Date(Date.now() - 60_000).toISOString(),
       },
-      { displayName: "u", email: "u@g.com" },
+      { subject: "s", displayName: "u", email: "u@g.com" },
     );
     // Boot: load() keeps it; the renewal pass renews once (romeCloudOAuth
     // is refused) → the grant degrades.
@@ -272,9 +240,9 @@ describe("importProviderBundle records the grant profile", () => {
     await registry2.load();
     await registry2.renewExpiring(60_000);
     expect(registry2.find("google")[0].grantState()).toBe("degraded");
-    // The degrade wrote state + reason only — the profile is untouched.
+    // The degrade wrote state + reason only — the account is untouched.
     const rec = await grantProfile(registry2, "google");
-    expect(rec?.profile).toEqual({ displayName: "u", email: "u@g.com" });
+    expect(rec?.account).toEqual({ id: "s", name: "u@g.com", displayName: "u", email: "u@g.com" });
     expect(rec?.credential?.scopes).toEqual(["email"]);
   });
 });
@@ -312,7 +280,7 @@ describe("which Notion account signed in", () => {
   it.each([
     ["the bot", "bot-1", "Acme Inc"],
     ["the name", "bot-2", "Acme"],
-  ])("knows a connection from before the lasting id by %s, and gives it that id", async (_by, bot, login) => {
+  ])("knows a connection from before the lasting id by %s, and from then on by that id", async (_by, bot, login) => {
     const registry = makeRegistry(freshDb(), ["notion"]);
     const old = before("bot-1", "Acme");
     await importProviderBundle(registry, "notion", old.bundle, old.account);
@@ -323,7 +291,40 @@ describe("which Notion account signed in", () => {
       login,
       ...PERSON,
     });
-    expect(await reach(registry)).toEqual([{ platform: "notion", accountId: "w-1:u-1" }]);
+    await importProviderBundle(registry, "notion", answer("w-1", "u-1", "bot-3"), {
+      subject: "bot-3",
+      login: "Acme Ltd",
+      ...PERSON,
+    });
+    expect(await reach(registry)).toEqual([{ platform: "notion", accountId: "bot-1" }]);
+  });
+
+  it.each([
+    ["the lasting id", "w-2:u-1", { lasting: "w-2:u-1" }],
+    ["the bot", "bot-2", {}],
+  ])("knows an account by %s before one that only has the same name", async (_by, id, material) => {
+    const name = "Acme (yu@acme.com)";
+    const held = async () => [
+      { connectionId: "first", material: {}, account: { id: "bot-1", name } },
+      { connectionId: "second", material, account: { id, name } },
+    ];
+    const person = { subject: "bot-2", login: "Acme", ...PERSON };
+    const access = await accessFromBundle("notion", answer("w-2", "u-1", "bot-2"), person, held);
+    expect(access?.account.id).toBe(id);
+  });
+
+  it.each([
+    ["the workspace has no name", undefined, { subject: "bot-2" }, "yu@acme.com"],
+    ["Notion gives no id", "Acme", {}, "Acme (yu@acme.com)"],
+  ])("does not know an account by its name when %s", async (_case, login, ids, name) => {
+    const held = async () => [
+      { connectionId: "first", material: {}, account: { id: "bot-1", name } },
+    ];
+    const person = { ...ids, login, ...PERSON };
+    const access = accessFromBundle("notion", { accessToken: "t" }, person, held);
+    await (login
+      ? expect(access).rejects.toThrow(/could not tell which Notion account/)
+      : expect(access).resolves.toMatchObject({ account: { id: "bot-2" } }));
   });
 
   it("adds another workspace beside the first, also one of the same name", async () => {
@@ -355,7 +356,7 @@ describe.each(BUNDLES)("importProviderBundle [%s]", (provider, bundle) => {
     const registry = makeRegistry(freshDb());
     expect(registry.find(provider)).toHaveLength(0);
 
-    const imported = await importProviderBundle(registry, provider, bundle);
+    const imported = await importProviderBundle(registry, provider, bundle, { subject: "42" });
     expect(imported).toBe(true);
 
     const conn = registry.find(provider)[0];
@@ -373,14 +374,14 @@ describe.each(BUNDLES)("importProviderBundle [%s]", (provider, bundle) => {
 
   it("no-ops when the bundle carries no token", async () => {
     const registry = makeRegistry(freshDb());
-    const imported = await importProviderBundle(registry, provider, {});
+    const imported = await importProviderBundle(registry, provider, {}, { subject: "42" });
     expect(imported).toBe(false);
     expect(registry.find(provider)).toHaveLength(0);
   });
 
   it("no-ops when the provider's descriptor isn't registered", async () => {
     const registry = makeRegistry(freshDb(), []);
-    const imported = await importProviderBundle(registry, provider, bundle);
+    const imported = await importProviderBundle(registry, provider, bundle, { subject: "42" });
     expect(imported).toBe(false);
   });
 });
@@ -422,7 +423,7 @@ describe("a sign-in fix that reaches another account", () => {
     expect(registry.find("github")).toHaveLength(2);
     expect(registry.find("github")[0]?.id).toBe(first!.id);
     const rec = await grantProfile(registry, "github");
-    expect(rec?.profile).toMatchObject({ subject: "42" });
+    expect(rec?.account).toMatchObject({ id: "42" });
   });
 
   it("leaves the connection alone when a sign-in to Rome reaches another account", async () => {
@@ -442,8 +443,16 @@ describe("a sign-in fix that reaches another account", () => {
 
     expect(registry.find("github").map((connection) => connection.id)).toEqual([first!.id]);
     const rec = await grantProfile(registry, "github");
-    expect(rec?.profile).toMatchObject({ subject: "42" });
+    expect(rec?.account).toMatchObject({ id: "42" });
     expect(rec?.credential?.material).toMatchObject({ kind: "inline" });
+  });
+
+  it("lets a sign-in to Rome through that does not say whose account it is", async () => {
+    const registry = makeRegistry(freshDb());
+    const signIn = () =>
+      importProviderBundle(registry, "github", { accessToken: "gho" }, {}, { signIn: true });
+    await expect(signIn()).resolves.toBe(true);
+    expect(registry.find("github")).toEqual([]);
   });
 
   it("lets a sign-in to Rome with the same account renew the grant", async () => {

@@ -111,7 +111,7 @@ describe("an own-account connect on a Rome set up through onboarding", () => {
     () =>
       Effect.succeed({
         credential: { material: { token: "t" }, expiresAt: "never" },
-        profile: { botId: id },
+        account: { id, name: id },
       });
 
   it("lets a message from that account in as the guardian, writing no row to `persons`", async () => {

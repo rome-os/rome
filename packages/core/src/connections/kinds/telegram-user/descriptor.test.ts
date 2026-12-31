@@ -25,7 +25,7 @@ import { installTestClock } from "../../../test/kit/index.js";
 import { DrizzleConnectionsRepository } from "../../repository-db.js";
 import { ConnectionRegistry } from "../../registry.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
-import type { Credential, ProfileRecord, SecretRecord } from "../../types.js";
+import type { Credential, Account, SecretRecord } from "../../types.js";
 import * as telegramUserModule from "./telegram-user.js" with { rstest: "importActual" };
 import { type ReceiveFault } from "../../messaging/adapter.js";
 import { describeMessagingAdapter } from "../../../test/messaging-adapter-suite.js";
@@ -94,7 +94,6 @@ const { TelegramUserSessionNotAuthorizedError } = await import("./telegram-user.
 const {
   makeTelegramUserDescriptor,
   telegramUserMaterialFromSettings,
-  telegramUserProfileFromSettings,
   telegramUserSettingsFromMaterial,
   telegramUserMessaging,
 } = await import("./descriptor.js");
@@ -395,7 +394,7 @@ describe("telegram_user in-epoch session probe", () => {
 
 // The probe wired through a REAL ConnectionRegistry over a drizzle ledger: the
 // end-to-end grant-degradation behavior.
-const PROFILE = telegramUserProfileFromSettings(SETTINGS) as ProfileRecord;
+const ACCOUNT: Account = { id: SETTINGS.userId, name: "guardian", handle: "guardian" };
 
 function makeRegistry(): ConnectionRegistry {
   const { db } = createTestDb();
@@ -414,7 +413,7 @@ describe("several telegram_user accounts", () => {
         "telegram_user",
         undefined,
         validCred() as Credential,
-        { ...PROFILE, userId },
+        { id: userId, name: userId },
         { newConnection: true },
       );
     const own = await signIn("u-1");
@@ -435,7 +434,7 @@ describe("telegram_user probe → grant degradation (registry)", () => {
     try {
       const registry = makeRegistry();
       const conn = await registry.connect("telegram_user");
-      await registry.giveGrant(conn.connectionKind, conn.id, validCred() as Credential, PROFILE);
+      await registry.giveGrant(conn.connectionKind, conn.id, validCred() as Credential, ACCOUNT);
       expect(conn.grantState()).toBe("authorized");
       expect(conn.isUnlocked("chat")).toBe(true);
 
@@ -464,7 +463,7 @@ describe("telegram_user probe → grant degradation (registry)", () => {
     try {
       const registry = makeRegistry();
       const conn = await registry.connect("telegram_user");
-      await registry.giveGrant(conn.connectionKind, conn.id, validCred() as Credential, PROFILE);
+      await registry.giveGrant(conn.connectionKind, conn.id, validCred() as Credential, ACCOUNT);
 
       // Park epoch A's probe in flight (it has read the live client but not yet
       // returned) so a re-login can land underneath it.
@@ -485,7 +484,7 @@ describe("telegram_user probe → grant degradation (registry)", () => {
         }),
         expiresAt: "never",
       };
-      await registry.giveGrant(conn.connectionKind, conn.id, cred2, PROFILE);
+      await registry.giveGrant(conn.connectionKind, conn.id, cred2, ACCOUNT);
       expect(conn.grantState()).toBe("authorized");
 
       // Epoch A's parked probe now fails auth — but it reports through the dead
@@ -510,7 +509,7 @@ describeMessagingAdapter("telegram_user", () => {
     descriptor: makeTelegramUserDescriptor(),
     messaging: telegramUserMessaging(),
     credential: validCred(),
-    profile: { ...telegramUserProfileFromSettings(SETTINGS) },
+    account: ACCOUNT,
     chatId: "dialog-1" as ChatId,
     heardIn: { chatId: "dialog-1", accountId: "111" },
     say: async (text) => {

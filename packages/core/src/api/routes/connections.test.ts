@@ -3,9 +3,7 @@
 // Black-box through the routes: a real ConnectionRegistry over a drizzle-backed
 // ledger, fake descriptors from the shared fixtures, requests through a Hono app
 // mounting only this route module. The projection must speak registry
-// vocabulary (GrantState / CapabilityStatus) and only ever surface identity
-// through the descriptor's reviveProfile hook — raw profile records never cross
-// to this generic surface.
+// vocabulary (GrantState / CapabilityStatus).
 
 import { slackCase } from "../../connections/kinds/slack-app/test-case.js";
 import { Hono } from "hono";
@@ -68,19 +66,6 @@ function makeApp(registry: ConnectionRegistry, overrides: Partial<ApiDeps> = {})
 
 const SAME_ORIGIN = { "sec-fetch-site": "same-origin" };
 
-/** The pasteTalk (telegram-like) fixture plus a reviveProfile hook, so the
- *  route's display projection has a service-owned schema to go through. */
-function makePasteTalkWithProfile() {
-  const fixture = makePasteTalk();
-  fixture.descriptor.reviveProfile = (record: ProfileRecord) => ({
-    displayName: record.name as string | undefined,
-    handle: record.login as string | undefined,
-    email: undefined,
-    avatarUrl: undefined,
-  });
-  return fixture;
-}
-
 describe("GET /connections", () => {
   it("reports act for a talker whose accounts have tools, connected or not", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
@@ -96,14 +81,14 @@ describe("GET /connections", () => {
     expect(before.act).toEqual({ state: "needs-auth", missingGrants: ["access"] });
     expect(before.chat).toEqual(before.act);
 
-    const { credential, profile } = account("first");
-    await registry.giveGrant(slack.connectionKind, undefined, credential, profile);
+    const first = account("first");
+    await registry.giveGrant(slack.connectionKind, undefined, first.credential, first.account);
     expect(await read()).toMatchObject({ chat: { state: "unlocked" }, act: { state: "unlocked" } });
   });
 
-  it("lists every connection with grants, capabilities, and revived display", async () => {
+  it("lists every connection with grants, capabilities, and accounts", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const telegram = makePasteTalkWithProfile();
+    const telegram = makePasteTalk();
     const discord = makeBotAll();
     registry.register(telegram.descriptor, telegram);
     registry.register(discord.descriptor, discord);
@@ -111,8 +96,10 @@ describe("GET /connections", () => {
     const tg = await registry.connect("fake-telegram", "Telegram");
     await registry.connect("fake-discord", "Discord");
     await registry.giveGrant(tg.connectionKind, tg.id, telegram.validCredential(), {
-      name: "Rome Bot",
-      login: "rome_bot",
+      id: "100",
+      name: "rome_bot",
+      displayName: "Rome Bot",
+      handle: "rome_bot",
     });
 
     const res = await makeApp(registry).request("/connections");
@@ -146,8 +133,8 @@ describe("GET /connections", () => {
       connectsThrough: "setup",
       setups: {},
       channel: null,
-      platform: null,
-      account: null,
+      platform: "fake-telegram",
+      account: { platform: "fake-telegram", id: "100" },
       // The fake bot declares itself a kind whose accounts take an agent,
       // so main answers on it.
       agent: "core:main",
@@ -160,7 +147,7 @@ describe("GET /connections", () => {
     });
 
     // Nothing granted on discord yet: its grant unauthorized, everything
-    // locked, and no display (no profile AND no reviveProfile).
+    // locked, and no display (no account).
     expect(d.label).toBe("Discord");
     expect(d.grants).toEqual({ access: "unauthorized" });
     expect(d.display).toEqual({ access: null });
@@ -170,7 +157,7 @@ describe("GET /connections", () => {
 
   it("needs setup while the talker reads a setting missing on the platform, on the list and the connection", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const fixture = makePasteTalkWithProfile();
+    const fixture = makePasteTalk();
     const messaging = fixture.messaging;
     const setting = {
       id: "fake.webhook",
@@ -195,8 +182,10 @@ describe("GET /connections", () => {
     );
     const conn = await registry.connect("fake-telegram", "Telegram");
     await registry.giveGrant(conn.connectionKind, conn.id, fixture.validCredential(), {
-      name: "Rome Bot",
-      login: "rome_bot",
+      id: "100",
+      name: "rome_bot",
+      displayName: "Rome Bot",
+      handle: "rome_bot",
     });
     const app = makeApp(registry);
     const statusOf = async () => ({
@@ -217,7 +206,7 @@ describe("GET /connections", () => {
 
   it("lists the communities the talker last read the account in, on the list and its kind's account", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const fixture = makePasteTalkWithProfile();
+    const fixture = makePasteTalk();
     const messaging = fixture.messaging;
     let communities = [{ id: "5", name: "Wall Street" }];
     registry.register(
@@ -236,8 +225,10 @@ describe("GET /connections", () => {
     );
     const conn = await registry.connect("fake-telegram", "Telegram");
     await registry.giveGrant(conn.connectionKind, conn.id, fixture.validCredential(), {
-      name: "Rome Bot",
-      login: "rome_bot",
+      id: "100",
+      name: "rome_bot",
+      displayName: "Rome Bot",
+      handle: "rome_bot",
     });
     const app = makeApp(registry);
     const read = async () => (await app.request("/connections")).json();
@@ -255,7 +246,7 @@ describe("GET /connections", () => {
 
   it("lists the settings Rome cannot read and the chat link while the sign-in works, apart from the status", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const fixture = makePasteTalkWithProfile();
+    const fixture = makePasteTalk();
     const messaging = fixture.messaging;
     const toCheck = {
       id: "fake.replies",
@@ -284,8 +275,10 @@ describe("GET /connections", () => {
     );
     const conn = await registry.connect("fake-telegram", "Telegram");
     await registry.giveGrant(conn.connectionKind, conn.id, fixture.validCredential(), {
-      name: "Rome Bot",
-      login: "rome_bot",
+      id: "100",
+      name: "rome_bot",
+      displayName: "Rome Bot",
+      handle: "rome_bot",
     });
     const read = async () =>
       (await (await makeApp(registry).request("/connections")).json()).connections[0];
@@ -346,7 +339,7 @@ describe("GET /connections", () => {
           expiresAt: "never",
           scopes: allowed.map((each) => `https://www.googleapis.com/auth/${each}`),
         },
-        { subject: "yu", email: "yu@example.com" },
+        { id: "yu", name: "yu@example.com", email: "yu@example.com" },
       );
     const app = makeApp(registry);
     const account = async () => {
@@ -380,7 +373,7 @@ describe("GET /connections", () => {
 
   it("lists an offerable placeholder for a registered service with no connection row", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const telegram = makePasteTalkWithProfile();
+    const telegram = makePasteTalk();
     const discord = makeBotAll();
     registry.register(telegram.descriptor, telegram);
     registry.register(discord.descriptor, discord);
@@ -432,7 +425,7 @@ describe("GET /connections", () => {
 
   it("lists the chat rules each kind offers, in the dashboard's order, and none for a kind with no chats", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const telegram = makePasteTalkWithProfile();
+    const telegram = makePasteTalk();
     Object.assign(telegram.messaging, {
       chatRules: { offers: ["session.reset", "enabled"] },
     });
@@ -470,7 +463,7 @@ describe("GET /connections", () => {
 
   it("offers no placeholder for a deprecated kind, and still lists one already connected", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const bot = makePasteTalkWithProfile();
+    const bot = makePasteTalk();
     registry.register({ ...bot.descriptor, connectionKind: "discord" }, bot);
     const list = async () => (await makeApp(registry).request("/connections")).json();
     expect(await list()).toMatchObject({ connections: [], kinds: [] });
@@ -485,7 +478,7 @@ describe("GET /connections", () => {
 
   it("offers another account of a connected kind, unless the account is Rome's own", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const telegram = makePasteTalkWithProfile();
+    const telegram = makePasteTalk();
     const romes = makeBotAll();
     registry.register(telegram.descriptor, telegram);
     registry.register(romes.descriptor, romes);
@@ -511,11 +504,13 @@ describe("GET /connections", () => {
 
   it("says what each kind does in the language the request asks for", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const fixture = makePasteTalkWithProfile();
+    const fixture = makePasteTalk();
     registry.register({ ...fixture.descriptor, connectionKind: "telegram" }, fixture);
     const tg = await registry.connect("telegram", "Telegram");
     await registry.giveGrant("telegram", tg.id, fixture.validCredential(), {
+      id: "100",
       name: "Rome Bot",
+      displayName: "Rome Bot",
     });
     const guardianSays = (language: string | null) =>
       makeApp(registry, { settingsRepo: { get: async () => language } } as never);
@@ -537,7 +532,7 @@ describe("GET /connections", () => {
 
   it("lists no kind for an unlisted kind, connected or not, and keeps its connection", async () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    const agents = makePasteTalkWithProfile();
+    const agents = makePasteTalk();
     registry.register({ ...agents.descriptor, connectionKind: "agents" }, agents);
     const list = async () => (await makeApp(registry).request("/connections")).json();
     expect(await list()).toMatchObject({ connections: [{ id: null }], kinds: [] });
@@ -1084,7 +1079,8 @@ describe("GET /connections accounts", () => {
     const credential = telegram.validCredential();
     const onLark = { ...credential, material: { ...credential.material, domain: "lark" } };
     const lark = await registry.giveGrant("feishu", undefined, onLark, {
-      botId: "cli_lark",
+      id: "cli_lark",
+      name: "cli_lark",
     });
 
     const { connections } = await (await makeApp(registry, { db }).request("/connections")).json();
@@ -1160,19 +1156,19 @@ describe("GET /connections by account", () => {
       {
         ...telegram.descriptor,
         connectionKind: "telegram",
-        accountIdOf: (profile) => String(profile.id),
       },
       telegram,
     );
     registry.register({ ...telegram.descriptor, connectionKind: "whatsapp" }, telegram);
     const first = await registry.giveGrant("telegram", undefined, telegram.validCredential(), {
-      id: 41,
+      id: "41",
+      name: "41",
     });
     const second = await registry.giveGrant(
       "telegram",
       undefined,
       telegram.validCredential(),
-      { id: 42 },
+      { id: "42", name: "42" },
       { newConnection: true },
     );
     const list = async (query = "") => {
@@ -1268,7 +1264,7 @@ describe("DELETE /connections/:id", () => {
   it("removes the connection from the list and the ledger", async () => {
     const ledger = makeLedger();
     const registry = new ConnectionRegistry({ repository: ledger });
-    const fixture = makePasteTalkWithProfile();
+    const fixture = makePasteTalk();
     registry.register(fixture.descriptor, fixture);
     const conn = await registry.connect("fake-telegram", "Telegram");
     await registry.giveGrant(conn.connectionKind, conn.id, fixture.validCredential());
@@ -1320,7 +1316,7 @@ describe("DELETE /connections/:id", () => {
       repository: ledger,
       backoff: { baseMs: 1, maxMs: 1 },
     });
-    const fixture = makePasteTalkWithProfile();
+    const fixture = makePasteTalk();
     const taken: unknown[] = [];
     registry.register(
       {

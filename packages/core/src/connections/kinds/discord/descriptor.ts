@@ -15,7 +15,6 @@
 //     backs off and rebuilds.
 
 import { randomUUID } from "node:crypto";
-import { z } from "zod";
 import { Effect } from "effect";
 import {
   type ChatsRequest,
@@ -31,67 +30,13 @@ import type { ConnectionApi } from "../../../apps/platform-requests.js";
 import { CredentialRejected, Disconnected } from "../../errors.js";
 import { promised, promisedTransport } from "../../promised.js";
 import { pasted } from "../../schemes.js";
-import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord } from "../../types.js";
+import type { ConnectionDescriptor } from "../../types.js";
 import { directoryPage } from "../../directory-page.js";
 import { requireOnFirstUse } from "../../../lib/require-on-first-use.js";
 import type { ChatSettingsPort } from "../../types.js";
 import { DISCORD_CHAT_RULES } from "@rome/api-types/chat-rules";
 
 const discordJs = requireOnFirstUse<typeof import("discord.js")>("discord.js");
-
-// The grant's profile — the identity the Discord API reports for the token
-// (users/@me). Declared next to the material shape ({ token }); parse-then-store,
-// and the same schema re-runs on revive (fail-closed). Both fields optional so a
-// token whose users/@me identity was never captured stays sparse-but-valid.
-export const discordGrantProfileSchema = z
-  .object({
-    /** Snowflake bot id (owner-side identity; not a display field). */
-    botId: z.string().min(1).optional(),
-    /** Bot username from users/@me — the bot's public identity. */
-    botUsername: z.string().min(1).optional(),
-  })
-  .strict();
-export type DiscordGrantProfile = z.infer<typeof discordGrantProfileSchema>;
-
-/** Pure display projection: the bot username reads as the handle. `botId` stays
- *  owner-side and never widens the display surface. */
-export function toDiscordDisplay(profile: DiscordGrantProfile): ProfileDisplay {
-  return Object.freeze({
-    displayName: undefined,
-    handle: profile.botUsername,
-    email: undefined,
-    avatarUrl: undefined,
-  });
-}
-
-/** Revive a stored discord profile: re-parse with the schema, then map through
- *  the pure display function (fail-closed on a record that no longer matches). */
-export function reviveDiscordProfile(record: ProfileRecord): ProfileDisplay {
-  return toDiscordDisplay(discordGrantProfileSchema.parse(record));
-}
-
-/** The identity fields the discord settings row carries (users/@me output). */
-export interface DiscordProfileSource {
-  botId?: string;
-  botUsername?: string;
-}
-
-/** Build the parsed grant profile from the settings row, or null when the row
- *  carries no identity to record (null / undefined / "" are the absent cases).
- *  Every other present value flows through untouched so the strict parse — not
- *  this picker — decides validity: a wrong-typed value fails loudly, never
- *  silently dropped or coerced. */
-export function discordProfileFromSettings(
-  settings: DiscordProfileSource,
-): DiscordGrantProfile | null {
-  const raw: Record<string, unknown> = {};
-  if (settings.botId != null && settings.botId !== "") raw.botId = settings.botId;
-  if (settings.botUsername != null && settings.botUsername !== "") {
-    raw.botUsername = settings.botUsername;
-  }
-  if (Object.keys(raw).length === 0) return null;
-  return discordGrantProfileSchema.parse(raw);
-}
 
 /**
  * True iff `err` is a Discord "credential refused" — a `DiscordjsError` whose
@@ -111,8 +56,8 @@ export function isDiscordAuthError(err: unknown): boolean {
  *  index.ts where the services exist. */
 export interface DiscordDeps {
   chatSettings: ChatSettingsPort;
-  /** The bot a connection is signed in to, or undefined for one whose stored
-   *  profile names none. */
+  /** The bot a connection is signed in to, or undefined for one whose bot
+   *  is not known. */
   botOf: (connectionId: string) => string | undefined;
   /** The commands a Connection's bot offers as slash commands. Absent, it
    *  offers none. */
@@ -131,7 +76,7 @@ export interface DiscordDeps {
 }
 
 /** Default identity probe: validate the token via `users/@me` and return the
- *  bot's id + username for the grant profile. */
+ *  bot's id + username for the account. */
 async function pingDiscordIdentity(
   token: string,
   signal?: AbortSignal,
@@ -202,12 +147,9 @@ export function makeDiscordSetup(deps: {
     const held = deps.botOf(ctx.connectionId);
     if (held && held !== identity.botId) return yield* noNewBot();
 
-    const profile =
-      discordProfileFromSettings({ botId: identity.botId, botUsername: identity.botUsername }) ??
-      undefined;
     return {
       credential: { material: { token }, expiresAt: "never" },
-      profile,
+      account: { id: identity.botId, name: identity.botUsername, handle: identity.botUsername },
       summary: {
         title: "Discord connected",
         body: [
@@ -249,8 +191,6 @@ export function makeDiscordDescriptor(
       "The guardian's own Discord bot. Reads channels and sends messages as that bot, only in the servers and direct messages it is in.",
     // Finished on the dashboard: its setup asks for the bot's token in a form.
     finishesOn: "web",
-    reviveProfile: (record) => reviveDiscordProfile(record),
-    accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
     auth: botScheme,
   };
 }

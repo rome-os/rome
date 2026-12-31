@@ -117,8 +117,6 @@ const storedTools = z.array(
   }),
 );
 
-const profileSchema = z.object({ account: z.string(), open: z.literal(true).optional() });
-
 const oldestAddress = (service: AddedService | null) =>
   service?.accounts.values().next().value?.address;
 
@@ -527,7 +525,8 @@ export class RomeAddedServices implements AddedServices {
         });
         const grant = (account: string, name?: string): SetupGrant => ({
           credential,
-          profile: { account },
+          // The service never says whose it is, so the person names it.
+          account: { id: null, name: account, displayName: account },
           ...(open && { noSignIn: true }),
           added: { address, tools, ...(name === undefined ? {} : { name }) },
           summary: { title: `${name ?? record()?.name} connected` },
@@ -564,12 +563,6 @@ export class RomeAddedServices implements AddedServices {
         return record()?.name ?? url.host;
       },
       finishesOn: "web",
-      reviveProfile: (profile) => ({
-        displayName: profileSchema.parse(profile).account,
-        handle: undefined,
-        email: undefined,
-        avatarUrl: undefined,
-      }),
       address: addressOf,
       adapter: access.adapterOf({
         requestAccess: connect,
