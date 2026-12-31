@@ -142,7 +142,7 @@ export function makeOAuthProviderDescriptor(
   const { renew } = romeCloudOAuth({ refresh: setupDeps.refresh });
   const setup = makeOAuthProviderSetup(provider, setupDeps);
   const kind = oauthKindOf(provider);
-  const { grant, profile, accountText, accountIdOf, knowsAgain, oldCalls } = kind;
+  const { grant, profile, accountText, accountIdOf, knowsAgain } = kind;
   const definition = OAUTH_PROVIDER_DESCRIPTORS[provider];
   return {
     connectionKind: provider,
@@ -156,7 +156,6 @@ export function makeOAuthProviderDescriptor(
       accountIdOf ?? ((record) => (typeof record.subject === "string" && record.subject) || null),
     ...(knowsAgain ? { knowsAgain } : {}),
     ...(definition.finishesOn ? { finishesOn: definition.finishesOn } : {}),
-    ...(oldCalls ? { oldCalls } : {}),
     serviceId: kind.serviceId,
     agentSummary: kind.agentSummary,
     needsRomeCloud: true,

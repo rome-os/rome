@@ -23,15 +23,6 @@ export const outlookCase: ServiceCase = {
   },
   connectWith: "connect_service",
   // Those that named a connection are in tools.test.ts.
-  old: [
-    {
-      saved: {
-        name: "core:outlook_read",
-        args: { host: "graph.microsoft.com", path: "/v1.0/me/messages", query: { $top: 5 } },
-      },
-      now: { tool: "read", args: { path: "/v1.0/me/messages", query: { $top: 5 } } },
-    },
-  ],
   answers: () => Response.json({ mail: address("first"), value: [] }),
   refusesSignIn: () => Response.json({ error: { code: "x" } }, { status: 401 }),
   isFrom: ({ headers }, which) => headers.get("authorization") === `Bearer token-${which}`,

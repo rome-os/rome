@@ -95,11 +95,4 @@ export const shopifyKind: OAuthKind = {
   adapter: shopify,
   // A record without its store has no address, and the service says to reconnect.
   address: ({ login }) => (typeof login === "string" ? `https://${login}` : ""),
-  oldCalls: {
-    "system:call_shopify": ({ host, ...args }) => ({
-      tool: "call",
-      ...(typeof host === "string" ? { account: normalizeShopifyShopDomain(host) ?? host } : {}),
-      args,
-    }),
-  },
 };
