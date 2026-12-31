@@ -289,11 +289,7 @@ export class ConnectionRegistry {
 
   constructor(deps: ConnectionRegistryDeps) {
     this.log = deps.logger ?? createLogger("connections");
-    this.store = new ConnectionStore(
-      deps.repository,
-      (kind) => this.descriptors.get(kind)?.descriptor.custody,
-      this.log,
-    );
+    this.store = new ConnectionStore(deps.repository, this.log);
     this.clock = deps.clock ?? (() => new Date());
     this.backoff = deps.backoff ?? DEFAULT_BACKOFF;
     this.sleep = deps.sleep ?? defaultSleep;
@@ -351,9 +347,8 @@ export class ConnectionRegistry {
    *  skipped), builds capabilities for grants that are live, and fires
    *  onUnlocked for each. Load reads only the store: an expired credential
    *  loads as authorized, and the renewal pass renews or breaks it. The
-   *  process's own copies of credentials (a kind's custody, on a tmpfs a
-   *  restart wipes) are written again from the store beside it: load never
-   *  waits on a kind's tool, such as `gh` checking a token over the network. */
+   *  listeners of `onCredentialsChanged` are told beside it, and
+   *  load never waits for them. */
   async load(options: { deferCapabilities?: boolean } = {}): Promise<void> {
     this.capabilityActivationPaused = options.deferCapabilities ?? false;
     const stored = await this.store.all();
@@ -890,7 +885,7 @@ export class ConnectionRegistry {
 
   /** Renew every authorized credential that expires within `withinMs`, before it
    *  lapses. A credential nothing reports as rejected (an OAuth token a separate
-   *  process reads from its custody file) never reaches the fault-driven renew, so
+   *  process reads from its token file) never reaches the fault-driven renew, so
    *  without this it would expire in place. Each connection hears a tick in its
    *  group's turn and renews beside the mailbox; this settles once every
    *  renewal it started is answered. One failure never stops the others. */
@@ -938,6 +933,13 @@ export class ConnectionRegistry {
   /** Settles once whoever receives accepted `message`. */
   async received(connection: Connection, message: Message): Promise<void> {
     if (this.receiver) await settled(this.receiver(connection, message));
+  }
+
+  /** Calls `heard`, once at a time, after a credential of a connection of `kinds` that was
+   *  given, changed or ended is saved, and at {@link load}. The caller of a grant or a
+   *  disconnect waits for it. */
+  onCredentialsChanged(kinds: ReadonlySet<string>, heard: () => Promise<void>): void {
+    this.store.onCredentialsChanged(kinds, heard);
   }
 
   /** Hears of a connection each time what it acts through is replaced or ends. */

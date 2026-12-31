@@ -15,7 +15,7 @@ const EXPOSED: Readonly<Record<string, number>> = {
   "api/routes/connections.ts": 10,
   "api/routes/setups.ts": 1,
   "chats/connected-accounts/connection-ports.ts": 1,
-  "core/connections-header.ts": 7,
+  "core/connections-header.ts": 6,
   "index.ts": 3,
   "wiring/boot.ts": 1,
 };

@@ -20,7 +20,6 @@ const CONTRACT = {
     agentSummary: true,
     grant: true,
     reviveProfile: true,
-    custody: true,
     onDisconnect: true,
     added: true,
     finishesOn: true,
@@ -38,9 +37,6 @@ const CONTRACT = {
   } satisfies Members<ConnectionDescriptor>,
   "ConnectionDescriptor.added": { host: true, lets: true, open: true } satisfies Members<
     NonNullable<ConnectionDescriptor["added"]>
-  >,
-  "ConnectionDescriptor.custody": { sync: true, clear: true, usage: true } satisfies Members<
-    NonNullable<ConnectionDescriptor["custody"]>
   >,
   "ConnectionDescriptor.capabilities": {
     actor: true,

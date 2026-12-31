@@ -59,7 +59,6 @@ const WORDS: Readonly<Record<string, RegExp>> = {
 /** The lines that still name a service, without their indent. This list only gets shorter: a
  *  new entry needs a change to rome-os/rome#4387 first. */
 const NAMED: Readonly<Record<string, readonly string[]>> = {
-  "connection-store.ts": ["* `custody`: GitHub's token file and shell auth). The"],
   "platform.ts": ["/** The domain a grant's profile names, which `platformOf` reads for a Feishu"],
 };
 

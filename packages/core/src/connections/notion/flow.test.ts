@@ -8,13 +8,6 @@
 
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 
-rs.mock("../oauth/provider-token-files.js", () => ({
-  syncOtherGithubTokenFiles: rs.fn(async () => {}),
-  githubTokenUsage: rs.fn(() => []),
-  syncProviderTokenFile: rs.fn(async () => {}),
-  clearProviderTokenFile: rs.fn(async () => {}),
-}));
-
 import { NO_EVENTS } from "../../test/no-events.js";
 import { setInstanceTokenInMemory } from "../../instance/instance-identity.js";
 import { createTestDb } from "../../test/db.js";

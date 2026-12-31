@@ -162,7 +162,7 @@ describe("a refused GitHub token", () => {
   it("asks once for each refused call, and leaves the connection working", async () => {
     const { db, close } = createTestDb();
     const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-    registry.register({ ...oauthDescriptor("github"), custody: undefined });
+    registry.register(oauthDescriptor("github"));
     const { fetch } = setup(ok);
     // GitHub takes the token at /user and refuses it for the call.
     fetch.mockImplementation(async (url) => (url.pathname === "/user" ? ok() : refused()));

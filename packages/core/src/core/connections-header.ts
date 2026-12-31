@@ -7,7 +7,7 @@
 // (connections/connection-required.ts).
 
 import { isUnlisted } from "../api/offered-kinds.js";
-import type { GrantCustody, ProfileDisplay, ProfileRecord } from "../connections/types.js";
+import type { ProfileDisplay } from "../connections/types.js";
 import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { createLogger } from "../logger.js";
 
@@ -117,7 +117,6 @@ export interface HeaderRegistry {
   all(): readonly {
     id: string;
     connectionKind: string;
-    readonly profile?: ProfileRecord;
     readonly account?: Partial<ProfileDisplay>;
     state(): "working" | "broken" | null;
   }[];
@@ -125,34 +124,7 @@ export interface HeaderRegistry {
     label?: string;
     serviceId?: string;
     agentSummary?: string;
-    custody?: Pick<GrantCustody, "usage">;
   } | null;
-}
-
-/** What each connection's custody has to say of its copies, by the connection's id. */
-function usageOf(registry: HeaderRegistry): Map<string, string> {
-  const sharing = new Map<
-    Pick<GrantCustody, "usage">,
-    { id: string; profile: ProfileRecord; works: boolean }[]
-  >();
-  for (const connection of registry.all()) {
-    const custody = registry.getDescriptor(connection.connectionKind)?.custody;
-    const state = connection.state();
-    if (!custody?.usage || state === null) continue;
-    const accounts = sharing.get(custody) ?? [];
-    accounts.push({
-      id: connection.id,
-      profile: connection.profile ?? {},
-      works: state === "working",
-    });
-    sharing.set(custody, accounts);
-  }
-  const said = new Map<string, string>();
-  for (const [custody, accounts] of sharing)
-    custody.usage?.(accounts).forEach((words, index) => {
-      if (words) said.set(accounts[index].id, words);
-    });
-  return said;
 }
 
 /**
@@ -166,6 +138,8 @@ export async function registryServices(
   heldAs: (connectionId: string) => { service: string; account: string } | undefined = () =>
     undefined,
   channelOf: (connectionId: string) => { id: string; platform: string } | null = () => null,
+  /** How to use each account outside its tools, by its connection's id. */
+  usage: ReadonlyMap<string, string> = new Map(),
 ): Promise<ListedService[]> {
   const connections = registry.all().filter((connection) => connection.state() !== null);
   const channels = new Map(connections.map(({ id }) => [id, channelOf(id)]));
@@ -175,7 +149,6 @@ export async function registryServices(
     const onPlatform = [...channels.values()].filter((each) => each?.platform === own?.platform);
     return own && onPlatform.length > 1 ? own.id : undefined;
   };
-  const usage = usageOf(registry);
   const listed = await Promise.all(
     connections.map(async (connection): Promise<ListedService | null> => {
       const state = connection.state();

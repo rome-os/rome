@@ -3,7 +3,7 @@
 // a suite over all of them comes next (rome-os/rome#4387, V3).
 
 import { Effect } from "effect";
-import type { ChatSettingsPort, ConnectionDescriptor, GrantCustody } from "../connections/types.js";
+import type { ChatSettingsPort, ConnectionDescriptor } from "../connections/types.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
 import { CredentialRejected } from "../connections/errors.js";
 import type { MessagingAdapter } from "../connections/messaging/adapter.js";
@@ -115,17 +115,6 @@ const notAsked = (): never => {
 /** The platform of a client that never starts. */
 const UNREACHED = {} as never;
 
-const custodies = new Map<GrantCustody, GrantCustody>();
-/** The copies are files and the shell's sign-in, which have tests of their own. Kinds
- *  that share a custody share this one too. */
-const withoutCopies = (custody: GrantCustody): GrantCustody => {
-  const known = custodies.get(custody);
-  if (known) return known;
-  const made = { ...custody, sync: async () => {}, clear: async () => {} };
-  custodies.set(custody, made);
-  return made;
-};
-
 const oauthCase = (
   kind: OAuthProvider,
   shown: AccountCase["shown"],
@@ -148,7 +137,7 @@ const oauthCase = (
         ...(given.scope ? { scope: given.scope(platform.who) } : {}),
       });
       const credential = () => credentialFromBundle(bundle())!;
-      const descriptor = makeOAuthProviderDescriptor(
+      return makeOAuthProviderDescriptor(
         kind,
         {
           beginRedirect: async () => "https://cloud.example.com/start?state=state",
@@ -168,8 +157,6 @@ const oauthCase = (
         },
         NO_POSTED_EVENTS,
       );
-      const { custody } = descriptor;
-      return { ...descriptor, custody: custody && withoutCopies(custody) };
     },
     ...(given.fills ? { fills: given.fills } : {}),
     ...(renews ? { renews } : {}),

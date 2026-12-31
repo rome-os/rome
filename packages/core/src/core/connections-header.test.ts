@@ -212,10 +212,6 @@ describe("the connections header", () => {
   });
 
   it("says how to use each of several accounts outside their tools", async () => {
-    const custody = {
-      usage: (accounts: readonly { profile: { login?: unknown } }[]) =>
-        accounts.map(({ profile }, index) => (index === 0 ? null : `use ${profile.login}`)),
-    };
     const services = await registryServices(
       {
         all: () =>
@@ -225,9 +221,11 @@ describe("the connections header", () => {
             profile: { login },
             state: () => "working" as const,
           })),
-        getDescriptor: () => ({ label: "GitHub", custody }),
+        getDescriptor: () => ({ label: "GitHub" }),
       },
       (account) => ({ service: "github", account }),
+      undefined,
+      new Map([["bob", "use bob"]]),
     );
     expect(connectionsBlock(services)).toContain(
       [

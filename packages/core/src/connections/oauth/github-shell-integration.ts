@@ -164,7 +164,7 @@ async function tryClearPersistentGithubCliAuth(): Promise<void> {
  * connected user. This is GitHub's
  * provider-specific shell concern only; the on-disk token file the shell wrappers
  * read is owned separately by `provider-token-files.ts`
- * (`syncProviderTokenFile`), so the custody hook runs both.
+ * (`syncProviderTokenFile`), so `../github/shell-copies.ts` runs both.
  */
 export async function syncGithubShellIntegrationForProvider(
   provider: OAuthProvider,

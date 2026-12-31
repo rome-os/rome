@@ -13,7 +13,7 @@ import {
 } from "./agent-tools.js";
 import { ConnectionRegistry } from "./registry.js";
 import { DrizzleConnectionsRepository } from "./repository-db.js";
-import { makeCustodyGrant } from "./test-fixtures.js";
+import { copying, makeCopiedGrant } from "./test-fixtures.js";
 import type { Connection } from "./types.js";
 import { createTestDb } from "../test/db.js";
 import { fakeRegistry, messagingOver } from "../test/fake-connections.js";
@@ -213,8 +213,9 @@ describe("disconnecting a connection", () => {
     const { db, close } = createTestDb();
     try {
       const registry = new ConnectionRegistry({ repository: new DrizzleConnectionsRepository(db) });
-      const { descriptor, custody, userCredential } = makeCustodyGrant();
+      const { descriptor, copies, userCredential } = makeCopiedGrant();
       registry.register(descriptor);
+      copying(registry, copies);
       const conn = await registry.connect("fake-oauth-provider");
       await registry.giveGrant(conn.connectionKind, conn.id, "user", userCredential());
       const deps = { ...operations().deps, connections: async () => [], registry };
@@ -222,7 +223,7 @@ describe("disconnecting a connection", () => {
       const result = await callTool(disconnectService, deps, { connectionId: conn.id });
 
       expect(result).toMatchObject({ status: "ok", data: { disconnected: true } });
-      expect(custody.clears).toBe(1);
+      expect(copies.clears).toBe(1);
       expect(registry.all()).toEqual([]);
     } finally {
       close();

@@ -15,7 +15,7 @@ import {
 import type { UnheardSpaces } from "./messaging/unheard-spaces.js";
 import { platformOf } from "./platform.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { Connection, ConnectionDescriptor } from "./types.js";
+import type { Connection } from "./types.js";
 
 type Named = Pick<Connection, "id" | "connectionKind">;
 

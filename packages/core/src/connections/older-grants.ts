@@ -39,10 +39,10 @@ export async function convertOlderGrants(
   for (const { id, connectionKind, grant } of await store.all()) {
     const descriptor = registry.getDescriptor(connectionKind);
     if (!descriptor) continue;
-    const today = withAccount(withScopes(grant), descriptor);
-    if (today === grant) continue;
+    const today = (older: GrantValue) => withAccount(withScopes(older), descriptor);
+    if (today(grant) === grant) continue;
     try {
-      await store.update(id, (current) => ({ ...current, grant: today }));
+      await store.update(id, (current) => ({ ...current, grant: today(current.grant) }));
     } catch (error) {
       // One grant must not keep Rome from starting.
       log.warn("could not convert an older grant", { id, error });
