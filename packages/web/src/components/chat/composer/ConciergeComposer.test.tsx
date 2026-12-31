@@ -530,14 +530,14 @@ describe("ConciergeComposer", () => {
     const { onSend } = renderComposer();
     const box = screen.getByPlaceholderText("Message");
     expect(box.getAttribute("rows")).toBe("1");
-    // Only the paperclip sits by the empty text: no toolbar row, and no Send yet.
+    // Only the + sits by the empty text: no toolbar row, and no Send yet.
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Add files",
+      "Add to message",
     ]);
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     await userEvent.type(box, "hi");
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual([
-      "Add files",
+      "Add to message",
       "Send",
     ]);
     await userEvent.type(box, "{Enter}");
@@ -546,14 +546,14 @@ describe("ConciergeComposer", () => {
     expect((box as HTMLTextAreaElement).value).toBe("");
   });
 
-  it("opens the file picker straight from the paperclip, and adds what is picked", async () => {
+  it("opens the file picker from the + menu, and adds what is picked", async () => {
     renderComposer();
     await waitFor(() => expect(globalThis.fetch).toHaveBeenCalled());
     const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
     const opened = rs.spyOn(input, "click");
-    await userEvent.click(screen.getByRole("button", { name: "Add files" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add to message" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Add files or photos" }));
     expect(opened).toHaveBeenCalledOnce();
-    expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.change(input, { target: { files: [new File(["x"], "plan.txt")] } });
     expect(await screen.findByText("plan.txt")).toBeTruthy();
   });

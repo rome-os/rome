@@ -139,7 +139,7 @@ describe("text-only composer", () => {
     renderComposer({ textOnly: true, placeholder: "Message Muse", onSend });
 
     const box = await screen.findByPlaceholderText("Message Muse");
-    expect(screen.queryByRole("button", { name: "Upload files" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add to message" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Reasoning effort" })).toBeNull();
 
     // A leading slash is text here, not a skill.
@@ -283,7 +283,7 @@ describe("composer lock", () => {
     expect(screen.getByRole("status").textContent).toBe(reason);
     expect(screen.queryByRole("textbox")).toBeNull();
     expect(screen.queryByRole("button", { name: /send/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Upload files" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add to message" })).toBeNull();
   });
 
   it("brings the box back with the draft intact once the lock lifts", () => {
@@ -1324,7 +1324,7 @@ describe("composer model picker in an open chat", () => {
     await user.click(await screen.findByRole("button", { name: "Model" }));
     await user.type(screen.getByPlaceholderText("Search models…"), "gemini");
     await user.click(await screen.findByRole("option", { name: /Gemini/ }));
-    expect(screen.queryByRole("button", { name: "Upload files" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add to message" })).toBeNull();
     if (prefill) {
       rerenderWith({
         onSend,

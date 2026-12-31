@@ -242,9 +242,9 @@ describe("voice conversation in the Concierge's message field", () => {
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     start();
     // Files can be added as in any turn.
-    expect((screen.getByRole("button", { name: "Add files" }) as HTMLButtonElement).disabled).toBe(
-      false,
-    );
+    expect(
+      (screen.getByRole("button", { name: "Add to message" }) as HTMLButtonElement).disabled,
+    ).toBe(false);
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "https://rome.test/pr/1" } });
     fireEvent.click(screen.getByRole("button", { name: "Send" }));
     // It joins the turn Rome is answering, or waits for it: the spoken reply is not cut off.
