@@ -57,11 +57,11 @@ function directoryKind(
       messaging: uncheckedAdapter({
         chatRules: CHAT_RULES[service],
         features: ["chats"],
-        createClient(_cred, kit): AnyMessagingClient {
+        createClient({ connection }): AnyMessagingClient {
           const chats: MessagingFeatures["chats"] = {
             list: (input) =>
               Effect.sync(() => {
-                const all = conversations(kit.connectionId).filter(
+                const all = conversations(connection).filter(
                   (conversation) => input.includeTopics || conversation.kind !== "topic",
                 );
                 return {

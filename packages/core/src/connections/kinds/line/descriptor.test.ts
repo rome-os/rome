@@ -1,7 +1,7 @@
 import { createHmac } from "node:crypto";
 import QRCode from "qrcode";
 import { describe, expect, it } from "@rstest/core";
-import { fakeKit, runSetup, driven } from "../../test-fixtures.js";
+import { fakeKit, runSetup, driven, heldAccount } from "../../test-fixtures.js";
 import type { SetupInteraction } from "../../setup/types.js";
 import type { Account } from "../../types.js";
 import { Effect, Scope } from "effect";
@@ -273,7 +273,7 @@ describe("the LINE talker", () => {
       lineMessaging({
         webhookUrl: async () => null,
         apiOf: (credentials) => fakeApi(credentials),
-      }).createClient({ material, expiresAt: "never" }, kit),
+      }).createClient(heldAccount({ material, expiresAt: "never" }), kit),
     );
     talker?.start(
       () => {},
@@ -312,11 +312,14 @@ describe("what a LINE account's page shows besides its status", () => {
       webhookUrl: async () => null,
       apiOf: fakeApi,
     }).createClient(
-      {
-        material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
-        expiresAt: "never",
-      },
-      fakeKit({ account }).kit,
+      heldAccount(
+        {
+          material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
+          expiresAt: "never",
+        },
+        { account },
+      ),
+      fakeKit().kit,
     ).status;
   const account = { id: "Ubot", name: "@rome", handle: "@rome", displayName: "Rome" };
 
@@ -377,10 +380,10 @@ describe("a running LINE connection", () => {
           return api;
         },
       }).createClient(
-        {
+        heldAccount({
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
-        },
+        }),
         fakeKit().kit,
       ),
     );
@@ -418,10 +421,10 @@ describe("a running LINE connection", () => {
           return api;
         },
       }).createClient(
-        {
+        heldAccount({
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
-        },
+        }),
         fakeKit().kit,
       ),
     );
@@ -457,10 +460,10 @@ describe("a running LINE connection", () => {
           return api;
         },
       }).createClient(
-        {
+        heldAccount({
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
-        },
+        }),
         fakeKit().kit,
       ),
     );
@@ -487,10 +490,10 @@ describe("a running LINE connection", () => {
           return api;
         },
       }).createClient(
-        {
+        heldAccount({
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
-        },
+        }),
         fakeKit().kit,
       ),
     );
@@ -526,10 +529,10 @@ describe("a running LINE connection", () => {
           return api;
         },
       }).createClient(
-        {
+        heldAccount({
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
-        },
+        }),
         fakeKit().kit,
       ),
     );
@@ -559,10 +562,10 @@ describe("a running LINE connection", () => {
         },
         apiOf: (credentials) => fakeApi(credentials),
       }).createClient(
-        {
+        heldAccount({
           material: { channelId: "123", channelSecret: "right", botUserId: "Ubot" },
           expiresAt: "never",
-        },
+        }),
         fakeKit().kit,
       ),
     );

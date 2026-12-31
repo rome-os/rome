@@ -58,7 +58,7 @@ function harness(
     adapter: {
       requestAccess: () => Effect.never,
       renewAccess: ({ credential }) => Effect.succeed(credential),
-      tools: () => options.operations ?? operations,
+      tools: options.operations ?? operations,
       events: () => [],
       createClient({ credential }) {
         const { token } = credential.material;

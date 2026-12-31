@@ -194,7 +194,7 @@ export function discordAppMessaging(deps: DiscordAppDescriptorDeps): MessagingAd
     // An official app offers no chat rules: every chat runs at the defaults.
     chatRules: { offers: [] },
     features: ["spaces", "typing", "reactions", "history"],
-    createClient(cred, kit) {
+    createClient({ credential: cred }, kit) {
       let { depositKey, botId, botUsername } = materialOf(cred.material);
       let adapter = makeAdapter();
       let running = false;

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ChatId } from "@rome-os/app-runtime";
 import { describe, expect, it } from "@rstest/core";
 import { Effect } from "effect";
-import { fakeKit } from "../test-fixtures.js";
+import { fakeKit, heldAccount } from "../test-fixtures.js";
 import { type MessagingAdapter, messagingAdapter } from "./adapter.js";
 
 const base = {
@@ -21,7 +21,10 @@ describe("messagingAdapter", () => {
       features: ["typing"],
       createClient: () => ({ ...base, typing }),
     });
-    const client = adapter.createClient({ material: {}, expiresAt: "never" }, fakeKit().kit);
+    const client = adapter.createClient(
+      heldAccount({ material: {}, expiresAt: "never" }),
+      fakeKit().kit,
+    );
     expect(client.typing).toBe(typing);
   });
 

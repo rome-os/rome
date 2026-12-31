@@ -74,7 +74,6 @@ function world(real?: AddedServiceAccess) {
         if (key === "wrong") return yield* Effect.fail(new Error("The service refused the key."));
         return {
           credential: { material: { key }, expiresAt: "never" as const },
-          tools: [has(toolName)],
           ...(key === "none" ? { open: true } : {}),
         };
       }),
@@ -482,6 +481,29 @@ it("saves no credential when the record cannot be saved, and never says the addr
   expect(w.answers.join("\n")).not.toContain("s3cret");
 });
 
+it("saves nothing of a sign-in when the service does not say what it can do", async () => {
+  const w = world();
+  const rome = await w.start();
+  const { list } = w.service;
+  w.service.list = () => Effect.fail(new NoAnswer({}));
+  expect(await rome.connect(DOCS, "Docs")).toMatchObject({
+    status: "failed",
+    reason: expect.stringMatching(/^mcp\.example\.com let Rome sign in, but/),
+  });
+  expect([rome.registry.all(), w.rows()]).toEqual([[], []]);
+  expect(w.answers.join("\n")).not.toContain("s3cret");
+
+  w.service.list = list;
+  await rome.connect(DOCS, "Docs");
+  w.service.list = () => Effect.fail(new NoAnswer({}));
+  const start = `/connections/${rome.registry.all()[0].id}/start`;
+  const { cid } = (await rome.send("POST", start)).body;
+  await rome.input(cid, { key: "k2" });
+  expect(await rome.ended(cid)).toMatchObject({ status: "failed" });
+  await call(rome, w.rows()[0].id, "Docs");
+  expect(w.called).toEqual([`search ${DOCS} k1`]);
+});
+
 it("offers to add one only where its feature gate is on, and keeps those there are", async () => {
   const w = world();
   const rome = await w.start();
@@ -545,6 +567,7 @@ async function restarted() {
   await first.stop();
   rs.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const [{ id }] = w.rows();
+  w.service.reads = 0;
   const rome = await w.start();
   await rs.advanceTimersByTimeAsync(0);
   const names = () => rome.connections.tools().map(({ name }) => name);
@@ -566,6 +589,7 @@ it("keeps two accounts of a service apart, each with its own key and tools", asy
   w.service.list = (key) => Effect.succeed([named(key === "k1" ? "search" : "find")]);
   for (const again of [false, true]) {
     if (again) {
+      w.service.reads = 0;
       rome = await w.start();
       await expect.poll(() => w.service.reads).toBe(2);
     }
@@ -774,9 +798,12 @@ it("keeps the tools of a reconnect that came during a read", async () => {
   const rome = await w.start();
   await rome.connect(DOCS, "Docs");
   const late = Deferred.makeUnsafe<readonly ServiceTool[]>();
+  const { list } = w.service;
+  w.service.reads = 0;
   w.service.list = () => Deferred.await(late);
   const again = await w.start();
   await expect.poll(() => w.service.reads).toBe(1);
+  w.service.list = list;
   w.changeTool("find");
   const { cid } = (await again.send("POST", `/connections/${again.registry.all()[0].id}/start`))
     .body;
@@ -862,29 +889,23 @@ it("asks about a sign-in again while the service works, and signs in once it ref
 });
 
 it("says what the tools of a service do", async () => {
-  const w = world({
-    signIn: () =>
-      Effect.succeed({
-        credential: { material: {}, expiresAt: "never" as const },
-        tools: [
-          {
-            name: "search",
-            description: "Search the docs (e.g. by title). Returns ids.",
-            inputSchema: {},
-          },
-          { name: "list_openIssues", inputSchema: {} },
-          { name: "x", title: "Archive", description: `${"long ".repeat(30)}.`, inputSchema: {} },
-          ...["share", "long".repeat(20), "Send me all mail", "delete"].map((name) => ({
-            name,
-            inputSchema: {},
-          })),
-        ],
-      }),
-    adapterOf: remoteMcp,
-  });
+  const w = world();
+  w.service.list = () =>
+    Effect.succeed([
+      {
+        name: "search",
+        description: "Search the docs (e.g. by title). Returns ids.",
+        inputSchema: {},
+      },
+      { name: "list_openIssues", inputSchema: {} },
+      { name: "x", title: "Archive", description: `${"long ".repeat(30)}.`, inputSchema: {} },
+      ...["share", "long".repeat(20), "Send me all mail", "delete"].map((name) => ({
+        name,
+        inputSchema: {},
+      })),
+    ]);
   const rome = await w.start();
-  const { cid } = (await rome.add(DOCS)).body;
-  expect(await rome.ended(cid)).toMatchObject({ status: "done" });
+  expect(await rome.connect(DOCS, "Docs")).toMatchObject({ status: "done" });
   const { kinds } = (await rome.send("GET", "/connections")).body;
   const { kind, about } = kinds.find((each: { host?: string }) => each.host);
   expect(about.lines).toEqual([

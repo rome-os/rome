@@ -74,7 +74,7 @@ function rome() {
       requestAccess: () => Effect.never,
       renewAccess: ({ credential }) => Effect.suspend(() => service.renew(credential)),
       revokeAccess: () => Effect.sync(() => void steps.push("access taken back")),
-      tools: () => [],
+      tools: [],
       events: () => [
         {
           name: "push",

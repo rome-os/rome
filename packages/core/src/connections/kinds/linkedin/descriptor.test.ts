@@ -168,7 +168,7 @@ describe("the LinkedIn talker", () => {
         maxIntervalMs: 60_000,
         browsers: sharedBrowser(run),
         clock: time,
-      }).createClient(cred, {} as never),
+      }).createClient(heldAccount(cred), {} as never),
     );
     const start = () => {
       started.push(talker);
@@ -190,7 +190,7 @@ describe("the LinkedIn talker", () => {
       minIntervalMs: 60_000,
       maxIntervalMs: 60_000,
       browsers: sharedBrowser(fakeOpencli(async () => ok([]))),
-    }).createClient(cred, { account: { id: reaches } } as never);
+    }).createClient(heldAccount(cred, { account: { id: reaches, name: "Ada" } }), {} as never);
 
     expect(syncSinkOf.mock.calls).toEqual([[mirror]]);
   });

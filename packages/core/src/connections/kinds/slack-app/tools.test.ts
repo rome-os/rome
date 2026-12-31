@@ -404,7 +404,7 @@ describe("reads of Slack, which allows a workspace one a minute", () => {
     });
     const client = (teamId: string) =>
       descriptor.adapter!.createClient(heldAccount(credential(teamId)));
-    const talker = driven(messaging.createClient(credential("T_A"), fakeKit().kit))!;
+    const talker = driven(messaging.createClient(heldAccount(credential("T_A")), fakeKit().kit))!;
     return {
       reads,
       client,

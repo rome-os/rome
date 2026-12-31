@@ -69,7 +69,7 @@ function startTalker(kit = runtimeKit(), openSocket?: OpenWhatsAppSocket) {
         auths.push(auth);
         return (openSocket ?? open)(auth);
       },
-    }).createClient(sessionCred(), kit),
+    }).createClient(heldAccount(sessionCred()), kit),
   );
   const delivered: Message[] = [];
   const faults: ReceiveFault[] = [];
@@ -104,7 +104,7 @@ describe("whatsapp descriptor shape", () => {
       whatsappMessaging({
         syncSinkOf: () => ({ ...noSync, upsertContacts }),
         openSocket: whatsapp.openSocket,
-      }).createClient(sessionCred(), runtimeKit()),
+      }).createClient(heldAccount(sessionCred()), runtimeKit()),
     );
     talker.start(
       () => {},
@@ -126,10 +126,12 @@ describe("whatsapp descriptor shape", () => {
       whatsappMessaging({
         syncSinkOf,
         openSocket: whatsapp.openSocket,
-      }).createClient(sessionCred(), {
-        ...runtimeKit(),
-        account: { id: "granted@s.whatsapp.net", name: "+1" },
-      }),
+      }).createClient(
+        heldAccount(sessionCred(), {
+          account: { id: "granted@s.whatsapp.net", name: "+1" },
+        }),
+        runtimeKit(),
+      ),
     );
     talker.start(
       () => {},
@@ -263,7 +265,7 @@ describe("whatsapp Talker fault mapping", () => {
       whatsappMessaging({
         syncSinkOf: () => noSync,
         openSocket: whatsapp.openSocket,
-      }).createClient(sessionCred(), runtimeKit()),
+      }).createClient(heldAccount(sessionCred()), runtimeKit()),
     );
     const stopped = new Promise<void>((resolve) => {
       talker.start(

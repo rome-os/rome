@@ -291,13 +291,13 @@ it("a worker reaches a service's tool on the account it names, while that is con
   const connections = new RomeConnections({
     events: NO_EVENTS,
     held: heldConnections({
-      all: () => (connected ? [{ ...store, state: () => "working" }] : []),
+      all: () => (connected ? [{ ...store, tools: [tool, send], state: () => "working" }] : []),
       registeredKinds: () => ["shopify"],
       getDescriptor: () => ({
         label: "Shopify",
         connectionKind: "shopify",
         serviceId: "shopify",
-        adapter: { tools: () => [tool, send], events: () => [] },
+        adapter: { events: () => [] },
       }),
     } as unknown as ConnectionRegistry),
     claimApproval: () => claim(),

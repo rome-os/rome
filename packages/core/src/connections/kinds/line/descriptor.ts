@@ -303,7 +303,7 @@ export function lineMessaging(deps: LineDescriptorDeps): MessagingAdapter {
     whose: "rome",
     chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     features: ["typing", "attachments", "directChats"],
-    createClient(cred, kit) {
+    createClient({ credential: cred, account }, kit) {
       const material = materialOf(cred.material);
       const api = apiOf(material);
       const adapter = new LineAdapter({
@@ -390,9 +390,9 @@ export function lineMessaging(deps: LineDescriptorDeps): MessagingAdapter {
             }),
           ),
         status: {
-          settingsToCheck: () => lineSettingsToCheck(kit.account?.handle ?? null),
+          settingsToCheck: () => lineSettingsToCheck(account.handle ?? null),
           chatLink() {
-            const named = kit.account?.handle ?? null;
+            const named = account.handle ?? null;
             return named ? lineChatLink(named) : null;
           },
           neededSettings(): NeededSetting[] {

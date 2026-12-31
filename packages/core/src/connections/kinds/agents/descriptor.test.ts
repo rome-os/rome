@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import { channelMessageOf } from "../../../chats/connected-accounts/channel-message.js";
-import { driven, fakeKit, runSetup } from "../../test-fixtures.js";
+import { driven, fakeKit, runSetup, heldAccount } from "../../test-fixtures.js";
 import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import {
   type AgentMessageEnvelope,
@@ -45,7 +45,7 @@ function envelope(overrides: Partial<AgentMessageEnvelope> = {}): AgentMessageEn
 /** The kind's messaging client over `client`, as Connections runs it. */
 function drivenOver(client: AgentMessagingClient) {
   const credential = { material: {}, expiresAt: "never" as const };
-  return driven(agentsMessaging(client).createClient(credential, fakeKit().kit));
+  return driven(agentsMessaging(client).createClient(heldAccount(credential), fakeKit().kit));
 }
 
 function fakeClient(pages: AgentMessageEnvelope[][]): AgentMessagingClient & {

@@ -11,11 +11,11 @@ const labelOf = (descriptor: ConnectionDescriptor) => descriptor.label ?? descri
 
 /** Whether the sign-in left out a permission that a tool of the kind needs, so
  *  that its calls are refused until the person signs in again and allows it. */
-export const lacksPermission = (
-  { adapter }: ConnectionDescriptor,
-  { id, scopes = [] }: Pick<Connection, "id" | "scopes">,
-): boolean =>
-  adapter?.tools(id).some(({ rome }) => rome?.permission?.granted(scopes) === false) ?? false;
+export const lacksPermission = ({
+  tools,
+  scopes = [],
+}: Pick<Connection, "tools" | "scopes">): boolean =>
+  tools.some(({ rome }) => rome?.permission?.granted(scopes) === false);
 
 /** The connections of `registry` whose kinds have an adapter, read each time. */
 export function heldConnections(
@@ -35,7 +35,7 @@ export function heldConnections(
             label: labelOf(descriptor),
             account: connection.account?.name ?? labelOf(descriptor),
             scopes: connection.scopes ?? [],
-            tools: descriptor.adapter.tools(connection.id),
+            tools: connection.tools,
             callTool: connection.act?.callTool,
             followEvents: connection.act?.followEvents,
             receiveEvents: (ask) => registry.receiveEvents(connection.id, ask),

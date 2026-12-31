@@ -16,17 +16,15 @@ import {
   RegistrationRejectedError,
 } from "@modelcontextprotocol/client";
 import { Effect } from "effect";
-import type { ServiceTool } from "../service-adapter.js";
 import { askUntil } from "../setup/ask-until.js";
 import type { SetupContext, SetupInteraction } from "../setup/types.js";
 import type { Credential } from "../types.js";
 import { keyCredential, oauthCredential } from "./credential.js";
-import { fetchUntil, readServer, SignInAsked, whyNotConnected } from "./server.js";
+import { fetchUntil, tryServer, SignInAsked, whyNotConnected } from "./server.js";
 
 /** What signing in to a server gives. Knows no name, account or stored data. */
 export interface SignedIn {
   credential: Credential;
-  tools: readonly ServiceTool[];
   /** The server works without a sign-in and said that it offers none. */
   open?: true;
 }
@@ -90,7 +88,7 @@ class PageSignIn implements OAuthClientProvider {
   };
 }
 
-/** Signs in to the server the way it asks for, and reads its tools. It fails
+/** Signs in to the server the way it asks for. It fails
  *  with a message the person reads. */
 export const signIn = (
   { address, returnTo }: SignInTarget,
@@ -104,7 +102,7 @@ export const signIn = (
 ): Effect.Effect<SignedIn, Error> => {
   const { host } = new URL(address);
   const unusable = (error: unknown) => new Error(whyNotConnected(host, error));
-  const read = (token?: string) => ctx.step("mcp-read", readServer(address, token));
+  const read = (token?: string) => ctx.step("mcp-read", tryServer(address, token));
 
   /** One look at what the server or its authorization server says of a sign-in. */
   const discover = <A>(ask: (fetchFn: FetchLike) => Promise<A>) =>
@@ -218,7 +216,7 @@ export const signIn = (
     const { issued, client, resource } = page;
     if (!issued || !client) return yield* Effect.fail(failed);
 
-    const contents = yield* read(issued.access_token).pipe(
+    yield* read(issued.access_token).pipe(
       Effect.mapError((cause) =>
         cause instanceof SignInAsked
           ? new Error(`${host} refused the sign-in it had just given`)
@@ -230,7 +228,7 @@ export const signIn = (
       client,
       resource,
     });
-    return { credential, ...contents };
+    return { credential };
   });
 
   const byKey = askUntil(
@@ -244,7 +242,7 @@ export const signIn = (
       // Help pages show a key as the header it goes in.
       const key = (answers.key ?? "").trim().replace(/^bearer\s+/i, "");
       return read(key).pipe(
-        Effect.map((contents) => ({ credential: keyCredential(key), ...contents })),
+        Effect.as({ credential: keyCredential(key) }),
         Effect.mapError((error) =>
           error instanceof SignInAsked
             ? new Error(`${host} refused this key. Copy the whole key and paste it again.`)
@@ -298,11 +296,10 @@ export const signIn = (
     if (!server)
       return {
         credential: keyCredential(),
-        ...open,
         ...(offerUnknown ? {} : { open: true as const }),
       };
     if (!(ctx.refused || ctx.adding || (yield* wantsSignIn)))
-      return { credential: keyCredential(), ...open };
+      return { credential: keyCredential() };
     // No key here, as the server never asked for one.
     return (
       (yield* byPage(server)) ??

@@ -36,7 +36,7 @@ export function openFeishu(
   const callTool = (name: string, args: Record<string, unknown>) =>
     settled(client.callTool(name, args));
   return {
-    tools: adapter.tools("c1"),
+    tools: adapter.tools!,
     callTool,
     /** The tool's data. A failed result is thrown, with the reason an app gets. */
     async invoke(name: string, args: Record<string, unknown>): Promise<unknown> {

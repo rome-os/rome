@@ -198,7 +198,7 @@ describe("where the tools reach an app", () => {
 describe("feishu descriptor shape", () => {
   it("declares its tools and a talker", () => {
     const desc = makeDescriptor(new FakeLarkChannel());
-    const tools = desc.adapter!.tools("c1");
+    const tools = desc.adapter!.tools!;
     expect(desc.connectionKind).toBe("feishu");
     expect(tools.map((tool) => tool.name)).toEqual([
       "scopes.list",
@@ -227,7 +227,7 @@ describe("feishu descriptor shape", () => {
   });
 
   it("describes its tools without another tool's name, which an app writes in another way", () => {
-    const tools = makeDescriptor(new FakeLarkChannel()).adapter!.tools("c1");
+    const tools = makeDescriptor(new FakeLarkChannel()).adapter!.tools!;
     const said = tools.map(({ description, inputSchema }) =>
       JSON.stringify([description, inputSchema]),
     );
@@ -281,7 +281,9 @@ describe("feishu talk lifecycle", () => {
 describe("feishu inbound delivery", () => {
   it("delivers the transport's message as apps receive it, field for field", async () => {
     const channel = new FakeLarkChannel();
-    const talker = driven(messagingOf(channel).createClient(validCred(), fakeKit().kit));
+    const talker = driven(
+      messagingOf(channel).createClient(heldAccount(validCred()), fakeKit().kit),
+    );
     const delivered: unknown[] = [];
     talker.start(
       (msg) => {
@@ -327,7 +329,7 @@ describe("feishu inbound delivery", () => {
 
 // Direct-Talker harness for the raw start()/fault() contract.
 function buildTalker(channel: FakeLarkChannel): { talker: DrivenTalker; faults: ReceiveFault[] } {
-  const talker = driven(messagingOf(channel).createClient(validCred(), fakeKit().kit));
+  const talker = driven(messagingOf(channel).createClient(heldAccount(validCred()), fakeKit().kit));
   const faults: ReceiveFault[] = [];
   talker.start(
     () => {},

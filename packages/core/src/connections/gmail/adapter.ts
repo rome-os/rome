@@ -15,7 +15,7 @@ export const gmail = (
   gatewayUrl?: string,
 ): ServiceAdapter => ({
   ...access,
-  tools: () => gmailTools,
+  tools: gmailTools,
   events: () => [newMessageOf("Gmail")],
   createClient(account) {
     const mailbox = new Mailbox(GMAIL_ADDRESS, account.credential, account.connection);

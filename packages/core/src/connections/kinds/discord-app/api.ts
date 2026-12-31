@@ -87,7 +87,7 @@ export const discordAppServiceAdapter = (
   cloud: DiscordAppCloud,
 ): ServiceAdapter => ({
   ...access,
-  tools: () => tools,
+  tools,
   events: () => [],
   createClient: () => ({
     callTool: callerOf(tools, cloud),

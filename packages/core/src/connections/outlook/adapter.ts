@@ -19,7 +19,7 @@ export const outlook = (
   gatewayUrl?: string,
 ): ServiceAdapter => ({
   ...access,
-  tools: () => outlookTools,
+  tools: outlookTools,
   events: () => [newMessageOf("Outlook")],
   createClient(account) {
     const mailbox = mailboxOf(account);

@@ -28,10 +28,6 @@ export interface OpenServer {
   readonly transport: StreamableHTTPClientTransport;
 }
 
-export interface ServerContents {
-  readonly tools: readonly ServiceTool[];
-}
-
 /** The server answered 401, to a request with a token or without one. */
 export class SignInAsked extends Data.TaggedError("SignInAsked")<{
   /** Where the server says how to sign in, when it says. */
@@ -112,19 +108,18 @@ export async function toolsOf(client: Client, signal: AbortSignal): Promise<Serv
   }));
 }
 
-/** Opens the server once to see what it has. It fails as {@link openServer} does. */
-export const readServer = (
+/** Whether the server lets Rome list its tools. It fails as {@link openServer} does. */
+export const tryServer = (
   address: string,
   token: string | undefined,
-): Effect.Effect<ServerContents, unknown> =>
+): Effect.Effect<void, unknown> =>
   Effect.scoped(
     Effect.gen(function* () {
       const { client } = yield* openServer(address, token);
-      const tools = yield* Effect.tryPromise({
+      yield* Effect.tryPromise({
         try: (signal) => toolsOf(client, signal),
         catch: (error) => error,
       });
-      return { tools };
     }),
   );
 

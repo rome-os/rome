@@ -188,7 +188,7 @@ async function boot(
     registry,
     connection: registry.get("mail"),
     saved: (await store.grantOf("mail"))!,
-    lacks: lacksPermission(descriptor, registry.get("mail")),
+    lacks: lacksPermission(registry.get("mail")),
   };
 }
 

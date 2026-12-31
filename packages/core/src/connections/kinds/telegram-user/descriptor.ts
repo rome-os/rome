@@ -276,7 +276,7 @@ export function telegramUserMessaging(
     // delivers, and only the session reset is the guardian's to set.
     chatRules: SESSION_RESET_ONLY_CHAT_RULES,
     features: ["attachments", "chats"],
-    createClient(cred, kit) {
+    createClient({ connection, credential: cred }) {
       const settings = telegramUserSettingsFromMaterial(cred.material as SecretRecord);
       const adapter = new TelegramUserAdapter(settings);
 
@@ -299,7 +299,7 @@ export function telegramUserMessaging(
               return {
                 conversations: page.items.map((dialog) => ({
                   ref: {
-                    connectionId: kit.connectionId,
+                    connectionId: connection,
                     chatId: dialog.id as import("@rome-os/app-runtime").ChatId,
                   },
                   connectionKind: "telegram_user",

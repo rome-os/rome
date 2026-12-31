@@ -24,7 +24,7 @@ export function feishuServiceAdapter(
 ): ServiceAdapter {
   return {
     ...access,
-    tools: () => tools,
+    tools,
     events: () => [],
     createClient({ credential }) {
       const app = credential.material as unknown as FeishuAppMaterial;

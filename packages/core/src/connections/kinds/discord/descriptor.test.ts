@@ -12,7 +12,7 @@
 
 import { beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { DiscordjsError, DiscordjsErrorCodes } from "discord.js";
-import { fakeKit, driven, type DrivenTalker } from "../../test-fixtures.js";
+import { fakeKit, driven, type DrivenTalker, heldAccount } from "../../test-fixtures.js";
 import type { ChannelMessage, ChatId, MessageReceipt } from "@rome-os/app-runtime";
 import type * as connections from "../../messaging/message.js";
 import type {
@@ -147,7 +147,7 @@ function buildTalker(startError: unknown = null): {
   fakeState.startError = startError;
   const messaging = discordMessaging(deps);
   const talker = driven(
-    messaging.createClient(validCred(), fakeKit({ connectionId: "discord-test" }).kit),
+    messaging.createClient(heldAccount(validCred(), { connection: "discord-test" }), fakeKit().kit),
   );
   const faults: ReceiveFault[] = [];
   return {
@@ -203,7 +203,7 @@ describe("discord descriptor shape", () => {
     const commands = { list: [], ran: async () => "", suggest: async () => [] };
     const commandsOf = rs.fn(() => commands);
     const messaging = discordMessaging({ ...deps, commandsOf });
-    messaging.createClient(validCred(), fakeKit({ connectionId: "discord-test" }).kit);
+    messaging.createClient(heldAccount(validCred(), { connection: "discord-test" }), fakeKit().kit);
 
     expect(commandsOf).toHaveBeenCalledWith("discord-test");
     expect(fakeState.lastConfig?.commands).toBe(commands);
@@ -412,8 +412,8 @@ describe("discord descriptor shape", () => {
       const apis = new Map<string, ConnectionApi>();
       const talker = driven(
         discordMessaging({ ...deps, apis }).createClient(
-          validCred(),
-          fakeKit({ connectionId: "discord-test" }).kit,
+          heldAccount(validCred(), { connection: "discord-test" }),
+          fakeKit().kit,
         ),
       );
       const faults: ReceiveFault[] = [];
@@ -446,7 +446,10 @@ describe("discord inbound delivery", () => {
   it("delivers the transport's message as it is, field for field", async () => {
     const messaging = discordMessaging(deps);
     const talker = driven(
-      messaging.createClient(validCred(), fakeKit({ connectionId: "discord-test" }).kit),
+      messaging.createClient(
+        heldAccount(validCred(), { connection: "discord-test" }),
+        fakeKit().kit,
+      ),
     );
     const delivered: connections.Message[] = [];
     talker.start(

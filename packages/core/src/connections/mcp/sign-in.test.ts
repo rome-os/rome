@@ -86,12 +86,11 @@ const renewed = (credential: Credential) =>
   Effect.runPromise(Effect.result(renewAccess(heldAccount(credential))));
 
 describe("a server without a sign-in", () => {
-  it("connects at once, with its tools", async () => {
+  it("connects at once", async () => {
     await start({});
     const who = person();
     expect(await signedIn(who)).toMatchObject({
       credential: { material: {}, expiresAt: "never" },
-      tools: [{ name: "search", annotations: { readOnlyHint: true } }, { name: "write" }],
     });
     expect([...who.forms, ...who.pages]).toEqual([]);
   });
@@ -131,13 +130,12 @@ describe("a server with a sign-in page", () => {
   it("registers Rome, sends the person there and signs in with the code", async () => {
     await start({ signIn: "page" });
     const who = person();
-    const { credential, tools } = await signedIn(who);
+    const { credential } = await signedIn(who);
     const asked = new URL(who.pages[0]).searchParams;
     expect(asked.get("redirect_uri")).toBe(RETURN_TO);
     expect(asked.get("resource")).toBe(server.address);
     expect(asked.get("code_challenge_method")).toBe("S256");
     expect(asked.get("state")).toBeTruthy();
-    expect(tools).toHaveLength(2);
     expect(credential.expiresAt).toBeInstanceOf(Date);
   });
 
@@ -172,8 +170,8 @@ describe("a server that works without a sign-in and offers one", () => {
   it("signs in on its page when the person chooses to", async () => {
     await start({ signIn: "optional" });
     const who = person();
-    const { credential, tools } = await signedIn(who);
-    expect([fieldsAsked(who), who.pages.length, tools.length]).toEqual([["sign_in"], 1, 2]);
+    const { credential } = await signedIn(who);
+    expect([fieldsAsked(who), who.pages.length]).toEqual([["sign_in"], 1]);
     expect(credential.material.accessToken).toBeTruthy();
     expect(server.requests.at(-1)?.token).toBe(credential.material.accessToken);
   });
@@ -259,12 +257,11 @@ describe("a server with a key", () => {
   it("asks again until the server takes the key", async () => {
     await start({ signIn: "key" });
     const who = person({ keys: ["wrong", ` Bearer ${server.key} `] });
-    const { credential, tools } = await signedIn(who);
+    const { credential } = await signedIn(who);
     expect(who.forms.map(({ error }) => error)).toEqual([
       undefined,
       `${server.host} refused this key. Copy the whole key and paste it again.`,
     ]);
-    expect(tools).toHaveLength(2);
     expect(server.requests.at(-1)?.token).toBe(server.key);
     expect(Result.isFailure(await renewed(credential))).toBe(true);
   });

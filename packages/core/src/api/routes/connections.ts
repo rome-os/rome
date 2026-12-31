@@ -476,8 +476,7 @@ async function finishConnectionViews(
     connectionOf(id)?.accountStatus().neededSettings?.() || [];
   const permissionMissing = ({ id, state }: ConnectionViewBase): boolean => {
     const conn = state === "working" ? connectionOf(id) : undefined;
-    const descriptor = conn && registry.getDescriptor(conn.connectionKind);
-    return descriptor ? lacksPermission(descriptor, conn) : false;
+    return conn ? lacksPermission(conn) : false;
   };
   const accountChecking = (id: string | null): boolean =>
     connectionOf(id)?.accountStatus().checking?.() === true;
