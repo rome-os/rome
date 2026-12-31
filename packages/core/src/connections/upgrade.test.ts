@@ -71,6 +71,19 @@ it("answers as before", async () => {
   expect(plain(await answers(saved.db))).toEqual(plain(before));
 });
 
+it("holds the access it held before", async () => {
+  const { registry } = await started(saved.db);
+  const now: Record<string, unknown> = {};
+  for (const { id } of registry.all()) now[id] = (await registry.grantOf(id))?.credential?.material;
+  const before = readJson("./saved.json").connection_grants.map(
+    ({ custody, credential }: { custody: string; credential: string }) => [
+      custody,
+      JSON.parse(credential).material,
+    ],
+  );
+  expect(now).toEqual(Object.fromEntries(before));
+});
+
 it("answers the same at the next start", async () => {
   const first = await answers(saved.db);
   expect(await answers(saved.db)).toEqual(first);

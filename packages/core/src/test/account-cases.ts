@@ -3,7 +3,7 @@
 // a suite over all of them comes next (rome-os/rome#4387, V3).
 
 import { Effect } from "effect";
-import type { ChatSettingsPort, ConnectionDescriptor } from "../connections/types.js";
+import type { ChatSettingsPort, ConnectionDescriptor, GrantCustody } from "../connections/types.js";
 import type { ConnectionRegistry } from "../connections/registry.js";
 import { CredentialRejected } from "../connections/errors.js";
 import { credentialFromBundle, grantProfileFromBundle } from "../connections/providers-import.js";
@@ -86,6 +86,17 @@ const notAsked = (): never => {
   throw new Error("this platform is not asked in a sign-in");
 };
 
+const custodies = new Map<GrantCustody, GrantCustody>();
+/** The copies are files and the shell's sign-in, which have tests of their own. Kinds
+ *  that share a custody share this one too. */
+const withoutCopies = (custody: GrantCustody): GrantCustody => {
+  const known = custodies.get(custody);
+  if (known) return known;
+  const made = { ...custody, sync: async () => {}, clear: async () => {} };
+  custodies.set(custody, made);
+  return made;
+};
+
 const oauthCase = (
   kind: OAuthProvider,
   shown: AccountCase["shown"],
@@ -128,12 +139,8 @@ const oauthCase = (
         },
         NO_POSTED_EVENTS,
       );
-      // The copies are files and the shell's sign-in, which have tests of their own.
       const { custody } = descriptor;
-      return {
-        ...descriptor,
-        custody: custody && { ...custody, sync: async () => {}, clear: async () => {} },
-      };
+      return { ...descriptor, custody: custody && withoutCopies(custody) };
     },
     ...(given.fills ? { fills: given.fills } : {}),
     ...(renews ? { renews } : {}),
