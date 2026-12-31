@@ -10,20 +10,16 @@
       "reason": "Ordinary HTTP on the desktop proxy path answers 404 to everyone. The socket upgrade on it is checked as WS /desktop-proxy/verifier."
     },
     {
-      "route": "GET /app-assets/:appId/:version/*",
-      "reason": "An app's static files, which the forward_auth probe serves without a session like every path outside /api."
-    },
-    {
       "route": "GET /app-og/*",
-      "reason": "An app's static files, which the forward_auth probe serves without a session like every path outside /api."
+      "reason": "Link previews can load the app’s social card without signing in."
     },
     {
       "route": "GET /app-manifest/*",
-      "reason": "An app's static files, which the forward_auth probe serves without a session like every path outside /api."
+      "reason": "Browsers can read the home-screen manifest before sign-in."
     },
     {
       "route": "GET /app-icon/*",
-      "reason": "An app's static files, which the forward_auth probe serves without a session like every path outside /api."
+      "reason": "Browsers can load the home-screen icon before sign-in."
     },
     {
       "route": "GET /api/health",

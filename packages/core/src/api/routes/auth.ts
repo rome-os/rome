@@ -26,7 +26,6 @@ import { isAppApiPathNoAuth } from "../../apps/no-auth.js";
 import { resolveVisitorSession, type RomeAppViewer } from "../../access/visitor-session.js";
 import { decide, type Principal, type Verdict } from "../../access/permissions.js";
 import type { ResolvedApp } from "../../apps/state.js";
-import { decodeAppIdPathSegment, InvalidAppApiPathError } from "../helpers.js";
 import {
   appApiAppId,
   appApiPath,
@@ -99,38 +98,6 @@ function isAppApiPathPublic(forwardedUri: string, deps: ApiDeps): boolean {
   const resolved = deps.appCatalog.get(appId);
   if (!isResolvedApiApp(resolved)) return false;
   return isAppApiPathNoAuth(resolved.api.noAuth, subPath);
-}
-
-/**
- * If `forwardedUri` targets an app's dashboard-side surface
- * (`/api/apps/<appId>/*`) and the app is in
- * `publicAccess.allowedApps`, treat it as public. The toggle is
- * user-driven (AppsIndexPage "public" switch) and means "anonymous
- * visitors can use the app's HTTP surface" — so it covers
- * `/api/apps/<id>/{icon,manifest,...}` and the dispatcher fall-through,
- * but not host-owned installation details or lifecycle operations.
- *
- * Per-path manifest `noAuth` does NOT apply here on purpose — `noAuth`
- * is the public-webhook surface (`/api/app-api/...`), which is governed
- * by `isAppApiPathPublic` above. Mixing the two would silently widen the
- * dashboard surface for any app that declared a noAuth webhook.
- */
-function isAppDashboardPathPublic(forwardedUri: string, deps: ApiDeps): boolean {
-  const appId = dashboardAppIdOf(forwardedUri);
-  return appId !== null && isLinkPublicApp(appId, deps);
-}
-
-function decodeAppAssetAppId(forwardedUri: string): string | null {
-  const path = forwardedUri.split("?")[0];
-  const match = path.match(/^\/app-assets\/([^/]+)(?:\/.*)?$/);
-  if (!match) return null;
-
-  try {
-    return decodeAppIdPathSegment(match[1]);
-  } catch (err) {
-    if (err instanceof InvalidAppApiPathError) return null;
-    throw err;
-  }
 }
 
 function isAppManifestPath(forwardedUri: string): boolean {
@@ -317,12 +284,8 @@ export function authRoutes(deps: ApiDeps): Hono {
   // proxied request here first; we return 204 (with `X-Rome-User-Id` copied
   // forward) or 401, and Caddy decides whether to proxy or reject.
   //
-  // The original request path arrives in `X-Forwarded-Uri` (set by Caddy on
-  // the sub-request). Paths in `PUBLIC_API_PATHS` short-circuit to 204 with
-  // no cookie check — login flow, health/uptime probes, OAuth callbacks,
-  // X-API-Key-protected webhooks, and installed-app static assets all
-  // self-authenticate or don't need it. Everything else requires a valid
-  // session cookie.
+  // App assets and dashboard routes share one access decision. Only the
+  // app API can opt specific paths out of sign-in with api.noAuth.
   //
   // Direct (non-probe) calls to `/auth/verify` have no `X-Forwarded-Uri` and
   // fall through to the cookie check — effectively "is a team member signed
@@ -353,23 +316,6 @@ export function authRoutes(deps: ApiDeps): Hono {
       return true;
     };
 
-    if (forwardedUri) {
-      const assetAppId = decodeAppAssetAppId(forwardedUri);
-      if (assetAppId && !isLinkPublicApp(assetAppId, deps) && listsEmails(assetAppId, deps)) {
-        if (await allowFullDashboardSession()) return c.body(null, 204);
-        const viewer = await visitor();
-        const result = appVisitorVerdict(assetAppId, viewer, deps);
-        if (result === "allowed" && viewer) {
-          applyViewerHeaders(c, viewer);
-          return c.body(null, 204);
-        }
-        if (result === "forbidden") return c.json({ error: "Forbidden" }, 403);
-        if (result === "sign-in-required") {
-          return c.json({ error: "Visitor authentication required" }, 401);
-        }
-      }
-    }
-
     if (forwardedUri && isPublicPath(forwardedUri)) {
       return c.body(null, 204);
     }
@@ -378,12 +324,9 @@ export function authRoutes(deps: ApiDeps): Hono {
       return c.body(null, 204);
     }
 
-    if (forwardedUri && isAppDashboardPathPublic(forwardedUri, deps)) {
-      return c.body(null, 204);
-    }
-
     if (forwardedUri) {
       const dashboardAppId = dashboardAppIdOf(forwardedUri);
+      if (dashboardAppId && isLinkPublicApp(dashboardAppId, deps)) return c.body(null, 204);
       if (dashboardAppId && listsEmails(dashboardAppId, deps) && isAppManifestPath(forwardedUri)) {
         return c.body(null, 204);
       }
