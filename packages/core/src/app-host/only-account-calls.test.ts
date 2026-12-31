@@ -25,6 +25,8 @@ const manual: Trigger = { type: "manual" };
 
 const forge: ConnectionDescriptor = {
   connectionKind: "forge",
+  agentSummary: "A service for tests.",
+  needsRomeCloud: false,
   label: "Forge",
   grant: "account",
   accountIdOf: ({ login }) => String(login),

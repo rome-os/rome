@@ -2,10 +2,7 @@
 // account, for the list in Settings and the `<connections>` header.
 
 import { isEnabledOAuthProvider, isOAuthProvider } from "../connections/oauth/oauth-providers.js";
-import {
-  createRomeCloudOAuthStartUrl,
-  romeCloudUnavailableReason,
-} from "../connections/oauth/rome-cloud-oauth.js";
+import { romeCloudUnavailableReason } from "../connections/oauth/rome-cloud-oauth.js";
 import type { ConnectionDescriptor } from "../connections/types.js";
 
 /** Kinds Rome holds back. `deprecated`: no new account, and one already connected is listed. `unlisted`: neither list
@@ -38,7 +35,5 @@ export function canStartConnecting(
   },
   connectionKind: string,
 ): boolean {
-  if (registry.getDescriptor(connectionKind)?.needsRomeCloud && romeCloudUnavailableReason())
-    return false;
-  return !isOAuthProvider(connectionKind) || createRomeCloudOAuthStartUrl(connectionKind).available;
+  return !registry.getDescriptor(connectionKind)?.needsRomeCloud || !romeCloudUnavailableReason();
 }

@@ -57,6 +57,8 @@ function talkKind(
     epochs,
     descriptor: {
       connectionKind: service,
+      agentSummary: "A service for tests.",
+      needsRomeCloud: false,
       grant: "bot",
       auth: pasted(),
       capabilities: {
@@ -121,6 +123,8 @@ describe("channelList", () => {
   it("gives every service with a Talk a channel, beside the read-backed ones", () => {
     const actOnly: ConnectionDescriptor = {
       connectionKind: "github",
+      agentSummary: "A service for tests.",
+      needsRomeCloud: false,
       grant: "user",
       auth: pasted(),
       capabilities: {

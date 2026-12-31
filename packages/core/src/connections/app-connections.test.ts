@@ -52,6 +52,8 @@ function harness(
   const invocations: Array<{ token: string; tool: string }> = [];
   const descriptor: ConnectionDescriptor = {
     connectionKind: "fake-docs",
+    agentSummary: "A service for tests.",
+    needsRomeCloud: false,
     grant: "account",
     reviveProfile: (profile) => ({
       displayName: String(profile.displayName),
