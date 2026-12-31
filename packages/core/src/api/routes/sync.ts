@@ -1,6 +1,9 @@
 import { Hono } from "hono";
 import { isSameOriginMutationRequest } from "../../lib/mutation-origin.js";
-import { createRomeCloudOAuthStartUrl } from "../../connections/oauth/rome-cloud-oauth.js";
+import {
+  createRomeCloudOAuthStartUrl,
+  romeCloudUnavailableReason,
+} from "../../connections/oauth/rome-cloud-oauth.js";
 import {
   ensureWebchatProjectWorkspace,
   getWebchatProjectsRoot,
@@ -69,8 +72,9 @@ export function syncRoutes(deps: ApiDeps): Hono {
         const availability = source ? await source.availability() : { available: false };
         let connectUrl = availability.connectUrl ?? null;
         if (!availability.available && descriptor.authProvider) {
-          const connect = createRomeCloudOAuthStartUrl(descriptor.authProvider);
-          connectUrl = connect.connectUrl;
+          connectUrl = romeCloudUnavailableReason()
+            ? null
+            : createRomeCloudOAuthStartUrl(descriptor.authProvider);
         }
         return { ...descriptor, ...availability, connectUrl };
       }),

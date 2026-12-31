@@ -101,7 +101,7 @@ export class Listening {
         this.#due = false;
         if (!this.#running) return;
         try {
-          // The person may have put it right since, such as by installing Rome's GitHub App.
+          // The person may have put it right since, such as by installing Rome's app there.
           for (const { source } of this.#new)
             if (this.deps.standingOf(source).state === "broken") this.deps.askAgain(source);
           this.#new.clear();

@@ -70,7 +70,7 @@ export async function collectMail(
   // asked at once, so one that is slow or fails keeps no mail from another.
   const found = await Promise.any(
     possible.map(async (connection) => {
-      const pull = await pullOf(connections, connection.id);
+      const pull = pullOf(connections, connection.id);
       if (!pull) throw WAITS;
       const address = await addressOf(connection.id, pull).catch((error: unknown) => {
         throw connection.state() === "working" ? error : WAITS;

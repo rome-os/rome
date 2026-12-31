@@ -238,6 +238,9 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
   return {
     connectionKind: "discord",
     label: LABEL,
+    needsRomeCloud: false,
+    agentSummary:
+      "The guardian's own Discord bot. Reads channels and sends messages as that bot, only in the servers and direct messages it is in.",
     // Finished on the dashboard: its setup asks for the bot's token in a form.
     finishesOn: "web",
     reviveProfile: (record) => reviveDiscordProfile(record),

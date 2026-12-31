@@ -13,6 +13,7 @@ import {
 import {
   createRomeCloudOAuthStartRedirect,
   createRomeCloudOAuthStartUrl,
+  romeCloudUnavailableReason,
   redeemRomeCloudOAuthHandoff,
 } from "../../connections/oauth/rome-cloud-oauth.js";
 import { importProviderBundle } from "../../connections/providers-import.js";
@@ -46,17 +47,17 @@ export function oauthRoutes(deps: ApiDeps): Hono {
     });
 
   app.get("/oauth/providers", async (c) => {
+    const unavailableReason = romeCloudUnavailableReason();
     const providers = getEnabledOAuthProviders().map((provider) => {
       const descriptor = OAUTH_PROVIDER_DESCRIPTORS[provider];
-      const romeCloudLink = createRomeCloudOAuthStartUrl(provider);
 
       return {
         provider,
         label: descriptor.label,
         description: descriptor.description,
-        connectUrl: romeCloudLink.connectUrl,
-        available: romeCloudLink.available,
-        unavailableReason: romeCloudLink.unavailableReason,
+        connectUrl: unavailableReason ? null : createRomeCloudOAuthStartUrl(provider),
+        available: !unavailableReason,
+        unavailableReason,
       };
     });
 

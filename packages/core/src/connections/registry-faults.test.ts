@@ -137,20 +137,23 @@ describe("registry faults", () => {
         onEvent: (_tx, event) => heard.push(event.kind),
       });
       const fx = makeBotAll();
-      registry.register(fx.descriptor);
+      const refused = Effect.fail(new CredentialRejected({ grant: "bot" }));
+      registry.register(fx.descriptor, {
+        mailReader: {
+          open: () => ({ address: () => refused, list: () => refused, read: () => refused }),
+        },
+      });
       const conn = await registry.connect("fake-discord");
+      expect(conn.mail?.open()).toBeNull();
       await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.botCredential());
 
       expect(conn.act).not.toBeNull();
       expect(conn.isUnlocked("chat")).toBe(true);
 
-      // Trigger CredentialRejected from act.invoke → a pasted grant fixes → degrade.
-      const act = conn.act as Act;
-      const actor = fx.actorFactory.instances.at(-1);
-      if (!actor) throw new Error("actor not built");
-      actor.state.nextInvokeError = new CredentialRejected({ grant: "bot" });
+      // A reading of its mail is refused → a pasted grant cannot renew → degrade.
+      const mail = conn.mail?.open();
       const ask = { since: 0, until: 1, signal: new AbortController().signal };
-      const pull = () => (call === "list" ? act.pull?.list(ask) : act.pull?.address(ask.signal));
+      const pull = () => (call === "list" ? mail?.list(ask) : mail?.address(ask.signal));
       await expect(pull()).rejects.toBeInstanceOf(CredentialRejected);
       await flush();
 
@@ -158,6 +161,7 @@ describe("registry faults", () => {
       await expect(pull()).rejects.toThrow("relocked");
       expect(heard).toEqual(["connected", "fixed", "broken"]);
       expect(conn.act).toBeNull();
+      expect(conn.mail?.open()).toBeNull();
       expect(conn.isUnlocked("chat")).toBe(false);
       expect(conn.status()).toEqual({
         chat: { state: "needs-auth", missingGrants: ["bot"] },
@@ -167,6 +171,26 @@ describe("registry faults", () => {
       if (!talker) throw new Error("talker not built");
       expect(talker.state.stopCount).toBe(1);
     });
+  });
+
+  it("ends a reading of the mail once its connection is disconnected", async () => {
+    const registry = new ConnectionRegistry({ repository: makeLedger() });
+    const fx = makeBotAll();
+    registry.register(fx.descriptor, {
+      mailReader: {
+        open: () => ({
+          address: () => Effect.never,
+          list: () => Effect.never,
+          read: () => Effect.never,
+        }),
+      },
+    });
+    const conn = await registry.connect("fake-discord");
+    await registry.giveGrant(conn.connectionKind, conn.id, "bot", fx.botCredential());
+    const reading = conn.mail!.open()!.read(["m1"], new AbortController().signal);
+    const ended = expect(reading).rejects.toBeInstanceOf(Error);
+    await registry.disconnect(conn.id);
+    await ended;
   });
 
   // Scenario 6 — renew, then degrade when the renewal is refused
@@ -857,6 +881,8 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
     let renewStarted = false;
     const descriptor: ConnectionDescriptor = {
       connectionKind: "fake-session-svc",
+      agentSummary: "A service for tests.",
+      needsRomeCloud: false,
       grant: "session",
       auth: {
         renew: renewsWith(async () => {
@@ -952,6 +978,8 @@ describe("credential-rejected flow vs. a grant completing mid-flow", () => {
   ): ConnectionDescriptor {
     return {
       connectionKind: "fake-session-svc",
+      agentSummary: "A service for tests.",
+      needsRomeCloud: false,
       grant: "session",
       auth: {
         renew,

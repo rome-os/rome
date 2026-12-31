@@ -6,7 +6,7 @@ import {
   connectCardLabel,
   type OAuthProvider,
 } from "./oauth/oauth-providers.js";
-import { createRomeCloudOAuthStartUrl } from "./oauth/rome-cloud-oauth.js";
+import { romeCloudUnavailableReason } from "./oauth/rome-cloud-oauth.js";
 
 /** Delete once Shopify approves Rome OS (rome-os/rome#1179), with the same sentence in
  *  the dashboard (`inReview`) and in `connection-about.ts`. */
@@ -166,12 +166,12 @@ function oauthCardRequest(kind: OAuthProvider): ConnectCardAnswer {
   const label = connectCardLabel(kind);
   // Where this instance cannot start the kind's authorization, a card's
   // Connect could only fail: say why instead.
-  const link = createRomeCloudOAuthStartUrl(kind);
-  if (!link.available) {
+  const unavailable = romeCloudUnavailableReason();
+  if (unavailable) {
     return {
       status: "answer",
       message:
-        `${label} can't be connected from the chat on this instance: ${link.unavailableReason ?? "it is not set up"}. ` +
+        `${label} can't be connected from the chat on this instance: ${unavailable}. ` +
         `Tell the guardian, in a message, to connect ${label} in Settings › Connections.`,
     };
   }

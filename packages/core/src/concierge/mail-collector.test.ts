@@ -22,7 +22,7 @@ const event = (data: EventData = {}, publishedAt = new Date("2026-12-22T00:00:00
 function setup(
   options: {
     state?: ConnectionState | null;
-    scopes?: string[];
+    mayRead?: boolean;
     mail?: Partial<PullRead>;
     followed?: boolean;
     address?: string;
@@ -62,13 +62,12 @@ function setup(
         connectionKind: "google",
         createdAt: MADE,
         state: () => connection.state,
-        scopes: options.scopes ?? ["read"],
-        act: { pull: { read, address: async () => options.address ?? ME } },
+        mail: {
+          open: () =>
+            options.mayRead === false ? null : { read, address: async () => options.address ?? ME },
+        },
       },
     ],
-    getDescriptor: () => ({
-      adapter: { pulls: { granted: (s: string[]) => s.includes("read") } },
-    }),
   };
   const collect = (each = event()) =>
     collectMail(
@@ -164,8 +163,8 @@ describe("mail collection", () => {
   it("holds mail while the mailbox is disconnected, broken or may not be read", async () => {
     for (const options of [
       { state: null },
-      { state: "broken" as const, scopes: [] },
-      { scopes: [] },
+      { state: "broken" as const, mayRead: false },
+      { mayRead: false },
     ]) {
       const s = setup(options);
       expect(await s.collect()).toBe("not_yet");
@@ -221,9 +220,8 @@ describe("mail collection", () => {
             connectionKind: "google",
             createdAt: MADE,
             state,
-            // Made anew each time, as the registry does.
-            get act() {
-              return state() === "working" ? { pull: { read, address } } : null;
+            mail: {
+              open: () => (state() === "working" ? { read, address } : null),
             },
           },
         };
@@ -237,7 +235,6 @@ describe("mail collection", () => {
           {
             connections: {
               all: () => both.map(({ connection }) => connection),
-              getDescriptor: () => ({ adapter: { pulls: { granted: () => true } } }),
             } as never,
             following: { followed: async () => true, send: async () => 1 } as never,
           },

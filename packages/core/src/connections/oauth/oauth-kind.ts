@@ -3,6 +3,7 @@
 
 import type { Effect } from "effect";
 import { z } from "zod";
+import type { MailReader } from "../mail-reader.js";
 import type { PostedEvents } from "../posted-events.js";
 import type { ServiceAdapter } from "../service-adapter.js";
 import type { SetupInteraction } from "../setup/types.js";
@@ -24,7 +25,7 @@ export interface OAuthKind {
   asksFirst?(interact: SetupInteraction): Effect.Effect<{ shop: string }>;
   oldCalls?: ConnectionDescriptor["oldCalls"];
   serviceId: NonNullable<ConnectionDescriptor["serviceId"]>;
-  agentSummary: NonNullable<ConnectionDescriptor["agentSummary"]>;
+  agentSummary: ConnectionDescriptor["agentSummary"];
   /** The service its accounts' tools are of. */
   adapter(
     access: Pick<ServiceAdapter, "requestAccess" | "renewAccess">,
@@ -33,6 +34,8 @@ export interface OAuthKind {
     /** Rome Cloud's gateway for the provider, where it has one. */
     gatewayUrl?: string,
   ): ServiceAdapter;
+  /** Reads the mail of its accounts, for a service that keeps mail. */
+  mailReader?: MailReader;
   /** Where it is reached (`ConnectionDescriptor.address`). */
   address: NonNullable<ConnectionDescriptor["address"]>;
 }

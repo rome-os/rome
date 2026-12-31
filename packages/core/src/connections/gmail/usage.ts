@@ -1,6 +1,6 @@
-// How much of a mailbox's Gmail limit Rome used in the last minute, counted from
-// when its account was opened. Main makes every Gmail call, so it sees all of them. Another Rome on the same mailbox
-// shares the limit and is not seen here.
+// How much of a mailbox's Gmail limit Rome used in the last minute. Main makes every
+// Gmail call, so it sees all of them. Another Rome on the same mailbox shares the limit
+// and is not seen here.
 
 const WINDOW_MS = 60_000;
 /** Of the 6,000 units Gmail gives a user each minute, what is used before
@@ -27,6 +27,16 @@ const COSTS: readonly [RegExp, light: number, full?: number][] = [
 export function gmailUnits(path: string, format?: unknown): number {
   const [, light, full] = COSTS.find(([pattern]) => pattern.test(path)) ?? [, 100];
   return format === "metadata" || format === "minimal" ? light : (full ?? light);
+}
+
+const usages = new Map<string, GmailUsage>();
+
+/** The one count of a connection's calls, which its tools, its events and its reader
+ *  share. It holds over a renewed sign-in, as Gmail's limit does. */
+export function usageOf(connectionId: string): GmailUsage {
+  const usage = usages.get(connectionId) ?? new GmailUsage();
+  usages.set(connectionId, usage);
+  return usage;
 }
 
 export class GmailUsage {

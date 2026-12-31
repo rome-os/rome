@@ -1,12 +1,12 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
-import type { Puller } from "../pull.js";
-import { actOf } from "./act.js";
+import { settled } from "./actor/messaging-client.js";
+import { pullFrom } from "./mail-reader.js";
+import type { Puller } from "./pull.js";
 
-const pullOf = (puller: Partial<Puller>) =>
-  actOf({ pull: puller as Puller }, (call) => call()).pull!;
+const pullOf = (puller: Partial<Puller>) => pullFrom(puller as Puller, settled);
 
-describe("an actor's pull for callers outside Effect", () => {
+describe("a mail reader for callers outside Effect", () => {
   it("ends the request when the caller gives up, and rejects with the caller's reason", async () => {
     const ended = rs.fn();
     const pull = pullOf({
