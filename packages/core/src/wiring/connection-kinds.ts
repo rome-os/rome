@@ -76,11 +76,10 @@ export function registerBuiltinConnections(
   registry.register(
     makeDiscordDescriptor({
       chatSettings: deps.chatSettings,
-      connectedBots: () =>
-        registry.find("discord").map(({ id, profile: { botId } }) => ({
-          connectionId: id,
-          ...(typeof botId === "string" && botId ? { botId } : {}),
-        })),
+      botOf: (connectionId) => {
+        const botId = registry.all().find(({ id }) => id === connectionId)?.profile.botId;
+        return typeof botId === "string" && botId ? botId : undefined;
+      },
       ...(deps.discordCommandsOf ? { commandsOf: deps.discordCommandsOf } : {}),
     }),
   );

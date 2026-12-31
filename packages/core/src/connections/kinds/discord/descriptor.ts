@@ -109,9 +109,9 @@ export function isDiscordAuthError(err: unknown): boolean {
  *  index.ts where the services exist. */
 export interface DiscordDeps {
   chatSettings: ChatSettingsPort;
-  /** The bots Rome has at the moment it is asked, by connection. A connection
-   *  whose stored profile names no bot has no `botId`. */
-  connectedBots: () => readonly { connectionId: string; botId?: string }[];
+  /** The bot a connection is signed in to, or undefined for one whose stored
+   *  profile names none. */
+  botOf: (connectionId: string) => string | undefined;
   /** The commands a Connection's bot offers as slash commands. Absent, it
    *  offers none. */
   commandsOf?: (connectionId: string) => Commands;
@@ -146,12 +146,13 @@ async function pingDiscordIdentity(
 const LABEL = "Discord (legacy)";
 
 /** Rome's Discord app took the place of the guardian's own bot, so the setup
- *  only signs in again to a bot Rome has. */
+ *  only signs a connection in again to the bot it has. The grant then starts no
+ *  connection, whatever else is disconnected meanwhile. */
 const noNewBot = () =>
   Effect.fail(new Error(`${LABEL} is deprecated, so Rome connects no new one.`));
 
 export function makeDiscordSetup(deps: {
-  connectedBots: DiscordDeps["connectedBots"];
+  botOf: DiscordDeps["botOf"];
   probeBotIdentity: (
     token: string,
     signal?: AbortSignal,
@@ -194,12 +195,8 @@ export function makeDiscordSetup(deps: {
           Effect.map((identity) => ({ token, identity })),
         ),
     );
-    const known = deps
-      .connectedBots()
-      .some(({ connectionId, botId }) =>
-        botId ? botId === identity.botId : connectionId === ctx.connectionId,
-      );
-    if (!known) return yield* noNewBot();
+    const held = deps.botOf(ctx.connectionId);
+    if (held && held !== identity.botId) return yield* noNewBot();
 
     const profile =
       discordProfileFromSettings({ botId: identity.botId, botUsername: identity.botUsername }) ??
@@ -236,9 +233,7 @@ function snapshotCursor(cursor: string | undefined): { token: string; offset: st
 export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
   const probeBotIdentity = deps.probeBotIdentity ?? pingDiscordIdentity;
 
-  const botScheme = pasted(
-    makeDiscordSetup({ probeBotIdentity, connectedBots: deps.connectedBots }),
-  );
+  const botScheme = pasted(makeDiscordSetup({ probeBotIdentity, botOf: deps.botOf }));
 
   return {
     connectionKind: "discord",

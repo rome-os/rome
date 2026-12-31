@@ -3,15 +3,15 @@ import { SetupSession } from "../../setup/session.js";
 import type { SetupGrant } from "../../setup/types.js";
 import { makeDiscordSetup } from "./descriptor.js";
 
-/** Rome has the bot 42 on the connection the setups below fix. */
-const connectedBots = () => [{ connectionId: "c1", botId: "42" }];
+/** The bot of the connection the setups below fix. */
+const botOf = () => "42";
 
 describe("discord credential setup", () => {
   it("grants validated credentials without consuming inbound messages or mapping an account", async () => {
     const probeBotIdentity = rs.fn(async () => ({ botId: "42", botUsername: "rome_bot" }));
     const commit = rs.fn(async (_value: SetupGrant) => {});
     const session = new SetupSession({
-      fn: makeDiscordSetup({ probeBotIdentity, connectedBots }),
+      fn: makeDiscordSetup({ probeBotIdentity, botOf }),
       connectionId: "c1",
       commit,
     });
@@ -30,7 +30,7 @@ describe("discord credential setup", () => {
   it("keeps its steps in a dialog that leaves out how-to copy, Message Content Intent among them", async () => {
     const probeBotIdentity = rs.fn(async () => ({ botId: "42", botUsername: "rome_bot" }));
     const session = new SetupSession({
-      fn: makeDiscordSetup({ probeBotIdentity, connectedBots }),
+      fn: makeDiscordSetup({ probeBotIdentity, botOf }),
       connectionId: "c1",
       commit: async () => {},
     });
@@ -50,7 +50,7 @@ describe("discord credential setup", () => {
     });
     const commit = rs.fn(async (_value: SetupGrant) => {});
     const session = new SetupSession({
-      fn: makeDiscordSetup({ probeBotIdentity, connectedBots }),
+      fn: makeDiscordSetup({ probeBotIdentity, botOf }),
       connectionId: "c1",
       commit,
     });
@@ -71,7 +71,7 @@ describe("discord credential setup", () => {
     );
     const commit = rs.fn(async (_value: SetupGrant) => {});
     const session = new SetupSession({
-      fn: makeDiscordSetup({ probeBotIdentity, connectedBots }),
+      fn: makeDiscordSetup({ probeBotIdentity, botOf }),
       connectionId: "c1",
       commit,
     });
@@ -86,7 +86,7 @@ describe("discord credential setup", () => {
   it("connects no new bot: neither from Connect nor by signing in to another one", async () => {
     const probeBotIdentity = rs.fn(async () => ({ botId: "7", botUsername: "other_bot" }));
     const commit = rs.fn(async (_value: SetupGrant) => {});
-    const fn = makeDiscordSetup({ probeBotIdentity, connectedBots });
+    const fn = makeDiscordSetup({ probeBotIdentity, botOf });
     const refused = {
       status: "failed",
       reason: "Discord (legacy) is deprecated, so Rome connects no new one.",
@@ -108,7 +108,7 @@ describe("discord credential setup", () => {
     const session = new SetupSession({
       fn: makeDiscordSetup({
         probeBotIdentity: async () => ({ botId: "42", botUsername: "rome_bot" }),
-        connectedBots: () => [{ connectionId: "c1" }],
+        botOf: () => undefined,
       }),
       commit,
       connectionId: "c1",
