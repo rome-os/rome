@@ -36,6 +36,9 @@ class ServiceConnectionsTest {
     /** What the setup of GitHub's reconnect answers, the last one again and again. */
     @Volatile private var steps = java.util.concurrent.ConcurrentLinkedDeque<String>()
     @Volatile private var stepsRead = 0
+    /** What the list answers, one after another, the last one again and again; empty for the usual list. */
+    private val lists = java.util.concurrent.ConcurrentLinkedDeque<String>()
+    @Volatile private var listsRead = 0
     /** The guardian comes back to the app as soon as the page opens. */
     @Volatile private var comesBack = false
 
@@ -45,6 +48,10 @@ class ServiceConnectionsTest {
                 val path = request.url.encodedPath
                 val body = when {
                     listFails -> return MockResponse.Builder().code(503).body("{}").build()
+                    lists.isNotEmpty() && path == "/api/connections" -> {
+                        listsRead++
+                        if (lists.size > 1) lists.poll() else lists.peek()
+                    }
                     path == "/api/connections" && request.method == "GET" -> {
                         val accounts = if (connected) """[{"id":"c-li","handle":"Ray","status":{"state":"working"}}]""" else "[]"
                         """{"kinds":[
@@ -81,9 +88,9 @@ class ServiceConnectionsTest {
 
     @After fun stop() = server.close()
 
-    private fun store(scope: CoroutineScope): ServiceConnections {
+    private fun store(scope: CoroutineScope, pause: suspend (Long) -> Unit = {}): ServiceConnections {
         val origin = "http://127.0.0.1:${server.port}"
-        return ServiceConnections(InstanceApi(InstanceSession(origin, "tok", renew = { null })), scope, origin, pause = {}).also {
+        return ServiceConnections(InstanceApi(InstanceSession(origin, "tok", renew = { null })), scope, origin, pause = pause).also {
             val store = it
             it.browser = object : ConnectBrowser {
                 override fun open(url: String) {
@@ -211,5 +218,67 @@ class ServiceConnectionsTest {
         val store = ServiceConnections(InstanceApi(InstanceSession(origin, "tok", renew = { null })), backgroundScope, origin, pause = {}, now = { now })
         store.load()
         assertEquals(ServiceConnections.REFRESH_INTERVAL, store.nextRead())
+    }
+
+    private val site = """"reach":{"of":"repositories","parts":[{"chosen":{"names":["site"],"more":0}}]}"""
+    private val both = """"reach":{"of":"repositories","parts":[{"chosen":{"names":["site","api"],"more":0}}]}"""
+    private val working = """"status":{"state":"working"}"""
+
+    private fun github(fields: String) = """{"kinds":[{"kind":"github_app","name":"GitHub","accounts":[{"id":"g-1",$fields}]}]}"""
+
+    private fun waiting(vararg logins: String) = """"status":{"state":"needs-setup","settings":[${logins.joinToString(",") { """{"id":"github-app.permissions.organization","params":{"login":"$it"},"text":"Approve","url":"https://github.com/$it"}""" }}]}"""
+
+    private fun page(vararg answers: String, pause: suspend (Long) -> Unit = {}, block: suspend (ServiceConnections, ConnectionAccount) -> Unit) = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        lists += answers
+        val store = store(scope, pause)
+        store.load()
+        block(store, store.state.value.account("github_app")!!)
+        scope.cancel()
+    }
+
+    private suspend fun until(met: () -> Boolean) = withTimeout(5_000) { while (!met()) delay(5) }
+
+    /** Another owner's approval and other repositories leave the page open, as does an account still being checked. */
+    @Test fun aSettingsPageClosesOnlyOnceItsOwnSettingIsDone() =
+        page(github("${waiting("acme", "rome")},$site"), github("${waiting("acme")},$both"), github("""$working,"checking":true"""), github("$working,$both")) { store, account ->
+            val acme = (account.status as ConnectionStatus.NeedsSetup).settings.first()
+            store.openPage(acme.url!!, account, acme)
+            until { closed == 1 }
+            assertEquals(listOf("https://github.com/acme"), opened)
+            assertEquals(4, listsRead)
+        }
+
+    /** A page of choices is the guardian's to close, and the list is then read until it shows what they chose. */
+    @Test fun aPageOfChoicesStaysUntilTheGuardianIsBack() = page(github("$working,$site"), github("$working,$site"), github("$working,$both"), pause = { delay(5) }) { store, account ->
+        store.openPage("https://github.com/x", account)
+        delay(100)
+        assertEquals(1, listsRead)
+        store.returned()
+        until { store.state.value.account("github_app")?.reach != account.reach }
+        assertEquals(3, listsRead)
+        assertEquals(0, closed)
+    }
+
+    /** Choosing Notion's pages, by signing in again, may take minutes; running out of them leaves the account connected with nothing to say. */
+    @Test fun choosingTakesItsTimeAndEndsQuietly() = page(github(working)) { store, account ->
+        steps += """{"status":"awaiting-redirect","url":"/oauth/github"}"""
+        val key = "github_app#g-1#reach"
+        store.start(ConnectAction.Start("/api/connections/c-gh/start"), key, choosingFor = account)
+        assertTrue(store.state.value.connecting("github_app"))
+        until { !store.state.value.connecting("github_app") }
+        assertNull(store.state.value.phases[key])
+        assertEquals(SetupRunner.INSTALL_ATTEMPTS, stepsRead)
+    }
+
+    /** A page keeps the account a reconnect replaced until the list holds the new one, so it is never empty between. */
+    @Test fun aPageShowsItsAccountThroughAReconnect() {
+        fun state(vararg ids: String) = ServiceConnections.State(kinds = listOf(ConnectionKind("google", "Gmail", accounts = ids.map { ConnectionAccount(it) })), replaced = mapOf("m-1" to "m-3"))
+        assertEquals("m-1", state("m-1", "m-2").account("google#m-1")?.id)
+        assertEquals("m-3", state("m-3", "m-2").account("google#m-1")?.id)
+        assertFalse(state("m-2").lists("google#m-1"))
+        assertTrue(state("m-2").lists("google"))
+        assertNull(state("m-1", "m-2").account("google"))
+        assertEquals("m-2", state("m-2").account("google")?.id)
     }
 }

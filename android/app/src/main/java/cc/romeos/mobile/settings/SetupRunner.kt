@@ -80,6 +80,8 @@ class SetupRunner(
     private val page: ConnectPage,
     /** Waits between checks; tests skip them. */
     private val pause: suspend (Long) -> Unit = { delay(it) },
+    /** How often the setup is read before the run gives up. */
+    private val attempts: Int = ATTEMPTS,
 ) {
     sealed interface Outcome {
         /** [install] is how GitHub's repositories stand; done for any other kind. */
@@ -143,14 +145,14 @@ class SetupRunner(
             else -> failed(ConnectPhase.Why.DidNotStart)
         }
         var opened: String? = null
-        for (attempt in 0..ATTEMPTS) {
+        for (attempt in 0..attempts) {
             outcome(step, kind)?.let { return it }
             val next = (step as? SetupStep.OpenPage)?.url
             if (next != null && next != opened) {
                 page.open(webUrl(next, origin) ?: return failed(ConnectPhase.Why.DidNotStart))
                 opened = next
             }
-            if (attempt == ATTEMPTS) break
+            if (attempt == attempts) break
             if (opened == null) {
                 pause(INTERVAL)
             } else if (page.closedWithin(INTERVAL, pause)) {
@@ -283,7 +285,7 @@ class SetupRunner(
         const val INTERVAL = 2_500L
         const val ATTEMPTS = 48
 
-        /** About ten minutes to pick repositories on GitHub. */
+        /** About ten minutes to pick repositories on GitHub, or pages on Notion. */
         const val INSTALL_ATTEMPTS = 240
 
         /** Reads after the guardian comes back from the page: the instance keeps a count of no repositories for two seconds. */

@@ -78,6 +78,23 @@ class ServiceConnections(
         }
 
         /**
+         * The account a page shows: the one its key names, or a kind's only one. A page on an
+         * account that a reconnect replaced keeps it until the list holds the new one.
+         */
+        fun account(key: String): ConnectionAccount? {
+            val accounts = kind(key.substringBefore('#'))?.accounts.orEmpty()
+            if ('#' !in key) return accounts.singleOrNull()
+            val id = key.substringAfter('#')
+            return accounts.firstOrNull { it.id == current(id) } ?: accounts.firstOrNull { it.id == id }
+        }
+
+        /** Whether the list holds what a page shows: its kind, or on one account's page that account. */
+        fun lists(key: String): Boolean = if ('#' in key) account(key) != null else kind(key) != null
+
+        /** Whether a connect or reconnect of the kind runs now. */
+        fun connecting(kind: String): Boolean = phases.any { (key, phase) -> phase == ConnectPhase.Connecting && key.substringBefore('#') == kind }
+
+        /**
          * The key of the page a link's `name` opens, as the dashboard reads it: a kind, the kind
          * that holds it as another way, or an account by its id, which has a page of its own only
          * beside other accounts. Null when the list holds none of these.
@@ -114,6 +131,9 @@ class ServiceConnections(
     private val runs = mutableMapOf<String, Job>()
     /** Each running connect's page in the browser, by page key. */
     private val pages = mutableMapOf<String, ConnectPage>()
+    /** Reads the list while a page of the platform is open or was just closed, and that page. */
+    private var pageWatch: Job? = null
+    private var watchedPage: ConnectPage? = null
     private var checkingSince: Long? = null
     private var readsStarted = 0
     private var newestShown = 0
@@ -163,8 +183,12 @@ class ServiceConnections(
         return if (now() - since < CHECKING_WINDOW) CHECKING_INTERVAL else REFRESH_INTERVAL
     }
 
-    /** Starts the setup `action` names and follows it until the account works: a sign-in opens in the browser, a form sends the guardian to the web. */
-    fun start(action: ConnectAction?, key: String) {
+    /**
+     * Starts the setup `action` names and follows it until the account works: a sign-in opens in
+     * the browser, a form sends the guardian to the web. With [choosingFor], the sign-in chooses
+     * what Rome reaches of that account, and the list is read until it shows the choice.
+     */
+    fun start(action: ConnectAction?, key: String, choosingFor: ConnectionAccount? = null) {
         if (action !is ConnectAction.Start) return
         runs.remove(key)?.cancel()
         val kind = key.substringBefore('#')
@@ -180,7 +204,7 @@ class ServiceConnections(
         pages[key] = page
         runs[key] = scope.launch {
             val outcome = try {
-                follow(action.path, kind, page)
+                follow(action.path, kind, page, choosing = choosingFor != null)
             } finally {
                 page.close()
             }
@@ -200,13 +224,14 @@ class ServiceConnections(
                     )
                 }
             }
+            if (choosingFor != null && outcome is Outcome.Ended && outcome.connected) readUntilChanged(choosingFor)
         }
     }
 
     /** What a followed setup came to. */
     private sealed interface Outcome {
-        /** Connected, to [other] when it is not the account asked for; or stopped. */
-        data class Ended(val other: OtherAccount? = null) : Outcome
+        /** [connected], to [other] when it is not the account asked for; or stopped. */
+        data class Ended(val connected: Boolean, val other: OtherAccount? = null) : Outcome
 
         /** It asks for what only the web shows, such as a form. */
         data object OnTheWeb : Outcome
@@ -214,19 +239,21 @@ class ServiceConnections(
         data class Failed(val phase: ConnectPhase.Failed) : Outcome
     }
 
-    private suspend fun follow(path: String, kind: String, page: ConnectPage): Outcome {
-        val setups = SetupRunner(api, origin, page, pause)
+    private suspend fun follow(path: String, kind: String, page: ConnectPage, choosing: Boolean): Outcome {
+        val setups = SetupRunner(api, origin, page, pause, if (choosing) SetupRunner.INSTALL_ATTEMPTS else SetupRunner.ATTEMPTS)
         return when (val run = setups.run(path, kind)) {
             is SetupRunner.Outcome.Connected -> {
                 replace(run.grant)
                 // Its page may be on the other account's repositories already.
                 page.close()
-                Outcome.Ended(setups.otherAccount(run.grant))
+                Outcome.Ended(connected = true, setups.otherAccount(run.grant))
             }
             is SetupRunner.Outcome.Page ->
                 if (run.kind == null) Outcome.Failed(ConnectPhase.Failed(why = ConnectPhase.Why.DidNotStart)) else waitForAccount(run.kind, page)
-            is SetupRunner.Outcome.Failed -> Outcome.Failed(run.phase)
-            SetupRunner.Outcome.Closed -> Outcome.Ended()
+            is SetupRunner.Outcome.Failed ->
+                // Out of time while choosing: the account is connected all the same.
+                if (choosing && run.phase == ConnectPhase.Failed()) Outcome.Ended(connected = false) else Outcome.Failed(run.phase)
+            SetupRunner.Outcome.Closed -> Outcome.Ended(connected = false)
             SetupRunner.Outcome.OnTheWeb -> Outcome.OnTheWeb
         }
     }
@@ -243,13 +270,52 @@ class ServiceConnections(
             val after = _state.value.kind(kind)
             val connected = (after?.accounts?.size ?: 0) > (before?.accounts?.size ?: 0) ||
                 (before?.status != ConnectionStatus.Working && after?.status == ConnectionStatus.Working)
-            if (connected || closed) return Outcome.Ended()
+            if (connected || closed) return Outcome.Ended(connected)
         }
         return Outcome.Failed(ConnectPhase.Failed())
     }
 
-    /** The guardian came back to the app: each connect that waits on its page reads once more, in case they finished just before, and stops. */
-    fun returned() = pages.values.forEach(ConnectPage::returned)
+    /**
+     * Opens a page of the platform that changes how `account` stands or what Rome reaches of it,
+     * and reads the list until it changed. A page opened for `setting` closes itself once the
+     * account no longer waits on that one; a page of choices, with no setting, stays until the
+     * guardian closes it.
+     */
+    fun openPage(url: String, account: ConnectionAccount, setting: ConnectionStatus.NeededSetting? = null) {
+        pageWatch?.cancel()
+        val page = ConnectPage { browser }
+        watchedPage = page
+        page.open(url)
+        pageWatch = scope.launch {
+            for (attempt in 0 until SetupRunner.INSTALL_ATTEMPTS) {
+                if (page.closedWithin(SetupRunner.INTERVAL, pause)) break
+                if (setting != null && read(account)?.status?.waitsOn(setting) == false) return@launch page.close()
+            }
+            readUntilChanged(account)
+        }
+    }
+
+    /** Reads the list until it shows `account` otherwise than before, a few times at most. */
+    private suspend fun readUntilChanged(account: ConnectionAccount) {
+        repeat(READS_AFTER_PAGE) {
+            read(account)?.let { if (it.status != account.status || it.reach != account.reach) return }
+            pause(SetupRunner.INTERVAL)
+        }
+    }
+
+    /** Reads the list, and `account` in it; null while it cannot be read, or the instance is still checking the account. */
+    private suspend fun read(account: ConnectionAccount): ConnectionAccount? {
+        if (!load(retrying = false)) return null
+        val state = _state.value
+        val id = state.current(account.id)
+        return state.kinds.orEmpty().flatMap { listOf(it) + it.otherWays }.flatMap { it.accounts }.firstOrNull { it.id == id && !it.checking }
+    }
+
+    /** The guardian came back to the app: each run that waits on its page reads on, in case they finished just before, and stops. */
+    fun returned() {
+        pages.values.forEach(ConnectPage::returned)
+        watchedPage?.returned()
+    }
 
     /** The guardian has read which other account a reconnect of `kind` signed in to. */
     fun dismissOtherAccount(kind: String) = _state.update { it.copy(otherAccounts = it.otherAccounts - kind) }
@@ -292,6 +358,7 @@ class ServiceConnections(
     fun stop() {
         runs.values.forEach { it.cancel() }
         runs.clear()
+        pageWatch?.cancel()
     }
 
     private fun replace(done: SetupStep.Done) {
@@ -312,5 +379,8 @@ class ServiceConnections(
 
         /** How long the sooner reads last. */
         const val CHECKING_WINDOW = 30_000L
+
+        /** Reads after a page of the platform is closed: the instance keeps what the platform answered for 15 seconds. */
+        const val READS_AFTER_PAGE = 8
     }
 }

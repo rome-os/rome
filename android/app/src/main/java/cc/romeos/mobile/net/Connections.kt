@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 
 // `GET /api/connections` as Settings › Connections reads it: one entry per kind, with its
 // accounts inside, and every rule already answered by the instance
@@ -17,6 +18,8 @@ private fun JsonElement?.obj(): JsonObject? = this as? JsonObject
 private fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
 
 private fun JsonElement?.arr(): List<JsonElement> = (this as? JsonArray).orEmpty()
+
+private fun JsonElement?.webPage(): String? = str()?.takeIf { it.startsWith("https://") || it.startsWith("http://") }
 
 /** One kind of connection, drawn as one row: "Telegram", "Gmail". */
 data class ConnectionKind(
@@ -37,6 +40,14 @@ data class ConnectionKind(
     val accounts: List<ConnectionAccount> = emptyList(),
     /** What a connection of the kind lets the agent do, in the language the request named; null from an instance that predates it. */
     val about: ConnectionAbout? = null,
+    /**
+     * Whether accounts of the kind are connected and managed on the web, as the instance says when
+     * a phone cannot finish connecting one (`finishesOn`, `web` or `computer` alike): the app then
+     * neither connects, reconnects nor disconnects one. False from an instance that predates it.
+     */
+    val managedOnTheWeb: Boolean = false,
+    /** Whether connecting or reconnecting one also needs a device apart from this phone (`finishesOn: "computer"`), as WhatsApp's QR code does. */
+    val needsAComputer: Boolean = false,
 ) {
     /** The row leads somewhere: the kind needs the guardian, has an account, or has a setup to start. */
     val addable: Boolean
@@ -48,6 +59,7 @@ data class ConnectionKind(
             val kind = o["kind"].str() ?: return null
             val name = o["name"].str() ?: return null
             val icon = o["icon"].obj()
+            val finishesOn = o["finishesOn"].str()
             return ConnectionKind(
                 kind = kind,
                 name = name,
@@ -59,6 +71,8 @@ data class ConnectionKind(
                 otherWays = o["otherWays"].arr().mapNotNull(::of),
                 accounts = o["accounts"].arr().mapNotNull(ConnectionAccount::of),
                 about = ConnectionAbout.of(o["about"]),
+                managedOnTheWeb = finishesOn == "web" || finishesOn == "computer",
+                needsAComputer = finishesOn == "computer",
             )
         }
 
@@ -80,9 +94,13 @@ data class ConnectionAccount(
     val checking: Boolean = false,
     /** What the account lets the agent do, for a kind whose lines name the account ("Reply when people message @rome_bot"). */
     val about: ConnectionAbout? = null,
+    /** The communities the account is in, by name, such as the Discord servers Rome's bot was added to. */
+    val communities: List<String> = emptyList(),
+    /** What Rome reaches of the account, for a kind whose guardian limits it; null for every other. */
+    val reach: AccountReach? = null,
 ) {
-    /** How a person tells it apart: its handle, else its name. */
-    val label: String? get() = handle ?: name
+    /** How a person tells it apart: the communities it is in, as Rome's Discord bot has the same name on every Rome, else its handle, else its name. */
+    val label: String? get() = communities.joinToString(", ").ifEmpty { handle ?: name }
 
     /** The step left once GitHub's sign-in is done: picking the repositories Rome's GitHub App may reach. Null once some are picked. */
     val pendingInstall: ConnectionStatus.NeededSetting?
@@ -99,6 +117,60 @@ data class ConnectionAccount(
                 reconnect = ConnectAction.of(o["reconnect"]),
                 checking = (o["checking"] as? JsonPrimitive)?.booleanOrNull == true,
                 about = ConnectionAbout.of(o["about"]),
+                communities = o["communities"].arr().mapNotNull { community -> community.obj()?.get("name").str()?.takeIf { it.isNotEmpty() } },
+                reach = AccountReach.of(o["reach"]),
+            )
+        }
+    }
+}
+
+/** The part of an account Rome reaches: GitHub's repositories, Notion's pages. */
+data class AccountReach(
+    val of: Of,
+    /** One for each owner, such as a GitHub organization; empty while the service has not said. */
+    val parts: List<Part> = emptyList(),
+    val change: Change? = null,
+) {
+    enum class Of(val wire: String) { Repositories("repositories"), Pages("pages") }
+
+    /** What one owner lets Rome reach. */
+    data class Part(
+        /** Named only when there are several. */
+        val owner: String? = null,
+        val all: Boolean = false,
+        /** The first few names, "" for an untitled page; null when the service named none. */
+        val names: List<String>? = null,
+        /** How many more; null when there are more but not counted. */
+        val more: Int? = null,
+    )
+
+    /** Where it is changed. */
+    sealed interface Change {
+        /** The service's own page. */
+        data class Page(val url: String) : Change
+
+        /** Signing in again, by this setup. */
+        data class SignIn(val action: ConnectAction.Start) : Change
+    }
+
+    companion object {
+        /** Null for a reach this app does not know. */
+        fun of(json: JsonElement?): AccountReach? {
+            val o = json.obj() ?: return null
+            val of = Of.entries.firstOrNull { it.wire == o["of"].str() } ?: return null
+            val change = o["change"].obj()
+            return AccountReach(
+                of = of,
+                parts = o["parts"].arr().mapNotNull { it.obj() }.map { part ->
+                    val chosen = part["chosen"]
+                    Part(
+                        owner = part["owner"].str(),
+                        all = chosen.str() == "all",
+                        names = (chosen.obj()?.get("names") as? JsonArray)?.mapNotNull { it.str() },
+                        more = (chosen.obj()?.get("more") as? JsonPrimitive)?.intOrNull,
+                    )
+                },
+                change = change?.get("url").webPage()?.let(Change::Page) ?: change?.get("start").str()?.let { Change.SignIn(ConnectAction.Start(it)) },
             )
         }
     }
@@ -154,6 +226,9 @@ sealed interface ConnectionStatus {
         val url: String? = null,
     )
 
+    /** Whether [setting] is still to be changed, of all the account waits on. */
+    fun waitsOn(setting: NeededSetting): Boolean = this is NeedsSetup && settings.any { it.id == setting.id && it.params == setting.params }
+
     companion object {
         /** Null for null; [Unknown] for a state this app does not know, so an account in it still shows. */
         fun of(json: JsonElement?): ConnectionStatus? {
@@ -168,7 +243,7 @@ sealed interface ConnectionStatus {
                             id = s["id"].str() ?: return@mapNotNull null,
                             params = s["params"].obj()?.mapNotNull { (key, value) -> value.str()?.let { key to it } }?.toMap().orEmpty(),
                             text = s["text"].str() ?: return@mapNotNull null,
-                            url = s["url"].str()?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
+                            url = s["url"].webPage(),
                         )
                     },
                 )
