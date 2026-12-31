@@ -206,7 +206,7 @@
     "label": "Let Rome use this Mac",
     "label_windows": "Let Rome use this PC",
     "grantAccess": "Grant access",
-    "grantHint": "Permissions are incomplete, so Computer Use can't work fully.",
+    "grantHint": "Rome needs more permissions to fully use this Mac. Click to grant.",
     "keepDisplayOn": "Keep display on",
     "status": {
       "connected": "Connected",

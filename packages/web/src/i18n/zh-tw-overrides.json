@@ -243,6 +243,10 @@
     "zhCN": "终端",
     "zhTW": "終端機"
   },
+  "common:thisComputer.grantHint": {
+    "zhCN": "Rome 还缺一些权限，暂时不能完整使用这台 Mac。点击去授权。",
+    "zhTW": "Rome 還缺少一些權限，暫時無法完整使用這台 Mac。點一下即可授權。"
+  },
   "files:memory.home.backupHint": {
     "zhCN": "在 GitHub 上保留一份私有、带版本历史的副本。",
     "zhTW": "在 GitHub 上保留一份含有版本記錄的私人副本。"

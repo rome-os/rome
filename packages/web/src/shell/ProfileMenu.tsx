@@ -65,7 +65,7 @@ export function ProfileMenu({
   const navigate = useNavigate();
   const { data: identity } = useDashboardIdentity();
   const device = useThisDevice();
-  // With this computer on, a missing macOS grant adds Grant access beside the switch.
+  // With this computer on, a missing macOS grant adds a warning icon beside the switch.
   const computerUse = useComputerUseGrant();
   const needsGrant = Boolean(device && device.state !== "disabled" && computerUse?.needsGrant);
   const [signingOut, setSigningOut] = useState(false);
@@ -264,8 +264,7 @@ export function ProfileMenu({
           <DropdownMenuContent
             side="top"
             align="start"
-            // Grant access beside the switch needs room to keep the row on one line.
-            className={needsGrant ? "w-80" : "w-56"}
+            className="w-56"
             onCloseAutoFocus={() => {
               refocused.current = true;
             }}
@@ -291,14 +290,15 @@ export function ProfileMenu({
                     event.preventDefault();
                     device.onEnabledChange(device.state === "disabled");
                   }}
-                  className="justify-between gap-3"
+                  // The warning icon has to fit between the label and the switch.
+                  className="justify-between gap-0"
                 >
                   <span className="whitespace-nowrap">
                     {t("thisComputer.label", { context: desktopPlatformContext() })}
                   </span>
-                  <span className="flex items-center gap-2">
+                  <span className="flex items-center gap-1">
                     {needsGrant && computerUse ? (
-                      <ComputerUseGrantHint onGrant={computerUse.grant} />
+                      <ComputerUseGrantHint iconOnly onGrant={computerUse.grant} />
                     ) : null}
                     <Switch
                       size="sm"

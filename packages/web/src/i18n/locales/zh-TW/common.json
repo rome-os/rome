@@ -206,7 +206,7 @@
     "label": "讓 Rome 使用這台 Mac",
     "label_windows": "讓 Rome 使用這台電腦",
     "grantAccess": "去授權",
-    "grantHint": "目前權限不完善，無法使用完整的 computer use 能力",
+    "grantHint": "Rome 還缺少一些權限，暫時無法完整使用這台 Mac。點一下即可授權。",
     "keepDisplayOn": "保持螢幕常亮",
     "status": {
       "connected": "已連線",

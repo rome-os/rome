@@ -73,7 +73,7 @@ it.each([
     "--output window.png",
     '"action":"click","element":3',
     "needs_system_permission",
-    "Grant access next to Let Rome use this Mac",
+    "Grant access next to Let Rome use this Mac in Settings → Permissions",
   ])
     expect(help.stdout).toContain(term);
   // The help prints the text system.info publishes.

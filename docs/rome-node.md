@@ -1461,8 +1461,8 @@ A refusal carries `error.kind`, a message and a specific code in `error.details.
 | `unavailable` | Follow the message about the device switch, connection, permissions, occupied app or required update. For an unknown action outcome, call `computer.refresh` before deciding what to do next. |
 
 For `needs_system_permission`, `details.missing` lists the missing permissions
-when the Mac knows them. Ask the person at the Mac to open Rome's account menu
-and choose **Grant access** next to **Let Rome use this Mac**. A window call never opens
+when the Mac knows them. Ask the person at the Mac to open **Settings → Permissions**
+in Rome and choose **Grant access** next to **Let Rome use this Mac**. A window call never opens
 anything on the Mac.
 
 The Mac app carries the helper at `Rome.app/Contents/MacOS/rome-computer-use`
@@ -1472,9 +1472,9 @@ the connection, after three minutes with no session. Started by any other
 program, the helper has that program's grants instead.
 
 While the switch is on and a grant is missing, the account menu shows a yellow
-**Grant access** beside the switch, and hovering it says the permissions are
-incomplete. The switch stays as it is. **Grant access** opens the permission
-guide beside System Settings, as Settings → Permissions does. Turn on **Rome** in
+warning icon beside the switch, and hovering it says Rome needs more
+permissions. The switch stays as it is. The icon opens the permission guide beside
+System Settings, as **Grant access** in Settings → Permissions does. Turn on **Rome** in
 each pane. If Rome is missing from the list, drag it from the guide into System
 Settings. If macOS offers **Quit & Reopen** after the Screen Recording grant,
 **Later** is enough: the next window call starts a new helper that sees the grant.
