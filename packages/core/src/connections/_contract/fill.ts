@@ -26,7 +26,7 @@ export const gmailMailReader = (mailboxOf: Mailboxes): MailReader => ({
 });
 export const gmail = (cloud: Brokered, posted: PostedEvents, mailboxOf: Mailboxes, gateway?: string): Service => {
   return {
-    id: "gmail", name: "Gmail", agentSummary: "Reads and sends mail.",
+    id: "gmail", name: "Gmail", agentSummary: "Reads and sends mail.", needsRomeCloud: true,
     signIn: Effect.fnUntraced(function* (person, on) {
       const { credential, raw } = yield* cloud.signIn(person, on);
       if (!raw.subject || !raw.email) return yield* Effect.fail(new Error("Google did not say which account signed in. Connect it again."));
@@ -50,7 +50,7 @@ export const slack = (cloud: {
   approved(person: Person, on: SignIn): Effect.Effect<{ teamId: string; botUserId: string; teamName: string; depositKey: string }, Error>;
   release(teamId: string): Effect.Effect<void, Error>;
 }, open: (account: Held) => ServiceClient): Service => ({
-  id: "slack", name: "Slack", agentSummary: "Answers in Slack.",
+  id: "slack", name: "Slack", agentSummary: "Answers in Slack.", needsRomeCloud: true,
   signIn: Effect.fnUntraced(function* (person, on) {
     const { teamName, ...w } = yield* cloud.approved(person, on);
     return {
@@ -67,7 +67,7 @@ export const slack = (cloud: {
 });
 
 export const line = (api: { bot(id: string, secret: string): Promise<{ userId: string; basicId: string; displayName: string }> }): Service => ({
-  id: "line", name: "LINE", agentSummary: "Answers in LINE.",
+  id: "line", name: "LINE", agentSummary: "Answers in LINE.", needsRomeCloud: false,
   signIn: (person) => askUntil(person, { fields: [{ name: "channelId", label: "Channel ID", secret: false }, { name: "channelSecret", label: "Channel secret", secret: true }] },
     ({ channelId = "", channelSecret = "" }) => promised(() => api.bot(channelId, channelSecret)).pipe(Effect.map((bot) => ({ access: {
       credential: { material: { channelId, channelSecret, botUserId: bot.userId, basicId: bot.basicId }, expiresAt: "never" as const },
