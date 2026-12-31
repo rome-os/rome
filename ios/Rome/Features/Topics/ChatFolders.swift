@@ -39,9 +39,6 @@ final class ChatFolders {
     @ObservationIgnored private var open = false
     /// Counts changes: a read that began before one would undo it.
     @ObservationIgnored private var changes = 0
-    @ObservationIgnored private var reading: Task<Void, Never>?
-    /// The list may have changed since the last read began.
-    @ObservationIgnored private var stale = false
 
     init(chatId: String, backend: RomeBackend) {
         self.chatId = chatId
@@ -53,35 +50,13 @@ final class ChatFolders {
         stored.map { edits.reduce($0) { list, edit in edit.made(on: list) } }
     }
 
-    /// A change is not stored yet.
-    var saving: Bool { !edits.isEmpty }
-
-    /// Reads the list, one read at a time: asked again meanwhile, it is read
-    /// once more, and with changes on their way, once they are stored.
+    /// Reads the list. A failed read keeps what shows.
     func read() async {
-        stale = true
         guard edits.isEmpty else { return }
-        if reading == nil {
-            reading = Task {
-                while stale, edits.isEmpty {
-                    stale = false
-                    await fetch()
-                }
-                reading = nil
-            }
-        }
-        await reading?.value
-    }
-
-    /// A failed read keeps what shows.
-    private func fetch() async {
         let before = changes
         do {
             let settings = try await backend.chatSettings(chatId: chatId)
-            guard before == changes else {
-                stale = true
-                return
-            }
+            guard before == changes else { return }
             stored = settings.workingFolders
             canEdit = settings.editsAll
             readFailed = false
@@ -93,7 +68,7 @@ final class ChatFolders {
     /// Reads the list again once something may have changed it, such as Rome
     /// in a turn; a list nothing has asked for yet is left alone.
     func readAgain() async {
-        if stored != nil || readFailed || reading != nil { await read() }
+        if stored != nil || readFailed { await read() }
     }
 
     func opened() {
@@ -112,7 +87,6 @@ final class ChatFolders {
             let isStored = await store(edit)
             changes += 1
             edits.removeFirst()
-            if stale { Task { await read() } }
             return isStored
         }
     }
@@ -225,7 +199,7 @@ struct WorkingFoldersSheet: View {
             Image(systemName: "folder").foregroundStyle(Palette.sub).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: folder.name).foregroundStyle(Palette.fg)
-                Text(verbatim: WorkingFolderCopy.place(folder))
+                Text(verbatim: folder.kind == .device ? "\(folder.deviceName ?? "") · \(folder.path)" : WorkingFolderCopy.romeCloud)
                     .romeFont(12)
                     .foregroundStyle(Palette.sub)
                     .lineLimit(1)

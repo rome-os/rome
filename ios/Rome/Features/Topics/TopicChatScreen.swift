@@ -88,9 +88,9 @@ struct TopicChatScreen: View {
                     guard let chatId else { return }
                     Task { await workspace.pinTopic(chatId, pinned: pinned) }
                 },
-                onRename: { chat in
+                onRename: { request in
                     composerFocused = false
-                    renaming = TopicRenameRequest(chatId: chat.id, name: chat.name)
+                    renaming = request
                 },
                 savingName: savingName,
                 onArchive: { title in retire(.archive, title) },
@@ -413,7 +413,7 @@ private struct TopicChatHeader: View {
     /// Pin (true) or unpin (false).
     let onPin: (Bool) -> Void
     /// Rename, for the chat as it is named now.
-    let onRename: (ConciergeChat) -> Void
+    let onRename: (TopicRenameRequest) -> Void
     /// A new name is being saved: Rename is off until it is.
     let savingName: Bool
     /// Archive, with the chat's current title.
@@ -443,7 +443,7 @@ private struct TopicChatHeader: View {
             onConnection: chat?.connection != nil
         )
         // A chat not read yet has no name to start from, and may be an app's.
-        let rename: (() -> Void)? = menu.has(.rename) ? chat.map { chat in { onRename(chat) } } : nil
+        let rename: (() -> Void)? = menu.has(.rename) ? workspace.renameRequest(chatId).map { request in { onRename(request) } } : nil
         ChatHeader(
             // The Concierge's name, as in the main chat; the topic's own
             // title stays in the "…" menu.

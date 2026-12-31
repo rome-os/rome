@@ -67,6 +67,15 @@ describe("checkWorkingFolders", () => {
     );
   });
 
+  it("keeps a listed project that was deleted, so each of two can be removed", async () => {
+    const gone: WorkingFolder = { kind: "project", path: "gone" };
+    const current: WorkingFolder[] = [gone, { kind: "project", path: "gone-too" }];
+    expect(await checkWorkingFolders([gone], current, { projectPaths })).toEqual([gone]);
+    await expect(checkWorkingFolders([gone], [], { projectPaths })).rejects.toThrow(
+      'No project "gone"',
+    );
+  });
+
   it("refuses what it cannot store, naming the entry", async () => {
     const checks = { projectPaths, devices: devices() };
     await expect(checkWorkingFolders("x", [], checks)).rejects.toThrow("must be a list");

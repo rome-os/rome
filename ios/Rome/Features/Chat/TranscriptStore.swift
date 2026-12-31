@@ -392,7 +392,7 @@ final class TranscriptStore {
     /// no share is open. Reopened, the chat loads again (a topic chat from
     /// the copy kept on disk first).
     var mayBeDropped: Bool {
-        tokens.isEmpty && !onScreen && pending.isEmpty && resending.isEmpty && pickingModel == nil && !folders.saving
+        tokens.isEmpty && !onScreen && pending.isEmpty && resending.isEmpty && pickingModel == nil
             && !share.isSelecting && !share.coversChat && !share.creating
     }
 
@@ -1825,13 +1825,11 @@ final class TranscriptStore {
 
     /// A setting could not be stored, which the chat said: the messages behind
     /// it do not go with the one from before, and offer Retry instead.
-    /// `toNextPick`: a newer model makes up for one that failed.
-    private func holdBackSends(_ error: Error, toNextPick: Bool = false) {
-        let next = waiting.firstIndex { if case .pick = $0 { true } else { false } }
-        let end = toNextPick ? next ?? waiting.count : waiting.count
-        let behind = waiting[..<end]
-        waiting = behind.filter { if case .send = $0 { false } else { true } } + waiting[end...]
-        for case .send(let send) in behind { Task { await send(error) } }
+    private func holdBackSends(_ error: Error) {
+        while case .send(let send)? = waiting.first {
+            waiting.removeFirst()
+            Task { await send(error) }
+        }
     }
 
     /// Sets the chat's model, or Auto. Of picks with no message between them,
@@ -1859,7 +1857,7 @@ final class TranscriptStore {
             // The messages sent on it do not go to the model from before. A
             // refused model is no refusal of theirs: they can go again.
             let refused = SendFailure(error).retryable ? error : CancellationError()
-            holdBackSends(refused, toNextPick: true)
+            holdBackSends(refused)
             // The server may have the pick even so.
             readsAfterPick = true
         }

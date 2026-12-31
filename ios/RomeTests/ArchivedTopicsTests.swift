@@ -205,6 +205,10 @@ import Testing
         backend.chatSessionRead = ChatSession(id: "their-topic", name: "Heyu", agentName: ChatSession.conciergeAgent, kind: "topic")
         #expect(await workspace.chatLinkTarget("their-topic") == .topic("their-topic"))
         #expect(backend.sessionReads == 2)
+        // No list holds it, so Rename takes the name from its own read.
+        #expect(workspace.renameRequest("their-topic") == nil)
+        await workspace.topicStore("their-topic").readChatSession()
+        #expect(workspace.renameRequest("their-topic") == TopicRenameRequest(chatId: "their-topic", name: "Heyu"))
         // A chat that is not there opens nothing.
         backend.chatSessionRead = nil
         #expect(await workspace.chatLinkTarget("gone") == nil)

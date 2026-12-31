@@ -450,7 +450,18 @@ final class Workspace {
         guard let saved = try? await backend.updateChatSettings(chatId: chatId, ChatSettingsUpdate(name: name)) else { return false }
         topics.rename(chatId, to: saved.name)
         archivedTopics.rename(chatId, to: saved.name)
+        if topicChat(chatId) == nil { await topicStore(chatId).readChatSession() }
         return true
+    }
+
+    /// What Rename asks for an open topic chat; nil until its name is read. A
+    /// topic opened by a link, such as another member's, is in no list here:
+    /// its own read has the name.
+    func renameRequest(_ chatId: String?) -> TopicRenameRequest? {
+        guard let chatId else { return nil }
+        if let chat = topicChat(chatId) { return TopicRenameRequest(chatId: chatId, name: chat.name) }
+        guard let session = topicStore(chatId).chatSession, session.chatKind == "topic", session.appMain != true, session.archivedAt == nil else { return nil }
+        return TopicRenameRequest(chatId: chatId, name: session.name)
     }
 
     /// Pins or unpins a topic chat atop the drawer's list. Returns whether the

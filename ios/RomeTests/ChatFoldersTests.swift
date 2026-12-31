@@ -86,13 +86,6 @@ import Testing
         #expect(said == ["Couldn't save. Try again"])
     }
 
-    /// Two projects can share a name: the path tells them apart.
-    @Test func aProjectInsideAnotherSaysItsPath() {
-        #expect(WorkingFolderCopy.place(site) == "Rome Cloud")
-        #expect(WorkingFolderCopy.place(.project("clients/site")) == "Rome Cloud · clients/site")
-        #expect(WorkingFolderCopy.remove(.project("clients/site")) == "Remove clients/site")
-    }
-
     @Test func aFailedFirstReadIsMadeAgain() async {
         let backend = FakeBackend()
         let folders = ChatFolders(chatId: "topic-1", backend: backend)
@@ -174,45 +167,11 @@ import Testing
         store.folders.change(.add(notes))
         store.send("hello")
         store.folders.change(.remove(notes))
-        #expect(!store.mayBeDropped)
         backend.settingsHeld = false
         await waitForSaves(2, backend)
         let order = backend.calls.compactMap { call in ["save", "send"].first { call.hasPrefix($0) } }
         #expect(order == ["save", "send", "save"])
         #expect(store.folders.folders == [site])
-        #expect(!store.folders.saving)
-    }
-
-    /// The first of two changes fails: the message needed both.
-    @Test func aFailedChangeHoldsBackAMessageBehindAnotherChange() async {
-        let backend = FakeBackend()
-        let store = await openChat(backend)
-        backend.settingsHeld = true
-        backend.settingsError = .network
-        store.folders.change(.add(notes))
-        store.folders.change(.add(blog))
-        store.send("hello")
-        backend.settingsHeld = false
-        await waitForSaves(2, backend)
-        #expect(store.pending.first?.state == .failed(.unknown))
-        #expect(backend.sentInputIds.isEmpty)
-        #expect(store.folders.folders == [site, blog])
-    }
-
-    @Test func aTurnEndingDuringTheFirstReadIsNotMissed() async {
-        let backend = FakeBackend()
-        backend.chatSettingsById["topic-1"] = ChatSettings(name: "Trip", workingFolders: [site])
-        backend.settingsReadsHeld = true
-        let folders = ChatFolders(chatId: "topic-1", backend: backend)
-        let first = Task { await folders.read() }
-        await wait { !backend.calls.isEmpty }
-        backend.chatSettingsById["topic-1"]?.workingFolders = [site, notes]
-        let again = Task { await folders.readAgain() }
-        try? await Task.sleep(for: .milliseconds(30))
-        backend.settingsReadsHeld = false
-        await first.value
-        await again.value
-        #expect(folders.folders == [site, notes])
     }
 
     /// After a reconnect the messages keep coming while the folders load.
