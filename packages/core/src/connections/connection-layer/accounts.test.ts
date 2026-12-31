@@ -36,7 +36,10 @@ async function rome(each: AccountCase) {
     Object.fromEntries(
       (await world.list()).connections
         .filter(({ id }) => id !== null)
-        .map(({ id, state, display }) => [id, { state, account: Object.values(display)[0] }]),
+        .map(({ id, status, display }) => [
+          id,
+          { state: status?.state, account: Object.values(display)[0] },
+        ]),
     );
   return {
     ...world,
@@ -53,9 +56,9 @@ async function rome(each: AccountCase) {
       const shown = Object.entries(people).map(([id, who]) => ({ id, ...each.shown[who] }));
       expect(await settings()).toEqual(
         Object.fromEntries(
-          shown.map(({ id, settings: account }) => [
+          shown.map(({ id, settings: account, lacks }) => [
             id,
-            { state, account: expect.objectContaining(account) },
+            { state: lacks ? "broken" : state, account: expect.objectContaining(account) },
           ]),
         ),
       );
@@ -89,7 +92,11 @@ describe.each(
     const { connect, signIn, reads } = await rome(each);
     const id = await connect("first");
     if (each.one) await expect(signIn(each, "first")).rejects.toThrow("already has");
-    else await signIn(each, "first");
+    else
+      expect(await signIn(each, "first")).toMatchObject({
+        status: "done",
+        grant: { connectionId: id },
+      });
     await reads({ [id]: "first" });
     expect(await signIn(each, "first", id)).toMatchObject({ status: "done" });
     await reads({ [id]: "first" });

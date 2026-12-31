@@ -79,6 +79,9 @@ export interface Platform {
 interface Shown {
   settings: { displayName?: string; handle?: string; email?: string };
   agents?: string;
+  /** The person refused Rome something at the sign-in, so Settings asks them to sign
+   *  in again. */
+  lacks?: true;
 }
 
 export interface AccountCase {
@@ -186,6 +189,7 @@ const mailbox = (kind: OAuthProvider, read: string[], send: string) =>
     both((who) => ({
       settings: { displayName: who, email: `${who}@example.com` },
       agents: `${who}@example.com`,
+      ...(who === "second" ? { lacks: true } : {}),
     })),
     {
       account: (who) => ({ subject: `id-${who}`, displayName: who, email: `${who}@example.com` }),
