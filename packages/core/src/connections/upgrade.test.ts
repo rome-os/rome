@@ -1,0 +1,90 @@
+// People notice nothing of the rebuild of the connection contract (#4387): a Rome
+// that starts over the connections of before answers as the version of before did.
+// What was saved and what was answered: test/upgrade/saved.ts.
+
+import { afterEach, beforeEach, expect, it, rs } from "@rstest/core";
+import { setInstanceTokenInMemory } from "../instance/instance-identity.js";
+import { ACCOUNT_CASES } from "../test/account-cases.js";
+import { answers, readJson, savedDatabase, started } from "../test/upgrade/saved.js";
+
+type Answered = Awaited<ReturnType<typeof answers>>;
+
+/** What people were told will change, or what this test cannot see. Each makes the
+ *  older answers what they are now, and fails once it has nothing to change. */
+const DIFFERENCES: readonly { says: string; from(answered: Answered): void }[] = [
+  {
+    // Agreed for an account whose sign-in is broken. Of a working one its client
+    // answers, and none runs here: kinds/line/descriptor.test.ts.
+    says: "LINE's settings to check and its chat link do not show while its sign-in is broken",
+    from({ kinds, connections }) {
+      const line = kinds.find(({ kind }) => kind === "line")!;
+      for (const shown of [
+        connections["line-first"],
+        connections["line-second"],
+        ...line.accounts,
+      ]) {
+        delete shown.settingsToCheck;
+        delete shown.chatLink;
+      }
+    },
+  },
+  {
+    says: "agents read what every service does, also an added one and the older Discord bot",
+    from(answered) {
+      const now: Record<string, string> = {
+        "- discord ":
+          "The guardian's own Discord bot. Reads channels and sends messages as that bot, only in the servers and direct messages it is in.",
+        "- mcp.example.com_docs01 ":
+          "A service the guardian added. Tools across its accounts: search_first, search_second.",
+      };
+      answered.header = answered.header.map((line) => {
+        const service = Object.keys(now).find((start) => line.startsWith(start));
+        return service ? `${line} · ${now[service]}` : line;
+      });
+    },
+  },
+];
+
+let saved: ReturnType<typeof savedDatabase>;
+beforeEach(() => {
+  rs.stubEnv("PANTHEON_BASE_ORIGIN", "https://cloud.example.test");
+  // The agents read this path in the header.
+  rs.stubEnv("ROME_GITHUB_TOKEN_FILE", "/run/rome/github-oauth-token");
+  setInstanceTokenInMemory("romeinst_test");
+  saved = savedDatabase();
+});
+afterEach(() => {
+  saved.close();
+  setInstanceTokenInMemory(null);
+  rs.unstubAllEnvs();
+});
+
+it("answers as before", async () => {
+  const before: Answered = readJson("./answered.json");
+  for (const { says, from } of DIFFERENCES) {
+    const older = JSON.stringify(before);
+    from(before);
+    expect(JSON.stringify(before), says).not.toBe(older);
+  }
+  expect(JSON.parse(JSON.stringify(await answers(saved.db)))).toEqual(before);
+});
+
+it("answers the same at the next start", async () => {
+  const first = await answers(saved.db);
+  expect(await answers(saved.db)).toEqual(first);
+});
+
+it.each(
+  ACCOUNT_CASES.map((each) => ({ kind: each.kind, each })),
+)("knows each account of $kind again when the person signs in to it", async ({ kind, each }) => {
+  const { registry, signIn } = await started(saved.db);
+  const ids = () => registry.find(kind).map(({ id }) => id);
+  const before = ids();
+  expect(before).toHaveLength(each.one ? 1 : 2);
+  for (const [index, who] of (["first", "second"] as const).slice(0, before.length).entries()) {
+    const fixing = each.one || each.fixOnly ? before[index] : undefined;
+    const ended = await signIn(each, who, fixing);
+    expect(ended).toMatchObject({ status: "done", grant: { connectionId: `${kind}-${who}` } });
+  }
+  expect(ids()).toEqual(before);
+});
