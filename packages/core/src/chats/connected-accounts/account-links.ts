@@ -1,5 +1,4 @@
-// Which kinds of connection take an agent, and as which kind of link, read
-// from each kind's descriptor. Vocabulary: docs/domains/chats.md#connected-account.
+// Which kinds of connection take an agent, and as which kind of link. Vocabulary: docs/domains/chats.md#connected-account.
 
 import type { AccountLink } from "@rome/api-types/account-agents";
 import type { ConnectionRegistry } from "../../connections/index.js";
@@ -8,12 +7,20 @@ import type { ConnectionRegistry } from "../../connections/index.js";
  *  when that kind takes no agent or is not registered. */
 export type AccountLinkOf = (connectionKind: string) => AccountLink | null;
 
-/** The {@link AccountLinkOf} the registry's descriptors declare, read on each
- *  call. With no registry, no kind takes an agent. */
+/** The kinds whose chats Rome gives no agent, though people talk there. */
+const TAKES_NO_AGENT: ReadonlySet<string> = new Set(["agents", "email", "linkedin", "whatsapp"]);
+
+/** The {@link AccountLinkOf} for the kinds in the registry, read on each call: an
+ *  agent speaks as an account made for Rome, and on behalf of the person whose own
+ *  it is. With no registry, no kind takes an agent. */
 export function accountLinkOf(
   registry: Pick<ConnectionRegistry, "getDescriptor"> | undefined,
 ): AccountLinkOf {
-  return (connectionKind) => registry?.getDescriptor(connectionKind)?.link ?? null;
+  return (connectionKind) => {
+    const whose = registry?.getDescriptor(connectionKind)?.capabilities.messaging?.whose;
+    if (!whose || TAKES_NO_AGENT.has(connectionKind)) return null;
+    return whose === "rome" ? "own_account" : "delegate";
+  };
 }
 
 /** For a caller that never claims, releases or links a channel, such as the

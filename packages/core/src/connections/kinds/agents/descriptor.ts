@@ -274,6 +274,7 @@ const poll = Effect.fnUntraced(function* (
 
 export const agentsMessagingAdapter = (client: AgentMessagingClient) =>
   messagingAdapter({
+    whose: "rome",
     features: ["attachments", "directChats"],
     createClient: () => ({
       attachments,

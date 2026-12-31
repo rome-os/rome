@@ -417,7 +417,7 @@ describe("GET /connections", () => {
       channel: null,
       platform: null,
       account: null,
-      link: null,
+      link: "own_account",
       status: null,
       // A kind that declares no chat rules offers the session reset alone.
       chatRules: ["session.reset"],
@@ -1151,8 +1151,7 @@ describe("GET /connections accounts", () => {
           records.claim(tx, event.connection, event.connection.createdAt);
       },
     });
-    const { link: _takesNone, ...descriptor } = telegram.descriptor;
-    registry.register({ ...descriptor, connectionKind: "whatsapp" });
+    registry.register({ ...telegram.descriptor, connectionKind: "whatsapp" });
     const conn = await registry.connect("whatsapp");
 
     const { connections } = await (await makeApp(registry, { db }).request("/connections")).json();
@@ -1176,8 +1175,7 @@ describe("GET /connections by account", () => {
       connectionKind: "telegram",
       accountIdOf: (profile) => String(profile.id),
     });
-    const { link: _takesNone, ...descriptor } = telegram.descriptor;
-    registry.register({ ...descriptor, connectionKind: "whatsapp" });
+    registry.register({ ...telegram.descriptor, connectionKind: "whatsapp" });
     const first = await registry.giveGrant(
       "telegram",
       undefined,

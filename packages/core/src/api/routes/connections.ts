@@ -268,7 +268,7 @@ function buildConnectionView(
   agent: string | null,
 ): ConnectionViewBase {
   const revive = registry.getDescriptor(conn.connectionKind)?.reviveProfile;
-  const link = registry.getDescriptor(conn.connectionKind)?.link ?? null;
+  const link = accountLinkOf(registry)(conn.connectionKind);
   const account = accountView(registry.getDescriptor(conn.connectionKind), record);
   const grants = conn.auth.grants();
   const descriptor = registry.getDescriptor(conn.connectionKind);
@@ -362,6 +362,7 @@ async function serializeConnection(
  *  unauthorized, every declared capability needs-auth — without writing a row:
  *  minting stays in the connect setup. */
 function placeholderView(
+  registry: ConnectionRegistry,
   connectionKind: string,
   descriptor: ConnectionDescriptor,
   setupOf: SetupLookup,
@@ -394,7 +395,7 @@ function placeholderView(
     channel: null,
     platform: null,
     account: null,
-    link: descriptor.link ?? null,
+    link: accountLinkOf(registry)(connectionKind),
     chatRules: chatRulesOfKind(descriptor),
     chatRuleDefaults: chatRuleDefaultsOfKind(descriptor),
   };
@@ -418,7 +419,7 @@ async function placeholderViews(
     .filter((_, index) => offered[index])
     .map((connectionKind) => {
       const descriptor = registry.getDescriptor(connectionKind);
-      return descriptor ? placeholderView(connectionKind, descriptor, setupOf) : null;
+      return descriptor ? placeholderView(registry, connectionKind, descriptor, setupOf) : null;
     })
     .filter((view): view is ConnectionViewBase => view !== null);
 }

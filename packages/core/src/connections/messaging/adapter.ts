@@ -22,6 +22,9 @@ declare const checked: unique symbol;
  *  its features and its client always agree. */
 export interface MessagingAdapter {
   readonly [checked]: true;
+  /** Whose the app's accounts are: made for Rome, such as a bot, or a person's
+   *  own that Rome signed in to. */
+  readonly whose: "rome" | "person";
   /** What the app can do beyond receiving and sending. It is the same while a
    *  connection needs a new sign-in. */
   readonly features: readonly MessagingFeature[];
@@ -206,6 +209,7 @@ export interface AccountStatus {
 /** Writes an adapter. It does not compile when the client lacks a named feature
  *  or has one that is not named. */
 export function messagingAdapter<const F extends MessagingFeature = never>(adapter: {
+  whose: MessagingAdapter["whose"];
   features: readonly F[];
   receives?: false;
   createClient(credential: Credential, kit: RuntimeKit): MessagingClient<F> & Without<F>;

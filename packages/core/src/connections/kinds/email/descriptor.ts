@@ -288,6 +288,7 @@ export function makeEmailDescriptor(deps: EmailDescriptorDeps): ConnectionDescri
     auth: inboxScheme,
     capabilities: {
       messaging: messagingAdapter({
+        whose: "rome",
         features: ["attachments"],
         createClient(cred, kit) {
           const material = cred.material as unknown as EmailInboxMaterial;

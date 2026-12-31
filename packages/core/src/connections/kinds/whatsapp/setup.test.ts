@@ -83,7 +83,6 @@ describe("makeWhatsAppSetup", () => {
         expiresAt: "never",
       },
       profile: { phoneNumber: "14155550134", jid: "14155550134@s.whatsapp.net" },
-      connectedBy: { id: "14155550134@s.whatsapp.net" },
       summary: {
         title: "WhatsApp connected",
         body: ["+14155550134 is linked."],
