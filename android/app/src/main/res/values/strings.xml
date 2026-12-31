@@ -176,11 +176,11 @@
 
     <string name="attachment">Attachment</string>
     <string name="take_photo">Take photo</string>
-    <string name="photo_limit">Up to 4 photos go with one message</string>
+    <string name="photo_limit">Up to 4 photos or videos go with one message</string>
     <string name="camera_unavailable">Couldn\'t open the camera</string>
     <string name="expand_input">Expand input</string>
     <string name="collapse_input">Collapse input</string>
-    <string name="add_photos">Add photos</string>
+    <string name="add_photos">Add photos or videos</string>
     <string name="files">Files</string>
     <string name="draft_save_failed">Draft not saved. Free up space and reopen this chat before closing Rome.</string>
     <string name="draft_restore_failed">Unable to restore draft</string>

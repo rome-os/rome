@@ -16,6 +16,10 @@ If Rome cannot preview a picture or PDF, or the device cannot play an audio or v
 
 Each download gets its own folder so opening a new revision leaves shared copies unchanged. When the workspace opens, Rome clears downloads older than 24 hours. Signing out clears them all.
 
+## Photos and videos
+
+Add photos or videos in the composer's + takes up to four from the phone's library. A photo of up to 20 MiB goes as it is, a JPEG without its location. A video goes as an MP4 file without its location (`ui/LibraryVideo.kt`): one of up to 20 MiB keeps its picture and sound, and a larger one is compressed to fit, at 720p or 480p. One longer than 4 minutes and 45 seconds that is over 20 MiB does not fit even so, and is refused. Send waits until each is ready. A video picked with Files, or shared from another app, goes as the file it is, up to 80 MiB.
+
 ## Sharing to Rome
 
 Rome is in the system share sheet for files, photos, links and text (`chat/IncomingShare.kt`). The app opens on a list of the chats a message can go to (`ui/SendToPage.kt`), and the one picked opens with the files and text in its composer after its draft, unsent. New chat makes its chat with the first message, as from the drawer. The list is a window of its own over whatever Rome has open. Close and Back drop the share and return to the other app, with everything under the list as it was. Picking a chat closes what was open over the chats.

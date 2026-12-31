@@ -150,6 +150,8 @@ dependencies {
     implementation(libs.androidx.window)
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.datasource.okhttp)
+    implementation(libs.androidx.media3.effect)
+    implementation(libs.androidx.media3.transformer)
     implementation(libs.androidx.media3.ui)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)

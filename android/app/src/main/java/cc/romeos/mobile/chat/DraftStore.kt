@@ -117,7 +117,7 @@ class DraftStore(
     }
 
     /**
-     * The composer took the unsent messages in: `draft` becomes the live slot, pictures past four
+     * The composer took the unsent messages in: `draft` becomes the live slot, pictures and videos past four
      * wait in a slot of their own, and only once both are written do the `slots` go. Returns
      * what the composer shows.
      */
@@ -560,10 +560,10 @@ class DraftStore(
             return first.takeIf { parts.all { it.replyTo?.messageId == first.messageId } }
         }
 
-        /** The files a message takes: every file, and pictures up to four; the rest wait. */
+        /** The files a message takes: every file, and pictures and videos up to four; the rest wait. */
         internal fun fitting(files: List<PickedFile>): Pair<List<PickedFile>, List<PickedFile>> {
             var pictures = 0
-            return files.partition { !Upload(it.file.name, "").isImage || ++pictures <= PHOTO_LIMIT }
+            return files.partition { !(Upload(it.file.name, "").isImage || it.file.mimeType.startsWith("video/")) || ++pictures <= PHOTO_LIMIT }
         }
 
         /** A folder name from a host or an id: letters, digits, - and _ stay; everything else is percent-encoded. */

@@ -213,7 +213,7 @@ internal fun Composer(
     val notices = LocalNotices.current
     val resources = LocalResources.current
     val tell: (Int) -> Unit = { text -> scope.launch { notices.showSnackbar(resources.getString(text)) } }
-    // A read's end: why a file could not go shows in the field, photos past four as a Snackbar.
+    // A read's end: why a file could not go shows in the field, photos and videos past four as a Snackbar.
     LaunchedEffect(files.outcome) {
         val outcome = files.outcome ?: return@LaunchedEffect
         files.outcome = null
@@ -690,7 +690,7 @@ internal fun Composer(
                             actions = listOf(
                                 MenuAction(stringResource(R.string.take_photo), RomeIcons.Camera, enabled = hasCamera && files.photoRoom > 0, onClick = takePhoto),
                                 MenuAction(stringResource(R.string.add_photos), RomeIcons.Photo, enabled = files.photoRoom > 0) {
-                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                                 },
                                 MenuAction(stringResource(R.string.files), RomeIcons.AttachFile) { filePicker.launch(arrayOf("*/*")) },
                             ),
@@ -919,7 +919,8 @@ internal fun Thumbnails(files: List<PickedFile>, loading: Int, onRemove: (Picked
                     AsyncImage(model = file.localUri, contentDescription = name, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
                 } else {
                     Row(Modifier.align(Alignment.CenterStart).padding(start = 10.dp, end = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(RomeIcons.File, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                        val icon = if (file.file.mimeType.startsWith("video/")) RomeIcons.Video else RomeIcons.File
+                        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.size(6.dp))
                         Text(name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                     }

@@ -24,9 +24,9 @@ internal sealed interface Picked {
 
 /**
  * The composer's picked files and the reads still adding to them, as iOS's ComposerAttachments
- * (reserve / preparing). A read holds its photo slots from the moment it starts, so two at once
- * (a paste and a keyboard GIF, a camera shot while a paste loads) never pass [limit] photos, and
- * Send waits while one is going ([preparing]), so a picture never misses the message it was
+ * (reserve / preparing). A read holds its photo slots, which videos take too, from the moment it
+ * starts, so two at once (a paste and a keyboard GIF, a camera shot while a paste loads) never
+ * pass [limit], and Send waits while one is going ([preparing]), so a picture never misses the message it was
  * added to.
  */
 internal class ComposerFiles(
@@ -54,10 +54,10 @@ internal class ComposerFiles(
     /** A read is still going: Send waits for it. */
     val preparing: Boolean get() = preparingPhotos > 0 || preparingFiles > 0
 
-    /** How many more photos fit, counting the slots reads hold. */
+    /** How many more photos and videos fit, counting the slots reads hold. */
     val photoRoom: Int get() = (limit - photos(picked) - preparingPhotos).coerceAtLeast(0)
 
-    /** How a read ended: the first reason a file could not go, and how many photos did not fit. */
+    /** How a read ended: the first reason a file could not go, and how many photos and videos did not fit. */
     class Outcome(val refused: Int?, val dropped: Int)
 
     /**
@@ -112,7 +112,7 @@ internal class ComposerFiles(
         if (photos) preparingPhotos += count else preparingFiles += count
     }
 
-    private fun photos(files: List<PickedFile>) = files.count { it.file.mimeType.startsWith("image/") }
+    private fun photos(files: List<PickedFile>) = files.count { it.file.mimeType.startsWith("image/") || it.file.mimeType.startsWith("video/") }
 }
 
 /** A provider can omit or understate the size. Read at most one byte past the limit. */
