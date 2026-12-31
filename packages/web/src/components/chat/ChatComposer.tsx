@@ -1139,7 +1139,7 @@ const ChatComposerImpl = forwardRef<ChatComposerHandle, ChatComposerProps>(funct
                 disabled={uploadInFlight || locked}
                 slashDisabled={voice.active}
                 onAddFiles={() => fileInputRef.current?.click()}
-                onSlashCommands={skillPicker.openList}
+                onSlashCommands={skillPicker.typeSlash}
               />
             )}
             {showProjectSelector && (

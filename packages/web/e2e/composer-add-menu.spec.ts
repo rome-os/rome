@@ -19,38 +19,32 @@ async function openComposer(page: Page, path: string) {
   return box;
 }
 
-const cursor = (page: Page) =>
-  page
-    .locator("[data-chat-composer-box] textarea")
-    .evaluate((el) => (el as HTMLTextAreaElement).selectionStart);
-
 for (const [chat, path] of [
   ["a Concierge chat", "/chat/mock-topic-travel"],
   ["a new common chat", "/chat"],
 ] as const) {
-  test(`${chat}: Slash commands opens the list and keeps the draft`, async ({ page }) => {
+  test(`${chat}: Slash commands types a / before the draft, as by hand`, async ({ page }) => {
     const box = await openComposer(page, path);
     await box.fill("plan the trip");
-    const plus = page.getByRole("button", { name: "Add to message" });
-    await plus.click();
-    await page.getByRole("menuitem", { name: "Slash commands" }).click();
-    await expect(page.getByText(LIST)).toBeVisible();
+    const slash = async () => {
+      await page.getByRole("button", { name: "Add to message" }).click();
+      await page.getByRole("menuitem", { name: "Slash commands" }).click();
+      await expect(page.getByText(LIST)).toBeVisible();
+    };
+    await slash();
     await expect(page.getByRole("menu")).toHaveCount(0);
     await expect(box).toBeFocused();
+    await expect(box).toHaveValue("/plan the trip");
 
-    // Closed with nothing picked, the field is as it was.
+    // A second time goes back to the same slash.
     await page.keyboard.press("Escape");
     await expect(page.getByText(LIST)).toHaveCount(0);
-    await expect(box).toHaveValue("plan the trip");
-    await expect(box).toBeFocused();
-    await expect.poll(() => cursor(page)).toBe("plan the trip".length);
+    await slash();
+    await expect(box).toHaveValue("/plan the trip");
 
     // Typing filters the list, and a pick leaves the draft beside its chip.
-    await plus.click();
-    await page.getByRole("menuitem", { name: "Slash commands" }).click();
-    await expect(page.getByText(LIST)).toBeVisible();
     await page.keyboard.type("a");
-    await expect(box).toHaveValue("/a plan the trip");
+    await expect(box).toHaveValue("/aplan the trip");
     await page.keyboard.press("Enter");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("button", { name: "Remove skill" })).toBeVisible();
@@ -58,15 +52,3 @@ for (const [chat, path] of [
     await expect(box).toBeFocused();
   });
 }
-
-test("a click on Send with the list open sends the draft without the slash", async ({ page }) => {
-  const box = await openComposer(page, "/chat/mock-topic-travel");
-  await box.fill("plan the trip");
-  await page.getByRole("button", { name: "Add to message" }).click();
-  await page.getByRole("menuitem", { name: "Slash commands" }).click();
-  await expect(page.getByText(LIST)).toBeVisible();
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(
-    page.locator("[data-chat-transcript]").getByText("plan the trip", { exact: true }),
-  ).toBeVisible();
-});

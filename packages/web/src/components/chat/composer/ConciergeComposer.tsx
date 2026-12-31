@@ -476,7 +476,7 @@ export const ConciergeComposer = forwardRef<ChatComposerHandle, ConciergeCompose
                 disabled={uploadInFlight}
                 slashDisabled={voice.active}
                 onAddFiles={() => fileInputRef.current?.click()}
-                onSlashCommands={skillPicker.openList}
+                onSlashCommands={skillPicker.typeSlash}
               />
             )}
             {/* At least as tall as the buttons beside it, with one line of text
