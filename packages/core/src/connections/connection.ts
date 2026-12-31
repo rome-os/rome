@@ -2,6 +2,7 @@
 // touches the store or a live capability. Vocabulary:
 // docs/design/connections.md.
 
+import { createLogger } from "../logger.js";
 import { domainOfGrant, platformOf } from "./platform.js";
 import type { GrantAccount, GrantValue, PersistedCredential } from "./grant.js";
 import type {
@@ -12,6 +13,8 @@ import type {
   ProfileDisplay,
   ProfileRecord,
 } from "./types.js";
+
+const log = createLogger("connections");
 
 /** Persist a live Credential's envelope. */
 export function toPersisted(cred: Credential): PersistedCredential {
@@ -29,8 +32,9 @@ export function accountIn(descriptor: ConnectionDescriptor, profile: ProfileReco
   try {
     text = descriptor.accountText?.(profile);
     shown = descriptor.reviveProfile?.(profile);
-  } catch {
+  } catch (error) {
     // Shown as far as it read.
+    log.warn("an account's profile does not read", { kind: descriptor.connectionKind, error });
   }
   const name = text || (shown?.handle ?? shown?.email ?? shown?.displayName) || label;
   return { id, name, ...shown };
