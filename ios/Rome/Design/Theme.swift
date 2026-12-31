@@ -76,8 +76,9 @@ enum Palette {
     /// their white icons and text. The viewer is dark in both appearances.
     static let viewerButton = color("viewerButton")
     static let viewerPill = color("viewerPill")
-    /// The message field while the microphone is held: solid, and a step above
-    /// the Agent's bubble in dark, so it stands apart from the chat behind it.
+    /// The message field while the microphone is held, and a voice
+    /// conversation's bar in the header: solid, and a step above the Agent's
+    /// bubble in dark, so it stands apart from the chat behind it.
     static let holdPanel = color("holdPanel")
     /// The hold area and Cancel and Edit around it: at rest, and brighter where
     /// the finger is, from the part's upper to its lower edge.
