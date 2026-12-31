@@ -190,7 +190,7 @@ import {
 } from "./chats/connected-accounts/connected-account-list.js";
 import { WEBCHAT_CHANNEL, WEBCHAT_SURFACE, webchatChannel } from "./webchat/dashboard-account.js";
 import { ownPlatforms } from "./webchat/send.js";
-import { claimChannels, recordChannelAccounts } from "./wiring/boot.js";
+import { claimChannels, loadConnections, recordChannelAccounts } from "./wiring/boot.js";
 import { backfillLegacyChats, backfillLegacyChatsIn } from "./db/chats-backfill.js";
 import { backfillQuestionCards } from "./webchat/question-card-backfill.js";
 import { turnVoiceTermsOnOnce } from "./voice-input/voice-terms.js";
@@ -329,7 +329,6 @@ import { signIn as signInToMcp } from "./connections/mcp/sign-in.js";
 import { hashArgs } from "./apps/actions/replay.js";
 import { heldConnections } from "./connections/held-connections.js";
 import { EVENT_PUBLISHER } from "./connections/connection-layer/following.js";
-import { currentCallOf } from "./connections/connection-layer/old-calls.js";
 import { EventSubscriptionsRepository } from "./db/repositories/event-subscriptions.js";
 import { cloudSecretOf } from "./db/repositories/cloud-secret.js";
 import { takeOverMailWatch } from "./db/repositories/old-mail-watches.js";
@@ -573,10 +572,7 @@ import {
   heardUnlessSwitchedOff,
   settingsKindOf,
 } from "./chat-settings/index.js";
-import { recordGrantAccounts } from "./connections/grant-accounts.js";
-import { convertOlderGrants } from "./connections/older-grants.js";
 import { AppConnectionBroker, retireConnectionApprovals } from "./connections/app-connections.js";
-import { removeUnconnectedAccounts } from "./connections/unconnected-accounts.js";
 import { createAppDbMigrationSubscriber } from "./apps/db-migration-subscriber.js";
 import { createAppOgImageSubscriber } from "./apps/og/subscriber.js";
 import { createOgImageStore } from "./apps/og/store.js";
@@ -675,8 +671,8 @@ async function main() {
   );
   const connectedAccounts = new ConnectedAccountsRepository(db);
   // Read on each call, so the registry built below answers it.
-  // The kind of connection decides each account's agent: the Concierge for a
-  // kind that asks for it, such as Rome's Slack app, and main for every other
+  // The kind of connection decides each account's agent: the Concierge on
+  // Rome's Slack and Discord apps, and main on every other
   // (docs/architecture/channels.md#an-accounts-agent).
   const accountAgents = {
     kindOf: (connectionId: string) => connectionKindOf(connectionRegistry)(connectionId),
@@ -850,8 +846,7 @@ async function main() {
   // released in the same transaction as the Connection. A newly connected
   // account of a linkable connection kind gets an opaque id, so it never shares an id
   // with an account that came before it.
-  const talks = (connectionKind: string) =>
-    connectionRegistry.getDescriptor(connectionKind)?.capabilities.messaging !== undefined;
+  const talks = (connectionKind: string) => connectionRegistry.messagingOf(connectionKind) !== null;
   const connectionsRepository = new DrizzleConnectionsRepository(db);
   // Where each connect started, and what Rome posts once its account is
   // connected; the posting starts once the Concierge runs, below.
@@ -1024,8 +1019,7 @@ async function main() {
   // Read at each message, once the chat settings below exist.
   const heardInChat = heardUnlessSwitchedOff({
     settings: { get: (ref) => chatSettings.get(ref) },
-    rulesOf: (connectionKind) =>
-      connectionRegistry.getDescriptor(connectionKind)?.capabilities.messaging?.chatRules,
+    rulesOf: (connectionKind) => connectionRegistry.messagingOf(connectionKind)?.chatRules,
   });
   // Every sender is admitted: Rome never asks a sender to pair. Only an account code is taken out of
   // the chat, and every message said in a chat switched off, or in a space
@@ -3192,7 +3186,7 @@ async function main() {
     }),
   ];
   for (const kind of connectionKinds) {
-    if (kind.descriptor) connectionRegistry.register(kind.descriptor);
+    if (kind.descriptor) connectionRegistry.register(kind.descriptor, kind);
   }
   addedServices.registerAll();
   // A delivery settles once Chats has the message on record (MessagingClient.receive).
@@ -3398,23 +3392,9 @@ async function main() {
     void messageHooks.addChannels(heard);
   });
 
-  await convertOlderGrants(connectionsRepository);
   // Hydrate connection/grant state without starting provider transports, so
   // the boot passes below finish before any Talk epoch can admit messages.
-  await connectionRegistry.load({ deferCapabilities: true });
-  // An account exists only while connected, so one an earlier version left
-  // unconnected goes before any channel is recorded for it.
-  await removeUnconnectedAccounts(connectionRegistry);
-  // A grant from before grants named their account learns it now, so the next
-  // connect of that account is refused.
-  await recordGrantAccounts(connectionRegistry);
-  // Routines saved under a tool's old global name move to the service's own tool,
-  // once Rome can tell the account they are for.
-  const recalledRoutines = await routinesRepo.deprecatedRewriteCalls((name, args) =>
-    currentCallOf(held, (kind) => connectionRegistry.getDescriptor(kind)?.oldCalls, name, args),
-  );
-  if (recalledRoutines.length > 0)
-    log.info("old tool names on routines rewritten", { renamed: recalledRoutines });
+  await loadConnections(connectionsRepository, connectionRegistry, held, routinesRepo);
   // The account profile cache learns each held chat grant's account name, as
   // a connect does, so an account connected before it learned from grants
   // keeps its name after a disconnect.

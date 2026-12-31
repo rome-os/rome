@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
 import { AccountNotConnected, type ConnectionMessaging, settled } from "../connections/index.js";
 import type { Message } from "../connections/messaging/message.js";
-import type { MessagingFeature } from "../connections/messaging/adapter.js";
+import type { MessagingAdapter, MessagingFeature } from "../connections/messaging/adapter.js";
 import { METHODS } from "../connections/messaging/messaging.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
@@ -21,6 +21,7 @@ import { messagingOver } from "./fake-connections.js";
 /** A kind over a stand-in for its platform, where nothing was said or sent yet. */
 export interface MessagingStandIn {
   descriptor: ConnectionDescriptor;
+  messaging: MessagingAdapter;
   credential: Credential;
   /** What the sign-in said of the account. */
   profile: ProfileRecord;
@@ -63,7 +64,7 @@ export function describeMessagingAdapter(
       registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(testDb.db),
       });
-      registry.register(on.descriptor);
+      registry.register(on.descriptor, on);
       messaging = messagingOver(registry, undefined, testDb.db);
       heard = [];
       messaging.start((message: Message, at, listening) =>
@@ -92,7 +93,7 @@ export function describeMessagingAdapter(
     const say = (text: string) => on.say!(text, { registry, connectionId });
 
     it("has exactly the features it names, each whole, also before the sign-in", async () => {
-      const named = on.descriptor.capabilities.messaging!.features;
+      const named = on.messaging.features;
       const offered = () => FEATURES.filter((feature) => messaging.feature(account, feature));
       expect(offered()).toEqual(FEATURES.filter((feature) => named.includes(feature)));
 
@@ -134,10 +135,10 @@ export function describeMessagingAdapter(
     it("hands over each message once, for its account, and none once disconnected", async () => {
       await signIn();
       if (!on.say) {
-        expect(on.descriptor.capabilities.messaging!.receives).toBe(false);
+        expect(on.messaging.receives).toBe(false);
         return;
       }
-      expect(on.descriptor.capabilities.messaging!.receives).toBeUndefined();
+      expect(on.messaging.receives).toBeUndefined();
       await say("first");
       await say("second");
       await rs.waitFor(() => expect(heard).toHaveLength(2));

@@ -62,7 +62,7 @@ describe("one connection: grants land in the order asked", () => {
       clock: () => new Date(1000 * ++tick),
     });
     const fx = makePasteTalk();
-    registry.register(fx.descriptor);
+    registry.register(fx.descriptor, fx);
     copying(registry, copies);
     const conn = await registry.connect("fake-telegram");
 
@@ -107,9 +107,9 @@ describe("different groups: no connection waits for another", () => {
     // Gate only connection A's grant.
     const { copies, release } = makeGatedCopies();
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(fx.descriptor);
+    registry.register(fx.descriptor, fx);
     copying(registry, copies);
-    registry.register({ ...fx.descriptor, connectionKind: "fake-signal" });
+    registry.register({ ...fx.descriptor, connectionKind: "fake-signal" }, fx);
     const connA = await registry.connect("fake-telegram");
     const connB = await registry.connect("fake-signal");
 
@@ -139,19 +139,22 @@ describe("work beside the mailbox: a renewal holds up no turn", () => {
     let asked = 0;
     const ledger = makeLedger();
     const registry = new ConnectionRegistry({ repository: ledger });
-    registry.register({
-      ...fx.descriptor,
-      auth: {
-        ...fx.descriptor.auth,
-        renew: renewsWith(
-          () =>
-            new Promise((resolve) => {
-              asked += 1;
-              answer = resolve;
-            }),
-        ),
+    registry.register(
+      {
+        ...fx.descriptor,
+        auth: {
+          ...fx.descriptor.auth,
+          renew: renewsWith(
+            () =>
+              new Promise((resolve) => {
+                asked += 1;
+                answer = resolve;
+              }),
+          ),
+        },
       },
-    });
+      fx,
+    );
     const conn = await registry.connect("fake-telegram");
     await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
       material: { token: "expiring" },
@@ -195,16 +198,19 @@ describe("stopping: Rome finishes what runs and starts nothing", () => {
     const fx = makePasteTalk({ stop: () => draining });
     let asked = 0;
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register({
-      ...fx.descriptor,
-      auth: {
-        ...fx.descriptor.auth,
-        renew: renewsWith(async () => {
-          asked += 1;
-          return { material: { token: "renewed" }, expiresAt: "never" };
-        }),
+    registry.register(
+      {
+        ...fx.descriptor,
+        auth: {
+          ...fx.descriptor.auth,
+          renew: renewsWith(async () => {
+            asked += 1;
+            return { material: { token: "renewed" }, expiresAt: "never" };
+          }),
+        },
       },
-    });
+      fx,
+    );
     const conn = await registry.connect("fake-telegram");
     await registry.giveGrant(conn.connectionKind, conn.id, "bot", {
       material: { token: "expiring" },

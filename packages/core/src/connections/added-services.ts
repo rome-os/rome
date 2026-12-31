@@ -584,7 +584,6 @@ export class RomeAddedServices implements AddedServices {
         requestAccess: connect,
         tools: (connectionId) => record()?.accounts.get(connectionId)?.tools ?? [],
       }),
-      capabilities: {},
     };
   }
 }

@@ -25,13 +25,13 @@ import { createTestDb } from "./db.js";
 /** What Messaging and the channel ports read of a registry. */
 export type HeldRegistry = Pick<
   ConnectionRegistry,
-  "all" | "find" | "getDescriptor" | "registeredKinds" | "receiveAll"
+  "all" | "find" | "getDescriptor" | "messagingOf" | "registeredKinds" | "receiveAll"
 >;
 
 /** Messaging over `registry`, where Rome listens in every space until a test turns
  *  one off. `db` keeps those turned off. */
 export const messagingOver = (
-  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "receiveAll">,
+  registry: Pick<ConnectionRegistry, "all" | "getDescriptor" | "messagingOf" | "receiveAll">,
   accountOf: (connectionId: string) => Account | null = () => null,
   db: DrizzleDb = createTestDb().db,
 ) => connectionMessaging(registry, accountOf, new UnheardSpaces(db), accountLinkOf(registry));
@@ -116,16 +116,16 @@ export function fakeRegistry(connections: readonly FakeConnection[]): HeldRegist
     all,
     get,
     find: (kind) => all().filter((connection) => connection.connectionKind === kind),
-    getDescriptor: (kind) => {
+    getDescriptor: (kind) =>
+      connections.some((each) => each.connectionKind === kind)
+        ? ({ connectionKind: kind, auth: {} } as unknown as ConnectionDescriptor)
+        : null,
+    messagingOf: (kind) => {
       const connection = connections.find((each) => each.connectionKind === kind);
       if (!connection) return null;
       const { client, whose = "rome" } = connection;
       const features = Object.keys(client).filter((name) => name !== "send");
-      return {
-        connectionKind: kind,
-        auth: {},
-        capabilities: { messaging: { whose, features } },
-      } as unknown as ConnectionDescriptor;
+      return { whose, features } as unknown as MessagingAdapter;
     },
     registeredKinds: () => [...new Set(connections.map((each) => each.connectionKind))],
     receiveAll: (receive) => void (hears = receive),

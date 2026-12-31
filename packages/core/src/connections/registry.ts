@@ -68,7 +68,12 @@ import type {
   RuntimeKit,
   SecretRecord,
 } from "./types.js";
-import type { AccountStatus, AnyMessagingClient, ReceiveFault } from "./messaging/adapter.js";
+import type {
+  AccountStatus,
+  AnyMessagingClient,
+  MessagingAdapter,
+  ReceiveFault,
+} from "./messaging/adapter.js";
 
 type CapabilityKind = "messaging" | "actor";
 
@@ -207,13 +212,15 @@ interface CapabilitySlot {
   epoch: Epoch | null;
 }
 
-/** A registered descriptor plus its precomputed capability metadata. */
+/** A connection kind as it was registered. */
 interface RegisteredDescriptor extends Contracts {
   readonly descriptor: ConnectionDescriptor;
 }
 
 /** What a kind implements for a part of Rome above the connections, which declares it. */
 interface Contracts {
+  /** How Rome talks on the kind's accounts. Absent for a kind with no chats. */
+  readonly messaging?: MessagingAdapter;
   readonly mailReader?: MailReader;
 }
 
@@ -321,6 +328,12 @@ export class ConnectionRegistry {
    *  its reviveProfile hook instead of inspecting integration-owned profile keys. */
   getDescriptor(connectionKind: string): ConnectionDescriptor | null {
     return this.descriptors.get(connectionKind)?.descriptor ?? null;
+  }
+
+  /** How Rome talks on the accounts of a kind, or null for one with no chats
+   *  or not registered. */
+  messagingOf(connectionKind: string): MessagingAdapter | null {
+    return this.descriptors.get(connectionKind)?.messaging ?? null;
   }
 
   /** Every registered connection kind — the offerable catalog. Lets the connections
@@ -1053,14 +1066,16 @@ class ConnectionImpl implements Connection {
   readonly createdAt: Date;
   readonly descriptor: ConnectionDescriptor;
   readonly mail?: Connection["mail"];
+  private readonly messaging: MessagingAdapter | undefined;
 
   constructor(
     /** What this connection is apart from its grant, as it is kept. */
     readonly record: ConnectionRecord,
-    { descriptor, mailReader }: RegisteredDescriptor,
+    { descriptor, messaging, mailReader }: RegisteredDescriptor,
     private readonly registry: ConnectionRegistry,
   ) {
     this.descriptor = descriptor;
+    this.messaging = messaging;
     if (mailReader) this.mail = { open: () => this.openMail(mailReader) };
     this.id = record.id;
     this.connectionKind = record.connectionKind;
@@ -1068,7 +1083,9 @@ class ConnectionImpl implements Connection {
     this.createdAt = record.createdAt;
     for (const cap of ["chat", "act"] as const) {
       const kind = KIND_OF[cap];
-      if (!descriptor.capabilities[kind] && !(kind === "actor" && descriptor.adapter)) continue;
+      const has =
+        kind === "messaging" ? messaging : (descriptor.capabilities?.actor ?? descriptor.adapter);
+      if (!has) continue;
       this.slots.set(cap, {
         cap,
         kind,
@@ -1595,11 +1612,10 @@ class ConnectionImpl implements Connection {
    *  through the client its adapter creates. */
   private build({ kind }: CapabilitySlot, credential: Credential, kit: RuntimeKit) {
     const { descriptor } = this;
-    if (kind === "messaging")
-      return descriptor.capabilities.messaging!.createClient(credential, kit);
+    if (kind === "messaging") return this.messaging!.createClient(credential, kit);
     return descriptor.adapter
       ? descriptor.adapter.createClient(addressOf(descriptor, this.profile), credential, this.id)
-      : descriptor.capabilities.actor!.build(credential, kit);
+      : descriptor.capabilities!.actor!.build(credential, kit);
   }
 
   /** Hands `msg` to whoever receives for every connection. Settles once it is

@@ -15,7 +15,7 @@ import { GrantNotWanted } from "../errors.js";
 import { ConnectionRegistry } from "../registry.js";
 import { DrizzleConnectionsRepository } from "../repository-db.js";
 import { guardianOnly } from "../schemes.js";
-import { makePasteTalk, takesBackWith } from "../test-fixtures.js";
+import { makePasteTalk, takesBackWith, uncheckedAdapter } from "../test-fixtures.js";
 import type { Connection, ConnectionDescriptor, Credential, ProfileRecord } from "../types.js";
 import { NoSetupError, SetupManager, SetupRefusedError, type SetupRegistry } from "./manager.js";
 import { startConnectionSetup } from "./start.js";
@@ -84,7 +84,6 @@ function fakeRegistry(
       renew: guardianOnly,
       ...(setup ? { setup } : {}),
     },
-    capabilities: { messaging: { whose } },
     accountIdOf: (profile: ProfileRecord) =>
       typeof profile.accountId === "string" ? profile.accountId : null,
   } as unknown as ConnectionDescriptor;
@@ -94,6 +93,7 @@ function fakeRegistry(
   const disconnecting = new Set<string>();
   const registry: SetupRegistry = {
     getDescriptor: () => descriptor,
+    messagingOf: () => uncheckedAdapter({ whose, features: [], createClient: () => ({}) as never }),
     admitSetup: async ({ connectionId }) => {
       if (!connectionId) return { admitted: true };
       if (disconnecting.has(connectionId)) return { admitted: false, why: "disconnecting" };
@@ -702,24 +702,27 @@ describe("SetupManager over the registry's mailbox", () => {
    *  whose disconnect operation waits for `farewell`. */
   function pasteRegistry(farewell: Promise<void> = Promise.resolve()) {
     const db = createTestDb();
-    const { descriptor } = makePasteTalk();
+    const { descriptor, messaging } = makePasteTalk();
     const registry = new ConnectionRegistry({
       repository: new DrizzleConnectionsRepository(db.db),
     });
-    registry.register({
-      ...descriptor,
-      onDisconnect: takesBackWith(() => farewell),
-      auth: {
-        ...descriptor.auth,
-        setup: (interact) =>
-          Effect.gen(function* () {
-            const { token } = yield* interact.prompt({
-              fields: [{ name: "token", label: "T", secret: true }],
-            });
-            return { credential: { material: { token }, expiresAt: "never" } };
-          }),
+    registry.register(
+      {
+        ...descriptor,
+        onDisconnect: takesBackWith(() => farewell),
+        auth: {
+          ...descriptor.auth,
+          setup: (interact) =>
+            Effect.gen(function* () {
+              const { token } = yield* interact.prompt({
+                fields: [{ name: "token", label: "T", secret: true }],
+              });
+              return { credential: { material: { token }, expiresAt: "never" } };
+            }),
+        },
       },
-    });
+      { messaging },
+    );
     const mgr = new SetupManager({ registry });
     const deps = { registry, manager: mgr, offered: async () => true };
     return { db, registry, mgr, deps, kind: descriptor.connectionKind };
@@ -853,23 +856,26 @@ describe("SetupManager over the registry's mailbox", () => {
   it("writes nothing when a cancel is posted before the setup's grant", async () => {
     const db = createTestDb();
     try {
-      const { descriptor } = makePasteTalk();
+      const { descriptor, messaging } = makePasteTalk();
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      registry.register({
-        ...descriptor,
-        auth: {
-          ...descriptor.auth,
-          setup: (interact) =>
-            Effect.gen(function* () {
-              const { token } = yield* interact.prompt({
-                fields: [{ name: "token", label: "T", secret: true }],
-              });
-              return { credential: { material: { token }, expiresAt: "never" } };
-            }),
+      registry.register(
+        {
+          ...descriptor,
+          auth: {
+            ...descriptor.auth,
+            setup: (interact) =>
+              Effect.gen(function* () {
+                const { token } = yield* interact.prompt({
+                  fields: [{ name: "token", label: "T", secret: true }],
+                });
+                return { credential: { material: { token }, expiresAt: "never" } };
+              }),
+          },
         },
-      });
+        { messaging },
+      );
       const mgr = new SetupManager({ registry });
       const kind = descriptor.connectionKind;
       const started = await mgr.start({ connectionKind: kind }, "bot");
@@ -892,23 +898,26 @@ describe("SetupManager over the registry's mailbox", () => {
   it("ends a setup on a connection in its disconnect's turn and refuses a start after", async () => {
     const db = createTestDb();
     try {
-      const { descriptor } = makePasteTalk();
+      const { descriptor, messaging } = makePasteTalk();
       const registry = new ConnectionRegistry({
         repository: new DrizzleConnectionsRepository(db.db),
       });
-      registry.register({
-        ...descriptor,
-        auth: {
-          ...descriptor.auth,
-          setup: (interact) =>
-            Effect.gen(function* () {
-              const { token } = yield* interact.prompt({
-                fields: [{ name: "token", label: "T", secret: true }],
-              });
-              return { credential: { material: { token }, expiresAt: "never" } };
-            }),
+      registry.register(
+        {
+          ...descriptor,
+          auth: {
+            ...descriptor.auth,
+            setup: (interact) =>
+              Effect.gen(function* () {
+                const { token } = yield* interact.prompt({
+                  fields: [{ name: "token", label: "T", secret: true }],
+                });
+                return { credential: { material: { token }, expiresAt: "never" } };
+              }),
+          },
         },
-      });
+        { messaging },
+      );
       const mgr = new SetupManager({ registry });
       const kind = descriptor.connectionKind;
       const first = await mgr.start({ connectionKind: kind }, "bot");

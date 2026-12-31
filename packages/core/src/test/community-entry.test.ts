@@ -13,6 +13,7 @@ import { memberContext } from "../access/application/members.js";
 import { connectionPorts } from "../chats/connected-accounts/connection-ports.js";
 import {
   makeSlackAppDescriptor,
+  slackAppMessaging,
   SLACK_APP_KIND,
 } from "../connections/kinds/slack-app/descriptor.js";
 import {
@@ -110,6 +111,25 @@ describe("an account nobody holds, through the Slack app connection", () => {
         cloud: {} as never,
         depositUrl: async () => null,
       }),
+      {
+        messaging: slackAppMessaging({
+          readBack: async () => {},
+          api: {
+            readGates: slackReadGates,
+            postMessage: () => Effect.succeed({ ts: "9.0" }),
+            openDirectMessage: () => Effect.succeed("D_NEW"),
+            addReaction: () => Effect.void,
+            removeReaction: () => Effect.void,
+            postEphemeral: () => Effect.void,
+            userName: (_team, user) => Effect.succeed(slack[user] ?? OF_THE_WORKSPACE),
+            conversationHistory: () => Effect.succeed({ messages: [], hasMore: false }),
+            conversationReplies: () => Effect.succeed({ messages: [] }),
+            memberChannels: () => Effect.succeed({ channels: [] }),
+          },
+          cloud: {} as never,
+          depositUrl: async () => null,
+        }),
+      },
     );
     const door = entrance(accountEntryPort({ db: testDb.db }));
     const ports = connectionPorts(

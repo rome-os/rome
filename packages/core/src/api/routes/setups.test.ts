@@ -72,7 +72,7 @@ function harness() {
   const fixture = makePasteTalk();
   fixture.descriptor.connectionKind = "fake-telegram";
   fixture.descriptor.auth.setup = setupFn;
-  registry.register(fixture.descriptor);
+  registry.register(fixture.descriptor, fixture);
   const manager = new SetupManager({ registry, participant: ownAccountConnected() });
   const deps = {
     db,
