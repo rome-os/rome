@@ -2,8 +2,8 @@
 // it before the registry loads, as a Rome that went back to an earlier version
 // saves the older form again.
 //
-// TODO: delete this file once no supported upgrade starts from a version that
-// kept only the profile of a grant's account (#4387).
+// TODO: delete this file, with upgrade.test.ts and test/upgrade/, once no supported
+// upgrade starts from a version that kept only the profile of a grant's account (#4387).
 
 import { createLogger } from "../logger.js";
 import { accountOfOlder } from "./older-profiles.js";

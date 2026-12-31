@@ -21,7 +21,7 @@ const log = createLogger("startup");
 /**
  * Loads the connections, with what an earlier version saved of them brought to
  * today's form. No client starts and no provider is asked. A step that converts
- * what is saved belongs here.
+ * what is saved belongs here, so that connections/upgrade.test.ts runs it.
  */
 export async function loadConnections(
   grants: Parameters<typeof convertOlderGrants>[0],
