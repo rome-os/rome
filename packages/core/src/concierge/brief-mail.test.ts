@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, rs } from "@rstest/core";
 import type { Item, Pull, PullAsk, PullRead, PullWindow } from "../connections/pull.js";
 import { Effect } from "effect";
-import { actOf } from "../connections/actor/act.js";
+import { settled } from "../connections/actor/messaging-client.js";
+import { pullFrom } from "../connections/mail-reader.js";
 import { gmailPull } from "../connections/gmail/pull.js";
 import { GmailUsage } from "../connections/gmail/usage.js";
 import { ConciergeBriefsRepository } from "../db/repositories/concierge-briefs.js";
@@ -177,7 +178,7 @@ describe("the mail of a scheduled brief", () => {
         });
       },
     });
-    const pull = actOf({ pull: gmail }, (call) => call()).pull!;
+    const pull = pullFrom(gmail, settled);
     const mail = await readBriefMail(setup({ google: pull }).deps, context);
     expect(mail.gaps).toEqual([]);
     expect(mail.mails).toMatchObject([

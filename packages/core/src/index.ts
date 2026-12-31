@@ -2518,7 +2518,7 @@ async function main() {
     repository: new ConciergeBriefsRepository(db),
     mail: new ConciergeFollowItemsRepository(db),
     mailboxes: () => pullSourcesOf(connectionRegistry),
-    pull: (connectionId) => pullOf(connectionRegistry, connectionId),
+    pull: async (connectionId) => pullOf(connectionRegistry, connectionId),
     timezone: ownerTimezone,
     connections: () =>
       listConnectionViews({

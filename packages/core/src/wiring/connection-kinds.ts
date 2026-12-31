@@ -23,7 +23,7 @@ import { makeDiscordDescriptor } from "../connections/kinds/discord/descriptor.j
 import { makeEmailDescriptor } from "../connections/kinds/email/descriptor.js";
 import { makeTelegramDescriptor } from "../connections/kinds/telegram/descriptor.js";
 import { makeTelegramUserDescriptor } from "../connections/kinds/telegram-user/descriptor.js";
-import { makeOAuthProviderDescriptor } from "../connections/oauth/descriptor.js";
+import { makeOAuthProviderDescriptor, oauthKindOf } from "../connections/oauth/descriptor.js";
 import type { PostedEvents } from "../connections/posted-events.js";
 import {
   makeSlackAppDescriptor,
@@ -152,6 +152,7 @@ export function registerBuiltinConnections(
         deps.postedEvents,
         deps.gatewayUrls[provider],
       ),
+      { mailReader: oauthKindOf(provider).mailReader },
     );
   }
 }

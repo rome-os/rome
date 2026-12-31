@@ -31,7 +31,7 @@ import type { ServiceAdapter, ServiceTool, ToolResult, ServiceClient } from "./s
 import type { OldCalls } from "./connection-layer/old-calls.js";
 import type { Message } from "./messaging/message.js";
 import type { AccountStatus, AnyMessagingClient, MessagingAdapter } from "./messaging/adapter.js";
-import type { Pull, Puller } from "./pull.js";
+import type { Pull } from "./pull.js";
 import type { KindChatRules } from "../chat-settings/rules.js";
 
 export type ConnectionId = string; // opaque; minted with crypto.randomUUID()
@@ -83,8 +83,6 @@ export interface Act {
   readonly followEvents?: ServiceClient["followEvents"];
   /** Reads the tools the service has now (`ServiceClient.listTools`). */
   readonly listTools?: (signal?: AbortSignal) => Promise<readonly ServiceTool[]>;
-  /** Present when the kind can list what the account holds and read it by id. */
-  readonly pull?: Pull;
 }
 
 export type GrantState = "unauthorized" | "authorized" | "degraded";
@@ -200,6 +198,9 @@ export interface Connection {
   accountStatus(): AccountStatus;
   /** A typed handle iff unlocked, else null — presence IS the runtime check. */
   get act(): Act | null;
+  /** Present when the kind keeps mail that Rome can read, also while the connection is
+   *  broken. `open` answers null while it is, and when the person did not allow the reading. */
+  readonly mail?: { open(): Pull | null };
 }
 
 /** What every push from the remote service looks like. Raw bytes + headers stay intact

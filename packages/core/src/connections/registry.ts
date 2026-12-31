@@ -9,6 +9,8 @@ import { disconnectOperation } from "./actor/disconnect-operation.js";
 import { type RenewalOutcome, renewal } from "./actor/renewal.js";
 import { actOf } from "./actor/act.js";
 import { accessOf, addressOf } from "./access.js";
+import { type MailReader, pullFrom } from "./mail-reader.js";
+import type { Pull } from "./pull.js";
 import type { ServiceClient } from "./service-adapter.js";
 import { receiveOn, type Settled, settled } from "./actor/messaging-client.js";
 import { promised } from "./promised.js";
@@ -172,12 +174,22 @@ interface Epoch {
   stopReceiving?: () => Promise<void>;
   /** True once the epoch has been torn down; wrapper calls then throw. */
   dead: boolean;
+  /** Reads the account's mail, once asked for. Null when the person did not allow it. */
+  mail?: Pull | null;
   /** In-flight Disconnected backoff generation; cancels superseded loops. */
   backoffGen: number;
   /** Consecutive Disconnected failures in the current backoff run; the
    *  exponent for the wait, reset to 0 after a stable rebuild. */
   disconnectStreak: number;
 }
+
+/** `work`, interrupted when the epoch is torn down. It starts at once, so that what it
+ *  counts first is counted before the next one asks. */
+const whileOpen = <A, E>({ scope }: Epoch, work: Effect.Effect<A, E>): Effect.Effect<A, E> =>
+  work.pipe(
+    Effect.forkIn(scope, { startImmediately: true }),
+    Effect.flatMap((fiber) => Effect.onInterrupt(Fiber.join(fiber), () => Fiber.interrupt(fiber))),
+  );
 
 /** Has the service of a disconnecting connection send no more events. */
 export type EndEvents = (
@@ -195,8 +207,13 @@ interface CapabilitySlot {
 }
 
 /** A registered descriptor plus its precomputed capability metadata. */
-interface RegisteredDescriptor {
+interface RegisteredDescriptor extends Contracts {
   readonly descriptor: ConnectionDescriptor;
+}
+
+/** What a kind implements for a part of Rome above the connections, which declares it. */
+interface Contracts {
+  readonly mailReader?: MailReader;
 }
 
 /** How long a disconnect's operation waits for the transports' drain. It runs
@@ -277,13 +294,13 @@ export class ConnectionRegistry {
   /** Declare a connection kind, before {@link load}. Only the kind of a service
    *  the person added may come later, as it has no connection to load. Validates
    *  that the connection kind is unique. */
-  register(desc: ConnectionDescriptor): void {
+  register(desc: ConnectionDescriptor, contracts: Contracts = {}): void {
     if (this.descriptors.has(desc.connectionKind)) {
       throw new Error(
         `duplicate connection descriptor for connection kind "${desc.connectionKind}"`,
       );
     }
-    this.descriptors.set(desc.connectionKind, { descriptor: desc });
+    this.descriptors.set(desc.connectionKind, { ...contracts, descriptor: desc });
   }
 
   /** Forget a connection kind that has no connection. Its caller makes sure that
@@ -336,7 +353,7 @@ export class ConnectionRegistry {
         });
         continue;
       }
-      const conn = new ConnectionImpl(rec, registered.descriptor, this);
+      const conn = new ConnectionImpl(rec, registered, this);
       this.connections.set(rec.id, conn);
       conn.hydrate(rec.grant);
     }
@@ -394,7 +411,7 @@ export class ConnectionRegistry {
     const createdAt = this.clock();
     const record = { id, connectionKind, label: label ?? connectionKind, createdAt };
     this.createConnectionWithGrant(record);
-    const conn = new ConnectionImpl(record, registered.descriptor, this);
+    const conn = new ConnectionImpl(record, registered, this);
     this.connections.set(id, conn);
     conn.hydrate(NO_GRANT);
     return conn;
@@ -761,7 +778,7 @@ export class ConnectionRegistry {
       );
       opts.inTx?.(tx, id);
     };
-    const target = conn ?? new ConnectionImpl(record, registered!.descriptor, this);
+    const target = conn ?? new ConnectionImpl(record, registered!, this);
     // A minted connection is listed before its capabilities start, so an
     // onUnlocked handler finds it.
     if (minting) this.connections.set(id, target);
@@ -1035,13 +1052,17 @@ class ConnectionImpl implements Connection {
   readonly connectionKind: string;
   readonly label: string;
   readonly createdAt: Date;
+  readonly descriptor: ConnectionDescriptor;
+  readonly mail?: Connection["mail"];
 
   constructor(
     /** What this connection is apart from its grant, as it is kept. */
     readonly record: ConnectionRecord,
-    readonly descriptor: ConnectionDescriptor,
+    { descriptor, mailReader }: RegisteredDescriptor,
     private readonly registry: ConnectionRegistry,
   ) {
+    this.descriptor = descriptor;
+    if (mailReader) this.mail = { open: () => this.openMail(mailReader) };
     this.id = record.id;
     this.connectionKind = record.connectionKind;
     this.label = record.label;
@@ -1486,26 +1507,48 @@ class ConnectionImpl implements Connection {
     return this.actWrapper(slot, slot.epoch);
   }
 
+  private openMail(reader: MailReader): Pull | null {
+    const slot = this.slots.get("act");
+    const epoch = slot?.epoch;
+    if (!slot || !epoch) return null;
+    if (epoch.mail === undefined) {
+      const { scopes } = this.profile;
+      const puller = reader.open({
+        connection: this.id,
+        credential: epoch.credential,
+        scopes: Array.isArray(scopes) ? scopes : [],
+      });
+      // In the epoch's scope, so no mail arrives after a disconnect.
+      epoch.mail =
+        puller &&
+        pullFrom(puller, (request, signal) =>
+          this.guarded(slot, epoch, () => settled(whileOpen(epoch, request), signal)),
+        );
+    }
+    return epoch.mail;
+  }
+
+  /** Runs `call` on a live epoch, and breaks or renews the grant when it was refused. */
+  private async guarded<T>(slot: CapabilitySlot, epoch: Epoch, call: () => Promise<T>): Promise<T> {
+    this.assertLive(epoch);
+    try {
+      return await call();
+    } catch (err) {
+      this.handleThrownFault(slot, err, epoch);
+      throw err;
+    }
+  }
+
   private actWrapper(slot: CapabilitySlot, epoch: Epoch): Act {
-    const guarded = async <T>(call: () => Promise<T>): Promise<T> => {
-      this.assertLive(epoch);
-      try {
-        return await call();
-      } catch (err) {
-        this.handleThrownFault(slot, err, epoch);
-        throw err;
-      }
-    };
-    // In the epoch's scope, so a round with the service ends before the client closes.
+    // A round with the service ends before the client closes.
     const following = <A, E>(follow: Effect.Effect<A, E>) =>
-      follow.pipe(
-        Effect.tapError((err) => Effect.sync(() => this.handleThrownFault(slot, err, epoch))),
-        Effect.forkIn(epoch.scope),
-        Effect.flatMap((fiber) =>
-          Effect.onInterrupt(Fiber.join(fiber), () => Fiber.interrupt(fiber)),
+      whileOpen(
+        epoch,
+        Effect.tapError(follow, (err) =>
+          Effect.sync(() => this.handleThrownFault(slot, err, epoch)),
         ),
       );
-    return actOf(epoch.instance as Actor, guarded, following);
+    return actOf(epoch.instance as Actor, (call) => this.guarded(slot, epoch, call), following);
   }
 
   private assertLive(epoch: Epoch): void {
