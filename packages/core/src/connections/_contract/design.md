@@ -58,8 +58,7 @@ A member belongs in `Service` when it means something for any service and nothin
 | connectionKind, serviceId | `id`. The name a connection is saved under goes to the registration (`savedAs`), where it is not `id`. No saved data is renamed. GitHub's two ways stay two entries with one `id` |
 | label | `name` |
 | romesOwnAccount, added.open | `Access.noSignIn`: both say that nobody signs in to the account, so there is one. The migration sets it on the stored accounts of Email, Agents and Rome's Discord app |
-| needsRomeCloud | goes for good: a sign-in that needs Rome Cloud fails by itself with the reason. Users notice, on a Rome that is not linked to Rome Cloud: the reason shows after the click, not before |
-| finishesOn, agentSummary | stay: 11 and 16 of the 17 kinds fill them |
+| needsRomeCloud, finishesOn, agentSummary | stay on `Service` (zhangfan, 2026-12-31): the service knows them, and a second interface for them would reduce nothing |
 | deprecated, unlisted, the SHOW_* settings, LINE's trial gate | what this Rome offers: Rome's decision, in `offered-kinds.ts` |
 | adapter or auth, onDisconnect | `signIn`, `renew`, `revoke`, `tools`, `events`, `open` |
 | address | `Held.address`, only for an address the person gave. Shopify's is its account's id |

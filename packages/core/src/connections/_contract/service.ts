@@ -15,6 +15,9 @@ export interface Service {
   /** Where the sign-in can be finished, when not on every client: `"web"` for one that asks for a
    *  form, `"computer"` for one that needs a device apart from the phone, as a QR code. */
   readonly finishesOn?: FinishesOn;
+  /** Its sign-in goes through Rome Cloud, so a Rome that is not linked to it cannot connect it, and
+   *  the list says why. */
+  readonly needsRomeCloud?: boolean;
 
   /** Has a person give Rome access to one account. It fails with a message the person reads. */
   signIn(
