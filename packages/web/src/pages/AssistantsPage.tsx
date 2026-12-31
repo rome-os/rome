@@ -11,6 +11,7 @@ import { AgentAvatar } from "@/components/chat/AgentAvatar";
 import { ChatBubble } from "@/components/chat/ChatBubble";
 import { ChatComposer } from "@/components/chat/ChatComposer";
 import { ChatEdgeBlur } from "@/components/chat/ChatEdgeBlur";
+import { ChatFloorFade } from "@/components/chat/ChatFloorFade";
 import Markdown from "@/components/chat/ChatMarkdown";
 import { MessageRow } from "@/components/chat/MessageRow";
 import { TextBlock } from "@/components/chat/entries/TextBlock";
@@ -205,7 +206,7 @@ function AssistantChat({
   return (
     <>
       <div className="pointer-events-none absolute inset-x-0 top-0 h-12">
-        <ChatEdgeBlur edge="top" className="z-10" />
+        <ChatEdgeBlur className="z-10" />
         <div className="pointer-events-none relative z-20 flex h-full items-center gap-1 [&>*]:pointer-events-auto pl-2 pr-2">
           <AssistantSwitcher assistant={assistant} assistants={assistants} onSwitch={onSwitch} />
         </div>
@@ -270,12 +271,12 @@ function AssistantChat({
             side gutters and bottom padding sit outside the box's blur, and on a
             phone a transparent strip there shows the transcript beside and
             below the box, and lets a tap land on a link it hides. From md up
-            it stays transparent, so messages scroll visibly under the box. */}
+            only ChatFloorFade paints, which leaves the scrollbar in reach. */}
         <div
           data-chat-floor
           className="pointer-events-none sticky bottom-0 z-10 px-3 pb-[calc(var(--rome-safe-area-bottom)+1rem)] max-md:pointer-events-auto max-md:bg-chat-canvas md:px-6 md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]"
         >
-          <ChatEdgeBlur edge="bottom" />
+          <ChatFloorFade />
           <div className="pointer-events-auto mx-auto max-w-5xl">
             <ChatComposer
               textOnly

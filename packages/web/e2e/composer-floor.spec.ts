@@ -5,8 +5,8 @@ import { installIosVisualViewport, setIosKeyboardTop } from "./ios-visual-viewpo
  * On a phone, the transcript does not show through the composer floor. A
  * reader scrolled up into history sees canvas beside and below the composer
  * box, not table rows, and a tap there does not land on a hidden link. From
- * the md breakpoint up the floor stays transparent, so messages scroll
- * visibly under the composer.
+ * the md breakpoint up the floor takes no pointer events, and a fade hides the
+ * transcript behind it.
  */
 
 // An iPhone's height with Safari's toolbars showing. The seeded table sits
@@ -66,10 +66,10 @@ async function measureFloor(page: Page) {
       const beside = { x: box.left / 2, y: (box.top + box.bottom) / 2 };
       const hitsFloor = ({ x, y }: { x: number; y: number }) =>
         floor.contains(document.elementFromPoint(x, y));
-      const blur = floor.querySelector("[data-slot=progressive-blur]")!;
+      const fade = floor.querySelector("[data-chat-floor-fade]")!.getBoundingClientRect();
       return {
-        blurDisplay: getComputedStyle(blur).display,
-        blurInset: blur.getBoundingClientRect().top - box.top,
+        fadeAboveBox: box.top - fade.top,
+        fadeBelowFloor: fade.bottom - floor.getBoundingClientRect().bottom,
         floorBackground: getComputedStyle(floor).backgroundColor,
         canvas,
         tableUnderGap: table.top < box.bottom && table.bottom > below.y,
@@ -83,8 +83,28 @@ async function measureFloor(page: Page) {
   );
 }
 
+/** The largest difference in any color channel between two same-size PNGs, 0 to 255. */
+async function largestChannelDifference(page: Page, a: Buffer, b: Buffer) {
+  return page.evaluate(
+    async (images) => {
+      const [first, second] = await Promise.all(
+        images.map(async (data) => {
+          const image = new Image();
+          image.src = `data:image/png;base64,${data}`;
+          await image.decode();
+          const canvas = new OffscreenCanvas(image.width, image.height);
+          const context = canvas.getContext("2d")!;
+          context.drawImage(image, 0, 0);
+          return context.getImageData(0, 0, image.width, image.height).data;
+        }),
+      );
+      return first.reduce((most, value, i) => Math.max(most, Math.abs(value - second[i])), 0);
+    },
+    [a.toString("base64"), b.toString("base64")],
+  );
+}
+
 function expectOpaqueFloor(geometry: Awaited<ReturnType<typeof measureFloor>>) {
-  expect(geometry.blurDisplay).toBe("none");
   expect(geometry.gapHeight).toBeGreaterThan(0);
   expect(geometry.gutterWidth).toBeGreaterThan(0);
   expect(geometry.floorBackground).toBe(geometry.canvas);
@@ -133,14 +153,33 @@ test.describe("on a phone", () => {
 test.describe("on a desktop", () => {
   test.use({ viewport: DESKTOP });
 
-  test("the floor stays transparent, so messages scroll under the composer", async ({ page }) => {
+  test("the fade ends at the composer and leaves the floor to the pointer", async ({ page }) => {
     await openChat(page);
 
     const floor = page.locator(FLOOR);
     await expect(floor).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(floor).toHaveCSS("pointer-events", "none");
     const geometry = await measureFloor(page);
-    expect(geometry.blurDisplay).not.toBe("none");
-    expect(geometry.blurInset).toBeGreaterThanOrEqual(0);
+    expect(geometry.fadeAboveBox).toBe(16);
+    expect(geometry.fadeBelowFloor).toBe(0);
+  });
+
+  test("history scrolled under the composer does not color it", async ({ page }) => {
+    // The seeded table sits too high to reach the composer of a taller window.
+    await page.setViewportSize({ width: 1280, height: 664 });
+    await openChat(page);
+    await scrollTableUnderComposer(page);
+    // Saturated, so any color that leaks through shows.
+    await page.addStyleTag({ content: "table { background: rgb(255 0 0) !important; }" });
+    const box = (await page.locator(COMPOSER).boundingBox())!;
+    // Leaves out the box's top edge, where its backdrop blur meets the fade.
+    const y = Math.ceil(box.y) + 32;
+    const clip = { x: box.x, y, width: box.width, height: 664 - y };
+    // The placeholder rotates, which is no part of the transcript.
+    await page.addStyleTag({ content: "textarea::placeholder { color: transparent !important; }" });
+    const over = await page.screenshot({ clip, animations: "disabled", caret: "hide" });
+    await page.addStyleTag({ content: "[data-chat-scroller] { visibility: hidden !important; }" });
+    const alone = await page.screenshot({ clip, animations: "disabled", caret: "hide" });
+    expect(await largestChannelDifference(page, over, alone)).toBeLessThanOrEqual(2);
   });
 });

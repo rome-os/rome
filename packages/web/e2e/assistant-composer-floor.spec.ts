@@ -5,7 +5,7 @@ import { installIosVisualViewport, setIosKeyboardTop } from "./ios-visual-viewpo
  * On a phone, the assistant chat's transcript does not show through the
  * composer floor. A reader scrolled up into history sees canvas beside and
  * below the composer box, not table rows, and a tap there does not land on a
- * hidden link. From the md breakpoint up the floor stays transparent. Modelled
+ * hidden link. From the md breakpoint up the floor takes no pointer events. Modelled
  * on composer-floor.spec.ts, which covers the main chat.
  */
 
@@ -66,10 +66,10 @@ async function measureFloor(page: Page) {
       const beside = { x: box.left / 2, y: (box.top + box.bottom) / 2 };
       const hitsFloor = ({ x, y }: { x: number; y: number }) =>
         floor.contains(document.elementFromPoint(x, y));
-      const blur = floor.querySelector("[data-slot=progressive-blur]")!;
+      const fade = floor.querySelector("[data-chat-floor-fade]")!.getBoundingClientRect();
       return {
-        blurDisplay: getComputedStyle(blur).display,
-        blurInset: blur.getBoundingClientRect().top - box.top,
+        fadeAboveBox: box.top - fade.top,
+        fadeBelowFloor: fade.bottom - floor.getBoundingClientRect().bottom,
         floorBackground: getComputedStyle(floor).backgroundColor,
         canvas,
         tableUnderGap: table.top < box.bottom && table.bottom > below.y,
@@ -84,7 +84,6 @@ async function measureFloor(page: Page) {
 }
 
 function expectOpaqueFloor(geometry: Awaited<ReturnType<typeof measureFloor>>) {
-  expect(geometry.blurDisplay).toBe("none");
   expect(geometry.gapHeight).toBeGreaterThan(0);
   expect(geometry.gutterWidth).toBeGreaterThan(0);
   expect(geometry.floorBackground).toBe(geometry.canvas);
@@ -133,14 +132,14 @@ test.describe("on a phone", () => {
 test.describe("on a desktop", () => {
   test.use({ viewport: DESKTOP });
 
-  test("the floor stays transparent, so messages scroll under the composer", async ({ page }) => {
+  test("the fade ends at the composer and leaves the floor to the pointer", async ({ page }) => {
     await openChat(page);
 
     const floor = page.locator(FLOOR);
     await expect(floor).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(floor).toHaveCSS("pointer-events", "none");
     const geometry = await measureFloor(page);
-    expect(geometry.blurDisplay).not.toBe("none");
-    expect(geometry.blurInset).toBeGreaterThanOrEqual(0);
+    expect(geometry.fadeAboveBox).toBe(16);
+    expect(geometry.fadeBelowFloor).toBe(0);
   });
 });

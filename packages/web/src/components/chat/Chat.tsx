@@ -91,6 +91,7 @@ import {
 } from "@/components/chat/chat-view";
 import { ShareBar } from "@/components/chat/ShareBar";
 import { ChatEdgeBlur } from "@/components/chat/ChatEdgeBlur";
+import { ChatFloorFade } from "@/components/chat/ChatFloorFade";
 import {
   MessageSharingContext,
   type SharedMessageTurn,
@@ -3481,7 +3482,7 @@ export function Chat({
       data-concierge-header
       className="pointer-events-none absolute inset-x-0 top-0 z-20 grid grid-cols-[1fr_minmax(0,max-content)_1fr] items-center gap-x-2 px-2 pt-2 max-md:pt-[calc(var(--rome-safe-area-top)+0.5rem)] md:px-3 md:pt-[var(--control-header-pt)]"
     >
-      <ChatEdgeBlur edge="top" />
+      <ChatEdgeBlur />
       {chainBack ? (
         <div className="col-start-1 row-start-1 justify-self-start">{chainBack}</div>
       ) : null}
@@ -3754,7 +3755,7 @@ export function Chat({
               </div>
               {blankPage ? blankTranscript : null}
               {/* Outside the message-list scope: the same composer stays live
-                  through focus and messages still scroll behind its blur. A
+                  through focus and messages still scroll behind it. A
                   measured spacer inside the list keeps its last row clear. */}
               <div
                 ref={setFloorEl}
@@ -3773,7 +3774,7 @@ export function Chat({
                       : "pb-[calc(var(--rome-safe-area-bottom)+1rem)] md:pb-[calc(var(--rome-safe-area-bottom)+1.5rem)]",
                 )}
               >
-                <ChatEdgeBlur edge="bottom" />
+                <ChatFloorFade />
                 {/* Back to the live tail. It rides the sticky floor rather than the
                     scroller, so it tracks a composer whose height changes with the
                     draft, and it sits in every floor state — scrolling has nothing
