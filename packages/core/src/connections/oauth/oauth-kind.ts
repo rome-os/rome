@@ -10,7 +10,6 @@ import type { SetupInteraction } from "../setup/types.js";
 import type { ConnectionDescriptor, ProfileDisplay, ProfileRecord } from "../types.js";
 
 export interface OAuthKind {
-  /** What the one credential is for: a `user`, a `store`, a `workspace`. */
   profile: AccountProfile;
   /** The record with what the sign-in left out of it, asked of the provider.
    *  Fails when it cannot be had, which fails the grant before anything is

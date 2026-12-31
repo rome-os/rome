@@ -5,7 +5,7 @@
 // with every other command on the kind; the turn only decides, and the setup
 // runs on outside it. The key is the connection id the setup
 // route resolved (real connection) or the bare connection kind (offerable
-// placeholder that has no row yet), joined with the grant. A duplicate start on
+// placeholder that has no row yet). A duplicate start on
 // a live setup re-attaches to it; `force` cancels-and-replaces (explicit cancel
 // then start begins fresh). Sessions do NOT survive a process restart
 // (resurrection is deferred — `ctx.step` keeps the door open). A finished setup

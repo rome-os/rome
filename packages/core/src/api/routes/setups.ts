@@ -11,9 +11,9 @@
 //
 // `:id` is a connection id, to fix that connection, or a bare connection kind,
 // to connect a new one, which the terminal grant mints. A kind that holds one
-// account connects a new one only while it holds none. The setup is keyed by
-// (connection id or kind, grant); the manager keeps one active setup for each
-// and re-attaches a duplicate start by the same person.
+// account connects a new one only while it holds none. The manager keeps one
+// active setup for each `:id` and re-attaches a duplicate start by the same person.
+// `:name` is from when a grant had a name; any will do.
 
 import { Hono, type Context } from "hono";
 import { currentChatOwner, currentSessionActor } from "../../access/session-actor.js";
