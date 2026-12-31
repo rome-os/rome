@@ -528,12 +528,14 @@ struct ChatHeader: View {
 
     /// When End was last tapped here: see `VoiceConversationOffer.takesTap`.
     @State private var hungUpAt: Date?
-    /// When the card last folded here: End may take the fold button's place.
-    @State private var foldedAt: Date?
+    /// When the card last folded or opened again here: the avatar and the
+    /// card's figure take each other's place.
+    @State private var foldChangedAt: Date?
     @Environment(\.chatShare) private var share
     @Environment(\.offScreen) private var offScreen
     @Environment(\.pageBackground) private var page
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// The call while its card is open: see `VoiceConversationCard.shows`.
     private var openCall: VoiceConversationController? {
@@ -548,7 +550,7 @@ struct ChatHeader: View {
     /// A tap on the avatar.
     private func openAvatar() {
         if let foldedCall {
-            foldedCall.setFolded(false)
+            setFolded(foldedCall, false)
         } else if let onOpenApp {
             onOpenApp()
         } else {
@@ -556,11 +558,16 @@ struct ChatHeader: View {
         }
     }
 
+    /// Folds the card or opens it again, once for a double tap.
+    private func setFolded(_ call: VoiceConversationController, _ folded: Bool) {
+        guard VoiceConversationOffer.takesTap(at: .now, after: foldChangedAt) else { return }
+        call.setFolded(folded)
+    }
+
     /// The phone, or End in its place while the call is folded.
     private var phone: HeaderPhone? {
         if let foldedCall {
             return HeaderPhone(hangsUp: true) {
-                guard VoiceConversationOffer.takesTap(at: .now, after: foldedAt) else { return }
                 hungUpAt = .now
                 foldedCall.end()
             }
@@ -582,7 +589,7 @@ struct ChatHeader: View {
         ZStack(alignment: .top) {
             row
             if let openCall {
-                VoiceConversationCard(call: openCall, name: name, tile: tile?(VoiceConversationCard.figure))
+                VoiceConversationCard(call: openCall, name: name, tile: tile?(VoiceConversationCard.tileSize), onFold: { setFolded(openCall, true) })
                     // On the avatar's top edge.
                     .padding(.top, 4)
                     .transition(cardTransition)
@@ -591,13 +598,15 @@ struct ChatHeader: View {
             }
         }
         .frame(maxWidth: .infinity)
-        // Rows fade out before the card: beside it they would show in strips.
+        // Rows slip under the bar and are gone by its middle: over it, beside
+        // the figure, they would show in strips.
         .background(alignment: .top) {
             if openCall != nil {
                 VStack(spacing: 0) {
                     page
                     LinearGradient(colors: [page, page.opacity(0)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: VoiceConversationCard.gap)
+                        .frame(height: VoiceConversationCard.barHeight(for: dynamicTypeSize) / 2)
+                    Color.clear.frame(height: VoiceConversationCard.gap)
                 }
                 .ignoresSafeArea(edges: .top)
                 .accessibilityHidden(true)
@@ -605,7 +614,7 @@ struct ChatHeader: View {
             }
         }
         .animation(reduceMotion ? .easeOut(duration: 0.15) : .smooth(duration: 0.42, extraBounce: 0), value: openCall != nil)
-        .onChange(of: foldedCall != nil) { _, folded in if folded { foldedAt = .now } }
+        .onChange(of: foldedCall != nil) { foldChangedAt = .now }
     }
 
     /// The card grows out of the avatar and folds back into it.

@@ -732,20 +732,20 @@ import Testing
     }
 
     @Test func theCardSaysWhatTheCallWaitsOnElseTheTime() {
-        #expect(VoiceConversationLine.words(.asking, muted: false, inCard: true) == "Allow the microphone to talk with Rome")
+        #expect(VoiceConversationLine.words(.asking, muted: false, inCard: true) == "Allow microphone")
         #expect(VoiceConversationLine.words(.asking, muted: false, inCard: false) == "Connecting")
         #expect(VoiceConversationLine.words(.connecting, muted: false, inCard: true) == "Connecting")
         #expect(VoiceConversationLine.words(.reconnecting, muted: true, inCard: false) == "Reconnecting")
         // The time.
         #expect(VoiceConversationLine.words(.connected, muted: false, inCard: false) == nil)
-        // Muted, the card's button says so; folded, the line does.
+        // Muted, the card says so beside the time; folded, the line does in its place.
         #expect(VoiceConversationLine.words(.connected, muted: true, inCard: true) == nil)
         #expect(VoiceConversationLine.words(.connected, muted: true, inCard: false) == "Muted")
     }
 
     /// End ended the folded call and the phone took its place back, or the
-    /// card folded and End took the fold button's place: the second tap of a
-    /// double tap starts no new call and ends none.
+    /// card folded and the avatar took its figure's place: the second tap of a
+    /// double tap starts no new call and does not open the card again.
     @Test func aDoubleTapInTheHeaderCountsOnce() {
         let ended = Date(timeIntervalSince1970: 1_000)
         #expect(!VoiceConversationOffer.takesTap(at: ended.addingTimeInterval(0.2), after: ended))
@@ -753,18 +753,22 @@ import Testing
         #expect(VoiceConversationOffer.takesTap(at: ended, after: nil))
     }
 
-    /// The card grows with the text up to a size that still leaves the
+    /// The bar grows with the text up to a size that still leaves the
     /// chat room on the smallest iPhone.
     @Test func theCardStopsGrowingWithTheText() {
-        #expect(VoiceConversationCard.height(for: .xxxLarge) > VoiceConversationCard.height(for: .large))
-        #expect(VoiceConversationCard.height(for: .accessibility5) == VoiceConversationCard.height(for: .accessibility1))
+        #expect(VoiceConversationCard.barHeight(for: .xxxLarge) > VoiceConversationCard.barHeight(for: .large))
+        #expect(VoiceConversationCard.barHeight(for: .accessibility5) == VoiceConversationCard.barHeight(for: .accessibility1))
     }
 
-    /// The narrowest iPhone (320 pt) leaves Mute and End room between the
-    /// header's buttons.
-    @Test func theCardFitsBetweenTheHeadersButtons() {
-        let buttons = 2 * VoiceConversationCard.buttonSize + VoiceConversationCard.buttonSpacing
-        #expect(320 - 2 * VoiceConversationCard.sideRoom >= buttons + 32)
+    /// The bar stands 12 pt below the header's 44 pt buttons at every text
+    /// size, and is 68 pt tall until larger text needs more.
+    @Test func theCardsBarStandsBelowTheHeadersButtons() {
+        #expect(VoiceConversationCard.barTop(for: .large) == 66)
+        #expect(VoiceConversationCard.barHeight(for: .large) == 68)
+        for size in DynamicTypeSize.allCases {
+            let buttonsEnd = ChatIdentity.restingHeight(for: size) / 2 + 22
+            #expect(abs(VoiceConversationCard.barTop(for: size) - buttonsEnd - 12) <= 0.5)
+        }
     }
 
     // MARK: The audio

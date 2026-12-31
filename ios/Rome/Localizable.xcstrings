@@ -419,12 +419,12 @@
         }
       }
     },
-    "Allow the microphone to talk with Rome" : {
+    "Allow microphone" : {
       "localizations" : {
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "允许使用麦克风，就能和 Rome 语音对话"
+            "value" : "允许使用麦克风"
           }
         }
       }
@@ -4747,6 +4747,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已静音"
+          }
+        }
+      }
+    },
+    "Muted · %@" : {
+      "localizations" : {
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已静音 · %@"
           }
         }
       }

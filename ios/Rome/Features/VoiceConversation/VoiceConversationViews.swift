@@ -6,8 +6,9 @@ import UIKit
 /// (`replying`), since spoken turns go to the chat itself, where neither would
 /// show them. One at a time: none while one runs, in any chat.
 enum VoiceConversationOffer {
-    /// Whether a tap on the phone or End counts: not the second tap of a double
-    /// tap on what stood in its place until `last`, End or the fold button.
+    /// Whether a tap in the header counts: not the second tap of a double tap
+    /// on what stood in its place until `last`, as End in the phone's or the
+    /// open card in the avatar's.
     @MainActor
     static func takesTap(at now: Date, after last: Date?) -> Bool {
         guard let last else { return true }
@@ -33,43 +34,54 @@ struct VoiceConversationPhone: View {
     }
 }
 
-/// A voice conversation as a card in its chat's header, as on the dashboard:
-/// the avatar grown in place, with the agent, its name, how long the call has
-/// run, Mute and End. It stands between the header's buttons, which stay in use.
-/// Solid, like the avatar it grows out of. The mascot only blinks, whatever
-/// the call does.
+/// A voice conversation as a card in its chat's header: a low bar as long as
+/// the message field, under the header's buttons, with the agent sitting on it
+/// in the avatar's place. It holds Mute, the agent's name over how long the
+/// call has run, and End; a tap on the agent or its name folds it. Solid, like
+/// the avatar it grows out of. The mascot only blinks, whatever the call does.
 struct VoiceConversationCard: View {
     let call: VoiceConversationController
     let name: String
-    /// An app chat's app icon, in place of the mascot.
+    /// An app chat's app icon, in place of the mascot, `tileSize` wide.
     var tile: AnyView? = nil
+    /// Folds the card back into the avatar.
+    let onFold: () -> Void
 
-    /// Its width where there is room: a narrow iPhone's is what is left
-    /// between the header's buttons.
-    static let width: CGFloat = 264
-    /// What it leaves free on each side: the header's edge, a 44 pt button
-    /// and a gap.
-    static let sideRoom: CGFloat = 12 + 44 + 8
-    static let figure: CGFloat = 76
+    /// The bar's width where there is room, as on an iPad.
+    static let width: CGFloat = 400
     static let buttonSize: CGFloat = 48
-    static let buttonSpacing: CGFloat = 28
+    /// Between a button and the bar's end.
+    static let buttonInset: CGFloat = 10
+    /// The mascot's size, in the paths' own proportions.
+    static let mascot = CGSize(width: 62.5, height: 62.5 * MascotPaths.viewBox.height / MascotPaths.viewBox.width)
+    /// The mascot's head leans right of its body: this centers the two.
+    private static let mascotShift: CGFloat = -1.25
+    /// An app icon's side.
+    static let tileSize: CGFloat = 54
+    private static let tileRadius: CGFloat = 13
     /// Between the card and the first message.
     static let gap: CGFloat = 20
+    /// Between the name and the line under it.
+    private static let lineGap: CGFloat = 2
     /// The largest text size the card grows to: past it a small iPhone would
     /// have no room left for the chat.
     private static let largest = DynamicTypeSize.accessibility1
 
-    /// The card's height, with room for two lines under the name, so it
-    /// stays as it is when they change.
-    static func height(for size: DynamicTypeSize) -> CGFloat {
+    /// From the avatar's top edge to the bar's: 12 pt below the header's
+    /// buttons, which are 44 pt and centered on the avatar and its name tag.
+    static func barTop(for size: DynamicTypeSize) -> CGFloat {
+        (ChatIdentity.restingHeight(for: size) / 2 + 22 + 12).rounded()
+    }
+
+    /// The bar's height: it grows only once larger text needs the room.
+    static func barHeight(for size: DynamicTypeSize) -> CGFloat {
         func line(_ points: CGFloat, _ weight: UIFont.Weight = .regular) -> CGFloat {
             UIFont.systemFont(ofSize: ScaledFont.scaled(points, for: min(size, largest)), weight: weight).lineHeight
         }
-        let agent: CGFloat = 24 + figure + 16 + line(17, .semibold)
-        let words: CGFloat = 4 + 2 * line(15)
-        let buttons: CGFloat = 20 + buttonSize + 4 + line(13) + 18
-        return (agent + words + buttons).rounded(.up)
+        return max(buttonSize + 2 * buttonInset, (line(17, .semibold) + lineGap + line(15) + 24).rounded(.up))
     }
+
+    static func height(for size: DynamicTypeSize) -> CGFloat { barTop(for: size) + barHeight(for: size) }
 
     /// What the open card adds below the header row, whose top edge it shares.
     static func room(for size: DynamicTypeSize) -> CGFloat {
@@ -83,120 +95,177 @@ struct VoiceConversationCard: View {
         return !call.folded && !(share?.isSelecting ?? false)
     }
 
+    @State private var pressed = false
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.callCardGrowth) private var growth
 
     /// From the avatar's own measure to the card's, as it grows.
     private func grown(from avatar: CGFloat, to card: CGFloat) -> CGFloat {
         avatar + (card - avatar) * growth
     }
-    /// The figure's height inside the avatar.
-    private var avatarFigure: CGFloat { tile == nil ? ChatIdentity.mascotSize : ChatIdentity.tileSize }
-    /// All but the figure shows once the card has room for it.
+    /// All but the figure shows once the bar has room for it.
     private var restOpacity: CGFloat { max(0, (growth - 0.5) * 2) }
+    private var barTop: CGFloat { Self.barTop(for: dynamicTypeSize) }
+    private var barHeight: CGFloat { Self.barHeight(for: dynamicTypeSize) }
 
     private var muteLabel: LocalizedStringKey { call.muted ? "Unmute" : "Mute" }
+    /// Mute's disc: `fillStrong` is nearly the bar's own color in dark.
+    private var muteFill: Color {
+        if call.muted { return Palette.fg }
+        return colorScheme == .dark ? Palette.secondaryFill : Palette.fillStrong
+    }
 
     var body: some View {
-        VStack(spacing: 0) {
-            Group {
-                if let tile {
-                    tile.clipShape(Circle())
-                } else {
-                    Mascot(blinks: true)
-                }
-            }
-            .frame(height: Self.figure)
-            // As the card grows, from its size and place in the avatar.
-            .scaleEffect(grown(from: avatarFigure / Self.figure, to: 1), anchor: .top)
-            .offset(y: grown(from: (ChatIdentity.avatarSize - avatarFigure) / 2 - 24, to: 0))
-            .accessibilityHidden(true)
-            rest.opacity(restOpacity)
-            Spacer(minLength: 0)
+        ZStack(alignment: .top) {
+            foldArea
+            figure
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            bar
+                .frame(height: barHeight)
+                .padding(.top, barTop)
+                .opacity(restOpacity)
         }
-        .padding(.top, 24)
-        .padding(.horizontal, 16)
         .frame(maxWidth: Self.width)
-        .frame(height: Self.height(for: dynamicTypeSize))
+        .frame(height: Self.height(for: dynamicTypeSize), alignment: .top)
         .background { surface }
-        .overlay(alignment: .topTrailing) {
-            Button { call.setFolded(true) } label: {
-                Image(systemName: "arrow.down.right.and.arrow.up.left")
-                    .romeFont(15, .medium)
-                    .foregroundStyle(Palette.sub)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressScaleStyle(scale: 0.9))
-            .opacity(restOpacity)
-            .accessibilityLabel("Fold the call")
-            .accessibilityIdentifier("voice-conversation-fold")
-        }
         .dynamicTypeSize(...Self.largest)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("voice-conversation-card")
-        .padding(.horizontal, Self.sideRoom)
+        .padding(.horizontal, Metrics.pagePadding)
         .padding(.bottom, Self.gap)
     }
 
-    /// The avatar's disc, grown into the card.
+    /// The mascot or the app's icon on the bar's upper edge. As the card
+    /// grows, from its size and place in the avatar.
+    @ViewBuilder private var figure: some View {
+        if let tile {
+            tile
+                .frame(width: Self.tileSize, height: Self.tileSize)
+                // Cut round in the avatar, its own shape on the bar.
+                .clipShape(RoundedRectangle(cornerRadius: grown(from: Self.tileSize / 2, to: Self.tileRadius), style: .continuous))
+                .scaleEffect(grown(from: ChatIdentity.tileSize / Self.tileSize, to: 1), anchor: .top)
+                .offset(y: grown(from: (ChatIdentity.avatarSize - ChatIdentity.tileSize) / 2, to: barTop - Self.tileSize))
+        } else {
+            Mascot(blinks: true)
+                .frame(width: Self.mascot.width, height: Self.mascot.height)
+                .scaleEffect(grown(from: ChatIdentity.mascotSize / Self.mascot.height, to: 1), anchor: .top)
+                // Half a point into the bar, so no line shows between them.
+                .offset(x: grown(from: 0, to: Self.mascotShift),
+                        y: grown(from: (ChatIdentity.avatarSize - ChatIdentity.mascotSize) / 2, to: barTop - Self.mascot.height + 0.5))
+        }
+    }
+
+    /// A tap on the figure, or on the bar between its buttons, folds the card.
+    /// It never reaches beside the figure, where the header's buttons are. The
+    /// name and the time stay elements of their own for VoiceOver.
+    private var foldArea: some View {
+        Button(action: onFold) {
+            VStack(spacing: 0) {
+                Color.clear
+                    .frame(width: Self.mascot.width, height: barTop)
+                    .contentShape(Rectangle())
+                Color.clear
+                    .frame(height: barHeight)
+                    .contentShape(Rectangle())
+                    .padding(.horizontal, Self.buttonInset + Self.buttonSize)
+            }
+        }
+        .buttonStyle(PressReportingStyle(pressed: $pressed))
+        .accessibilityLabel("Fold the call")
+        .accessibilityIdentifier("voice-conversation-fold")
+    }
+
+    /// The avatar's disc, drawn out into the bar.
     private var surface: some View {
         GeometryReader { proxy in
-            let shape = RoundedRectangle(cornerRadius: grown(from: ChatIdentity.avatarSize / 2, to: Metrics.groupRadius), style: .continuous)
-            shape.fill(Palette.elevated)
+            let shape = RoundedRectangle(cornerRadius: grown(from: ChatIdentity.avatarSize / 2, to: (Self.buttonSize + 2 * Self.buttonInset) / 2), style: .continuous)
+            let fill = Palette.blend(Palette.elevated, Palette.holdPanel, growth)
+            shape.fill(fill)
                 .overlay(shape.strokeBorder(Palette.hair, lineWidth: 0.5))
+                .background {
+                    // Drawn in from the bar's edges, so the shadow stays under it.
+                    shape.inset(by: grown(from: 0, to: 4))
+                        .fill(fill)
+                        .shadow(color: Palette.cardShadow, radius: grown(from: 4, to: 10), x: 0, y: grown(from: 1, to: 6))
+                }
                 .frame(width: grown(from: ChatIdentity.avatarSize, to: proxy.size.width),
-                       height: grown(from: ChatIdentity.avatarSize, to: proxy.size.height))
-                .shadow(color: Palette.cardShadow, radius: grown(from: 4, to: 16), x: 0, y: grown(from: 1, to: 10))
+                       height: grown(from: ChatIdentity.avatarSize, to: barHeight))
+                .offset(y: grown(from: 0, to: barTop))
                 .frame(maxWidth: .infinity, alignment: .top)
         }
     }
 
-    /// The name, the line under it and the buttons.
-    private var rest: some View {
-        VStack(spacing: 0) {
-            Text(verbatim: name)
-                .romeFont(17, .semibold)
-                .foregroundStyle(Palette.fg)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .padding(.top, 16)
+    /// Mute, the name over its line, and End.
+    private var bar: some View {
+        HStack(spacing: 4) {
+            button(symbol: call.muted ? "mic.slash.fill" : "mic", ink: call.muted ? Palette.bg : Palette.fg, fill: muteFill) { call.toggleMute() }
+                // Nothing to mute until the microphone is allowed.
+                .disabled(call.connection == .asking)
+                .opacity(call.connection == .asking ? 0.4 : 1)
+                .accessibilityLabel(muteLabel)
+                .accessibilityAddTraits(call.muted ? .isSelected : [])
+                .accessibilityIdentifier("voice-conversation-mute")
+            words
+                .frame(maxWidth: .infinity)
+                .opacity(pressed ? 0.55 : 1)
+                .allowsHitTesting(false)
+            button(symbol: "phone.down.fill", ink: .white, fill: Palette.destructive) { call.end() }
+                .accessibilityLabel("End the voice conversation")
+                .accessibilityIdentifier("voice-conversation-end")
+        }
+        .padding(.horizontal, Self.buttonInset)
+    }
+
+    private var words: some View {
+        VStack(spacing: Self.lineGap) {
+            HStack(spacing: 5) {
+                // As wide as the chevron, so the name stays in the middle.
+                chevron.hidden()
+                Text(verbatim: name)
+                    .romeFont(17, .semibold)
+                    .foregroundStyle(Palette.fg)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                chevron
+            }
             VoiceConversationLine(call: call, inCard: true)
                 .romeFont(15, monospacedDigits: true)
                 .foregroundStyle(Palette.sub)
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
+                .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .padding(.top, 4)
-            HStack(alignment: .top, spacing: Self.buttonSpacing) {
-                button("Mute", symbol: call.muted ? "mic.slash.fill" : "mic", ink: call.muted ? Palette.bg : Palette.fg, fill: call.muted ? Palette.fg : Palette.fillStrong) { call.toggleMute() }
-                    .accessibilityLabel(muteLabel)
-                    .accessibilityAddTraits(call.muted ? .isSelected : [])
-                    .accessibilityIdentifier("voice-conversation-mute")
-                button("End", symbol: "phone.down.fill", ink: .white, fill: Palette.destructive) { call.end() }
-                    .accessibilityLabel("End the voice conversation")
-                    .accessibilityIdentifier("voice-conversation-end")
-            }
-            .padding(.top, 20)
         }
     }
 
-    private func button(_ caption: LocalizedStringKey, symbol: String, ink: Color, fill: Color, action: @escaping () -> Void) -> some View {
+    private var chevron: some View {
+        Image(systemName: "chevron.up")
+            .romeFont(11, .semibold)
+            .foregroundStyle(Palette.sub)
+            .accessibilityHidden(true)
+    }
+
+    private func button(symbol: String, ink: Color, fill: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 4) {
-                Image(systemName: symbol)
-                    .font(.system(size: 20, weight: .medium))
-                    .foregroundStyle(ink)
-                    .frame(width: Self.buttonSize, height: Self.buttonSize)
-                    .background(fill, in: Circle())
-                Text(caption)
-                    .romeFont(13)
-                    .foregroundStyle(Palette.sub)
-                    .lineLimit(1)
-            }
-            .contentShape(Rectangle())
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(ink)
+                .frame(width: Self.buttonSize, height: Self.buttonSize)
+                .background(fill, in: Circle())
+                .contentShape(Circle())
         }
         .buttonStyle(PressScaleStyle(scale: 0.9))
+    }
+}
+
+/// Draws its label as it is and tells whether it is pressed, for a button
+/// whose words are drawn beside it.
+private struct PressReportingStyle: ButtonStyle {
+    @Binding var pressed: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .onChange(of: configuration.isPressed) { _, isPressed in pressed = isPressed }
     }
 }
 
@@ -218,9 +287,9 @@ extension EnvironmentValues {
 }
 
 /// What a voice conversation waits on, or how long it has run: in its card,
-/// and in the name's place under the avatar while the card is folded, where
-/// it also says that the microphone is muted. The system counts the time up
-/// each second, with no redraw from the app.
+/// and in the name's place under the avatar while the card is folded. Muted,
+/// the card says so beside the time, and the folded line in its place. The
+/// system counts the time up each second, with no redraw from the app.
 struct VoiceConversationLine: View {
     let call: VoiceConversationController
     var inCard = false
@@ -228,10 +297,10 @@ struct VoiceConversationLine: View {
     /// The words in place of the time; nil once the time shows.
     static func words(_ connection: VoiceConversationConnection, muted: Bool, inCard: Bool) -> LocalizedStringKey? {
         switch connection {
-        case .asking: inCard ? "Allow the microphone to talk with Rome" : "Connecting"
+        case .asking: inCard ? "Allow microphone" : "Connecting"
         case .connecting: "Connecting"
         case .reconnecting: "Reconnecting"
-        // The card's own button says it is muted.
+        // The card says it beside the time.
         case .connected: muted && !inCard ? "Muted" : nil
         }
     }
@@ -242,13 +311,18 @@ struct VoiceConversationLine: View {
         } else if let startedAt = call.startedAt {
             // Timer text takes all the width it is offered, so it is laid over
             // the longest time there is: Rome ends a conversation at 30 minutes.
-            Text(verbatim: "00:00")
+            line(Text(verbatim: "00:00"))
                 .hidden()
                 .overlay {
-                    Text(timerInterval: startedAt...Date.distantFuture, countsDown: false, showsHours: false)
+                    line(Text(timerInterval: startedAt...Date.distantFuture, countsDown: false, showsHours: false))
                         .multilineTextAlignment(.center)
                 }
         }
+    }
+
+    /// `time`, after "Muted" while the card's microphone is.
+    private func line(_ time: Text) -> Text {
+        call.muted && inCard ? Text("Muted · \(time)") : time
     }
 }
 
