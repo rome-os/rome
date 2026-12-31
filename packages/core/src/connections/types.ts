@@ -114,6 +114,15 @@ export interface ProfileDisplay {
   readonly avatarUrl: string | undefined;
 }
 
+/** The account a connection reaches, as its sign-in said it. */
+export interface Account extends Partial<ProfileDisplay> {
+  /** The service's own id for it, the same at every sign-in. Null for a service
+   *  that never says. */
+  id: string | null;
+  /** What people and calls name it by, unique in the service: `yu@acme.com`. */
+  name: string;
+}
+
 /** What a builder supplies per grant. */
 export interface AuthScheme {
   /**
@@ -164,6 +173,8 @@ export interface Connection {
   readonly label: string;
   /** What its grant says of the account it reaches. Kept while broken. */
   readonly profile: ProfileRecord;
+  /** The account it reaches, once a sign-in said it. Kept while broken. */
+  readonly account?: Account;
   /** What its sign-in allowed, for a service that says. Kept while broken. */
   readonly scopes?: readonly string[];
   /** When it was made. A disconnect ends it, and connecting again makes another. */

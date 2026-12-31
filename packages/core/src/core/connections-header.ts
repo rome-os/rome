@@ -7,7 +7,7 @@
 // (connections/connection-required.ts).
 
 import { isUnlisted } from "../api/offered-kinds.js";
-import type { ProfileRecord } from "../connections/types.js";
+import type { ProfileDisplay } from "../connections/types.js";
 import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { createLogger } from "../logger.js";
 
@@ -117,20 +117,14 @@ export interface HeaderRegistry {
   all(): readonly {
     id: string;
     connectionKind: string;
-    readonly profile?: ProfileRecord;
+    readonly account?: Partial<ProfileDisplay>;
     state(): "working" | "broken" | null;
   }[];
   getDescriptor(kind: string): {
     label?: string;
     serviceId?: string;
     agentSummary?: string;
-    reviveProfile?(record: never): {
-      displayName?: string | null;
-      handle?: string | null;
-      email?: string | null;
-    };
   } | null;
-  grantOf(id: string): Promise<{ profile?: unknown } | null>;
 }
 
 /**
@@ -161,26 +155,14 @@ export async function registryServices(
       if (state === null) return null;
       const descriptor = registry.getDescriptor(connection.connectionKind);
       if (isUnlisted(connection.connectionKind)) return null;
-      const profile = descriptor?.reviveProfile
-        ? (await registry.grantOf(connection.id).catch(() => null))?.profile
-        : undefined;
-      // A stored profile its kind no longer reads names no account; the
-      // connection is still listed.
-      let display:
-        | { displayName?: string | null; handle?: string | null; email?: string | null }
-        | undefined;
-      try {
-        display = profile ? descriptor?.reviveProfile?.(profile as never) : undefined;
-      } catch {
-        display = undefined;
-      }
+      const { account } = connection;
       const held = heldAs(connection.id);
       const channel = sharedChannel(connection.id);
       return {
         kind: connection.connectionKind,
         label: descriptor?.label ?? connection.connectionKind,
         state,
-        account: held?.account ?? display?.email ?? display?.handle ?? display?.displayName ?? null,
+        account: held?.account ?? account?.email ?? account?.handle ?? account?.displayName ?? null,
         ...(channel ? { channel } : {}),
         ...(held ? { service: held.service } : {}),
         ...(descriptor?.agentSummary ? { summary: descriptor.agentSummary } : {}),

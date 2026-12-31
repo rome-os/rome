@@ -97,11 +97,6 @@ const PENDING: ReadonlyArray<{ from: readonly string[]; to: readonly string[]; w
     why: "The app worker registers GitHub's subscribe actions and runs them in the main process.",
   },
   {
-    from: ["sync/git-source.ts"],
-    to: ["connections/github/kind.ts"],
-    why: "Memory sync reads the GitHub account from the profile the grant stores.",
-  },
-  {
     from: ["api/routes/discord-cli.ts"],
     to: ["connections/kinds/discord-app/descriptor.ts"],
     why: "The Discord command line tells Rome's bot from the guardian's own bot by its kind.",

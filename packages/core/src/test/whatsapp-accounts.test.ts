@@ -51,7 +51,7 @@ describe("two WhatsApp numbers", () => {
       repository: new DrizzleConnectionsRepository(db),
       onEvent: (tx, { kind, connection, ...event }) => {
         if (kind === "connected" && "account" in event) {
-          channels.claim(tx, { ...connection, account: event.account }, connection.createdAt);
+          channels.claim(tx, { ...connection, account: event.reaches }, connection.createdAt);
         }
         if (kind === "disconnected") channels.vacate(tx, connection.id);
       },

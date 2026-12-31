@@ -1314,6 +1314,7 @@ export function grantReaching(platform: string, accountId: string): GrantValue {
     { material: { token: "test" } } as unknown as Credential,
     "test-epoch",
     undefined,
+    undefined,
     { platform, accountId },
   );
 }

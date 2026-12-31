@@ -1450,6 +1450,13 @@
       "when": 1798609961978,
       "tag": "0207_follow_only_followed_mail",
       "breakpoints": true
+    },
+    {
+      "idx": 208,
+      "version": "6",
+      "when": 1798695404829,
+      "tag": "0208_grant_account",
+      "breakpoints": true
     }
   ]
 }

@@ -1087,7 +1087,7 @@ describe("GET /connections accounts", () => {
         // As Rome claims it: with the account the connection reached.
         records.claim(
           tx,
-          { ...record, domain: domainOf(event.profile), account: event.account },
+          { ...record, domain: domainOf(event.profile), account: event.reaches },
           record.createdAt,
         );
       },

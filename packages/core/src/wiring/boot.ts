@@ -29,7 +29,7 @@ export async function loadConnections(
   held: HeldConnections,
   routines: Pick<RoutinesRepository, "deprecatedRewriteCalls">,
 ): Promise<void> {
-  await convertOlderGrants(grants);
+  await convertOlderGrants(grants, registry);
   await registry.load({ deferCapabilities: true });
   // An account exists only while connected, so one an earlier version left
   // unconnected goes before any channel is recorded for it.
@@ -95,7 +95,7 @@ export async function recordChannelAccounts(
   const accounts = await Promise.all(
     unknown.map(async (record) => {
       const grant = await grants.grantOf(record.connectionId!);
-      return grant && grant.state !== "unauthorized" ? grant.account : undefined;
+      return grant && grant.state !== "unauthorized" ? grant.reaches : undefined;
     }),
   );
   db.transaction((tx) => {

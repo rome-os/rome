@@ -63,7 +63,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       expect(events).toEqual([]);
       expect(registry.all().map((connection) => connection.id)).toEqual([first!.id]);
       await expect(ledger.grantOf(first.id)).resolves.toMatchObject({
-        account: { accountId: "100" },
+        reaches: { accountId: "100" },
       });
       expect(first.isUnlocked("chat")).toBe(true);
     } finally {
@@ -264,6 +264,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       expect(grant).toMatchObject({ state: "authorized" });
       expect(grant?.profile).toBeUndefined();
       expect(grant?.account).toBeUndefined();
+      expect(grant?.reaches).toBeUndefined();
       expect(grant?.degraded).toBeUndefined();
     } finally {
       close();
@@ -385,7 +386,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     }));
     const held = async () =>
       (await rome.ledger.all()).map(({ grant }) => [
-        grant.account?.accountId,
+        grant.reaches?.accountId,
         grant.state,
         grant.credential?.material.record.token,
       ]);
@@ -467,7 +468,7 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
     try {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
-      expect((await ledger.grantOf(first.id))?.account).toEqual({
+      expect((await ledger.grantOf(first.id))?.reaches).toEqual({
         platform: SERVICE,
         accountId: "100",
       });
@@ -531,7 +532,8 @@ describe("ConnectionRegistry.giveGrant account guard", () => {
       const first = await registry.connect(SERVICE);
       await registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-1"), { botId: "100" });
       // As for the later of two connections that reached one account.
-      await updateGrant(ledger, first.id, (current) => ({ ...current, account: undefined }));
+      await updateGrant(ledger, first.id, (current) => ({ ...current, reaches: undefined }));
+      expect((await ledger.grantOf(first.id))?.account?.id).toBe("100");
 
       await expect(
         registry.giveGrant(SERVICE, first.id, "bot", credentialFor("t-9"), { botId: "900" }),
@@ -552,10 +554,10 @@ describe("ConnectionRegistry account participants", () => {
       onEvent: (_tx, event) => {
         if (event.kind === "connected") {
           const { connectionKind } = event.connection;
-          minted.push({ kind: connectionKind, accountId: event.account?.accountId });
+          minted.push({ kind: connectionKind, accountId: event.reaches?.accountId });
         }
-        if (event.kind === "fixed" && event.account) {
-          recorded.push({ id: event.connection.id, accountId: event.account.accountId });
+        if (event.kind === "fixed" && event.reaches) {
+          recorded.push({ id: event.connection.id, accountId: event.reaches.accountId });
         }
       },
     });
@@ -588,10 +590,10 @@ describe("ConnectionRegistry account records", () => {
         const { connection } = event;
         if (event.kind === "connected") {
           const record = event.connection;
-          records.claim(tx, { ...record, account: event.account }, record.createdAt);
+          records.claim(tx, { ...record, account: event.reaches }, record.createdAt);
         }
-        if (event.kind === "fixed" && event.account) {
-          records.ensureAccount(tx, connection, event.account, new Date());
+        if (event.kind === "fixed" && event.reaches) {
+          records.ensureAccount(tx, connection, event.reaches, new Date());
         }
         if (event.kind === "disconnected") records.vacate(tx, connection.id);
       },

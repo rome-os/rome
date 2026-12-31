@@ -2,34 +2,12 @@
 // kept. This file alone reads the registry and the kinds for it, so nothing else
 // of either reaches that layer.
 
-import { createLogger } from "../logger.js";
 import { hostOfAddedServiceId } from "./added-service-id.js";
 import type { HeldConnections } from "./connection-layer/connections.js";
 import type { ConnectionRegistry } from "./registry.js";
-import type { Connection, ConnectionDescriptor, ProfileRecord } from "./types.js";
-
-const log = createLogger("connections");
+import type { Connection, ConnectionDescriptor } from "./types.js";
 
 const labelOf = (descriptor: ConnectionDescriptor) => descriptor.label ?? descriptor.connectionKind;
-
-/** The account as a person reads it and a call names it, or undefined where it has
- *  no name. */
-export function accountNameOf(
-  descriptor: ConnectionDescriptor,
-  profile: ProfileRecord,
-): string | undefined {
-  try {
-    const text = descriptor.accountText?.(profile);
-    if (text) return text;
-    const shown = descriptor.reviveProfile?.(profile);
-    const name = shown?.handle ?? shown?.email ?? shown?.displayName;
-    return name || undefined;
-  } catch (error) {
-    // One account's record must not cost the others their tools.
-    log.warn("an account's profile does not read", { kind: descriptor.connectionKind, error });
-    return undefined;
-  }
-}
 
 /** Whether the sign-in left out a permission that a tool of the kind needs, so
  *  that its calls are refused until the person signs in again and allows it. */
@@ -49,14 +27,13 @@ export function heldConnections(
       registry.all().flatMap((connection) => {
         const descriptor = registry.getDescriptor(connection.connectionKind);
         if (!descriptor?.adapter || connection.state() === null) return [];
-        const { profile } = connection;
         return [
           {
             connectionId: connection.id,
             kind: connection.connectionKind,
             service: descriptor.serviceId,
             label: labelOf(descriptor),
-            account: accountNameOf(descriptor, profile) ?? labelOf(descriptor),
+            account: connection.account?.name ?? labelOf(descriptor),
             scopes: connection.scopes ?? [],
             tools: descriptor.adapter.tools(connection.id),
             callTool: connection.act?.callTool,

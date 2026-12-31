@@ -856,10 +856,10 @@ async function main() {
   const announceConnected = (
     connectionKind: string,
     connectionId: string,
-    event: { account?: GrantAccount; origin?: ConnectOrigin },
+    event: { reaches?: GrantAccount; origin?: ConnectOrigin },
     reconnected = false,
   ) => {
-    const { account } = event;
+    const { reaches } = event;
     // A setup's grant carries where it started; a connect through Rome
     // Cloud's own pages left it here.
     const origin = event.origin ?? connectOrigins.take(connectionKind);
@@ -877,8 +877,8 @@ async function main() {
       void connectionIntros.connected({
         kind: connectionKind,
         label: named ? `${label} (${named.account})` : label,
-        accountKey: account
-          ? `${account.platform}:${account.accountId}`
+        accountKey: reaches
+          ? `${reaches.platform}:${reaches.accountId}`
           : `${connectionKind}:${connectionId}`,
         connectionId,
         ...(mail ? { mail } : {}),
@@ -909,9 +909,9 @@ async function main() {
       switch (event.kind) {
         case "connected": {
           const record = event.connection;
-          const claimed = { ...record, domain: domainOf(event.profile), account: event.account };
+          const claimed = { ...record, domain: domainOf(event.profile), account: event.reaches };
           const platform =
-            event.account?.platform ?? platformOf(record.connectionKind, claimed.domain);
+            event.reaches?.platform ?? platformOf(record.connectionKind, claimed.domain);
           keepOnlyAccount(tx, {
             ...record,
             ...(talks(record.connectionKind) ? { platform } : {}),
@@ -922,13 +922,7 @@ async function main() {
           if (!talks(record.connectionKind)) return;
           channelRecords.claim(tx, claimed, record.createdAt);
           connectedAccounts.add(tx, record.id, accountAgents.agentOfKind(record.connectionKind));
-          rememberOwnAccountProfile(
-            accountProfilesRepo,
-            tx,
-            connectionRegistry.getDescriptor(record.connectionKind),
-            event.account,
-            event.profile,
-          );
+          rememberOwnAccountProfile(accountProfilesRepo, tx, event);
           // A channel that now knows its account moves its legacy chats
           // before it hears anything.
           backfillLegacyChatsIn(tx);
@@ -937,20 +931,14 @@ async function main() {
         case "fixed":
           // A reconnect offers nothing again, but the chat it started from hears of it.
           announceConnected(connection.connectionKind, connection.id, event, true);
-          if (!talks(connection.connectionKind) || !event.account) return;
-          channelRecords.ensureAccount(tx, connection, event.account, new Date());
+          if (!talks(connection.connectionKind) || !event.reaches) return;
+          channelRecords.ensureAccount(tx, connection, event.reaches, new Date());
           connectedAccounts.add(
             tx,
             connection.id,
             accountAgents.agentOfKind(connection.connectionKind),
           );
-          rememberOwnAccountProfile(
-            accountProfilesRepo,
-            tx,
-            connectionRegistry.getDescriptor(connection.connectionKind),
-            event.account,
-            event.profile,
-          );
+          rememberOwnAccountProfile(accountProfilesRepo, tx, event);
           backfillLegacyChatsIn(tx);
           return;
         case "disconnected": {
@@ -3402,7 +3390,6 @@ async function main() {
     accountProfilesRepo,
     db,
     (await connectionsRepository.all()).filter((c) => talks(c.connectionKind)),
-    (kind) => connectionRegistry.getDescriptor(kind),
   );
   // Agent links the move to account keys could not place go to the accounts
   // their connections now reach.

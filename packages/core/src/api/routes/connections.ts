@@ -5,8 +5,8 @@
 // Registered connection kinds with no connection row yet appear as offerable
 // placeholders (`id: null`) so a fresh install still renders the full catalog.
 // The projection speaks registry vocabulary (ConnectionState / CapabilityStatus)
-// verbatim; identity only ever crosses through the descriptor's `reviveProfile`
-// hook, so no kind-specific profile field name is known here. Minting stays in
+// verbatim; identity crosses as the account the sign-in said, so no
+// kind-specific field name is known here. Minting stays in
 // the connect setup, a later account of a connection kind included.
 
 import type { AccountValue, ConnectionAccountFields } from "@rome/api-types/connected-accounts";
@@ -97,8 +97,7 @@ function activeSetups(
   return out;
 }
 
-/** The generic identity view of one grant — reviveProfile's ProfileDisplay
- *  normalized to nulls at the boundary. */
+/** What a sign-in said of its account, normalized to nulls at the boundary. */
 interface GrantDisplayView {
   displayName: string | null;
   handle: string | null;
@@ -232,11 +231,8 @@ async function loadGrant(
 }
 
 /** The account `record`'s grant reaches, as the wire names it. */
-function accountView(
-  descriptor: ConnectionDescriptor | null,
-  record: GrantValue | null,
-): AccountValue | null {
-  const account = descriptor && record ? reachedAccount(descriptor, record) : undefined;
+function accountView(connectionKind: string, record: GrantValue | null): AccountValue | null {
+  const account = record ? reachedAccount(connectionKind, record) : undefined;
   return account ? { platform: account.platform, id: account.accountId } : null;
 }
 
@@ -259,22 +255,20 @@ function buildConnectionView(
   channel: { id: string; platformAccountId: string | null } | null,
   agent: string | null,
 ): ConnectionViewBase {
-  const revive = registry.getDescriptor(conn.connectionKind)?.reviveProfile;
   const link = accountLinkOf(registry)(conn.connectionKind);
-  const account = accountView(registry.getDescriptor(conn.connectionKind), record);
+  const account = accountView(conn.connectionKind, record);
   const grants = conn.auth.grants();
   const descriptor = registry.getDescriptor(conn.connectionKind);
 
   const display: Record<GrantName, GrantDisplayView | null> = {};
   for (const name of Object.keys(grants)) {
-    const profile = record?.profile;
-    const revived = profile && revive ? revive(profile) : undefined;
-    display[name] = revived
+    const said = record?.account;
+    display[name] = said
       ? {
-          displayName: revived.displayName ?? null,
-          handle: revived.handle ?? null,
-          email: revived.email ?? null,
-          avatarUrl: revived.avatarUrl ?? null,
+          displayName: said.displayName ?? null,
+          handle: said.handle ?? null,
+          email: said.email ?? null,
+          avatarUrl: said.avatarUrl ?? null,
         }
       : null;
   }

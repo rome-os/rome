@@ -137,7 +137,7 @@ describe("claimChannels", () => {
 function grant(
   custody: string,
   state: GrantRecord["state"],
-  account?: GrantRecord["account"],
+  reaches?: GrantRecord["reaches"],
 ): GrantRecord {
-  return { custody, state, account };
+  return { custody, state, reaches };
 }

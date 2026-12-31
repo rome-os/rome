@@ -27,7 +27,7 @@ import {
   type Write,
 } from "./grant-machine.js";
 import {
-  accountOf,
+  accountIn,
   brokenGrant,
   disconnectingGrant,
   givenGrant,
@@ -64,6 +64,7 @@ import type {
   LiveMessagingClient,
   MailboxContents,
   MailboxDelivery,
+  Account,
   ProfileRecord,
   RuntimeKit,
   SecretRecord,
@@ -324,8 +325,7 @@ export class ConnectionRegistry {
     return this.descriptors.has(connectionKind);
   }
 
-  /** Read the registered integration declaration. Generic identity surfaces use
-   *  its reviveProfile hook instead of inspecting integration-owned profile keys. */
+  /** The kind as its service registered it. */
   getDescriptor(connectionKind: string): ConnectionDescriptor | null {
     return this.descriptors.get(connectionKind)?.descriptor ?? null;
   }
@@ -710,18 +710,19 @@ export class ConnectionRegistry {
       throw new Error(`Connection "${connectionId}" no longer exists; setup cannot grant.`);
     }
     const account =
-      registered && profile !== undefined ? accountOf(registered.descriptor, profile) : undefined;
+      registered && profile !== undefined ? accountIn(registered.descriptor, profile) : undefined;
+    const reaches = reachedAccount(connectionKind, { state: "authorized", profile, account });
     // A grant whose account is unknown may belong to any account of the kind, or
     // be one more. Only a connection addressed by id whose own
     // account is unknown too can take it.
-    if (registered?.descriptor.accountIdOf && !registered.descriptor.romesOwnAccount && !account) {
+    if (registered?.descriptor.accountIdOf && !registered.descriptor.romesOwnAccount && !reaches) {
       const connected = (this.find(connectionKind) as ConnectionImpl[]).find(
         (other) => other.phase !== "unauthorized",
       );
       const nothingToMatch =
         connectionId &&
         conn &&
-        !reachedAccount(registered.descriptor, (await this.store.grantOf(conn.id)) ?? NO_GRANT);
+        !reachedAccount(connectionKind, (await this.store.grantOf(conn.id)) ?? NO_GRANT);
       if (connected && !nothingToMatch) {
         if (opts.signIn) return connected;
         throw new Error(
@@ -730,13 +731,13 @@ export class ConnectionRegistry {
       }
     }
     // A connection's account never changes (docs/design/connections.md).
-    if (registered && account) {
+    if (registered && reaches) {
       const { descriptor } = registered;
       const held =
-        conn && reachedAccount(descriptor, (await this.store.grantOf(conn.id)) ?? NO_GRANT);
-      if (!held || !sameAccount(held, account)) {
+        conn && reachedAccount(connectionKind, (await this.store.grantOf(conn.id)) ?? NO_GRANT);
+      if (!held || !sameAccount(held, reaches)) {
         const known =
-          (await this.ofKindReaching(connectionKind, account)) ??
+          (await this.ofKindReaching(connectionKind, reaches)) ??
           (await this.knownAgain(descriptor, conn, profile));
         if (known) conn = known;
         else if (conn && held) {
@@ -756,11 +757,18 @@ export class ConnectionRegistry {
     }
 
     const id = conn?.id ?? crypto.randomUUID();
-    if (registered && account) {
-      await this.refuseAccountHeldElsewhere(registered.descriptor, id, account);
+    if (registered && reaches) {
+      await this.refuseAccountHeldElsewhere(registered.descriptor, id, reaches);
     }
     const createdAt = this.clock();
-    const grantValue = givenGrant(this.now(), credential, crypto.randomUUID(), profile, account);
+    const grantValue = givenGrant(
+      this.now(),
+      credential,
+      crypto.randomUUID(),
+      profile,
+      account,
+      reaches,
+    );
     const record: ConnectionRecord = conn?.record ?? {
       id,
       connectionKind,
@@ -772,13 +780,14 @@ export class ConnectionRegistry {
     // placeholder), the credential/profile, and the caller's participant.
     const origin = opts.origin?.();
     const from = origin ? { origin } : {};
+    const said = { profile, account, reaches };
     const write = (tx: DrizzleTx) => {
       this.store.save(tx, { ...record, grant: grantValue });
       this.raise(
         tx,
         minting
-          ? { kind: "connected", connection: record, profile, account, granted: true, ...from }
-          : { kind: "fixed", connection: { id, connectionKind }, profile, account, ...from },
+          ? { kind: "connected", connection: record, ...said, granted: true, ...from }
+          : { kind: "fixed", connection: { id, connectionKind }, ...said, ...from },
       );
       opts.inTx?.(tx, id);
     };
@@ -856,8 +865,8 @@ export class ConnectionRegistry {
     );
   }
 
-  /** The Connection, other than `exceptId`, whose held grant has no stored
-   *  account but whose profile names `account`. The boot pass leaves such a
+  /** The Connection, other than `exceptId`, whose held grant reaches no
+   *  account but names `account`. The boot pass leaves such a
    *  grant when an older connection reached the same account, and it still
    *  reaches that account once the older one is disconnected. */
   private async unrecordedReaching(
@@ -866,8 +875,7 @@ export class ConnectionRegistry {
   ): Promise<ConnectionId | null> {
     for (const record of await this.store.heldWithoutAccount(exceptId)) {
       const kind = this.connections.get(record.custody)?.connectionKind;
-      const descriptor = kind ? this.descriptors.get(kind)?.descriptor : undefined;
-      const held = descriptor ? reachedAccount(descriptor, record) : undefined;
+      const held = kind ? reachedAccount(kind, record) : undefined;
       if (held && sameAccount(held, account)) {
         return record.custody;
       }
@@ -1048,6 +1056,7 @@ class ConnectionImpl implements Connection {
   /** The grant held, which the capabilities' own state belongs to. */
   private grantEpoch: string | null = null;
   profile: ProfileRecord = {};
+  account: Account | undefined;
   scopes: readonly string[] | undefined;
   /** Those waiting for the disconnect running to be deleted. */
   private ending: Waiters<DisconnectOutcome> | undefined;
@@ -1127,6 +1136,7 @@ class ConnectionImpl implements Connection {
    *  connect() (no grant held) and at load(). */
   hydrate(rec: GrantValue): void {
     this.profile = rec.profile ?? {};
+    this.account = rec.account;
     this.scopes = rec.credential?.scopes;
     if (rec.state === "authorized" && rec.credential) {
       // An expired credential loads as it is: load reads only the store, and
@@ -1229,6 +1239,7 @@ class ConnectionImpl implements Connection {
           this.cred = credential;
           this.grantEpoch = grant.grantEpoch ?? null;
           this.profile = grant.profile ?? {};
+          this.account = grant.account;
           this.scopes = credential.scopes;
         },
       },
@@ -1798,7 +1809,7 @@ class ConnectionImpl implements Connection {
   private makeKit(grantEpoch: string | null): RuntimeKit {
     return {
       connectionId: this.id,
-      accountId: this.descriptor.accountIdOf?.(this.profile) ?? null,
+      accountId: this.account?.id ?? null,
       profile: this.profile,
       registerIngress: (handler) => this.registry.registerIngress(this.id, handler),
       registerMailboxReader: (read) => this.registry.registerMailboxReader(this.id, read),

@@ -11,7 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "@rstest/core";
-import type { GithubGrantProfile } from "../connections/github/kind.js";
+import type { Account } from "../connections/types.js";
 import { DrizzleConnectionsRepository } from "../connections/repository-db.js";
 import { createTestDb } from "../test/db.js";
 import {
@@ -48,10 +48,10 @@ function useTokenFile(): string {
   return path;
 }
 
-/** Seed a connected GitHub grant carrying `profile` in the store. */
+/** Seed a connected GitHub grant reaching `account` in the store. */
 async function seedGithubGrant(
   db: ReturnType<typeof createTestDb>["db"],
-  profile: GithubGrantProfile | undefined,
+  account: Partial<Account> | undefined,
   id = "conn-github",
   connectionKind: "github" | "github_app" = "github",
 ): Promise<void> {
@@ -61,7 +61,10 @@ async function seedGithubGrant(
     connectionKind,
     label: connectionKind,
     createdAt: new Date(),
-    grant: { state: "authorized", ...(profile ? { profile } : {}) },
+    grant: {
+      state: "authorized",
+      ...(account ? { account: { id: "1", name: "octocat", ...account } } : {}),
+    },
   });
 }
 
@@ -365,7 +368,7 @@ describe("githubCommitterIdentity", () => {
     const { db, close } = createTestDb();
     try {
       await seedGithubGrant(db, {
-        login: "octocat",
+        handle: "octocat",
         displayName: "Octo Cat",
         email: "octo@example.com",
       });
@@ -382,7 +385,7 @@ describe("githubCommitterIdentity", () => {
   it("attributes commits to the guardian connected by repository too", async () => {
     const { db, close } = createTestDb();
     try {
-      await seedGithubGrant(db, { login: "octocat" }, "conn-github-app", "github_app");
+      await seedGithubGrant(db, { handle: "octocat" }, "conn-github-app", "github_app");
 
       await expect(githubCommitterIdentity(db)).resolves.toEqual({
         name: "octocat",
@@ -393,10 +396,10 @@ describe("githubCommitterIdentity", () => {
     }
   });
 
-  it("derives a noreply email from the login when the profile has no email", async () => {
+  it("derives a noreply email from the login when the account has no email", async () => {
     const { db, close } = createTestDb();
     try {
-      await seedGithubGrant(db, { login: "octocat" });
+      await seedGithubGrant(db, { handle: "octocat" });
 
       await expect(githubCommitterIdentity(db)).resolves.toEqual({
         name: "octocat",
@@ -421,7 +424,7 @@ describe("githubCommitterIdentity", () => {
     }
   });
 
-  it("falls back to the generic identity when the grant carries no profile", async () => {
+  it("falls back to the generic identity when the grant names no account", async () => {
     const { db, close } = createTestDb();
     try {
       await seedGithubGrant(db, undefined);
@@ -450,8 +453,8 @@ describe("githubCommitterIdentity", () => {
   it("names the account connected first when there are several", async () => {
     const { db, close } = createTestDb();
     try {
-      await seedGithubGrant(db, { login: "octocat" }, "conn-github-1");
-      await seedGithubGrant(db, { login: "hubot" }, "conn-github-2", "github_app");
+      await seedGithubGrant(db, { handle: "octocat" }, "conn-github-1");
+      await seedGithubGrant(db, { handle: "hubot" }, "conn-github-2", "github_app");
       expect(await githubCommitterIdentity(db)).toMatchObject({ name: "octocat" });
     } finally {
       close();
