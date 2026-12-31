@@ -1,7 +1,7 @@
 // A connection's grant, as a value. Vocabulary: docs/design/connections.md.
 //
 // Invariants the store and tests hold:
-//  1. Runtime never reads inside `material`, only the envelope (`expiresAt`, kind).
+//  1. Runtime never reads inside `material`, only the envelope (`expiresAt`, `scopes`, kind).
 //  2. Rehydration needs code, never the guardian: a persisted credential and
 //     its descriptor give a live capability at boot.
 //  3. A grant records outcomes only: no step or flow state, no scheme-specific
@@ -12,10 +12,12 @@
 
 import type { GrantState, ProfileRecord, SecretRecord } from "./types.js";
 
-/** The persisted form of a `Credential`: the secret record, verbatim. */
+/** The persisted form of a `Credential`: the secret record, verbatim, beside
+ *  what the runtime reads of it. */
 export interface PersistedCredential {
   material: { kind: "inline"; record: SecretRecord };
   expiresAt: Date | "never";
+  scopes?: readonly string[];
 }
 
 /** The account a grant reaches: its platform and the platform's own id for it,

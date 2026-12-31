@@ -316,12 +316,12 @@ describe("GET /connections", () => {
         "google",
         undefined,
         "user",
-        { material: { accessToken: "t" }, expiresAt: "never" },
         {
-          subject: "yu",
-          email: "yu@example.com",
+          material: { accessToken: "t" },
+          expiresAt: "never",
           scopes: allowed.map((each) => `https://www.googleapis.com/auth/${each}`),
         },
+        { subject: "yu", email: "yu@example.com" },
       );
     const app = makeApp(registry);
     const account = async () => {

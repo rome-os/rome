@@ -62,13 +62,13 @@ function setup(
         connectionKind: "google",
         createdAt: MADE,
         state: () => connection.state,
+        scopes: options.scopes ?? ["read"],
         act: { pull: { read, address: async () => options.address ?? ME } },
       },
     ],
     getDescriptor: () => ({
       adapter: { pulls: { granted: (s: string[]) => s.includes("read") } },
     }),
-    grantOf: async () => ({ profile: { scopes: options.scopes ?? ["read"] } }),
   };
   const collect = (each = event()) =>
     collectMail(
@@ -223,7 +223,7 @@ describe("mail collection", () => {
             state,
             // Made anew each time, as the registry does.
             get act() {
-              return { pull: { read, address } };
+              return state() === "working" ? { pull: { read, address } } : null;
             },
           },
         };
@@ -238,9 +238,6 @@ describe("mail collection", () => {
             connections: {
               all: () => both.map(({ connection }) => connection),
               getDescriptor: () => ({ adapter: { pulls: { granted: () => true } } }),
-              grantOf: async (id: string) => ({
-                profile: id === "google-2" && states.work !== "working" ? {} : { scopes: [] },
-              }),
             } as never,
             following: { followed: async () => true, send: async () => 1 } as never,
           },

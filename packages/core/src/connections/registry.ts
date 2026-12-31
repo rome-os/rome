@@ -135,7 +135,8 @@ function defaultSleep(ms: number): Promise<void> {
 
 /** Rehydrate a live Credential from a persisted envelope. */
 function fromPersisted(persisted: PersistedCredential): Credential {
-  return { material: persisted.material.record, expiresAt: persisted.expiresAt };
+  const { material, expiresAt, scopes } = persisted;
+  return { material: material.record, expiresAt, ...(scopes && { scopes }) };
 }
 
 type IngressHandler = Parameters<RuntimeKit["registerIngress"]>[0];
@@ -1020,6 +1021,7 @@ class ConnectionImpl implements Connection {
   /** The grant held, which the capabilities' own state belongs to. */
   private grantEpoch: string | null = null;
   profile: ProfileRecord = {};
+  scopes: readonly string[] | undefined;
   /** Those waiting for the disconnect running to be deleted. */
   private ending: Waiters<DisconnectOutcome> | undefined;
   /** How many times the disconnect running has started. */
@@ -1090,6 +1092,7 @@ class ConnectionImpl implements Connection {
    *  connect() (no grant held) and at load(). */
   hydrate(rec: GrantValue): void {
     this.profile = rec.profile ?? {};
+    this.scopes = rec.credential?.scopes;
     if (rec.state === "authorized" && rec.credential) {
       // An expired credential loads as it is: load reads only the store, and
       // the renewal pass that starts at boot renews it.
@@ -1191,6 +1194,7 @@ class ConnectionImpl implements Connection {
           this.cred = credential;
           this.grantEpoch = grant.grantEpoch ?? null;
           this.profile = grant.profile ?? {};
+          this.scopes = credential.scopes;
         },
       },
     );
@@ -1277,6 +1281,7 @@ class ConnectionImpl implements Connection {
           const now = this.registry.now();
           await this.replaceGrant((current) => renewedGrant(current, outcome.credential, now));
           this.cred = outcome.credential;
+          this.scopes = outcome.credential.scopes ?? this.scopes;
         },
         "save-broken": async () => {
           const reason = `renewal refused: ${outcome.answer === "refused" ? outcome.reason : ""}`;

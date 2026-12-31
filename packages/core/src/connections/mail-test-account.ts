@@ -26,8 +26,8 @@ export async function mailAccount(
     kind,
     undefined,
     "user",
-    { material: { accessToken: "test-token" }, expiresAt: "never" },
-    { subject: "me", email: "guardian@example.com", scopes },
+    { material: { accessToken: "test-token" }, expiresAt: "never", scopes },
+    { subject: "me", email: "guardian@example.com" },
   );
   const accounts = heldConnections(registry);
   const connections = new RomeConnections({

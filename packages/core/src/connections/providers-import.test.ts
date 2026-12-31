@@ -92,10 +92,10 @@ describe("credentialFromBundle", () => {
 });
 
 describe("grantProfileFromBundle", () => {
-  it("github: identity fields + scopes", () => {
+  it("github: identity fields", () => {
     const profile = grantProfileFromBundle(
       "github",
-      { accessToken: "gho", scope: ["repo", "read:user"] },
+      { accessToken: "gho" },
       {
         subject: "42",
         login: "octocat",
@@ -110,7 +110,6 @@ describe("grantProfileFromBundle", () => {
       displayName: "Octo Cat",
       email: "o@example.com",
       avatarUrl: "https://a/o.png",
-      scopes: ["repo", "read:user"],
     });
   });
 
@@ -134,7 +133,6 @@ describe("grantProfileFromBundle", () => {
       login: "acme.myshopify.com",
       displayName: "Acme Goods",
       email: "owner@example.com",
-      scopes: ["read_products"],
     });
     expect(credentialFromBundle(bundle)).toEqual({
       material: {
@@ -143,6 +141,7 @@ describe("grantProfileFromBundle", () => {
         expiresAt: "2026-10-21T04:00:00.000Z",
       },
       expiresAt: new Date("2026-10-21T04:00:00.000Z"),
+      scopes: ["read_products"],
     });
   });
 
@@ -156,7 +155,7 @@ describe("grantProfileFromBundle", () => {
     );
   });
 
-  it("omits empty identity fields and empty scopes — sparse but typed", () => {
+  it("omits empty identity fields — sparse but typed", () => {
     expect(grantProfileFromBundle("github", { accessToken: "gho" }, {})).toEqual({});
     expect(
       grantProfileFromBundle("github", { accessToken: "gho" }, { login: "", email: null }),
@@ -169,7 +168,7 @@ describe("grantProfileFromBundle", () => {
       { accessToken: "ya29", scope: ["email"] },
       { email: "u@g.com" },
     );
-    expect(Object.keys(profile).sort()).toEqual(["email", "scopes"]);
+    expect(Object.keys(profile)).toEqual(["email"]);
   });
 
   it("rejects a raw payload whose values fail the service schema — nothing is coerced", () => {
@@ -207,11 +206,8 @@ describe("importProviderBundle records the grant profile", () => {
     );
     const rec = await grantProfile(registry, "github");
     expect(rec?.state).toBe("authorized");
-    expect(rec?.profile).toEqual({
-      login: "ada",
-      email: "ada@example.com",
-      scopes: ["repo"],
-    });
+    expect(rec?.profile).toEqual({ login: "ada", email: "ada@example.com" });
+    expect(rec?.credential?.scopes).toEqual(["repo"]);
   });
 
   it("records no profile on the boot path (no account supplied)", async () => {
@@ -241,9 +237,11 @@ describe("importProviderBundle records the grant profile", () => {
       subject: "42",
       login: "new",
       email: "new@example.com",
+    });
+    expect(rec?.credential).toMatchObject({
+      material: { kind: "inline", record: { accessToken: "gho_2" } },
       scopes: ["repo", "gist"],
     });
-    expect(rec?.credential?.material).toEqual({ kind: "inline", record: { accessToken: "gho_2" } });
   });
 
   it("refreshes the profile on fix even when the token is byte-identical", async () => {
@@ -267,8 +265,8 @@ describe("importProviderBundle records the grant profile", () => {
       subject: "42",
       login: "after",
       email: "after@example.com",
-      scopes: ["repo", "gist"],
     });
+    expect(rec?.credential?.scopes).toEqual(["repo", "gist"]);
   });
 
   it("keeps the profile of the grant that degraded — no wipe on degrade", async () => {
@@ -293,7 +291,8 @@ describe("importProviderBundle records the grant profile", () => {
     expect(registry2.find("google")[0].auth.grants().user).toBe("degraded");
     // The degrade wrote state + reason only — the profile is untouched.
     const rec = await grantProfile(registry2, "google");
-    expect(rec?.profile).toEqual({ displayName: "u", email: "u@g.com", scopes: ["email"] });
+    expect(rec?.profile).toEqual({ displayName: "u", email: "u@g.com" });
+    expect(rec?.credential?.scopes).toEqual(["email"]);
   });
 });
 

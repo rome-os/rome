@@ -139,14 +139,15 @@ describe("POST /oauth/redeem — ledger-only provider write path", () => {
     expect(conn).toBeDefined();
     expect(conn.auth.grants().user).toBe("authorized");
     const grant = await registry.grantOf(conn.id);
-    expect(grant?.profile).toMatchObject({ login: "octocat", scopes: ["repo", "read:org"] });
+    expect(grant?.profile).toEqual({ login: "octocat" });
+    expect(grant?.credential?.scopes).toEqual(["repo", "read:org"]);
     // Custody ran off the grant transition (not the route), driven by the grant's
     // secret material + non-secret profile.
     expect(syncProviderTokenFile).toHaveBeenCalledWith("github", { accessToken: "gho_redeemed" });
     expect(syncGithubShellIntegrationForProvider).toHaveBeenCalledWith(
       "github",
       { accessToken: "gho_redeemed" },
-      { login: "octocat", scopes: ["repo", "read:org"] },
+      { login: "octocat" },
     );
     // Only github was minted.
     expect(registry.find("google")).toHaveLength(0);

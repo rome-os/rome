@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { Action } from "../apps/actions/types.js";
-import { GMAIL_READ_SCOPE } from "./gmail/api.js";
 import { MAIL_READ_ACTION, MAIL_SEARCH_ACTION, registerMailActions } from "./mail-search.js";
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import type { ConnectionRegistry } from "./registry.js";
@@ -126,7 +125,7 @@ function run(name: string, args: Record<string, unknown>) {
       label: kind === "google" ? "Gmail" : "Outlook",
       adapter: { pulls: { granted: () => true } },
     }),
-    grantOf: async () => ({ profile: { email: "Me@x.io", scopes: [GMAIL_READ_SCOPE] } }),
+    grantOf: async () => ({ profile: { email: "Me@x.io" } }),
   } as unknown as ConnectionRegistry);
   return actions.get(name)!.execute(args);
 }

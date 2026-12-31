@@ -63,8 +63,7 @@ export async function pullOf(connections: PullConnections, id: string): Promise<
   const connection = connections.all().find((each) => each.id === id);
   if (!connection) return null;
   const pulls = pullsOf(connections, connection.connectionKind);
-  const scopes = (await connections.grantOf(connection.id))?.profile?.scopes;
-  return Array.isArray(scopes) && pulls?.granted(scopes) ? (connection.act?.pull ?? null) : null;
+  return pulls?.granted(connection.scopes ?? []) ? (connection.act?.pull ?? null) : null;
 }
 
 /** Every connected account whose kind can pull, one that needs reconnecting too. */

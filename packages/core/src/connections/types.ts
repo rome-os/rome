@@ -104,6 +104,9 @@ export interface AuthState {
 export interface Credential {
   material: SecretRecord;
   expiresAt: Date | "never";
+  /** What the sign-in allowed, for a service that says. A renewal that says
+   *  none leaves them as they were. */
+  scopes?: readonly string[];
 }
 
 /**
@@ -112,7 +115,7 @@ export interface Credential {
  * with the connection kind's own schema and maps the parsed plain data through the
  * connection kind's pure display function — the returned display object is what
  * satisfies this readonly interface. Kind-specific values that generic
- * readers can't render (scopes, workspace ids) stay on the parsed profile for
+ * readers can't render (workspace ids) stay on the parsed profile for
  * owner-side readers; they never widen this surface.
  */
 export interface ProfileDisplay {
@@ -172,6 +175,8 @@ export interface Connection {
   readonly label: string;
   /** What its grant says of the account it reaches. Kept while broken. */
   readonly profile: ProfileRecord;
+  /** What its sign-in allowed, for a service that says. Kept while broken. */
+  readonly scopes?: readonly string[];
   /** When it was made. A disconnect ends it, and connecting again makes another. */
   readonly createdAt: Date;
   readonly auth: AuthState;

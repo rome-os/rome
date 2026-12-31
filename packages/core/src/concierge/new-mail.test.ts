@@ -45,7 +45,6 @@ function setup(...followed: FollowedMailbox[]) {
             : undefined,
         })),
       getDescriptor: () => ({ adapter: { pulls: { granted: () => true } } }),
-      grantOf: async () => ({ profile: { scopes: [] } }),
     } as never,
     relayUrl: async () => "https://relay.test",
   });
