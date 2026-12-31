@@ -94,7 +94,7 @@ describe("Feishu document access through the App gateway", () => {
         input: { documentId: "DocumentA" },
       };
       expect((await h.broker.forApp("app-a").list()).connections).toEqual([
-        expect.objectContaining({ connectionId: bot.id, identity: "account" }),
+        expect.objectContaining({ connectionId: bot.id, identity: "app" }),
       ]);
       for (const appId of ["app-a", "app-b"]) {
         expect(await h.broker.forApp(appId).invoke(input)).toMatchObject({

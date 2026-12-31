@@ -467,7 +467,7 @@ export function appAccessibleOperations(
 
 /** What an App is told a connection's one identity is called. An App may have kept another
  *  name from an earlier Rome, so whatever name it sends means this one. */
-const IDENTITY = "account";
+const IDENTITY = "app";
 
 function summary(connection: Connection) {
   return {
