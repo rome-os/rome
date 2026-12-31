@@ -93,13 +93,13 @@ export function savedDatabase(rows: Rows = readJson("./saved.json")): {
 }
 
 /** Rome started over `db`, with a stand-in for each platform. */
-export async function started(db: DrizzleDb) {
-  const world = connectionsWorld(db, SAVED_CASES);
+export async function started(db: DrizzleDb, cases = SAVED_CASES, adapterOf = remoteMcp) {
+  const world = connectionsWorld(db, cases);
   const added = new RomeAddedServices({
     db,
     registry: world.registry,
     access: {
-      adapterOf: remoteMcp,
+      adapterOf,
       signIn: () => {
         throw new Error("no service is added here");
       },
@@ -126,11 +126,11 @@ export async function answers(db: DrizzleDb) {
       connections.map((each) => [each.id ?? each.connectionKind, each]),
     ),
     header: await world.header(new ChannelRecordsRepository(db, accountLinkOf(world.registry))),
-    /** By connection, the account as a call names it, and its tools. */
+    /** By connection, the account as a call names it, what it granted, and its tools. */
     accounts: Object.fromEntries(
-      held.map(({ connectionId, service, account, tools }) => [
+      held.map(({ connectionId, service, account, scopes, tools }) => [
         connectionId,
-        { service, account, tools: tools.map(({ name }) => name) },
+        { service, account, scopes, tools: tools.map(({ name }) => name) },
       ]),
     ),
     /** What each routine calls, and the connection its account and its trigger's reach. */
