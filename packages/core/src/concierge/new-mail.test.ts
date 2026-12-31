@@ -40,11 +40,11 @@ function setup(...followed: FollowedMailbox[]) {
         accounts.map(({ account, working }, i) => ({
           id: `c${i + 1}`,
           connectionKind: "google",
-          act: working
-            ? { pull: { address: async () => addresses[`c${i + 1}`] ?? account } }
-            : undefined,
+          mail: {
+            open: () =>
+              working ? { address: async () => addresses[`c${i + 1}`] ?? account } : null,
+          },
         })),
-      getDescriptor: () => ({ adapter: { pulls: { granted: () => true } } }),
     } as never,
     relayUrl: async () => "https://relay.test",
   });

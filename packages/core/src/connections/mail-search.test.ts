@@ -1,13 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import type { Action } from "../apps/actions/types.js";
+import { settled } from "./actor/messaging-client.js";
+import { gmailReader } from "./gmail/adapter.js";
+import { GMAIL_READ_SCOPE } from "./gmail/api.js";
+import { type MailReader, pullFrom } from "./mail-reader.js";
 import { MAIL_READ_ACTION, MAIL_SEARCH_ACTION, registerMailActions } from "./mail-search.js";
+import { oauthKindOf } from "./oauth/descriptor.js";
 import { oauthDescriptor } from "./oauth/test-descriptor.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { Act } from "./types.js";
 import { acting } from "./test-fixtures.js";
 
 const HOUR = 3_600_000;
-const credential = { material: { accessToken: "test-token" }, expiresAt: "never" as const };
+const credential = {
+  material: { accessToken: "test-token" },
+  expiresAt: "never" as const,
+  scopes: [GMAIL_READ_SCOPE, "Mail.Read"],
+};
 
 let gmailId = "";
 let gmailAct: Act;
@@ -77,7 +86,7 @@ beforeEach(() => {
     oauthDescriptor("google").adapter!.createClient(
       "https://gmail.googleapis.com",
       credential,
-      "c1",
+      gmailId,
     ),
   );
   broken = [];
@@ -93,37 +102,36 @@ afterEach(() => {
   rs.unstubAllGlobals();
 });
 
+const opened = (reader: MailReader, connection: string) =>
+  pullFrom(reader.open({ connection, credential })!, settled);
+
 function run(name: string, args: Record<string, unknown>) {
   const actions = new Map<string, Action>();
   const connections = [
     {
       id: gmailId,
       connectionKind: "google",
-      act: gmailAct,
+      reader: oauthKindOf("google").mailReader!,
     },
     {
       id: "outlook",
       connectionKind: "microsoft",
-      act: acting(
-        oauthDescriptor("microsoft").adapter!.createClient(
-          "https://graph.microsoft.com",
-          credential,
-          "c1",
-        ),
-      ),
+      reader: oauthKindOf("microsoft").mailReader!,
     },
   ]
     .filter(({ connectionKind }) => !missing.includes(connectionKind))
-    .map((connection) =>
-      broken.includes(connection.connectionKind)
-        ? { ...connection, act: null, state: () => "broken" }
-        : { ...connection, state: () => "working" },
-    );
+    .map(({ reader, ...connection }) => {
+      const isBroken = broken.includes(connection.connectionKind);
+      return {
+        ...connection,
+        state: () => (isBroken ? "broken" : "working"),
+        mail: { open: () => (isBroken ? null : opened(reader, connection.id)) },
+      };
+    });
   registerMailActions({ register: (action) => void actions.set(action.config.name, action) }, {
     all: () => connections,
     getDescriptor: (kind: string) => ({
       label: kind === "google" ? "Gmail" : "Outlook",
-      adapter: { pulls: { granted: () => true } },
     }),
     grantOf: async () => ({ profile: { email: "Me@x.io" } }),
   } as unknown as ConnectionRegistry);
@@ -192,7 +200,7 @@ describe("mail search", () => {
     // Each full thread costs 120 of the 4,000 units.
     for (let read = 0; read < 34; read++)
       await gmailAct.callTool!("read", { path: "/gmail/v1/users/me/threads/t" });
-    expect(gmailAct.pull!.backgroundWaitMs!(1)).toBeGreaterThan(0);
+    expect(opened(gmailReader, gmailId).backgroundWaitMs!(1)).toBeGreaterThan(0);
     const [mailbox] = await search({ connectionId: gmailId, words: "hey" });
     expect(mailbox?.mails).toHaveLength(3);
   });

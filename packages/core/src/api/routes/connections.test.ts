@@ -580,6 +580,8 @@ describe("GET /connections", () => {
       for (const provider of ["github", "google"]) {
         registry.register({
           connectionKind: provider,
+          agentSummary: "A service for tests.",
+          needsRomeCloud: true,
           grant: "user",
           auth: pasted(),
           capabilities: {},
@@ -601,6 +603,8 @@ describe("GET /connections", () => {
     const registry = new ConnectionRegistry({ repository: makeLedger() });
     registry.register({
       connectionKind: "line",
+      agentSummary: "A service for tests.",
+      needsRomeCloud: false,
       grant: "bot",
       auth: pasted(),
       capabilities: {},
@@ -623,6 +627,8 @@ describe("GET /connections", () => {
     for (const connectionKind of ["github", "telegram"]) {
       registry.register({
         connectionKind,
+        agentSummary: "A service for tests.",
+        needsRomeCloud: false,
         grant: "bot",
         auth: pasted(),
         capabilities: {},
@@ -647,6 +653,8 @@ describe("GET /connections", () => {
       const registry = new ConnectionRegistry({ repository: makeLedger() });
       registry.register({
         connectionKind: "github",
+        agentSummary: "A service for tests.",
+        needsRomeCloud: true,
         grant: "user",
         auth: pasted(),
         capabilities: {},

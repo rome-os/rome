@@ -104,7 +104,7 @@ export interface SetupView {
   links?: SetupViewLink[];
   steps?: SetupViewStep[];
   /** A QR code for the guardian to scan, as a `data:` image URL. First-class
-   *  because QR grant recurs across connection kinds (WhatsApp, Feishu): the server
+   *  because several connection kinds grant by QR code: the server
    *  renders the image once and every surface — dashboard `<img>`, a chat
    *  message — presents it without its own QR encoder. The raw content string
    *  rides along in `links` so a surface that prefers a tappable link has it. */
@@ -230,8 +230,8 @@ export interface SetupCommitted {
 }
 
 /** A connect signed in as the account that gave Rome the access: the account
- *  the connection reaches is the one that connected it, as for a signed-in
- *  WhatsApp or Telegram account, and unlike a bot or an app. */
+ *  the connection reaches is the one that connected it, as for a person's
+ *  own signed-in account, and unlike a bot or an app. */
 export interface OwnAccountConnect {
   /** The platform of the connection's kind. */
   platform: string;

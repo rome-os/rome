@@ -13,7 +13,7 @@ export function actOf(
   guard: <A>(call: () => Promise<A>) => Promise<A>,
   following: <A, E>(follow: Effect.Effect<A, E>) => Effect.Effect<A, E> = (follow) => follow,
 ): Act {
-  const { pull, callTool, listTools, followEvents } = actor;
+  const { callTool, listTools, followEvents } = actor;
   return {
     invoke: (call) =>
       guard(() =>
@@ -26,15 +26,5 @@ export function actOf(
       : {}),
     ...(followEvents ? { followEvents: (ask) => following(followEvents(ask)) } : {}),
     ...(listTools ? { listTools: (signal) => guard(() => settled(listTools(), signal)) } : {}),
-    ...(pull
-      ? {
-          pull: {
-            address: (signal) => guard(() => settled(pull.address(), signal)),
-            list: ({ signal, ...ask }) => guard(() => settled(pull.list(ask), signal)),
-            read: (ids, signal, opts) => guard(() => settled(pull.read(ids, opts), signal)),
-            ...(pull.backgroundWaitMs ? { backgroundWaitMs: pull.backgroundWaitMs } : {}),
-          },
-        }
-      : {}),
   };
 }

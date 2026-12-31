@@ -895,6 +895,8 @@ async function main() {
   // Rome's accounts, by the platform and the platform's id, and the
   // connections that reach them.
   let mailCollectionChanged = () => {};
+  /** Mailboxes whose sign-in is being saved. They can be read once that has unlocked them. */
+  const mailToOpen = new Set<string>();
   let keepOnlyAccount: (
     tx: DrizzleTx,
     added: { id: string; connectionKind: string; platform?: string },
@@ -905,8 +907,8 @@ async function main() {
     onEvent: (tx, event) => {
       const { connection } = event;
       if (connection.connectionKind === "google" || connection.connectionKind === "microsoft") {
-        if (event.kind === "connected" || event.kind === "fixed" || event.kind === "disconnected")
-          queueMicrotask(() => mailCollectionChanged());
+        if (event.kind === "disconnected") queueMicrotask(() => mailCollectionChanged());
+        if (event.kind === "connected" || event.kind === "fixed") mailToOpen.add(connection.id);
       }
       switch (event.kind) {
         case "connected": {
@@ -2520,7 +2522,7 @@ async function main() {
     repository: new ConciergeBriefsRepository(db),
     mail: new ConciergeFollowItemsRepository(db),
     mailboxes: () => pullSourcesOf(connectionRegistry),
-    pull: (connectionId) => pullOf(connectionRegistry, connectionId),
+    pull: async (connectionId) => pullOf(connectionRegistry, connectionId),
     timezone: ownerTimezone,
     connections: () =>
       listConnectionViews({
@@ -2594,6 +2596,9 @@ async function main() {
       .refresh()
       .catch((error: unknown) => log.warn("mailbox change not taken up", { error }));
   };
+  connectionRegistry.onUnlocked("act", ({ id }) => {
+    if (mailToOpen.delete(id)) mailCollectionChanged();
+  });
 
   await briefs.apply();
 

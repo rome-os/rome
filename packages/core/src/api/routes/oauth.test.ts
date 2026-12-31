@@ -32,7 +32,8 @@ const {
 rs.mock("../../connections/oauth/rome-cloud-oauth.js", () => ({
   redeemRomeCloudOAuthHandoff,
   createRomeCloudOAuthStartRedirect: rs.fn(),
-  createRomeCloudOAuthStartUrl: rs.fn(() => ({ connectUrl: "", available: true })),
+  createRomeCloudOAuthStartUrl: rs.fn(() => ""),
+  romeCloudUnavailableReason: rs.fn(() => null),
 }));
 rs.mock("../../connections/oauth/provider-token-files.js", () => ({
   syncOtherGithubTokenFiles: rs.fn(async () => {}),

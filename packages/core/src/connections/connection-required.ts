@@ -2,13 +2,13 @@
 // connected, or its connection no longer works: `connection_required` with a
 // JSON object an agent, and later Rome itself, can read the same way whatever
 // the service. It follows the action's own error code, which the callers that
-// match on it keep reading (`gmail_not_connected:`, `outlook_connection_broken:`):
+// match on it keep reading (`docs_not_connected:`, `docs_connection_broken:`):
 //
-//   gmail_not_connected: connection_required {"kind":"google","service":"Gmail","state":"not_connected","connect":"connect_service"} Gmail is not connected. …
+//   docs_not_connected: connection_required {"kind":"docs","service":"Docs","state":"not_connected","connect":"connect_service"} Docs is not connected. …
 //
 // The `<connections>` header an agent reads is a hint from the start of its
 // turn; this answer is what counts (docs/design/connections.md, Connection required).
-// The Connector app writes the same form for its Composio toolkits.
+// The Connector app writes the same form for its toolkits.
 
 export const CONNECTION_REQUIRED = "connection_required";
 
@@ -23,7 +23,7 @@ export interface ConnectionRequired {
   /**
    * How it gets connected: `connect_service` shows a card, `settings` is the
    * guardian's step in Settings → Connections, `connector_connect` is
-   * `connector:connector_connect` for a Composio toolkit.
+   * `connector:connector_connect` for a connector toolkit.
    */
   connect: "connect_service" | "settings" | "connector_connect";
 }

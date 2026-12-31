@@ -18,7 +18,7 @@ export interface KindMount {
   installations?: () => Promise<Array<{ id: string; name: string }>>;
 }
 
-/** A community an official app of Rome is in now, such as a Discord server,
+/** A community an official app of Rome is in now, such as a server,
  *  by its installation, and whether someone trusts it. */
 export interface ListedCommunity {
   installationId: string;

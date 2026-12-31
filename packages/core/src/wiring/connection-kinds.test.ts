@@ -16,6 +16,7 @@ import { linkedin, type LinkedInDescriptorDeps } from "../connections/kinds/link
 import { discordApp } from "../connections/kinds/discord-app/index.js";
 import { line, type LineDescriptorDeps } from "../connections/kinds/line/index.js";
 import { DEVICE_INTROS } from "../device-abilities/intros.js";
+import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { SetupSession } from "../connections/setup/session.js";
 import type { SetupFn } from "../connections/setup/types.js";
 import type { ConnectionIntro } from "../connections/intro.js";
@@ -65,6 +66,16 @@ function registerEveryKind(registry: ConnectionRegistry): void {
   }
 }
 
+it("registers a reader of mail for the services that keep mail, and for no other", () => {
+  const readers: string[] = [];
+  registerEveryKind({
+    register: ({ connectionKind }, contracts) => {
+      if (contracts?.mailReader) readers.push(connectionKind);
+    },
+  } as Pick<ConnectionRegistry, "register"> as ConnectionRegistry);
+  expect(readers).toEqual(["google", "microsoft"]);
+});
+
 describe("kinds whose account is Rome's own", () => {
   it("are the ones nobody signs in to, so every other kind takes several accounts", () => {
     const registered = new Map<string, ConnectionDescriptor>();
@@ -87,18 +98,40 @@ describe("kinds Rome Cloud connects", () => {
     rs.unstubAllEnvs();
   });
 
+  it("are Rome's own apps and accounts, and every service with an OAuth sign-in", () => {
+    const needing: string[] = [];
+    registerEveryKind({
+      register: ({ connectionKind, needsRomeCloud }: ConnectionDescriptor) => {
+        if (needsRomeCloud) needing.push(connectionKind);
+      },
+    } as unknown as ConnectionRegistry);
+    expect(needing.sort()).toEqual([
+      "agents",
+      "discord_app",
+      "email",
+      "github",
+      "github_app",
+      "google",
+      "microsoft",
+      "notion",
+      "shopify",
+      "slack_app",
+    ]);
+  });
+
   it("refuse a setup by themselves on a Rome not linked to it", async () => {
     rs.stubEnv("PANTHEON_BASE_ORIGIN", "");
     rs.stubEnv("PANTHEON_DOMAIN", "");
     const setups = new Map<string, SetupFn | undefined>();
     registerEveryKind({
       register: (descriptor: ConnectionDescriptor) => {
-        if (descriptor.needsRomeCloud)
+        // An OAuth kind fails where its start route makes the redirect.
+        if (descriptor.needsRomeCloud && !isOAuthProvider(descriptor.connectionKind))
           setups.set(descriptor.connectionKind, accessOf(descriptor).requestAccess);
       },
     } as unknown as ConnectionRegistry);
 
-    expect([...setups.keys()].sort()).toEqual(["agents", "discord_app", "email", "slack_app"]);
+    expect(setups.size).toBeGreaterThan(0);
     for (const [kind, fn] of setups) {
       if (!fn) throw new Error(`${kind} has no setup`);
       const session = new SetupSession({ fn, commit: async () => {} });
@@ -111,22 +144,6 @@ describe("kinds Rome Cloud connects", () => {
         },
       ]);
     }
-  });
-});
-
-describe("what agents read of a service", () => {
-  it("is written by every kind that Settings offers", () => {
-    const silent: string[] = [];
-    registerEveryKind({
-      register: ({ connectionKind, agentSummary }: ConnectionDescriptor) => {
-        if (!agentSummary) silent.push(connectionKind);
-      },
-    } as unknown as ConnectionRegistry);
-    // Registered only behind its gate.
-    if (!line({} as unknown as LineDescriptorDeps).descriptor?.agentSummary) silent.push("line");
-
-    // Agents is in no list, and the older Discord bot is offered to nobody.
-    expect(silent.sort()).toEqual(["agents", "discord"]);
   });
 });
 

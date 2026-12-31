@@ -1,6 +1,7 @@
 import { describe, expect, it, rs } from "@rstest/core";
 import { Effect } from "effect";
-import { actOf } from "../actor/act.js";
+import { settled } from "../actor/messaging-client.js";
+import { pullFrom } from "../mail-reader.js";
 import { PullFailed, PullOverLimit } from "../pull.js";
 import { gmailPull } from "./pull.js";
 import { GmailUsage } from "./usage.js";
@@ -34,7 +35,7 @@ function pullWith(
     read: (path, query) => answer(path, query as Query),
     usage: new GmailUsage(),
   });
-  return actOf({ pull }, (call) => call()).pull!;
+  return pullFrom(pull, settled);
 }
 
 function pullOf(answers: Record<string, unknown>) {
