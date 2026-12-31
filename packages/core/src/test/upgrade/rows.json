@@ -1,0 +1,799 @@
+{
+ "connections": [
+  {
+   "id": "agents-first",
+   "connection_kind": "agents",
+   "label": "agents",
+   "created_at": 1798695777
+  },
+  {
+   "id": "discord-first",
+   "connection_kind": "discord",
+   "label": "discord",
+   "created_at": 1798695777
+  },
+  {
+   "id": "discord-second",
+   "connection_kind": "discord",
+   "label": "discord",
+   "created_at": 1798695777
+  },
+  {
+   "id": "discord_app-first",
+   "connection_kind": "discord_app",
+   "label": "discord_app",
+   "created_at": 1798695777
+  },
+  {
+   "id": "email-first",
+   "connection_kind": "email",
+   "label": "email",
+   "created_at": 1798695777
+  },
+  {
+   "id": "feishu-first",
+   "connection_kind": "feishu",
+   "label": "feishu",
+   "created_at": 1798695777
+  },
+  {
+   "id": "feishu-second",
+   "connection_kind": "feishu",
+   "label": "feishu",
+   "created_at": 1798695777
+  },
+  {
+   "id": "github-first",
+   "connection_kind": "github",
+   "label": "github",
+   "created_at": 1798695777
+  },
+  {
+   "id": "github-second",
+   "connection_kind": "github",
+   "label": "github",
+   "created_at": 1798695777
+  },
+  {
+   "id": "github_app-first",
+   "connection_kind": "github_app",
+   "label": "github_app",
+   "created_at": 1798695777
+  },
+  {
+   "id": "github_app-second",
+   "connection_kind": "github_app",
+   "label": "github_app",
+   "created_at": 1798695777
+  },
+  {
+   "id": "google-first",
+   "connection_kind": "google",
+   "label": "google",
+   "created_at": 1798695777
+  },
+  {
+   "id": "google-second",
+   "connection_kind": "google",
+   "label": "google",
+   "created_at": 1798695777
+  },
+  {
+   "id": "line-first",
+   "connection_kind": "line",
+   "label": "line",
+   "created_at": 1798695777
+  },
+  {
+   "id": "line-second",
+   "connection_kind": "line",
+   "label": "line",
+   "created_at": 1798695777
+  },
+  {
+   "id": "linkedin-first",
+   "connection_kind": "linkedin",
+   "label": "linkedin",
+   "created_at": 1798695777
+  },
+  {
+   "id": "linkedin-second",
+   "connection_kind": "linkedin",
+   "label": "linkedin",
+   "created_at": 1798695777
+  },
+  {
+   "id": "microsoft-first",
+   "connection_kind": "microsoft",
+   "label": "microsoft",
+   "created_at": 1798695777
+  },
+  {
+   "id": "microsoft-second",
+   "connection_kind": "microsoft",
+   "label": "microsoft",
+   "created_at": 1798695777
+  },
+  {
+   "id": "notion-first",
+   "connection_kind": "notion",
+   "label": "notion",
+   "created_at": 1798695777
+  },
+  {
+   "id": "notion-second",
+   "connection_kind": "notion",
+   "label": "notion",
+   "created_at": 1798695777
+  },
+  {
+   "id": "shopify-first",
+   "connection_kind": "shopify",
+   "label": "shopify",
+   "created_at": 1798695777
+  },
+  {
+   "id": "shopify-second",
+   "connection_kind": "shopify",
+   "label": "shopify",
+   "created_at": 1798695777
+  },
+  {
+   "id": "slack_app-first",
+   "connection_kind": "slack_app",
+   "label": "slack_app",
+   "created_at": 1798695777
+  },
+  {
+   "id": "slack_app-second",
+   "connection_kind": "slack_app",
+   "label": "slack_app",
+   "created_at": 1798695777
+  },
+  {
+   "id": "telegram-first",
+   "connection_kind": "telegram",
+   "label": "telegram",
+   "created_at": 1798695777
+  },
+  {
+   "id": "telegram-second",
+   "connection_kind": "telegram",
+   "label": "telegram",
+   "created_at": 1798695777
+  },
+  {
+   "id": "telegram_user-first",
+   "connection_kind": "telegram_user",
+   "label": "telegram_user",
+   "created_at": 1798695777
+  },
+  {
+   "id": "telegram_user-second",
+   "connection_kind": "telegram_user",
+   "label": "telegram_user",
+   "created_at": 1798695777
+  },
+  {
+   "id": "whatsapp-first",
+   "connection_kind": "whatsapp",
+   "label": "whatsapp",
+   "created_at": 1798695778
+  },
+  {
+   "id": "whatsapp-second",
+   "connection_kind": "whatsapp",
+   "label": "whatsapp",
+   "created_at": 1798695778
+  }
+ ],
+ "connection_grants": [
+  {
+   "custody": "agents-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{}},\"expiresAt\":\"never\"}",
+   "profile": "{\"agentId\":\"id\",\"name\":\"Rome\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "agents",
+   "account_id": "id",
+   "grant_epoch": "1d93b7c9-5e49-412d-97b0-c4fb9d227ef1",
+   "private_state": null
+  },
+  {
+   "custody": "discord-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"token\":\"token-first\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"botId\":\"id-first\",\"botUsername\":\"first_bot\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "discord",
+   "account_id": "id-first",
+   "grant_epoch": "a5d24aa1-0cc3-4afe-97c4-62594fef1666",
+   "private_state": null
+  },
+  {
+   "custody": "discord-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"token\":\"token-second\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"botId\":\"id-second\",\"botUsername\":\"second_bot\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "discord",
+   "account_id": "id-second",
+   "grant_epoch": "7a2732e6-739f-4f0f-b4ef-d8e8c5286492",
+   "private_state": null
+  },
+  {
+   "custody": "discord_app-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"depositKey\":\"key\",\"botId\":\"id\",\"botUsername\":\"Rome\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"botId\":\"id\",\"botUsername\":\"Rome\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "discord",
+   "account_id": "id",
+   "grant_epoch": "f42a5e6f-5e19-4dcc-b4c9-44378db34f81",
+   "private_state": null
+  },
+  {
+   "custody": "email-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"address\":\"rome@example.com\",\"inboundSecret\":\"s\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"address\":\"rome@example.com\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "email",
+   "account_id": "rome@example.com",
+   "grant_epoch": "8aeed3b2-5686-41e2-8f29-175598ab1359",
+   "private_state": null
+  },
+  {
+   "custody": "feishu-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"appId\":\"cli_first\",\"appSecret\":\"secret\",\"domain\":\"feishu\",\"appType\":\"manual\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"appId\":\"cli_first\",\"botName\":\"first bot\",\"domain\":\"feishu\",\"appType\":\"manual\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "feishu",
+   "account_id": "cli_first",
+   "grant_epoch": "e0942837-c9cd-4ead-9d9b-825b7d1e0549",
+   "private_state": null
+  },
+  {
+   "custody": "feishu-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"appId\":\"cli_second\",\"appSecret\":\"secret\",\"domain\":\"feishu\",\"appType\":\"manual\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"appId\":\"cli_second\",\"botName\":\"second bot\",\"domain\":\"feishu\",\"appType\":\"manual\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "feishu",
+   "account_id": "cli_second",
+   "grant_epoch": "1bdf097b-78a3-4a6a-bd1e-7f605bc55467",
+   "private_state": null
+  },
+  {
+   "custody": "github-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"accessToken\":\"token-first\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"subject\":\"id-first\",\"login\":\"first\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "github",
+   "account_id": "id-first",
+   "grant_epoch": "9dc29b6a-34a7-4ae9-a9c0-790ed9a03d6a",
+   "private_state": null
+  },
+  {
+   "custody": "github-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"accessToken\":\"token-second\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"subject\":\"id-second\",\"login\":\"second\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "github",
+   "account_id": "id-second",
+   "grant_epoch": "50276850-4f68-4d7d-8d23-08e4764aaf34",
+   "private_state": null
+  },
+  {
+   "custody": "github_app-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"accessToken\":\"token-first\",\"refreshToken\":\"refresh-first\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"subject\":\"id-app-first\",\"login\":\"app-first\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "github",
+   "account_id": "id-app-first",
+   "grant_epoch": "e4e8935f-fac4-4477-89f7-ecad740a41bf",
+   "private_state": null
+  },
+  {
+   "custody": "github_app-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"accessToken\":\"token-second\",\"refreshToken\":\"refresh-second\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"subject\":\"id-app-second\",\"login\":\"app-second\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "github",
+   "account_id": "id-app-second",
+   "grant_epoch": "6709a5f8-6e9a-4ecc-9686-665b7e39edfa",
+   "private_state": null
+  },
+  {
+   "custody": "google-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"accessToken\":\"token-first\",\"refreshToken\":\"refresh-first\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"subject\":\"id-first\",\"displayName\":\"first\",\"email\":\"first@example.com\",\"scopes\":[\"https://www.googleapis.com/auth/gmail.readonly\",\"https://www.googleapis.com/auth/gmail.send\"]}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "google",
+   "account_id": "id-first",
+   "grant_epoch": "3cf2ee62-a82d-4ddc-891f-98dbb1f57ffb",
+   "private_state": null
+  },
+  {
+   "custody": "google-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"accessToken\":\"token-second\",\"refreshToken\":\"refresh-second\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"subject\":\"id-second\",\"displayName\":\"second\",\"email\":\"second@example.com\",\"scopes\":[\"https://www.googleapis.com/auth/gmail.readonly\"]}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "google",
+   "account_id": "id-second",
+   "grant_epoch": "c78bb7ff-e07e-4aef-b615-c93efc2df64b",
+   "private_state": null
+  },
+  {
+   "custody": "line-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"channelId\":\"first\",\"channelSecret\":\"secret\",\"botUserId\":\"U-first\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"botUserId\":\"U-first\",\"basicId\":\"@first\",\"displayName\":\"Shop\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "line",
+   "account_id": "U-first",
+   "grant_epoch": "cf4a2240-7155-47d8-8f22-321801742994",
+   "private_state": null
+  },
+  {
+   "custody": "line-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"channelId\":\"second\",\"channelSecret\":\"secret\",\"botUserId\":\"U-second\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"botUserId\":\"U-second\",\"basicId\":\"@second\",\"displayName\":\"Shop\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "line",
+   "account_id": "U-second",
+   "grant_epoch": "076d24e1-d55b-44f3-ad11-54d05f46af21",
+   "private_state": null
+  },
+  {
+   "custody": "linkedin-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"custody\":\"server-browser\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"publicId\":\"first\",\"plainId\":\"id-first\",\"displayName\":\"Yu\",\"connectedAt\":\"2026-12-31T05:42:57.846Z\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "linkedin",
+   "account_id": "id-first",
+   "grant_epoch": "9f5bea81-9309-492c-894c-0c7adcd8e849",
+   "private_state": null
+  },
+  {
+   "custody": "linkedin-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"custody\":\"server-browser\",\"browser\":\"ea2d3dee-b301-4588-a43e-1375c9a769a1\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"publicId\":\"second\",\"plainId\":\"id-second\",\"displayName\":\"Yu\",\"connectedAt\":\"2026-12-31T05:42:57.850Z\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "linkedin",
+   "account_id": "id-second",
+   "grant_epoch": "ed586072-5756-4d61-af0f-c98d5ee64558",
+   "private_state": null
+  },
+  {
+   "custody": "microsoft-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"accessToken\":\"token-first\",\"refreshToken\":\"refresh-first\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"subject\":\"id-first\",\"displayName\":\"first\",\"email\":\"first@example.com\",\"scopes\":[\"Mail.Read\",\"Mail.Send\"]}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "microsoft",
+   "account_id": "id-first",
+   "grant_epoch": "89a2994e-67df-4e53-83ee-168ab9786140",
+   "private_state": null
+  },
+  {
+   "custody": "microsoft-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"accessToken\":\"token-second\",\"refreshToken\":\"refresh-second\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"subject\":\"id-second\",\"displayName\":\"second\",\"email\":\"second@example.com\",\"scopes\":[\"Mail.Read\"]}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "microsoft",
+   "account_id": "id-second",
+   "grant_epoch": "538b4882-729b-4e0c-8bf3-f3b21a5af767",
+   "private_state": null
+  },
+  {
+   "custody": "notion-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"accessToken\":\"token-first\",\"refreshToken\":\"refresh-first\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"subject\":\"bot-first\",\"workspaceId\":\"workspace-first\",\"userId\":\"user-first\",\"login\":\"Acme\",\"displayName\":\"Owner\",\"email\":\"first@example.com\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "notion",
+   "account_id": "workspace-first:user-first",
+   "grant_epoch": "e463d22b-0596-4f18-ab16-832c207eaa22",
+   "private_state": null
+  },
+  {
+   "custody": "notion-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"accessToken\":\"token-second\",\"refreshToken\":\"refresh-second\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"subject\":\"bot-second\",\"workspaceId\":\"workspace-second\",\"userId\":\"user-second\",\"login\":\"Acme\",\"displayName\":\"Owner\",\"email\":\"second@example.com\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "notion",
+   "account_id": "workspace-second:user-second",
+   "grant_epoch": "d0232cdc-27d3-4e15-aac2-5a7c918ccb52",
+   "private_state": null
+  },
+  {
+   "custody": "shopify-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"accessToken\":\"token-first\",\"refreshToken\":\"refresh-first\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"subject\":\"first.myshopify.com\",\"login\":\"first.myshopify.com\",\"displayName\":\"first\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "shopify",
+   "account_id": "first.myshopify.com",
+   "grant_epoch": "aa92553a-aa2a-4b64-a42f-99ed0d2bf895",
+   "private_state": null
+  },
+  {
+   "custody": "shopify-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"accessToken\":\"token-second\",\"refreshToken\":\"refresh-second\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"subject\":\"second.myshopify.com\",\"login\":\"second.myshopify.com\",\"displayName\":\"second\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "shopify",
+   "account_id": "second.myshopify.com",
+   "grant_epoch": "57de8e3f-7c35-434c-ac40-51aea0282487",
+   "private_state": null
+  },
+  {
+   "custody": "slack_app-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"teamId\":\"T-first\",\"botUserId\":\"U-first\",\"depositKey\":\"key\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"teamId\":\"T-first\",\"workspaceName\":\"Acme\",\"botUserId\":\"U-first\",\"installerUserId\":\"U-person\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "slack",
+   "account_id": "T-first/U-first",
+   "grant_epoch": "7b9f5d23-4241-4c6e-9491-057d39cc2453",
+   "private_state": null
+  },
+  {
+   "custody": "slack_app-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"teamId\":\"T-second\",\"botUserId\":\"U-second\",\"depositKey\":\"key\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"teamId\":\"T-second\",\"workspaceName\":\"Acme\",\"botUserId\":\"U-second\",\"installerUserId\":\"U-person\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "slack",
+   "account_id": "T-second/U-second",
+   "grant_epoch": "0362826b-e203-48d4-8034-90e31a5b770c",
+   "private_state": null
+  },
+  {
+   "custody": "telegram-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"token\":\"token-first\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"botId\":\"id-first\",\"botUsername\":\"first_bot\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "telegram",
+   "account_id": "id-first",
+   "grant_epoch": "3b8e9897-5fc6-4e16-9362-3e25ea4265c4",
+   "private_state": null
+  },
+  {
+   "custody": "telegram-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"token\":\"token-second\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"botId\":\"id-second\",\"botUsername\":\"second_bot\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "telegram",
+   "account_id": "id-second",
+   "grant_epoch": "5636f27c-1d11-411b-affb-9f58fb852258",
+   "private_state": null
+  },
+  {
+   "custody": "telegram_user-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"apiId\":\"1\",\"apiHash\":\"hash\",\"sessionString\":\"session-first\",\"phoneNumber\":\"+15550000000\",\"userId\":\"user-first\",\"username\":\"@first\",\"displayName\":\"Yu\",\"connectedAt\":\"2026-07-12T00:00:00.000Z\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"userId\":\"user-first\",\"username\":\"@first\",\"displayName\":\"Yu\",\"phoneNumber\":\"+15550000000\",\"connectedAt\":\"2026-07-12T00:00:00.000Z\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "telegram",
+   "account_id": "user-first",
+   "grant_epoch": "bbdb517e-a460-4d8c-8456-48d0bd105c5d",
+   "private_state": null
+  },
+  {
+   "custody": "telegram_user-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"apiId\":\"1\",\"apiHash\":\"hash\",\"sessionString\":\"session-second\",\"phoneNumber\":\"+15550000000\",\"userId\":\"user-second\",\"username\":\"@second\",\"displayName\":\"Yu\",\"connectedAt\":\"2026-07-12T00:00:00.000Z\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"userId\":\"user-second\",\"username\":\"@second\",\"displayName\":\"Yu\",\"phoneNumber\":\"+15550000000\",\"connectedAt\":\"2026-07-12T00:00:00.000Z\"}",
+   "granted_at": 1798695777,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "telegram",
+   "account_id": "user-second",
+   "grant_epoch": "7f371f73-3f04-457b-8441-9bc59de1edba",
+   "private_state": null
+  },
+  {
+   "custody": "whatsapp-first",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"creds\":\"{\\\"noiseKey\\\":{\\\"private\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"SE+UPm+Wy43xUpYHDTVUGIjGxhVQ7RGZy91SNv6UtXo=\\\"},\\\"public\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"Guwk7D4Lo1sLBltqqudGf5w1iPmqdunra5LZhlqTUA0=\\\"}},\\\"pairingEphemeralKeyPair\\\":{\\\"private\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"4NAYcTXWfMLplQ9RTT855zsa0tcj0VQJ7D2zN8l9sU0=\\\"},\\\"public\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"L+0mhjAXo0CeePuqiJX/E/ppwRIrqP+ULh8ngAn2wAU=\\\"}},\\\"signedIdentityKey\\\":{\\\"private\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"gKVNmwt5trAzvrOw7m7rnPPwuNfuv+8O3EV4ScTxR2o=\\\"},\\\"public\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"TcRpHfmD+LgW6YBHk+jpfotLoFCxX54di27JlivGqig=\\\"}},\\\"signedPreKey\\\":{\\\"keyPair\\\":{\\\"private\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"QMlcMfFtKQ+BPa8nFG6LZljSie2rHpm9D9/9yrjjd2E=\\\"},\\\"public\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"loVFf0OT5tTkHYUxK0kdHgZKYwdFtl1R5npD7PQ/tyk=\\\"}},\\\"signature\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"PnQ+Hv3kTubxcVcwo7eiBDWuLXZpWQ1tmFJnaVN9bb23nFQSKgeH1YY/shBPXENXFtOV0IzjCBxuNKyGaVH0ig==\\\"},\\\"keyId\\\":1},\\\"registrationId\\\":120,\\\"advSecretKey\\\":\\\"jfkFyJMjgs6tuJixPL5QHU60U2+5hs4qVXG1Ht91kQU=\\\",\\\"processedHistoryMessages\\\":[],\\\"nextPreKeyId\\\":1,\\\"firstUnuploadedPreKeyId\\\":1,\\\"accountSyncCounter\\\":0,\\\"accountSettings\\\":{\\\"unarchiveChats\\\":false},\\\"registered\\\":false}\",\"keys\":\"{}\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"phoneNumber\":\"15550000001\",\"jid\":\"15550000001@s.whatsapp.net\"}",
+   "granted_at": 1798695778,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "whatsapp",
+   "account_id": "15550000001@s.whatsapp.net",
+   "grant_epoch": "9db88127-2c75-49b7-9ee3-bc279d08123d",
+   "private_state": null
+  },
+  {
+   "custody": "whatsapp-second",
+   "state": "authorized",
+   "credential": "{\"material\":{\"kind\":\"inline\",\"record\":{\"creds\":\"{\\\"noiseKey\\\":{\\\"private\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"GHZCKSgE1dhS8CU3Ql7QHU0xHd0+bfCP/3WGbxI+qFE=\\\"},\\\"public\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"sDl6n6BODBCnBMtC/PfwcLheCd4ZF+b3VN1MEB49Ykw=\\\"}},\\\"pairingEphemeralKeyPair\\\":{\\\"private\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"CDS98oB4p4fbRhRmfW4ydtoG3d3t+OjL3yGw8hV4YW8=\\\"},\\\"public\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"ujtZsv+RY2SwVdm8n4hYYyzBIM41ei1Pjzujf4KwQTU=\\\"}},\\\"signedIdentityKey\\\":{\\\"private\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"UHv2D1xjR5QqDR2wRo/HczbrdHDTRzUV+2WI1t1Iwlo=\\\"},\\\"public\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"c3aJRs0QAHjsEHlbBN9Hqcfdc46etkY4dZPl57P/mGc=\\\"}},\\\"signedPreKey\\\":{\\\"keyPair\\\":{\\\"private\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"aDIDQOnGCZv8xNHKW8TY5h9+qQ9UBLhzk84Rqt+j72g=\\\"},\\\"public\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"pde8q0JQb6F7HIIdV1Kdic72ZEpiaEbaMhzqZ9dmeFY=\\\"}},\\\"signature\\\":{\\\"type\\\":\\\"Buffer\\\",\\\"data\\\":\\\"ViNs8MHcybEtNKAMiBSjHoIgCzZo1Uv/ExzmwWjI08afCkYIBAfyPRTM4w59CbpwE6sJsV34aSr419iTODgqgg==\\\"},\\\"keyId\\\":1},\\\"registrationId\\\":151,\\\"advSecretKey\\\":\\\"8hp6FdH778cbcq/a2PNmEc21gjFXMItdT09vaV3NjCg=\\\",\\\"processedHistoryMessages\\\":[],\\\"nextPreKeyId\\\":1,\\\"firstUnuploadedPreKeyId\\\":1,\\\"accountSyncCounter\\\":0,\\\"accountSettings\\\":{\\\"unarchiveChats\\\":false},\\\"registered\\\":false}\",\"keys\":\"{}\"}},\"expiresAt\":\"never\"}",
+   "profile": "{\"phoneNumber\":\"15550000002\",\"jid\":\"15550000002@s.whatsapp.net\"}",
+   "granted_at": 1798695778,
+   "last_renewed_at": null,
+   "degraded_at": null,
+   "degraded_reason": null,
+   "platform": "whatsapp",
+   "account_id": "15550000002@s.whatsapp.net",
+   "grant_epoch": "4a29f73d-6813-4cb1-836a-1125360f12dd",
+   "private_state": null
+  }
+ ],
+ "channels": [
+  {
+   "id": "agents",
+   "connection_kind": "agents",
+   "platform": "agents",
+   "connection_id": "agents-first",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "id"
+  },
+  {
+   "id": "81037500-7a47-445e-ac95-ea221917087c",
+   "connection_kind": "discord",
+   "platform": "discord",
+   "connection_id": "discord-first",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "id-first"
+  },
+  {
+   "id": "c747cf15-e914-44ee-af30-4751c2fb7cb9",
+   "connection_kind": "discord",
+   "platform": "discord",
+   "connection_id": "discord-second",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "id-second"
+  },
+  {
+   "id": "a4ac14fd-d9e3-44f6-a12f-d1570700cb7b",
+   "connection_kind": "discord_app",
+   "platform": "discord",
+   "connection_id": "discord_app-first",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "id"
+  },
+  {
+   "id": "email",
+   "connection_kind": "email",
+   "platform": "email",
+   "connection_id": "email-first",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "rome@example.com"
+  },
+  {
+   "id": "036631d3-3a24-414e-95b4-6bff031518f1",
+   "connection_kind": "feishu",
+   "platform": "feishu",
+   "connection_id": "feishu-first",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "cli_first"
+  },
+  {
+   "id": "7b5bc728-34b5-4072-92c0-417931fc5c31",
+   "connection_kind": "feishu",
+   "platform": "feishu",
+   "connection_id": "feishu-second",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "cli_second"
+  },
+  {
+   "id": "71ddfa1d-d86c-4432-aee8-e46171518553",
+   "connection_kind": "line",
+   "platform": "line",
+   "connection_id": "line-first",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "U-first"
+  },
+  {
+   "id": "78aa9da0-a274-4c81-aa90-d4078b8a19cd",
+   "connection_kind": "line",
+   "platform": "line",
+   "connection_id": "line-second",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "U-second"
+  },
+  {
+   "id": "linkedin",
+   "connection_kind": "linkedin",
+   "platform": "linkedin",
+   "connection_id": "linkedin-first",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "id-first"
+  },
+  {
+   "id": "c6e428f6-7706-4792-b369-91ac0893bd57",
+   "connection_kind": "linkedin",
+   "platform": "linkedin",
+   "connection_id": "linkedin-second",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "id-second"
+  },
+  {
+   "id": "7c7d2dcd-f35b-4770-84f3-1e6275c0b7a7",
+   "connection_kind": "slack_app",
+   "platform": "slack",
+   "connection_id": "slack_app-first",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "T-first/U-first"
+  },
+  {
+   "id": "10c35bda-bdcc-41c1-8080-a033165da4b8",
+   "connection_kind": "slack_app",
+   "platform": "slack",
+   "connection_id": "slack_app-second",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "T-second/U-second"
+  },
+  {
+   "id": "9cd022b8-af95-4009-994f-e96258f40a12",
+   "connection_kind": "telegram",
+   "platform": "telegram",
+   "connection_id": "telegram-first",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "id-first"
+  },
+  {
+   "id": "b56333df-7400-4a99-bec7-1fb042224c5c",
+   "connection_kind": "telegram",
+   "platform": "telegram",
+   "connection_id": "telegram-second",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "id-second"
+  },
+  {
+   "id": "2dc87dd7-cced-4695-a65a-1c12f9ab399b",
+   "connection_kind": "telegram_user",
+   "platform": "telegram",
+   "connection_id": "telegram_user-first",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "user-first"
+  },
+  {
+   "id": "a0975950-ede1-4388-9b7f-029db7b7eb54",
+   "connection_kind": "telegram_user",
+   "platform": "telegram",
+   "connection_id": "telegram_user-second",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "user-second"
+  },
+  {
+   "id": "whatsapp",
+   "connection_kind": "whatsapp",
+   "platform": "whatsapp",
+   "connection_id": "whatsapp-first",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "15550000001@s.whatsapp.net"
+  },
+  {
+   "id": "e5b15960-6171-47f2-9066-e8c7e5ad64ff",
+   "connection_kind": "whatsapp",
+   "platform": "whatsapp",
+   "connection_id": "whatsapp-second",
+   "created_at": 1,
+   "agent": null,
+   "platform_account_id": "15550000002@s.whatsapp.net"
+  }
+ ]
+}
