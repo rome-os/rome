@@ -14,7 +14,6 @@ import { linkedin, type LinkedInDescriptorDeps } from "../connections/kinds/link
 import { discordApp } from "../connections/kinds/discord-app/index.js";
 import { line, type LineDescriptorDeps } from "../connections/kinds/line/index.js";
 import { DEVICE_INTROS } from "../device-abilities/intros.js";
-import type { Listing } from "../connections/listing.js";
 import type { ConnectionIntro } from "../connections/intro.js";
 import { ConnectionRegistry } from "../connections/registry.js";
 import type { ConnectionsRepository, StoredConnection } from "../connections/repository.js";
@@ -58,7 +57,7 @@ function registerEveryKind(registry: ConnectionRegistry): void {
     discordApp({} as unknown as Parameters<typeof discordApp>[0]),
   ];
   for (const kind of mounted) {
-    if (kind.descriptor) registry.register(kind.descriptor, kind);
+    if (kind.descriptor) registry.register(kind.descriptor);
   }
 }
 
@@ -79,40 +78,42 @@ describe("kinds whose account is Rome's own", () => {
   });
 });
 
-/** What each kind answers the lists of services, LINE's included, which boot
- *  registers only behind its gate. */
-function listings(): Map<string, Listing> {
-  const given = new Map<string, Listing>();
-  registerEveryKind({
-    register: ({ connectionKind }: ConnectionDescriptor, { listing = {} }: { listing?: Listing }) =>
-      given.set(connectionKind, listing),
-  } as unknown as ConnectionRegistry);
-  return given.set("line", line({} as unknown as LineDescriptorDeps).listing ?? {});
-}
-
 describe("what agents read of a service", () => {
   it("is written by every kind that Settings offers", () => {
-    const silent = [...listings()].flatMap(([kind, { agentSummary }]) =>
-      agentSummary ? [] : [kind],
-    );
-    // Discord's old bot is offered to nobody, and Agents is not listed.
+    const silent: string[] = [];
+    registerEveryKind({
+      register: ({ connectionKind, agentSummary }: ConnectionDescriptor) => {
+        if (!agentSummary) silent.push(connectionKind);
+      },
+    } as unknown as ConnectionRegistry);
+    // Registered only behind its gate.
+    if (!line({} as unknown as LineDescriptorDeps).descriptor?.agentSummary) silent.push("line");
+
+    // Agents is in no list, and the older Discord bot is offered to nobody.
     expect(silent.sort()).toEqual(["agents", "discord"]);
   });
 });
 
 // Which kinds only the dashboard finishes is core's answer, so the iOS app
-// sends the guardian there without starting a setup it cannot finish.
+// sends the guardian there without starting a setup it cannot finish. LINE,
+// registered only behind its gate, is checked in its own descriptor's test.
 describe("kinds finished on the web", () => {
   it("are the ones whose setup only the dashboard shows", () => {
+    const registered = new Map<string, ConnectionDescriptor>();
+    registerEveryKind({
+      register: (descriptor: ConnectionDescriptor) =>
+        registered.set(descriptor.connectionKind, descriptor),
+    } as unknown as ConnectionRegistry);
+
     const finishedOn = (where: string) =>
-      [...listings()]
-        .flatMap(([kind, { finishesOn }]) => (finishesOn === where ? [kind] : []))
+      [...registered.values()]
+        .filter((descriptor) => descriptor.finishesOn === where)
+        .map((descriptor) => descriptor.connectionKind)
         .sort();
     expect(finishedOn("web")).toEqual([
       "discord",
       "discord_app",
       "feishu",
-      "line",
       "linkedin",
       "telegram",
       "telegram_user",

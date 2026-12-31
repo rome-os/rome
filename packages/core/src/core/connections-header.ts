@@ -7,7 +7,6 @@
 // (connections/connection-required.ts).
 
 import { isUnlisted } from "../api/offered-kinds.js";
-import type { Listing } from "../connections/listing.js";
 import type { GrantCustody, ProfileRecord } from "../connections/types.js";
 import { isOAuthProvider } from "../connections/oauth/oauth-providers.js";
 import { createLogger } from "../logger.js";
@@ -34,7 +33,7 @@ export interface ListedService {
   service?: string;
   /** How to connect it, for one that is not connected. */
   connect?: string;
-  /** What Rome can do with it and what it cannot (`Listing.agentSummary`). */
+  /** What Rome can do with it and what it cannot (`ConnectionDescriptor.agentSummary`). */
   summary?: string;
   /** The channel the account is. Named only beside another account on its platform,
    *  where the platform alone does not say which one a message goes out from. */
@@ -124,6 +123,7 @@ export interface HeaderRegistry {
   getDescriptor(kind: string): {
     label?: string;
     serviceId?: string;
+    agentSummary?: string;
     custody?: Pick<GrantCustody, "usage">;
     reviveProfile?(record: never): {
       displayName?: string | null;
@@ -131,7 +131,6 @@ export interface HeaderRegistry {
       email?: string | null;
     };
   } | null;
-  listingOf(kind: string): Pick<Listing, "agentSummary">;
   grantOf(id: string): Promise<{ profile?: unknown } | null>;
 }
 
@@ -188,7 +187,6 @@ export async function registryServices(
       if (state === null) return null;
       const descriptor = registry.getDescriptor(connection.connectionKind);
       if (isUnlisted(connection.connectionKind)) return null;
-      const { agentSummary } = registry.listingOf(connection.connectionKind);
       const profile = descriptor?.reviveProfile
         ? (await registry.grantOf(connection.id).catch(() => null))?.profile
         : undefined;
@@ -211,7 +209,7 @@ export async function registryServices(
         account: held?.account ?? display?.email ?? display?.handle ?? display?.displayName ?? null,
         ...(channel ? { channel } : {}),
         ...(held ? { service: held.service } : {}),
-        ...(agentSummary ? { summary: agentSummary } : {}),
+        ...(descriptor?.agentSummary ? { summary: descriptor.agentSummary } : {}),
         ...(usage.has(connection.id) ? { usage: usage.get(connection.id) } : {}),
       };
     }),
@@ -227,9 +225,7 @@ export async function registryServices(
  * not at all while either way is connected.
  */
 export async function notConnectedServices(
-  registry: Pick<HeaderRegistry, "all" | "getDescriptor" | "listingOf"> & {
-    registeredKinds(): string[];
-  },
+  registry: Pick<HeaderRegistry, "all" | "getDescriptor"> & { registeredKinds(): string[] },
   /** Whether this Rome can connect the kind (api/offered-kinds.ts). */
   offers: (kind: string) => boolean | Promise<boolean>,
 ): Promise<ListedService[]> {
@@ -250,7 +246,6 @@ export async function notConnectedServices(
     const descriptor = registry.getDescriptor(kind);
     if (isUnlisted(kind) || listed.has(serviceOf(kind)) || !(await offers(kind))) continue;
     listed.add(serviceOf(kind));
-    const { agentSummary } = registry.listingOf(kind);
     services.push({
       kind,
       label: descriptor?.label ?? kind,
@@ -260,7 +255,7 @@ export async function notConnectedServices(
       connect: isOAuthProvider(kind)
         ? "connect with connect_service"
         : "connect with connect_service if it takes this kind, else in Settings → Connections",
-      ...(agentSummary ? { summary: agentSummary } : {}),
+      ...(descriptor?.agentSummary ? { summary: descriptor.agentSummary } : {}),
     });
   }
   return services;

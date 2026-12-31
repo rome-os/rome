@@ -3,7 +3,6 @@
 // "Established patterns".
 
 import type { Hono } from "hono";
-import type { Listing } from "./listing.js";
 import type { ConnectionDescriptor } from "./types.js";
 
 /** One kind of connection, ready to mount. Leaving the kind out is not building this. */
@@ -11,8 +10,6 @@ export interface KindMount {
   /** Registered on the connection registry before it loads. Null when this
    *  Rome offers no connection of the kind, as when its config is off. */
   descriptor: ConnectionDescriptor | null;
-  /** What the lists of services show of it. */
-  listing?: Listing;
   /** Routes for the dashboard and apps, mounted under /api. */
   routes?: Hono;
   /** The installations of an official app that this Rome is in now, by id

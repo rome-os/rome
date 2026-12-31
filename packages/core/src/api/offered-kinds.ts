@@ -6,7 +6,6 @@ import {
   createRomeCloudOAuthStartUrl,
   romeCloudUnavailableReason,
 } from "../connections/oauth/rome-cloud-oauth.js";
-import type { Listing } from "../connections/listing.js";
 import type { ConnectionDescriptor } from "../connections/types.js";
 
 /** Kinds Rome holds back. `deprecated`: no new account, and one already connected is listed. `unlisted`: neither list
@@ -34,10 +33,12 @@ export function offersKind(
 /** Whether connecting a kind this Rome offers could start now. Settings lists one
  *  that could not and says why, and the header leaves it out. */
 export function canStartConnecting(
-  registry: { listingOf(kind: string): Pick<Listing, "needsRomeCloud"> },
+  registry: {
+    getDescriptor(kind: string): Pick<ConnectionDescriptor, "needsRomeCloud"> | null;
+  },
   connectionKind: string,
 ): boolean {
-  if (registry.listingOf(connectionKind).needsRomeCloud && romeCloudUnavailableReason())
+  if (registry.getDescriptor(connectionKind)?.needsRomeCloud && romeCloudUnavailableReason())
     return false;
   return !isOAuthProvider(connectionKind) || createRomeCloudOAuthStartUrl(connectionKind).available;
 }

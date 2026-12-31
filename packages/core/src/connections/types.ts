@@ -14,7 +14,12 @@ import type {
 } from "@rome-os/app-runtime";
 import type { AccountLink } from "@rome/api-types/account-agents";
 import type { AutoFollow, ConnectionIntro } from "./intro.js";
-import type { ChatLink, Community, NeededSetting } from "@rome/api-types/connection-kinds";
+import type {
+  ChatLink,
+  Community,
+  FinishesOn,
+  NeededSetting,
+} from "@rome/api-types/connection-kinds";
 import type { Effect, Scope } from "effect";
 import type {
   CredentialRejected,
@@ -367,6 +372,10 @@ interface KindDeclaration {
    *  own `label` is the kind id until someone renames it, so surfaces that name
    *  a service read this instead. A kind that leaves it unset shows its id. */
   label?: string;
+  /** One sentence or two in English for agents, on the kind's line of the
+   *  `<connections>` header, connected or not: what Rome can do with it and what
+   *  it cannot. The words people read are `about` and `intro`. */
+  agentSummary?: string;
   /** The name of the connection's one grant: the key the dashboard, the setup
    *  routes and the ledger know it by. */
   grant: GrantName;
@@ -421,6 +430,19 @@ interface KindDeclaration {
      *  account. */
     readonly open: boolean;
   };
+  /** Where connecting this kind is finished when not every client can:
+   *  `"web"` when only the dashboard finishes it, as a setup that asks for a
+   *  form or Rome's browser, or an account of use only after a step on the
+   *  dashboard's page; `"computer"` when the dashboard must be on a device
+   *  apart from the phone, as a QR code the phone's own app scans. The
+   *  Connections list says so on the kind, so the iOS app neither starts a
+   *  setup it cannot finish nor disconnects what it cannot connect. Absent,
+   *  any client finishes it. Vocabulary: docs/design/connections.md. */
+  finishesOn?: FinishesOn;
+  /** True when Rome Cloud connects this kind (Email's address, Rome's Slack
+   *  and Discord apps, Agents), so a Rome not linked to Rome Cloud cannot connect it
+   *  and the list says why. */
+  needsRomeCloud?: boolean;
   /** True when the kind's account is Rome's own, such as Rome's mail address, and
    *  nobody signs in to it. Rome holds one. The guardian can add any number of
    *  accounts of every other kind, each with its own Connection and channel.

@@ -17,7 +17,6 @@ import type { ChannelMessage, ChatId } from "@rome-os/app-runtime";
 import { Context, Deferred, Effect, Exit, Schedule, Scope } from "effect";
 import { z } from "zod";
 import { createLogger } from "../../../logger.js";
-import type { Listing } from "../../listing.js";
 import { CredentialRejected, Disconnected, NotTakenBack } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
 import { type MessagingClient, messagingAdapter } from "../../messaging/adapter.js";
@@ -342,15 +341,10 @@ function slackServiceAdapter(deps: SlackAppDescriptorDeps): ServiceAdapter {
   };
 }
 
-export const SLACK_APP_LISTING: Listing = {
-  agentSummary:
-    "Reads channels and threads and sends messages as Rome's own Slack app, only in the channels it was added to and its direct messages.",
-  needsRomeCloud: true,
-};
-
 export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): ConnectionDescriptor {
   return {
     connectionKind: SLACK_APP_KIND,
+    needsRomeCloud: true,
     label: "Slack",
     reviveProfile: (record) => toSlackAppDisplay(slackAppGrantProfileSchema.parse(record)),
     accountIdOf: (record) => slackAppAccountId(record),
@@ -366,6 +360,8 @@ export function makeSlackAppDescriptor(deps: SlackAppDescriptorDeps): Connection
     chatRules: { offers: [] },
     grant: "bot",
     serviceId: "slack",
+    agentSummary:
+      "Reads channels and threads and sends messages as Rome's own Slack app, only in the channels it was added to and its direct messages.",
     adapter: slackServiceAdapter(deps),
     // Reached through the Worker, which holds the workspace's token.
     address: "https://slack.com/api",

@@ -211,13 +211,11 @@ interface GrantDetailView {
 }
 
 function connectHint(
-  registry: ConnectionRegistry,
+  descriptor: ConnectionDescriptor | null,
   connectionKind: string,
   state: ConnectionState | null,
 ): ConnectHint | null {
-  const unavailableReason = registry.listingOf(connectionKind).needsRomeCloud
-    ? romeCloudUnavailableReason()
-    : null;
+  const unavailableReason = descriptor?.needsRomeCloud ? romeCloudUnavailableReason() : null;
   if (unavailableReason) return { url: null, available: false, unavailableReason };
   if (!isOAuthProvider(connectionKind)) return null;
   // A broken connection is repaired, not started over: the link says so. Beside an
@@ -311,7 +309,11 @@ function buildConnectionView(
     grants,
     display,
     capabilities: wireCapabilities(conn.status()),
-    connect: connectHint(registry, conn.connectionKind, conn.state()),
+    connect: connectHint(
+      registry.getDescriptor(conn.connectionKind) ?? null,
+      conn.connectionKind,
+      conn.state(),
+    ),
     connectsThrough: connectsThrough(conn.connectionKind),
     setups: activeSetups(setupOf, conn.id, Object.keys(grants)),
     channel: channel?.id ?? null,
@@ -368,7 +370,6 @@ async function serializeConnection(
  *  unauthorized, every declared capability needs-auth — without writing a row:
  *  minting stays in the connect setup. */
 function placeholderView(
-  registry: ConnectionRegistry,
   connectionKind: string,
   descriptor: ConnectionDescriptor,
   setupOf: SetupLookup,
@@ -395,7 +396,7 @@ function placeholderView(
       chat: capStatus("messaging"),
       act: capStatus("actor"),
     }),
-    connect: connectHint(registry, connectionKind, null),
+    connect: connectHint(descriptor, connectionKind, null),
     connectsThrough: connectsThrough(connectionKind),
     setups: activeSetups(setupOf, connectionKind, [descriptor.grant]),
     channel: null,
@@ -425,7 +426,7 @@ async function placeholderViews(
     .filter((_, index) => offered[index])
     .map((connectionKind) => {
       const descriptor = registry.getDescriptor(connectionKind);
-      return descriptor ? placeholderView(registry, connectionKind, descriptor, setupOf) : null;
+      return descriptor ? placeholderView(connectionKind, descriptor, setupOf) : null;
     })
     .filter((view): view is ConnectionViewBase => view !== null);
 }
@@ -585,7 +586,7 @@ export function connectionsRoutes(deps: ApiDeps): Hono {
           // One that is being disconnected takes no other account.
           return addsByUrl && has && !added.open;
         },
-        finishesOn: (kind) => registry.listingOf(kind).finishesOn,
+        finishesOn: (kind) => registry.getDescriptor(kind)?.finishesOn,
       }).filter((entry) => !isUnlisted(entry.kind)),
       ...(await otherKinds).flat(),
     ];

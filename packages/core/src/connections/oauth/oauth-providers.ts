@@ -1,3 +1,4 @@
+import type { FinishesOn } from "@rome/api-types/connection-kinds";
 import { GITHUB_APP_INTRO, GITHUB_INTRO } from "../github/intro.js";
 import type { AutoFollow, ConnectionIntro } from "../intro.js";
 import { MAIL_AUTO_FOLLOW } from "../mail-intro.js";
@@ -21,6 +22,9 @@ export interface OAuthProviderDescriptor {
   autoFollow?: AutoFollow;
   /** What Rome says once it is connected. */
   intro?: ConnectionIntro;
+  /** Where connecting it is finished when not every client can
+   *  (`ConnectionDescriptor.finishesOn`). */
+  finishesOn?: FinishesOn;
 }
 
 export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDescriptor> = {
@@ -49,6 +53,9 @@ export const OAUTH_PROVIDER_DESCRIPTORS: Record<OAuthProvider, OAuthProviderDesc
     id: "shopify",
     label: "Shopify",
     description: "Products, inventory, and orders in your Shopify store.",
+    // Shopify's install comes back to the dashboard's own signed-in page,
+    // in a new browser tab, which a phone's app opens signed out.
+    finishesOn: "computer",
   },
   microsoft: {
     id: "microsoft",

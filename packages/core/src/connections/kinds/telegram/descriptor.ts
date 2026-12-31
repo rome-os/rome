@@ -16,7 +16,6 @@
 import { Effect } from "effect";
 import { Bot, GrammyError } from "grammy";
 import { z } from "zod";
-import type { Listing } from "../../listing.js";
 import { messagingAdapter } from "../../messaging/adapter.js";
 import type { ChatId } from "../../types.js";
 import { TelegramAdapter, type CreateTelegramBot } from "./telegram.js";
@@ -186,13 +185,6 @@ export function makeTelegramSetup(deps: {
   });
 }
 
-export const TELEGRAM_LISTING: Listing = {
-  agentSummary:
-    "A bot that people message, and Rome answers. It cannot read the guardian's own Telegram chats.",
-  // The setup asks for the bot's token in a form.
-  finishesOn: "web",
-};
-
 /**
  * Build the Telegram descriptor. `deps.createBot` is injectable so tests can
  * drive the grammy transport without hitting the network; the setup
@@ -207,6 +199,10 @@ export function makeTelegramDescriptor(deps: TelegramDescriptorDeps = {}): Conne
   return {
     connectionKind: "telegram",
     label: "Telegram bot",
+    agentSummary:
+      "A bot that people message, and Rome answers. It cannot read the guardian's own Telegram chats.",
+    // Finished on the dashboard: its setup asks for the bot's token in a form.
+    finishesOn: "web",
     reviveProfile: (record) => reviveTelegramProfile(record),
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
     link: "own_account",

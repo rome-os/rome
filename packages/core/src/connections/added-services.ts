@@ -17,7 +17,6 @@ import { addedServiceAccounts, addedServices, connections } from "../db/schema/s
 import { createLogger } from "../logger.js";
 import { makeFiberRuntime } from "./actor/fibers.js";
 import { addedServiceId } from "./added-service-id.js";
-import type { Listing } from "./listing.js";
 import type { ConnectionRegistry } from "./registry.js";
 import type { ServiceAdapter, ServiceTool } from "./service-adapter.js";
 import { askUntil } from "./setup/ask-until.js";
@@ -25,9 +24,6 @@ import type { SetupContext, SetupGrant, SetupInteraction } from "./setup/types.j
 import type { ConnectionDescriptor, Credential, ProfileRecord } from "./types.js";
 
 const log = createLogger("connections");
-
-/** The setup of an added service can ask for a key in a form. */
-const LISTING: Listing = { finishesOn: "web" };
 
 /** The name of the one grant of every added service. */
 export const ADDED_SERVICE_GRANT = "access";
@@ -209,8 +205,7 @@ export class RomeAddedServices implements AddedServices {
   registerAll(): void {
     for (const { id } of this.deps.db.select({ id: addedServices.id }).from(addedServices).all()) {
       const address = oldestAddress(this.#record(id));
-      if (address)
-        this.deps.registry.register(this.#describe(id, new URL(address)), { listing: LISTING });
+      if (address) this.deps.registry.register(this.#describe(id, new URL(address)));
     }
   }
 
@@ -387,8 +382,7 @@ export class RomeAddedServices implements AddedServices {
     trying.tries++;
     if (name !== undefined) trying.name = name;
     this.#trying.set(id, trying);
-    if (!this.deps.registry.isRegistered(id))
-      this.deps.registry.register(this.#describe(id, url), { listing: LISTING });
+    if (!this.deps.registry.isRegistered(id)) this.deps.registry.register(this.#describe(id, url));
     let released = false;
     return () => {
       if (released) return;
@@ -553,6 +547,7 @@ export class RomeAddedServices implements AddedServices {
         return record()?.name ?? url.host;
       },
       grant: ADDED_SERVICE_GRANT,
+      finishesOn: "web",
       reviveProfile: (profile) => ({
         displayName: profileSchema.parse(profile).account,
         handle: undefined,

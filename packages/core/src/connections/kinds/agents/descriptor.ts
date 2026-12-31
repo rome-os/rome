@@ -17,7 +17,6 @@
 import { Effect } from "effect";
 import { type ChatId, SendRefused } from "@rome-os/app-runtime";
 import { saveIncomingAttachmentPayloads } from "../../inbound/attachment-files.js";
-import type { Listing } from "../../listing.js";
 import type * as connections from "../../messaging/message.js";
 import { messageAsText, refuseUnshownParts } from "../../outbound/send-refusals.js";
 import { z } from "zod";
@@ -324,15 +323,12 @@ export const agentsMessagingAdapter = (client: AgentMessagingClient) =>
     }),
   });
 
-export const AGENTS_LISTING: Listing = {
-  needsRomeCloud: true,
-};
-
 export function makeAgentsDescriptor(
   client: AgentMessagingClient = createRomeCloudAgentsClient(),
 ): ConnectionDescriptor {
   return {
     connectionKind: AGENTS_KIND,
+    needsRomeCloud: true,
     romesOwnAccount: true,
     label: "Agents",
     reviveProfile: (record) => reviveAgentsProfile(record),

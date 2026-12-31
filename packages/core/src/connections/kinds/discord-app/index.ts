@@ -3,11 +3,7 @@
 // Vocabulary: docs/design/connections.md.
 
 import type { KindMount } from "../../kind-mount.js";
-import {
-  createDiscordAppDescriptor,
-  DISCORD_APP_LISTING,
-  type DiscordAppDescriptorDeps,
-} from "./descriptor.js";
+import { createDiscordAppDescriptor, type DiscordAppDescriptorDeps } from "./descriptor.js";
 import { runDiscordApp } from "./run.js";
 import { type DiscordAppRoutesDeps, discordAppRoutes } from "./http/routes.js";
 
@@ -26,7 +22,6 @@ export function discordApp(
 ): KindMount {
   return {
     descriptor: createDiscordAppDescriptor(deps),
-    listing: DISCORD_APP_LISTING,
     routes: discordAppRoutes({
       cloud: deps.cloud,
       nameOf: deps.nameOf,

@@ -17,7 +17,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Effect } from "effect";
-import type { Listing } from "../../listing.js";
 import {
   type ChatsRequest,
   type MessagingFeatures,
@@ -229,11 +228,6 @@ function snapshotCursor(cursor: string | undefined): { token: string; offset: st
   return { token: cursor.slice(0, dot), offset: cursor.slice(dot + 1) };
 }
 
-export const DISCORD_LISTING: Listing = {
-  // The setup asks for the bot's token in a form.
-  finishesOn: "web",
-};
-
 /**
  * Build the Discord descriptor. `deps` carries the adapter's runtime
  * dependencies (settings repo, agent lister) so the wire stage can thread them
@@ -249,6 +243,8 @@ export function makeDiscordDescriptor(deps: DiscordDeps): ConnectionDescriptor {
   return {
     connectionKind: "discord",
     label: LABEL,
+    // Finished on the dashboard: its setup asks for the bot's token in a form.
+    finishesOn: "web",
     reviveProfile: (record) => reviveDiscordProfile(record),
     accountIdOf: (record) => (typeof record.botId === "string" && record.botId) || null,
     link: "own_account",

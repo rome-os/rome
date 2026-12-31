@@ -28,7 +28,6 @@ import { join } from "node:path";
 import { Clock, Effect, Schedule } from "effect";
 import { z } from "zod";
 import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
-import type { Listing } from "../../listing.js";
 import { messagingAdapter } from "../../messaging/adapter.js";
 import {
   askOpencli,
@@ -321,13 +320,6 @@ export interface LinkedInDescriptorDeps {
   clock?: Clock.Clock;
 }
 
-export const LINKEDIN_LISTING: Listing = {
-  agentSummary:
-    "Reads the guardian's LinkedIn inbox and replies there. It cannot publish posts, which the connector's linkedin toolkit can.",
-  // The setup signs in to LinkedIn in Rome's browser.
-  finishesOn: "web",
-};
-
 export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): ConnectionDescriptor {
   const browsers =
     deps.browsers ?? makeLinkedInBrowsers({ dir: join(getProfileDir(), "linkedin-browsers") });
@@ -341,6 +333,10 @@ export function createLinkedInDescriptor(deps: LinkedInDescriptorDeps): Connecti
   return {
     connectionKind: "linkedin",
     label: "LinkedIn",
+    agentSummary:
+      "Reads the guardian's LinkedIn inbox and replies there. It cannot publish posts, which the connector's linkedin toolkit can.",
+    // Finished on the dashboard: its setup signs in to LinkedIn in Rome's browser.
+    finishesOn: "web",
     reviveProfile: (record) => reviveLinkedInProfile(record),
     accountIdOf: linkedinAccountIdOf,
     grant: "session",

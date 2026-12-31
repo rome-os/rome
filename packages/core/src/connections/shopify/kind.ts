@@ -90,13 +90,8 @@ export const shopifyKind: OAuthKind = {
   },
   asksFirst: askStore,
   serviceId: "shopify",
-  listing: {
-    agentSummary:
-      "Reads and updates products and inventory, and reads orders. It can do nothing else in the store.",
-    // Shopify's install comes back to the dashboard's own signed-in page,
-    // in a new browser tab, which a phone's app opens signed out.
-    finishesOn: "computer",
-  },
+  agentSummary:
+    "Reads and updates products and inventory, and reads orders. It can do nothing else in the store.",
   adapter: shopify,
   // A record without its store has no address, and the service says to reconnect.
   address: ({ login }) => (typeof login === "string" ? `https://${login}` : ""),

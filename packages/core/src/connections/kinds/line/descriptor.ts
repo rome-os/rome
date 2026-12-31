@@ -7,7 +7,6 @@ import { Clock, Effect, type Scope } from "effect";
 import { z } from "zod";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";
 import { createLogger } from "../../../logger.js";
-import type { Listing } from "../../listing.js";
 import { CredentialRejected } from "../../errors.js";
 import { catchFailure } from "../../catch-failure.js";
 import { guardianOnly } from "../../schemes.js";
@@ -310,13 +309,6 @@ function lineScheme(): AuthScheme {
   };
 }
 
-export const LINE_LISTING: Listing = {
-  agentSummary:
-    "An official account that people message, and Rome answers. It cannot read the guardian's own LINE chats.",
-  // The setup asks for the channel's id and secret in a form.
-  finishesOn: "web",
-};
-
 export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescriptor {
   const apiOf = apiMaker(deps);
   const call = calls(deps.clock);
@@ -327,6 +319,10 @@ export function createLineDescriptor(deps: LineDescriptorDeps): ConnectionDescri
   return {
     connectionKind: LINE_KIND,
     label: "LINE",
+    agentSummary:
+      "An official account that people message, and Rome answers. It cannot read the guardian's own LINE chats.",
+    // Finished on the dashboard: its setup asks for the channel's id and secret in a form.
+    finishesOn: "web",
     reviveProfile: toLineDisplay,
     settingsToCheck: (record) => lineSettingsToCheck(basicIdOf(record)),
     chatLinkOf: (record) => {

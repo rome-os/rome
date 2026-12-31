@@ -3,11 +3,11 @@
 // Vocabulary: docs/design/connections.md.
 
 import type { KindMount } from "../../kind-mount.js";
-import { createLineDescriptor, LINE_LISTING, type LineDescriptorDeps } from "./descriptor.js";
+import { createLineDescriptor, type LineDescriptorDeps } from "./descriptor.js";
 
 export type { LineDescriptorDeps } from "./descriptor.js";
 export { LINE_KIND } from "./webhook.js";
 
 export function line(deps: LineDescriptorDeps): KindMount {
-  return { descriptor: createLineDescriptor(deps), listing: LINE_LISTING };
+  return { descriptor: createLineDescriptor(deps) };
 }

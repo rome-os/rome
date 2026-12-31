@@ -3182,7 +3182,7 @@ async function main() {
     }),
   ];
   for (const kind of connectionKinds) {
-    if (kind.descriptor) connectionRegistry.register(kind.descriptor, kind);
+    if (kind.descriptor) connectionRegistry.register(kind.descriptor);
   }
   addedServices.registerAll();
   // A delivery settles once Chats has the message on record (MessagingClient.receive).

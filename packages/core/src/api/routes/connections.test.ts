@@ -525,14 +525,11 @@ describe("GET /connections", () => {
     const prev = process.env.PANTHEON_BASE_ORIGIN;
     const prevDomain = process.env.PANTHEON_DOMAIN;
     const registry = new ConnectionRegistry({ repository: makeLedger() });
-    registry.register(
-      { ...makeBotAll().descriptor, connectionKind: "email" },
-      { listing: { needsRomeCloud: true } },
-    );
+    registry.register({ ...makeBotAll().descriptor, needsRomeCloud: true });
     const app = makeApp(registry);
     const kindOf = async () => {
       const { kinds } = await (await app.request("/connections")).json();
-      return kinds.find((k: { kind: string }) => k.kind === "email");
+      return kinds.find((k: { kind: string }) => k.kind === "fake-discord");
     };
     try {
       delete process.env.PANTHEON_BASE_ORIGIN;
@@ -542,7 +539,7 @@ describe("GET /connections", () => {
       });
       process.env.PANTHEON_BASE_ORIGIN = "https://rome-cloud.example";
       expect((await kindOf()).connect).toEqual({
-        start: "/api/connections/email/start",
+        start: "/api/connections/fake-discord/start",
       });
     } finally {
       if (prev === undefined) delete process.env.PANTHEON_BASE_ORIGIN;

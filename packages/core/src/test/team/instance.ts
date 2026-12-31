@@ -223,7 +223,7 @@ export async function createInstance(options: InstanceOptions): Promise<Instance
     repository: new DrizzleConnectionsRepository(db),
   });
   for (const kind of kinds) {
-    if (kind.descriptor) connectionRegistry.register(kind.descriptor, kind);
+    if (kind.descriptor) connectionRegistry.register(kind.descriptor);
   }
   const deps: ApiDeps = {
     ...testDeps,

@@ -37,10 +37,8 @@ export const gmailKind: OAuthKind = {
     avatarUrl: profile.avatarUrl,
   })),
   serviceId: "gmail",
-  listing: {
-    agentSummary:
-      "Reads mail and downloads attachments. Sends mail, each message approved by the guardian. It cannot change, delete or label mail, and has no drafts.",
-  },
+  agentSummary:
+    "Reads mail and downloads attachments. Sends mail, each message approved by the guardian. It cannot change, delete or label mail, and has no drafts.",
   adapter: gmail,
   address: "https://gmail.googleapis.com",
   oldCalls: {
