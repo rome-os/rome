@@ -50,12 +50,11 @@ export function connectionMessaging(
     }) ?? null;
   const heldBy = (connection: Connection): HeldAccount | null => {
     const adapter = registry.messagingOf(connection.connectionKind);
-    return adapter
-      ? {
-          features: adapter.features,
-          use: (call) => registry.wholeConnection(connection.id).useMessagingClient(call),
-        }
-      : null;
+    if (!adapter) return null;
+    // Read once: the registry no longer knows it after a disconnect, and a feature
+    // held since before then still fails with `AccountNotConnected`.
+    const whole = registry.wholeConnection(connection.id);
+    return { features: adapter.features, use: (call) => whole.useMessagingClient(call) };
   };
   const held: HeldAccounts = {
     find(account) {

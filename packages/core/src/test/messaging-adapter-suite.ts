@@ -133,6 +133,15 @@ export function describeMessagingAdapter(
       expect(on.sent()).toEqual([]);
     });
 
+    it("fails, and never throws, on a feature held since before a disconnect", async () => {
+      await signIn();
+      const typing = messaging.feature(account, "typing");
+      if (!typing) return;
+      await registry.remove(connectionId);
+      const shown = typing.show(on.chatId);
+      await expect(settled(shown)).rejects.toBeInstanceOf(AccountNotConnected);
+    });
+
     it("hands over each message once, for its account, and none once disconnected", async () => {
       await signIn();
       if (!on.say) {
