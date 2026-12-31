@@ -295,12 +295,11 @@ export function discordMessaging(
       deps.apis?.set(kit.connectionId, async (request) => {
         const result = await adapter.executeApiRequest(request);
         if (result.response?.status !== 401) return result;
-        const refused = new CredentialRejected({
+        // The adapter has already reported it through onGatewayFault.
+        throw new CredentialRejected({
           grant: "bot",
           cause: new Error("Discord REST API rejected the bot credential"),
         });
-        faultSink?.(refused);
-        throw refused;
       });
 
       // A listing of archived threads reads every archive from Discord,

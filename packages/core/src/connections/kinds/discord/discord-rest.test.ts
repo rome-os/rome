@@ -220,6 +220,17 @@ describe("DiscordAdapter REST broker capability", () => {
     });
   });
 
+  it("refuses a broker request once the credential epoch has stopped, sending nothing", async () => {
+    const queue = rs.spyOn(REST.prototype, "queueRequest");
+    const adapter = new DiscordAdapter({ botToken: "not-exposed" });
+    await adapter.stop();
+
+    await expect(adapter.executeApiRequest(BASE_REQUEST)).resolves.toMatchObject({
+      error: { type: "network" },
+    });
+    expect(queue).not.toHaveBeenCalled();
+  });
+
   it("stops an archive scan, and sends it no further requests, when the credential epoch stops", async () => {
     rs.spyOn(Client.prototype, "destroy").mockResolvedValue();
     const routes: string[] = [];

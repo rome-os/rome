@@ -110,6 +110,8 @@ rs.mock("./discord.js", () => ({
     }
     async executeApiRequest(request: ConnectionApiRequest) {
       fakeState.apiRequests.push(request);
+      if (fakeState.apiResult.response?.status === 401)
+        fakeState.lastConfig?.onGatewayFault?.({ kind: "credential", cause: new Error("401") });
       return fakeState.apiResult;
     }
   },
