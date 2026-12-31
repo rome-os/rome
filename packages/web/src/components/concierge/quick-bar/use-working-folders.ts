@@ -26,6 +26,35 @@ export function refreshChatSettings(queryClient: QueryClient, chatId: string): v
     .then(() => queryClient.invalidateQueries({ queryKey }));
 }
 
+/** A Concierge chat's settings, as last read. Mounting it reads them again behind what it shows. */
+export function useChatSettings(chatId: string) {
+  return useQuery({
+    queryKey: chatSettingsKey(chatId),
+    // Read once no edit is left running, so the answer holds them all.
+    queryFn: async () => {
+      await foldersStored(chatId);
+      return getChatSettings(chatId);
+    },
+    // Settings kept from an earlier visit may have missed a change made since.
+    refetchOnMount: "always",
+  });
+}
+
+/** Puts a chat's memory in its settings as read. A read under way may hold the memory from before. */
+export async function showChatMemory(
+  queryClient: QueryClient,
+  chatId: string,
+  memory: ConciergeChatSettings["memory"],
+): Promise<void> {
+  const queryKey = chatSettingsKey(chatId);
+  await queryClient.cancelQueries({ queryKey });
+  queryClient.setQueryData<ConciergeChatSettings>(
+    queryKey,
+    (settings) => settings && { ...settings, memory },
+  );
+  void queryClient.invalidateQueries({ queryKey });
+}
+
 /**
  * A Concierge chat's working folders, for the quick bar's entry and its layer.
  * Each edit is stored as it is made. The list is read again as the layer opens.
@@ -41,20 +70,7 @@ export function useWorkingFolders({
   const { t } = useTranslation("chat");
   const queryClient = useQueryClient();
   const queryKey = chatSettingsKey(chatId);
-  const {
-    data: settings,
-    isError,
-    refetch,
-  } = useQuery({
-    queryKey,
-    // Read once no edit is left running, so the answer holds them all.
-    queryFn: async () => {
-      await foldersStored(chatId);
-      return getChatSettings(chatId);
-    },
-    // A list kept from an earlier visit may have missed a change made since.
-    refetchOnMount: "always",
-  });
+  const { data: settings, isError, refetch } = useChatSettings(chatId);
   const show = (answer: ConciergeChatSettings) => queryClient.setQueryData(queryKey, answer);
   // Edits not stored yet. The list shows them made on the stored one, so each
   // is one addition or removal that keeps what someone else changed.

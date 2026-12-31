@@ -209,8 +209,12 @@ describe("ConciergeQuickBar", () => {
       puts = [];
       answer = async () => Response.json({ success: true });
       rs.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
-        puts.push(JSON.parse(String(init?.body)));
-        return answer();
+        const put = JSON.parse(String(init?.body));
+        puts.push(put);
+        const response = await answer();
+        // Settings read from here on carry what was saved.
+        if (response.ok) holds(put.content);
+        return response;
       });
     });
     afterEach(() => {
@@ -235,6 +239,53 @@ describe("ConciergeQuickBar", () => {
       expect(page.getAttribute("href")).toBe("/memory/chats/topic-1.md");
       await user.click(page);
       expect(screen.queryByText("Use metric units")).toBeNull();
+    });
+
+    it("opens on the memory the bar already holds, and shows a change once read", async () => {
+      const user = userEvent.setup();
+      show();
+      await foldersEntry();
+      for (const next of ["first", "second"]) {
+        let answer = (_settings: ConciergeChatSettings) => {};
+        rs.mocked(getChatSettings).mockReturnValue(
+          new Promise((resolve) => {
+            answer = resolve;
+          }),
+        );
+        await openMemory(user);
+        const layer = screen.getByRole("dialog", { name: "Memory" });
+        // The read behind it has not answered.
+        expect(within(layer).queryByRole("status", { name: "Memory" })).toBeNull();
+        expect(
+          within(layer).getByText(next === "first" ? "Use metric units" : "first"),
+        ).toBeTruthy();
+        answer(settings({ memory: { path: "memory/chats/topic-1.md", content: next } }));
+        expect(await within(layer).findByText(next)).toBeTruthy();
+        await openMemory(user);
+      }
+    });
+
+    it("keeps a saved memory over a read that began before the save", async () => {
+      const user = userEvent.setup();
+      show();
+      await foldersEntry();
+      await openMemory(user);
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      await user.type(await editor(), " always");
+      let late = (_settings: ConciergeChatSettings) => {};
+      rs.mocked(getChatSettings).mockReturnValueOnce(
+        new Promise((resolve) => {
+          late = resolve;
+        }),
+      );
+      refreshChatSettings(client, "topic-1");
+      await waitFor(() => expect(client.isFetching()).toBe(1));
+      holds("Use metric units always");
+      await user.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText("Use metric units always")).toBeTruthy();
+      late(settings());
+      await waitFor(() => expect(client.isFetching()).toBe(0));
+      expect(screen.getByText("Use metric units always")).toBeTruthy();
     });
 
     it("edits the file as it is when Edit is pressed, and keeps its title line", async () => {
@@ -387,6 +438,20 @@ describe("ConciergeQuickBar", () => {
     await user.click(screen.getByRole("button", { name: "Model: On ChatGPT, not your default" }));
     await user.click(await screen.findByRole("option", { name: /^Auto/ }));
     expect(onChange).toHaveBeenCalledWith("auto");
+  });
+
+  it("reads the outputs as their entry is pointed at, before it opens", async () => {
+    const user = userEvent.setup();
+    const reads = rs
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json({ outputs: [], indexing: false }));
+    show();
+    await foldersEntry();
+    expect(reads).not.toHaveBeenCalled();
+    await user.hover(screen.getByRole("button", { name: "Outputs" }));
+    expect(reads).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    reads.mockRestore();
   });
 
   it("has no Tasks and Outputs in a chat on a connection", async () => {

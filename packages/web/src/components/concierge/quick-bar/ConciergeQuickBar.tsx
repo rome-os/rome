@@ -1,8 +1,10 @@
 import { type ComponentProps, type ReactNode, useState } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Brain, Cpu, Files, Folder, ListChecks } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { WorkingFolder } from "@rome/api-types/concierge";
 import { ModelSelectorMenu } from "@/components/chat/composer/ModelSelectorMenu";
+import { chatOutputsQuery } from "@/components/chat/outputs/chat-outputs";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAutoModelName, useSignedInProviders } from "@/hooks/use-default-provider";
 import { DEFAULT_LARGE_MODEL_SELECTION, LARGE_MODEL_OPTIONS } from "@/lib/chat-constants";
@@ -53,8 +55,8 @@ type LayerKey = "folders" | "model" | "memory" | "tasks" | "outputs";
 /**
  * The row under a Concierge chat's composer: its model and its working
  * folders at the start, its tasks, its outputs and its memory at the end. Each opens a
- * small layer in place, one at a time. Memory shows only its icon. On a narrow
- * composer only the model keeps its text, and a long model name is cut.
+ * small layer in place, one at a time. On a narrow composer only the model
+ * keeps its text, and a long model name is cut.
  * docs/domains/chats.md#quick-bar
  */
 export function ConciergeQuickBar({
@@ -76,6 +78,11 @@ export function ConciergeQuickBar({
   });
   const tasks = t("concierge.menu.tasks");
   const outputs = t("concierge.menu.outputs");
+  const memory = t("chatSettings.memory");
+  // The chat reads its outputs only when something shows them. Reading them as
+  // the entry is pointed at or focused lets the layer open on them.
+  const queryClient = useQueryClient();
+  const readOutputs = () => void queryClient.prefetchQuery(chatOutputsQuery(chatId));
   return (
     <div
       role="toolbar"
@@ -139,6 +146,8 @@ export function ConciergeQuickBar({
               icon={<Files aria-hidden />}
               text={outputs}
               label={outputs}
+              onPointerEnter={readOutputs}
+              onFocus={readOutputs}
               align="end"
               iconOnlyWhenNarrow
             >
@@ -166,10 +175,12 @@ export function ConciergeQuickBar({
           <QuickLayer
             {...layer("memory")}
             icon={<Brain aria-hidden />}
-            label={t("chatSettings.memory")}
+            text={memory}
+            label={memory}
             align="end"
+            iconOnlyWhenNarrow
           >
-            {(close) => <ChatMemoryLayer chatId={chatId} onLeave={close} />}
+            {(close) => <ChatMemoryLayer key={chatId} chatId={chatId} onLeave={close} />}
           </QuickLayer>
         </div>
       </div>
