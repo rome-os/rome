@@ -187,6 +187,10 @@ final class TranscriptStore {
         share.chat = self
         actions.store = self
         folders.say = { [weak self] in self?.say($0) }
+        folders.queue = { [weak self] save in
+            self?.waiting.append(.folders(save))
+            self?.advance()
+        }
     }
 
     /// Answers given to cards, as stored.
@@ -388,7 +392,7 @@ final class TranscriptStore {
     /// no share is open. Reopened, the chat loads again (a topic chat from
     /// the copy kept on disk first).
     var mayBeDropped: Bool {
-        tokens.isEmpty && !onScreen && pending.isEmpty && resending.isEmpty && pickingModel == nil
+        tokens.isEmpty && !onScreen && pending.isEmpty && resending.isEmpty && pickingModel == nil && !folders.saving
             && !share.isSelecting && !share.coversChat && !share.creating
     }
 
@@ -1341,14 +1345,9 @@ final class TranscriptStore {
         // During a voice conversation it joins the turn Rome is answering,
         // rather than cutting off what it says.
         let priority: InputPriority = kind == .concierge && !voiceTalks ? .now : .next
-        // The turn reads the chat's working folders, so changes made before the
-        // message are stored first. One that failed says so itself, and holds
-        // the message back: it can go again.
-        let foldersSaving = folders.saving
         waiting.append(.send { [self] refused in
             do {
                 if let refused { throw refused }
-                guard await foldersSaving?.value ?? true else { throw CancellationError() }
                 let turn = try await backend.send(
                     sessionId: sessionId,
                     text: text,
@@ -1783,14 +1782,17 @@ final class TranscriptStore {
         /// With an error, the message fails at once and offers Retry.
         case send((Error?) async -> Void)
         case pick(String)
+        /// Stores a change to the working folders, which a turn reads.
+        case folders(() async -> Bool)
     }
     @ObservationIgnored private var waiting: [Outgoing] = []
     @ObservationIgnored private var sendsOut = 0
-    @ObservationIgnored private var pickOut = false
+    @ObservationIgnored private var settingOut = false
 
-    /// Starts what can go: messages side by side, a pick on its own.
+    /// Starts what can go: messages side by side, a pick or a folder change on
+    /// its own.
     private func advance() {
-        while !pickOut, let next = waiting.first {
+        while !settingOut, let next = waiting.first {
             switch next {
             case .send(let send):
                 sendsOut += 1
@@ -1801,15 +1803,34 @@ final class TranscriptStore {
                 }
             case .pick(let selection):
                 guard sendsOut == 0 else { return }
-                pickOut = true
+                settingOut = true
                 Task {
                     await setModel(selection)
-                    pickOut = false
+                    settingOut = false
+                    advance()
+                }
+            case .folders(let save):
+                guard sendsOut == 0 else { return }
+                settingOut = true
+                Task {
+                    if await !save() { holdBackSends(CancellationError()) }
+                    settingOut = false
                     advance()
                 }
             }
             waiting.removeFirst()
         }
+    }
+
+    /// A setting could not be stored, which the chat said: the messages behind
+    /// it do not go with the one from before, and offer Retry instead.
+    /// `toNextPick`: a newer model makes up for one that failed.
+    private func holdBackSends(_ error: Error, toNextPick: Bool = false) {
+        let next = waiting.firstIndex { if case .pick = $0 { true } else { false } }
+        let end = toNextPick ? next ?? waiting.count : waiting.count
+        let behind = waiting[..<end]
+        waiting = behind.filter { if case .send = $0 { false } else { true } } + waiting[end...]
+        for case .send(let send) in behind { Task { await send(error) } }
     }
 
     /// Sets the chat's model, or Auto. Of picks with no message between them,
@@ -1837,10 +1858,7 @@ final class TranscriptStore {
             // The messages sent on it do not go to the model from before. A
             // refused model is no refusal of theirs: they can go again.
             let refused = SendFailure(error).retryable ? error : CancellationError()
-            while case .send(let send)? = waiting.first {
-                waiting.removeFirst()
-                Task { await send(refused) }
-            }
+            holdBackSends(refused, toNextPick: true)
             // The server may have the pick even so.
             readsAfterPick = true
         }

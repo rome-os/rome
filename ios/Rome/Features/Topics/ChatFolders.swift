@@ -22,13 +22,14 @@ final class ChatFolders {
     @ObservationIgnored private let backend: RomeBackend
     /// Says why a change was not saved while the list is closed.
     @ObservationIgnored var say: (String) -> Void = { _ in }
+    /// Runs a save in its turn among the chat's messages, each of whose turns
+    /// reads the list. The save answers whether it was stored.
+    @ObservationIgnored var queue: (@escaping () async -> Bool) -> Void = { _ in }
 
     /// The folders as the server last had them; nil until they are read.
     private var stored: [WorkingFolder]?
     /// Changes not stored yet, oldest first.
     private var edits: [Edit] = []
-    /// Stores them, and answers whether all were stored; nil with none left.
-    @ObservationIgnored private(set) var saving: Task<Bool, Never>?
     private(set) var canEdit = true
     /// The first read failed, so there is nothing to show.
     private(set) var readFailed = false
@@ -38,6 +39,9 @@ final class ChatFolders {
     @ObservationIgnored private var open = false
     /// Counts changes: a read that began before one would undo it.
     @ObservationIgnored private var changes = 0
+    @ObservationIgnored private var reading: Task<Void, Never>?
+    /// The list may have changed since the last read began.
+    @ObservationIgnored private var stale = false
 
     init(chatId: String, backend: RomeBackend) {
         self.chatId = chatId
@@ -49,13 +53,35 @@ final class ChatFolders {
         stored.map { edits.reduce($0) { list, edit in edit.made(on: list) } }
     }
 
-    /// Reads the list. A failed read keeps what shows.
+    /// A change is not stored yet.
+    var saving: Bool { !edits.isEmpty }
+
+    /// Reads the list, one read at a time: asked again meanwhile, it is read
+    /// once more, and with changes on their way, once they are stored.
     func read() async {
+        stale = true
         guard edits.isEmpty else { return }
+        if reading == nil {
+            reading = Task {
+                while stale, edits.isEmpty {
+                    stale = false
+                    await fetch()
+                }
+                reading = nil
+            }
+        }
+        await reading?.value
+    }
+
+    /// A failed read keeps what shows.
+    private func fetch() async {
         let before = changes
         do {
             let settings = try await backend.chatSettings(chatId: chatId)
-            guard before == changes else { return }
+            guard before == changes else {
+                stale = true
+                return
+            }
             stored = settings.workingFolders
             canEdit = settings.editsAll
             readFailed = false
@@ -67,7 +93,7 @@ final class ChatFolders {
     /// Reads the list again once something may have changed it, such as Rome
     /// in a turn; a list nothing has asked for yet is left alone.
     func readAgain() async {
-        if stored != nil || readFailed { await read() }
+        if stored != nil || readFailed || reading != nil { await read() }
     }
 
     func opened() {
@@ -82,16 +108,12 @@ final class ChatFolders {
         changes += 1
         failure = nil
         edits.append(edit)
-        guard edits.count == 1 else { return }
-        saving = Task {
-            var all = true
-            while let next = edits.first {
-                if await !store(next) { all = false }
-                changes += 1
-                edits.removeFirst()
-            }
-            saving = nil
-            return all
+        queue { [self] in
+            let isStored = await store(edit)
+            changes += 1
+            edits.removeFirst()
+            if stale { Task { await read() } }
+            return isStored
         }
     }
 

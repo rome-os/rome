@@ -282,7 +282,7 @@ The iOS and Android apps have no quick bar. A Concierge chat's composer shows th
 The + in a Concierge chat's message field has **Working folders** last, under a divider: it belongs to the chat, not to the message. Under the name it says the first [working folder](#working-folder) and how many more there are, as in "Rome +1", or "None".
 
 - It opens the list as a sheet, which adds and removes folders. It has no Save: each change is stored as it is made. A change made elsewhere meanwhile stays.
-- A message sent while a change is being stored waits for it, since its turn reads the list. When the change fails, the message shows as not sent and can go again.
+- Changes and messages go in the order they were made, since a message's turn reads the list. When a change fails, the messages waiting behind it show as not sent and can go again.
 - It works wherever the + does: with the field at rest, and during a voice conversation. During voice input the + is off.
 - A topic chat before its first message leaves it out, since its blank page shows the folders. So does a [task chat](#task-chat), and a [chat on a connection](#chat-on-a-connection) has no message field.
 
@@ -343,7 +343,7 @@ A person's one standing [app chat](#app-chat) with an app, as the [main chat](#m
 
 ## Chat on a connection
 
-A chat on one of Rome's connected accounts where the Concierge answers, such as a Discord or Slack DM, channel or thread. Its people speak in it on their platform. The dashboard and the iOS and Android apps list it among the topic chats, read it and change its settings, and never speak in it.
+A chat on one of Rome's connected accounts where the Concierge answers, such as a Discord or Slack DM, channel or thread. Its people speak in it on their platform. The dashboard and the iOS and Android apps list it among the topic chats and read it, and never speak in it. The dashboard and the Android app change its settings.
 
 - It is the chat its messages are said in, with the same id: listing it makes no topic chat and copies nothing. Its Concierge session stays the one its platform's messages run in, under the chat's address, with the context the chat's people share. Tasks started there report there, and nothing that reads it or changes its settings sends anything to the platform.
 - It holds only what was said on its platform. Rome's own input to a turn there, such as a task's report, a reminder or a wake-up, is no message in it, of the guardian's or anyone's: it stays in the turn's trace, as in a [Concierge chat](#concierge-chat).

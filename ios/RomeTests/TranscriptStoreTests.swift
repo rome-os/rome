@@ -200,10 +200,14 @@ final class FakeBackend: RomeBackend {
     var settingsError: APIError?
     /// Settings saves wait while this is on.
     var settingsHeld = false
+    /// Settings reads answer late, with what was there when they were asked.
+    var settingsReadsHeld = false
 
     func chatSettings(chatId: String) async throws -> ChatSettings {
         calls.append("settings \(chatId)")
-        guard let settings = chatSettingsById[chatId] else { throw APIError.notFound }
+        let settings = chatSettingsById[chatId]
+        while settingsReadsHeld { try? await Task.sleep(for: .milliseconds(5)) }
+        guard let settings else { throw APIError.notFound }
         return settings
     }
 

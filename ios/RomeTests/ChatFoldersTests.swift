@@ -5,16 +5,20 @@ import Testing
 /// A chat's working folders, as the message field's + menu names them and the
 /// list it opens changes them.
 @MainActor
-@Suite struct ChatFoldersTests {
+@Suite final class ChatFoldersTests {
+    /// The chat whose queue the changes go through.
+    private var chat: TranscriptStore?
+
     private let site = WorkingFolder.project("site")
     private let notes = WorkingFolder.project("notes")
     private let blog = WorkingFolder.project("blog")
 
     private func folders(_ list: [WorkingFolder], _ backend: FakeBackend) async -> ChatFolders {
         backend.chatSettingsById["topic-1"] = ChatSettings(name: "Trip", workingFolders: list)
-        let folders = ChatFolders(chatId: "topic-1", backend: backend)
-        await folders.read()
-        return folders
+        let store = TranscriptStore(sessionId: "topic-1", kind: .concierge, backend: backend)
+        chat = store
+        await store.folders.read()
+        return store.folders
     }
 
     private func saves(_ backend: FakeBackend) -> [String] { backend.calls.filter { $0.hasPrefix("save") } }
@@ -101,7 +105,7 @@ import Testing
         #expect(folders.folders == [site])
     }
 
-    private func chat(_ backend: FakeBackend) async -> TranscriptStore {
+    private func openChat(_ backend: FakeBackend) async -> TranscriptStore {
         backend.sendSucceeds = true
         backend.chatSettingsById["topic-1"] = ChatSettings(name: "Trip", workingFolders: [site])
         let store = TranscriptStore(sessionId: "topic-1", kind: .concierge, backend: backend)
@@ -116,7 +120,7 @@ import Testing
     /// The turn reads the list, so the message goes after the change.
     @Test func aMessageWaitsForAChangeOnItsWay() async {
         let backend = FakeBackend()
-        let store = await chat(backend)
+        let store = await openChat(backend)
         backend.settingsHeld = true
         store.folders.change(.remove(site))
         store.send("hello")
@@ -132,7 +136,7 @@ import Testing
 
     @Test func aFailedChangeHoldsTheMessageBackAndItCanGoAgain() async throws {
         let backend = FakeBackend()
-        let store = await chat(backend)
+        let store = await openChat(backend)
         backend.settingsHeld = true
         backend.settingsError = .network
         store.folders.change(.remove(site))
@@ -151,7 +155,7 @@ import Testing
     /// Rome can change them in a turn.
     @Test func aTurnsEndReadsThemAgain() async {
         let backend = FakeBackend()
-        let store = await chat(backend)
+        let store = await openChat(backend)
         store.start()
         defer { store.stop() }
         // The read a chat makes as it opens is over.
@@ -160,5 +164,54 @@ import Testing
         backend.bus.emit(LiveTopic.chat("topic-1"), .sessionRunning(sessionId: "topic-1", running: false))
         await wait { store.folders.folders == [site, notes] }
         #expect(store.folders.folders == [site, notes])
+    }
+
+    /// A change made after Send is none of that message's.
+    @Test func aLaterChangeDoesNotOvertakeTheMessage() async {
+        let backend = FakeBackend()
+        let store = await openChat(backend)
+        backend.settingsHeld = true
+        store.folders.change(.add(notes))
+        store.send("hello")
+        store.folders.change(.remove(notes))
+        #expect(!store.mayBeDropped)
+        backend.settingsHeld = false
+        await waitForSaves(2, backend)
+        let order = backend.calls.compactMap { call in ["save", "send"].first { call.hasPrefix($0) } }
+        #expect(order == ["save", "send", "save"])
+        #expect(store.folders.folders == [site])
+        #expect(!store.folders.saving)
+    }
+
+    /// The first of two changes fails: the message needed both.
+    @Test func aFailedChangeHoldsBackAMessageBehindAnotherChange() async {
+        let backend = FakeBackend()
+        let store = await openChat(backend)
+        backend.settingsHeld = true
+        backend.settingsError = .network
+        store.folders.change(.add(notes))
+        store.folders.change(.add(blog))
+        store.send("hello")
+        backend.settingsHeld = false
+        await waitForSaves(2, backend)
+        #expect(store.pending.first?.state == .failed(.unknown))
+        #expect(backend.sentInputIds.isEmpty)
+        #expect(store.folders.folders == [site, blog])
+    }
+
+    @Test func aTurnEndingDuringTheFirstReadIsNotMissed() async {
+        let backend = FakeBackend()
+        backend.chatSettingsById["topic-1"] = ChatSettings(name: "Trip", workingFolders: [site])
+        backend.settingsReadsHeld = true
+        let folders = ChatFolders(chatId: "topic-1", backend: backend)
+        let first = Task { await folders.read() }
+        await wait { !backend.calls.isEmpty }
+        backend.chatSettingsById["topic-1"]?.workingFolders = [site, notes]
+        let again = Task { await folders.readAgain() }
+        try? await Task.sleep(for: .milliseconds(30))
+        backend.settingsReadsHeld = false
+        await first.value
+        await again.value
+        #expect(folders.folders == [site, notes])
     }
 }
