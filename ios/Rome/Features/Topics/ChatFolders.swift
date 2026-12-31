@@ -27,6 +27,8 @@ final class ChatFolders {
     private var stored: [WorkingFolder]?
     /// Changes not stored yet, oldest first.
     private var edits: [Edit] = []
+    /// Stores them, and answers whether all were stored; nil with none left.
+    @ObservationIgnored private(set) var saving: Task<Bool, Never>?
     private(set) var canEdit = true
     /// The first read failed, so there is nothing to show.
     private(set) var readFailed = false
@@ -63,9 +65,9 @@ final class ChatFolders {
     }
 
     /// Reads the list again once something may have changed it, such as Rome
-    /// in a turn; a list nothing has shown yet is left alone.
+    /// in a turn; a list nothing has asked for yet is left alone.
     func readAgain() async {
-        if stored != nil { await read() }
+        if stored != nil || readFailed { await read() }
     }
 
     func opened() {
@@ -81,39 +83,45 @@ final class ChatFolders {
         failure = nil
         edits.append(edit)
         guard edits.count == 1 else { return }
-        Task {
+        saving = Task {
+            var all = true
             while let next = edits.first {
-                await store(next)
+                if await !store(next) { all = false }
                 changes += 1
                 edits.removeFirst()
             }
+            saving = nil
+            return all
         }
     }
 
     /// How often one change is made again on a list someone else keeps changing.
     private static let tries = 3
 
-    private func store(_ edit: Edit) async {
+    /// Whether the list on the server has the change.
+    private func store(_ edit: Edit) async -> Bool {
         for attempt in 1...Self.tries {
-            guard let before = stored else { return }
+            guard let before = stored else { return false }
             let next = edit.made(on: before)
             // It is so already.
-            if next.map(\.id) == before.map(\.id) { return }
+            if next.map(\.id) == before.map(\.id) { return true }
             do {
                 stored = try await backend.updateChatSettings(
                     chatId: chatId,
                     ChatSettingsUpdate(workingFolders: next, expectedWorkingFolders: before)
                 ).workingFolders
-                return
+                return true
             } catch {
                 // Someone changed the list meanwhile, or the answer was lost.
                 if let fresh = try? await backend.chatSettings(chatId: chatId) { stored = fresh.workingFolders }
                 let list = stored ?? []
-                if edit.made(on: list).map(\.id) == list.map(\.id) { return }
+                if edit.made(on: list).map(\.id) == list.map(\.id) { return true }
                 if case APIError.server(409, _) = error, list.map(\.id) != before.map(\.id), attempt < Self.tries { continue }
-                return fail(error)
+                fail(error)
+                return false
             }
         }
+        return false
     }
 
     private func fail(_ error: Error) {
@@ -195,7 +203,7 @@ struct WorkingFoldersSheet: View {
             Image(systemName: "folder").foregroundStyle(Palette.sub).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: folder.name).foregroundStyle(Palette.fg)
-                Text(verbatim: folder.kind == .device ? "\(folder.deviceName ?? "") · \(folder.path)" : WorkingFolderCopy.romeCloud)
+                Text(verbatim: WorkingFolderCopy.place(folder))
                     .romeFont(12)
                     .foregroundStyle(Palette.sub)
                     .lineLimit(1)

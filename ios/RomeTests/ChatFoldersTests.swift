@@ -81,4 +81,84 @@ import Testing
         #expect(folders.folders == [site])
         #expect(said == ["Couldn't save. Try again"])
     }
+
+    /// Two projects can share a name: the path tells them apart.
+    @Test func aProjectInsideAnotherSaysItsPath() {
+        #expect(WorkingFolderCopy.place(site) == "Rome Cloud")
+        #expect(WorkingFolderCopy.place(.project("clients/site")) == "Rome Cloud · clients/site")
+        #expect(WorkingFolderCopy.remove(.project("clients/site")) == "Remove clients/site")
+    }
+
+    @Test func aFailedFirstReadIsMadeAgain() async {
+        let backend = FakeBackend()
+        let folders = ChatFolders(chatId: "topic-1", backend: backend)
+        await folders.readAgain()
+        #expect(backend.calls.isEmpty)
+        await folders.read()
+        #expect(folders.readFailed)
+        backend.chatSettingsById["topic-1"] = ChatSettings(name: "Trip", workingFolders: [site])
+        await folders.readAgain()
+        #expect(folders.folders == [site])
+    }
+
+    private func chat(_ backend: FakeBackend) async -> TranscriptStore {
+        backend.sendSucceeds = true
+        backend.chatSettingsById["topic-1"] = ChatSettings(name: "Trip", workingFolders: [site])
+        let store = TranscriptStore(sessionId: "topic-1", kind: .concierge, backend: backend)
+        await store.folders.read()
+        return store
+    }
+
+    private func wait(_ done: () -> Bool) async {
+        for _ in 0..<200 where !done() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    /// The turn reads the list, so the message goes after the change.
+    @Test func aMessageWaitsForAChangeOnItsWay() async {
+        let backend = FakeBackend()
+        let store = await chat(backend)
+        backend.settingsHeld = true
+        store.folders.change(.remove(site))
+        store.send("hello")
+        await wait { !saves(backend).isEmpty }
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(backend.sentInputIds.isEmpty)
+        #expect(store.pending.first?.state == .sending)
+        backend.settingsHeld = false
+        await wait { !backend.sentInputIds.isEmpty }
+        #expect(backend.sentInputIds.count == 1)
+        #expect(backend.chatSettingsById["topic-1"]?.workingFolders == [])
+    }
+
+    @Test func aFailedChangeHoldsTheMessageBackAndItCanGoAgain() async throws {
+        let backend = FakeBackend()
+        let store = await chat(backend)
+        backend.settingsHeld = true
+        backend.settingsError = .network
+        store.folders.change(.remove(site))
+        store.send("hello")
+        backend.settingsHeld = false
+        await wait { store.pending.first?.state == .failed(.unknown) }
+        let message = try #require(store.pending.first)
+        #expect(message.state == .failed(.unknown))
+        #expect(backend.sentInputIds.isEmpty)
+        #expect(store.notice == "Couldn't save. Try again")
+        store.retry(message.id)
+        await wait { !backend.sentInputIds.isEmpty }
+        #expect(backend.sentInputIds.count == 1)
+    }
+
+    /// Rome can change them in a turn.
+    @Test func aTurnsEndReadsThemAgain() async {
+        let backend = FakeBackend()
+        let store = await chat(backend)
+        store.start()
+        defer { store.stop() }
+        // The read a chat makes as it opens is over.
+        try? await Task.sleep(for: .milliseconds(200))
+        backend.chatSettingsById["topic-1"]?.workingFolders = [site, notes]
+        backend.bus.emit(LiveTopic.chat("topic-1"), .sessionRunning(sessionId: "topic-1", running: false))
+        await wait { store.folders.folders == [site, notes] }
+        #expect(store.folders.folders == [site, notes])
+    }
 }

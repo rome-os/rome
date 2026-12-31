@@ -55,12 +55,19 @@ enum WorkingFolderCopy {
         return MenuTitle.oneLine(first.name, width: MenuTitle.width - 30) + more
     }
 
+    /// Where a folder is, under its name in the list. A project inside another
+    /// says its path: two of them can have the same name.
+    static func place(_ folder: WorkingFolder) -> String {
+        if folder.kind == .device { return "\(folder.deviceName ?? "") · \(folder.path)" }
+        return folder.path == folder.name ? romeCloud : "\(romeCloud) · \(folder.path)"
+    }
+
     /// What VoiceOver says for a folder's remove button.
     static func remove(_ folder: WorkingFolder) -> String {
         if folder.kind == .device, let device = folder.deviceName {
             return String(localized: "Remove \(folder.name) on \(device)")
         }
-        return String(localized: "Remove \(folder.name)")
+        return String(localized: "Remove \(folder.path)")
     }
 }
 

@@ -730,6 +730,8 @@ final class TranscriptStore {
             // and in a task chat for its model and effort too: a new depth
             // comes with the turn it is for.
             refresh(readsTurns: false, readsChat: kind == .task)
+            // Rome may have changed them in the turn that ended.
+            if !isRunning { Task { await folders.readAgain() } }
         case .reaction(let id, let messageId, let reaction) where id == sessionId:
             if let index = messages.firstIndex(where: { $0.id == messageId }) {
                 messages[index].reaction = reaction
@@ -1096,7 +1098,7 @@ final class TranscriptStore {
                 // Inside the loop, so a resync asked meanwhile is not lost.
                 if chat {
                     await readChatSession()
-                    // Rome may have changed them in the turn that ended.
+                    // A change to them may have been missed with the rest.
                     await folders.readAgain()
                 }
             } while resyncAgain
@@ -1339,9 +1341,14 @@ final class TranscriptStore {
         // During a voice conversation it joins the turn Rome is answering,
         // rather than cutting off what it says.
         let priority: InputPriority = kind == .concierge && !voiceTalks ? .now : .next
+        // The turn reads the chat's working folders, so changes made before the
+        // message are stored first. One that failed says so itself, and holds
+        // the message back: it can go again.
+        let foldersSaving = folders.saving
         waiting.append(.send { [self] refused in
             do {
                 if let refused { throw refused }
+                guard await foldersSaving?.value ?? true else { throw CancellationError() }
                 let turn = try await backend.send(
                     sessionId: sessionId,
                     text: text,

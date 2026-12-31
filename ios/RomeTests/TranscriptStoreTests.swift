@@ -198,6 +198,8 @@ final class FakeBackend: RomeBackend {
     var chatSettingsById: [String: ChatSettings] = [:]
     /// The next settings save answers this, as a refusal.
     var settingsError: APIError?
+    /// Settings saves wait while this is on.
+    var settingsHeld = false
 
     func chatSettings(chatId: String) async throws -> ChatSettings {
         calls.append("settings \(chatId)")
@@ -207,6 +209,7 @@ final class FakeBackend: RomeBackend {
 
     func updateChatSettings(chatId: String, _ update: ChatSettingsUpdate) async throws -> ChatSettings {
         calls.append("save \(chatId) name=\(update.name ?? "-") folders=\(update.workingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-") expected=\(update.expectedWorkingFolders.map { $0.map(\.id).joined(separator: ",") } ?? "-")")
+        while settingsHeld { try? await Task.sleep(for: .milliseconds(5)) }
         if let settingsError { self.settingsError = nil; throw settingsError }
         var settings = chatSettingsById[chatId] ?? ChatSettings(name: "", workingFolders: [])
         if let name = update.name { settings.name = name }

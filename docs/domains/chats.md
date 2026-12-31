@@ -282,6 +282,7 @@ The iOS and Android apps have no quick bar. A Concierge chat's composer shows th
 The + in a Concierge chat's message field has **Working folders** last, under a divider: it belongs to the chat, not to the message. Under the name it says the first [working folder](#working-folder) and how many more there are, as in "Rome +1", or "None".
 
 - It opens the list as a sheet, which adds and removes folders. It has no Save: each change is stored as it is made. A change made elsewhere meanwhile stays.
+- A message sent while a change is being stored waits for it, since its turn reads the list. When the change fails, the message shows as not sent and can go again.
 - It works wherever the + does: with the field at rest, and during a voice conversation. During voice input the + is off.
 - A topic chat before its first message leaves it out, since its blank page shows the folders. So does a [task chat](#task-chat), and a [chat on a connection](#chat-on-a-connection) has no message field.
 
