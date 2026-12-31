@@ -24,7 +24,6 @@
 // Replies use the same browser session and the shared send to an account.
 
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 import { Clock, Effect, Schedule } from "effect";
 import { z } from "zod";
 import type { ChatId, OutgoingMessage } from "@rome-os/app-runtime";
@@ -36,11 +35,7 @@ import {
   type LinkedInWhoami,
   whoami,
 } from "./linkedin-cli.js";
-import {
-  type LinkedInBrowser,
-  type LinkedInBrowsers,
-  makeLinkedInBrowsers,
-} from "./linkedin-browsers.js";
+import { type LinkedInBrowser, type LinkedInBrowsers } from "./linkedin-browsers.js";
 import { LinkedInInboxPoller } from "./linkedin.js";
 import { linkedInMemberIdFromProfileUrl } from "./linkedin-sync.js";
 import type { LinkedInSyncSink } from "./linkedin-sync.js";
@@ -58,7 +53,6 @@ import type {
   ProfileRecord,
   SecretRecord,
 } from "../../types.js";
-import { getProfileDir } from "../../../paths.js";
 import { createLogger } from "../../../logger.js";
 import { refuseAttachments, refuseReplies, textToSend } from "../../outbound/send-refusals.js";
 import { SESSION_RESET_ONLY_CHAT_RULES } from "@rome/api-types/chat-rules";

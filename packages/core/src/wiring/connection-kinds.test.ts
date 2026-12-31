@@ -351,6 +351,24 @@ function everyKind() {
   return registered;
 }
 
+// Messaging is optional at a registration, so a chat app that leaves it out
+// still compiles, and would have no chats.
+it("registers every chat app with its messaging", () => {
+  const chatApps = [...everyKind()].filter(([, kind]) => kind.messaging).map(([kind]) => kind);
+  expect(chatApps.sort()).toEqual([
+    "agents",
+    "discord",
+    "discord_app",
+    "email",
+    "feishu",
+    "linkedin",
+    "slack_app",
+    "telegram",
+    "telegram_user",
+    "whatsapp",
+  ]);
+});
+
 /** The rules each kind offered, and how the wake gate read the others, before
  *  kinds declared their rules: the table in chat-settings/support.ts and
  *  `chatRules` in participation/wake-gate/load.ts as they stood. */

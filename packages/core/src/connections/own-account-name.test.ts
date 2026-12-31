@@ -1,10 +1,6 @@
 import { describe, expect, it } from "@rstest/core";
 import { reviveDiscordProfile } from "./kinds/discord/descriptor.js";
-import {
-  createFeishuDescriptor,
-  feishuMessaging,
-  type FeishuDescriptorDeps,
-} from "./kinds/feishu/descriptor.js";
+import { feishuMessaging, type FeishuDescriptorDeps } from "./kinds/feishu/descriptor.js";
 import { ownAccountNames, ownAccountsShown } from "./own-account-name.js";
 import { fakeKit } from "./test-fixtures.js";
 import type { Connection, ProfileDisplay, ProfileRecord } from "./types.js";

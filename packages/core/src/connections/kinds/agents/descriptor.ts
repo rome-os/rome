@@ -25,7 +25,6 @@ import {
   type AgentMessagingClient,
   AgentMessagingError,
   agentLabel,
-  createRomeCloudAgentsClient,
   isAgentId,
   isNotReachable,
 } from "./rome-cloud-agents.js";
